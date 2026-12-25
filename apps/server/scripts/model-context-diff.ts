@@ -1,3 +1,5 @@
+import { Predicate } from 'effect'
+
 type Plain =
   | null
   | undefined
@@ -43,12 +45,6 @@ const plainPrimitive = (value: unknown): Plain => {
   }
 }
 
-const isMap = (value: unknown): value is ReadonlyMap<unknown, unknown> =>
-  Object.prototype.toString.call(value) === '[object Map]'
-
-const isSet = (value: unknown): value is ReadonlySet<unknown> =>
-  Object.prototype.toString.call(value) === '[object Set]'
-
 const plainData = (value: unknown): Plain => {
   if (value === null || typeof value !== 'object') {
     return plainPrimitive(value)
@@ -58,14 +54,14 @@ const plainData = (value: unknown): Plain => {
     return value.map(plainData)
   }
 
-  if (isMap(value)) {
+  if (Predicate.isMap(value)) {
     return {
       _tag: 'Map',
       entries: Array.from(value, ([key, entry]) => [plainData(key), plainData(entry)]),
     }
   }
 
-  if (isSet(value)) {
+  if (Predicate.isSet(value)) {
     return { _tag: 'Set', values: Array.from(value, plainData) }
   }
 

@@ -29,18 +29,25 @@ const transportFailed = (message: string) =>
 export const unavailable = (message: string) =>
   new ProviderError({ reason: 'ProviderUnavailable', message })
 
+export const claudeCommand = (
+  { command, args, cwd }: ClaudeLaunch,
+  action: ReadonlyArray<string>,
+  env: ClaudeCommand['env'],
+) =>
+  ChildProcess.make(command, [...args, ...action], {
+    extendEnv: true,
+    env,
+    cwd,
+    stdin: 'ignore',
+    stderr: 'ignore',
+    detached: false,
+    killSignal: 'SIGKILL',
+  })
+
 export const detectCli = Effect.fnUntraced(
   function* (spawner: ChildProcessSpawner.ChildProcessSpawner['Service'], command: ClaudeLaunch) {
     const child = yield* spawner.spawn(
-      ChildProcess.make(command.command, [...command.args, '--version'], {
-        extendEnv: true,
-        env: launchEnvironment(command.env, command.cacheTtl),
-        cwd: command.cwd,
-        stdin: 'ignore',
-        stderr: 'ignore',
-        detached: false,
-        killSignal: 'SIGKILL',
-      }),
+      claudeCommand(command, ['--version'], launchEnvironment(command.env, command.cacheTtl)),
     )
 
     const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))

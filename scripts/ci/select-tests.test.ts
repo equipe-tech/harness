@@ -72,11 +72,31 @@ test('resolves package subpath imports when tracing web module changes', () => {
   expect(selection.files).toContain('apps/web/src/App.workers.test.ts')
 })
 
-test('selects the server test when the computed dither worker entry changes', () => {
-  const selection = selectTests('core', ['apps/web/src/dither-worker.ts'])
+test.each(['dither-worker', 'highlight-worker'])(
+  'selects the server test when the computed %s entry changes',
+  (entry) => {
+    const selection = selectTests('core', [`apps/web/src/${entry}.ts`])
 
-  expect(selection.mode).toBe('selected')
-  expect(selection.files).toContain('apps/server/src/server.test.ts')
+    expect(selection.mode).toBe('selected')
+    expect(selection.files).toContain('apps/server/src/server.test.ts')
+  },
+)
+
+test.each(['sidecar.ts', 'sidecar-session.ts'])(
+  'selects the sidecar tests when %s changes',
+  (name) => {
+    const selection = selectTests('core', [['apps/desktop/src', name].join('/')])
+
+    expect(selection.mode).toBe('selected')
+    expect(selection.files).toContain('apps/desktop/src/sidecar.test.ts')
+    expect(selection.files).toContain('apps/desktop/src/compiled-upgrade.test.ts')
+  },
+)
+
+test('runs both full suites when the shared import resolver changes', () => {
+  for (const suite of ['core', 'browser'] as const) {
+    expect(selectTests(suite, ['dev/scripts/workspace-packages.ts']).mode).toBe('all')
+  }
 })
 
 test('fails closed to the full suite when a workspace module is deleted', () => {
@@ -85,4 +105,15 @@ test('fails closed to the full suite when a workspace module is deleted', () => 
 
   expect(selection.mode).toBe('all')
   expect(selection.files).toEqual(coreAll.files)
+})
+
+test('runs every browser test and only the server tests that read stylesheets when one changes', () => {
+  const stylesheet = ['apps/web/src/styles.css']
+  const core = selectTests('core', stylesheet)
+
+  expect(selectTests('browser', stylesheet).mode).toBe('all')
+  expect(core.mode).toBe('selected')
+  expect(core.files).toContain('apps/server/src/web-assets.test.ts')
+  expect(core.files).toContain('apps/server/src/server.test.ts')
+  expect(core.files).not.toContain('packages/agent-loop/src/database-pool.test.ts')
 })

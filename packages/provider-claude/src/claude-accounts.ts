@@ -18,11 +18,10 @@ import {
 } from 'effect'
 import type { FileSystem } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
-import { ChildProcess } from 'effect/process'
 
 import { launchEnvironment } from './claude-launch.ts'
 import type { ClaudeLaunch } from './claude-process.ts'
-import { unavailable } from './claude-process.ts'
+import { claudeCommand, unavailable } from './claude-process.ts'
 import { accountKey, configuredCommand } from './recorded-account.ts'
 
 export const defaultAccountsDirectory = join(homedir(), '.harness', 'claude-accounts')
@@ -75,15 +74,7 @@ export const readAccount = Effect.fnUntraced(
     directory: string | undefined,
   ) {
     const child = yield* spawner.spawn(
-      ChildProcess.make(command.command, [...command.args, 'auth', 'status', '--json'], {
-        extendEnv: true,
-        env: accountEnvironment(command, directory),
-        cwd: command.cwd,
-        stdin: 'ignore',
-        stderr: 'ignore',
-        detached: false,
-        killSignal: 'SIGKILL',
-      }),
+      claudeCommand(command, ['auth', 'status', '--json'], accountEnvironment(command, directory)),
     )
 
     const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
@@ -128,15 +119,7 @@ export const runClaudeAuth = Effect.fnUntraced(function* (
   onLine: (line: string) => Effect.Effect<void>,
 ) {
   const child = yield* spawner.spawn(
-    ChildProcess.make(command.command, [...command.args, 'auth', action], {
-      extendEnv: true,
-      env: accountEnvironment(command, directory),
-      cwd: command.cwd,
-      stdin: 'ignore',
-      stderr: 'ignore',
-      detached: false,
-      killSignal: 'SIGKILL',
-    }),
+    claudeCommand(command, ['auth', action], accountEnvironment(command, directory)),
   )
 
   yield* child.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runForEach(onLine))
@@ -292,10 +275,17 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return
       }
 
-      const signedIn = yield* readAccount(spawner, command, pending).pipe(
-        Effect.map(Option.isSome),
+      const used = yield* fs.readDirectory(pending).pipe(
+        Effect.map((entries) => entries.length > 0),
         Effect.orElseSucceed(() => true),
       )
+
+      const signedIn =
+        used &&
+        (yield* readAccount(spawner, command, pending).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => true),
+        ))
 
       yield* signedIn ? discard(pending) : fs.remove(pending, { recursive: true, force: true })
     }).pipe(Effect.ignore)

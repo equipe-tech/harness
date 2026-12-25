@@ -18,7 +18,7 @@ import { Context, Effect, Layer, Stream } from 'effect'
 
 import { readOnly } from './workspace-unavailable.ts'
 
-type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
+export type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
 
 export class PullRequests extends Context.Service<
   PullRequests,

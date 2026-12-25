@@ -4,7 +4,6 @@ import { isolatedTask } from '@harness/agent-loop/task-checkouts'
 import type { IsolatedTask, TaskCheckouts } from '@harness/agent-loop/task-checkouts'
 import { projectRunTasks, projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { DelegatedTask } from '@harness/agent-loop/thread-status'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -35,10 +34,8 @@ import {
   treeOf,
 } from './task-snapshot.ts'
 import { makeTaskStarts } from './task-start.ts'
-
-type TaskWorktree = NonNullable<
-  Effect.Success<ReturnType<ThreadCatalog['Service']['taskWorktrees']['find']>>
->
+import type { TaskWorktree } from './task-start.ts'
+import { savedEvents } from './thread-attempt.ts'
 
 const unclean = (path: string) => (error: unknown) =>
   Effect.logWarning('Could not clean up a task worktree.', { path, error })
@@ -53,10 +50,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
   const context = yield* Layer.build(catalogLayer).pipe(Effect.orDie)
   const catalog = Context.get(context, ThreadCatalog)
 
-  const history = (thread: ThreadId) =>
-    Effect.flatMap(ThreadStore, ({ read }) => read(thread)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+  const history = (thread: ThreadId) => savedEvents(database, thread)
 
   const turns = yield* RcMap.make({ lookup: (_worker: ThreadId) => Semaphore.make(1) })
 
@@ -296,10 +290,9 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     Effect.gen(function* () {
       const { cwd } = yield* coordinatorThread(task.coordinator)
 
-      const { root, repository, prefix, commit } = yield* snapshotCheckout(
-        cwd,
-        `harness: base of worker ${task.worker}`,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, fs))
+      const { root, repository, prefix, commit } = yield* onDisk(
+        snapshotCheckout(cwd, `harness: base of worker ${task.worker}`),
+      )
 
       const base = yield* createRef(repository, taskRefs(task).base, commit)
 
@@ -425,9 +418,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
 
         return {
           cwd: join(row.path, row.prefix),
-          systemPrompt: yield* isolatedPrompt(thread, row, home).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-          ),
+          systemPrompt: yield* onDisk(isolatedPrompt(thread, row, home)),
           project: thread.project ?? thread.cwd,
         }
       }),

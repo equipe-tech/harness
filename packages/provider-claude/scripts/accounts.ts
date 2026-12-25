@@ -11,6 +11,7 @@ import {
   readAccount,
 } from '../src/claude-accounts.ts'
 import type { ClaudeAccount, ClaudeAccounts } from '../src/claude-accounts.ts'
+import { unavailable } from '../src/claude-process.ts'
 import type { ClaudeLaunch } from '../src/claude-process.ts'
 
 const command: ClaudeLaunch = {
@@ -30,9 +31,14 @@ const describe = (account: ClaudeAccount, isDefault = false) =>
     ...(account.directory === undefined ? ['claude CLI'] : []),
   ].join(', ')
 
+const failWith = (message: string) =>
+  Effect.sync(() => {
+    process.exitCode = 1
+  }).pipe(Effect.andThen(Console.error(message)))
+
 const runClaude = (args: ReadonlyArray<string>, directory: string) =>
-  Effect.promise(
-    () =>
+  Effect.tryPromise({
+    try: () =>
       Bun.spawn(['claude', ...args], {
         env: Object.fromEntries(
           Object.entries({ ...process.env, ...accountEnvironment(command, directory) }).filter(
@@ -41,7 +47,11 @@ const runClaude = (args: ReadonlyArray<string>, directory: string) =>
         ),
         stdio: ['inherit', 'inherit', 'inherit'],
       }).exited,
-  )
+    catch: (cause) =>
+      unavailable(
+        `Could not start claude. ${cause instanceof Error ? cause.message : 'Check that the CLI is installed.'}`,
+      ),
+  })
 
 const list = (accounts: ClaudeAccounts) =>
   Effect.flatMap(accounts.list(), (listed) =>
@@ -66,7 +76,7 @@ const add = (accounts: ClaudeAccounts) =>
       const added = yield* readAccount(spawner, command, pending)
 
       if (Option.isNone(added)) {
-        return yield* Console.error('The Claude sign-in did not complete.')
+        return yield* failWith('The Claude sign-in did not complete.')
       }
 
       const { account, existing } = yield* accounts.retain(pending, added.value)
@@ -80,11 +90,6 @@ const add = (accounts: ClaudeAccounts) =>
 
     yield* connected.pipe(Effect.ensuring(accounts.abandon(pending)))
   })
-
-const failWith = (message: string) =>
-  Effect.sync(() => {
-    process.exitCode = 1
-  }).pipe(Effect.andThen(Console.error(message)))
 
 const remove = (accounts: ClaudeAccounts, target: string) =>
   Effect.gen(function* () {

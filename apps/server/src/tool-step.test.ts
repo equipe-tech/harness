@@ -28,7 +28,7 @@ import {
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
-import { toolTargets } from './tool-step.ts'
+import { clipTarget, toolTargets } from './tool-step.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const SchemaNode = Schema.Struct({
@@ -320,4 +320,12 @@ test('reads referenced user decisions from another worktree only for the request
   ])
 
   expect(result.historical).toMatchObject({ _tag: 'UserMessage', text: instruction })
+})
+
+test('clips a target before an emoji instead of keeping half of it', () => {
+  const task = 'a'.repeat(158)
+
+  expect(clipTarget(`${task}\u{1f680} ship it`)).toBe(`${task}…`)
+  expect(clipTarget(`${task.slice(1)}\u{1f680} ship it`)).toBe(`${task.slice(1)}\u{1f680}…`)
+  expect(clipTarget(`${task}b ship it`)).toBe(`${task}b…`)
 })

@@ -1,24 +1,20 @@
 import { expect, test } from 'bun:test'
 
 import { GitHubStatus } from '@harness/contracts/github-connection'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
-import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../workspace/services/WorkspaceClient.ts'
 import { GetGitHubStatus } from './GetGitHubStatus.ts'
 import { ListGitHubOrganizations } from './ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from './ListGitHubRepositories.ts'
 
-const github = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'GetGitHubStatus' ||
-      rpc._tag === 'ListGitHubRepositories' ||
-      rpc._tag === 'ListGitHubOrganizations',
-  ),
+const github = workspaceRequests(
+  'GetGitHubStatus',
+  'ListGitHubRepositories',
+  'ListGitHubOrganizations',
 )
 
 const ana = GitHubStatus.cases.SignedIn.make({ login: 'ana', ready: true })

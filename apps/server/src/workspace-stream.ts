@@ -1,10 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
-import {
-  fitsDeltaBudget,
-  makeWorkspaceFrame,
-  WorkspaceCursor,
-} from '@harness/contracts/workspace-sync'
+import { fitsDeltaBudget, WorkspaceCursor } from '@harness/contracts/workspace-sync'
 import type { ThreadSummary, WireWorkspace, threadDelta } from '@harness/contracts/workspace-sync'
 import { Effect, Option, Schema, Stream } from 'effect'
 
@@ -165,7 +161,7 @@ const liveFrame = (
     } satisfies WireWorkspace
   }
 
-  return makeWorkspaceFrame(undefined, workspace, cursor)
+  return { ...workspace, sync: { _tag: 'Snapshot', cursor } } satisfies WireWorkspace
 }
 
 export const workspaceFrames = (

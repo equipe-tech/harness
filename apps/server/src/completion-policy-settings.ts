@@ -9,7 +9,6 @@ import { unavailable } from './workspace-unavailable.ts'
 const off: CompletionPolicy = { inactivityDays: null, merged: false, suggestClosed: false }
 const prefix = 'completion:'
 const key = (project: string | null) => prefix + (project ?? '')
-const valid = Schema.is(CompletionDraft)
 
 const stored = Schema.fromJsonString(
   Schema.Struct({
@@ -110,7 +109,7 @@ export const checkDraft = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   draft: CompletionDraft,
 ) {
-  if (!valid(draft) || (draft.project === null && draft.policy === null)) {
+  if (draft.project === null && draft.policy === null) {
     return yield* new WorkspaceError({ reason: 'InvalidSettings' })
   }
 

@@ -8,7 +8,7 @@ import { makeSelect } from 'effect/ui/kit'
 
 import { browsing, MemoryPageMessage as Message } from '../memory-page.ts'
 import type { MemoryPageModel } from '../memory-page.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { settingsSelectRow } from './SettingsSelect.ts'
 import { switchRow } from './SwitchRow.ts'
 
 type H = Html.H<typeof Message.Type>
@@ -52,28 +52,17 @@ const scopeDetail = (model: MemoryPageModel, projects: Projects) => {
 export const memoryScopeRow = (h: H, model: MemoryPageModel, projects: Projects) => {
   const disabled = !browsing(model) || projects.waiting
 
-  return h.div.class('settings-row').children(
-    h.div
-      .class('settings-row-text')
-      .children(
-        h.span.class('settings-row-title').attr('id', 'memory-scope').children('Manage memory'),
-        h.span
-          .class('settings-row-detail memory-wrap')
-          .attr('id', 'memory-scope-detail')
-          .children(scopeDetail(model, projects)),
-      ),
-    settingsSelect(h, Scope, {
-      key: 'memory-scope',
-      labelledBy: 'memory-scope',
-      describedBy: 'memory-scope-detail',
-      open: model.menu === 'Scope' && !disabled,
-      disabled,
-      value: model.project ?? '',
-      items: projectChoices(projects, model.project),
-      picked: (value) => Message.PickedScope({ project: value || null }),
-      changedOpen: (open) => Message.ChangedMenu({ menu: open ? 'Scope' : null }),
-    }),
-  )
+  return settingsSelectRow(h, 'Manage memory', Scope, {
+    key: 'memory-scope',
+    detail: scopeDetail(model, projects),
+    detailClass: 'memory-wrap',
+    open: model.menu === 'Scope' && !disabled,
+    disabled,
+    value: model.project ?? '',
+    items: projectChoices(projects, model.project),
+    picked: (value) => Message.PickedScope({ project: value || null }),
+    changedOpen: (open) => Message.ChangedMenu({ menu: open ? 'Scope' : null }),
+  })
 }
 
 const historyLabels = {
@@ -94,26 +83,16 @@ const historyDetail = {
 }
 
 const historyRow = (h: H, model: MemoryPageModel, policy: MemoryPolicy, disabled: boolean) =>
-  h.div.class('settings-row').children(
-    h.div.class('settings-row-text').children(
-      h.span.class('settings-row-title').attr('id', 'memory-history').children('Other threads'),
-      h.span
-        .class('settings-row-detail')
-        .attr('id', 'memory-history-detail')
-        .children(historyDetail[policy.enabled ? policy.history : 'Private']),
-    ),
-    settingsSelect(h, History, {
-      key: 'memory-history',
-      labelledBy: 'memory-history',
-      describedBy: 'memory-history-detail',
-      open: model.menu === 'History' && !disabled,
-      disabled,
-      value: policy.history,
-      items: historyChoices,
-      picked: (history) => Message.EditedPolicy({ policy: { ...policy, history } }),
-      changedOpen: (open) => Message.ChangedMenu({ menu: open ? 'History' : null }),
-    }),
-  )
+  settingsSelectRow(h, 'Other threads', History, {
+    key: 'memory-history',
+    detail: historyDetail[policy.enabled ? policy.history : 'Private'],
+    open: model.menu === 'History' && !disabled,
+    disabled,
+    value: policy.history,
+    items: historyChoices,
+    picked: (history) => Message.EditedPolicy({ policy: { ...policy, history } }),
+    changedOpen: (open) => Message.ChangedMenu({ menu: open ? 'History' : null }),
+  })
 
 const workerDetail = ({ history }: MemoryPolicy) =>
   history === 'Private'

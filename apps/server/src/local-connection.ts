@@ -14,6 +14,9 @@ import { readPrivateFile, requirePrivateDirectory, UntrustedServerFile } from '.
 
 export class ServerNotRunning extends Data.TaggedError('ServerNotRunning') {}
 
+export const serverLookupError = <E extends { readonly _tag: string }>(error: E) =>
+  error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning()
+
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerState))
 
 export const localDatabase = Effect.flatMap(harnessDatabase, canonicalDatabase)
@@ -36,11 +39,7 @@ const publishedServer = (database: string) =>
     yield* requirePrivateDirectory(dirname(state.socket))
 
     return { ...state, url }
-  }).pipe(
-    Effect.mapError((error) =>
-      error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
-    ),
-  )
+  }).pipe(Effect.mapError(serverLookupError))
 
 export const readServerState = (database: string) => Effect.option(publishedServer(database))
 
@@ -83,10 +82,6 @@ export const requestPairingAt = (expectedSocket?: string) =>
     }
 
     return { link: Redacted.make(link), socket }
-  }).pipe(
-    Effect.mapError((error) =>
-      error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
-    ),
-  )
+  }).pipe(Effect.mapError(serverLookupError))
 
 export const requestPairing = requestPairingAt()

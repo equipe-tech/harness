@@ -10,14 +10,13 @@ import { cellTransportLimit, observerSlot, workerFlag } from './cell-protocol.ts
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
 import { fixedEnvironment, suspension } from './cell-suspension.ts'
 import { cellKeyLimit, decodeCellJson, stageCellValues } from './cell-values.ts'
-import { cellMemoryLimit, makeCellVmCache } from './cell-vm.ts'
+import { cellMemoryLimit, makeCellVmCache, preludeFilename } from './cell-vm.ts'
 import { serveCells } from './cell-worker-session.ts'
 import type { CellLink, ResolvedStart } from './cell-worker-session.ts'
 
 const callLimit = 256
 const pendingLimit = 32
 const filename = 'cell.js'
-const preludeFilename = 'cell-prelude.js'
 const vmCache = makeCellVmCache()
 
 const lineIn = (stack: string | undefined) => {
@@ -377,12 +376,7 @@ const runPooledCell = async (
   const interrupted = () => Atomics.load(flag, 0) === workerFlag.interrupted
   const names = JSON.stringify(tools.map(({ name }) => name))
 
-  const { vm, render, flush, bind } = await vmCache.acquire(
-    wasm,
-    names,
-    pooledPrelude.source,
-    preludeFilename,
-  )
+  const { vm, render, flush, bind } = await vmCache.acquire(wasm, names)
 
   using port = makeBridge(send, vm, flag, undefined, true)
   using discovery = stringBridge(vm, { lookup: cellDiscovery(tools) })

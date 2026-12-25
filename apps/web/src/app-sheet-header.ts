@@ -27,17 +27,20 @@ const optionsControl = (h: H, state: AppModel, { detail: thread, summary }: Titl
     remove: AppMessage.RequestedDelete({ id: thread.id }),
   })
 
-export const sidebarToggles = (h: H, state: AppModel) => [
+export const sidebarToggle = (h: H, state: AppModel, label: string) =>
   h.button
     .class('toggle-sidebar')
     .attrs({
       type: 'button',
-      'aria-label': 'Toggle workspace sidebar',
+      'aria-label': label,
       'aria-controls': 'workspace-sidebar',
       'aria-expanded': `${state.panelOpen}`,
     })
     .on('click', AppMessage.ToggledSidebar())
-    .children(icon(h, 'panel')),
+    .children(icon(h, 'panel'))
+
+export const sidebarToggles = (h: H, state: AppModel) => [
+  sidebarToggle(h, state, 'Toggle workspace sidebar'),
   h.button
     .class(`toggle-rail ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
     .attrs({

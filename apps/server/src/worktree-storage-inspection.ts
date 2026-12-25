@@ -7,7 +7,8 @@ import type { FileSystem } from 'effect'
 
 import { within } from './checkout-access.ts'
 import { linkedDirectory, repository } from './checkout-repair-path.ts'
-import { git, isLinkedWorktree } from './git-checkout.ts'
+import { git, isLinkedWorktree, unreachable } from './git-checkout.ts'
+import { jsonDigest } from './json-digest.ts'
 import { backupChanges } from './worktree-backup-files.ts'
 import { placementRoot } from './worktree-root.ts'
 
@@ -21,9 +22,6 @@ class UnsafeCheckout extends Data.TaggedError('UnsafeCheckout')<{
 
 const ensureSafe = (safe: boolean) =>
   safe ? Effect.void : Effect.fail(new UnsafeCheckout({ reason: 'Unavailable' }))
-
-export const revisionOf = (value: unknown) =>
-  new Bun.CryptoHasher('sha256').update(JSON.stringify(value)).digest('hex')
 
 export const checkRepository = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
@@ -51,7 +49,7 @@ const registrationIdentity = Effect.fnUntraced(function* (
     }),
   )
 
-  return revisionOf(identifiers)
+  return jsonDigest(identifiers)
 })
 
 export const archivedCheckout = Effect.fnUntraced(
@@ -103,18 +101,7 @@ const storageHead = Effect.fnUntraced(function* (
       return { branch, head }
     }
 
-    const holders = yield* git(real, [
-      'for-each-ref',
-      '--contains',
-      head,
-      '--count=1',
-      '--format=%(refname)',
-      'refs/heads',
-      'refs/remotes',
-      'refs/tags',
-    ])
-
-    if (!holders) {
+    if (yield* unreachable(real, head)) {
       return yield* new UnsafeCheckout({ reason: 'UnreachableCommits' })
     }
   }
@@ -168,7 +155,7 @@ export const storageCheckout = Effect.fnUntraced(function* (
   yield* ensureSafe(directory.dev === current.dev && Option.contains(current.ino, inode))
 
   const identity = [real, String(directory.dev), String(inode), admin]
-  const index = revisionOf(entries)
+  const index = jsonDigest(entries)
   const losses = status ? ['UncommittedChanges' as const] : []
   const inspection = { _tag: 'Inspected', head, branch, index, status, losses } as const
 
@@ -262,7 +249,7 @@ export const inspectStorage = Effect.fnUntraced(function* (
 
   const { identity, inspection, changes } = checkout
 
-  const basis = revisionOf([
+  const basis = jsonDigest([
     project,
     path,
     policy.hours,
@@ -274,7 +261,7 @@ export const inspectStorage = Effect.fnUntraced(function* (
     inspection.index,
   ])
 
-  const revision = revisionOf([basis, inspection.status, [...changes]])
+  const revision = jsonDigest([basis, inspection.status, [...changes]])
 
   return { ...checkout, revision, basis }
 })

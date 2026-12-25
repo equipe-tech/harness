@@ -116,6 +116,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0108](0108-complete-and-snooze-threads-without-archiving-them.md) | Complete and snooze threads without archiving them | Accepted |
 | [0109](0109-tell-agents-how-to-wait-and-report.md) | Tell agents how to wait and report | Accepted |
 | [0110](0110-reset-pooled-cell-vms-in-place.md) | Reset pooled cell VMs in place | Accepted |
+| [0111](0111-read-only-the-changed-workspace-rows.md) | Read only the changed workspace rows | Accepted |
 
 ## When to write an ADR
 

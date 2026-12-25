@@ -3,7 +3,6 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import {
   DeleteBackgroundCommand,
-  StopBackgroundCommands,
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
@@ -106,7 +105,6 @@ export const ThreadDetail = Schema.Struct({
   account: Schema.optionalKey(Schema.NonEmptyString),
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
-  draft: Schema.optionalKey(Schema.String),
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
@@ -295,7 +293,6 @@ export const WorkspaceRpc = RpcGroup.make(
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
-  StopBackgroundCommands,
   Rpc.make('ReportWorkspaceRecovery', {
     payload: WorkspaceRecovery,
     error: WorkspaceError,

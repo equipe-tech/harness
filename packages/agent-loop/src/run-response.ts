@@ -111,7 +111,6 @@ export const makeResponseRunner = (
   store: typeof ThreadStore.Service,
   provider: typeof ModelProvider.Service,
   project: ToolOutcomeProjection,
-  publish: (request: ModelRequest, text: string) => Effect.Effect<unknown>,
   observeQuota: typeof QuotaLedger.Service.observe,
   delegation?: WorkerDelegation,
   coordination?: ThreadCoordination['Service'],
@@ -282,8 +281,6 @@ export const makeResponseRunner = (
               }
               case 'TextDelta': {
                 produced = true
-
-                yield* publish(request, event.text)
 
                 return true
               }

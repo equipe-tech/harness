@@ -1,4 +1,5 @@
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { spawnGit } from '@harness/thread-runtime/git-executable'
 import { Effect, Redacted } from 'effect'
 
 import { localGit } from './checkout-repair-path.ts'
@@ -46,9 +47,8 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
     const child = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          Bun.spawn(
+          spawnGit(
             [
-              'git',
               '-c',
               'core.hooksPath=/dev/null',
               '-c',

@@ -59,6 +59,15 @@ export const listedProject = (catalog: ThreadCatalog['Service'], project: string
     }
   })
 
+export const catalogThread = (catalog: ThreadCatalog['Service'], id: ThreadId) =>
+  catalog.find(id).pipe(
+    Effect.mapError(unavailable),
+    Effect.flatMap(Effect.fromOption),
+    Effect.catchTag('NoSuchElementError', () =>
+      Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+    ),
+  )
+
 const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
   name: model.name,
@@ -143,17 +152,22 @@ export const localProjectFolders = (
 
           return yield* Effect.forEach(
             folders,
-            (name) => {
-              const path = join(target.directory, name)
+            (name) =>
+              Effect.gen(function* () {
+                const path = join(target.directory, name)
+                const real = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path))
+                const { git, branch } = yield* readCheckout(real)
+                const project = [path, real].find((candidate) => added.has(candidate))
 
-              return Effect.map(readCheckout(path), ({ git, branch }) => ({
-                name,
-                path,
-                git,
-                branch,
-                added: added.has(path),
-              }))
-            },
+                return {
+                  name,
+                  path,
+                  ...(project !== undefined && project !== path && { project }),
+                  git,
+                  branch,
+                  added: project !== undefined,
+                }
+              }),
             { concurrency: 16 },
           )
         })

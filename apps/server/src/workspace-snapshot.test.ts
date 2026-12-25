@@ -25,8 +25,10 @@ test('worker-backed workspace list refreshes the derived title when queued input
 
       seed.exec(`
         PRAGMA journal_mode = WAL;
+        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
         CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT
+          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
+          project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
         ) WITHOUT ROWID;
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -34,7 +36,7 @@ test('worker-backed workspace list refreshes the derived title when queued input
       `)
 
       seed.run(
-        "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt, tool_mode) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
         [threadId],
       )
 
@@ -137,23 +139,24 @@ test('renaming a project during active resolution keeps one consistent snapshot 
 
       seed.exec(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT) WITHOUT ROWID;
+        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
         CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT
+          id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
+          read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
         ) WITHOUT ROWID;
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID;
       `)
 
-      seed.run("INSERT INTO projects VALUES ('/project', 'Alpha')")
+      seed.run("INSERT INTO projects (path, name) VALUES ('/project', 'Alpha')")
 
       seed.run(
-        "INSERT INTO threads VALUES ('settled-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt, tool_mode) VALUES ('settled-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
       )
 
       seed.run(
-        "INSERT INTO threads VALUES ('active-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt, tool_mode) VALUES ('active-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
       )
 
       seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
@@ -279,8 +282,11 @@ test('readers share settled summaries but reject reused revision and checkpoint 
     using external = new Database(filename)
 
     external.exec(`
-      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, title TEXT);
-      INSERT INTO threads VALUES ('one', '/repo', 'stub', 'medium', 'Original');
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+      );
+      INSERT INTO threads (id, cwd, model, thinking, title) VALUES ('one', '/repo', 'stub', 'medium', 'Original');
     `)
 
     const { project, checkpoint } = makeWorkspaceProjectionCache(

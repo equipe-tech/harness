@@ -2,37 +2,22 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
-import type { ProviderEvent } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Stream } from 'effect'
 
+import {
+  agentLoopLayer,
+  exec,
+  responseEnded,
+  stop,
+} from '../../agent-loop/src/agent-loop.fixture.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { makeWorkToolsLayer } from './work-tools.ts'
 
-const ended: ProviderEvent = {
-  _tag: 'ResponseEnded',
-  stopReason: 'Stop',
-  unfinished: false,
-  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-}
-
-const runCell = async (code: string, cwd = process.cwd(), correction?: string) => {
-  const exec: ProviderEvent = {
-    _tag: 'ItemClosed',
-    item: {
-      _tag: 'ToolCall',
-      name: 'exec',
-      toolCallId: ToolCallId.make('run-command'),
-      arguments: { code },
-    },
-  }
-
+const runCell = (code: string, correction: string) => {
   const threadId = ThreadId.make('nested-work')
 
   const registry = makeWorkToolsLayer().pipe(
@@ -40,51 +25,41 @@ const runCell = async (code: string, cwd = process.cwd(), correction?: string) =
     Layer.provide(BunServices.layer),
   )
 
-  const layer = AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      registry,
-      ToolWorkingDirectory.layer(cwd),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      Layer.succeed(ModelSettings, {
-        model: 'fixture',
-        thinking: 'off',
-        speed: 'standard',
-        systemPrompt: 'Run the command fixture.',
-      }),
-      Layer.succeed(ModelProvider, {
-        models: [],
-        stream: ({ messages }) =>
-          messages.some((message) => message._tag === 'ToolResult')
-            ? Stream.make(ended)
-            : Stream.make(exec, ended),
-      }),
-    ]),
-    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
-  )
+  const layer = agentLoopLayer({
+    provider: Layer.succeed(ModelProvider, {
+      models: [],
+      stream: ({ messages }) =>
+        messages.some((message) => message._tag === 'ToolResult')
+          ? stop()
+          : Stream.make(exec('run-command', code), responseEnded()),
+    }),
+    settings: {
+      model: 'fixture',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Run the command fixture.',
+    },
+    registry,
+  })
 
-  const events = await Effect.runPromise(
+  return Effect.runPromise(
     Effect.gen(function* () {
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
 
       yield* loop.submit(threadId, 'Run the command.', 'Interrupt')
 
-      if (correction) {
-        yield* loop.submit(threadId, correction, 'Interrupt')
-      }
+      yield* loop.submit(threadId, correction, 'Interrupt')
 
       yield* loop.run(threadId)
 
       return yield* store.read(threadId)
     }).pipe(Effect.provide(layer), Effect.timeout('30 seconds')),
   )
-
-  return { events }
 }
 
 test('recalls the events of the calling thread from a cell', async () => {
-  const { events } = await runCell(
+  const events = await runCell(
     `
     text(await tools.recall("command"))
     text(await tools.recall({ query: "command" }))
@@ -97,7 +72,6 @@ test('recalls the events of the calling thread from a cell', async () => {
       next = page.next
     }
   `,
-    process.cwd(),
     'Use 84',
   )
 

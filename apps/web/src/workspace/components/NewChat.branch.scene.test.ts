@@ -4,9 +4,9 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const opened = ComboboxEvents.RequestedOpen({ reason: 'trigger-press' })
@@ -27,28 +27,9 @@ const restored = ChipEditor({
 const action = HtmlLocator.role('option', { name: /^Name new branch:/ })
 
 const composer = () =>
-  HtmlScene.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', {
-      quotas: {},
-      host: 'studio',
-      projects: [{ path: '/app', name: 'app' }],
-      models: [],
-      accounts: [],
-      model: 'sol',
-      thinking: 'medium',
-      speed: 'standard',
-    })
-    .loaded('checkout', {
-      project: '/app',
-      current: 'main',
-      branches: ['main'],
-      worktrees: [],
-    })
+  HtmlScene.start(NewChatNoDeps, newChatProps)
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', { ...fixtureCheckout, current: 'main', branches: ['main'] })
     .expectMount(
       ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
     )

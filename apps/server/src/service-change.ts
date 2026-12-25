@@ -3,7 +3,7 @@ import type { Database } from 'bun:sqlite'
 import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { Effect } from 'effect'
 
-import { ServiceError } from './service-manager.ts'
+import { serviceChanged, ServiceError } from './service-manager.ts'
 
 const lockFailed = () =>
   new ServiceError({
@@ -43,15 +43,7 @@ export const serviceChange = (database: string) => {
     Effect.try({
       try: () => db.query('SELECT 1 FROM service_change WHERE token = ?').get(token),
       catch: lockFailed,
-    }).pipe(
-      Effect.flatMap((current) =>
-        current
-          ? Effect.void
-          : Effect.fail(
-              new ServiceError({ message: 'The service changed. Reopen Harness and try again.' }),
-            ),
-      ),
-    ),
+    }).pipe(Effect.flatMap((current) => (current ? Effect.void : Effect.fail(serviceChanged())))),
   )
 
   return { change, confirm }

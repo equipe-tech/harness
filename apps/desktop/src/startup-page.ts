@@ -1,6 +1,17 @@
 import type { BrowserWindow } from 'electron'
 
-const document = `<!doctype html>
+const progress = {
+  restart: {
+    title: 'Restarting the background service',
+    detail: 'This can take a few minutes after an update.',
+  },
+  update: {
+    title: 'Updating your thread history',
+    detail: 'This can take a few minutes. Keep Harness open.',
+  },
+}
+
+const document = ({ title, detail }: (typeof progress)['restart']) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -16,21 +27,22 @@ const document = `<!doctype html>
   p { margin: 4px 0 0; color: light-dark(#666, #a0a0a0) }
 </style>
 <main role="status">
-  <h1>Restarting the background service</h1>
-  <p>This can take a few minutes after an update.</p>
+  <h1>${title}</h1>
+  <p>${detail}</p>
 </main>
 </html>`
 
-const page = `data:text/html;charset=utf-8,${encodeURIComponent(document)}`
+const page = (reason: keyof typeof progress) =>
+  `data:text/html;charset=utf-8,${encodeURIComponent(document(progress[reason]))}`
 
-export const showRestart = async (window: BrowserWindow) => {
+export const showProgress = async (window: BrowserWindow, reason: keyof typeof progress) => {
   const { webContents } = window
 
   try {
-    await window.loadURL(page)
+    await window.loadURL(page(reason))
 
     webContents.once('did-navigate', () => webContents.navigationHistory.clear())
   } catch (error) {
-    process.stderr.write(`Could not show the restart page: ${String(error)}\n`)
+    process.stderr.write(`Could not show the startup page: ${String(error)}\n`)
   }
 }

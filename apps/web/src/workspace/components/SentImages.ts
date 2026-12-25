@@ -5,7 +5,8 @@ import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Dialog } from 'effect/ui/kit'
+
+import { dialogFrame } from '#components/DialogFrame'
 
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
@@ -68,38 +69,27 @@ const thumbnail = (
 const enlargedImage = (h: H, attachment: InputAttachment | undefined, image: Image) => {
   const blob = loaded(image)
 
-  return Dialog(h, {
+  return dialogFrame(h, {
     key: 'enlarged-image',
-    props: { open: attachment !== undefined && blob !== undefined },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => SentImagesMessage.RequestedCloseImage(),
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div.class('dialog-host').children(
-        dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class('dialog-backdrop')),
-          dialog.viewport(h.div.class('dialog-viewport')).children(
-            attachment !== undefined &&
-              blob !== undefined &&
-              dialog
-                .popup(h.div.class('image-dialog'))
-                .attr('aria-label', attachment.name)
-                .children(
-                  dialog
-                    .close(h.button.class('image-dialog-close'))
-                    .attr('aria-label', 'Close image')
-                    .children(
-                      h.img
-                        .key(attachment.id)
-                        .attrs({ alt: attachment.name })
-                        .onMount(PreviewImage({ file: blob })),
-                    ),
-                ),
-          ),
+    open: attachment !== undefined && blob !== undefined,
+    closed: SentImagesMessage.RequestedCloseImage(),
+    popup: (dialog) =>
+      attachment !== undefined &&
+      blob !== undefined &&
+      dialog
+        .popup(h.div.class('image-dialog'))
+        .attr('aria-label', attachment.name)
+        .children(
+          dialog
+            .close(h.button.class('image-dialog-close'))
+            .attr('aria-label', 'Close image')
+            .children(
+              h.img
+                .key(attachment.id)
+                .attrs({ alt: attachment.name })
+                .onMount(PreviewImage({ file: blob })),
+            ),
         ),
-      ),
   })
 }
 

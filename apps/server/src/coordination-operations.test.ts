@@ -10,6 +10,7 @@ import {
   trackThreadRun,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import { Statement } from 'effect/sql'
 
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
@@ -200,6 +201,18 @@ test('reports only caller request progress, never questions, notifications or la
         origin: { thread, request: InputId.make('request-' + id), kind },
       })
 
+      const asked = (id: string) => ({
+        _tag: 'ThreadRequested' as const,
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('send-' + id),
+        request: InputId.make('request-' + id),
+        target,
+        text: 'Private prompt',
+        notify: false,
+      })
+
+      yield* store.appendBatch(source, [asked('job'), asked('next')])
+
       yield* store.appendBatch(target, [
         queued('other', peer),
         queued('notice', source, 'Outcome'),
@@ -255,6 +268,8 @@ test('reports only caller request progress, never questions, notifications or la
 
       const next = RunId.make('next-run')
 
+      yield* store.append(source, asked('withdrawn'))
+
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: InputId.make('next'), runId: next },
         { _tag: 'RunPaused', runId: next, reason: 'StreamFailed', message: 'Private failure' },
@@ -275,6 +290,59 @@ test('reports only caller request progress, never questions, notifications or la
           },
         ],
       })
+    }),
+  ))
+
+test('reports a request that is sent and delivered while its target is being read', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, call, store } = yield* fixture
+      const request = InputId.make('late')
+      let sent = false
+
+      const deliver = Effect.gen(function* () {
+        yield* store.append(source, {
+          _tag: 'ThreadRequested',
+          runId: RunId.make('sender'),
+          toolCallId: ToolCallId.make('send'),
+          request,
+          target,
+          text: 'Private task',
+          notify: false,
+        })
+
+        yield* store.append(target, {
+          _tag: 'InputQueued',
+          inputId: request,
+          text: 'Private task',
+          delivery: 'FollowUp',
+          attachments: [],
+          mentions: [],
+          origin: { thread: source, request, kind: 'Request' },
+        })
+      })
+
+      const deliverDuringRead: Statement.Transformer = (statement) => {
+        if (sent || !statement.compile()[0].includes("'InputWithdrawn'")) {
+          return Effect.succeed(statement)
+        }
+
+        sent = true
+
+        return deliver.pipe(
+          Effect.provideService(Statement.CurrentTransformer, undefined),
+          Effect.orDie,
+          Effect.as(statement),
+        )
+      }
+
+      expect(
+        yield* call('thread_status', { threads: [target] }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, deliverDuringRead),
+        ),
+      ).toMatchObject({ threads: [{ requests: [{ request: 'late', status: 'queued' }] }] })
+
+      expect(sent).toBe(true)
     }),
   ))
 

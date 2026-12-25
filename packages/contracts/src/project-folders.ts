@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 export const ProjectFolder = Schema.Struct({
   name: Schema.NonEmptyString,
   path: Schema.NonEmptyString,
+  project: Schema.optionalKey(Schema.NonEmptyString),
   branch: Schema.NullOr(Schema.String),
   git: Schema.Boolean,
   added: Schema.Boolean,

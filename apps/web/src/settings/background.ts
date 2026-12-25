@@ -19,29 +19,17 @@ export const backgroundLevels = {
   inputOpacity: { label: 'Input opacity', min: 0, max: 100, unit: '%' },
 } as const
 
-export type BackgroundLevel = keyof typeof backgroundLevels
-
 export const backgroundFraming = {
   zoom: { label: 'Zoom', min: 100, max: 300, unit: '%' },
   focusX: { label: 'Horizontal position', min: 0, max: 100, unit: '%' },
   focusY: { label: 'Vertical position', min: 0, max: 100, unit: '%' },
 } as const
 
-export type BackgroundFraming = keyof typeof backgroundFraming
-
 export const ditherLevels = {
   ditherSize: { label: 'Dither size', min: 1, max: 8, unit: '' },
   ditherStrength: { label: 'Dither strength', min: 0, max: 100, unit: '%' },
   ditherContrast: { label: 'Dither contrast', min: 0, max: 100, unit: '%' },
 } as const
-
-export type DitherLevel = keyof typeof ditherLevels
-
-export const ditherLevelOrder: ReadonlyArray<DitherLevel> = [
-  'ditherSize',
-  'ditherStrength',
-  'ditherContrast',
-]
 
 export const Background = Schema.Struct({
   effect: BackgroundEffect,
@@ -76,17 +64,6 @@ export const defaultBackground: Background = {
   ditherStrength: 100,
   ditherContrast: 55,
 }
-
-export const backgroundLevelOrder: ReadonlyArray<BackgroundLevel> = [
-  'brightness',
-  'blur',
-  'imageOpacity',
-  'bottomFade',
-  'overlayOpacity',
-  'inputOpacity',
-]
-
-export const backgroundFramingOrder: ReadonlyArray<BackgroundFraming> = ['zoom', 'focusX', 'focusY']
 
 export const backgroundVariables = (background: Background) => ({
   '--backdrop-brightness': `${background.brightness / 100}`,

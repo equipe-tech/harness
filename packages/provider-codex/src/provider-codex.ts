@@ -4,18 +4,14 @@ import {
   ProviderError,
   readRequestImages,
 } from '@harness/agent-loop/model-provider'
-import type {
-  ModelRequest,
-  ProviderAccountControl,
-  ProviderEvent,
-} from '@harness/agent-loop/model-provider'
-import { Clock, Data, Duration, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect'
+import type { ProviderAccountControl, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
 
 import type { SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import type { ChatGptAccess } from './chatgpt-auth.ts'
+import type { ChatGptAccess, SignedIn } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
 import { codexQuota, probeUsage } from './codex-usage.ts'
 import { ChatGptAccountId } from './credential-store.ts'
@@ -30,6 +26,12 @@ const httpDeadline = '30 seconds'
 class Unauthorized extends Data.TaggedError('Unauthorized')<{
   readonly response: HttpClientResponse.HttpClientResponse
 }> {}
+
+const providerAccount = ({ accountId, email }: SignedIn) => ({
+  provider: 'Codex' as const,
+  id: accountId,
+  label: email ?? accountId,
+})
 
 const accountError = (error: SignInFailed | SignedOut | StoreUnavailable) =>
   new ProviderError({
@@ -56,16 +58,6 @@ const authError =
           reason: error._tag === 'SignedOut' ? 'SignedOut' : 'ProviderUnavailable',
           message: `ChatGPT access failed (${error._tag}: ${error.reason}).`,
         })
-
-const accountBinding = (
-  request: ModelRequest,
-  access: ChatGptAccess,
-): Stream.Stream<ProviderEvent, ProviderError> =>
-  Option.match(request.account, {
-    onNone: () => Stream.make({ _tag: 'AccountBound', account: access.accountId }),
-    onSome: (account) =>
-      account === access.accountId ? Stream.empty : Stream.fail(accountChanged()),
-  })
 
 const rejectResponse = Effect.fnUntraced(function* (
   response: HttpClientResponse.HttpClientResponse,
@@ -182,21 +174,9 @@ const makeProvider = Effect.gen(function* () {
       auth
         .signIn({
           method: 'Browser',
-          onPrompt: (prompt) =>
-            onPrompt(
-              prompt._tag === 'Browser'
-                ? { url: prompt.url }
-                : { url: prompt.url, code: Redacted.value(prompt.userCode) },
-            ),
+          onPrompt: ({ url }) => onPrompt({ url }),
         })
-        .pipe(
-          Effect.map(({ accountId, email }) => ({
-            provider: 'Codex' as const,
-            id: accountId,
-            label: email ?? accountId,
-          })),
-          Effect.mapError(accountError),
-        ),
+        .pipe(Effect.map(providerAccount), Effect.mapError(accountError)),
     setDefault: (account) =>
       auth.setDefault(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
     signOut: (account) =>
@@ -209,13 +189,7 @@ const makeProvider = Effect.gen(function* () {
     accountControls: [accountControl],
     accounts: () =>
       auth.accounts.pipe(
-        Effect.map((accounts) =>
-          accounts.map(({ accountId, email }) => ({
-            provider: 'Codex' as const,
-            id: accountId,
-            label: email ?? accountId,
-          })),
-        ),
+        Effect.map((accounts) => accounts.map(providerAccount)),
         Effect.mapError(
           (error) =>
             new ProviderError({
@@ -244,10 +218,6 @@ const makeProvider = Effect.gen(function* () {
               Stream.unwrap(
                 auth.refreshRejectedAccess(access).pipe(
                   Effect.mapError(authError(true)),
-                  Effect.filterOrFail(
-                    (renewed) => renewed.accountId === access.accountId,
-                    accountChanged,
-                  ),
                   Effect.flatMap((renewed) => send(wire, renewed, hasImages)),
                 ),
               ).pipe(
@@ -258,7 +228,12 @@ const makeProvider = Effect.gen(function* () {
             ),
           )
 
-          return accountBinding(request, access).pipe(Stream.concat(response))
+          return bound
+            ? response
+            : Stream.concat(
+                Stream.make({ _tag: 'AccountBound' as const, account: access.accountId }),
+                response,
+              )
         }),
       ),
   })

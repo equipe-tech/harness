@@ -5,6 +5,7 @@ import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-ru
 import type { ArchiveCondition, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
+import { catalogThread } from './project-folders.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -68,17 +69,13 @@ export const lockedCatalogWrite = <A>(database: string, id: ThreadId, write: Cat
 export const coordinatorThread = (id: ThreadId) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
-    const found = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
+    const thread = yield* catalogThread(catalog, id)
 
-    if (Option.isNone(found)) {
-      return yield* new WorkspaceError({ reason: 'NotFound' })
-    }
-
-    if (found.value.coordinator !== null) {
+    if (thread.coordinator !== null) {
       return yield* new WorkspaceError({ reason: 'WorkerThread' })
     }
 
-    return found.value
+    return thread
   })
 
 export const threadArchiveLayer = (database: string) =>

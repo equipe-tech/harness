@@ -8,6 +8,8 @@ import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { fieldKeys } from '#components/Input'
+import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
@@ -131,19 +133,10 @@ const folderRow = (
             .on('input', ({ value }) => ProjectsPageMessage.EditedFolder({ folder: value }))
             .on(
               'keydown',
-              ({ key, composing }) => {
-                if (composing) {
-                  return undefined
-                }
-
-                if (key === 'Enter') {
-                  return ProjectsPageMessage.RequestedSave()
-                }
-
-                return key === 'Escape' && model.draft !== null
-                  ? ProjectsPageMessage.ResetFolder()
-                  : undefined
-              },
+              fieldKeys(
+                ProjectsPageMessage.RequestedSave(),
+                model.draft === null ? undefined : ProjectsPageMessage.ResetFolder(),
+              ),
               { preventDefault: true },
             ),
         ),
@@ -193,10 +186,7 @@ const projectRow = (h: Html.H<Message>, project: ProjectSummary) =>
       .attrs({ type: 'button', 'aria-label': `${project.name} settings` })
       .on('click', ProjectsPageMessage.PickedProject({ project: project.path }))
       .children(
-        h.span
-          .class('avatar')
-          .attr('aria-hidden', 'true')
-          .children(project.name.slice(0, 1).toUpperCase()),
+        projectAvatar(h, project.name),
         h.span
           .class('settings-row-text')
           .children(

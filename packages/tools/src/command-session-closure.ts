@@ -1,11 +1,8 @@
-import { openCommandSessions } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
-
-export { openCommandSessions }
 
 export const closeLostCommandSessions = Effect.fnUntraced(function* (
   threadId: ThreadId,

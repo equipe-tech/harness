@@ -16,6 +16,7 @@ import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
+import { taskInputId } from './worker-input-id.ts'
 
 export const thread = ThreadId.make('thread')
 
@@ -83,36 +84,59 @@ const sameProviderModel: ModelCapability = { ...stubModel, id: 'stub-mini', spee
 
 export const withOtherProvider = [stubModel, otherProviderModel, sameProviderModel]
 
-export const loopLayer = (
-  provider: Layer.Layer<ModelProvider>,
-  tools: ReadonlyArray<Tool>,
-  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
-  directories = ToolWorkingDirectory.layer(process.cwd()),
-  spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-  instructions: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> = Layer.empty,
-) => {
-  const settings = {
-    model: 'stub',
-    thinking: 'low',
-    speed: 'fast',
-    systemPrompt: 'Fixture prompt',
-  } as const
+type LoopParts<PE, PR, TE, TR> = {
+  readonly provider: Layer.Layer<ModelProvider, PE, PR>
+  readonly settings: ModelSettings['Service']
+  readonly registry?: Layer.Layer<ToolRegistry, TE, TR> | undefined
+  readonly store?: string | Layer.Layer<ThreadStore, ThreadStoreError> | undefined
+  readonly directories?: string | Layer.Layer<ToolWorkingDirectory> | undefined
+  readonly spill?: Layer.Layer<ToolOutputSpill> | undefined
+  readonly quota?: Layer.Layer<QuotaLedger> | undefined
+  readonly instructions?: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> | undefined
+}
 
-  return AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
+export const agentLoopLayer = <PE = never, PR = never, TE = never, TR = never>({
+  provider,
+  settings,
+  registry,
+  store = ':memory:',
+  directories = process.cwd(),
+  spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+  quota = QuotaLedger.discard,
+  instructions = Layer.empty,
+}: LoopParts<PE, PR, TE, TR>) =>
+  AgentLoop.layer.pipe(
+    Layer.provide(quota),
     Layer.provideMerge(
       Layer.mergeAll(
         provider,
-        ToolRegistry.layer(tools),
-        directories,
+        registry ?? ToolRegistry.layer([]),
+        typeof directories === 'string' ? ToolWorkingDirectory.layer(directories) : directories,
         spill,
-        typeof store === 'string' ? ThreadStore.sqlite(store) : store,
         Layer.succeed(ModelSettings, settings),
         instructions,
       ),
     ),
+    Layer.provideMerge(typeof store === 'string' ? ThreadStore.sqlite(store) : store),
   )
-}
+
+export const loopLayer = (
+  provider: Layer.Layer<ModelProvider>,
+  tools: ReadonlyArray<Tool>,
+  store?: string | Layer.Layer<ThreadStore, ThreadStoreError>,
+  directories?: Layer.Layer<ToolWorkingDirectory>,
+  spill?: Layer.Layer<ToolOutputSpill>,
+  instructions?: Layer.Layer<DirectoryInstructions> | Layer.Layer<never>,
+) =>
+  agentLoopLayer({
+    provider,
+    registry: ToolRegistry.layer(tools),
+    settings: { model: 'stub', thinking: 'low', speed: 'fast', systemPrompt: 'Fixture prompt' },
+    store,
+    directories,
+    spill,
+    instructions,
+  })
 
 export const loopScenario = <A, E>(
   provider: Layer.Layer<ModelProvider>,
@@ -130,6 +154,41 @@ export const loopScenario = <A, E>(
 
 export const runWithLoop = <A, E>(...args: Parameters<typeof loopScenario<A, E>>) =>
   Effect.runPromise(loopScenario(...args).pipe(Effect.timeout('30 seconds')))
+
+export const runAndRead = Effect.gen(function* () {
+  const loop = yield* AgentLoop
+  const store = yield* ThreadStore
+
+  yield* loop.run(thread)
+
+  return yield* store.read(thread)
+})
+
+export const submitAndRead = (text: string) =>
+  Effect.flatMap(AgentLoop, (loop) => loop.submit(thread, text, 'Interrupt')).pipe(
+    Effect.andThen(runAndRead),
+  )
+
+export const runTask = Effect.fnUntraced(function* (worker: ThreadId, call: string, text: string) {
+  const loop = yield* AgentLoop
+
+  yield* loop.submit(worker, text, 'Interrupt', taskInputId(ToolCallId.make(call)))
+
+  yield* loop.run(worker)
+})
+
+export const runWithDelegation = <A, E, R>(
+  provider: ReturnType<typeof scriptedProvider>,
+  delegation: Layer.Layer<R>,
+  program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
+  tools: ReadonlyArray<Tool> = [],
+  store?: Parameters<typeof loopLayer>[2],
+) =>
+  program.pipe(
+    Effect.provide(loopLayer(provider.layer, tools, store).pipe(Layer.provide(delegation))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
 
 export const testTool = (
   name: string,
@@ -167,6 +226,16 @@ export const responseEnded = (
   unfinished,
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 })
+
+export const answer =
+  (...texts: ReadonlyArray<string>) =>
+  () =>
+    Stream.make(...texts.map(assistantText), responseEnded())
+
+export const calls =
+  (...events: ReadonlyArray<() => ProviderEvent>) =>
+  () =>
+    Stream.make(...events.map((event) => event()), responseEnded('ToolUse'))
 
 export const stop = () => Stream.make(responseEnded())
 

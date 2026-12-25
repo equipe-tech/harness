@@ -1,10 +1,15 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
+import type { SqlError } from 'effect/sql/SqlError'
 
 export type ToolOutput = Schema.Json
 
 export class ToolFailure extends Data.TaggedError('ToolFailure')<{ readonly message: string }> {}
+
+export const toolFailureOr =
+  (message: string) => (error: ToolFailure | SqlError | Schema.SchemaError) =>
+    error._tag === 'ToolFailure' ? error : new ToolFailure({ message })
 
 export type ToolDefinition = {
   readonly name: string
@@ -231,17 +236,8 @@ export const catalogFileOperations = (names: ReadonlySet<string>) => {
   }
 }
 
-const lookupFileOperations =
-  (registry: Pick<ToolRegistry['Service'], 'get'>): FileOperations =>
-  ({ name, arguments: input, nested }) =>
-    Option.match(registry.get(name), {
-      onNone: () => [],
-      onSome: (tool) => tool.fileOperations(input, nested),
-    })
-
-export const registryFileOperations = (
-  registry: Pick<ToolRegistry['Service'], 'get' | 'fileOperations'>,
-) => registry.fileOperations ?? lookupFileOperations(registry)
+export const registryFileOperations = (registry: { readonly fileOperations: FileOperations }) =>
+  registry.fileOperations
 
 export class ToolRegistry extends Context.Service<
   ToolRegistry,

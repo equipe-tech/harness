@@ -3,14 +3,15 @@ import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, readSavedHistory } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
-import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
+import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
+import type { LifecycleRequest } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Predicate, Schema } from 'effect'
 import { SqlClient, SqlError } from 'effect/sql'
 
 import { authorizeOrganization } from './coordination.ts'
 import { checkCompletion, checkSnooze } from './thread-completion.ts'
-import { ensureLifecycleSchema, wakeDue } from './thread-lifecycle-wake.ts'
+import { wakeDue } from './thread-lifecycle-wake.ts'
 import { threadRunIsLive } from './thread-runtime.ts'
 
 export { checkCompletion } from './thread-completion.ts'
@@ -26,7 +27,7 @@ type Options = {
 const invalid = () => new WorkspaceError({ reason: 'InvalidSettings' })
 const stale = () => new WorkspaceError({ reason: 'Busy' })
 
-const workspaceFailure = (error: unknown) => {
+export const workspaceFailure = (error: unknown) => {
   if (error instanceof WorkspaceError) {
     return error
   }
@@ -46,8 +47,6 @@ const workspaceFailure = (error: unknown) => {
   return new WorkspaceError({ reason: 'Unavailable' })
 }
 
-const validRequest = Schema.is(LifecycleRequest)
-
 const decodeLifecycle = Schema.decodeUnknownEffect(
   Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
 )
@@ -66,10 +65,6 @@ const authorize = Effect.fnUntraced(function* (
     }
 
     return yield* authorizeOrganization(sql, source, request.id)
-  }
-
-  if ((reason && request.change._tag !== 'Complete') || (guard && !reason)) {
-    return yield* invalid()
   }
 })
 
@@ -275,10 +270,6 @@ const changeLifecycle = Effect.fnUntraced(function* (
   request: LifecycleRequest,
   options: Options,
 ) {
-  if (!validRequest(request)) {
-    return yield* invalid()
-  }
-
   yield* authorize(sql, request, options)
 
   if (options.guard) {
@@ -328,25 +319,19 @@ const changeLifecycle = Effect.fnUntraced(function* (
 export const makeThreadLifecycle = (database: string) => {
   const writer = threadDatabaseWriter(database)
 
-  const write = <A, E>(
-    changing: boolean,
-    operation: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>,
-  ) =>
-    Effect.flatMap(SqlClient.SqlClient, (sql) =>
-      Effect.andThen(
-        ensureLifecycleSchema(sql, database, changing),
-        sql.withTransaction(operation(sql)),
-      ),
-    ).pipe(Effect.provide(writer))
+  const write = <A, E>(operation: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+    Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(operation(sql))).pipe(
+      Effect.provide(writer),
+    )
 
   return {
     change: (
       request: LifecycleRequest,
       options: Options = {},
     ): Effect.Effect<ThreadLifecycle, WorkspaceError> =>
-      write(true, (sql) => changeLifecycle(sql, database, request, options)).pipe(
+      write((sql) => changeLifecycle(sql, database, request, options)).pipe(
         Effect.mapError(workspaceFailure),
       ),
-    wakeDue: () => write(false, wakeDue),
+    wakeDue: () => write(wakeDue),
   }
 }

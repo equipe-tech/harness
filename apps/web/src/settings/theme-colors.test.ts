@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
-import { Array, Schema } from 'effect'
+import { Array } from 'effect'
 
-import { builtInThemes, generatePalette, Palette, themeVariables } from './theme-colors.ts'
+import { builtInThemes, generatePalette, themeVariables } from './theme-colors.ts'
 
 const harness = Array.getUnsafe(builtInThemes, 0)
 const { light, dark } = harness
@@ -18,25 +18,22 @@ test('chooses text independently for canvas and accent on opposite sides of the 
   })
 })
 
-test('keeps unfinished color edits out of generated palettes and CSS values', () => {
-  const unsafe = '#123456); background: url(bad)'
-  const generated = generatePalette('dark', unsafe, '#f')
-  const variables = themeVariables(light, { ...dark, text: unsafe, accent: '#bada55' }, 100)
-
-  expect(Schema.is(Palette)(generated)).toBe(true)
-  expect(variables['--ink-text']).toBe('light-dark(#121212, #eeeeee)')
-  expect(variables['--control-primary']).toBe('light-dark(#1e1e1e, #bada55)')
-  expect(Object.values(variables).join('')).not.toContain('url(')
-})
-
 test('keeps untouched edges and states translucent when editing either mode', () => {
   const variables = themeVariables(
     { ...light, border: '#abcdef', sidebar: '#123456', keyword: '#226644' },
-    { ...dark, hover: '#112233', sidebarHover: '#223344', messageSurface: '#334455' },
+    {
+      ...dark,
+      accent: '#bada55',
+      hover: '#112233',
+      sidebarHover: '#223344',
+      messageSurface: '#334455',
+    },
     100,
   )
 
   expect(variables).toMatchObject({
+    '--ink-text': 'light-dark(#121212, #eeeeee)',
+    '--control-primary': 'light-dark(#1e1e1e, #bada55)',
     '--surface-frame': 'light-dark(#123456, #0a0a0a)',
     '--edge-default': 'light-dark(#abcdef, oklch(1 0 0 / 0.05))',
     '--state-hover': 'light-dark(oklch(0 0 0 / 0.04), #112233)',
@@ -47,18 +44,17 @@ test('keeps untouched edges and states translucent when editing either mode', ()
   })
 })
 
-test('clamps contrast on ink and edges without tinting the canvas', () => {
+test('applies contrast to ink and edges without tinting the canvas', () => {
   const day = { ...light, text: '#444444' }
   const night = { ...dark, text: '#bbbbbb' }
-  const low = themeVariables(day, night, 0)
-  const high = themeVariables(day, night, 200)
+  const low = themeVariables(day, night, 75)
+  const high = themeVariables(day, night, 125)
 
   expect(low['--ink-text']).toBe('light-dark(#707070, #919191)')
   expect(high['--ink-text']).toBe('light-dark(#333333, #cccccc)')
   expect(low['--edge-default']).toContain('transparent 25%')
   expect(high['--edge-default']).toContain('#ffffff 5%')
   expect(high['--surface-sheet']).toBe('light-dark(#f4f4f4, #111111)')
-  expect(themeVariables(light, dark, Number.NaN)).toEqual({})
 })
 
 test('draws a border on the line from canvas to text as translucent text, like the Harness edges', () => {

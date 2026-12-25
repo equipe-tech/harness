@@ -4,6 +4,7 @@ import { CommitId } from '@harness/contracts/pull-request'
 import type { PullRequest } from '@harness/contracts/pull-request'
 import { Cache, Effect, FileSystem, Option, Schema } from 'effect'
 
+import { header } from './checkout-changes.ts'
 import type { Candidate } from './completion-policy-facts.ts'
 import { GitFailure } from './git-checkout.ts'
 import { readGit, readGitOutput } from './git-read.ts'
@@ -92,18 +93,12 @@ const inspect = Effect.fnUntraced(function* ({ cwd, project }: Pick<Candidate, '
 
   const records = status.split('\0')
 
-  const commit = records
-    .find((line) => line.startsWith('# branch.oid '))
-    ?.slice('# branch.oid '.length)
-
-  const branch = records
-    .find((line) => line.startsWith('# branch.head '))
-    ?.slice('# branch.head '.length)
+  const commit = header(records, 'branch.oid', '(initial)')
+  const branch = header(records, 'branch.head', '(detached)')
 
   if (
     !isCommit(commit) ||
     !branch ||
-    branch === '(detached)' ||
     records.some((line) => line !== '' && !line.startsWith('# '))
   ) {
     return undefined

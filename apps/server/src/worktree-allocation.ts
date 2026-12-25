@@ -12,6 +12,7 @@ import {
   inputHash,
   removeWorktree,
   slugPart,
+  withoutMonitor,
   worktreeRegistrations,
 } from './git-checkout.ts'
 import { suggestedBranchLimit } from './workspace-name-generation.ts'
@@ -57,6 +58,7 @@ const placementToken = (owner: string = crypto.randomUUID()) => `harness-placeme
 const unchangedCheckout = (allocation: Allocation) =>
   Effect.gen(function* () {
     const status = yield* git(allocation.real, [
+      ...withoutMonitor,
       'status',
       '--porcelain',
       '--untracked-files=all',

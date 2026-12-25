@@ -5,12 +5,7 @@ import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  threadRunIsLive,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
+import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option, Queue, Result, Stream } from 'effect'
 
 import {
@@ -21,7 +16,15 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { failure, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import {
+  createThread,
+  failure,
+  pollUntil,
+  run,
+  serve,
+  threadProject,
+} from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
@@ -29,9 +32,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     const { fs, directory, database, cwd, id } = yield* threadProject
     const execution = yield* serve(database, provider)
 
-    const events = Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+    const events = savedEvents(database, id)
 
     const live = threadRunIsLive(database, id)
 
@@ -106,15 +107,7 @@ test('reports work until the last of two overlapping runs ends', async () => {
       const { database, cwd, id, execution, live } = yield* fixture(provider)
       const working = yield* Queue.unbounded<boolean>()
 
-      const other = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-        catalog.create({
-          cwd,
-          systemPrompt: 'Fixture system prompt.',
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        }),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
+      const other = yield* createThread(database, cwd)
 
       yield* execution.working.pipe(
         Stream.runForEach((state) => Queue.offer(working, state)),
@@ -141,8 +134,7 @@ test('reports work until the last of two overlapping runs ends', async () => {
 
       const afterFirst = yield* Queue.poll(working)
 
-      const otherRun = yield* Effect.flatMap(ThreadStore, (store) => store.read(other)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
+      const otherRun = yield* savedEvents(database, other).pipe(
         Effect.map((saved) => Option.getOrThrow(activeRun(saved))),
       )
 

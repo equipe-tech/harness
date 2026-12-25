@@ -1,15 +1,12 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { makeToolPipeline } from '@harness/agent-loop/tool-pipeline'
 import { ToolRegistry, ToolStopped, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
@@ -20,13 +17,14 @@ import { Deferred, Effect, Fiber, FileSystem, Layer, Schema, Stream, TxReentrant
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { agentLoopLayer, responseEnded, toolCall } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
 import { makeCommandTools } from './command-tools.ts'
-import { call, end } from './provider-events.test-utils.ts'
 import { read } from './read.ts'
 import { pollUntil } from './state-poll.test-utils.ts'
+import { withTemporaryDirectory } from './temporary-directory.test-utils.ts'
 
 const hangGuard = Effect.timeout('30 seconds')
 
@@ -63,16 +61,6 @@ const toolResult = (request: ModelRequest, id: string) => {
     : undefined
 }
 
-const withDirectory = async <A>(body: (directory: string) => Promise<A>) => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-command-tools-'))
-
-  try {
-    return await body(directory)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
-
 test('returns exit codes and combines stdout and stderr', () =>
   run(
     Effect.gen(function* () {
@@ -107,7 +95,7 @@ const sessionId = (result: Effect.Success<ReturnType<typeof CommandSessions.Serv
 }
 
 test('delivers stdin, polls only unread output, and collects the final exit once', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await run(
       Effect.gen(function* () {
         const sessions = yield* CommandSessions
@@ -154,7 +142,7 @@ test('delivers stdin, polls only unread output, and collects the final exit once
   }))
 
 test('rejects input without stdin streaming but still polls and collects the interrupted command', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await run(
       Effect.gen(function* () {
         const sessions = yield* CommandSessions
@@ -194,7 +182,7 @@ test('rejects input without stdin streaming but still polls and collects the int
   }))
 
 test('pty supports terminal programs and returns their process exit', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await run(
       Effect.gen(function* () {
         const sessions = yield* CommandSessions
@@ -263,11 +251,7 @@ test('does not expose a session to another thread and can close one thread', () 
         stopNow,
       )
 
-      if (launched._tag !== 'Running') {
-        throw new Error('Command did not yield.')
-      }
-
-      const session_id = launched.sessionId
+      const session_id = sessionId(launched)
       const otherContext = { ...context, threadId: ThreadId.make('other') }
 
       const unknown = yield* Effect.flip(
@@ -292,7 +276,7 @@ const withGrandchild = (
     readonly command: string
   }) => Promise<void>,
 ) =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const connected = Deferred.makeUnsafe<void>()
     const disconnected = Deferred.makeUnsafe<void>()
 
@@ -419,11 +403,7 @@ test('prunes the least recently used session when a thread reaches 64', () =>
           stopNow,
         )
 
-        if (result._tag !== 'Running') {
-          throw new Error('Command did not yield.')
-        }
-
-        return result.sessionId
+        return sessionId(result)
       })
 
       const background = yield* sessions.startBackground(
@@ -458,7 +438,7 @@ test('prunes the least recently used session when a thread reaches 64', () =>
   ))
 
 test('searches the working directory when rg receives no path and still supports shell pipelines', () =>
-  withDirectory(async (workingDirectory) => {
+  withTemporaryDirectory(async (workingDirectory) => {
     await writeFile(join(workingDirectory, 'sample.txt'), 'needle\n')
 
     await run(
@@ -484,7 +464,7 @@ test('searches the working directory when rg receives no path and still supports
   }))
 
 test('puts the bundled rg first even when login startup replaces PATH', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const startup = join(cwd, 'startup')
 
     await writeFile(startup, 'export PATH=/no/other/binaries\n')
@@ -517,29 +497,24 @@ const loopLayer = (
   directories = ToolWorkingDirectory.layer(cwd),
   commands = commandLayer,
 ) =>
-  AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      Layer.succeed(ModelProvider, { models: [], stream }),
-      Layer.succeed(ModelSettings, {
-        model: 'fixture',
-        thinking: 'off',
-        speed: 'standard',
-        systemPrompt: 'Run a test command.',
-      }),
-      directories,
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
-        Layer.provide(commands),
-      ),
-    ]),
-    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
-  )
+  agentLoopLayer({
+    provider: Layer.succeed(ModelProvider, { models: [], stream }),
+    settings: {
+      model: 'fixture',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Run a test command.',
+    },
+    directories,
+    registry: Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
+      Layer.provide(commands),
+    ),
+  })
 
 test.each(['resolves its working directory', 'checks its workdir'] as const)(
   'does not launch a nested command that %s after an interrupt',
   (hold) =>
-    withDirectory(async (cwd) => {
+    withTemporaryDirectory(async (cwd) => {
       const resolving = Deferred.makeUnsafe<void>()
       const release = Deferred.makeUnsafe<void>()
       const requests: Array<ModelRequest> = []
@@ -556,13 +531,13 @@ test.each(['resolves its working directory', 'checks its workdir'] as const)(
 
         if (launched === undefined) {
           return Stream.make(
-            call('exec', 'exec', {
+            toolCall('exec', 'exec', {
               code: [
                 'await tools.exec_command({ shell: "/bin/sh", login: false, cmd: ": > launched" })',
                 '  .catch((error) => text(String(error)));',
               ].join('\n'),
             }),
-            end('ToolUse'),
+            responseEnded('ToolUse'),
           )
         }
 
@@ -570,12 +545,12 @@ test.each(['resolves its working directory', 'checks its workdir'] as const)(
 
         if (cell !== undefined && toolResult(request, 'collect') === undefined) {
           return Stream.make(
-            call('wait', 'collect', { cell_id: cell, yield_time_ms: 30_000 }),
-            end('ToolUse'),
+            toolCall('wait', 'collect', { cell_id: cell, yield_time_ms: 30_000 }),
+            responseEnded('ToolUse'),
           )
         }
 
-        return Stream.make(end('Stop'))
+        return Stream.make(responseEnded('Stop'))
       }
 
       const layer = loopLayer(
@@ -651,7 +626,7 @@ const collectAfter = (
     cwd: string,
   ) => Effect.Effect<void, unknown>,
 ) =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const requests: Array<ModelRequest> = []
 
     const stream = (request: ModelRequest) => {
@@ -661,7 +636,7 @@ const collectAfter = (
 
       if (launched === undefined) {
         return Stream.make(
-          call('exec', 'launch', {
+          toolCall('exec', 'launch', {
             code: [
               `const launched = await tools.exec_command(${JSON.stringify({
                 ...shell,
@@ -672,7 +647,7 @@ const collectAfter = (
               'text(launched.session_id);',
             ].join('\n'),
           }),
-          end('ToolUse'),
+          responseEnded('ToolUse'),
         )
       }
 
@@ -687,8 +662,8 @@ const collectAfter = (
 
       if (yielded !== undefined && collected === undefined && retained === undefined) {
         return Stream.make(
-          call('wait', 'collect', { cell_id: yielded, yield_time_ms: 30_000 }),
-          end('ToolUse'),
+          toolCall('wait', 'collect', { cell_id: yielded, yield_time_ms: 30_000 }),
+          responseEnded('ToolUse'),
         )
       }
 
@@ -696,17 +671,17 @@ const collectAfter = (
         const session = /^Script completed\.\n(\d+)$/.exec(collected ?? launched)?.[1] ?? retained
 
         return Stream.make(
-          call('exec', 'write', {
+          toolCall('exec', 'write', {
             code: [
               `const written = await tools.write_stdin({ session_id: ${session}, chars: "payload\\n", yield_time_ms: 30000 });`,
               '[written.exit_code, written.original_token_count, written.output]',
             ].join('\n'),
           }),
-          end('ToolUse'),
+          responseEnded('ToolUse'),
         )
       }
 
-      return Stream.make(end('Stop'))
+      return Stream.make(responseEnded('Stop'))
     }
 
     const program = Effect.gen(function* () {
@@ -877,7 +852,7 @@ const usingPipeline = <A, E>(
 ) => run(effect.pipe(Effect.scoped, Effect.provide(ThreadStore.sqlite(':memory:'))))
 
 test('exec_command holds the exclusive lock across its yield window and returns a structured handle', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const { outcome, locked } = await usingPipeline(
       Effect.gen(function* () {
         const pipeline = yield* commandPipeline()
@@ -952,7 +927,7 @@ test('an empty poll can run while an exclusive tool holds the run lock', async (
 })
 
 test('write_stdin serializes nonempty writes with a same-run read and lets empty polls overlap', () =>
-  withDirectory(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const path = join(cwd, 'input.txt')
 
     await writeFile(path, 'file fixture\n')
@@ -1131,7 +1106,7 @@ test('prunes an eligible exited session before the oldest live session at capaci
     ]),
   )
 
-  expect(sessionToPrune(sessions)?.id).toBe(2)
+  expect(sessionToPrune(sessions, () => true)?.id).toBe(2)
 })
 
 test('reads output that straddles the head and tail without truncating it', () => {
@@ -1148,7 +1123,7 @@ test('reads output that straddles the head and tail without truncating it', () =
 })
 
 test('names a missing or non-directory workdir instead of the shell', () =>
-  withDirectory(async (directory) => {
+  withTemporaryDirectory(async (directory) => {
     await Bun.write(join(directory, 'notes.txt'), '')
 
     const failures = await run(
@@ -1218,21 +1193,20 @@ test('falls back to sh for an unsupported default shell or override', async () =
   ])
 })
 
-const withRipgrepAvailability = (available: () => boolean) =>
-  CommandSessions.layerWithEnvironment({
-    ...process.env,
-    PATH: '/no/other/binaries',
-  }).pipe(
-    Layer.provide(
-      Layer.effect(
-        FileSystem.FileSystem,
-        Effect.map(FileSystem.FileSystem, (fs) => ({
-          ...fs,
-          stat: (path) => fs.stat(available() || path !== rgPath ? path : '/no/installed/ripgrep'),
-        })),
-      ).pipe(Layer.provide(BunServices.layer)),
-    ),
-  )
+const withoutRipgrep = CommandSessions.layerWithEnvironment({
+  ...process.env,
+  PATH: '/no/other/binaries',
+}).pipe(
+  Layer.provide(
+    Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(FileSystem.FileSystem, (fs) => ({
+        ...fs,
+        stat: (path) => fs.stat(path === rgPath ? '/no/installed/ripgrep' : path),
+      })),
+    ).pipe(Layer.provide(BunServices.layer)),
+  ),
+)
 
 test('runs commands without prepending an unusable ripgrep path', async () => {
   const result = await Effect.runPromise(
@@ -1240,7 +1214,7 @@ test('runs commands without prepending an unusable ripgrep path', async () => {
       const sessions = yield* CommandSessions
 
       return yield* sessions.exec({ ...shell, cmd: 'printf "%s" "$PATH"' }, context)
-    }).pipe(Effect.provide(withRipgrepAvailability(() => false))),
+    }).pipe(Effect.provide(withoutRipgrep)),
   )
 
   expect(result).toMatchObject({ _tag: 'Exited', exitCode: 0, output: '/no/other/binaries' })

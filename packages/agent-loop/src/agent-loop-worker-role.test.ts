@@ -4,11 +4,12 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Option, Schema, Stream } from 'effect'
 
 import {
-  loopLayer,
   responseEnded,
+  runWithDelegation,
   scriptedProvider,
   stop,
   stubModel,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -62,28 +63,12 @@ const withRoles = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   roles: Layer.Layer<AgentDefinitions>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-) =>
-  program.pipe(
-    Effect.provide(
-      loopLayer(provider.layer, []).pipe(Layer.provide(Layer.merge(TaskDelegation.layer(), roles))),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+) => runWithDelegation(provider, Layer.merge(TaskDelegation.layer(), roles), program)
 
 const delegation = (id: string, extra: Record<string, string>) =>
   toolCall('delegate', id, { task: 'Check.', ...extra })
 
-const coordinate = Effect.gen(function* () {
-  const loop = yield* AgentLoop
-  const store = yield* ThreadStore
-
-  yield* loop.submit(thread, 'Delegate.', 'Interrupt')
-
-  yield* loop.run(thread)
-
-  return yield* store.read(thread)
-})
+const coordinate = submitAndRead('Delegate.')
 
 test('refuses an unknown, unsafe, or broken worker role without creating a worker', async () => {
   const looked: Array<string> = []

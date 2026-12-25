@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ditherPixels } from './background-dither.ts'
+import { ditherPixels } from './dither-pixels.ts'
 
 test('splits a flat gray into two tones along the 8 by 8 Bayer order', () => {
   const gray = new Uint8ClampedArray([

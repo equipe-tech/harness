@@ -1,16 +1,15 @@
 import { expect, test } from 'bun:test'
 
 import type { ServerStatus } from '@harness/contracts/server-status'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { GetServerStatus } from '../../queries/GetServerStatus.ts'
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { ServerPage, ServerPageNoDeps } from './ServerPage.ts'
 
 const desktop: ServerStatus = {
@@ -33,9 +32,7 @@ const links = HtmlLocator.role('link')
 test('allows refresh after a stalled initial status request times out', async () => {
   const started = Deferred.makeUnsafe<void>()
 
-  const requests = RpcGroup.make(
-    ...Array.from(WorkspaceRpc.requests.values()).filter((rpc) => rpc._tag === 'GetServerStatus'),
-  )
+  const requests = workspaceRequests('GetServerStatus')
 
   const client = workspaceHttp(requests).pipe(
     Layer.provide(

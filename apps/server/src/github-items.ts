@@ -3,6 +3,7 @@ import { Clock, Effect, Option, Schema } from 'effect'
 
 import { gitHubActor } from './github-actor.ts'
 import type { GitHubInput, GitHubTransport } from './github-graphql.ts'
+import { layerState, reviewState, statusState } from './pull-request-node.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const Author = Schema.NullOr(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String }))
@@ -23,7 +24,7 @@ const Item = Schema.Union([
     title: Schema.String,
     createdAt: Schema.String,
     author: Author,
-    pullState: Schema.String,
+    pullState: Schema.Literals(['OPEN', 'CLOSED', 'MERGED']),
     isDraft: Schema.Boolean,
     mergeable: Schema.String,
     reviewDecision: Schema.NullOr(Schema.String),
@@ -81,49 +82,23 @@ ${selections.join('\n')}
 }
 
 const checksOf = ({ commits }: PullRequest): Pull['checks'] => {
-  switch (commits.nodes[0]?.commit.statusCheckRollup?.state) {
-    case undefined:
-      return 'None'
-    case 'SUCCESS':
-      return 'Passing'
-    case 'PENDING':
-    case 'EXPECTED':
-      return 'Pending'
-    default:
-      return 'Failing'
-  }
+  const state = commits.nodes[0]?.commit.statusCheckRollup?.state
+
+  return state === undefined ? 'None' : statusState(state)
 }
 
-const reviewOf = ({ reviewDecision }: PullRequest): Pull['review'] => {
-  switch (reviewDecision) {
-    case 'APPROVED':
-      return 'Approved'
-    case 'CHANGES_REQUESTED':
-      return 'ChangesRequested'
-    case 'REVIEW_REQUIRED':
-      return 'Required'
-    default:
-      return 'None'
-  }
-}
-
-const pullState = ({ pullState: state, isDraft }: PullRequest) => {
-  if (state === 'MERGED') {
-    return 'Merged'
-  }
-
-  if (state === 'CLOSED') {
-    return 'Closed'
-  }
-
-  return isDraft ? 'Draft' : 'Open'
-}
+export const closedIssueState = (reason: string | null | undefined) =>
+  reason === 'NOT_PLANNED' || reason === 'DUPLICATE' ? 'NotPlanned' : 'Completed'
 
 const itemState = (item: Item): GitHubItemStatus['item'] => {
   const { number } = item
 
   if (item.__typename === 'PullRequest') {
-    return { _tag: 'PullRequest', number, state: pullState(item) }
+    return {
+      _tag: 'PullRequest',
+      number,
+      state: layerState({ state: item.pullState, isDraft: item.isDraft }),
+    }
   }
 
   if (item.issueState === 'OPEN') {
@@ -133,10 +108,7 @@ const itemState = (item: Item): GitHubItemStatus['item'] => {
   return {
     _tag: 'Issue',
     number,
-    state:
-      item.stateReason === 'NOT_PLANNED' || item.stateReason === 'DUPLICATE'
-        ? 'NotPlanned'
-        : 'Completed',
+    state: closedIssueState(item.stateReason),
   }
 }
 
@@ -155,7 +127,7 @@ const statusOf = (item: Item, checkedAt: number): GitHubItemStatus | null => {
             ? null
             : {
                 checks: checksOf(item),
-                review: reviewOf(item),
+                review: reviewState(item.reviewDecision),
                 conflict: item.mergeable === 'CONFLICTING',
                 queued: item.isInMergeQueue,
                 additions: item.additions,

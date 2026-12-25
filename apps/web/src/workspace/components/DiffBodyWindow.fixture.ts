@@ -1,4 +1,4 @@
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { BrowserHost, Html } from 'effect/ui/html'
 
 import { DiffBodyWindow } from './DiffBodyWindow.ts'
@@ -27,8 +27,4 @@ const Files = Html.component({
     ),
 })
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(Files, {}, document.body)
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+BrowserHost.mount(Files, {}, document.body).pipe(Layer.launch, Effect.runFork)

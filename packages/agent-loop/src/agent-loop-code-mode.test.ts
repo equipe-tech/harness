@@ -1,18 +1,18 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
-import type { Scope } from 'effect'
 
 import {
   handle,
-  loopLayer,
   responseEnded,
+  runWithLoop,
   scriptedProvider,
   signal,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -22,20 +22,6 @@ import type { HostMessage } from './cell-protocol.ts'
 import { CellWorkerFactory } from './cell-runtime.ts'
 import { ProviderError } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
-
-const withLoop = <A, E>(
-  provider: ReturnType<typeof scriptedProvider>,
-  tools: Parameters<typeof loopLayer>[1],
-  program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
-  database?: string,
-) =>
-  Effect.runPromise(
-    program.pipe(
-      Effect.scoped,
-      Effect.provide(loopLayer(provider.layer, tools, database)),
-      Effect.timeout('30 seconds'),
-    ),
-  )
 
 test('yields on input, preserves nested locks and events, and replays only cell output', async () => {
   const readersReady = Deferred.makeUnsafe<void>()
@@ -91,8 +77,8 @@ test('yields on input, preserves nested locks and events, and replays only cell 
     run: () => signal(checkpoint).pipe(Effect.as(null)),
   })
 
-  const { beforeRelease, events } = await withLoop(
-    provider,
+  const { beforeRelease, events } = await runWithLoop(
+    provider.layer,
     [scan, change, marker],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -213,8 +199,8 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
       signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('collected')),
   })
 
-  await withLoop(
-    requests,
+  await runWithLoop(
+    requests.layer,
     [nested],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -271,19 +257,10 @@ test('bounds the nested arguments and results committed by one cell', async () =
     run: () => Effect.succeed('y'.repeat(3 * 1024 * 1024)),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [write, read],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Run the bounded cell.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
+    submitAndRead('Run the bounded cell.'),
   )
 
   expect(
@@ -353,8 +330,8 @@ test.each([
     run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('retained')),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [hold],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -432,8 +409,8 @@ test.each([
       run: () => signal(spinning).pipe(Effect.as('entered')),
     })
 
-    const events = await withLoop(
-      provider,
+    const events = await runWithLoop(
+      provider.layer,
       [hold, enter],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
@@ -579,8 +556,8 @@ test('bounds cancellation when a cell worker never closes and reuses all eight s
       }),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [hold],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -637,95 +614,91 @@ test('bounds cancellation when a cell worker never closes and reuses all eight s
 })
 
 const recoverCrashedCell = async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-crashed-cell-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-crashed-cell-'))
 
-  const database = join(directory, 'thread.sqlite')
-  const marker = join(directory, 'marker')
+  const database = join(directory.path, 'thread.sqlite')
+  const marker = join(directory.path, 'marker')
 
-  try {
-    const fixture = new URL('./agent-loop-crash.fixture.ts', import.meta.url)
+  const fixture = new URL('./agent-loop-crash.fixture.ts', import.meta.url)
 
-    const child = Bun.spawn([process.execPath, fixture.pathname, database, marker], {
-      stderr: 'inherit',
-    })
+  const child = Bun.spawn([process.execPath, fixture.pathname, database, marker], {
+    stderr: 'inherit',
+  })
 
-    await child.exited
+  await child.exited
 
-    let original = ''
+  let original = ''
 
-    const provider = scriptedProvider([
-      ({ messages }) => {
-        original = handle(messages)
+  const provider = scriptedProvider([
+    ({ messages }) => {
+      original = handle(messages)
 
-        return Stream.make(
-          toolCall('wait', 'collect', { cell_id: original }),
-          responseEnded('ToolUse'),
-        )
-      },
-      () => {
-        const replay = (id: string, replay_code: string) =>
-          toolCall('wait', id, { cell_id: original, replay_code })
+      return Stream.make(
+        toolCall('wait', 'collect', { cell_id: original }),
+        responseEnded('ToolUse'),
+      )
+    },
+    () => {
+      const replay = (id: string, replay_code: string) =>
+        toolCall('wait', id, { cell_id: original, replay_code })
 
-        return Stream.make(
-          replay(
-            'recover',
-            '[api(), typeof store, typeof load, await tools.read({path:"before.txt"})]',
-          ),
-          replay('different', 'await tools.read({path:"after.txt"}).catch(() => "wrong")'),
-          replay('unused', '42'),
-          replay('forbidden', 'await tools["write-marker"]({})'),
-          toolCall('wait', 'invalid', { cell_id: original, replay_code: '42', terminate: true }),
-          toolCall('wait', 'other', { cell_id: 'unknown', replay_code: '42' }),
-          responseEnded('ToolUse'),
-        )
-      },
-      () =>
-        Stream.make(
-          toolCall('wait', 'pause-replay', {
-            cell_id: original,
-            replay_code: 'await tools.read({path:"before.txt"}); for (;;) {}',
-            yield_time_ms: 0,
-          }),
-          responseEnded('ToolUse'),
+      return Stream.make(
+        replay(
+          'recover',
+          '[api(), typeof store, typeof load, await tools.read({path:"before.txt"})]',
         ),
-      ({ messages }) =>
-        Stream.make(
-          toolCall('wait', 'stop-replay', { cell_id: handle(messages), terminate: true }),
-          responseEnded('ToolUse'),
-        ),
-      stop,
-    ])
+        replay('different', 'await tools.read({path:"after.txt"}).catch(() => "wrong")'),
+        replay('unused', '42'),
+        replay('forbidden', 'await tools["write-marker"]({})'),
+        toolCall('wait', 'invalid', { cell_id: original, replay_code: '42', terminate: true }),
+        toolCall('wait', 'other', { cell_id: 'unknown', replay_code: '42' }),
+        responseEnded('ToolUse'),
+      )
+    },
+    () =>
+      Stream.make(
+        toolCall('wait', 'pause-replay', {
+          cell_id: original,
+          replay_code: 'await tools.read({path:"before.txt"}); for (;;) {}',
+          yield_time_ms: 0,
+        }),
+        responseEnded('ToolUse'),
+      ),
+    ({ messages }) =>
+      Stream.make(
+        toolCall('wait', 'stop-replay', { cell_id: handle(messages), terminate: true }),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
 
-    const historical = testTool('read', {
-      lockMode: 'shared',
-      run: () => Effect.succeed('live data must not be read'),
-    })
+  const historical = testTool('read', {
+    lockMode: 'shared',
+    run: () => Effect.succeed('live data must not be read'),
+  })
 
-    const nestedTool = testTool('write-marker', {
-      lockMode: 'exclusive',
-      run: () => Effect.die('The interrupted tool was replayed.'),
-    })
+  const nestedTool = testTool('write-marker', {
+    lockMode: 'exclusive',
+    run: () => Effect.die('The interrupted tool was replayed.'),
+  })
 
-    const events = await withLoop(
-      provider,
-      [nestedTool, historical],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
+  const events = await runWithLoop(
+    provider.layer,
+    [nestedTool, historical],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
 
-        yield* loop.run(thread)
+      yield* loop.run(thread)
 
-        yield* loop.run(thread)
+      yield* loop.run(thread)
 
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+      return yield* store.read(thread)
+    }),
+    database,
+  )
 
-    return { events, provider }
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  return { events, provider }
 }
 
 describe('after a cell host crash', () => {

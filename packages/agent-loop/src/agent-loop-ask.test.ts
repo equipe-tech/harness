@@ -12,6 +12,7 @@ import {
   runWithLoop,
   scriptedProvider,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -227,16 +228,10 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
   })
 
   const saved = await Effect.runPromise(
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Check available tools.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }).pipe(Effect.provide(loopLayer(provider.layer, [reserved])), Effect.timeout('30 seconds')),
+    submitAndRead('Check available tools.').pipe(
+      Effect.provide(loopLayer(provider.layer, [reserved])),
+      Effect.timeout('30 seconds'),
+    ),
   )
 
   expect(projectPendingQuestion(saved)).toMatchObject({
@@ -254,13 +249,7 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
 })
 
 test('rejects a continuation while a question waits and leaves the history unchanged', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('ask', 'ask-color', { questions: [{ question: 'Which color?' }] }),
-        responseEnded('ToolUse'),
-      ),
-  ])
+  const provider = scriptedProvider([askOnce])
 
   const { rejection, before, after } = await runWithLoop(
     provider.layer,
@@ -283,7 +272,7 @@ test('rejects a continuation while a question waits and leaves the history uncha
     }),
   )
 
-  expect(projectPendingQuestion(before)?.toolCallId).toBe(ToolCallId.make('ask-color'))
+  expect(projectPendingQuestion(before)?.toolCallId).toBe(ToolCallId.make('ask-place'))
   expect(rejection._tag).toBe('ContinuationRejected')
   expect(after).toEqual(before)
 })

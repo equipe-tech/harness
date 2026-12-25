@@ -1,6 +1,11 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { InputAttachment } from '@harness/contracts/input-attachment'
-import { CreateThread, ProjectChoice, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import {
+  CreateThread,
+  hasInputContent,
+  ProjectChoice,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import type {
   NewChat as NewChatData,
   ProjectCheckout,
@@ -17,7 +22,6 @@ import {
   attachmentDraftFields,
   attachmentFailureCopy,
   FileRejections,
-  hasSendableContent,
   ImageKey,
   isUploading,
   limitNotice,
@@ -42,6 +46,7 @@ import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread } from './sidebar-selection.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
+import { currentWorkspace } from './workspace-connection.ts'
 
 const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
@@ -207,12 +212,7 @@ export const chosenProject = (
 type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 export const confirmedThreads = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.waiting &&
-  !workspace.value.preview &&
-  !workspace.value.reconnecting
-    ? workspace.value.threads
-    : undefined
+  currentWorkspace(workspace)?.value.threads
 
 export const currentGroup = (
   threads: ReadonlyArray<ThreadSummary>,
@@ -251,7 +251,7 @@ export const groupTarget = (
   }
 }
 
-type NewChatLoaded = {
+export type NewChatLoaded = {
   readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
   readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
 }
@@ -396,11 +396,8 @@ export const modelSettings = (data: NewChatData, chosen: ChosenModel) => {
 
 export const retriedCreate = inputRetry(CreateThread)
 
-export const sendBlocked = (model: NewChatModel, available: boolean) =>
-  !available ||
-  model.sending ||
-  isUploading(model) ||
-  !hasSendableContent({ text: model.message.text, images: model.images })
+export const sendBlocked = (model: NewChatModel) =>
+  model.sending || isUploading(model) || !hasInputContent(model.message.text, model.images.length)
 
 export const projectHint = (projects: ReadonlyArray<ProjectChoice>, project: ProjectChoice) =>
   projects.filter(({ name }) => name === project.name).length > 1

@@ -9,7 +9,7 @@ import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
@@ -142,11 +142,7 @@ export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
   projects: {
     query: GetNewChat,
-    args: ({
-      queries,
-    }: {
-      readonly queries: { readonly workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError> }
-    }) => (hasNoThreads(queries.workspace) ? {} : undefined),
+    args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
   },
   thread: {
     query: GetThread,
@@ -205,44 +201,22 @@ export const workspaceQueries = {
   },
   inboxPreviews: {
     query: GetInboxPreviews,
-    args: (scope: QueueScope) => previewArgs(scope),
+    args: (scope: AppScope) => previewArgs(scope),
   },
   files: {
     query: SearchFiles,
     dropPrevious: true as const,
     debounce: fileSearchDebounce,
-    args: ({
-      model,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly queries: {
-        readonly thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
-      }
-    }) => threadFileSearch(model, queries.thread),
+    args: ({ model, queries }: AppScope) => threadFileSearch(model, queries.thread),
   },
   skills: {
     query: ListSkills,
     dropPrevious: true as const,
-    args: ({
-      model,
-      queries,
-    }: {
-      readonly model: AppModel
-      readonly queries: {
-        readonly thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
-      }
-    }) => threadSkillList(model, queries.thread),
+    args: ({ model, queries }: AppScope) => threadSkillList(model, queries.thread),
   },
 }
 
-type QueueScope = {
-  readonly model: AppModel
-  readonly props: { readonly selected: ThreadId | null }
-  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
-}
-
-export const triageQueue = ({ model, props, queries: { workspace, thread } }: QueueScope) => {
+export const triageQueue = ({ model, props, queries: { workspace, thread } }: AppScope) => {
   if (!AsyncResult.isSuccess(workspace)) {
     return []
   }
@@ -253,7 +227,7 @@ export const triageQueue = ({ model, props, queries: { workspace, thread } }: Qu
   return attentionQueue(sidebarLists(shown, model.archives).live, model.keptResult)
 }
 
-const previewArgs = (scope: QueueScope) => {
+const previewArgs = (scope: AppScope) => {
   const { model, queries } = scope
 
   if (

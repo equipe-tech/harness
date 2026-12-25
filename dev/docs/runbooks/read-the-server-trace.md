@@ -7,7 +7,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 - The trace belongs to the database of the server you ask about. Set `HARNESS_DATABASE` to that database when it is not `~/.harness/threads.sqlite`.
 - Only the user who runs the server can read the trace file.
-- The trace holds command text, working directories, thread IDs, and SQL statement text. Do not paste it into a public issue without reading it first.
+- The trace holds thread IDs, tool call IDs, and SQL statement text. Traces from older versions also hold command text and working directories. Do not paste it into a public issue without reading it first.
 
 ## Steps
 
@@ -24,7 +24,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
    - **Browser workspace recoveries** appears only with valid reports. It groups by detected cause and verified outcome (`Snapshot`, `Delta` or `Synchronized`). Compare the report count, prior connected p50 and recovery p50/p95/max. Durations come from the browser, not the duration of the HTTP handler. Values at the seven-day cap are lower bounds.
    - **Tokens by model** totals the prompt, cache read, cache write, the one-hour part of the cache write, uncached input, and output of each model, with the cache hit rate. `REWRITTEN` counts cache writes beyond the growth of the prompt since the previous response of the same thread. A high value means the provider wrote an unchanged prefix again, because the cache expired or the prefix changed. A `1H WRITE` below `CACHE WRITE` means part of the cache used the five-minute TTL.
    - **Threads by prompt tokens** lists the five threads with the largest prompt totals, their largest single prompt, hit rate, and rewritten tokens.
-   - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
+   - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, and the tool call. The command itself is in that call in the thread's history. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
    - **Server vitals** gives the server RSS, heap, CPU, loop lag and stalls, the host load, the lowest free space on the database volume, and the peak RSS per child group. The `command` group sums the concurrent processes of each command tree.
    - **Persisted history writes** counts one `ThreadStore.write` per SQLite append transaction, not per row. Commit latency p95 is the nearest-rank duration of successful transactions, including waiting for the writer and committing. Throughput is the number of events in successful transactions divided by the observed wall-clock seconds in the summary header, including idle time. A batch of five contributes five events but only one latency sample. Failed and interrupted writes are separate counts and contribute no events. Writes are selected by completion time. A zero-length window has no rate; a window with no commits has no commit p95. Older traces have no write spans, and dropped or rotated records can undercount writes.
 
@@ -159,9 +159,7 @@ bun apps/server/scripts/benchmark-event-storage.ts --histories history,small --t
 
 Use `history` for the existing thread workload and `small` for short messages. Compare `repeat` and `distinct` for repeated and unique 24 KiB tool replies. To supply a controlled workload, use `--fixture path.json` or `--fixture -` for stdin. Provide a nonempty JSON array of objects with a numeric `turn` and a nonempty `events` array of current `ThreadEventData` values. Each object represents one transaction. The benchmark assigns sequences and timestamps and creates a disposable database per sample.
 
-Compare `inline-json` (the original four-column layout), `outputs-raw` (uncompressed UTF-8 in a BLOB) and `outputs-zstd` (the server's append function). The [server](../adr/0089-compress-large-tool-results.md) compresses eligible completed text replies of at least 1 KiB when the frame and metadata together save space. The remaining variants store a JSON projection for SQL queries plus a separate block per event (`row-zstd`) or transaction (`batch-json`, `batch-zstd`, `jsc-zstd`, `gate`, `gate-zstd`). The benchmark checks receipts, complete and partial reads, selected SQL fields, workspace state and SQLite integrity.
-
-The two gate variants implement a subset of Nanocode GateLog v1 from `crates/core/gatelog/src/wire.rs` at `3696f9d069d909a8cd77fb647b86383547f956df`. They use the fixed session key for `harness-storage`, 32-bit positions, native blocks for Harness events and inline text results. They omit custom compression dictionaries, content references, deltas and snapshots. Keep all experimental formats confined to the benchmark.
+Compare `inline-json` (the original four-column layout) and `outputs-zstd` (the server's append function). The [server](../adr/0089-compress-large-tool-results.md) compresses eligible completed text replies of at least 1 KiB when the frame and metadata together save space. The benchmark checks receipts, complete and partial reads, selected SQL fields, workspace state and SQLite integrity.
 
 Read one JSON line per workload. The benchmark warms each format once and rotates execution order. Compare `appendMs` through commit and `checkpointMs` separately. Automatic checkpoints stay off so `walBytes` measures the accumulated WAL before truncation. `databaseBytes` includes schema and indexes after the checkpoint. Neither metric counts physical SSD writes.
 
@@ -183,10 +181,6 @@ The script commits the synthetic workload through the server database workers an
 `interleaved` alternates the order of the two reads after seven warmup pairs. Each read creates an empty history cache on existing workers. `isolated` uses a new Bun process per read and alternates the order across pairs. Both time `readForRun` through projection, excluding startup, migrations, connection setup and result checks. The OS page cache can stay warm. `warmMs` measures the same cache at the tip. `suffixMs` measures the existing cache with new work. Report the median, p95, paired wins and CPU time together. `speedup` divides the two latency medians. `pairedSavingsMs` subtracts the checkpoint time from the replay time within each pair. A positive value favors the checkpoint. Check both when host load varies.
 
 Heap and process footprint deltas use forced garbage collection with the read result still reachable. Process memory can decrease during a trial. `snapshotMs` measures the explicit checkpoint write. File sizes after WAL truncation and WAL lengths before truncation describe SQLite storage. They cannot measure physical SSD writes.
-
-### Compare streaming edits
-
-Run `bun apps/server/scripts/benchmark-streaming-offset.ts` to compare the previous linear scan with the thread watcher's current scan. Both receive the same texts with 513 and 65,537 shared UTF-16 code units. The benchmark checks the offset of an append, an emoji replacement and a retraction to 100 units. It alternates the order of the scans and reports nanoseconds per call over 12 samples after two warmups. These timings cover only the search for the first changed offset.
 
 ### Compare thread frames
 

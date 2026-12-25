@@ -4,10 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Effect, Exit, FileSystem, Option, Redacted, Scope, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
 import {
@@ -15,6 +12,7 @@ import {
   imageSha256,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { access, workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
@@ -22,24 +20,22 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
 const id = ThreadId.make('dossier-review')
-const access = Redacted.make('workspace-test-token')
 
 const pendingId = ThreadId.make('pending-draft')
 
 const seedCatalog = (db: Database) => {
-  db.run(
-    'CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT)',
-  )
+  db.run(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT,
+      project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+    );
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+  `)
 
-  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
-    id,
-    '/work/cases',
-    'private system prompt',
-    'gpt-6.2-sol',
-    'high',
-    'standard',
-    'code',
-  ])
+  db.run(
+    'INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [id, '/work/cases', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
+  )
 }
 
 const seedDatabase = (filename: string) => {
@@ -51,15 +47,10 @@ const seedDatabase = (filename: string) => {
     'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence))',
   )
 
-  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
-    pendingId,
-    '/work/drafts',
-    'private system prompt',
-    'gpt-6.2-sol',
-    'high',
-    'standard',
-    'code',
-  ])
+  db.run(
+    'INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [pendingId, '/work/drafts', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
+  )
 
   db.run('INSERT INTO thread_events VALUES (?, ?, ?)', [
     pendingId,
@@ -199,6 +190,51 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
+const pageScripts = async () => {
+  const transpiler = new Bun.Transpiler({ loader: 'js' })
+  const scripts = new Map<string, string>()
+  const waiting = [new URL('/main.js', url).href]
+
+  for (let href = waiting.pop(); href !== undefined; href = waiting.pop()) {
+    if (!scripts.has(href)) {
+      const script = await fetch(href)
+
+      const text = await script.text()
+
+      scripts.set(href, text)
+
+      waiting.push(
+        ...transpiler.scanImports(text).map(({ path }) => new URL(path, script.url).href),
+      )
+    }
+  }
+
+  return scripts
+}
+
+test('serves the code highlighter only as a worker that the page policy allows', async () => {
+  const [page, scripts, worker] = await Promise.all([
+    fetch(url),
+    pageScripts(),
+    fetch(new URL('/highlight-worker.js', url)),
+  ])
+
+  const grammar = 'source.shell'
+
+  expect(page.headers.get('content-security-policy')?.split('; ')).toContain("script-src 'self'")
+  expect(worker.status).toBe(200)
+  expect(worker.headers.get('content-type')).toContain('javascript')
+  expect(worker.headers.get('cache-control')).toBe('no-cache')
+
+  expect(await worker.text()).toContain(grammar)
+
+  expect(scripts.size).toBeGreaterThan(1)
+
+  for (const text of scripts.values()) {
+    expect(text.includes(grammar)).toBe(false)
+  }
+})
+
 test('serves bundled notification audio and limits playback to the app origin', async () => {
   const [page, script] = await Promise.all([fetch(url), fetch(new URL('/main.js', url))])
 
@@ -217,26 +253,73 @@ test('serves bundled notification audio and limits playback to the app origin', 
   }
 })
 
-test('reads saved thread history without pending input or tool outputs', async () => {
-  const result = await Effect.gen(function* () {
-    const http = Layer.effect(
-      HttpClient.HttpClient,
-      Effect.map(
-        HttpClient.HttpClient,
-        HttpClient.mapRequest(
-          HttpClientRequest.setHeaders({
-            Origin: url.origin,
-            Authorization: `Bearer ${Redacted.value(access)}`,
-          }),
-        ),
-      ),
-    ).pipe(Layer.provide(FetchHttpClient.layer))
+test('revalidates a stored client file without sending it again', async () => {
+  for (const path of ['/main.js', '/styles.css', '/geist.woff2']) {
+    const address = new URL(path, url)
 
-    const protocol = RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
-      Layer.provide([http, RpcSerialization.layerJson]),
+    const first = await fetch(address)
+
+    const tag = first.headers.get('etag') ?? ''
+
+    expect((await first.bytes()).byteLength).toBeGreaterThan(0)
+
+    const stored = await fetch(address, { headers: { 'If-None-Match': tag } })
+
+    expect(stored.status).toBe(304)
+    expect(stored.headers.get('etag')).toBe(tag)
+    expect(stored.headers.get('cache-control')).toBe('no-cache')
+
+    expect(stored.headers.get('content-security-policy')).toBe(
+      first.headers.get('content-security-policy'),
     )
 
-    const client = yield* RpcClient.make(WorkspaceRpc).pipe(Effect.provide(protocol))
+    expect(stored.headers.get('x-content-type-options')).toBe('nosniff')
+
+    const head = await fetch(address, { method: 'HEAD' })
+
+    expect(head.headers.get('etag')).toBe(tag)
+    expect(head.headers.get('cache-control')).toBe('no-cache')
+  }
+})
+
+test('keeps the page out of the browser cache', async () => {
+  const page = await fetch(url)
+
+  expect(page.headers.get('cache-control')).toBe('no-store')
+})
+
+test('refuses an outdated If-Match with the headers of an error response', async () => {
+  const address = new URL('/main.js', url)
+  const outdated = { 'If-Match': '"older"' }
+
+  const response = await fetch(address, { headers: outdated })
+
+  expect(response.status).toBe(412)
+
+  expect(await response.text()).toBe('')
+
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+
+  const foreign = await fetch(address, { headers: { ...outdated, Host: 'example.test' } })
+
+  expect(foreign.status).toBe(403)
+})
+
+test('refuses another host before it confirms a stored file', async () => {
+  const response = await fetch(new URL('/main.js', url), {
+    headers: { Host: 'example.test', 'If-None-Match': '*' },
+  })
+
+  expect(response.status).toBe(403)
+  expect(response.headers.get('etag')).toBeNull()
+  expect(response.headers.get('cache-control')).toBe('no-store')
+})
+
+test('reads saved thread history without pending input or tool outputs', async () => {
+  const result = await Effect.gen(function* () {
+    const client = yield* workspaceClient(url)
 
     const workspace = yield* workspaceStream(url, (live) =>
       live.WatchWorkspace(undefined, {

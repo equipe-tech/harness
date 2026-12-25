@@ -140,14 +140,8 @@ test('keeps a reused branch name from bringing back an old pull request and reme
 test('keeps an unlinked pull request hidden after a restart', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/dismissed')
-      const head = yield* commit(cwd, 'dismissed')
-
-      yield* push(cwd, 'feat/dismissed')
-
-      const id = yield* thread(cwd)
-      const github = fakeGitHub()
+      const { database, pushedThread } = yield* server()
+      const { head, id, github } = yield* pushedThread('feat/dismissed')
       const target = { owner: 'acme', name: 'widgets', number: 13 }
 
       github.world.set(13, pullRequest(13, 'feat/dismissed', head))
@@ -209,14 +203,8 @@ test('links a pull request of the parent repository from a fork that was never r
 test('follows the branch of a renamed repository whose remote keeps the old name', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/renamed')
-      const head = yield* commit(cwd, 'renamed')
-
-      yield* push(cwd, 'feat/renamed')
-
-      const id = yield* thread(cwd)
-      const github = fakeGitHub()
+      const { database, pushedThread } = yield* server()
+      const { head, id, github } = yield* pushedThread('feat/renamed')
       const renamed = { owner: 'acme', name: 'gadgets' }
 
       github.renames.set('acme/widgets', renamed)
@@ -464,14 +452,8 @@ test.each([
 test('keeps the workspace journal and the saved badges across a restart', () =>
   run(
     Effect.gen(function* () {
-      const { database, project, thread, catalog } = yield* server()
-      const cwd = yield* worktree(project, 'feat/kept')
-      const head = yield* commit(cwd, 'kept')
-
-      yield* push(cwd, 'feat/kept')
-
-      const id = yield* thread(cwd)
-      const github = fakeGitHub()
+      const { database, catalog, pushedThread } = yield* server()
+      const { head, id, github } = yield* pushedThread('feat/kept')
 
       github.world.set(11, pullRequest(11, 'feat/kept', head))
 
@@ -531,15 +513,9 @@ test('keeps the workspace journal and the saved badges across a restart', () =>
 test('keeps the last state while GitHub limits reads and retries after other failures', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, thread } = yield* server()
-      const cwd = yield* worktree(project, 'feat/held')
-      const head = yield* commit(cwd, 'held')
-
-      yield* push(cwd, 'feat/held')
-
-      const id = yield* thread(cwd)
+      const { database, project, thread, pushedThread } = yield* server()
+      const { head, id, github } = yield* pushedThread('feat/held')
       const onDefault = yield* thread(project)
-      const github = fakeGitHub()
 
       github.world.set(12, pullRequest(12, 'feat/held', head))
 

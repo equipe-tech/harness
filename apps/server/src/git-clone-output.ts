@@ -13,12 +13,6 @@ type CloneStep = {
   readonly total: number
 }
 
-export const splitOutput = (pending: string, chunk: string) => {
-  const parts = `${pending}${chunk}`.split(/\r\n|\r|\n/u)
-
-  return { lines: parts.slice(0, -1), pending: parts.at(-1) ?? '' }
-}
-
 export const cloneStep = (line: string): Option.Option<CloneStep> => {
   const match = progressLine.exec(line.trim())
 

@@ -4,12 +4,12 @@ import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { counted } from '../count-label.ts'
 import { waitingForReview } from '../pull-request-action.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
 import { stateNames } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import type { Tone } from '../pull-request-verdict.ts'
-import { requestFor } from '../pull-request-view.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
 import { outbound } from './ExternalLink.ts'
 import { pullRequestChecks } from './PullRequestChecks.ts'
@@ -39,7 +39,7 @@ const reviewFact = (
 ): CardFact | undefined => {
   const text = [
     review === 'Required' && waiting === waitingForReview ? undefined : reviewNames[review],
-    unresolved > 0 && `${unresolved} unresolved ${unresolved === 1 ? 'comment' : 'comments'}`,
+    unresolved > 0 && counted(unresolved, 'unresolved comment'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -120,9 +120,11 @@ export const pullRequestCard = <M>(
   const { owner, name, number, title, url, state, stack, additions, deletions } = pullRequest
   const place = placeText(linked)
 
-  const failed = (['Ready', 'Merge', 'Unlink', 'Refresh'] as const)
-    .map((kind) => requestFor(view, pullRequestKey(pullRequest), kind))
-    .find((request) => request?.status === 'Failed')
+  const failures = view.requests.filter(
+    (request) => request.pullRequest === pullRequestKey(pullRequest) && request.status === 'Failed',
+  )
+
+  const failed = failures.findLast(({ kind }) => kind !== 'Refresh') ?? failures[0]
 
   const current = [
     h.div

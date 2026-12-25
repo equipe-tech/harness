@@ -2,22 +2,15 @@ import { expect, test } from 'bun:test'
 
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, ToolCallId } from '@harness/contracts/ids'
-import { AttachmentId } from '@harness/contracts/input-attachment'
 
 import { imageAttachment } from '../../agent-loop/src/attachment.fixture.ts'
 import { labeledHistory, structuredHistory } from './history-import.ts'
+import { user } from './provider-claude.fixture.ts'
 
 const model = 'claude-haiku-4-5-20251001'
 
 const response = (id: string, ...items: ReadonlyArray<ResponseItem>) =>
   ({ _tag: 'ModelResponse', responseId: ResponseId.make(id), items }) as const
-
-const earlierPrompt = {
-  _tag: 'UserMessage',
-  attachments: [],
-  mentions: [],
-  text: 'Start at 16.',
-} as const
 
 const prompt = {
   _tag: 'UserMessage',
@@ -35,12 +28,7 @@ const keptReasoning = response('cut-thinking', {
 const keptText = response('cut-text', { _tag: 'AssistantText', text: '17 is prime.' })
 const retryAnswer = response('retry', { _tag: 'AssistantText', text: 'The answer is 17.' })
 
-const nextPrompt = {
-  _tag: 'UserMessage',
-  attachments: [],
-  mentions: [],
-  text: 'And after that?',
-} as const
+const nextPrompt = user('And after that?')
 
 const cache = { type: 'ephemeral', ttl: '1h' } as const
 
@@ -168,16 +156,11 @@ test('imports images inside the tool result and omits them from unstructured rep
 })
 
 test('keeps the image next to its user message in labeled history', () => {
-  const image = {
-    id: AttachmentId.make('0'.repeat(64)),
-    sha256: '0'.repeat(64),
-    name: 'note.png',
-    size: 68,
-    mediaType: 'image/png',
-  } as const
-
   expect(
-    labeledHistory([earlierPrompt, { ...prompt, attachments: [image] }], () => 'encoded-bytes'),
+    labeledHistory(
+      [user('Start at 16.'), { ...prompt, attachments: [imageAttachment] }],
+      () => 'encoded-bytes',
+    ),
   ).toEqual([
     { type: 'text', text: 'USER: Start at 16.' },
     { type: 'text', text: 'USER: Find the next prime.' },

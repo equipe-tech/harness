@@ -1,16 +1,6 @@
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -23,13 +13,13 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Stream } from 'effect'
 
+import { withGitHubStub } from './github-stub.test-utils.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
 if [ "$1" = auth ] && [ "$2" = token ]; then
-  [ ! -f "$dir/missing-token" ] || exit 1
   echo fixture-ana
   exit 0
 fi
@@ -71,23 +61,11 @@ const failingAdd = Layer.effect(
   }),
 )
 
-const create = async (
+const create = (
   { files = {}, existing = false, failedAdd = false, locate }: Setup,
   request: CreateProject,
-) => {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-create-')))
-
-  const command = join(directory, 'gh')
-
-  try {
-    await writeFile(command, stub)
-
-    await chmod(command, 0o755)
-
-    await Promise.all(
-      Object.entries(files).map(([name, content]) => writeFile(join(directory, name), content)),
-    )
-
+) =>
+  withGitHubStub(stub, files, async ({ directory, command }) => {
     const catalog = threadCatalogLayer(join(directory, 'threads.sqlite'))
 
     const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
@@ -138,10 +116,7 @@ const create = async (
         projects: projects.map(({ path }) => path),
       }
     }).pipe(Effect.provide(layer), Effect.runPromise)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+  })
 
 test('rejects a different GitHub account before creating the folder', async () => {
   const observed = await create(

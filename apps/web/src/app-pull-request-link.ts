@@ -1,5 +1,4 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
@@ -12,6 +11,7 @@ import { LinkField } from './workspace/pull-request-link-field.ts'
 import { pullRequestReference } from './workspace/pull-request-reference.ts'
 import { environmentOf } from './workspace/pull-request-state.ts'
 import type { LinkForm } from './workspace/pull-request-state.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 const cancelledLink = AppDef.update('CancelledPullRequestLink', ($, { id }) => {
   const { [id]: _, ...links } = $.model.pullRequests.links
@@ -22,9 +22,7 @@ const cancelledLink = AppDef.update('CancelledPullRequestLink', ($, { id }) => {
 type Update = Parameters<typeof cancelledLink>[0]
 
 export const writable = ({ queries, model, props }: Update, id: ThreadId) =>
-  AsyncResult.isSuccess(queries.workspace) &&
-  !queries.workspace.value.preview &&
-  !queries.workspace.value.reconnecting &&
+  connectedWorkspace(queries.workspace) !== undefined &&
   selectedId(queries.workspace, model, props.selected) === id
 
 const stored = ($: Update, id: ThreadId, link: LinkForm | null) => {

@@ -1,5 +1,4 @@
 import { Data, Effect, Schedule, Stream } from 'effect'
-import type { Duration } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 class SleepInhibitorExited extends Data.TaggedError('SleepInhibitorExited')<{
@@ -29,12 +28,11 @@ const backoff = Schedule.min([Schedule.exponential('5 seconds'), Schedule.spaced
 export const holdWhileWorking = <E, R>(
   working: Stream.Stream<boolean, E, R>,
   hold: Effect.Effect<void>,
-  grace: Duration.Input = '60 seconds',
 ) =>
   working.pipe(
     Stream.changes,
     Stream.switchMap((busy) =>
-      busy ? Stream.succeed(true) : Stream.fromEffect(Effect.as(Effect.sleep(grace), false)),
+      busy ? Stream.succeed(true) : Stream.fromEffect(Effect.as(Effect.sleep('60 seconds'), false)),
     ),
     Stream.changes,
     Stream.switchMap((held) => (held ? Stream.fromEffect(hold) : Stream.empty)),

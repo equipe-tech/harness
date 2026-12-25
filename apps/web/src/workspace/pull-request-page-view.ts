@@ -6,13 +6,13 @@ import type {
 } from '@harness/contracts/pull-request'
 import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
-import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
+import type { AgentAction } from './pull-request-action.ts'
 import { actionSlot, changeOf, sendingChange } from './pull-request-page.ts'
 import type { PagePopover, PullRequestPage } from './pull-request-page.ts'
 import { methodFor, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestRequest } from './pull-request-state.ts'
 import type { Step, Verdict } from './pull-request-verdict.ts'
-import { isBusy } from './pull-request-view.ts'
+import { elsewhereMessage, isBusy } from './pull-request-view.ts'
 import type { PullRequestActions } from './pull-request-view.ts'
 
 export type PageView = {
@@ -58,7 +58,7 @@ export const actionFailure = (view: PageView) => {
     return change.detail
   }
 
-  return view.requests.find(
+  return view.requests.findLast(
     ({ pullRequest, status, kind }) =>
       pullRequest === view.key && status === 'Failed' && kind !== 'Refresh',
   )?.detail
@@ -72,17 +72,6 @@ export const autoMergeChange = ({ linked, method }: PageView, on: boolean): Pull
   method: on ? (methodFor(linked.pullRequest, method) ?? 'Merge') : null,
   head: linked.pullRequest.head,
 })
-
-const elsewhereMessage = <M>(
-  { thread, branch, repository }: Extract<PullRequestAction, { _tag: 'Elsewhere' }>,
-  { base }: PageActions<M>,
-) => {
-  if (thread !== undefined) {
-    return base.pickedThread(thread)
-  }
-
-  return base.openedBranch === false ? undefined : base.openedBranch(branch, repository)
-}
 
 const changeStep = (view: PageView, step: Step): PullRequestChange | undefined => {
   switch (step._tag) {
@@ -119,7 +108,7 @@ const writeStep = <M>(view: PageView, step: Step, actions: PageActions<M>): Step
     case 'Agent':
       return { message: actions.base.asked(step.action, key), pending: view.asking(step.action) }
     case 'Elsewhere':
-      return { message: elsewhereMessage(step, actions), pending: false }
+      return { message: elsewhereMessage(step, actions.base), pending: false }
     case 'Ready':
       return { message: actions.base.madeReady(key), pending: requestBusy(view, 'Ready') }
     case 'Merge':

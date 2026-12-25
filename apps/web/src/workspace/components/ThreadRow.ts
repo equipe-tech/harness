@@ -7,6 +7,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { providerIcon } from '#components/Icon'
 import { icon } from '#components/Icon'
+import { projectAvatar } from '#components/ProjectAvatar'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
@@ -108,12 +109,6 @@ const rowTitle = (thread: ThreadSummary, tree: boolean) =>
   tree && thread.group && thread.pinnedAt !== undefined
     ? `${thread.title} · ${thread.group.name}`
     : thread.title
-
-const avatar = <M>(h: Html.H<M>, thread: ThreadSummary) =>
-  h.span
-    .class('avatar')
-    .attr('aria-hidden', 'true')
-    .children(thread.projectName.slice(0, 1).toUpperCase())
 
 type PickState = 'Available' | 'Picked' | 'Unpicked' | null
 
@@ -250,8 +245,6 @@ const item = <M>(
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
       'data-window-key': `thread:${thread.id}`,
-      'data-thread-id': thread.id,
-      'data-project': thread.project,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
     })
@@ -323,7 +316,7 @@ const rowContent = <M>(
   h.span.class('thread-title').children(rowTitle(thread, tree)),
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
-  !tree && !triaged && avatar(h, thread),
+  !tree && !triaged && projectAvatar(h, thread.projectName),
   detail !== null && rowDetail(h, thread, detail, badge, triaged),
 ]
 

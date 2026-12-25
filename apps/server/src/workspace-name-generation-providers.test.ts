@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
 import { ModelProvider } from '@harness/agent-loop/model-provider'
@@ -21,8 +21,8 @@ import {
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
 
-const claudeScenario = () =>
-  withStubLog(async (log) => {
+test('decodes Claude CLI output from the selected configuration with neither built-in nor MCP tools', async () => {
+  const claude = await withStubLog(async (log) => {
     const cwd = dirname(log)
     const root = join(cwd, 'accounts')
     const work = join(root, 'work')
@@ -41,27 +41,17 @@ const claudeScenario = () =>
       }),
     )
 
-    const request = {
+    const name = await suggest({
       kind: 'branch',
       cwd,
       model: 'claude-sonnet-5-5',
       account: accountKey(email, 'stub-org'),
-    } as const
-
-    const results = await Effect.all({
-      name: suggest({ ...request, text: '{"name":"feat/add-search"}' }),
+      text: '{"name":"feat/add-search"}',
     }).pipe(Effect.timeout('30 seconds'), Effect.runPromise)
 
-    return { ...results, work }
+    return { name, work }
   })
 
-let claude: Awaited<ReturnType<typeof claudeScenario>>
-
-beforeAll(async () => {
-  claude = await claudeScenario()
-})
-
-test('decodes Claude CLI output from the selected configuration with neither built-in nor MCP tools', () => {
   expect(claude.output.name).toBe('feat/add-search')
   expect(claude.log).toContain(`"configDirectory":"${claude.output.work}"`)
   expect(claude.log).toContain('"--tools",""')

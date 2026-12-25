@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { Deferred, Effect, FileSystem, Option, Schedule, Stream } from 'effect'
 
 import { readServerState } from './local-connection.ts'
-import { ServiceError } from './service-manager.ts'
+import { serviceChanged } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 
 const stopFile = (socket: string) => join(dirname(socket), 'stop')
@@ -22,9 +22,6 @@ export const awaitServiceStop = (socket: string) =>
       )
   })
 
-const changed = () =>
-  new ServiceError({ message: 'The service changed. Reopen Harness and try again.' })
-
 export const stopConfirmedService = Effect.fnUntraced(function* (
   database: string,
   manager: ReturnType<typeof userService>,
@@ -36,7 +33,7 @@ export const stopConfirmedService = Effect.fnUntraced(function* (
   const current = yield* manager.inspect
 
   if (owner?.socket !== socket || owner.pid !== pid || current.pid !== pid) {
-    return yield* changed()
+    return yield* serviceChanged()
   }
 
   yield* fs.writeFileString(stopFile(socket), '', { flag: 'wx', mode: 0o600 })
@@ -50,7 +47,7 @@ export const stopConfirmedService = Effect.fnUntraced(function* (
   )
 
   if (stopped.pid !== 0 || Option.isSome(yield* readServerState(database))) {
-    return yield* changed()
+    return yield* serviceChanged()
   }
 
   return stopped.loaded

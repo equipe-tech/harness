@@ -1,4 +1,4 @@
-import { extname, sep } from 'node:path'
+import { extname } from 'node:path'
 
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -106,11 +106,7 @@ const makeRanker = (query: string | undefined) => {
   }
 }
 
-const normalizeQuery = (query: string) => {
-  const path = sep === '\\' ? query.replaceAll('\\', '/') : query
-
-  return path.toLowerCase().replace(/^(?:\.\/)+/, '')
-}
+const normalizeQuery = (query: string) => query.toLowerCase().replace(/^(?:\.\/)+/, '')
 
 const comparePaths = (a: RankedPath, b: RankedPath) =>
   a.rank - b.rank || a.depth - b.depth || (a.path < b.path ? -1 : Number(a.path > b.path))
@@ -152,7 +148,12 @@ const splitPaths = (pending: string, chunk: string): readonly [string, ReadonlyA
   return [remainder, paths]
 }
 
-const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
+const renderPaths = (
+  paths: ReadonlyArray<RankedPath>,
+  total: number,
+  notes: ReadonlyArray<string>,
+) => {
+  const budget = toolOutputLimit - 200 - Buffer.byteLength(notes.join('\n'))
   const rows: Array<string> = []
   let bytes = 0
 
@@ -161,7 +162,7 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
 
     bytes += Buffer.byteLength(path) + 1
 
-    if (bytes > toolOutputLimit - 200) {
+    if (bytes > budget) {
       break
     }
 
@@ -174,7 +175,7 @@ const renderPaths = (paths: ReadonlyArray<RankedPath>, total: number) => {
     rows.push(`[${more} more ${more === 1 ? 'file' : 'files'}. Narrow query, path, or glob.]`)
   }
 
-  return rows.join('\n') || 'No matching files found.'
+  return [rows.join('\n') || 'No matching files found.', ...notes].join('\n')
 }
 
 const batchSize = 256
@@ -189,10 +190,13 @@ const collectPaths = <E>(
     const rank = makeRanker(query)
     const paths: Array<RankedPath> = []
     let total = 0
+    let scanned = false
 
     yield* Stream.runForEachArray(files, (batch) =>
       Effect.gen(function* () {
         yield* Effect.yieldNow
+
+        scanned = true
 
         for (const file of batch) {
           const candidate = rank(display ? display(file) : file)
@@ -206,7 +210,7 @@ const collectPaths = <E>(
       }),
     )
 
-    return { paths, total }
+    return { paths, total, scanned }
   })
 
 const searchQuery = (query: string) => {
@@ -273,7 +277,7 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
 
       const target = yield* ripgrep.resolveTarget(workingDirectory, path)
 
-      const { paths, total } = yield* rankFiles(
+      const { paths, total, notes } = yield* rankFiles(
         ripgrep,
         target,
         ripgrepGlobFlags(glob),
@@ -281,6 +285,6 @@ export const makeFiles = (ripgrep: Ripgrep): Tool =>
         limit,
       )
 
-      return renderPaths(paths, total)
+      return renderPaths(paths, total, notes)
     }),
   )

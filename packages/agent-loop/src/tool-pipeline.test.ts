@@ -1,7 +1,4 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -9,7 +6,7 @@ import {
   Deferred,
   Effect,
   Fiber,
-  Layer,
+  FileSystem,
   Option,
   Schema,
   Semaphore,
@@ -25,68 +22,7 @@ import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { defineTool, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
-import type { ToolContext, ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
-
-const invokeNested = (output: (path: string, context: ToolContext) => ToolOutput) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore
-    const registry = yield* ToolRegistry
-    const cwd = yield* ToolWorkingDirectory
-    const lock = yield* TxReentrantLock.make()
-    const cancel = yield* Deferred.make<void>()
-    const execute = makeToolPipeline(store, registry, cwd)
-
-    const result = yield* execute(
-      ThreadId.make('worker'),
-      { id: RunId.make('run'), lock, cancel },
-      {
-        name: 'nested',
-        toolCallId: ToolCallId.make('cell-call'),
-        arguments: { path: 'output.txt' },
-      },
-    )
-
-    return { result, events: yield* store.read(ThreadId.make('worker')) }
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ToolRegistry.layer([
-          defineTool({
-            name: 'nested',
-            description: 'Return fixture output.',
-            outputSchema: Schema.Json,
-            inputSchema: Schema.Struct({ path: Schema.String }),
-            lockMode: 'none',
-            run: ({ path }, context) => Effect.succeed(output(path, context)),
-          }),
-        ]),
-        Layer.succeed(ToolWorkingDirectory, {
-          forThread: (threadId) => Effect.sync(() => `/fixture/${threadId}`),
-        }),
-        ThreadStore.sqlite(':memory:'),
-      ),
-    ),
-  )
-
-test('returns all oversized nested text without creating a spill file', async () => {
-  const content = 'complete\n'.repeat(10_000)
-
-  const directory = await mkdtemp(join(tmpdir(), 'harness-nested-output-'))
-
-  try {
-    const { result } = await Effect.runPromise(
-      invokeNested(() => content).pipe(
-        Effect.provide(ToolOutputSpill.layer(directory).pipe(Layer.provide(BunServices.layer))),
-      ),
-    )
-
-    expect(result).toEqual({ _tag: 'Completed', content })
-
-    expect(await readdir(directory)).toEqual([])
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+import type { ToolOutput, ToolStop, ToolStopped } from './tool-registry.ts'
 
 const thread = ThreadId.make('stop-thread')
 const invocation = { name: 'yielding', toolCallId: ToolCallId.make('yielding'), arguments: {} }
@@ -122,6 +58,29 @@ const runPipelineTest = <A, E>(effect: Effect.Effect<A, E, ThreadStore | Scope.S
       Effect.timeout('30 seconds'),
     ),
   )
+
+test('returns an oversized result unchanged and writes no file when the call has no projection', async () => {
+  const content = 'complete\n'.repeat(10_000)
+
+  const saved = await runPipelineTest(
+    Effect.gen(function* () {
+      const { store, run, directories } = yield* setup
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const registry = ToolRegistry.make([yielding(() => Effect.succeed(content))])
+
+      const result = yield* makeToolPipeline(store, registry, directories)(
+        thread,
+        run,
+        invocation,
+      ).pipe(Effect.provide(ToolOutputSpill.layer(directory)))
+
+      return { result, files: yield* fs.readDirectory(directory) }
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  expect(saved).toEqual({ result: { _tag: 'Completed', content }, files: [] })
+})
 
 test('cancels a queued yield-enabled call while the exclusive lock stays held', async () => {
   const events = await runPipelineTest(
@@ -312,7 +271,6 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
             ),
         },
         Effect.succeed,
-        () => Effect.void,
         () => Effect.void,
       )
 
