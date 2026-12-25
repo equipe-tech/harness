@@ -26,7 +26,7 @@ export const definition = {
 
 export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
   Layer.unwrap(
-    Effect.map(makeClaudeLayers({ ...options, ...stubCommand }), (layers) => layers()),
+    Effect.map(makeClaudeLayers({ ...stubCommand, ...options }), (layers) => layers()),
   ).pipe(Layer.provide([platform, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))]))
 
 export const readEvents = (request: ModelRequest) =>
