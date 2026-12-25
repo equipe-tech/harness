@@ -884,7 +884,7 @@ test('deleting keeps a linked checkout that a worktree path reaches through a sy
   expect(observed.kept).toBe('Outside work.\n')
 })
 
-test('startup keeps a dirty worktree when migrating a legacy discard without a revision', async () => {
+test('startup keeps a dirty worktree when its saved discard has no revision', async () => {
   const observed = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -905,8 +905,6 @@ test('startup keeps a dirty worktree when migrating a legacy discard without a r
 
       yield* Effect.promise(async () => {
         await using sql = new Bun.SQL({ adapter: 'sqlite', filename: database })
-
-        await sql`ALTER TABLE discarded_worktrees DROP COLUMN revision`
 
         await sql`INSERT INTO discarded_worktrees (path, project, losses)
           VALUES (${path}, ${project}, '["UncommittedChanges"]')`
