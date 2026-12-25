@@ -122,6 +122,24 @@ test('removes the new directory when the Claude sign-in does not finish', async 
   }
 })
 
+test('removes the new directory when the Claude CLI cannot start', () =>
+  withRoot(async (root) => {
+    const failure = await Effect.gen(function* () {
+      const [control] = (yield* ModelProvider).accountControls ?? []
+
+      return yield* Effect.flip(control?.signIn(() => Effect.void) ?? Effect.die('Missing'))
+    }).pipe(
+      Effect.provide(stubLayer({ accountsDirectory: root, command: join(root, 'no-claude') })),
+      Effect.runPromise,
+    )
+
+    expect(failure).toMatchObject({
+      message: 'Could not start the Claude sign-in (NotFound).',
+    })
+
+    expect(await readdir(root)).toEqual([])
+  }))
+
 test('keeps the original directory and signs out the discarded copy when an account signs in again', () =>
   withRoot(async (root) => {
     const logouts = join(root, '..', `${root.split('/').at(-1)}-logouts`)
