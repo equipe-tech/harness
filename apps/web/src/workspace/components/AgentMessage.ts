@@ -96,24 +96,50 @@ const threadTitle = (target: ReturnType<ThreadLinks<unknown>>, thread: ThreadId 
   return target.archived ? `${target.title} (archived)` : target.title
 }
 
-const requestDetail = <M>(
+const threadAction = <M>(
   h: Html.H<M>,
-  { sequence }: AgentEntry,
-  { thread, text }: Exchange,
-  owner: ThreadId,
-  sentAt: number | null,
+  thread: ThreadId | undefined,
   links: ThreadLinks<M> | undefined,
 ) => {
   const picked = thread === undefined ? undefined : links?.(thread)?.picked
 
+  return (
+    thread !== undefined &&
+    picked !== undefined &&
+    threadAnchor(h, thread, picked)
+      .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+      .children(icon(h, 'arrowRight'), 'Open thread')
+  )
+}
+
+const requestText = <M>(
+  h: Html.H<M>,
+  sequence: number,
+  { outbound, thread, text }: Exchange,
+  owner: ThreadId,
+  links: ThreadLinks<M> | undefined,
+) => {
+  const listed = thread !== undefined && links?.(thread) !== undefined
+  const author = outbound ? owner : listed ? thread : undefined
+  const origin = author === undefined ? 'UnlistedAgent' : 'Agent'
+
+  return messageMarkdown(h, author ?? owner, String(sequence), text, -sequence, origin, links)
+}
+
+const requestDetail = <M>(
+  h: Html.H<M>,
+  { sequence }: AgentEntry,
+  exchange: Exchange,
+  owner: ThreadId,
+  sentAt: number | null,
+  links: ThreadLinks<M> | undefined,
+) => {
+  const { thread, text } = exchange
+
   return [
-    text !== '' && messageMarkdown(h, owner, String(sequence), text, -sequence, 'Thread', links),
+    text !== '' && requestText(h, sequence, exchange, owner, links),
     h.div.class('thread-request-actions').children(
-      thread !== undefined &&
-        picked !== undefined &&
-        threadAnchor(h, thread, picked)
-          .class(buttonClass({ variant: 'ghost', size: 'xs' }))
-          .children(icon(h, 'arrowRight'), 'Open thread'),
+      threadAction(h, thread, links),
       text !== '' &&
         CopyButton(h, {
           key: `copy-${owner}-${sequence}`,

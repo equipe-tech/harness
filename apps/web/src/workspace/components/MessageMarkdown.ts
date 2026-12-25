@@ -47,7 +47,17 @@ const plainText = (content: ReadonlyArray<Markdown.Inline>): string =>
     })
     .join('')
 
-type Origin = 'Thread' | 'GitHub'
+type Origin = 'Thread' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+
+const origins: Record<
+  Origin,
+  { readonly files: 'Inline' | 'Preview' | 'Text'; readonly threads: boolean }
+> = {
+  Thread: { files: 'Inline', threads: true },
+  Agent: { files: 'Preview', threads: true },
+  UnlistedAgent: { files: 'Text', threads: true },
+  GitHub: { files: 'Text', threads: false },
+}
 
 const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
 
@@ -81,14 +91,14 @@ const linkView = <M>(
       })
     }
 
-    if (origin === 'GitHub' && !isWebUrl(link.url)) {
-      return h.span.attr('title', title).children(content)
-    }
-
-    const linked = threadLinkTarget(link.url)
+    const linked = origins[origin].threads ? threadLinkTarget(link.url) : undefined
 
     if (linked !== undefined) {
       return threadChip(h, linked, links, content)
+    }
+
+    if (origins[origin].files === 'Text' && !isWebUrl(link.url)) {
+      return h.span.attr('title', title).children(content)
     }
 
     const target = messageFileTarget(link.url)
@@ -107,13 +117,22 @@ const imageView = <M>(
   streaming: boolean,
   parsed: Parsed,
   origin: Origin,
+  links: ThreadLinks<M> | undefined,
 ): Views<M>['Image'] => {
+  const { files, threads } = origins[origin]
+  const inline = files === 'Inline' && !streaming
   let occurrence = 0
 
   return (h, { url, alt, title }) => {
     const label = parsed.restore(alt || url)
 
-    if (origin === 'GitHub' && !isWebUrl(url)) {
+    const linked = threads ? threadLinkTarget(url) : undefined
+
+    if (linked !== undefined) {
+      return threadChip(h, linked, links, label)
+    }
+
+    if (files === 'Text' && !isWebUrl(url)) {
       return h.span.children(label)
     }
 
@@ -125,7 +144,7 @@ const imageView = <M>(
           props: {
             thread,
             ...target,
-            image: !streaming && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
+            image: inline && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
             alt: label,
             title: Option.getOrUndefined(title),
           },
@@ -176,7 +195,7 @@ const views = <M>(
   links: ThreadLinks<M> | undefined,
 ): Partial<Views<M>> => ({
   Link: linkView<M>(thread, scope, origin, links),
-  Image: imageView<M>(thread, scope, streaming, parsed, origin),
+  Image: imageView<M>(thread, scope, streaming, parsed, origin, links),
   Text: formulaView<M>(scope, parsed),
   CodeBlock: (h, { language, value }, occurrence) => {
     const block = `${slot}:${occurrence}`
@@ -239,14 +258,17 @@ export const messageMarkdown = <M>(
   slot: number,
   origin: Origin = 'Thread',
   links?: ThreadLinks<M>,
-) => {
-  if (scope !== 'streaming') {
-    return markdownView(h, thread, scope, text, slot, origin, links)
-  }
-
-  return h.div.children(
-    mayLinkThread(text)
-      ? markdownView(h, thread, scope, text, slot, origin, links)
-      : h.lazy(markdownView<M>, thread, scope, text, slot, origin),
-  )
-}
+) =>
+  scope === 'streaming'
+    ? h.div.children(
+        h.lazy(
+          markdownView<M>,
+          thread,
+          scope,
+          text,
+          slot,
+          origin,
+          mayLinkThread(text) ? links : undefined,
+        ),
+      )
+    : markdownView(h, thread, scope, text, slot, origin, links)

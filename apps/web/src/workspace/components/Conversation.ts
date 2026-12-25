@@ -135,9 +135,14 @@ const messageView = <M>(
   if (entry.role === 'Assistant') {
     const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
 
-    return mayLinkThread(entry.text)
-      ? assistantMessage(h, entry, thread.id, sentAt, slot, participants.links)
-      : h.lazy(assistantMessage<M>, entry, thread.id, sentAt, slot)
+    return h.lazy(
+      assistantMessage<M>,
+      entry,
+      thread.id,
+      sentAt,
+      slot,
+      mayLinkThread(entry.text) ? participants.links : undefined,
+    )
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')

@@ -229,6 +229,54 @@ test('shows a result without an answer as status only and keeps it queued until 
     .toBeAbsent()
 })
 
+test('updates the chip of an unchanged streaming reply when its thread starts', () => {
+  const chip = Locator.inside(
+    Locator.attr('aria-busy', 'true'),
+    HtmlLocator.role('link', { name: 'Release work' }),
+  )
+
+  scene({
+    ...firstDetail,
+    status: 'Running',
+    streaming: '[Release work](thread://thread-second)',
+  })
+    .expect(chip)
+    .toHaveAttribute('title', 'Draft release notes · Idle')
+    .loaded('workspace', { preview: false, threads: [first, { ...second, status: 'Running' }] })
+    .expect(chip)
+    .toHaveAttribute('title', 'Draft release notes · Running')
+    .expect(chip)
+    .toHaveAttribute('href', '?thread=thread-second')
+})
+
+test('resolves every form of thread link and keeps image syntax inside the project', () => {
+  const replies = [
+    '[Notes](?thread=thread-second#notes)',
+    '[View](?view=1&thread=thread-second)',
+    '![Shot](thread://thread-second)',
+    '![Hidden](thread://thread-gone)',
+  ]
+
+  scene({
+    ...firstDetail,
+    timeline: replies.map((text, index) => ({
+      _tag: 'Message',
+      role: 'Assistant',
+      sequence: index + 1,
+      sentAt: null,
+      text,
+    })),
+  })
+    .expect(
+      Locator.and(Locator.className('thread-chip'), Locator.attr('href', '?thread=thread-second')),
+    )
+    .toHaveCount(3)
+    .expect(HtmlLocator.role('link', { name: 'Hidden' }))
+    .toBeAbsent()
+    .expect(Locator.text('Hidden'))
+    .toExist()
+})
+
 test('steps to the next and previous sidebar thread with Alt and the arrow keys while typing', () => {
   scene(firstDetail)
     .expectMount(blankEditor)

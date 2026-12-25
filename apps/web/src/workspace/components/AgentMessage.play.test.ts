@@ -1,9 +1,9 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
-import { FetchHttpClient } from 'effect/http'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
@@ -12,11 +12,12 @@ import { TimelinePositions } from '../services/TimelinePositions.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { conversation } from './Conversation.ts'
 
-const platform = Layer.mergeAll(
-  TimelinePositions.layer,
-  TestHost.layer(),
-  WorkspaceClient.layer.pipe(Layer.provideMerge(FetchHttpClient.layer)),
-)
+const platform = (http: Layer.Layer<HttpClient.HttpClient>) =>
+  Layer.mergeAll(
+    TimelinePositions.layer,
+    TestHost.layer(),
+    WorkspaceClient.layer.pipe(Layer.provideMerge(http)),
+  )
 
 const sender = ThreadId.make('sender')
 
@@ -101,5 +102,60 @@ test('keeps a collapsed first request collapsed after its thread accepts it', as
     yield* play.expect(row).toHaveAttribute('aria-expanded', 'true')
 
     yield* play.expect(openThread).toHaveAttribute('href', '?thread=sender')
-  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
+})
+
+test('reads files of a result from the thread that wrote it and only after a click', async () => {
+  const result = {
+    ...incoming,
+    text: JSON.stringify({
+      status: 'completed',
+      answer: 'See [the notes](./README.md) and ![the chart](./chart.png)',
+    }),
+    origin: { ...incoming.origin, kind: 'Outcome' },
+  } as const
+
+  const files = Locator.className('message-file-link')
+  const reads: Array<string> = []
+
+  const network = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(
+      HttpClient.HttpClient,
+      HttpClient.mapRequest((request) => {
+        if (request.body._tag === 'Uint8Array') {
+          reads.push(new TextDecoder().decode(request.body.body))
+        }
+
+        return request
+      }),
+    ),
+  ).pipe(Layer.provide(FetchHttpClient.layer))
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Timeline, {
+      updates: [
+        detail([result]),
+        detail([{ ...result, origin: { ...result.origin, thread: ThreadId.make('gone') } }]),
+      ],
+    })
+
+    yield* play.expect(files).toHaveCount(2)
+
+    yield* play.expect(Locator.className('message-file-inline-status')).toBeAbsent()
+
+    expect(reads).toEqual([])
+
+    yield* play.click(Locator.and(files, Locator.attr('title', './README.md')))
+
+    expect(reads.join('')).toContain('"payload":{"id":"sender","path":"./README.md"}')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Close preview' }))
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Receive update' }))
+
+    yield* play.expect(files).toBeAbsent()
+
+    yield* play.expect(Locator.text('the notes')).toExist()
+  }).pipe(Effect.scoped, Effect.provide(platform(network)), Effect.runPromise)
 })
