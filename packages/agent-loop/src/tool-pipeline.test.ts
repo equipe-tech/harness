@@ -313,7 +313,6 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
         },
         Effect.succeed,
         () => Effect.void,
-        () => Effect.void,
       )
 
       const settled = yield* runner(
