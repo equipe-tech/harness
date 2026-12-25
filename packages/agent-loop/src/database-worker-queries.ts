@@ -275,10 +275,11 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
 
   const project = tables.projects ? 'COALESCE(t.project, t.cwd)' : 't.cwd'
 
-  const joinProjects =
-    tables.projectNames || tables.removals ? `LEFT JOIN projects p ON p.path = ${project}` : ''
+  const joinProjects = tables.projectNames ? `LEFT JOIN projects p ON p.path = ${project}` : ''
 
-  const listed = tables.removals ? 'p.removed_at IS NULL' : '1'
+  const listed = tables.removals
+    ? `NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)`
+    : '1'
 
   const submitted = tables.starts
     ? 'NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)'
@@ -289,14 +290,18 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
     : ''
 
   return `
-    WITH t AS MATERIALIZED (SELECT ${listedColumnsSql(tables)} FROM threads ORDER BY id)
+    WITH t AS MATERIALIZED (
+      SELECT ${listedColumnsSql(tables)}
+      FROM threads t
+      WHERE ${listed} AND ${submitted}
+      ORDER BY id
+    )
     SELECT
       ${threadColumnsSql(tables, project)},
       ${stateColumnsSql(tables.events)}
     FROM t
     ${joinProjects}
     ${stateJoin}
-    WHERE ${listed} AND ${submitted}
     ORDER BY ${project}, t.id
   `
 }
