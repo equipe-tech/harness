@@ -49,6 +49,8 @@ const timelineOf = (blocks: ReadonlyArray<readonly [steps: number, length: numbe
 
 type Link = { readonly bytesPerMillisecond: number; readonly roundTrip: number }
 
+const slow: Link = { bytesPerMillisecond: 50, roundTrip: 400 }
+
 const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadDetail))
 
 const receive = (thread: ThreadDetail, { bytesPerMillisecond, roundTrip }: Link) =>
@@ -137,6 +139,18 @@ const threads = {
       text: '\u{1F9EA}\u6F22"\n'.repeat(300),
     })),
   },
+  hugeWideMessage: {
+    ...threadDetail,
+    timeline: [{ ...message(1, 1), text: '\u6F22'.repeat(90_000) }],
+  },
+  hugeQuotedMessage: {
+    ...threadDetail,
+    timeline: [{ ...message(1, 1), text: '"\\'.repeat(45_000) }],
+  },
+  wideTextAfterPlainText: {
+    ...threadDetail,
+    timeline: [message(1, 90_000), { ...message(2, 1), text: '\u6F22'.repeat(90_000) }],
+  },
 }
 
 test.each(Object.entries(threads))(
@@ -144,13 +158,14 @@ test.each(Object.entries(threads))(
   async (_name, thread) => {
     for (const link of [
       { bytesPerMillisecond: 1_000_000, roundTrip: 1 },
-      { bytesPerMillisecond: 50, roundTrip: 400 },
+      slow,
       { bytesPerMillisecond: 6, roundTrip: 1000 },
+      { bytesPerMillisecond: 3, roundTrip: 1000 },
     ]) {
       const { held, seconds, latest } = await receive(thread, link)
 
       expect(held).toEqual(thread)
-      expect(Math.max(...seconds)).toBeLessThan(12)
+      expect(Math.max(...seconds)).toBeLessThan(14)
 
       const shown = latest?.timeline.length ?? 0
 
@@ -170,6 +185,19 @@ test('the latest entries come first unless none fits, and a fast link gets the r
 
   expect(fast.tags).toEqual(['Latest', 'Part'])
   expect(huge.tags[0]).toBe('Part')
+})
+
+test('the first message keeps every newest entry that fits', async () => {
+  const timeline = timelineOf([
+    [0, 80_000],
+    [0, 4000],
+    [0, 15_000],
+    [0, 15_000],
+  ])
+
+  const { latest } = await receive({ ...threadDetail, timeline }, slow)
+
+  expect(latest?.timeline.map(({ sequence }) => sequence)).toEqual([3, 4])
 })
 
 test('a small thread and the frames after a detail pass unchanged', async () => {

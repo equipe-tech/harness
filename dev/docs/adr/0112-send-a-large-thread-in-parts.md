@@ -14,11 +14,11 @@
 
 1. A client that sends `x-harness-thread-parts: 1` can receive a `Detail` above 64 KiB in parts. The first message is `Latest`, a thread with the newest entries that fit in 32 KiB. When none fits, the server leaves it out.
 2. The encoded thread follows as text in `Part` messages, cut at any character. The browser joins the text and decodes the thread once, after the last part. A cut never depends on the size of one entry, one answer or the streaming draft.
-3. The server waits for the acknowledgment of each part and sizes the next one to take about four seconds. On a fast link the second part carries everything that remains.
+3. The server waits for the acknowledgment of each part and sizes the next one to take about four seconds. On a fast link the second part carries everything that remains. No part is planned below 8,192 UTF-16 units. A unit needs at most three bytes on the wire, so that part is at most 24 KiB and takes about 8 seconds at 3 kB/s.
 4. Smaller threads, and clients without the header, keep one `Detail`.
 5. The browser publishes only the complete thread. If a conversation without a retained copy takes more than 300 ms to complete, the browser shows `Latest` in the read-only view that it uses for retained conversations.
 6. The early view starts at the start of a turn, or at the last final answer before it. The work that the cut left without its start stays out, so the folds, rows and pages of the early view equal the end of the complete view. If the entries hold neither, the turn is still open and unfolded, and the early view shows them all.
-7. The early view belongs to the watch that received it. It disappears when the thread arrives or the watch ends.
+7. The early view belongs to the watch that received it. It disappears when the thread arrives, the watch ends, or a new attempt starts without `Latest`.
 
 ## Invariants
 

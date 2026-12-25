@@ -4,7 +4,7 @@ import { Clock, Effect, Option, Schema, Stream } from 'effect'
 
 const wholeBytes = 64 * 1024
 const latestBytes = 32 * 1024
-const smallestPart = 16 * 1024
+const smallestPart = 8 * 1024
 const partNanos = 4_000_000_000
 
 const encodeThread = Schema.encodeEffect(Schema.fromJsonString(ThreadDetail))

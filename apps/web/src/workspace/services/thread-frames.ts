@@ -112,11 +112,11 @@ export const PartialThread = Schema.Struct({
 })
 
 export const OpeningThread = Context.Reference<
-  (latest: typeof PartialThread.Type) => Effect.Effect<void>
+  (latest: typeof PartialThread.Type | undefined) => Effect.Effect<void>
 >('web/OpeningThread', { defaultValue: () => () => Effect.void })
 
 type Joined = Effect.Effect<
-  readonly [held: string, frames: ReadonlyArray<ThreadFrame>],
+  readonly [held: string | undefined, frames: ReadonlyArray<ThreadFrame>],
   Schema.SchemaError
 >
 
@@ -125,24 +125,26 @@ const decodeThread = Schema.decodeEffect(Schema.fromJsonString(ThreadDetail))
 export const joinThreadParts = <E, R>(frames: Stream.Stream<ThreadFrame | ThreadPart, E, R>) =>
   Stream.mapAccumEffect(
     frames,
-    () => '',
+    (): string | undefined => undefined,
     (held, frame): Joined => {
       switch (frame._tag) {
         case 'Latest': {
           const timeline = withoutCutRun(frame.thread.timeline)
 
-          return OpeningThread.pipe(
-            Effect.flatMap((open) => open({ ...frame.thread, timeline, incomplete: true })),
-            Effect.as(['', []]),
-          )
+          return OpeningThread.use((open) =>
+            open({ ...frame.thread, timeline, incomplete: true }),
+          ).pipe(Effect.as(['', []]))
         }
-        case 'Part':
-          return frame.last
-            ? Effect.map(decodeThread(held + frame.text), (thread) => [
-                '',
-                [{ _tag: 'Detail', thread }],
-              ])
-            : Effect.succeed([held + frame.text, []])
+        case 'Part': {
+          const text = (held ?? '') + frame.text
+          const retire = OpeningThread.use((open) => open(undefined))
+
+          const joined: Joined = frame.last
+            ? Effect.map(decodeThread(text), (thread) => [undefined, [{ _tag: 'Detail', thread }]])
+            : Effect.succeed([text, []])
+
+          return held === undefined ? Effect.andThen(retire, joined) : joined
+        }
         default:
           return Effect.succeed([held, [frame]])
       }

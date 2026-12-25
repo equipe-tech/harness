@@ -361,6 +361,38 @@ test('a slow opening shows only whole runs, read only, until the conversation ar
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('a retry without latest entries clears the early view of the earlier attempt', async () => {
+  await Effect.gen(function* () {
+    const { play, parts } = yield* mount
+    const dropped = partsOf(longThread('Answer before the drop'))
+    const resent = partsOf(longThread('Answer after the drop'))
+
+    yield* play.click(button(cold.title))
+
+    yield* Queue.offer(parts, dropped.latest)
+
+    yield* TestClock.adjust('300 millis')
+
+    yield* Queue.offer(parts, null)
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* play.expect(transcript).toHaveText('Answer before the drop')
+
+    yield* Queue.offer(parts, resent.start)
+
+    yield* play.expect(transcript).toHaveText('Answer before the drop')
+
+    yield* TestClock.adjust('300 millis')
+
+    yield* play.expect(transcript).toHaveCount(0)
+
+    yield* Queue.offer(parts, resent.end)
+
+    yield* play.expect(transcript).toHaveText(/Answer after the drop$/u)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('a message held offline is sent once after drops between the parts of the thread', async () => {
   await Effect.gen(function* () {
     const { play, parts, rows, submitted } = yield* mount

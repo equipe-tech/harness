@@ -318,6 +318,35 @@ test('a replacement in parts publishes only the joined thread and a cut part rec
   )
 })
 
+test('a retry that starts with a part discards the unfinished text of the earlier attempt', async () => {
+  const replacement = { ...thread, sequence: 4, title: 'Resent' }
+  const text = JSON.stringify(replacement)
+  const abandoned = { _tag: 'Part', text: '{"title":"abandoned', last: false } as const
+  const start = { _tag: 'Part', text: text.slice(0, 20), last: false } as const
+  const end = { _tag: 'Part', text: text.slice(20), last: true } as const
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadPart | null>()
+    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+
+      yield* Queue.offerAll(frames, [abandoned, null])
+
+      const resend = Effect.as(Queue.offerAll(frames, [start, end]), true)
+
+      expect(yield* afterWatchRetry(detail, resend)).toMatchObject([replacement])
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
 test('metadata cannot replace a different thread, newer detail or active run', () => {
   const frame: ThreadFrame = { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' }
   const other: ThreadDetail = { ...thread, id: ThreadId.make('other'), status: 'Done' }
