@@ -105,7 +105,6 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'
-      UNION ALL SELECT 'thread_workspace_state.' || name FROM pragma_table_info('thread_workspace_state') WHERE name IN ('last_terminal', 'last_sequence')
       UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
       UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
       UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -121,13 +120,6 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     .all()
 
   const names = new Set(rows.map(({ name }) => name))
-
-  const hasStateTable =
-    names.has('thread_workspace_state') &&
-    names.has('thread_workspace_state.last_terminal') &&
-    names.has('thread_workspace_state.last_sequence')
-
-  const hasAllTriggers = workspaceStateTriggers.every((trigger) => names.has(trigger))
 
   return {
     threads: names.has('threads'),
@@ -145,7 +137,9 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     lifecycle: names.has('threads.lifecycle'),
     removals: names.has('projects.removed_at'),
     journal: names.has('journal'),
-    workspaceState: hasStateTable && hasAllTriggers,
+    workspaceState:
+      names.has('thread_workspace_state') &&
+      workspaceStateTriggers.every((trigger) => names.has(trigger)),
   }
 }
 
