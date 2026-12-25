@@ -10,7 +10,7 @@ import { buttonClass } from '#components/Button'
 import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { ConnectGitHub } from '../github-connection.ts'
-import { SignInPrompt, signInDialog } from './SignInDialog.ts'
+import { SignInPrompt, signInDialog, signInPrompt } from './SignInDialog.ts'
 
 const ConnectionsPageMessage = UiSchema.TaggedEnum({
   ClickedConnect: {},
@@ -22,8 +22,6 @@ const ConnectionsPageMessage = UiSchema.TaggedEnum({
 const ConnectionsPageModel = Schema.Struct({ signIn: Schema.NullOr(SignInPrompt) })
 
 type Message = typeof ConnectionsPageMessage.Type
-
-const opened: SignInPrompt = { url: null, code: null, failed: false }
 
 const startSignIn = ConnectGitHub.make().pipe(
   Command.match({
@@ -109,16 +107,12 @@ export const ConnectionsPageNoDeps = Html.component({
     ClickedConnect: ($) =>
       !$.props.live || ($.queries.github.waiting && $.model.signIn === null)
         ? $.model
-        : $.evolve({ signIn: opened }).run(startSignIn),
+        : $.evolve({ signIn: signInPrompt.opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null })
-        : $.evolve({
-            signIn: (prompt) =>
-              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code },
-          }),
-    FailedSignIn: ($) =>
-      $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
+        : $.evolve({ signIn: signInPrompt.progressed(event) }),
+    FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(ConnectGitHub)),
   },
   view: (h, model) =>
@@ -127,8 +121,7 @@ export const ConnectionsPageNoDeps = Html.component({
       h.ul.class('settings-rows').children(gitHubRow(h, h.queries.github, h.props.live)),
       signInDialog(h, {
         prompt: model.signIn,
-        title: 'Connect GitHub',
-        note: 'Open the sign-in page and enter the code to connect GitHub.',
+        ...signInPrompt.gitHub,
         closed: ConnectionsPageMessage.ClosedSignIn(),
         retried: ConnectionsPageMessage.ClickedConnect(),
       }),

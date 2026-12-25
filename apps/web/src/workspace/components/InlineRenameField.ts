@@ -4,6 +4,8 @@ import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { fieldKeys } from '#components/Input'
+
 import type { InlineRename } from '../inline-rename.ts'
 
 type InlineRenameField<M> = {
@@ -64,21 +66,7 @@ export const inlineRenameField = <M>(
         .disabled(rename.saving)
         .on('input', ({ value }) => actions.edited(value))
         .on('blur', actions.submitted)
-        .on(
-          'keydown',
-          ({ key, composing }) => {
-            if (composing) {
-              return undefined
-            }
-
-            if (key === 'Enter') {
-              return actions.submitted
-            }
-
-            return key === 'Escape' ? actions.cancelled : undefined
-          },
-          { preventDefault: true },
-        ),
+        .on('keydown', fieldKeys(actions.submitted, actions.cancelled), { preventDefault: true }),
     ),
     rename.error !== null &&
       h.p

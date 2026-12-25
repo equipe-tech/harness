@@ -6,8 +6,7 @@ import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
 import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
-import { signInDialog } from '../../settings/components/SignInDialog.ts'
-import type { SignInPrompt } from '../../settings/components/SignInDialog.ts'
+import { signInDialog, signInPrompt } from '../../settings/components/SignInDialog.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { RefreshGitHub } from '../clone-commands.ts'
@@ -65,8 +64,6 @@ const queries = {
     },
   },
 }
-
-const opened: SignInPrompt = { url: null, code: null, failed: false }
 
 const startSignIn = ConnectGitHub.make().pipe(
   Command.match({
@@ -186,16 +183,12 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
         ? $.model
         : $.evolve({ stage: 'Editing', job: null, refusal: null, failure: null }),
     RequestedRefresh: ($) => $.run(RefreshGitHub.make().pipe(Command.asNoop)),
-    ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
+    ClickedConnect: ($) => $.evolve({ signIn: signInPrompt.opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null, github: $.model.github ?? true })
-        : $.evolve({
-            signIn: (prompt) =>
-              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code },
-          }),
-    FailedSignIn: ($) =>
-      $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
+        : $.evolve({ signIn: signInPrompt.progressed(event) }),
+    FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(ConnectGitHub)),
     RequestedClose: ($) =>
       $.model.stage === 'Creating' || $.model.adding
@@ -207,8 +200,7 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
       newProjectDialog(h, model, h.queries),
       signInDialog(h, {
         prompt: model.signIn,
-        title: 'Connect GitHub',
-        note: 'Open the sign-in page and enter the code to connect GitHub.',
+        ...signInPrompt.gitHub,
         closed: NewProjectMessage.ClosedSignIn(),
         retried: NewProjectMessage.ClickedConnect(),
       }),

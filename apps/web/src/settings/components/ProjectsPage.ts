@@ -8,6 +8,7 @@ import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { fieldKeys } from '#components/Input'
 import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
@@ -132,19 +133,10 @@ const folderRow = (
             .on('input', ({ value }) => ProjectsPageMessage.EditedFolder({ folder: value }))
             .on(
               'keydown',
-              ({ key, composing }) => {
-                if (composing) {
-                  return undefined
-                }
-
-                if (key === 'Enter') {
-                  return ProjectsPageMessage.RequestedSave()
-                }
-
-                return key === 'Escape' && model.draft !== null
-                  ? ProjectsPageMessage.ResetFolder()
-                  : undefined
-              },
+              fieldKeys(
+                ProjectsPageMessage.RequestedSave(),
+                model.draft === null ? undefined : ProjectsPageMessage.ResetFolder(),
+              ),
               { preventDefault: true },
             ),
         ),
