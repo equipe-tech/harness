@@ -10,7 +10,7 @@ import { counted } from '../count-label.ts'
 import { currentLifecycleReview, lifecycleChange } from '../lifecycle-actions.ts'
 import type { LifecycleBatch } from '../lifecycle-actions.ts'
 import { choices } from '../lifecycle-choices.ts'
-import { bulkButton } from './BulkThreads.ts'
+import { panelButton, panelPager } from './SidebarPanel.ts'
 
 type Item = LifecycleBatch['items'][number]
 
@@ -48,14 +48,12 @@ const resultText = (item: Item, review: boolean) => {
 const pageSize = 12
 
 const targets = (h: H, { items, offset, request, phase }: LifecycleBatch) => {
-  const end = Math.min(items.length, offset + pageSize)
-
   return [
     h.ul
       .class('bulk-thread-items')
       .children(
         items
-          .slice(offset, end)
+          .slice(offset, offset + pageSize)
           .map((item) =>
             h.li
               .key(item.id)
@@ -66,28 +64,14 @@ const targets = (h: H, { items, offset, request, phase }: LifecycleBatch) => {
           ),
       ),
     items.length > pageSize &&
-      h.div
-        .class('bulk-thread-buttons')
-        .children(
-          bulkButton(
-            h,
-            'Previous',
-            AppMessage.PagedLifecycle({ request, offset: Math.max(0, offset - pageSize) }),
-            offset === 0,
-          ),
-          h.span.children(String(offset + 1), '-', String(end), ' of ', String(items.length)),
-          bulkButton(
-            h,
-            'Next',
-            AppMessage.PagedLifecycle({ request, offset: end }),
-            end === items.length,
-          ),
-        ),
+      panelPager(h, { first: offset, size: pageSize, total: items.length }, (first) =>
+        AppMessage.PagedLifecycle({ request, offset: first }),
+      ),
   ]
 }
 
 const close = (h: H, request: number, label: string) =>
-  bulkButton(h, label, AppMessage.DismissedLifecycle({ request }))
+  panelButton(h, label, AppMessage.DismissedLifecycle({ request }))
 
 const undoLabel = (batch: LifecycleBatch, saved: number, archiveUndo: boolean) =>
   batch.items.length === 1 && !archiveUndo ? 'Undo' : 'Undo (' + saved + ')'
@@ -114,16 +98,17 @@ const results = (h: H, batch: LifecycleBatch, archiveUndo: boolean) => {
     ...targets(h, batch),
     batch.phase === 'Results' &&
       h.div
-        .class('bulk-thread-buttons')
+        .class('panel-actions')
         .children(
+          close(h, request, 'Dismiss'),
           !undo &&
             saved > 0 &&
-            bulkButton(
+            panelButton(
               h,
               undoLabel(batch, saved, archiveUndo),
               AppMessage.RequestedLifecycleUndo({ request }),
+              { variant: 'secondary' },
             ),
-          close(h, request, 'Dismiss'),
         ),
   ]
 }
@@ -135,14 +120,17 @@ const snoozePicker = (h: H, { request, snooze }: LifecycleBatch) => {
 
   const choice = (key: typeof preset, label: string) =>
     h.button
-      .class(buttonClass({ variant: preset === key ? 'primary' : 'secondary', size: 'xs' }))
+      .class(
+        buttonClass({ variant: preset === key ? 'primary' : 'secondary', size: 'xs' }),
+        (key === 'Quota' || key === 'Custom') && 'snooze-preset-wide',
+      )
       .attrs({ type: 'button', 'aria-pressed': preset === key ? 'true' : 'false' })
       .on('click', AppMessage.PickedSnooze({ request, preset: key }))
       .children(label)
 
   return h.div.class('lifecycle-snooze').children(
     h.div
-      .class('bulk-thread-buttons')
+      .class('snooze-presets')
       .attrs({ role: 'group', 'aria-label': 'Snooze until' })
       .children(
         choice('HalfHour', '30 min'),
@@ -185,14 +173,14 @@ const review = (h: H, model: AppModel, batch: LifecycleBatch) => {
       h.p.children('Wake: ', resetTime.format(change.until)),
     !change && h.p.attr('role', 'alert').children('Choose a valid future wake time.'),
     h.div
-      .class('bulk-thread-buttons')
+      .class('panel-actions')
       .children(
         close(h, request, 'Cancel'),
-        bulkButton(
+        panelButton(
           h,
           choices[action].label + ' (' + count + ')',
           AppMessage.ConfirmedLifecycle({ request }),
-          !change || count === 0,
+          { variant: 'primary', disabled: !change || count === 0 },
         ),
       ),
   ]
@@ -217,7 +205,7 @@ export const lifecyclePanel = (h: H, model: AppModel, workspace: Workspace) => {
             h.p
               .attr('role', 'alert')
               .children('Threads changed. Nothing submitted. Select the threads again.'),
-            close(h, batch.request, 'Close review'),
+            h.div.class('panel-actions').children(close(h, batch.request, 'Close review')),
           ]
         : batch.phase === 'Review'
           ? review(h, model, batch)

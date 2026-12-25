@@ -9,12 +9,23 @@ import { inputClass } from '#components/Input'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
+import { bulkTargets } from '../bulk-threads.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from '../lifecycle-actions.ts'
 import { validGroupName } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
-import { bulkButton as button, bulkThreadActions } from './BulkThreads.ts'
+import { bulkThreadReport } from './BulkThreads.ts'
 import { lifecyclePanel } from './LifecyclePanel.ts'
+import { selectionBar, selectionMenuOpen } from './SelectionBar.ts'
+import { panelButton } from './SidebarPanel.ts'
+
+const confirmActions = (h: H, label: string, disabled: boolean, cancelDisabled: boolean) =>
+  h.div
+    .class('panel-actions')
+    .children(
+      panelButton(h, 'Cancel', AppMessage.ClosedGroupEditor(), { disabled: cancelDisabled }),
+      panelButton(h, label, AppMessage.SubmittedGroup(), { variant: 'primary', disabled }),
+    )
 
 const editName = (
   h: H,
@@ -64,45 +75,64 @@ const editName = (
             .children(icon(h, glyph)),
         ),
       ),
-    button(
+    confirmActions(
       h,
       editor.mode === 'Create' ? 'Create group' : 'Save group',
-      submit,
       disabled || !validGroupName(editor.name.trim()),
+      disabled,
     ),
+  )
+}
+
+const destinations = (
+  h: H,
+  workspace: Workspace,
+  { project, expectedMemberships }: Extract<GroupEditor, { mode: 'Move' }>['selection'],
+  disabled: boolean,
+) => {
+  const targets = new Map(
+    workspace.threads.flatMap((row) =>
+      row.project === project && row.group && selectableThread(row)
+        ? [[row.group.id, row.group] as const]
+        : [],
+    ),
+  )
+
+  return h.div.class('group-destinations').children(
+    Array.from(targets.values(), (group) =>
+      h.button
+        .key(group.id)
+        .class('menu-item')
+        .attrs({ type: 'button', title: group.name })
+        .disabled(disabled || expectedMemberships.every((row) => row.group === group.id))
+        .on('click', AppMessage.ChoseDestination({ group: group.id }))
+        .children(icon(h, group.icon ?? 'folder'), h.span.class('truncate').children(group.name)),
+    ),
+    h.button
+      .key('new-group')
+      .class('menu-item')
+      .attr('type', 'button')
+      .disabled(disabled)
+      .on('click', AppMessage.RequestedSelectionGroup({ action: 'Create' }))
+      .children(icon(h, 'plus'), h.span.class('truncate').children('New group…')),
   )
 }
 
 const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: boolean) => {
   switch (editor.mode) {
-    case 'Move': {
-      const { project, expectedMemberships } = editor.selection
-
-      const targets = new Map(
-        workspace.threads.flatMap((row) =>
-          row.project === project && row.group && selectableThread(row)
-            ? [[row.group.id, row.group] as const]
-            : [],
-        ),
-      )
-
-      return h.div.class('group-destinations').children(
-        h.strong('Move to group'),
-        Array.from(targets.values(), (group) =>
+    case 'Move':
+      return [
+        h.div.class('panel-heading').children(
+          h.strong('Move to group'),
           h.button
-            .key(group.id)
-            .class('menu-item')
-            .attrs({ type: 'button', title: group.name })
-            .disabled(disabled || expectedMemberships.every((row) => row.group === group.id))
-            .on('click', AppMessage.ChoseDestination({ group: group.id }))
-            .children(
-              icon(h, group.icon ?? 'folder'),
-              h.span.class('truncate').children(group.name),
-            ),
+            .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+            .attrs({ type: 'button', 'aria-label': 'Cancel', title: 'Cancel' })
+            .disabled(disabled)
+            .on('click', AppMessage.ClosedGroupEditor())
+            .children(icon(h, 'close')),
         ),
-        button(h, 'New group…', AppMessage.RequestedSelectionGroup({ action: 'Create' }), disabled),
-      )
-    }
+        destinations(h, workspace, editor.selection, disabled),
+      ]
     case 'Ungroup':
       return h.div
         .class('group-name-editor')
@@ -114,71 +144,43 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
             String(editor.threads.length),
             ' members, including archived threads, will keep their conversations.',
           ),
-          button(h, 'Confirm ungroup', AppMessage.SubmittedGroup(), disabled),
+          confirmActions(h, 'Confirm ungroup', disabled, disabled),
         )
     default:
       return editName(h, editor, disabled)
   }
 }
 
-const selectionBar = (h: H, model: AppModel, workspace: Workspace) => {
-  const { selection, bulkThreads } = model
-  const ready = selection && !bulkThreads
-
-  return h.div
-    .class('group-name-editor')
-    .children(
-      selection &&
-        h.div
-          .class('bulk-thread-buttons')
-          .children(
-            h.strong(String(selection.expectedMemberships.length) + ' selected'),
-            !bulkThreads && button(h, 'Clear selection', AppMessage.ClearedSelection()),
-          ),
-      ready &&
-        h.div
-          .class('bulk-thread-buttons')
-          .children(
-            button(h, 'Move…', AppMessage.RequestedSelectionGroup({ action: 'Move' })),
-            button(h, 'New group…', AppMessage.RequestedSelectionGroup({ action: 'Create' })),
-            selection.expectedMemberships.some((row) => row.group !== null) &&
-              button(
-                h,
-                'Remove from group',
-                AppMessage.RequestedSelectionGroup({ action: 'Remove' }),
-              ),
-          ),
-      bulkThreadActions(h, model, workspace),
-    )
-}
-
-const showGroups = (model: AppModel) =>
-  model.selection ||
-  model.bulkThreads ||
-  model.groupEditor ||
-  model.groupError ||
-  model.groupPending
-
 const errorText = (error: AppModel['groupError']) =>
   error === 'InvalidSettings'
     ? 'Group membership or name changed. Review the threads and try again.'
     : 'Could not update this group. Try again.'
 
-const closeEditor = (h: H, { groupEditor: editor, groupError, groupPending }: AppModel) =>
-  (editor || groupError) &&
-  !groupPending &&
-  button(h, editor ? 'Cancel' : 'Dismiss', AppMessage.ClosedGroupEditor())
+const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
+  const { bulkThreads, groupEditor: editor, groupPending, groupError } = model
 
-export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
-  const { groupEditor: editor, groupPending, groupError } = model
-
-  const lifecycle = visibleLifecycleBatch(model)
-
-  if (lifecycle && !showsLifecycleLine(lifecycle)) {
-    return lifecyclePanel(h, model, workspace)
+  if (editor) {
+    return groupEditor(h, workspace, editor, groupPending)
   }
 
-  if (!showGroups(model) || workspace.preview) {
+  return [
+    !groupPending && bulkThreads && bulkThreadReport(h, bulkThreads, model, workspace),
+    unavailable &&
+      h.p
+        .attr('role', 'alert')
+        .children('Selection unavailable. Check the connection and select the threads again.'),
+    groupError &&
+      !groupPending &&
+      h.div
+        .class('panel-actions')
+        .children(panelButton(h, 'Dismiss', AppMessage.ClosedGroupEditor())),
+  ]
+}
+
+const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
+  const { bulkThreads, groupEditor: editor, groupError, groupPending } = model
+
+  if (!unavailable && !bulkThreads && !editor && !groupError && !groupPending) {
     return undefined
   }
 
@@ -187,9 +189,42 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
     .children(
       groupError && h.p.attr('role', 'alert').children(errorText(groupError)),
       groupPending && h.p.attr('role', 'status').children('Saving group…'),
-      editor
-        ? groupEditor(h, workspace, editor, groupPending)
-        : !groupPending && selectionBar(h, model, workspace),
-      closeEditor(h, model),
+      panelContent(h, model, workspace, unavailable),
     )
+}
+
+const shownLifecycle = (model: AppModel) => {
+  const batch = visibleLifecycleBatch(model)
+
+  return batch !== null && !showsLifecycleLine(batch)
+}
+
+const changing = ({ bulkThreads, groupEditor: editor, groupPending }: AppModel) =>
+  bulkThreads !== null || editor !== null || groupPending
+
+export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
+  if (workspace.preview) {
+    return {}
+  }
+
+  const { selection, groupMenu } = model
+  const lifecycle = shownLifecycle(model)
+  const busy = lifecycle || changing(model)
+  const plans = selection && !busy ? bulkTargets(workspace, model, selection) : null
+  const unavailable = selection !== null && !busy && plans === null
+
+  return {
+    selection:
+      selection === null
+        ? undefined
+        : selectionBar(h, workspace, {
+            selection,
+            plans,
+            menuOpen: selectionMenuOpen(groupMenu),
+            busy,
+          }),
+    panel: lifecycle
+      ? lifecyclePanel(h, model, workspace)
+      : groupPanel(h, model, workspace, unavailable),
+  }
 }

@@ -35,6 +35,7 @@ import {
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
+import { bulkTargets } from './workspace/bulk-threads.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -895,7 +896,17 @@ test.each(['single', 'bulk'])(
       if (bulk) {
         play.root.send({ _tag: 'PickedSelection', id, mode: 'Toggle' })
 
-        yield* play.click(HtmlLocator.role('button', { name: /^Mark unread/ }))
+        const model = play.root.model()
+
+        const plans =
+          model?.selection &&
+          bulkTargets({ preview: false, threads: [seen] }, model, model.selection)
+
+        if (!plans) {
+          throw new Error('Expected a valid selection')
+        }
+
+        play.root.send({ _tag: 'RequestedBulkThreads', plan: plans('MarkUnread') })
       } else {
         play.root.send({ _tag: 'PickedThreadAction', id, action: 'MarkUnread' })
       }

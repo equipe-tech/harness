@@ -15,6 +15,14 @@ export const BulkAction = Schema.Literals(['Pin', 'Unpin', 'MarkRead', 'MarkUnre
 
 export type BulkAction = typeof BulkAction.Type
 
+export const bulkLabels: Record<BulkAction, string> = {
+  Pin: 'Pin',
+  Unpin: 'Unpin',
+  MarkRead: 'Mark read',
+  MarkUnread: 'Mark unread',
+  Archive: 'Archive',
+}
+
 const BulkPlan = Schema.Struct({
   action: BulkAction,
   completedOnly: Schema.optionalKey(Schema.Literal(true)),
@@ -31,6 +39,9 @@ const BulkPlan = Schema.Struct({
 })
 
 export type BulkPlan = typeof BulkPlan.Type
+
+export const eligibleCount = (plan: BulkPlan) =>
+  plan.items.filter(({ blocked }) => blocked === null).length
 
 const BulkResult = Schema.Struct({
   id: ThreadId,
