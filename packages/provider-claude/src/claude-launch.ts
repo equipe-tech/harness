@@ -42,6 +42,7 @@ export const launchEnvironment = (
   ...Object.fromEntries(subscriptionOverrides.map((name) => [name, undefined])),
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  CLAUDE_CODE_DISABLE_CURRENT_DATE: '1',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   CLAUDE_CODE_MAX_RETRIES: '0',
   CLAUDE_CODE_RETRY_WATCHDOG: undefined,

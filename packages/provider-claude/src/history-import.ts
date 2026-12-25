@@ -3,6 +3,8 @@ import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 
+import { withAccountReminder } from './account-reminder.ts'
+import type { AccountReminder } from './account-reminder.ts'
 import type {
   AssistantBlock,
   CacheControl,
@@ -197,6 +199,7 @@ export const structuredHistory = (
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   images: RequestImages,
+  reminder?: AccountReminder,
 ) => {
   const frames: Array<ReplayFrame> = []
   const unanswered = new Set<string>()
@@ -217,13 +220,30 @@ export const structuredHistory = (
     }
   }
 
-  const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
+  const launched = new Set<ReplayFrame>()
+
+  const markLaunch = (length: number) => {
+    const last = frames.at(-1)
+
+    if (last && reminder?.launches.includes(length)) {
+      launched.add(last)
+    }
+  }
+
+  const withReminder = (frame: ReplayFrame): ReplayFrame =>
+    reminder && frame._tag === 'User' && launched.has(frame)
+      ? { _tag: 'User', content: withAccountReminder(frame.content, reminder.email) }
+      : frame
+
+  const appendAssistant = (items: ReadonlyArray<ResponseItem>, index: number) => {
     const hasVisibleOutput = items.some(
       (item) =>
         item._tag === 'ToolCall' || (item._tag === 'AssistantText' && item.text.trim() !== ''),
     )
 
     if (!hasVisibleOutput) {
+      markLaunch(index)
+
       return true
     }
 
@@ -234,6 +254,8 @@ export const structuredHistory = (
     }
 
     continueAfterAssistant()
+
+    markLaunch(index)
 
     frames.push({ _tag: 'Assistant', content })
 
@@ -249,7 +271,7 @@ export const structuredHistory = (
   const append = (message: ModelMessage, index: number) => {
     switch (message._tag) {
       case 'ModelResponse':
-        return appendAssistant(message.items)
+        return appendAssistant(message.items, index)
       case 'ToolResult': {
         const tool_use_id = toWireId(message.toolCallId)
 
@@ -285,5 +307,7 @@ export const structuredHistory = (
 
   const last = frames.pop()
 
-  return last?._tag === 'User' ? { held: withCacheMarker(frames, cacheTtl), last } : undefined
+  return last?._tag === 'User'
+    ? { held: withCacheMarker(frames.map(withReminder), cacheTtl), last }
+    : undefined
 }

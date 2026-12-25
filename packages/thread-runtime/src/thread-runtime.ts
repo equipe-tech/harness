@@ -28,6 +28,7 @@ import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
+import { startDate } from './start-date.ts'
 import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
 import type { ThreadArchives } from './thread-archives.ts'
@@ -230,14 +231,17 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
       const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
       const { model, thinking, speed, prompt, readOnly } = columns
 
-      return sql`
+      return Effect.flatMap(
+        startDate,
+        (date) => sql`
         INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, account, project, coordinator, read_only)
-        SELECT ${id}, COALESCE(${cwd}, cwd), COALESCE(${systemPrompt}, system_prompt) || ${prompt},
+        SELECT ${id}, COALESCE(${cwd}, cwd), COALESCE(${systemPrompt}, system_prompt) || ${`${prompt}\n\nThis worker started on ${date}. An earlier start date above belongs to your coordinator.`},
           COALESCE(${model}, model), COALESCE(${thinking}, thinking), COALESCE(${speed}, speed),
           account, COALESCE(${project}, project), ${coordinator}, ${readOnly}
         FROM threads WHERE id = ${coordinator}
         ON CONFLICT (id) DO NOTHING
-      `.pipe(
+      `,
+      ).pipe(
         Effect.asVoid,
         Effect.mapError((cause) => new ThreadCatalogError({ operation: 'create', cause })),
       )

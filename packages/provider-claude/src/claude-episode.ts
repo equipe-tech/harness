@@ -3,11 +3,13 @@ import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-prov
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { Effect, Option, Stream } from 'effect'
 
+import type { AccountReminder } from './account-reminder.ts'
 import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { quotaEvents } from './claude-quota.ts'
 import {
   assistantLine,
+  accountEmailFrom,
   initializeLine,
   invalidResponse,
   resolvedModelFrom,
@@ -163,8 +165,8 @@ const awaitHistoryReply = <A>(effect: Effect.Effect<A, ProviderError>, expected:
     }),
   )
 
-const resolveReplayModel = Effect.fnUntraced(
-  function* (process: ClaudeProcess, exchange: ToolExchange, model: string) {
+const readInitialize = Effect.fnUntraced(
+  function* (process: ClaudeProcess, exchange: ToolExchange) {
     const id = crypto.randomUUID()
 
     yield* process.write(initializeLine(id))
@@ -175,14 +177,31 @@ const resolveReplayModel = Effect.fnUntraced(
       if (message.type === 'control_request') {
         yield* exchange.control(message)
       } else if (message.type === 'control_response' && message.response.request_id === id) {
-        return message.response.subtype === 'success'
-          ? (resolvedModelFrom(message.response.response, model) ?? model)
-          : model
+        return message.response.subtype === 'success' ? message.response.response : undefined
       }
     }
   },
-  (effect) => awaitHistoryReply(effect, 'report the model selected by the alias'),
+  (effect) => awaitHistoryReply(effect, 'report its account and models'),
 )
+
+const replayIdentity = Effect.fnUntraced(function* (
+  process: ClaudeProcess,
+  exchange: ToolExchange,
+  model: string,
+  resolveAlias: boolean,
+  reminder: AccountReminder | undefined,
+) {
+  if (!resolveAlias && !reminder?.launches.length) {
+    return { model, reminder: undefined }
+  }
+
+  const initialized = yield* readInitialize(process, exchange)
+
+  return {
+    model: resolveAlias ? (resolvedModelFrom(initialized, model) ?? model) : model,
+    reminder: accountEmailFrom(initialized) === reminder?.email ? reminder : undefined,
+  }
+})
 
 export const importHistory = Effect.fnUntraced(function* (
   process: ClaudeProcess,
@@ -192,6 +211,7 @@ export const importHistory = Effect.fnUntraced(function* (
   cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
   images: Parameters<typeof structuredHistory>[4],
+  reminder?: AccountReminder,
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
@@ -199,11 +219,15 @@ export const importHistory = Effect.fnUntraced(function* (
     return { _tag: 'Unrepresentable' } as const
   }
 
-  const model = resolveAlias
-    ? yield* resolveReplayModel(process, exchange, request.model)
-    : request.model
+  const { model, reminder: confirmed } = yield* replayIdentity(
+    process,
+    exchange,
+    request.model,
+    resolveAlias,
+    reminder,
+  )
 
-  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images, confirmed)
 
   if (!history) {
     return { _tag: 'Unrepresentable' } as const

@@ -120,6 +120,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0112](0112-send-a-large-thread-in-parts.md) | Send a large thread in parts | Accepted |
 | [0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) | Limit thread coordination by rules instead of grants | Accepted |
 | [0114](0114-scope-thread-authority-to-the-local-server.md) | Scope thread authority to the local server | Accepted |
+| [0115](0115-repeat-the-live-claude-prefix-on-import.md) | Repeat the live Claude prefix when a new process imports the history | Accepted |
 
 ## When to write an ADR
 

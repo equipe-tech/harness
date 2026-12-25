@@ -690,6 +690,12 @@ const interrupt = (requestId: string) => {
   return result('error_during_execution')
 }
 
+const initializedEmail = () => {
+  const file = `${process.env.CLAUDE_CONFIG_DIR}/stub-email`
+
+  return process.env.STUB_INITIALIZE_EMAIL ?? (existsSync(file) ? readFileSync(file, 'utf8') : '')
+}
+
 const initialize = (requestId = '') => {
   if (process.env.STUB_EXIT_ON_INITIALIZE === '1') {
     process.exit(4)
@@ -709,6 +715,7 @@ const initialize = (requestId = '') => {
       request_id: requestId,
       response: {
         models: [{ value: 'stub-alias', resolvedModel: 'stub-model' }],
+        account: { email: initializedEmail() },
       },
     },
   })

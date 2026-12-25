@@ -12,6 +12,7 @@ import {
 } from 'effect'
 import type { Clock, Scope } from 'effect'
 
+import type { ProcessLaunches } from './account-reminder.ts'
 import type { ClaudeAccount } from './claude-accounts.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import type { ClaudeSession } from './session-plan.ts'
@@ -37,6 +38,7 @@ type Entry = Parked & {
 
 const maxIdlePerDirectory = 4
 const maxIdle = 8
+const maxLaunchRecords = 128
 const idleTimeout = Duration.hours(1)
 
 const sessionState = () => ({
@@ -44,6 +46,7 @@ const sessionState = () => ({
   retiring: MutableHashMap.empty<SessionKey, Deferred.Deferred<void>>(),
   billingFailures: MutableHashMap.empty<SessionKey, ProviderError>(),
   inFlight: MutableHashSet.empty<SessionKey>(),
+  launches: new Map<string, ProcessLaunches>(),
 })
 
 export const makeClaudeSessionPool = (server?: Scope.Scope) => {
@@ -112,6 +115,26 @@ const makeSessionCache = ({ owner, clock, idle, closing, directory, state }: Ses
 
       return Effect.fail(error.value)
     })
+
+  const launchKey = (id: ThreadId) => JSON.stringify([directory, id])
+
+  const launches = (id: ThreadId) => state.launches.get(launchKey(id))
+
+  const recordLaunch = (id: ThreadId, record: ProcessLaunches | undefined) => {
+    const session = launchKey(id)
+
+    state.launches.delete(session)
+
+    if (record) {
+      state.launches.set(session, record)
+    }
+
+    const oldest = state.launches.keys().next().value
+
+    if (state.launches.size > maxLaunchRecords && oldest !== undefined) {
+      state.launches.delete(oldest)
+    }
+  }
 
   const parked = (session: SessionKey) =>
     Option.getOrUndefined(MutableHashMap.get(state.parked, session))
@@ -214,5 +237,15 @@ const makeSessionCache = ({ owner, clock, idle, closing, directory, state }: Ses
       return entry?.held ? entry.retire() : Effect.void
     })
 
-  return { owner, acquire, checkBilling, recordBilling, park, take, discardToolExchange }
+  return {
+    owner,
+    acquire,
+    checkBilling,
+    recordBilling,
+    launches,
+    recordLaunch,
+    park,
+    take,
+    discardToolExchange,
+  }
 }

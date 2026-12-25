@@ -96,6 +96,14 @@ The probe launches the real CLI against a loopback server with a fake API key. T
 
 Pass a case name to run it alone. The probe exits nonzero if a case fails. It is not part of CI or `bun run test`.
 
+Use the import parity probe to check that a new process repeats the requests of the process it replaces:
+
+```sh
+bun packages/provider-claude/scripts/import-parity-probe.ts
+```
+
+The probe runs the provider and the real CLI against a loopback server with a fake sign-in. It replaces the process after a live turn, during a tool call, and again after a live turn. It ignores cache markers and the billing header, and exits nonzero if a request does not start with the messages, system prompt and tools of the previous one. Run it after a CLI update. A failure means that imports rewrite the prompt cache, and the reminder text in [`account-reminder.ts`](src/account-reminder.ts) is the first thing to compare. It is not part of CI or `bun run test`.
+
 ## Source
 
 The launch settings, stream-json frames, in-band MCP, and replay behavior are adapted from [`pi-claude-cli` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/tree/b4102609d865b688cb2885e0c7dd73a3206f9b67) by Rebecca Chernoff. See the [MIT license](LICENSE.pi-claude-cli). Harness does not depend on pi at runtime.

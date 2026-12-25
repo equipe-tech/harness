@@ -3,6 +3,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { Config, Data, Effect, FileSystem, Option } from 'effect'
 
 import { spawnGit } from './git-executable.ts'
+import { startDate } from './start-date.ts'
 
 class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
   readonly file: string
@@ -91,6 +92,8 @@ export const makeProjectPrompt = Effect.gen(function* () {
       return instructionsFile(fs, file, relative(root, file))
     })
 
-    return [basePrompt, personal, ...sections].filter(Boolean).join('\n\n')
+    const base = `${basePrompt}\nThis thread started on ${yield* startDate}.`
+
+    return [base, personal, ...sections].filter(Boolean).join('\n\n')
   })
 })
