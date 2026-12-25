@@ -1,4 +1,3 @@
-import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, Subscription } from 'effect/ui'
@@ -6,21 +5,14 @@ import { Command, Component, Head, Subscription } from 'effect/ui'
 import { AppDef } from './app-definition.ts'
 import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { isComposing, openThread } from './app-sheet.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { AppScope } from './app-sheet.ts'
 import { AppMessage, foreground } from './app-state.ts'
-import type { AppModel } from './app-state.ts'
 import { heldUnread } from './app-thread-read.ts'
 import { inboxCount, sidebarLists } from './workspace/sidebar-order.ts'
 import { newerActivity } from './workspace/thread-read.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
 
-type Shown = {
-  readonly model: AppModel
-  readonly props: { readonly selected: ThreadId | null }
-  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
-}
-
-const pageSelection = ({ model, props, queries: { workspace } }: Shown) => {
+const pageSelection = ({ model, props, queries: { workspace } }: AppScope) => {
   const selected = selectedId(workspace, model, props.selected) ?? null
 
   const page =
@@ -35,7 +27,7 @@ const pageSelection = ({ model, props, queries: { workspace } }: Shown) => {
   return { page, open: page === undefined ? selected : null }
 }
 
-export const viewedCoordinator = (shown: Shown, open = pageSelection(shown).open) => {
+export const viewedCoordinator = (shown: AppScope, open = pageSelection(shown).open) => {
   const {
     model,
     queries: { thread, workspace },
@@ -53,7 +45,7 @@ export const viewedCoordinator = (shown: Shown, open = pageSelection(shown).open
     : null
 }
 
-const attention = (shown: Shown) => {
+const attention = (shown: AppScope) => {
   const { workspace, thread } = shown.queries
 
   if (!AsyncResult.isSuccess(workspace)) {
@@ -74,16 +66,16 @@ const attention = (shown: Shown) => {
   }
 }
 
-const appTitle = (shown: Shown) => {
+const appTitle = (shown: AppScope) => {
   const { count = 0, page = undefined } = attention(shown) ?? {}
   const title = page === undefined ? 'Harness' : `${page} - Harness`
 
   return count > 0 ? `(${count}) ${title}` : title
 }
 
-export const appHead = (shown: Shown) => [Head.title(appTitle(shown))]
+export const appHead = (shown: AppScope) => [Head.title(appTitle(shown))]
 
-export const attentionSubscription = (shown: Shown) => {
+export const attentionSubscription = (shown: AppScope) => {
   const count = attention(shown)?.count
 
   return (
