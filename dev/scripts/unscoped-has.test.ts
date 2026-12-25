@@ -18,6 +18,7 @@ test('reports a :has() selector whose styled element could be any element', () =
       '.page:has(> .facts) > :not(.facts)',
       '.page:has(> .facts) > :nth-child(2n + 1)',
       '.page:has(> .facts) > :is(.main, *)',
+      '.page:has(> .facts) > :is(*, .main)',
       '.page:has(> .facts) ::before',
       ':has(> .facts)',
     ),
@@ -27,6 +28,7 @@ test('reports a :has() selector whose styled element could be any element', () =
     '.page:has(> .facts) > :not(.facts)',
     '.page:has(> .facts) > :nth-child(2n + 1)',
     '.page:has(> .facts) > :is(.main, *)',
+    '.page:has(> .facts) > :is(*, .main)',
     '.page:has(> .facts) ::before',
     ':has(> .facts)',
   ])
@@ -39,6 +41,7 @@ test('allows a :has() selector that names the styled element', () => {
       '.tabs:has(> :nth-child(3)) > .tab:first-child',
       '.tabs:has(> :nth-child(3)) > :where(.tab):first-child',
       '.page:has(> .facts) > :where(.main, .side > .facts)',
+      '.page:has(> .facts) > :is(.main, .facts)',
       '.page:has(> .facts) > ul::before',
       '.page:has(> .facts) > [data-wide]',
       '.page:has(> .facts, .main) > #title',
@@ -66,5 +69,25 @@ test('reports one selector of a list inside a container query without its neighb
 
   expect(unscopedHas([{ path: 'apps/web/src/pull-request.css', text }])).toEqual([
     { path: 'apps/web/src/pull-request.css', selector: '.page:has(> .facts) > *' },
+  ])
+})
+
+test('checks a nested rule against every selector of its parent', () => {
+  const text = [
+    '.card:has(> .flag),',
+    '.panel {',
+    '  > * {',
+    '    padding: 0;',
+    '  }',
+    '  &:hover,',
+    '  > .title {',
+    '    margin: 0;',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+
+  expect(unscopedHas([{ path: 'apps/web/src/styles.css', text }])).toEqual([
+    { path: 'apps/web/src/styles.css', selector: '.card:has(> .flag), .panel { > *' },
   ])
 })

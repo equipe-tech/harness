@@ -116,6 +116,29 @@ test('compares a selector that the formatter wraps with all of its lines', () =>
   ])
 })
 
+test('compares a wrapped nested selector without the declaration before it', () => {
+  const path = 'apps/web/src/styles.css'
+
+  const text = [
+    '.panel {',
+    '  color: red;',
+    '  .thread:has(> .row-actions)',
+    '    > .title {',
+    '    flex: 1;',
+    '  }',
+    '  .thread:has(> .row-actions)',
+    '    > .title {',
+    '    margin: 0;',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+
+  expect(duplicateDeclarations([{ path, text }])).toEqual([
+    { declaration: '.panel { .thread:has(> .row-actions) > .title {', paths: [path, path] },
+  ])
+})
+
 test('reports an async function declaration that two files of one package repeat', () => {
   const text =
     'export async function readManifest(path: string) {\n  return Bun.file(path).json()\n}\n'

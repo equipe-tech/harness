@@ -28,7 +28,7 @@ const namesElement = (compound: string): boolean =>
     const choices = /^:(?:is|where)\((?<list>.*)\)$/u.exec(part)?.groups?.['list']
 
     return choices === undefined
-      ? /^[\w.#[]/u.test(part)
+      ? /^[\w.#[&]/u.test(part)
       : splitOutsideGroups(choices, /,/u).every((choice) => namesElement(styled(choice)))
   })
 
@@ -36,16 +36,15 @@ const styled = (selector: string) => splitOutsideGroups(selector, /[\s>+~]/u).at
 
 export const unscopedHas = (files: ReadonlyArray<SourceFile>) =>
   files.flatMap(({ path, text }) =>
-    selectors(text)
-      .map((selector) =>
-        selector
-          .replaceAll(/@[^{]*\{/gu, '')
-          .replaceAll('{', ' ')
-          .trim(),
-      )
-      .flatMap((list) => splitOutsideGroups(list, /,/u))
-      .filter((selector) => selector.includes(':has(') && !namesElement(styled(selector)))
-      .map((selector) => ({ path, selector })),
+    selectors(text).flatMap((selector) => {
+      const rules = selector.split(/\s*\{\s*/u).filter((rule) => rule && !rule.startsWith('@'))
+      const parents = rules.slice(0, -1)
+
+      return splitOutsideGroups(rules.at(-1) ?? '', /,/u)
+        .filter((choice) => !namesElement(styled(choice)))
+        .map((choice) => ({ path, selector: [...parents, choice].join(' { ') }))
+        .filter((finding) => finding.selector.includes(':has('))
+    }),
   )
 
 if (import.meta.main) {
@@ -55,7 +54,7 @@ if (import.meta.main) {
 
   for (const { path, selector } of findings) {
     console.log(
-      `${path}: ${selector}\n  Name the styled element after :has() with a class, such as "> .worker-tab" or "> :where(.worker-tab)". Without one, the browser can restyle the whole app when any element is added.`,
+      `${path}: ${selector}\n  Add a class to the element that this rule styles, such as ".page:has(> .facts)" for ":has(> .facts)", or "> :where(.tab)" for "> *". Without one, the browser can restyle the whole app when any element is added.`,
     )
   }
 
