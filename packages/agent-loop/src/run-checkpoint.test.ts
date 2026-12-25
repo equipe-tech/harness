@@ -235,13 +235,9 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
     PRIMARY KEY(thread_id, sequence)
   ) WITHOUT ROWID`
 
-  yield* sql`CREATE TABLE thread_history_revisions (
-    thread_id TEXT PRIMARY KEY, revision INTEGER NOT NULL
-  ) WITHOUT ROWID`
-
-  yield* sql`INSERT INTO thread_history_revisions VALUES (${thread}, 7)`
-
   yield* installHistoryRevisions(sql)
+
+  yield* sql`INSERT INTO thread_history_revisions (thread_id, revision) VALUES (${thread}, 7)`
 
   const insert = (sequence: number, event: ThreadEventData) =>
     sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${thread}, ${sequence}, ${JSON.stringify(event)}, 1)`
@@ -532,7 +528,7 @@ test('an unavailable checkpoint never blocks a read or changes the revision of s
 
     expect(yield* sql`SELECT revision FROM thread_history_revisions`).toEqual([{ revision: 7 }])
 
-    yield* sql`ALTER TABLE thread_history_revisions RENAME COLUMN checkpoint TO legacy_checkpoint`
+    yield* sql`DROP TABLE thread_history_revisions`
 
     expect(sequences(yield* reader.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))

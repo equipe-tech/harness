@@ -13,10 +13,7 @@ export const missingHistoryRevisions = (error: unknown) => {
 
   return (
     Predicate.hasProperty(cause, 'message') &&
-    (cause.message === `no such table: ${table}` ||
-      cause.message === 'no such column: output_zstd' ||
-      cause.message === 'no such column: checkpoint' ||
-      cause.message === 'no such column: checksum')
+    (cause.message === `no such table: ${table}` || cause.message === 'no such column: output_zstd')
   )
 }
 
@@ -49,9 +46,7 @@ export const historyRevisionCoverage = (sql: SqlClient.SqlClient) =>
     sql.unsafe<Definition>(`
       SELECT name, sql, (SELECT schema_version FROM pragma_schema_version) AS schema
       FROM sqlite_schema
-      WHERE (type = 'table' AND name = '${table}' AND
-        (SELECT COUNT(*) FROM pragma_table_info('${table}')
-          WHERE name IN ('checkpoint', 'checksum')) = 2)
+      WHERE (type = 'table' AND name = '${table}')
         OR (type = 'trigger' AND name GLOB 'history_revision_*')
     `),
     (definitions) => {
@@ -72,14 +67,6 @@ export const installHistoryRevisions = Effect.fnUntraced(function* (sql: SqlClie
   yield* sql`CREATE TABLE IF NOT EXISTS thread_history_revisions (
     thread_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, checkpoint TEXT, checksum TEXT
   ) WITHOUT ROWID`
-
-  const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(thread_history_revisions)`
-
-  for (const name of ['checkpoint', 'checksum']) {
-    if (!columns.some((column) => column.name === name)) {
-      yield* sql`ALTER TABLE thread_history_revisions ADD COLUMN ${sql(name)} TEXT`
-    }
-  }
 
   for (const entry of missing) {
     yield* sql`DROP TRIGGER IF EXISTS ${sql(entry.name)}`
