@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, Layer, Queue } from 'effect'
 
@@ -18,6 +19,7 @@ const heldThread = Effect.gen(function* () {
   let owned = true
 
   const delivery = yield* makeBackgroundCompletions(database, sessions.background, {
+    authority: yield* makeThreadAuthority,
     owned: () => owned,
     submit: ({ id: thread }) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
     changes: makeThreadChanges(),

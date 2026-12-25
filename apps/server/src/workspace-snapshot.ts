@@ -63,11 +63,11 @@ export const resolveActiveRows = <R, E>(
   targets: ReadonlyArray<ActiveThreadTarget>,
   rows: ReadonlyArray<ActiveEventRow>,
   findEventActivity: (id: ThreadId) => Effect.Effect<ActiveEventRow, E>,
-  isLive: (id: ThreadId) => Effect.Effect<boolean | null, never, R>,
+  isLive: (id: ThreadId) => Effect.Effect<boolean, never, R>,
   statusOf: (
     target: ActiveThreadTarget,
     history: ReadonlyArray<ThreadEvent>,
-    liveBefore: boolean | null,
+    liveBefore: boolean,
   ) => Effect.Effect<{ readonly status: SummaryStatus }, never, R>,
   continuouslyOwned: (id: ThreadId) => boolean,
 ) => {

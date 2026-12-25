@@ -8,8 +8,8 @@ import type {
   SetQuotaResume,
   SubmitThreadInput,
 } from '@harness/contracts/workspace-rpc'
-import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
-import { Array, Clock, Deferred, Effect, FiberMap, FileSystem, Option, Schedule } from 'effect'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Array, Clock, Deferred, Effect, FiberMap, Option, Schedule } from 'effect'
 
 import { heldPause, quotaPause } from './quota-pause.ts'
 import { makeQuotaResumeStore } from './quota-resume-store.ts'
@@ -31,6 +31,7 @@ export type QuotaSources = Pick<MeterSources, 'models'> & {
 type Target = Omit<SetQuotaResume, 'change'>
 
 type Execution = {
+  readonly authority: ThreadAuthority
   readonly recovery: WorktreeReclaim['Service']['recovery'] | undefined
   readonly changes: ThreadChanges
   readonly busy: (id: ThreadId) => boolean
@@ -129,15 +130,8 @@ const setup = Effect.fnUntraced(function* (
   execution: Execution,
 ) {
   const store = yield* makeQuotaResumeStore(database)
-  const fs = yield* FileSystem.FileSystem
   const timers = yield* FiberMap.make<string>()
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
-
-  const live = (id: ThreadId) =>
-    threadRunIsLive(database, id).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.mapError(unavailable),
-    )
 
   const validate = (job: ResumeJob) =>
     currentPause(database, sources, job).pipe(
@@ -270,7 +264,7 @@ const setup = Effect.fnUntraced(function* (
       yield* FiberMap.remove(timers, job.token)
     }
 
-    if (execution.busy(id) || (yield* live(id))) {
+    if (execution.busy(id) || (yield* execution.authority.isLive(id))) {
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 
@@ -293,7 +287,7 @@ const setup = Effect.fnUntraced(function* (
     const { id, change } = request
 
     if (change._tag === 'Cancel') {
-      yield* store.cancel(request, change.token, live(id))
+      yield* store.cancel(request, change.token, execution.authority.isLive(id))
 
       yield* FiberMap.remove(timers, change.token)
 
@@ -321,7 +315,7 @@ const setup = Effect.fnUntraced(function* (
       return yield* stale()
     }
 
-    if (execution.busy(id) || (yield* live(id))) {
+    if (execution.busy(id) || (yield* execution.authority.isLive(id))) {
       return yield* new WorkspaceError({ reason: 'Busy' })
     }
 

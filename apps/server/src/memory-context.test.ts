@@ -12,6 +12,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   workToolServices,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
@@ -172,7 +173,12 @@ test('the context meter includes approved notes only while enabled and keeps the
       const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
 
       const workspace = yield* WorkspaceReader.pipe(
-        Effect.provide(localWorkspace(database, catalog, { ...noMeterSources, models })),
+        Effect.provide(
+          localWorkspace(database, yield* makeThreadAuthority, catalog, {
+            ...noMeterSources,
+            models,
+          }),
+        ),
       )
 
       const read = workspace.GetThread({ id })

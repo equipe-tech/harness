@@ -7,8 +7,8 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer } from 'effect'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer } from 'effect'
 
 import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import type { ownedCheckout } from './checkout-recovery.fixture.ts'
@@ -41,12 +41,14 @@ export const deliveryFixture = (
     const { database, id, fs, cwd } = checkout ?? (yield* threadProject)
     const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
+    const authority = yield* makeThreadAuthority
+
     const layer = threadExecutionLayer(
       database,
+      authority,
       () => provider.layer,
       checkout?.catalog,
       checkout?.directory,
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -67,10 +69,7 @@ export const deliveryFixture = (
     )
 
     const authorize = Effect.gen(function* () {
-      const lock = yield* withThreadLock(database, id, Effect.void).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.result,
-      )
+      const lock = yield* authority.withOwnership(id, () => Effect.void).pipe(Effect.result)
 
       expect(lock).toMatchObject({ _tag: 'Failure', failure: { reason: 'Busy' } })
     })

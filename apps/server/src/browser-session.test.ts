@@ -8,6 +8,7 @@ import {
   workspaceRpcPath,
   workspaceSocketPath,
 } from '@harness/contracts/workspace-rpc'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
 import type { Mac, SecureRandom } from 'effect/crypto'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
@@ -58,7 +59,7 @@ beforeAll(async () => {
       port: 0,
       token: bearer,
       sessionKey: keyBytes,
-      workspace: localWorkspace(join(directory, 'threads.sqlite')),
+      workspace: localWorkspace(join(directory, 'threads.sqlite'), yield* makeThreadAuthority),
       folders: previewProjectFolders,
     })
 

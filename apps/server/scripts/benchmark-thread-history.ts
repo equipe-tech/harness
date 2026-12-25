@@ -5,6 +5,7 @@ import { BunServices } from '@effect/platform-bun'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { readSavedHistory, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Console, Effect, FileSystem } from 'effect'
 import type { Scope } from 'effect'
 
@@ -419,12 +420,13 @@ const benchmark = Effect.gen(function* () {
   ]
 
   const server = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | ThreadStore | WorkspaceReader>) =>
-    effect.pipe(
-      Effect.provide(localWorkspace(filename)),
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(threadDatabaseWorkers(filename)),
-      Effect.scoped,
-    )
+    Effect.flatMap(makeThreadAuthority, (authority) =>
+      effect.pipe(
+        Effect.provide(localWorkspace(filename, authority)),
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(threadDatabaseWorkers(filename)),
+      ),
+    ).pipe(Effect.scoped)
 
   const runs: Record<(typeof allPhases)[number], Effect.Effect<unknown, unknown>> = {
     reads: server(Effect.forEach(groups, (group) => measureReads(filename, group))),

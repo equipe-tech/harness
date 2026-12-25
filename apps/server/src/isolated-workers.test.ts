@@ -5,7 +5,11 @@ import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Stream } from 'effect'
 
 import {
@@ -315,16 +319,22 @@ const lifecycle = Effect.fnUntraced(function* (provider: ReturnType<typeof teamP
   const { database, home } = fixture
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
 
-  const execution = threadExecutionLayer(database, () => provider.layer, catalog, home).pipe(
-    Layer.provide(BunServices.layer),
-  )
+  const authority = yield* makeThreadAuthority
+
+  const execution = threadExecutionLayer(
+    database,
+    authority,
+    () => provider.layer,
+    catalog,
+    home,
+  ).pipe(Layer.provide(BunServices.layer))
 
   const reclaim = worktreeReclaimLayer(() => join(home, 'worktrees')).pipe(
     Layer.provide([catalog, BunServices.layer]),
   )
 
   const services = yield* Layer.build(
-    Layer.merge(threadArchiveLayer(database), threadDeletionLayer(database)).pipe(
+    Layer.merge(threadArchiveLayer(authority), threadDeletionLayer(authority)).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           execution,

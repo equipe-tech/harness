@@ -9,7 +9,7 @@ import { makeCoordination } from '@harness/thread-runtime/coordination'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  trackThreadRun,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
@@ -41,12 +41,13 @@ const denied = { _tag: 'ToolFailure' }
 
 const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void> = Effect.void) {
   const { database, cwd: project, id: source } = yield* threadProject
+  const authority = yield* makeThreadAuthority
   const catalog = threadCatalogLayer(database)
   const archiving = yield* Deferred.make<void>()
 
   const services = yield* Layer.build(
     Layer.mergeAll(
-      threadArchiveLayer(database).pipe(
+      threadArchiveLayer(authority).pipe(
         Layer.updateService(WorktreeReclaim, (worktrees) => ({
           ...worktrees,
           exclusive: (write) =>
@@ -85,6 +86,7 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
 
   const execute = makeCoordinationOperations(
     database,
+    authority,
     {
       ...organization,
       rename: (...args) => Effect.andThen(beforeWrite, organization.rename(...args)),
@@ -104,6 +106,7 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
 
   return {
     database,
+    authority,
     project,
     source,
     changes,
@@ -159,7 +162,7 @@ test('searches threads of the same project by title and group', () =>
 test('reports only caller request progress, never questions, notifications or later runs', () =>
   run(
     Effect.gen(function* () {
-      const { source, database, project, call, store } = yield* fixture
+      const { source, database, authority, project, call, store } = yield* fixture
       const runId = RunId.make('request-run')
       const toolCallId = ToolCallId.make('ask')
       const inputId = InputId.make('job')
@@ -216,7 +219,7 @@ test('reports only caller request progress, never questions, notifications or la
         ],
       })
 
-      expect(yield* trackThreadRun(database, target, status)).toEqual(
+      expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toEqual(
         expected('Running', 'running'),
       )
 
@@ -334,7 +337,7 @@ test('reports a request that is sent and delivered while its target is being rea
 test('merges undelivered and closed sender requests with live progress without disclosing content', () =>
   run(
     Effect.gen(function* () {
-      const { source, database, project, call, store } = yield* fixture
+      const { source, authority, project, call, store } = yield* fixture
       const request = InputId.make('pending')
       const closed = InputId.make('closed')
 
@@ -400,7 +403,7 @@ test('merges undelivered and closed sender requests with live progress without d
         { _tag: 'InputAccepted', inputId: request, runId },
       ])
 
-      expect(yield* trackThreadRun(database, target, status)).toEqual(
+      expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toEqual(
         expected('Running', 'running'),
       )
 
@@ -496,14 +499,14 @@ test.each([{ action: 'rename', title: 'Client update' }, { action: 'pin' }])(
       Effect.gen(function* () {
         const revoked = yield* Deferred.make<Effect.Effect<void>>()
 
-        const { call, collaborate, database } = yield* manageable(
+        const { call, collaborate, database, authority } = yield* manageable(
           Effect.flatten(Deferred.await(revoked)),
         )
 
         yield* Deferred.succeed(revoked, collaborate(false))
 
         const read = WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
-          Effect.provide(localWorkspace(database)),
+          Effect.provide(localWorkspace(database, authority)),
         )
 
         const before = yield* read
@@ -546,14 +549,14 @@ test('refuses an archive when collaboration is turned off while waiting for work
 test('organizes only threads of the same project and publishes confirmed archive', () =>
   run(
     Effect.gen(function* () {
-      const { call, changes, database } = yield* fixture
+      const { call, changes, database, authority } = yield* fixture
 
       const pin = call('organize_thread', { action: 'pin', thread: target })
 
       yield* call('organize_thread', { action: 'rename', thread: target, title: 'Client update' })
 
       const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, authority)),
       )
 
       expect(detail.title).toBe('Client update')

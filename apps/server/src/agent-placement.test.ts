@@ -47,7 +47,10 @@ test('places one independent checkout without submitting and preserves a later r
       })
 
       const { creation, threads, request, database, project, provider, fs, source } = scenario
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, scenario.authority)),
+      )
 
       const input = {
         ...request,

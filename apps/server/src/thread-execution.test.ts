@@ -9,10 +9,11 @@ import { InputId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import { threadPatchHeader } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, ThreadPart } from '@harness/contracts/workspace-rpc'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  withThreadLock,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Deferred,
@@ -146,18 +147,26 @@ const start = Effect.gen(function* () {
 
   yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(database)))
 
+  const authority = yield* makeThreadAuthority
+  const aliasDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-alias-' })
+  const alias = join(aliasDirectory, 'threads.sqlite')
+
+  yield* fs.symlink(database, alias)
+
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
-    workspace: localWorkspace(database),
+    workspace: localWorkspace(database, authority),
     folders: previewProjectFolders,
-    execution: threadExecutionLayer(database, (cwd) =>
+    execution: threadExecutionLayer(alias, authority, (cwd) =>
       cwd === commandDirectory ? commands.layer : provider.layer,
     ).pipe(Layer.provide(BunServices.layer)),
   })
 
   return {
     url,
+    authority,
+    aliasDirectory,
     directory,
     database,
     id,
@@ -176,27 +185,30 @@ const fastSettings = { ...settings, speed: 'fast' } as const
 
 const scenario = (fixture: Effect.Success<typeof start>) =>
   Effect.gen(function* () {
-    const { url, directory, database, id, release, atAnswer, atLater, failLater } = fixture
+    const {
+      url,
+      authority,
+      directory,
+      aliasDirectory,
+      database,
+      id,
+      release,
+      atAnswer,
+      atLater,
+      failLater,
+    } = fixture
+
     const { commandThread, polled, provider } = fixture
     const fs = yield* FileSystem.FileSystem
     const rpc = yield* workspaceClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
     const stream = watch(url, id)
 
-    const blocked = yield* withThreadLock(
-      database,
-      id,
+    const blocked = yield* authority.withOwnership(id, () =>
       rpc.SubmitThreadInput(request).pipe(Effect.result),
     )
 
-    const aliasDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-alias-' })
-    const alias = join(aliasDirectory, 'threads.sqlite')
-
-    yield* fs.symlink(join(directory, 'threads.sqlite'), alias)
-
-    const blockedThroughAlias = yield* withThreadLock(
-      alias,
-      id,
+    const blockedThroughAlias = yield* authority.withOwnership(id, () =>
       Effect.all({
         submit: rpc.SubmitThreadInput(request).pipe(Effect.result),
         settings: rpc.UpdateThreadSettings({ id, ...fastSettings }).pipe(Effect.result),
@@ -225,6 +237,10 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const activeUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
 
     const activeSettings = yield* rpc.GetThread({ id })
+
+    const lockDirectories = yield* Effect.forEach([directory, aliasDirectory], (root) =>
+      fs.exists(join(root, 'thread-locks')),
+    )
 
     const busy = yield* rpc
       .SubmitThreadInput({ ...request, inputId: InputId.make('different-input') })
@@ -358,6 +374,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     return {
       blocked,
       blockedThroughAlias,
+      lockDirectories,
       activeUpdate,
       activeSettings,
       pausedUpdate,
@@ -392,7 +409,7 @@ beforeAll(async () => {
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
-test('rejects a browser send while the terminal owns the thread lock', () => {
+test('rejects a send through a database alias while the thread is owned', () => {
   expect(failure(observed.blocked)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
   expect(failure(observed.busy)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
 
@@ -400,6 +417,10 @@ test('rejects a browser send while the terminal owns the thread lock', () => {
     _tag: 'WorkspaceError',
     reason: 'Busy',
   })
+})
+
+test('runs and observes a thread without creating per-thread lock files', () => {
+  expect(observed.lockDirectories).toEqual([false, false])
 })
 
 test('returns a saved receipt during a later run and rejects changed text for that input', () => {
@@ -479,19 +500,19 @@ const settingsAcrossRestarts = Effect.gen(function* () {
     })),
   ).pipe(Layer.provide(provider.layer))
 
-  const serve = () =>
+  const serve = (authority: ThreadAuthority) =>
     serveWorkspace({
       port: 0,
       token: access,
-      workspace: localWorkspace(database, catalog),
+      workspace: localWorkspace(database, authority, catalog),
       folders: previewProjectFolders,
-      execution: threadExecutionLayer(database, () => providers, catalog).pipe(
+      execution: threadExecutionLayer(database, authority, () => providers, catalog).pipe(
         Layer.provide(BunServices.layer),
       ),
     })
 
   const before = yield* Effect.gen(function* () {
-    const { url } = yield* serve()
+    const { url } = yield* serve(yield* makeThreadAuthority)
     const rpc = yield* workspaceClient(url)
 
     const invalid = yield* Effect.forEach(
@@ -511,7 +532,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   }).pipe(Effect.scoped)
 
   const restarted = yield* Effect.gen(function* () {
-    const { url } = yield* serve()
+    const { url } = yield* serve(yield* makeThreadAuthority)
     const rpc = yield* workspaceClient(url)
     const saved = yield* rpc.GetThread({ id })
 
@@ -529,7 +550,8 @@ const settingsAcrossRestarts = Effect.gen(function* () {
     return { saved }
   }).pipe(Effect.scoped)
 
-  const { url } = yield* serve()
+  const authority = yield* makeThreadAuthority
+  const { url } = yield* serve(authority)
   const rpc = yield* workspaceClient(url)
   const waitingUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
   const waiting = yield* rpc.GetThread({ id })
@@ -537,7 +559,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   const retry = rpc.UpdateThreadSettings({ id, ...replacementSettings }).pipe(Effect.result)
 
   const unlocked = yield* retry
-  const locked = yield* withThreadLock(database, id, retry)
+  const locked = yield* authority.withOwnership(id, () => retry)
 
   return { ...before, ...restarted, waitingUpdate, waiting, unlocked, locked }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))

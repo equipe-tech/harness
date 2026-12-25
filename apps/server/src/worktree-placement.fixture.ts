@@ -7,7 +7,11 @@ import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { readInputReceiptEvents } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Stream } from 'effect'
 
 import {
@@ -120,7 +124,9 @@ export const placement = Effect.fnUntraced(function* ({
     accounts: () => Effect.succeed([{ provider: 'Codex', id: 'work', label: 'Work' }]),
   })
 
-  const execution = threadExecutionLayer(database, () =>
+  const authority = yield* makeThreadAuthority
+
+  const execution = threadExecutionLayer(database, authority, () =>
     beforeRun ? Layer.unwrap(Effect.as(beforeRun, connected)) : connected,
   )
 
@@ -156,7 +162,7 @@ export const placement = Effect.fnUntraced(function* ({
         directory,
         suggest,
       ),
-      threadArchiveLayer(database),
+      threadArchiveLayer(authority),
     ).pipe(
       Layer.provideMerge(
         Layer.merge(
@@ -190,6 +196,7 @@ export const placement = Effect.fnUntraced(function* ({
 
   return {
     database,
+    authority,
     source,
     fs,
     threads,

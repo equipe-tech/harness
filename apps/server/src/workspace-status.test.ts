@@ -10,12 +10,12 @@ import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  threadRunIsLive,
-  trackThreadRun,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { observeActivity } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -92,7 +92,10 @@ test('publishes a repeated startup failure even when the watcher misses the runn
           ThreadCatalog,
         )
 
-        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+        )
+
         const changes = makeThreadChanges()
 
         expect((yield* reader.readWorkspace()).threads[0]).toMatchObject({
@@ -131,11 +134,15 @@ const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =
       const stop = yield* Deferred.make<void>()
       const ready = yield* Deferred.make<void>()
 
-      const run = yield* trackThreadRun(
-        filename,
-        id,
-        Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(stop))),
-      ).pipe(Effect.forkChild({ startImmediately: true }))
+      const authority = yield* makeThreadAuthority
+
+      const run = yield* authority
+        .withOwnership(id, (owner) =>
+          owner.trackRun(
+            Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(stop))),
+          ),
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }))
 
       yield* Deferred.await(ready)
 
@@ -149,17 +156,17 @@ const endingDuringProbe = (view: 'list' | 'detail', endAt: 'before' | 'after') =
 
       let first = true
 
-      const probe = (path: string, thread: ThreadId) =>
+      const probe = (thread: ThreadId) =>
         Effect.suspend(() => {
           const ending = endAt === 'before' || !first
 
           first = false
 
-          return (ending ? finish : Effect.void).pipe(Effect.andThen(threadRunIsLive(path, thread)))
+          return (ending ? finish : Effect.void).pipe(Effect.andThen(authority.isLive(thread)))
         })
 
       const reader = yield* WorkspaceReader.pipe(
-        Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
+        Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
       )
 
       return yield* (
@@ -204,7 +211,10 @@ test('a read acknowledgment sends a new detail when the checkout changed without
 
         db.run('UPDATE threads SET cwd = ? WHERE id = ?', [cwd, id])
 
-        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+        )
+
         const source = { changes: makeThreadChanges(), tail: () => undefined }
         const pull = yield* Stream.toPull(watchThread(reader, source, id))
         const first = yield* pull
@@ -239,11 +249,12 @@ test('a read acknowledgment cannot keep a paused run running after its transient
 
         addThread(db, id, [started, paused])
 
+        const authority = yield* makeThreadAuthority
         const activity = [false, false, true]
         const probe = () => Effect.sync(() => activity.shift() ?? false)
 
         const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
+          Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
         )
 
         const source = { changes: makeThreadChanges(), tail: () => undefined }
@@ -301,14 +312,14 @@ test('reads the replacement run start from refreshed list history', async () => 
           ),
         )
 
-        const probe: typeof threadRunIsLive = (path, thread) =>
-          replace.pipe(Effect.andThen(threadRunIsLive(path, thread)))
+        const authority = yield* makeThreadAuthority
+        const probe = (thread: ThreadId) => replace.pipe(Effect.andThen(authority.isLive(thread)))
 
         const reader = yield* WorkspaceReader.pipe(
-          Effect.provide(localWorkspace(filename, undefined, undefined, probe)),
+          Effect.provide(localWorkspace(filename, observeActivity(authority, probe))),
         )
 
-        return yield* trackThreadRun(filename, id, reader.readWorkspace())
+        return yield* authority.withOwnership(id, (owner) => owner.trackRun(reader.readWorkspace()))
       }),
     ),
   )
@@ -316,7 +327,7 @@ test('reads the replacement run start from refreshed list history', async () => 
   expect(threads).toMatchObject([{ id, status: 'Running', runStartedAt: 102, lastActivityAt: 103 }])
 })
 
-test('the list keeps healthy threads when one activity file or saved run is unreadable', async () => {
+test('the list ignores unreadable legacy activity files and isolates unreadable saved runs', async () => {
   const { threads, detail } = await Effect.runPromise(
     withHistory((db, filename) =>
       Effect.gen(function* () {
@@ -354,7 +365,11 @@ test('the list keeps healthy threads when one activity file or saved run is unre
 
         yield* fs.writeFileString(join(locks, `${key}.lock.active`), 'not a SQLite file'.repeat(16))
 
-        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const authority = yield* makeThreadAuthority
+
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, authority)),
+        )
 
         const lifecycleIndex = db.query(
           "SELECT partial FROM pragma_index_list('thread_events') WHERE name = 'thread_events_lifecycle'",
@@ -369,7 +384,7 @@ test('the list keeps healthy threads when one activity file or saved run is unre
         expect(lifecycleIndex.get()).toEqual({ partial: 1 })
 
         const indexed = yield* WorkspaceReader.use((projected) => projected.readWorkspace()).pipe(
-          Effect.provide(localWorkspace(filename)),
+          Effect.provide(localWorkspace(filename, authority)),
           Effect.provide(threadDatabaseWorkers(filename)),
         )
 
@@ -392,8 +407,8 @@ test('the list keeps healthy threads when one activity file or saved run is unre
 
   expect(detail).toMatchObject({
     status: 'Failed',
-    alert: { kind: 'Failed', sequence: 2, reason: 'RunActivityUnavailable', paused: false },
-    failure: { reason: 'RunActivityUnavailable' },
+    alert: { kind: 'Failed', sequence: 2, reason: 'RunInterrupted', paused: false },
+    failure: { reason: 'RunInterrupted' },
     timeline: [{ _tag: 'Message', role: 'User', text: 'Read the file.' }],
   })
 })
@@ -435,7 +450,9 @@ test('a parked thread wait stays running in the sidebar and detail until its dir
 
         addThread(db, ThreadId.make('unstarted'), [started, wait])
 
-        const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+        const reader = yield* WorkspaceReader.pipe(
+          Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+        )
 
         const list = reader
           .readWorkspace()

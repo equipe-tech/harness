@@ -19,6 +19,7 @@ import {
   runtimeToolDefinitions,
   ThreadCatalog,
   threadCatalogLayer,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Config,
@@ -212,7 +213,8 @@ const serve = Effect.fnUntraced(function* (
   const catalogContext = yield* Layer.build(threadCatalogLayer(database))
   const catalog = Layer.succeedContext(catalogContext)
 
-  const requests = yield* makeThreadRequests(database)
+  const authority = yield* makeThreadAuthority
+  const requests = yield* makeThreadRequests(database, authority)
 
   const namingContext = yield* Layer.build(NamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
@@ -246,11 +248,11 @@ const serve = Effect.fnUntraced(function* (
     ),
   )
 
-  const archive = threadArchiveLayer(database).pipe(
+  const archive = threadArchiveLayer(authority).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 
-  const deletion = threadDeletionLayer(database).pipe(
+  const deletion = threadDeletionLayer(authority).pipe(
     Layer.provide([
       catalog,
       Layer.succeedContext(reclaim),
@@ -265,13 +267,13 @@ const serve = Effect.fnUntraced(function* (
 
   const execution = threadExecutionLayer(
     database,
+    authority,
     providers,
     catalog,
     homedir(),
     titleOnHandoff,
     tools.loop,
     { models, usage },
-    undefined,
     worktrees.recovery,
     requests.service,
   ).pipe(
@@ -304,11 +306,11 @@ const serve = Effect.fnUntraced(function* (
       serviceStatus(database).pipe(Effect.provide(BunServices.layer)),
       trace.latestVitals,
     ),
-    workspace: localWorkspace(database, catalog, { models, tools, accounts, usage }),
+    workspace: localWorkspace(database, authority, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
-    lifecycle: ThreadLifecycleStore.layer(database),
+    lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
@@ -316,7 +318,7 @@ const serve = Effect.fnUntraced(function* (
     execution: Layer.succeed(ThreadExecution, Context.get(runtime, ThreadExecution)),
     creation: Layer.succeed(ThreadCreation, Context.get(runtime, ThreadCreation)),
     archive: Layer.succeed(ThreadArchive, Context.get(runtime, ThreadArchive)),
-    maintenance: WorkspaceMaintenance.layer(database).pipe(
+    maintenance: WorkspaceMaintenance.layer(authority).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     deletion,
@@ -327,7 +329,7 @@ const serve = Effect.fnUntraced(function* (
       Layer.provide([folders, catalog, BunServices.layer]),
     ),
     previews: GitHubPreviews.layer.pipe(Layer.provide([catalog, BunServices.layer])),
-    pullRequests: pullRequestsLayer(database).pipe(
+    pullRequests: pullRequestsLayer(database, authority).pipe(
       Layer.provide([
         GitHubPullRequests.layer.pipe(Layer.provide(BunServices.layer)),
         BunServices.layer,

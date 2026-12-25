@@ -7,10 +7,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId as ThreadIds } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  withThreadLock,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Option, Redacted, Stream } from 'effect'
 import type { Scope } from 'effect'
@@ -65,6 +66,7 @@ const archiveScenario = <A, E>(
     readonly other: string
     readonly root: string
     readonly database: string
+    readonly authority: ThreadAuthority
     readonly forgotten: ReadonlyArray<ReadonlyArray<string>>
     readonly create: (
       text: string,
@@ -90,11 +92,12 @@ const archiveScenario = <A, E>(
     const project = yield* gitProject(fs, 'harness-repo-')
     const other = yield* gitProject(fs, 'harness-other-repo-')
     const root = join(directory, 'worktrees')
+    const authority = yield* makeThreadAuthority
     const database = join(directory, 'threads.sqlite')
     const provider = scriptedProvider(scripts)
     const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
 
-    const execution = threadExecutionLayer(database, () => provider.layer, catalog).pipe(
+    const execution = threadExecutionLayer(database, authority, () => provider.layer, catalog).pipe(
       Layer.provide(BunServices.layer),
     )
 
@@ -114,9 +117,9 @@ const archiveScenario = <A, E>(
         () => root,
         directory,
       ),
-      threadArchiveLayer(database),
-      threadDeletionLayer(database),
-      localWorkspace(database),
+      threadArchiveLayer(authority),
+      threadDeletionLayer(authority),
+      localWorkspace(database, authority),
     ).pipe(
       Layer.provideMerge(Layer.mergeAll(execution, reclaim, catalog, retention, BunServices.layer)),
     )
@@ -147,7 +150,7 @@ const archiveScenario = <A, E>(
           return id
         })
 
-      return yield* use({ project, other, root, database, forgotten, create })
+      return yield* use({ project, other, root, database, authority, forgotten, create })
     }).pipe(Effect.provide(services))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -307,7 +310,7 @@ test('archiving keeps a worktree that another thread uses or that holds unsaved 
 
 test('a busy worker lock prevents archive from settling a pause and reclaiming the worktree', async () => {
   const result = await Effect.runPromise(
-    archiveScenario([answered], ({ create, database }) =>
+    archiveScenario([answered], ({ create, database, authority }) =>
       Effect.gen(function* () {
         const archive = yield* ThreadArchive
         const catalog = yield* ThreadCatalog
@@ -326,7 +329,10 @@ test('a busy worker lock prevents archive from settling a pause and reclaiming t
           ]),
         ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
-        const refused = yield* withThreadLock(database, worker, Effect.flip(archive.archive(id)))
+        const refused = yield* authority.withOwnership(worker, () =>
+          Effect.flip(archive.archive(id)),
+        )
+
         const before = (yield* savedEvents(database, worker)).at(-1)
         const kept = yield* fs.exists(cwd)
         const removed = yield* archive.archive(id)
@@ -357,6 +363,7 @@ const servedScenario = <A, E>(
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-archive-rpc-' })
     const project = yield* gitProject(fs, 'harness-repo-')
     const root = join(directory, 'worktrees')
+    const authority = yield* makeThreadAuthority
     const database = join(directory, 'threads.sqlite')
     const provider = scriptedProvider([answered, answered])
     const catalogContext = yield* Layer.build(threadCatalogLayer(database))
@@ -375,9 +382,9 @@ const servedScenario = <A, E>(
     const { url } = yield* serveWorkspace({
       port: 0,
       token: access,
-      workspace: localWorkspace(database),
+      workspace: localWorkspace(database, authority),
       folders: localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
-      execution: threadExecutionLayer(database, () => provider.layer, catalog).pipe(
+      execution: threadExecutionLayer(database, authority, () => provider.layer, catalog).pipe(
         Layer.provide(BunServices.layer),
       ),
       creation: threadCreationLayer(
@@ -385,8 +392,8 @@ const servedScenario = <A, E>(
         () => root,
         directory,
       ).pipe(Layer.provide(commands)),
-      archive: threadArchiveLayer(database).pipe(Layer.provide(commands)),
-      deletion: threadDeletionLayer(database).pipe(Layer.provide(commands)),
+      archive: threadArchiveLayer(authority).pipe(Layer.provide(commands)),
+      deletion: threadDeletionLayer(authority).pipe(Layer.provide(commands)),
     })
 
     return yield* use({ rpc: yield* workspaceClient(url), url, project }).pipe(

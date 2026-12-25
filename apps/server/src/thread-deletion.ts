@@ -5,7 +5,8 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer, Schema } from 'effect'
 
 import { jsonDigest } from './json-digest.ts'
 import { TraceRetention } from './server-trace.ts'
@@ -37,11 +38,10 @@ const keptOutcome = (worktree: ThreadDeletionImpact['worktree']): WorktreeOutcom
     ? { _tag: 'None' }
     : { _tag: 'Kept', path: worktree.path, reason: worktree.state }
 
-export const threadDeletionLayer = (database: string) =>
+export const threadDeletionLayer = (authority: ThreadAuthority) =>
   Layer.effect(
     ThreadDeletion,
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const worktrees = yield* WorktreeReclaim
@@ -87,18 +87,15 @@ export const threadDeletionLayer = (database: string) =>
           }
 
           const removed = yield* lockedCatalogWrite(
-            database,
+            authority,
             id,
             withWorkerLocks(
-              database,
+              authority,
               id,
               members.map((member) => member.id),
               catalog.deletions.remove(id, members, pending),
             ),
-          ).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(ThreadCatalog, catalog),
-          )
+          ).pipe(Effect.provideService(ThreadCatalog, catalog))
 
           yield* execution.closeCommandSessions(removed)
 

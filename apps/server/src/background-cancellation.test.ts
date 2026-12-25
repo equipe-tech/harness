@@ -3,7 +3,6 @@ import { join } from 'node:path'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Result, Stream } from 'effect'
 
 import {
@@ -52,7 +51,7 @@ test('cancelling the only queued input settles a deferred exit without resuming'
       )
 
       const unlocked = pollUntil(
-        withThreadLock(database, id, Effect.void).pipe(Effect.result),
+        execution.authority.withOwnership(id, () => Effect.void).pipe(Effect.result),
         Result.isSuccess,
       )
 

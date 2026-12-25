@@ -8,7 +8,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadRuleChange, ThreadRules } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeThreadLifecycle, workspaceFailure } from '@harness/thread-runtime/thread-lifecycle'
-import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Effect, Equal, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -38,11 +38,12 @@ type Evaluation = {
 
 export const makeCompletionPolicies = (
   database: string,
+  authority: ThreadAuthority,
   execution: ThreadExecution['Service'],
   pullRequests: PullRequests['Service'],
 ) => {
   const reader = threadDatabaseReader(database)
-  const lifecycle = makeThreadLifecycle(database)
+  const lifecycle = makeThreadLifecycle(database, authority)
 
   const verify =
     (
@@ -87,7 +88,7 @@ export const makeCompletionPolicies = (
     const inspect = Effect.gen(function* () {
       yield* execution.checkout.use(cwd)
 
-      if (yield* threadRunIsLive(database, id)) {
+      if (yield* authority.isLive(id)) {
         return false
       }
 

@@ -22,7 +22,7 @@ import {
   complete,
 } from './thread-lifecycle.fixture.ts'
 import { makeThreadLifecycle } from './thread-lifecycle.ts'
-import { threadCatalogLayer } from './thread-runtime.ts'
+import { makeThreadAuthority, threadCatalogLayer } from './thread-runtime.ts'
 import { startProject } from './thread-starts.fixture.ts'
 
 test('upgrades an existing catalog before the first event and wakes a completed thread from a separate writer', () =>
@@ -49,7 +49,9 @@ test('upgrades an existing catalog before the first event and wakes a completed 
 
       yield* TestClock.setTime(110)
 
-      const completed = yield* makeThreadLifecycle(filename).change(complete(id))
+      const completed = yield* makeThreadLifecycle(filename, yield* makeThreadAuthority).change(
+        complete(id),
+      )
 
       expect(completed).toMatchObject({ state: 'Completed', reason: 'Manual', at: 110 })
 
@@ -117,7 +119,7 @@ test('refuses startup and removed project writes and invalidates an old wake aft
     Effect.gen(function* () {
       const { catalog, filename, thread, reserve } = yield* startProject
       const { id } = yield* reserve
-      const { change } = makeThreadLifecycle(filename)
+      const { change } = makeThreadLifecycle(filename, yield* makeThreadAuthority)
 
       yield* Layer.build(ThreadStore.sqlite(filename))
 
@@ -384,12 +386,36 @@ test('snoozes running work without waking on progress and surfaces questions, pa
     }),
   ))
 
+test('records an interruption on snooze only when no owner is running the thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { authority, id, peer, store, change } = yield* fixture
+      const stopped = yield* peer()
+      const request = { sequence: 1, revision: null, change: snooze }
+
+      yield* store.append(id, accepted)
+
+      yield* store.append(stopped, accepted)
+
+      const live = yield* authority.withOwnership(id, (owner) =>
+        owner.trackRun(change({ ...request, id })),
+      )
+
+      const interrupted = yield* authority.withOwnership(stopped, () =>
+        change({ ...request, id: stopped }),
+      )
+
+      expect(live).not.toHaveProperty('interruptedSequence')
+      expect(interrupted).toHaveProperty('interruptedSequence', 1)
+    }),
+  ))
+
 test('wakes on success only when requested, including through a server writer', () =>
   run(
     Effect.gen(function* () {
       const { catalog, filename, thread } = yield* startProject
       const id = yield* catalog.create(thread)
-      const { change } = makeThreadLifecycle(filename)
+      const { change } = makeThreadLifecycle(filename, yield* makeThreadAuthority)
 
       yield* Effect.gen(function* () {
         const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
@@ -425,7 +451,7 @@ test('wakes on success only when requested, including through a server writer', 
 test('expires once at the deadline, preserving opt-out and leaving archived and indefinite snoozes alone', () =>
   run(
     Effect.gen(function* () {
-      const { filename, catalog, id, peer, change, wakeDue } = yield* fixture
+      const { authority, filename, catalog, id, peer, change, wakeDue } = yield* fixture
       const other = yield* peer()
       const archived = yield* peer()
       const timed = { ...snooze, until: 200 }
@@ -461,7 +487,7 @@ test('expires once at the deadline, preserving opt-out and leaving archived and 
 
       yield* TestClock.setTime(200)
 
-      expect(yield* makeThreadLifecycle(filename).wakeDue()).toEqual([id])
+      expect(yield* makeThreadLifecycle(filename, authority).wakeDue()).toEqual([id])
       expect(yield* wakeDue()).toEqual([])
 
       expect(saved(filename, id)).toEqual({

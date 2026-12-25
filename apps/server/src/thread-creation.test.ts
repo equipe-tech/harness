@@ -3,7 +3,11 @@ import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Layer, Option, Schema, Stream } from 'effect'
 
 import {
@@ -48,7 +52,9 @@ const scenario = Effect.gen(function* () {
 
   const catalog = threadCatalogLayer(database)
 
-  const execution = threadExecutionLayer(database, () => provider.layer).pipe(
+  const authority = yield* makeThreadAuthority
+
+  const execution = threadExecutionLayer(database, authority, () => provider.layer).pipe(
     Layer.provide(BunServices.layer),
   )
 
@@ -67,7 +73,7 @@ const scenario = Effect.gen(function* () {
     ),
     localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer])),
     catalog,
-    localWorkspace(database),
+    localWorkspace(database, authority),
   )
 
   return yield* Effect.gen(function* () {

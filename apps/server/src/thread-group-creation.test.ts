@@ -15,7 +15,11 @@ import { placement } from './worktree-placement.fixture.ts'
 const groupedProject = Effect.fnUntraced(function* (options?: Parameters<typeof placement>[0]) {
   const scenario = yield* placement(options)
   const { database, execution, source, project, request } = scenario
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+  const reader = yield* WorkspaceReader.pipe(
+    Effect.provide(localWorkspace(database, scenario.authority)),
+  )
+
   const coordination = makeCoordination(database)
   const selection = { project, threads: [source], name: 'API' }
   const created = yield* coordination.group({ ...selection, action: 'create' })

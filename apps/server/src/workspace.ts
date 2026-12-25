@@ -16,18 +16,14 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { workspaceProof } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  threadRunIsLive,
-} from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Function, Layer, Option, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { backgroundWatch } from './background-watch.ts'
 import { captureOwnership } from './execution-count.ts'
-import type { ExecutionActivity } from './execution-count.ts'
 import type { QuotaCheck } from './idle-thread-meters.ts'
 import type { makeIdleThreads } from './idle-threads.ts'
 import { machineName } from './project-folders.ts'
@@ -57,6 +53,8 @@ import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export type { ThreadRevision } from './workspace-thread-revision.ts'
+
+type ThreadActivity = Pick<ThreadAuthority, 'running' | 'revision' | 'isLive'>
 
 type ThreadRead = {
   readonly quotaCheck?: QuotaCheck | undefined
@@ -136,9 +134,8 @@ type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
 const makeReader = Effect.fnUntraced(function* (
   filename: string,
   sources: MeterSources,
-  probeActivity: typeof threadRunIsLive,
+  activity: ThreadActivity,
   cachedHistory?: CachedHistory,
-  activity?: ExecutionActivity,
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* workspaceThreadRows(sql, sources)
@@ -152,15 +149,12 @@ const makeReader = Effect.fnUntraced(function* (
     ...(typeof row.account === 'string' && { account: row.account }),
   })
 
-  const isLive = (id: ThreadId) =>
-    activity?.running.has(id)
-      ? Effect.succeed(true)
-      : probeActivity(filename, id).pipe(Effect.orElseSucceed(() => null))
+  const { isLive } = activity
 
   const statusOf = Effect.fnUntraced(function* (
     { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
     history: ReadonlyArray<ThreadEvent>,
-    liveBefore: boolean | null,
+    liveBefore: boolean,
   ) {
     const status = projectThreadStatus(history, readSequence, liveBefore)
 
@@ -169,9 +163,7 @@ const makeReader = Effect.fnUntraced(function* (
     }
 
     const liveAfter = yield* isLive(id)
-
-    const live =
-      liveBefore || liveAfter || (liveBefore === false && liveAfter === false ? false : null)
+    const live = liveBefore || liveAfter
 
     return {
       status: live === liveBefore ? status : projectThreadStatus(history, readSequence, live),
@@ -348,29 +340,25 @@ const makeReader = Effect.fnUntraced(function* (
 
 export const localWorkspace = (
   filename: string,
+  activity: ThreadActivity,
   catalog = threadCatalogLayer(filename),
   sources: MeterSources & {
     readonly usage?: WorkspaceReader['Service']['GetUsage']
   } = noMeterSources,
-  probeActivity = threadRunIsLive,
 ) =>
   Layer.effect(
     WorkspaceReader,
     Effect.gen(function* () {
-      const { database, activity, sqlite, watch } = yield* workspaceDatabase(
+      const { database, sqlite, watch } = yield* workspaceDatabase(
         filename,
         sources,
-        probeActivity,
+        activity.running,
       )
 
       const persistentReader = database
-        ? yield* makeReader(
-            filename,
-            sources,
-            probeActivity,
-            database.history.detail,
-            activity,
-          ).pipe(Effect.provideService(SqlClient.SqlClient, database.reader))
+        ? yield* makeReader(filename, sources, activity, database.history.detail).pipe(
+            Effect.provideService(SqlClient.SqlClient, database.reader),
+          )
         : undefined
 
       const read = <A>(
@@ -387,7 +375,7 @@ export const localWorkspace = (
                 return yield* run(emptyWorkspace)
               }
 
-              return yield* makeReader(filename, sources, probeActivity).pipe(
+              return yield* makeReader(filename, sources, activity).pipe(
                 Effect.flatMap(run),
                 Effect.provide(sqlite),
                 Effect.scoped,

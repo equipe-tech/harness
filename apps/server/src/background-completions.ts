@@ -6,7 +6,7 @@ import { InputId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect, Option, Queue, Schedule } from 'effect'
 
@@ -18,6 +18,7 @@ type Commands = CommandSessions['Service']['background']
 type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
 
 type Delivery = {
+  readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
   readonly changes: ThreadChanges
@@ -221,7 +222,7 @@ export const makeBackgroundCompletions = (
         return
       }
 
-      const inputId = yield* withThreadLock(database, id, commit(id))
+      const inputId = yield* delivery.authority.withOwnership(id, () => commit(id))
 
       if (inputId !== undefined) {
         yield* delivery.submit({ id, inputId, text: '', continuation: true }).pipe(

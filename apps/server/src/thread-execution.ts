@@ -4,7 +4,6 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
-import { activeRun } from '@harness/agent-loop/thread-projections'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
@@ -17,7 +16,11 @@ import type {
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
 import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import type { RuntimeLoop, trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import type {
+  RuntimeLoop,
+  ThreadAuthority,
+  ThreadOwner,
+} from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import {
   Clock,
@@ -47,14 +50,12 @@ import type { QuotaSources } from './quota-resume.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
-  cancelledBy,
   isAnswered,
   makeContinuations,
   prepareAttempt,
   reject,
   rejection,
   runAttempt,
-  savedEvents,
   savedReceipt,
   storedThread,
   submitReply,
@@ -73,7 +74,6 @@ import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
-import { unavailable } from './workspace-unavailable.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
@@ -138,13 +138,13 @@ export class ThreadExecution extends Context.Service<
 
 export const threadExecutionLayer = <E>(
   database: string,
+  authority: ThreadAuthority,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   catalogLayer = threadCatalogLayer(database),
   home = homedir(),
   titleOnHandoff?: ReturnType<typeof automaticThreadTitle>,
   runtimeLoop?: RuntimeLoop,
   quota?: QuotaSources,
-  trackOverride?: typeof trackThreadRun,
   recovery?: WorktreeReclaim['Service']['recovery'],
   coordination?: ThreadCoordination['Service'],
 ) =>
@@ -156,14 +156,13 @@ export const threadExecutionLayer = <E>(
 
       const attempts = new Map<ThreadId, Attempt>()
       const ownerTurns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
-      const pauses = makePausedRunHolds<Attempt>()
       const owners = new Map<ThreadId, RunOwner>()
       const outputs = makeThreadOutputs()
       const storage = yield* serverDatabase(database)
       const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
       const attempt = runAttempt(database, fs, home)
-      const { counted, activeRuns, working } = yield* makeExecutionCount(storage)
+      const { counted, activeRuns, working } = yield* makeExecutionCount
 
       const observe = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
         tasks.taskFinished(id, runId),
@@ -189,56 +188,10 @@ export const threadExecutionLayer = <E>(
 
       const checkDirectory = recovery?.ensure ?? environment.workingDirectory
       const rememberDirectory = recovery?.observe ?? (() => Effect.void)
-      const track = trackOverride ?? environment.locks.trackThreadRun
 
-      const settle = (
-        current: Attempt,
-        exit: Exit.Exit<unknown, unknown>,
-        inbox: Queue.Queue<Attempt, Cause.Done> | undefined,
-        previouslyPaused: boolean,
-      ) =>
-        Effect.gen(function* () {
-          const id = threadOf(current)
+      const pauses = makePausedRunHolds(database, attempts, ownershipChanged)
 
-          if (Exit.isSuccess(exit)) {
-            return false
-          }
-
-          const rejected = !(yield* isAnswered(current))
-
-          const saved =
-            inbox !== undefined && (!rejected || previouslyPaused)
-              ? yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
-              : []
-
-          const retain =
-            inbox !== undefined && !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
-
-          if (retain) {
-            pauses.hold(id, inbox)
-
-            attempts.delete(id)
-
-            ownershipChanged(id)
-          }
-
-          if (rejected) {
-            yield* reject(current, rejection(exit.cause))
-          }
-
-          return retain
-        })
-
-      const drop = (current: Attempt) =>
-        Effect.suspend(() => {
-          if (attempts.get(threadOf(current)) === current) {
-            attempts.delete(threadOf(current))
-          }
-
-          return reject(current, unavailable())
-        })
-
-      const own = (id: ThreadId, owner: { current: Attempt }) =>
+      const own = (id: ThreadId, owner: { current: Attempt }, lease: ThreadOwner) =>
         Effect.gen(function* () {
           const first = owner.current
           const found = yield* storedThread(database, id)
@@ -260,11 +213,7 @@ export const threadExecutionLayer = <E>(
             thread.coordinator === null ? yield* Queue.unbounded<Attempt, Cause.Done>() : undefined
 
           if (inbox !== undefined) {
-            yield* Effect.addFinalizer(() =>
-              Effect.flatMap(pauses.abandon(id, inbox), (stranded) =>
-                Effect.forEach(stranded, drop, { discard: true }),
-              ),
-            )
+            yield* Effect.addFinalizer(() => pauses.abandon(id, inbox))
           }
 
           yield* registerRunOwner(owners, id, loop)
@@ -275,18 +224,20 @@ export const threadExecutionLayer = <E>(
             const run = attempt(current, thread).pipe(
               Effect.provideContext(context),
               Effect.exit,
-              Effect.flatMap((exit) => settle(current, exit, inbox, current !== first)),
+              Effect.flatMap((exit) => pauses.settle(current, exit, inbox, current !== first)),
             )
 
-            const retain = yield* track(
-              database,
-              id,
-              (current === first ? Effect.void : checkDirectory(thread)).pipe(
-                Effect.andThen(run),
-                attemptReads(current),
-                counted(id),
-              ),
-            ).pipe(Effect.catchTag('ThreadLockError', () => Effect.as(drop(current), false)))
+            const retain = yield* lease
+              .trackRun(
+                (current === first ? Effect.void : checkDirectory(thread)).pipe(
+                  Effect.andThen(run),
+                  attemptReads(current),
+                  counted,
+                ),
+              )
+              .pipe(
+                Effect.catchTag('ThreadLockError', () => Effect.as(pauses.drop(current), false)),
+              )
 
             yield* tasks.wake
 
@@ -328,10 +279,9 @@ export const threadExecutionLayer = <E>(
 
         return RcMap.get(ownerTurns, id).pipe(
           Effect.flatMap((turn) =>
-            turn.withPermit(environment.locks.withThreadLock(database, id, own(id, owner))),
+            turn.withPermit(authority.withOwnership(id, (lease) => own(id, owner, lease))),
           ),
           Effect.scoped,
-          Effect.provideService(FileSystem.FileSystem, fs),
           Effect.onExit((exit) =>
             Effect.gen(function* () {
               const { current } = owner
@@ -375,7 +325,7 @@ export const threadExecutionLayer = <E>(
 
       const { cancelRun, cancelInput, withdrawInput, cancelAgent } = makeThreadCancellation({
         database,
-        fs,
+        authority,
         owner: (id) => owners.get(id),
         isRunning: (id) => attempts.has(id),
         pausedInbox: pauses.inbox,
@@ -385,6 +335,7 @@ export const threadExecutionLayer = <E>(
       const agentBusy = (id: ThreadId) => attempts.has(id) || owners.has(id)
 
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
+        authority,
         owned: agentBusy,
         submit,
         changes,
@@ -415,9 +366,10 @@ export const threadExecutionLayer = <E>(
 
       yield* Effect.forkIn(tasks.watch, scope, { startImmediately: true })
 
-      const updateSettings = threadSettingsUpdate(database, providers, catalogLayer, fs)
+      const updateSettings = threadSettingsUpdate(authority, providers, catalogLayer, fs)
 
       const quotaResumes = yield* makeQuotaResumes(database, quota, {
+        authority,
         recovery,
         changes,
         busy: (id) => attempts.has(id),

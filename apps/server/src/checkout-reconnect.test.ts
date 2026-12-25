@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option } from 'effect'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -115,9 +117,10 @@ test('reconnects an archived family after a Git move without activating it or by
       const execution = yield* serve(database, scriptedProvider([]))
 
       const services = yield* Layer.build(
-        Layer.merge(WorkspaceMaintenance.layer(database), threadArchiveLayer(database)).pipe(
-          Layer.provide([catalog, reclaim, Layer.succeed(ThreadExecution, execution)]),
-        ),
+        Layer.merge(
+          WorkspaceMaintenance.layer(execution.authority),
+          threadArchiveLayer(execution.authority),
+        ).pipe(Layer.provide([catalog, reclaim, Layer.succeed(ThreadExecution, execution)])),
       )
 
       const maintenance = Context.get(services, WorkspaceMaintenance)
@@ -164,21 +167,21 @@ test('reconnects an archived family after a Git move without activating it or by
 test('a renamed project keeps its original managed placement across restart and reclaim', async () => {
   await run(
     Effect.gen(function* () {
-      const { database, catalog, fs, threads, id, project, cwd, root, thread } = yield* checkout
+      const { catalog, fs, threads, id, project, cwd, root, thread } = yield* checkout
       const renamed = join(root, '..', 'renamed-project')
 
       const worktrees = (path: string) =>
         path === project ? root : join(root, '..', 'renamed-root')
 
-      const open = () =>
+      const open = (authority: ThreadAuthority) =>
         Layer.build(
-          threadArchiveLayer(database).pipe(
+          threadArchiveLayer(authority).pipe(
             Layer.provideMerge(worktreeReclaimLayer(worktrees)),
             Layer.provide([catalog, ThreadExecution.readOnly]),
           ),
         )
 
-      const original = Context.get(yield* open(), WorktreeReclaim)
+      const original = Context.get(yield* open(yield* makeThreadAuthority), WorktreeReclaim)
 
       yield* fs.rename(project, renamed)
 
@@ -190,7 +193,7 @@ test('a renamed project keeps its original managed placement across restart and 
         action: { _tag: 'Reconnect', path: renamed },
       })
 
-      const services = yield* open()
+      const services = yield* open(yield* makeThreadAuthority)
       const reclaim = Context.get(services, WorktreeReclaim)
       const archive = Context.get(services, ThreadArchive)
       const saved = { ...Option.getOrThrow(yield* threads.find(id)), id }

@@ -7,6 +7,7 @@ import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
 
 import { makeCoordinationOperations } from './coordination-operations.ts'
@@ -189,7 +190,10 @@ const commands = (
   )
 }
 
-export const makeThreadRequests = Effect.fnUntraced(function* (database: string) {
+export const makeThreadRequests = Effect.fnUntraced(function* (
+  database: string,
+  authority: ThreadAuthority,
+) {
   const policy = makeCoordination(database)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const ready = yield* Deferred.make<ThreadCoordination['Service']['execute']>()
@@ -210,6 +214,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (database: string)
 
     const operations = makeCoordinationOperations(
       database,
+      authority,
       yield* ThreadOrganization,
       yield* ThreadArchive,
       execution.changes,

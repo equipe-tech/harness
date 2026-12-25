@@ -1,8 +1,12 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import type { ArchiveCondition, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type {
+  ArchiveCondition,
+  ThreadAuthority,
+  ThreadLockError,
+} from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { catalogThread } from './project-folders.ts'
@@ -35,35 +39,43 @@ type CatalogWriteError = {
   readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' | 'ThreadDeletionChanged'
 }
 
-type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError, FileSystem.FileSystem>
+type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError>
 
 export const withWorkerLocks = <A, E, R>(
-  database: string,
+  authority: ThreadAuthority,
   id: ThreadId,
   members: ReadonlyArray<ThreadId>,
   write: Effect.Effect<A, E, R>,
 ) =>
-  members.reduceRight<Effect.Effect<A, E | ThreadLockError, R | FileSystem.FileSystem>>(
-    (locked, member) => (member === id ? locked : withThreadLock(database, member, locked)),
+  members.reduceRight<Effect.Effect<A, E | ThreadLockError, R>>(
+    (locked, member) => (member === id ? locked : authority.withOwnership(member, () => locked)),
     write,
   )
 
-export const lockedCatalogWrite = <A>(database: string, id: ThreadId, write: CatalogWrite<A>) =>
+export const lockedCatalogWrite = <A>(
+  authority: ThreadAuthority,
+  id: ThreadId,
+  write: CatalogWrite<A>,
+) =>
   Effect.gen(function* () {
     const catalog = yield* ThreadCatalog
 
-    return yield* withThreadLock(database, id, write).pipe(
-      Effect.catchTag('ThreadLockError', ({ reason }) =>
-        reason === 'Busy'
-          ? catalog.ensureSettingsEditable(id).pipe(Effect.andThen(Effect.fail(failure('Busy')())))
-          : Effect.fail(unavailable()),
-      ),
-      Effect.catchTags({
-        ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
-        ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
-        ThreadCatalogError: () => Effect.fail(unavailable()),
-      }),
-    )
+    return yield* authority
+      .withOwnership(id, () => write)
+      .pipe(
+        Effect.catchTag('ThreadLockError', ({ reason }) =>
+          reason === 'Busy'
+            ? catalog
+                .ensureSettingsEditable(id)
+                .pipe(Effect.andThen(Effect.fail(failure('Busy')())))
+            : Effect.fail(unavailable()),
+        ),
+        Effect.catchTags({
+          ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
+          ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
+          ThreadCatalogError: () => Effect.fail(unavailable()),
+        }),
+      )
   })
 
 export const coordinatorThread = (id: ThreadId) =>
@@ -78,7 +90,7 @@ export const coordinatorThread = (id: ThreadId) =>
     return thread
   })
 
-export const threadArchiveLayer = (database: string) =>
+export const threadArchiveLayer = (authority: ThreadAuthority) =>
   Layer.effect(
     ThreadArchive,
     Effect.gen(function* () {
@@ -105,12 +117,11 @@ export const threadArchiveLayer = (database: string) =>
             yield* catalog.archives.archive(id, at, identity, condition)
           })
 
-          yield* withWorkerLocks(database, id, members, archive)
+          yield* withWorkerLocks(authority, id, members, archive)
         })
 
       const commitArchive = (id: ThreadId, condition?: ArchiveCondition) =>
-        lockedCatalogWrite(database, id, archiveWithWorkers(id, condition)).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
+        lockedCatalogWrite(authority, id, archiveWithWorkers(id, condition)).pipe(
           Effect.provideService(ThreadCatalog, catalog),
         )
 

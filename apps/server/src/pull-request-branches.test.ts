@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { git } from './git-checkout.ts'
@@ -44,8 +45,8 @@ test('links only the threads of a shared checkout that ran while the branch was 
 
       github.world.set(2, pullRequest(2, 'feat/own', shared))
 
-      const { workers, counted } = yield* running(database)
-      const { service } = yield* Effect.provideContext(start(database, github), workers)
+      const { workers, authority } = yield* running(database)
+      const { service } = yield* Effect.provideContext(start(database, github, authority), workers)
 
       yield* service.refresh(first)
 
@@ -54,7 +55,10 @@ test('links only the threads of a shared checkout that ran while the branch was 
       expect(yield* numbers(service)).toEqual(new Map([[alone, 2]]))
 
       const work = yield* gate
-      const execution = yield* counted(first)(work.wait).pipe(Effect.forkScoped)
+
+      const execution = yield* authority
+        .withOwnership(first, (owner) => owner.trackRun(work.wait))
+        .pipe(Effect.forkScoped)
 
       yield* Deferred.await(work.entered)
 
@@ -128,7 +132,7 @@ test('follows a differently named upstream only when Git pushes there or a fork 
 
       github.world.set(2, pullRequest(2, 'feat/fork', 'b'.repeat(40)))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(forked)
 
@@ -159,7 +163,7 @@ test('treats a pull request as current only while the checkout pushes to its hea
 
       github.world.set(1, pullRequest(1, 'feat/topic', head, { updatedAt: 9 }))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 
@@ -219,7 +223,7 @@ test('opens a stack layer in the thread that pushes to its head repository', () 
 
       github.world.set(2, pullRequest(2, 'feat/two', head, { stack }))
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 

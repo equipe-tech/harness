@@ -1,8 +1,7 @@
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
-import { canonicalDatabase } from '@harness/agent-loop/database-path'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
   batchThreadLookup,
@@ -17,10 +16,9 @@ import { workerPrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
-import { SqliteFileLock } from '@harness/sqlite-file-lock/sqlite-file-lock'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
 import { CommandSessions } from '@harness/tools/command-sessions'
-import { Context, Data, Effect, FileSystem, Layer, Option, Schema } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { observeRun } from './run-observation.ts'
@@ -305,80 +303,9 @@ export const threadCatalogLayer = (filename: string) =>
     ),
   )
 
-export class ThreadLockError extends Data.TaggedError('ThreadLockError')<{
-  readonly threadId: ThreadId
-  readonly reason: 'Busy' | 'Unavailable'
-}> {
-  override get message() {
-    return this.reason === 'Busy'
-      ? `Thread ${this.threadId} is already open in another harness process.`
-      : `Could not lock thread ${this.threadId}.`
-  }
-}
+export { makeThreadAuthority, ThreadLockError } from './thread-authority.ts'
 
-const threadLocksDirectory = (filename: string) =>
-  canonicalDatabase(filename).pipe(
-    Effect.map((database) => join(dirname(database), 'thread-locks')),
-  )
-
-const threadLockPath = (directory: string, threadId: ThreadId) => {
-  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
-
-  return join(directory, `${key}.lock`)
-}
-
-const threadActivityPath = (directory: string, threadId: ThreadId) =>
-  `${threadLockPath(directory, threadId)}.active`
-
-const threadLock =
-  (mode: 'Immediate' | 'Exclusive', hold = SqliteFileLock.hold) =>
-  <A, E, R>(filename: string, threadId: ThreadId, run: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      const directory = yield* threadLocksDirectory(filename)
-
-      const path =
-        mode === 'Immediate'
-          ? threadLockPath(directory, threadId)
-          : threadActivityPath(directory, threadId)
-
-      const result = yield* hold(path, mode, Effect.result(run)).pipe(
-        Effect.mapError(
-          ({ reason }) =>
-            new ThreadLockError({
-              threadId,
-              reason: reason === 'Timeout' && mode === 'Immediate' ? 'Busy' : 'Unavailable',
-            }),
-        ),
-      )
-
-      return yield* Effect.fromResult(result)
-    })
-
-export const withThreadLock = threadLock('Immediate')
-export const trackThreadRun = threadLock('Exclusive')
-
-export const makeThreadLocks = () => {
-  const hold = SqliteFileLock.makeReservations()
-
-  return {
-    withThreadLock: threadLock('Immediate', hold),
-    trackThreadRun: threadLock('Exclusive', hold),
-  }
-}
-
-const checkRun = (directory: string) => (threadId: ThreadId) =>
-  SqliteFileLock.isActive(threadActivityPath(directory, threadId))
-
-export const threadRunIsLive = (filename: string, threadId: ThreadId) =>
-  threadLocksDirectory(filename).pipe(Effect.flatMap((directory) => checkRun(directory)(threadId)))
-
-export const threadRunProbe = Effect.fnUntraced(function* (filename: string) {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* threadLocksDirectory(filename)
-  const exists = yield* fs.exists(directory).pipe(Effect.orElseSucceed(() => true))
-
-  return exists ? checkRun(directory) : undefined
-})
+export type { ThreadAuthority, ThreadOwner } from './thread-authority.ts'
 
 export type { ArchiveCondition } from './thread-archives.ts'
 

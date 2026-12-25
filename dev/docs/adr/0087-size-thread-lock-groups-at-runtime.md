@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0114](0114-scope-thread-authority-to-the-local-server.md)
 
 ## Context
 
@@ -30,6 +30,4 @@ The first full group can incur one rejected attachment per mode. Existing locks 
 
 - [SQLite 3.51.0 attachment limits](https://www.sqlite.org/limits.html#max_attached)
 - [SQLite 3.51.0 locking mode](https://sqlite.org/pragma.html#pragma_locking_mode)
-- [File reservations](../../../packages/sqlite-file-lock/src/file-reservations.ts)
-- [Group release tests](../../../packages/sqlite-file-lock/src/file-reservations.test.ts)
-- [Process ownership tests](../../../packages/thread-runtime/src/thread-lock.test.ts)
+- [ADR-0114](0114-scope-thread-authority-to-the-local-server.md) replaces the reservation implementation and its file tests.

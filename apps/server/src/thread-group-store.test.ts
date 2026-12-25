@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Redacted, Stream } from 'effect'
 
 import { access, workspaceClient } from './attachments.fixture.ts'
@@ -31,7 +32,7 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
 
         const live = yield* serveWorkspace({
           ...options,
-          workspace: localWorkspace(database),
+          workspace: localWorkspace(database, yield* makeThreadAuthority),
           execution: ThreadExecution.readOnly,
         })
 

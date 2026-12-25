@@ -2,7 +2,11 @@ import { BunServices } from '@effect/platform-bun'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -21,15 +25,16 @@ export const requestServer = Effect.fnUntraced(function* (
   home: string,
   provider: ReturnType<typeof scriptedProvider>,
 ) {
-  const manager = yield* makeThreadRequests(database)
+  const authority = yield* makeThreadAuthority
+  const manager = yield* makeThreadRequests(database, authority)
   const catalog = threadCatalogLayer(database)
 
   const execution = threadExecutionLayer(
     database,
+    authority,
     () => provider.layer,
     catalog,
     home,
-    undefined,
     undefined,
     undefined,
     undefined,

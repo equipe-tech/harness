@@ -4,11 +4,10 @@ import { expect, test } from 'bun:test'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
-import { trackThreadRun } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber } from 'effect'
 import { Statement } from 'effect/sql'
 
-import { makeExecutionCount } from './execution-count.ts'
 import { run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -21,13 +20,9 @@ test.each([
     run(
       Effect.gen(function* () {
         const { database, id } = yield* threadProject
+        const authority = yield* makeThreadAuthority
 
         yield* Effect.gen(function* () {
-          const storage = yield* serverDatabase(database).pipe(
-            Effect.filterOrFail((db) => db !== undefined),
-          )
-
-          const { counted } = yield* makeExecutionCount(storage)
           const reader = yield* WorkspaceReader
           const store = yield* ThreadStore
           const inputId = InputId.make('live')
@@ -57,20 +52,20 @@ test.each([
             Effect.tap(() => Deferred.await(entered)),
           )
 
-          const reading = yield* trackThreadRun(database, id, counted(id)(begin))
+          const reading = yield* authority.withOwnership(id, (owner) => owner.trackRun(begin))
 
           const finish = Deferred.succeed(release, undefined).pipe(
             Effect.andThen(Fiber.join(reading)),
           )
 
           const workspace = yield* replacement
-            ? trackThreadRun(database, id, counted(id)(finish))
+            ? authority.withOwnership(id, (owner) => owner.trackRun(finish))
             : finish
 
           expect(workspace.threads).toMatchObject([{ id, status }])
           expect(lookups).toBe(2)
         }).pipe(
-          Effect.provide(localWorkspace(database)),
+          Effect.provide(localWorkspace(database, authority)),
           Effect.provide(ThreadStore.sqlite(database)),
           Effect.provide(threadDatabaseWorkers(database)),
         )
@@ -82,6 +77,7 @@ test('a local run refreshes after a counter reset and after its owner exits with
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
 
       yield* Effect.gen(function* () {
         const storage = yield* serverDatabase(database)
@@ -90,7 +86,6 @@ test('a local run refreshes after a counter reset and after its owner exits with
           return yield* Effect.die('Missing server database')
         }
 
-        const { counted } = yield* makeExecutionCount(storage)
         const reader = yield* WorkspaceReader
         const list = reader.readWorkspace()
         const store = yield* ThreadStore
@@ -125,12 +120,12 @@ test('a local run refreshes after a counter reset and after its owner exits with
           expect(yield* list).toBe(changed)
         })
 
-        yield* trackThreadRun(database, id, counted(id)(inspect))
+        yield* authority.withOwnership(id, (owner) => owner.trackRun(inspect))
 
         expect((yield* list).threads).toMatchObject([{ id, status: 'Failed', lastActivityAt: 42 }])
       }).pipe(
         Effect.scoped,
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, authority)),
         Effect.provide(ThreadStore.sqlite(database)),
         Effect.provide(threadDatabaseWorkers(database)),
       )

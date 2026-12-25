@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Exit, FileSystem, Option, Redacted, Scope, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
@@ -138,7 +139,7 @@ beforeAll(async () => {
     const server = yield* serveWorkspace({
       port: 0,
       token: access,
-      workspace: localWorkspace(database),
+      workspace: localWorkspace(database, yield* makeThreadAuthority),
       folders: previewProjectFolders,
     })
 
@@ -456,7 +457,10 @@ test('reads the same run status when a failed end commits during a detail read',
       JSON.stringify({ _tag: 'InputAccepted', inputId: 'never-accepted', runId: 'draft-run' }),
     ])
 
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+    )
+
     const get = reader.GetThread({ id: pendingId })
     let committed = false
 
@@ -560,7 +564,10 @@ test('reads a sent image only through its thread and leaves the saved files unch
     yield* fs.writeFile(join(images, imageSha256), imageUpload.bytes)
 
     const saved = schema()
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+    )
 
     return {
       read: yield* reader.GetThreadAttachment({ id, attachmentId: imageAttachment.id }),
@@ -617,7 +624,9 @@ test('lists saved threads before the event table exists', async () => {
       seedCatalog(db)
     }
 
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+    )
 
     return {
       workspace: yield* reader.readWorkspace(),

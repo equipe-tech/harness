@@ -1,14 +1,77 @@
+import { activeRun } from '@harness/agent-loop/thread-projections'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Cause, Effect, Option, Queue } from 'effect'
+import { Cause, Effect, Exit, Option, Queue } from 'effect'
+
+import {
+  cancelledBy,
+  isAnswered,
+  reject,
+  rejection,
+  savedEvents,
+  threadOf,
+} from './thread-attempt.ts'
+import type { Attempt } from './thread-attempt.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 const holdDuration = '5 minutes'
 
-type Inbox<A> = Queue.Queue<A, Cause.Done>
+type Inbox = Queue.Queue<Attempt, Cause.Done>
 
-export const makePausedRunHolds = <A>() => {
-  const inboxes = new Map<ThreadId, Inbox<A>>()
+export const makePausedRunHolds = (
+  database: string,
+  attempts: Map<ThreadId, Attempt>,
+  ownershipChanged: (id: ThreadId) => void,
+) => {
+  const inboxes = new Map<ThreadId, Inbox>()
 
-  const next = (id: ThreadId, inbox: Inbox<A>) =>
+  const settle = (
+    current: Attempt,
+    exit: Exit.Exit<unknown, unknown>,
+    inbox: Inbox | undefined,
+    previouslyPaused: boolean,
+  ) =>
+    Effect.gen(function* () {
+      const id = threadOf(current)
+
+      if (Exit.isSuccess(exit)) {
+        return false
+      }
+
+      const rejected = !(yield* isAnswered(current))
+
+      const saved =
+        inbox !== undefined && (!rejected || previouslyPaused)
+          ? yield* savedEvents(database, id).pipe(Effect.orElseSucceed(() => []))
+          : []
+
+      const retain =
+        inbox !== undefined && !cancelledBy(current, saved) && Option.isSome(activeRun(saved))
+
+      if (retain) {
+        inboxes.set(id, inbox)
+
+        attempts.delete(id)
+
+        ownershipChanged(id)
+      }
+
+      if (rejected) {
+        yield* reject(current, rejection(exit.cause))
+      }
+
+      return retain
+    })
+
+  const drop = (current: Attempt) =>
+    Effect.suspend(() => {
+      if (attempts.get(threadOf(current)) === current) {
+        attempts.delete(threadOf(current))
+      }
+
+      return reject(current, unavailable())
+    })
+
+  const next = (id: ThreadId, inbox: Inbox) =>
     Effect.gen(function* () {
       const taken = yield* Queue.take(inbox).pipe(
         Effect.timeoutOption(holdDuration),
@@ -18,28 +81,29 @@ export const makePausedRunHolds = <A>() => {
       inboxes.delete(id)
 
       if (taken === undefined) {
-        return Option.none<A>()
+        return Option.none<Attempt>()
       }
 
       return Option.isSome(taken) ? taken : yield* Queue.poll(inbox)
     })
 
-  const abandon = (id: ThreadId, inbox: Inbox<A>) =>
+  const abandon = (id: ThreadId, inbox: Inbox) =>
     Effect.suspend(() => {
       if (inboxes.get(id) !== inbox) {
-        return Effect.succeed<Array<A>>([])
+        return Effect.void
       }
 
       inboxes.delete(id)
 
-      return Queue.clear(inbox)
+      return Effect.flatMap(Queue.clear(inbox), (stranded) =>
+        Effect.forEach(stranded, drop, { discard: true }),
+      )
     })
 
   return {
     inbox: (id: ThreadId) => inboxes.get(id),
-    hold: (id: ThreadId, inbox: Inbox<A>) => {
-      inboxes.set(id, inbox)
-    },
+    settle,
+    drop,
     next,
     abandon,
   }
