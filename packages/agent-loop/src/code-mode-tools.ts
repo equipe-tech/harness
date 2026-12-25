@@ -50,7 +50,7 @@ const ExecInput = Schema.Struct({
 })
 
 const WaitInput = Schema.Struct({
-  cell_id: CellId,
+  cell_id: CellId.annotate({ description: 'Cell ID copied from a previous exec or wait result.' }),
   yield_time_ms: Schema.optionalKey(Schema.Natural),
   max_tokens: maxTokens,
   resume: Schema.optionalKey(Schema.Boolean),
@@ -180,7 +180,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'New output or same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
+    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,

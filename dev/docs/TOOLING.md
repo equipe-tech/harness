@@ -56,10 +56,35 @@ On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to
 | Types | `bun check` |
 | Lint | `bun lint <files>` |
 
-For code fixes, run `bun lint --fix <files>` before `bun fmt <files>`.
+For code fixes, run `bun fmt <files>` before `bun lint --fix <files>`. Formatting can split a statement over several lines, and the lint rule for blank lines then applies to it. `bun run fix` does both for the whole repository.
 To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
+
+## Agent evals
+
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
+
+```bash
+bun dev/evals/run.ts --case slow-suite --trials 5
+bun dev/evals/run.ts --ref HEAD --ref worktree --trials 4 --concurrency 6
+```
+
+Each `--ref` is a commit, or `worktree` for the files as they are now, including uncommitted changes. To test an idea, edit one of these files and compare `worktree` with `HEAD`:
+
+| What | File |
+| --- | --- |
+| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
+| `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
+| Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
+| Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
+
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+
+The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
+
+The driver keeps the transcript of each trial in the temporary directory that it prints. It stops when a quota window reaches `--max-quota` percent. The agent runs commands with your permissions, without a sandbox. It gets a temporary home directory and an invalid GitHub token.
 
 ## Offline code mode comparison
 
