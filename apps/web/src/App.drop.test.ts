@@ -1,38 +1,21 @@
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
-import { waitFor } from './browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
+
+const openPage = serveBrowserFixture(import.meta.resolve('./App.drop.fixture.ts'))
+const composer = "document.querySelector('[data-image-drop] [role=textbox]')"
+
+let page: Bun.WebView
+
+beforeAll(async () => {
+  page = await openPage({ width: 1200 })
+
+  await waitFor(page, composer, 30_000)
+}, 60_000)
 
 test('uploads a second heading drop while the first is pending and removes its thumbnail and chip', async () => {
-  const {
-    outputs: [bundle],
-  } = await Bun.build({
-    entrypoints: [Bun.fileURLToPath(import.meta.resolve('./App.drop.fixture.ts'))],
-    target: 'browser',
-    format: 'iife',
-  })
-
-  if (!bundle) {
-    throw new Error('Missing thread drop fixture')
-  }
-
-  using server = Bun.serve({
-    port: 0,
-    fetch: (request) =>
-      new URL(request.url).pathname === '/app.js'
-        ? new Response(bundle, { headers: { 'content-type': 'text/javascript' } })
-        : new Response('<!doctype html><meta charset=utf-8><body><script src="/app.js"></script>', {
-            headers: { 'content-type': 'text/html' },
-          }),
-  })
-
-  await using page = new Bun.WebView({ backend: 'chrome', width: 1200 })
-
-  await page.navigate(server.url.href)
-
-  expect(await waitFor(page, "document.querySelector('[data-image-drop] [role=textbox]')")).toBe(
-    true,
-  )
+  expect(await waitFor(page, composer)).toBe(true)
 
   await page.evaluate(`(() => {
     window.uploads = []

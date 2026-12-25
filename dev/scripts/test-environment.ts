@@ -4,6 +4,8 @@ for (const variable of ['HARNESS_DATABASE', 'HARNESS_PORT']) {
   Reflect.deleteProperty(process.env, variable)
 }
 
+process.env.SHELL = '/unsupported'
+
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
 
