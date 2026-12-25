@@ -96,20 +96,18 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
     path,
     head,
   ]).pipe(
-    Effect.retry({
-      times: registrationReads - 1,
-      while: ({ output }) =>
-        changingRegistration(saved, output)
-          ? Effect.map(verified, (state) => state === 'Absent')
-          : Effect.succeed(false),
-    }),
     Effect.catch((error) =>
       Effect.flatMap(verified, (state) =>
         state === 'Unfinished'
           ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
-          : Effect.fail(error),
+          : Effect.fail({ error, state }),
       ),
     ),
+    Effect.retry({
+      times: registrationReads - 1,
+      while: ({ error, state }) => state === 'Absent' && changingRegistration(saved, error.output),
+    }),
+    Effect.mapError(({ error }) => error),
   )
 
   yield* fs.writeFileString(join(yield* adminDirectory(path), marker), worker)
