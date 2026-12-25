@@ -74,6 +74,8 @@ apps/cli/dist/native/harness server --demo
 
 The preview uses sample threads. Omit `--demo` to serve your local threads. Run `apps/cli/dist/native/harness` with the usual CLI arguments in a second terminal. Only one server can own that database at a time. Keep the entire `apps/cli/dist/native` directory together when moving the executable. It needs the adjacent `runtime/rg` for search. Pass environment variables directly to the process. The executable does not load a checkout's `.env` or `bunfig.toml`.
 
+`apps/cli/dist/native/harness --version` prints the output of `git describe` from the build, for example `0.3.0` at a release tag or `0.3.0-12-g2b397d35` 12 commits later. If the build commit cannot reach a release tag, for example in a shallow clone, it prints `0.0.0-g` and the commit. It prints `0.0.0-dev` when the CLI runs from source.
+
 Rebuild after changing the CLI, server, workers or browser client. Use `bun run dev` when iterating on source. Building the executable leaves the desktop app and existing service registrations unchanged.
 
 ## Run the server in the background
