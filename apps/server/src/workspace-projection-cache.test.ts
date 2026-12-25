@@ -6,6 +6,7 @@ import { Effect } from 'effect'
 
 import { noMeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
+import { resolveActiveRows } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity } from './workspace-snapshot.ts'
 
 const row: WorkspaceThreadRow = {
@@ -37,6 +38,7 @@ const snapshot = (...rows: Array<WorkspaceThreadRow>): WorkspaceSnapshotData => 
 const local = ThreadId.make('one')
 const external = ThreadId.make('external')
 const activeRow = { ...row, settledKind: 'Active' } as const
+const externalRow = { ...activeRow, id: external }
 const owned = { ...snapshot(activeRow), revision: '1:revision:3' }
 
 const running: ActiveThreadActivity = {
@@ -108,7 +110,7 @@ test('a running list belongs to a single reader and a single uninterrupted owner
 })
 
 test('a second owner outside the server can exit without advancing the local revision', () => {
-  const mixed = { ...snapshot(activeRow, { ...activeRow, id: external }), revision: '1:revision:4' }
+  const mixed = { ...snapshot(activeRow, externalRow), revision: '1:revision:4' }
 
   const current = new Map([
     [local, running],
@@ -197,4 +199,82 @@ test('an unchanged row keeps its summary until its evidence depends on another o
 
   expect(statuses(activeRow, endedRow)).toEqual(['Waiting', 'Failed'])
   expect(statuses(activeRow, { ...endedRow })).toEqual(['Waiting', 'Waiting'])
+})
+
+test('a local run that ends while another row is read does not return its earlier summary', () => {
+  const owner = { running: new Set([local]), revision: 1 }
+  const crashed: ActiveThreadActivity = { ...running, status: 'Failed' }
+
+  const current = new Map<ThreadId, ActiveThreadActivity>([
+    [local, { ...running, evidence: 'LocalOwner' }],
+    [external, running],
+  ])
+
+  let endsDuringRead = false
+
+  const { project } = makeWorkspaceProjectionCache(
+    noMeterSources,
+    (targets) =>
+      Effect.sync(() => {
+        const found = new Map(current)
+
+        if (endsDuringRead && targets.some(({ id }) => id === external)) {
+          owner.revision += 1
+
+          current.set(local, crashed)
+        }
+
+        return found
+      }),
+    4096,
+    owner,
+  )
+
+  const statuses = () =>
+    Effect.runSync(project(snapshot(activeRow, externalRow))).threads.map(({ status }) => status)
+
+  expect(statuses()).toEqual(['Running', 'Running'])
+
+  endsDuringRead = true
+
+  expect(statuses()).toEqual(['Failed', 'Running'])
+})
+
+const unexpected = () => Effect.die('Unexpected activity read')
+
+test('a run that ended with a failure is settled by its saved history without an activity probe', () => {
+  const failure = { reason: 'ProviderFailed', message: 'Stopped' }
+
+  const runEvents = JSON.stringify(
+    [
+      { _tag: 'InputAccepted', inputId: 'input', runId: 'run' },
+      { _tag: 'RunEnded', runId: 'run', failure },
+    ].map((data, index) => ({ sequence: index + 1, recordedAt: 100, data: JSON.stringify(data) })),
+  )
+
+  const found = Effect.runSync(
+    resolveActiveRows(
+      [{ id: local, readSequence: 0 }],
+      [
+        {
+          id: local,
+          runEvents,
+          lastActivityAt: 100,
+          derivedTitle: null,
+          lifecycle: null,
+          lifecycleSequence: 2,
+        },
+      ],
+      unexpected,
+      unexpected,
+      unexpected,
+      () => false,
+    ),
+  )
+
+  expect(found.get(local)).toMatchObject({
+    status: 'Failed',
+    alert: { kind: 'Failed', reason: 'ProviderFailed' },
+    evidence: 'History',
+  })
 })

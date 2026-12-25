@@ -17,30 +17,43 @@ export const makeRowSummaries = (activity?: ExecutionActivity) => {
     ProjectedSummary & { readonly ownership: number | undefined }
   >()
 
+  const isCurrent = (row: WorkspaceThreadRow) => {
+    const entry = known.get(row)
+
+    return entry?.evidence === 'History' || (entry && entry.ownership === activity?.revision)
+  }
+
   return Effect.fnUntraced(function* <E, R>(
     rows: ReadonlyArray<WorkspaceThreadRow>,
     project: (
       rows: ReadonlyArray<WorkspaceThreadRow>,
     ) => Effect.Effect<ReadonlyMap<string, ProjectedSummary>, E, R>,
   ) {
-    const ownership = activity?.revision
+    const collect = Effect.fnUntraced(function* (stale: ReadonlyArray<WorkspaceThreadRow>) {
+      const ownership = activity?.revision
+      const projected = yield* project(stale)
 
-    const isCurrent = (row: WorkspaceThreadRow) => {
-      const entry = known.get(row)
+      for (const row of stale) {
+        const found = projected.get(row.id)
 
-      return entry?.evidence === 'History' || (entry && entry.ownership === ownership)
-    }
-
-    const projected = yield* project(rows.filter((row) => !isCurrent(row)))
-
-    return rows.flatMap((row) => {
-      const found = projected.get(row.id)
-
-      if (found?.evidence) {
-        known.set(row, { ...found, ownership })
+        if (found?.evidence) {
+          known.set(row, { ...found, ownership })
+        }
       }
 
-      return found?.summary ?? known.get(row)?.summary ?? []
+      return projected
     })
+
+    const first = yield* collect(rows.filter((row) => !isCurrent(row)))
+
+    const expired = rows.filter(
+      (row) => (first.get(row.id) ?? known.get(row))?.evidence === 'LocalOwner' && !isCurrent(row),
+    )
+
+    const second = expired.length === 0 ? first : yield* collect(expired)
+
+    return rows.flatMap(
+      (row) => (second.get(row.id) ?? first.get(row.id) ?? known.get(row))?.summary ?? [],
+    )
   })
 }

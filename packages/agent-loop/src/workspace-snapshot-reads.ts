@@ -1,3 +1,4 @@
+import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -51,6 +52,11 @@ const reusableStamp = (
   { stamp, activeStamp }: WorkspaceStamps,
 ): string | null => (rows.some((row) => row.settledKind === 'Active') ? activeStamp : stamp)
 
+const isEarlier = (checkpoint: WorkspaceCheckpoint | undefined, base: WorkspaceBase | undefined) =>
+  checkpoint !== undefined &&
+  checkpoint.epoch === base?.checkpoint.epoch &&
+  checkpoint.sequence < base.checkpoint.sequence
+
 export const makeWorkspaceSnapshotReads = () => {
   let base: WorkspaceBase | undefined
 
@@ -69,6 +75,7 @@ export const makeWorkspaceSnapshotReads = () => {
       found: WorkspaceSnapshotData,
       stamps: WorkspaceStamps,
       size: WorkspaceSnapshotReply['size'],
+      requested: WorkspaceBase | undefined,
     ) => {
       const { checkpoint } = found
       const stamp = size && reusableStamp(found, stamps)
@@ -78,7 +85,9 @@ export const makeWorkspaceSnapshotReads = () => {
 
       retained = stamp ? { stamp, snapshot } : undefined
 
-      base = size && checkpoint ? { ...size, checkpoint, snapshot } : undefined
+      if (base === requested || !isEarlier(checkpoint, base)) {
+        base = size && checkpoint ? { ...size, checkpoint, snapshot } : undefined
+      }
 
       return snapshot
     }
@@ -87,6 +96,8 @@ export const makeWorkspaceSnapshotReads = () => {
       after: WorkspaceBase | undefined,
     ): Effect.Effect<WorkspaceSnapshotData | null, SqlError> =>
       Effect.gen(function* () {
+        const requested = base
+
         const reply = yield* request(
           retained?.stamp ?? null,
           after ? { schema: after.schema, checkpoint: after.checkpoint } : null,
@@ -105,7 +116,7 @@ export const makeWorkspaceSnapshotReads = () => {
             return null
           }
 
-          return retain(reply.value, reply.stamps, reply.size)
+          return retain(reply.value, reply.stamps, reply.size, requested)
         }
 
         const merged = after && mergeWorkspaceChanges(after, reply)
@@ -114,7 +125,7 @@ export const makeWorkspaceSnapshotReads = () => {
           return yield* read(undefined)
         }
 
-        return retain(merged.snapshot, reply.stamps, merged.size)
+        return retain(merged.snapshot, reply.stamps, merged.size, requested)
       })
 
     return Effect.suspend(() => read(base))

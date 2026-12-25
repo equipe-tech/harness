@@ -3,11 +3,13 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { Effect, Exit, FileSystem, Scope } from 'effect'
+import { Deferred, Effect, Exit, Fiber, FileSystem, Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import type { WorkspaceBaseCursor, WorkspaceThreadRow } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
+import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
 
 type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
 
@@ -90,6 +92,108 @@ test('a second reader keeps the unchanged rows that the first reader returned', 
       expect(after[2]).toBe(before[2])
     }),
   ))
+
+test('a changed pending start replaces the previous one while the saved rows stay', () =>
+  withCatalog((storage, external) =>
+    Effect.gen(function* () {
+      external.exec("INSERT INTO thread_starts VALUES ('later', '{}', 1, NULL, 0)")
+
+      const before = yield* readRows(storage)
+
+      external.exec("UPDATE thread_starts SET failure = 'Unavailable', revision = 1")
+
+      const after = yield* storage.workspaceSnapshot()
+
+      expect(after?.starts.map(({ id, failure, revision }) => [id, failure, revision])).toEqual([
+        ['later', 'Unavailable', 1],
+      ])
+
+      expect(after?.rows[0]).toBe(before[0])
+    }),
+  ))
+
+const at = (sequence: number) => ({ epoch: 'a'.repeat(32), sequence })
+
+const row = (id: string, title: string): WorkspaceThreadRow => ({
+  id,
+  title,
+  cwd: '/a',
+  project: '/a',
+  projectName: null,
+  model: 'stub',
+  thinking: 'low',
+  readSequence: 0,
+  coordinator: null,
+  archivedAt: null,
+  pinnedAt: null,
+  lifecycle: null,
+  lifecycleSequence: 0,
+  lastActivityAt: null,
+  settledKind: 'Idle',
+  completedSequence: null,
+  runStartedAt: null,
+})
+
+test('a delayed older reply keeps its own rows and the newer base, and a reset journal replaces it', () =>
+  Effect.gen(function* () {
+    const stamps = { stamp: null, activeStamp: null }
+    const requested: Array<number | undefined> = []
+
+    const patch = (sequence: number, ...rows: Array<WorkspaceThreadRow>) => ({
+      _tag: 'WorkspaceChanges' as const,
+      stamps,
+      checkpoint: at(sequence),
+      changed: rows.map(({ id }) => id),
+      starts: [],
+      rows,
+    })
+
+    const full = {
+      _tag: 'WorkspaceSnapshot' as const,
+      stamps,
+      value: { rows: [row('one', 'First'), row('two', 'Second')], starts: [], checkpoint: at(10) },
+      size: { schema: 1, bytes: 100 },
+    }
+
+    const reads = makeWorkspaceSnapshotReads()
+
+    const reader = (replies: Array<Effect.Effect<typeof full | ReturnType<typeof patch>>>) =>
+      reads((_stamp: string | null, after: WorkspaceBaseCursor | null) => {
+        requested.push(after?.checkpoint.sequence)
+
+        return replies.shift() ?? Effect.die('Unexpected request')
+      }).pipe(
+        Effect.map((snapshot) => [
+          snapshot?.checkpoint?.sequence,
+          ...(snapshot?.rows.map(({ title }) => title) ?? []),
+        ]),
+      )
+
+    const held = yield* Deferred.make<ReturnType<typeof patch>>()
+
+    const slow = reader([Effect.succeed(full), Deferred.await(held)])
+
+    const fast = reader([
+      Effect.succeed(patch(12, row('one', 'A1'), row('two', 'B2'))),
+      Effect.succeed(patch(13, row('one', 'A3'))),
+      Effect.succeed(full),
+      Effect.succeed(patch(11, row('two', 'B4'))),
+    ])
+
+    yield* slow
+
+    const delayed = yield* Effect.forkChild(slow, { startImmediately: true })
+
+    expect(yield* fast).toEqual([12, 'A1', 'B2'])
+
+    yield* Deferred.succeed(held, patch(11, row('one', 'A1')))
+
+    expect(yield* Fiber.join(delayed)).toEqual([11, 'A1', 'Second'])
+    expect(yield* fast).toEqual([13, 'A3', 'B2'])
+    expect(yield* fast).toEqual([10, 'First', 'Second'])
+    expect(yield* fast).toEqual([11, 'First', 'B4'])
+    expect(requested).toEqual([undefined, 10, 10, 12, 13, 10])
+  }).pipe(Effect.runPromise))
 
 test('created, moved, hidden, restored, submitted and deleted threads keep the saved list and its order', () =>
   withCatalog((storage, external) =>

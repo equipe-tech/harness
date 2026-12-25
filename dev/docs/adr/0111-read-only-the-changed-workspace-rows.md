@@ -15,17 +15,17 @@ Every saved event wakes the workspace list. Each wake read every thread, decoded
 Reuse the previous rows and read only the threads that the journal names. Read the full list whenever the journal cannot prove that this is enough.
 
 1. The reader pool keeps one base: the last snapshot with its checkpoint, schema version and size. A request carries the checkpoint and schema version, so either reader can answer it without holding the base.
-2. The worker reads the checkpoint, the journal, the changed rows and the pending starts in one read transaction.
+2. If the reader still holds the current list, the worker answers `Unchanged` and reads no rows. Otherwise it reads the checkpoint, the journal, the changed rows and the pending starts in one read transaction.
 3. The worker reads the full list if any of these is true:
    - there is no base, or the epoch or schema version differs
    - trigger coverage is incomplete
    - the journal expired or has a gap
    - a project changed
-   - the journal did not advance
-4. The pool replaces rows in place. If a changed thread entered, left or moved in the list, the pool asks for the full list instead of sorting it again.
+   - the journal did not advance since the base, for example after a write to a table outside the journal
+4. The pool replaces rows in place. A late reply never replaces a newer base of the same epoch. If a changed thread entered, left or moved in the list, the pool asks for the full list instead of sorting it again.
 5. An unchanged row is the same object in the next snapshot. The server keeps one summary for each row object, together with the evidence for its status:
    - `History`: no run owner can change the status. The summary lasts as long as the row.
-   - `LocalOwner`: this server owned the run while it read the history. The summary lasts until any local run starts or stops.
+   - `LocalOwner`: this server owned the run while it read the history. The summary lasts until any local run starts or stops. If that happens while the server reads other rows, it projects these rows once more before it returns the list.
    - No evidence: the status came from an activity probe or a failed read. Every refresh checks it again.
 
 ## Invariants
@@ -45,7 +45,9 @@ Reuse the previous rows and read only the threads that the journal names. Read t
 
 The cost of a refresh follows the number of changed threads instead of the number of saved threads. Copying and comparing the list still grows slowly with its length. Creating, moving or deleting a thread and changing a project still cost a full read. So does a refresh after a write outside the journal while a thread is unsettled.
 
-The journal is the only proof that a row did not change. A client that rewrites the journal and restores the previous epoch by hand can hide a change until that thread changes again or the server restarts. A refresh without a journal advance still reads everything.
+The journal is the only proof that a row did not change. A client that rewrites the journal and restores the previous epoch by hand can hide a change until that thread changes again or the server restarts.
+
+SQLite does not run delete triggers for a row that conflict replacement removes, unless the connection enables recursive triggers. The server never uses `OR REPLACE` on the journaled tables. An external client that does, and gives a thread the `origin_input` of another one, removes the second thread without a journal entry. The list then shows the removed thread until the next full read. Before this decision, the next refresh dropped it. Comparing the number of threads would find most of these writes but not all, so the reader does not check for them.
 
 ## References
 
