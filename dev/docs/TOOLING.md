@@ -201,10 +201,19 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 ## Validation
 
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, a daily schedule, and manual dispatch.
-`Plan validation` ([`scripts/ci/plan.ts`](../../scripts/ci/plan.ts)) runs alongside `Verify` (`bun run verify`) without installing `node_modules`.
-On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the `core` and `browser` test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs) and assigns 0 to 4 `core` shards and 0 to 2 `browser` shards from cached per-file durations.
-On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs across all shards.
-`Required validation` verifies that every planned job succeeded and runs `bun scripts/ci/shards.ts prove` to confirm that the shards together reported every planned file.
+`Verify` (`bun run verify`), six `core` shards, and two `browser` shards start together. No job waits for a plan.
+Each shard runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which selects the test files and takes its share by the per-file durations in [`scripts/ci/test-durations.json`](../../scripts/ci/test-durations.json). Every shard reads the same commit, so all shards compute the same split.
+On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files runs no tests, but still writes its selection, proves its empty share, uploads its artifact, and checks its budgets.
+On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
+Each shard then runs `shards.ts prove`, which fails when its report misses an assigned file. `Required validation` only checks that every job succeeded.
+A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run. `record` refuses a download that misses a selected file or an existing file with a recorded duration:
+
+```sh
+reports=$(mktemp -d) &&
+  gh run download <run id> --pattern 'tests-*' --dir "$reports" &&
+  bun scripts/ci/shards.ts record "$reports"
+```
+
 The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.
 Pull requests from forks run workflows only after a maintainer approves them.
 The [setup action](../../.github/actions/setup/action.yml) installs the Bun release pinned in `package.json` and restores `node_modules` by the hash of `bun.lock` and `bunfig.toml`.
@@ -216,7 +225,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.
