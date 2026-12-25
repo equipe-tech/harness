@@ -5,6 +5,8 @@ import type {
   contextMessages,
   modelContext,
   pendingInput,
+  requiredAccount,
+  runAccount,
   withAcceptedInput,
 } from '@harness/agent-loop/thread-projections'
 import type {
@@ -55,6 +57,8 @@ type Projections = {
   readonly contextMessages: typeof contextMessages
   readonly withAcceptedInput: typeof withAcceptedInput
   readonly pendingInput: typeof pendingInput
+  readonly runAccount: typeof runAccount
+  readonly requiredAccount: typeof requiredAccount
 }
 
 export const loadImplementation = async (root: string) => {
@@ -64,6 +68,8 @@ export const loadImplementation = async (root: string) => {
       'contextMessages',
       'withAcceptedInput',
       'pendingInput',
+      'runAccount',
+      'requiredAccount',
     ]),
     rootModule<{
       readonly projectRequestInput: typeof projectRequestInput

@@ -29,6 +29,8 @@ type CoveredPoint = {
   readonly context: ModelContext
   readonly pending: ReadonlyArray<PendingInput>
   readonly active: boolean
+  readonly account: boolean
+  readonly required: boolean
   readonly withheld: { readonly input: number; readonly cell: number }
 }
 
@@ -181,6 +183,8 @@ export const makeCoverage = (helpers: ReferenceHelpers) => {
       'returnNotice',
       'heldWorkerCalls',
       'uncollectedCells',
+      'runAccount',
+      'requiredAccount',
       'withheldInput',
       'withheldCell',
     ]),
@@ -310,6 +314,8 @@ export const makeCoverage = (helpers: ReferenceHelpers) => {
       returnNotice: state.notice,
       heldWorkerCalls: state.workers.size > 0,
       uncollectedCells: state.cells.size > 0,
+      runAccount: point.account,
+      requiredAccount: point.required,
       withheldInput: point.withheld.input > 0,
       withheldCell: point.withheld.cell > 0,
     }
