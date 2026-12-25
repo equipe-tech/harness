@@ -1,4 +1,4 @@
-import { Data, Effect, Result, Schema } from 'effect'
+import { Data, Effect, Equal, Result, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
@@ -39,7 +39,9 @@ const imageBlob = (dataUrl: string) => {
   const [, type = 'image/jpeg', encoded = ''] = match
   const bytes = Base64.decodeLenient(encoded)
 
-  return Result.isSuccess(bytes) ? new Blob([new Uint8Array(bytes.success)], { type }) : null
+  return Result.isSuccess(bytes)
+    ? Equal.byReferenceUnsafe(new Blob([new Uint8Array(bytes.success)], { type }))
+    : null
 }
 
 export const loadBackgroundImage = Effect.gen(function* () {
@@ -105,7 +107,7 @@ const scaledImage = (file: File) =>
 
         bitmap.close()
 
-        return canvas.convertToBlob({ type: 'image/jpeg', quality })
+        return Equal.byReferenceUnsafe(await canvas.convertToBlob({ type: 'image/jpeg', quality }))
       },
       catch: unreadable,
     })
