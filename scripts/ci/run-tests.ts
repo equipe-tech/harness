@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { allSuites, changedSince, selectTests } from './select-tests.ts'
-import type { Suite } from './select-tests.ts'
+import { changedSince, selectTests } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
-import { repositoryFiles, runUnpassedTests } from './test-passes.ts'
+import { allSuites } from './suite-rules.ts'
+import type { Suite } from './suite-rules.ts'
+import { runUnpassedTests } from './test-passes.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -54,7 +55,8 @@ export const withBundledWorkers = async <A>(
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
-const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
+const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<number> => {
+  const index = shard ?? '1'
   const base = process.env.SELECT_BASE_SHA
 
   const selection = selectTests(
@@ -73,14 +75,12 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
 
+  const writeSelection = (files: ReadonlyArray<string>) =>
+    writeFile(join(output, 'selection.txt'), files.map((file) => `${file}\n`).join(''))
+
   await mkdir(output, { recursive: true })
 
   await rm(report, { force: true })
-
-  await writeFile(
-    join(output, 'selection.txt'),
-    selection.files.map((file) => `${file}\n`).join(''),
-  )
 
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
@@ -113,11 +113,24 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
     return await child.exited
   }
 
-  return await runUnpassedTests([{ suite, files: assigned }], (files) =>
+  const runAssigned = (files: ReadonlyArray<string>) =>
     suite === 'browser'
       ? runFiles(files, {})
-      : withBundledWorkers((workerEnv) => runFiles(files, workerEnv)),
-  )
+      : withBundledWorkers((workerEnv) => runFiles(files, workerEnv))
+
+  if (shard !== undefined) {
+    await writeSelection(selection.files)
+
+    return await runAssigned(assigned)
+  }
+
+  await writeSelection([])
+
+  return await runUnpassedTests([{ suite, files: assigned }], async (files) => {
+    await writeSelection(files)
+
+    return await runAssigned(files)
+  })
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -134,15 +147,12 @@ const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
     return await child.exited
   })
 
-const bunTestFile = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/u
+const bunTestFiles = new Bun.Glob('**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}')
 
-const hasUnselectedTests = (selected: ReadonlySet<string>) => {
-  try {
-    return repositoryFiles().some((path) => bunTestFile.test(path) && !selected.has(path))
-  } catch {
-    return true
-  }
-}
+const hasUnselectedTests = (selected: ReadonlySet<string>) =>
+  [...bunTestFiles.scanSync({ cwd: root })].some(
+    (path) => !/(?:^repos|(?:^|\/)node_modules)\//u.test(path) && !selected.has(path),
+  )
 
 const runAll = async (): Promise<number> => {
   const suites = allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files }))

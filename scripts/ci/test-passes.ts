@@ -4,8 +4,9 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
-import { reachableFrom, suiteInputs } from './select-tests.ts'
-import type { Suite } from './select-tests.ts'
+import { reachableFrom } from './select-tests.ts'
+import { suiteInputs } from './suite-rules.ts'
+import type { Suite } from './suite-rules.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
 
@@ -23,7 +24,7 @@ const selector = 'scripts/ci/select-tests.ts'
 
 const hashOf = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 
-export const repositoryFiles = (): ReadonlyArray<string> => {
+const repositoryFiles = (): ReadonlyArray<string> => {
   const result = Bun.spawnSync(
     ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     { cwd: root },
@@ -116,7 +117,7 @@ const recordedAt = (path: string) => {
   try {
     const recorded = lstatSync(path)
 
-    return recorded.isFile() ? recorded.mtimeMs : undefined
+    return recorded.isFile() ? Math.floor(recorded.mtimeMs) : undefined
   } catch {
     return undefined
   }
@@ -125,7 +126,7 @@ const recordedAt = (path: string) => {
 const isCurrentPass = (path: string) => {
   const age = Date.now() - (recordedAt(path) ?? 0)
 
-  return age > -1000 && age <= lifetimeMs
+  return age >= 0 && age <= lifetimeMs
 }
 
 const hasPassed = (inputs: Inputs | undefined) =>

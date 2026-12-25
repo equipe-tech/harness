@@ -76,6 +76,11 @@ type Step =
   | 'afterSwap'
   | 'freshFailure'
   | 'afterFreshFailure'
+  | 'firstWorker'
+  | 'sameWorker'
+  | 'changedWorker'
+  | 'recentPass'
+  | 'expiredPass'
   | 'futurePass'
   | 'unreadableInput'
   | 'unrecorded'
@@ -97,12 +102,12 @@ const runTests = async (
   return decodeOutcome(await Bun.file(join(directory, 'ran.log')).text())
 }
 
-const moveRecordsToFuture = async () => {
+const setRecordAge = async (hours: number) => {
   const records = join(directory, '.cache/test-passes')
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  const passedAt = new Date(Date.now() - hours * 60 * 60 * 1000)
 
   for (const name of await readdir(records)) {
-    await utimes(join(records, name), tomorrow, tomorrow)
+    await utimes(join(records, name), passedAt, passedAt)
   }
 }
 
@@ -121,8 +126,8 @@ beforeAll(async () => {
   ])
 
   await Promise.all([
-    ...['test-passes.ts', 'installed-packages.ts', 'select-tests.ts'].map((name) =>
-      copyFile(join(import.meta.dirname, name), join(directory, 'scripts/ci', name)),
+    ...['test-passes.ts', 'installed-packages.ts', 'select-tests.ts', 'suite-rules.ts'].map(
+      (name) => copyFile(join(import.meta.dirname, name), join(directory, 'scripts/ci', name)),
     ),
     symlink(join(repository, 'node_modules'), join(directory, 'node_modules')),
   ])
@@ -168,7 +173,21 @@ beforeAll(async () => {
 
   const afterFreshFailure = await runTests(0)
 
-  await moveRecordsToFuture()
+  const firstWorker = await runTests(0, { HARNESS_TEST_CELL_WORKER: 'file:///first.js' })
+
+  const sameWorker = await runTests(0, { HARNESS_TEST_CELL_WORKER: 'file:///first.js' })
+
+  const changedWorker = await runTests(0, { HARNESS_TEST_CELL_WORKER: 'file:///second.js' })
+
+  await setRecordAge(23)
+
+  const recentPass = await runTests(0)
+
+  await setRecordAge(25)
+
+  const expiredPass = await runTests(0)
+
+  await setRecordAge(-0.01)
 
   const futurePass = await runTests(0)
 
@@ -198,6 +217,11 @@ beforeAll(async () => {
     afterSwap,
     freshFailure,
     afterFreshFailure,
+    firstWorker,
+    sameWorker,
+    changedWorker,
+    recentPass,
+    expiredPass,
     futurePass,
     unreadableInput,
     unrecorded,
@@ -211,6 +235,9 @@ test('skips a passing test file until its inputs change, even during the run', (
     passed: { exitCode: 0, ran: [alpha, beta, gamma] },
     repeated: { exitCode: 0, ran: [] },
     gitVariable: { exitCode: 0, ran: [alpha, beta, gamma] },
+    firstWorker: { exitCode: 0, ran: [alpha, beta, gamma] },
+    sameWorker: { exitCode: 0, ran: [] },
+    changedWorker: { exitCode: 0, ran: [alpha, beta, gamma] },
     importEdited: { exitCode: 0, ran: [alpha, gamma] },
     stylesheetEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
     configEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
@@ -229,8 +256,10 @@ test('runs every file after a failed run, in CI, and for fresh checks', () => {
   })
 })
 
-test('runs every file when a pass has a future date or cannot be read or saved', () => {
+test('runs every file when a pass is too old, is in the future, or cannot be read or saved', () => {
   expect(outcomes).toMatchObject({
+    recentPass: { exitCode: 0, ran: [] },
+    expiredPass: { exitCode: 0, ran: [alpha, beta, gamma] },
     futurePass: { exitCode: 0, ran: [alpha, beta, gamma] },
     unreadableInput: { exitCode: 0, ran: [alpha, beta, gamma] },
     unrecorded: { exitCode: 0, ran: [alpha, beta, gamma] },
