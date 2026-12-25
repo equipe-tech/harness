@@ -16,6 +16,7 @@ import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
+import { openedSocketLayer } from './workspace/services/opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
@@ -88,9 +89,7 @@ if (container) {
 
   const socket = workspaceSocketProtocol.pipe(
     Layer.provide(
-      Socket.layerWebSocket(socketUrl.href).pipe(
-        Layer.provide(Socket.layerWebSocketConstructorGlobal),
-      ),
+      openedSocketLayer(socketUrl.href).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
     ),
   )
 
