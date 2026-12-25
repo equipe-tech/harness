@@ -5,20 +5,6 @@ import type { SqlClient, Statement } from 'effect/sql'
 import { authorizeOrganization } from './coordination.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 
-export const migrateThreadOrganization = (
-  sql: SqlClient.SqlClient,
-  named: (column: string) => boolean,
-) =>
-  Effect.gen(function* () {
-    if (!named('title')) {
-      yield* sql`ALTER TABLE threads ADD COLUMN title TEXT`
-    }
-
-    if (!named('pinned_at')) {
-      yield* sql`ALTER TABLE threads ADD COLUMN pinned_at INTEGER`
-    }
-  })
-
 const updated = (rows: ReadonlyArray<unknown>) => rows.length > 0
 
 export const firstAcceptedInput = (sql: SqlClient.SqlClient, threadId: Statement.Fragment) => {

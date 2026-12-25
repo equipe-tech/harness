@@ -9,20 +9,8 @@ import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
 import { healGroups } from './thread-groups.ts'
-import { migrateThreadOrganization } from './thread-organization.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
-
-const migrateWorkerColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
-  Effect.gen(function* () {
-    if (!named('coordinator')) {
-      yield* sql`ALTER TABLE threads ADD COLUMN coordinator TEXT`
-    }
-
-    if (!named('read_only')) {
-      yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
-    }
-  })
 
 const migrateInboxColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
   Effect.gen(function* () {
@@ -33,10 +21,6 @@ const migrateInboxColumns = (sql: SqlClient.SqlClient, named: (column: string) =
     if (!named('lifecycle_touched_at')) {
       yield* sql`ALTER TABLE threads ADD COLUMN lifecycle_touched_at INTEGER`
     }
-
-    if (!named('read_sequence')) {
-      yield* sql`ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0`
-    }
   })
 
 const eventHistory = (sql: SqlClient.SqlClient) =>
@@ -44,11 +28,9 @@ const eventHistory = (sql: SqlClient.SqlClient) =>
 
 export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    const startRevision = sql`SELECT 1 FROM pragma_table_info('thread_starts') WHERE name = 'revision'`
-
     const schemaReady = sql`
       SELECT 1
-      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('project', 'origin_input', 'read_sequence', 'coordinator', 'account', 'archived_at', 'title', 'pinned_at', 'read_only', 'archived_checkout')) = 10
+      WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('read_only', 'archived_checkout')) = 2
         AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
@@ -61,11 +43,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('storage_events', 'worktree_revisions', 'project_directories', 'worktree_placements')) = 4
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
-        AND EXISTS (SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision')
-        AND EXISTS (${startRevision})
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived')) = 3
-        AND (SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('name', 'removed_at')) = 2
     `.pipe(Effect.map((rows) => rows.length > 0))
 
     if (!(yield* schemaReady)) {
@@ -82,7 +61,15 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
               system_prompt TEXT NOT NULL,
               model TEXT NOT NULL,
               thinking TEXT NOT NULL,
-              speed TEXT NOT NULL
+              speed TEXT NOT NULL,
+              project TEXT,
+              origin_input TEXT,
+              read_sequence INTEGER NOT NULL DEFAULT 0,
+              account TEXT,
+              coordinator TEXT,
+              archived_at INTEGER,
+              title TEXT,
+              pinned_at INTEGER
             ) WITHOUT ROWID
           `
 
@@ -92,13 +79,10 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
               origin_input TEXT NOT NULL UNIQUE,
               request TEXT NOT NULL,
               started_at INTEGER NOT NULL,
-              failure TEXT
+              failure TEXT,
+              revision INTEGER NOT NULL DEFAULT 0
             ) WITHOUT ROWID
           `
-
-          if ((yield* startRevision).length === 0) {
-            yield* sql`ALTER TABLE thread_starts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`
-          }
 
           yield* sql`
             CREATE TABLE IF NOT EXISTS agent_thread_starts (
@@ -117,25 +101,15 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
 
           const named = (name: string) => columns.some((column) => column.name === name)
 
-          if (!named('project')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN project TEXT`
-          }
-
-          if (!named('origin_input')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN origin_input TEXT`
-          }
-
           if (!named('origin_group')) {
             yield* sql`ALTER TABLE threads ADD COLUMN origin_group TEXT`
           }
 
           yield* migrateInboxColumns(sql, named)
 
-          if (!named('account')) {
-            yield* sql`ALTER TABLE threads ADD COLUMN account TEXT`
+          if (!named('read_only')) {
+            yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`
           }
-
-          yield* migrateWorkerColumns(sql, named)
 
           if (!named('archived_checkout')) {
             yield* sql`ALTER TABLE threads ADD COLUMN archived_checkout TEXT`
@@ -143,15 +117,13 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
 
           yield* createTaskWorktrees(sql)
 
-          yield* migrateThreadArchives(sql, named('archived_at'))
+          yield* migrateThreadArchives(sql)
 
           yield* migrateThreadBranches(sql)
 
           yield* migrateWorkspaceSettings(sql)
 
           yield* migrateThreadStorage(sql)
-
-          yield* migrateThreadOrganization(sql, named)
 
           if ((yield* eventHistory(sql)).length) {
             yield* installLifecycleEvents(sql)
