@@ -23,7 +23,17 @@ import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import type { ProjectNameSuggestion } from './thread-naming.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
-export const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
+export const commit = [
+  '-c',
+  'user.name=Fixture',
+  '-c',
+  'user.email=fixture@example.com',
+  '-c',
+  'commit.gpgSign=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  'commit',
+]
 
 export const breakFileMonitor = Effect.fnUntraced(function* (project: string, checkout: string) {
   const fs = yield* FileSystem.FileSystem

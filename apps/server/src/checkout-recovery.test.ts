@@ -198,6 +198,8 @@ test('a moved repository must match the saved directory before reconnect changes
 
       yield* recovery.ensure(thread)
 
+      const registration = basename(yield* git(cwd, ['rev-parse', '--git-dir']))
+
       yield* fs.rename(project, moved)
 
       yield* git(moved, ['init', '-q', foreign])
@@ -219,7 +221,7 @@ test('a moved repository must match the saved directory before reconnect changes
 
       expect(Option.getOrThrow(yield* threads.find(id)).project).toBe(project)
 
-      const lock = join(moved, '.git', 'worktrees', basename(cwd), 'locked')
+      const lock = join(moved, '.git', 'worktrees', registration, 'locked')
 
       yield* fs.writeFileString(lock, '')
 
