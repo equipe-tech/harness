@@ -5,71 +5,56 @@ const nestedWaitLimit = Duration.minutes(4)
 const unreadLimit = Duration.seconds(30)
 const settleMargin = Duration.toNanosUnsafe(Duration.seconds(1))
 
-type KeepCellObserved = <A, E, R>(
-  milliseconds: number,
-  wait: Effect.Effect<A, E, R>,
-) => Effect.Effect<A, E, R>
-
-export const KeepCellObserved = Context.Reference<KeepCellObserved>(
-  '@harness/agent-loop/KeepCellObserved',
-  { defaultValue: () => (_milliseconds, wait) => wait },
+export const CommandWaitStarted = Context.Reference<Effect.Effect<void>>(
+  '@harness/agent-loop/CommandWaitStarted',
+  { defaultValue: () => Effect.void },
 )
 
 export class NestedWaits {
-  private readonly active = new Set<{ readonly end: bigint }>()
-  private lastEnd: bigint | undefined
-  private ended = Deferred.makeUnsafe<void>()
+  private waiting = 0
+  private lastDelivery: bigint | undefined
+  private delivered = Deferred.makeUnsafe<void>()
 
-  readonly keepObserved: KeepCellObserved = (milliseconds, wait) =>
+  readonly holdUntilDelivered = <A, E, R>(call: Effect.Effect<A, E, R>) =>
     Clock.clockWith((clock) => {
-      const now = () => clock.monotonicTimeNanosUnsafe()
-      const entry = { end: now() + Duration.toNanosUnsafe(Duration.millis(milliseconds)) }
+      let started = false
 
-      this.active.add(entry)
+      const start = Effect.sync(() => {
+        if (!started) {
+          started = true
 
-      return wait.pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            this.active.delete(entry)
+          this.waiting++
+        }
+      })
 
-            this.lastEnd = now()
+      const deliver = Effect.sync(() => {
+        if (started) {
+          this.waiting--
 
-            Deferred.doneUnsafe(this.ended, Effect.void)
+          this.lastDelivery = clock.monotonicTimeNanosUnsafe()
 
-            this.ended = Deferred.makeUnsafe()
-          }),
-        ),
-      )
+          Deferred.doneUnsafe(this.delivered, Effect.void)
+
+          this.delivered = Deferred.makeUnsafe()
+        }
+      })
+
+      return call.pipe(Effect.provideService(CommandWaitStarted, start), Effect.ensuring(deliver))
     })
-
-  private latestEnd() {
-    let latest = this.lastEnd
-
-    for (const { end } of this.active) {
-      latest = latest === undefined || end > latest ? end : latest
-    }
-
-    return latest
-  }
 
   readonly defaultYield = (unread: Effect.Effect<void>) =>
     Clock.clockWith((clock) => {
       const limit = clock.monotonicTimeNanosUnsafe() + Duration.toNanosUnsafe(nestedWaitLimit)
 
       const untilSettled: Effect.Effect<void> = Effect.suspend(() => {
-        const latest = this.latestEnd()
-
-        if (latest === undefined) {
-          return Effect.void
-        }
-
-        const due = latest + settleMargin
-        const remaining = (due < limit ? due : limit) - clock.monotonicTimeNanosUnsafe()
+        const settled = this.lastDelivery === undefined ? 0n : this.lastDelivery + settleMargin
+        const due = this.waiting > 0 || settled > limit ? limit : settled
+        const remaining = due - clock.monotonicTimeNanosUnsafe()
 
         return remaining > 0n
           ? Effect.raceFirst(
               Effect.sleep(Duration.nanos(remaining)),
-              Deferred.await(this.ended),
+              Deferred.await(this.delivered),
             ).pipe(Effect.andThen(untilSettled))
           : Effect.void
       })

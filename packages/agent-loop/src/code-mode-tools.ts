@@ -179,7 +179,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, extended up to 4 min while a nested command is still within its own yield_time_ms; 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
+    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, extended while a nested command waits: up to 4 min, or 30s once output is unread; 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,

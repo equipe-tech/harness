@@ -1,28 +1,34 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Queue } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Queue, Schema } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { signal, thread } from './agent-loop.fixture.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { KeepCellObserved } from './nested-waits.ts'
+import { CommandWaitStarted } from './nested-waits.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const owner = { threadId: thread, runId: RunId.make('cell-run') }
 
 type Observation = Partial<Parameters<CodeModeCells['Service']['observe']>[2]>
 
-const commandWait = (milliseconds: number, work: Effect.Effect<void>) =>
-  Effect.flatMap(KeepCellObserved, (keepObserved) =>
-    keepObserved(milliseconds, Effect.raceFirst(work, Effect.sleep(milliseconds))),
+const commandWait = (seconds: number, work: Effect.Effect<void>) =>
+  Effect.andThen(
+    Effect.flatten(CommandWaitStarted),
+    Effect.raceFirst(work, Effect.sleep(Duration.seconds(seconds))),
   )
+
+const decodeWait = Schema.decodeUnknownSync(
+  Schema.Struct({ seconds: Schema.optionalKey(Schema.Int) }),
+)
 
 const withScript = <A, E>(
   source: string,
   scenario: (cell: {
     readonly started: Effect.Effect<string>
     readonly exit: Deferred.Deferred<void>
+    readonly commit: Deferred.Deferred<void>
     readonly observe: (
       options?: Observation,
     ) => Effect.Effect<
@@ -39,17 +45,21 @@ const withScript = <A, E>(
       const scope = yield* Effect.scope
       const calls = yield* Queue.unbounded<string>()
       const exit = yield* Deferred.make<void>()
+      const commit = yield* Deferred.make<void>()
 
       const cellId = yield* cells.start({
         ...owner,
         source,
         toolCallId: ToolCallId.make('exec'),
-        tools: ['command', 'hold'].map((name) => ({ name, help: '' })),
-        invoke: (_cellId, { name }) =>
+        tools: ['command', 'committed', 'hold'].map((name) => ({ name, help: '' })),
+        invoke: (_cellId, { name, arguments: input }) =>
           Queue.offer(calls, name).pipe(
             Effect.andThen(
-              name === 'command' ? commandWait(30_000, Deferred.await(exit)) : Effect.never,
+              name === 'hold'
+                ? Effect.never
+                : commandWait(decodeWait(input).seconds ?? 30, Deferred.await(exit)),
             ),
+            Effect.andThen(name === 'committed' ? Deferred.await(commit) : Effect.void),
             Effect.as({ _tag: 'Completed', content: null } as const),
           ),
       })
@@ -57,6 +67,7 @@ const withScript = <A, E>(
       return yield* scenario({
         started: Queue.take(calls),
         exit,
+        commit,
         observe: (options) =>
           Effect.forkIn(
             cells.observe(owner, cellId, { yieldRequested: Effect.never, ...options }),
@@ -222,6 +233,8 @@ test('stops an extended wait on input without advancing the clock', async () => 
 
         yield* TestClock.adjust('15 seconds')
 
+        expect(observing.pollUnsafe()).toBeUndefined()
+
         yield* signal(input)
 
         return yield* Fiber.join(observing)
@@ -247,6 +260,8 @@ test('delivers an explicit yield during an extended wait without advancing the c
 
         yield* TestClock.adjust('15 seconds')
 
+        expect(observing.pollUnsafe()).toBeUndefined()
+
         yield* signal(exit)
 
         return yield* Fiber.join(observing)
@@ -254,4 +269,127 @@ test('delivers an explicit yield during an extended wait without advancing the c
   )
 
   expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: 'printed' })
+})
+
+test('keeps observing a longer command after an overlapping shorter one ends', async () => {
+  const observation = await withScript(
+    `await Promise.all([tools.command({ seconds: 50 }), tools.command({ seconds: 12 })]);
+    await tools.hold({})`,
+    ({ started, observe }) =>
+      Effect.gen(function* () {
+        const observing = yield* observe()
+
+        yield* started
+
+        yield* started
+
+        yield* TestClock.adjust('12 seconds')
+
+        yield* TestClock.adjust('1 second')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* TestClock.adjust('37 seconds')
+
+        yield* started
+
+        yield* TestClock.adjust('999 millis')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* TestClock.adjust('1 millis')
+
+        return yield* Fiber.join(observing)
+      }),
+  )
+
+  expect(observation.state).toEqual({ _tag: 'Yielded' })
+})
+
+test('starts the last second when the script receives the result of a slow commit', async () => {
+  const observation = await withScript(
+    'await tools.committed({ seconds: 12 }); await tools.hold({})',
+    ({ started, commit, observe }) =>
+      Effect.gen(function* () {
+        const observing = yield* observe()
+
+        yield* started
+
+        yield* TestClock.adjust('20 seconds')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* signal(commit)
+
+        yield* started
+
+        yield* TestClock.adjust('999 millis')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* TestClock.adjust('1 millis')
+
+        return yield* Fiber.join(observing)
+      }),
+  )
+
+  expect(observation.state).toEqual({ _tag: 'Yielded' })
+})
+
+test('gives an image left after a yield thirty seconds in the next wait', async () => {
+  const { first, second } = await withScript(
+    `text("first");
+    yield_control();
+    image("data:image/png;base64,iVBORw0KGgo=");
+    await tools.command({ seconds: 120 })`,
+    ({ started, observe }) =>
+      Effect.gen(function* () {
+        yield* started
+
+        const first = yield* Effect.flatMap(observe(), Fiber.join)
+
+        yield* TestClock.adjust('45 seconds')
+
+        const observing = yield* observe()
+
+        yield* TestClock.adjust('29999 millis')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* TestClock.adjust('1 millis')
+
+        return { first, second: yield* Fiber.join(observing) }
+      }),
+  )
+
+  expect(first).toMatchObject({ state: { _tag: 'Yielded' }, output: 'first' })
+  expect(first.imageNotices).toBeUndefined()
+
+  expect(second).toMatchObject({
+    state: { _tag: 'Yielded' },
+    output: '',
+    imageNotices: '[Image not sent: cell-image-1.png (could not save image).]',
+  })
+})
+
+test('does not limit a wait for an empty print and keeps its blank line', async () => {
+  const observation = await withScript(
+    'text(""); await tools.command({ seconds: 60 }); text("built")',
+    ({ started, observe }) =>
+      Effect.gen(function* () {
+        const observing = yield* observe()
+
+        yield* started
+
+        yield* TestClock.adjust('45 seconds')
+
+        expect(observing.pollUnsafe()).toBeUndefined()
+
+        yield* TestClock.adjust('15 seconds')
+
+        return yield* Fiber.join(observing)
+      }),
+  )
+
+  expect(observation).toMatchObject({ state: { _tag: 'Completed' }, output: '\nbuilt' })
 })

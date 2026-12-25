@@ -81,7 +81,9 @@ export class CellStream {
   append(batch: RetainedText): void {
     this.pending.append(batch)
 
-    this.unread.openUnsafe()
+    if (this.pending.hasContent) {
+      this.unread.openUnsafe()
+    }
   }
 
   publish({ observer, output }: Extract<WorkerMessage, { _tag: 'Yield' }>): void {
@@ -160,7 +162,7 @@ export class CellStream {
 
     this.merge()
 
-    if (!this.pending.hasPending && this.images.length === 0) {
+    if (!this.pending.hasContent && this.images.length === 0) {
       this.unread.closeUnsafe()
     }
   }

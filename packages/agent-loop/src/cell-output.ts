@@ -40,8 +40,8 @@ export class CellOutput {
   private truncated = false
   private pending = false
 
-  get hasPending(): boolean {
-    return this.pending
+  get hasContent(): boolean {
+    return this.truncated || this.buffer.size > 0
   }
 
   append({ text, truncated }: RetainedText): void {
