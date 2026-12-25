@@ -25,7 +25,7 @@ const detailQuery = `query($owner: String!, $name: String!, $number: Int!, $head
       latestOpinionatedReviews(first: 50) { nodes { author { ${actorFields} } state commit { oid } } }
       reviewRequests(first: 50) { nodes { requestedReviewer {
         ... on User { ${actorFields} } ... on Bot { ${actorFields} }
-        ... on Mannequin { ${actorFields} } ... on Team { slug }
+        ... on Mannequin { ${actorFields} } ... on Team { slug teamAvatarUrl: avatarUrl(size: 40) }
       } } }
       suggestedReviewers { reviewer { login } }
       comments(last: 50) { totalCount nodes { ${commentFields} } }
@@ -90,6 +90,7 @@ const DetailNode = Schema.Struct({
             login: Schema.optionalKey(Schema.String),
             avatarUrl: Schema.optionalKey(Schema.String),
             slug: Schema.optionalKey(Schema.String),
+            teamAvatarUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
           }),
         ),
       }),
@@ -234,9 +235,21 @@ const decidedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
 
 const requestedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
   (node.reviewRequests?.nodes ?? []).flatMap(({ requestedReviewer }) => {
-    const name = requestedReviewer?.login ?? requestedReviewer?.slug
+    const { login, slug, teamAvatarUrl } = requestedReviewer ?? {}
 
-    return name === undefined ? [] : [{ name, state: 'Requested' }]
+    if (login !== undefined) {
+      return [{ name: login, state: 'Requested' }]
+    }
+
+    return slug === undefined
+      ? []
+      : [
+          {
+            name: slug,
+            state: 'Requested',
+            teamAvatar: teamAvatarUrl ? gitHubActor(slug, teamAvatarUrl).avatarUrl : null,
+          },
+        ]
   })
 
 const reviewersOf = (node: DetailNode) => [

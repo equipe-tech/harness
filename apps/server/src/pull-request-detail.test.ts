@@ -32,7 +32,17 @@ const node = {
       { author: { login: 'bruno' }, state: 'CHANGES_REQUESTED', commit: null },
     ],
   },
-  reviewRequests: null,
+  reviewRequests: {
+    nodes: [
+      {
+        requestedReviewer: {
+          slug: 'author',
+          teamAvatarUrl: 'https://avatars.githubusercontent.com/t/4?v=4',
+        },
+      },
+      { requestedReviewer: { slug: 'design', teamAvatarUrl: null } },
+    ],
+  },
   suggestedReviewers: [],
   comments: empty,
   reviews: empty,
@@ -68,16 +78,22 @@ const detail = () => {
   )
 }
 
-test('names the commit of a review only when GitHub still has it', async () => {
+test('names the commit that GitHub still has and the logo of a requested team', async () => {
   const { reviewers } = await detail()
 
   expect(reviewers).toEqual([
     { name: 'ayla', state: 'Approved', commit: reviewed },
     { name: 'bruno', state: 'ChangesRequested' },
+    {
+      name: 'author',
+      state: 'Requested',
+      teamAvatar: 'https://avatars.githubusercontent.com/t/4?v=4&s=40',
+    },
+    { name: 'design', state: 'Requested', teamAvatar: null },
   ])
 })
 
-test('keeps an avatar only from the GitHub image host', async () => {
+test('keeps an avatar only from the GitHub image host and never a team logo for a person', async () => {
   const { avatars } = await detail()
 
   expect(avatars).toEqual({ author: 'https://avatars.githubusercontent.com/u/1?v=4&s=40' })

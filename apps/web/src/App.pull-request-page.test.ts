@@ -810,3 +810,55 @@ test('extends the selected lines from either end', () => {
 
   expect(view.model.pullRequests.page.selection).toMatchObject({ from: 12, to: 18 })
 })
+
+test('keeps the initial of the author under an avatar that loads when it is visible', () => {
+  const src = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const avatar = Locator.inside(panel, Locator.className('page-avatar'))
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), author: 'ana', avatars: { ana: src } })
+    .expect(Locator.inside(avatar, Locator.attr('src', src)))
+    .toHaveAttribute('loading', 'lazy')
+    .expect(Locator.inside(avatar, Locator.text('A', { exact: true })))
+    .toExist()
+})
+
+test('shows the logo of a requested team that shares its name with the author', () => {
+  const person = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const team = 'https://avatars.githubusercontent.com/t/4?s=40'
+  const reviews = Locator.inside(panel, HtmlLocator.role('region', { name: 'Reviews' }))
+
+  pageScene()
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      author: 'core',
+      avatars: { core: person },
+      reviewers: [{ name: 'core', state: 'Requested', teamAvatar: team }],
+    })
+    .expect(Locator.inside(reviews, Locator.attr('src', team)))
+    .toExist()
+    .expect(Locator.inside(reviews, Locator.attr('src', person)))
+    .toBeAbsent()
+    .expect(Locator.inside(panel, Locator.attr('src', person)))
+    .toExist()
+})
+
+test('shows the initial of a team without a logo that shares its name with the author', () => {
+  const person = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const reviews = Locator.inside(panel, HtmlLocator.role('region', { name: 'Reviews' }))
+  const avatar = Locator.inside(reviews, Locator.className('page-avatar'))
+
+  pageScene()
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      author: 'core',
+      avatars: { core: person },
+      reviewers: [{ name: 'core', state: 'Requested', teamAvatar: null }],
+    })
+    .expect(Locator.inside(avatar, Locator.text('C', { exact: true })))
+    .toExist()
+    .expect(Locator.inside(reviews, Locator.tag('img')))
+    .toBeAbsent()
+    .expect(Locator.inside(panel, Locator.attr('src', person)))
+    .toExist()
+})

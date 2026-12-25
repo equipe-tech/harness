@@ -200,7 +200,15 @@ a.page-place:hover {
   color: var(--ink-text);
   font-size: var(--type-micro-size);
   line-height: 1;
-  object-fit: cover;
+}
+.page-avatar > * {
+  grid-area: 1 / 1;
+}
+.page-avatar > img {
+  max-width: var(--space-4);
+  max-height: var(--space-4);
+  border-radius: inherit;
+  background: var(--control-secondary);
 }
 
 .page-blocks {
