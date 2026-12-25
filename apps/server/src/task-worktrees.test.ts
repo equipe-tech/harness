@@ -1161,6 +1161,50 @@ test('starts again from a worktree that an interrupted add left locked', async (
   )
 })
 
+test('replaces the worktree of a start whose unlock failed', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, home, root, id, committed, record, checkouts } = yield* fixture
+
+      yield* committed
+
+      const task = isolatedTaskOf(id, 'worker')
+      const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+      const worktree = join(home, '.harness/task-worktrees/project/worker')
+      const hook = join(root, '.git/hooks/post-checkout')
+      const other = join(root, '.git/worktrees/other')
+
+      yield* write(root, {
+        '.git/hooks/post-checkout': `#!/bin/sh
+mkdir -p '${other}'
+cd '${other}'
+echo initializing > locked
+echo '${home}/other/.git' > gitdir
+echo 'ref: refs/heads/main' > HEAD
+: > commondir
+`,
+      })
+
+      yield* fs.chmod(hook, 0o755)
+
+      expect(yield* Effect.flip(checkouts.begin(id, delegated, delegated))).toMatchObject({
+        args: ['worktree', 'unlock', worktree],
+      })
+
+      yield* write(worktree, { 'left-behind.txt': 'left behind\n' })
+
+      yield* fs.remove(hook)
+
+      yield* fs.remove(other, { recursive: true })
+
+      expect(yield* checkouts.begin(id, delegated, delegated)).toBe(true)
+      expect(yield* read(worktree, 'left-behind.txt')).toBeNull()
+      expect(yield* read(worktree, 'a.txt')).toBe(initial['a.txt'])
+      expect(yield* registered(root)).toHaveLength(2)
+    }),
+  )
+})
+
 test('keeps the record of a worktree that it cannot remove after its thread is deleted', async () => {
   await run(
     Effect.gen(function* () {
