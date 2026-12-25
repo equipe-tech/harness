@@ -47,6 +47,21 @@ const runPipelineTest = <A, E>(effect: Effect.Effect<A, E, ThreadStore | Scope.S
     ),
   )
 
+test('returns an oversized result unchanged when the call has no projection', async () => {
+  const content = 'complete\n'.repeat(10_000)
+
+  const result = await runPipelineTest(
+    Effect.gen(function* () {
+      const { store, run, directories } = yield* setup
+      const registry = ToolRegistry.make([yielding(() => Effect.succeed(content))])
+
+      return yield* makeToolPipeline(store, registry, directories)(thread, run, invocation)
+    }),
+  )
+
+  expect(result).toEqual({ _tag: 'Completed', content })
+})
+
 test('cancels a queued yield-enabled call while the exclusive lock stays held', async () => {
   const events = await runPipelineTest(
     Effect.gen(function* () {
