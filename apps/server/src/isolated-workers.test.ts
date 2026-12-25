@@ -31,9 +31,8 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { commit } from './worktree-placement.fixture.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const project = Effect.gen(function* () {
   const fixture = yield* threadProject
