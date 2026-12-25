@@ -10,47 +10,78 @@ import { createAllocation, inspectAllocation } from './task-allocation.ts'
 import { commit } from './worktree-placement.fixture.ts'
 
 const repository = Effect.gen(function* () {
-  const { cwd, directory, fs } = yield* threadProject
-  const root = yield* fs.realPath(cwd)
+  const { directory, fs } = yield* threadProject
   const base = yield* fs.realPath(directory)
+  const root = join(base, "team's project")
   const admin = join(root, '.git')
+  const hooks = join(admin, 'hooks')
   const log = join(base, 'hooks.log')
   const other = join(admin, 'worktrees/other')
 
+  yield* fs.makeDirectory(root)
+
   yield* git(root, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(root, ['config', 'core.hooksPath', hooks])
 
   yield* git(root, [...commit, '--quiet', '--allow-empty', '-m', 'initial'])
 
   const head = yield* git(root, ['rev-parse', 'HEAD'])
 
-  const hook = (script: string) =>
-    Effect.gen(function* () {
-      const path = join(admin, 'hooks/post-checkout')
+  const hook = Effect.fnUntraced(function* (script: string) {
+    const path = join(hooks, 'post-checkout')
 
-      yield* fs.writeFileString(path, `#!/bin/sh\necho "$@" >> '${log}'\n${script}\n`)
+    yield* fs.makeDirectory(hooks, { recursive: true })
 
-      yield* fs.chmod(path, 0o755)
-    })
+    yield* fs.writeFileString(path, `#!/bin/sh\necho "$@" >> "${log}"\n${script}\n`)
 
-  const register = `mkdir -p '${other}'
-echo initializing > '${other}/locked'
-echo '${base}/other/.git' > '${other}/gitdir'
-echo '${head}' > '${other}/HEAD'
-mkfifo '${other}/commondir'`
-
-  const finishRegistration = (firstRead: string, meanwhile = ':') => `exec 3> '${other}/commondir'
-${meanwhile}
-echo ../.. > '${base}/commondir'
-mv '${base}/commondir' '${other}/commondir'
-printf '${firstRead}' >&3`
+    yield* fs.chmod(path, 0o755)
+  })
 
   yield* hook('')
+
+  const changeRegistration = Effect.fnUntraced(function* (firstRead: string, meanwhile = ':') {
+    const commondir = join(other, 'commondir')
+    const complete = join(base, 'commondir')
+
+    yield* fs.makeDirectory(other, { recursive: true })
+
+    yield* fs.writeFileString(join(other, 'locked'), 'initializing\n')
+
+    yield* fs.writeFileString(join(other, 'gitdir'), `${base}/other/.git\n`)
+
+    yield* fs.writeFileString(join(other, 'HEAD'), `${head}\n`)
+
+    yield* fs.writeFileString(complete, '../..\n')
+
+    yield* runShell(`mkfifo "${commondir}"`, root)
+
+    expect((yield* fs.stat(commondir)).type).toBe('FIFO')
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.spawn([
+          'sh',
+          '-c',
+          `exec 3> "${commondir}"; ${meanwhile}; mv "${complete}" "${commondir}"; printf '${firstRead}' >&3`,
+        ]),
+      ),
+      (writer) =>
+        Effect.promise(() => {
+          writer.kill('SIGKILL')
+
+          return writer.exited
+        }),
+    )
+  })
 
   return {
     fs,
     base,
+    root,
     head,
     hook,
+    changeRegistration,
     allocation: {
       worker: ThreadId.make('worker'),
       repository: admin,
@@ -58,15 +89,27 @@ printf '${firstRead}' >&3`
     },
     hookRuns: fs.readFileString(log).pipe(Effect.orElseSucceed(() => '')),
     ranOnce: `${'0'.repeat(40)} ${head} 1\n`,
-    registerDuringHook: (meanwhile?: string) =>
-      `${register}\n(${finishRegistration('', meanwhile)}) > /dev/null 2>&1 &`,
-    changeRegistration: (firstRead: string, meanwhile?: string) =>
-      Effect.andThen(
-        runShell(register, root),
-        Effect.forkScoped(runShell(finishRegistration(firstRead, meanwhile), root)),
-      ),
   }
 })
+
+const traced = (trace: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const target = process.env['GIT_TRACE2_EVENT']
+
+      process.env['GIT_TRACE2_EVENT'] = trace
+
+      return target
+    }),
+    (target) =>
+      Effect.sync(() => {
+        if (target === undefined) {
+          delete process.env['GIT_TRACE2_EVENT']
+        } else {
+          process.env['GIT_TRACE2_EVENT'] = target
+        }
+      }),
+  )
 
 test.each([
   ['writes', ''],
@@ -88,33 +131,32 @@ test.each([
     ),
 )
 
-test('unlocks a new worktree while Git writes another registration', () =>
-  run(
-    Effect.gen(function* () {
-      const { head, hook, allocation, registerDuringHook, hookRuns, ranOnce } = yield* repository
+test.each(['false', 'true'])(
+  'adds a worktree once when its hook fails, with relative worktree paths set to %s',
+  (relative) =>
+    run(
+      Effect.gen(function* () {
+        const { fs, base, root, head, hook, allocation, hookRuns, ranOnce } = yield* repository
+        const trace = join(base, 'trace.json')
 
-      yield* hook(registerDuringHook())
+        yield* git(root, ['config', 'worktree.useRelativePaths', relative])
 
-      yield* createAllocation(allocation, head)
+        yield* hook(`echo 'fatal: failed to read worktrees/other/commondir' >&2\nexit 1`)
 
-      expect(yield* inspectAllocation(allocation)).toBe('Owned')
-      expect(yield* hookRuns).toBe(ranOnce)
-    }),
-  ))
+        yield* traced(trace)
 
-test('does not repeat a hook that fails with the error of a changing registration', () =>
-  run(
-    Effect.gen(function* () {
-      const { head, hook, allocation, hookRuns, ranOnce } = yield* repository
+        yield* createAllocation(allocation, head)
 
-      yield* hook(`echo 'fatal: failed to read worktrees/other/commondir' >&2\nexit 1`)
+        const starts = (yield* fs.readFileString(trace))
+          .split('\n')
+          .filter((line) => line.includes('"event":"start"') && line.includes('"worktree","add"'))
 
-      yield* createAllocation(allocation, head)
-
-      expect(yield* inspectAllocation(allocation)).toBe('Owned')
-      expect(yield* hookRuns).toBe(ranOnce)
-    }),
-  ))
+        expect(yield* inspectAllocation(allocation)).toBe('Owned')
+        expect(yield* hookRuns).toBe(ranOnce)
+        expect(starts).toHaveLength(1)
+      }),
+    ),
+)
 
 test('leaves alone a directory that appears at its path before the add is repeated', () =>
   run(
@@ -126,7 +168,7 @@ test('leaves alone a directory that appears at its path before the add is repeat
 
       yield* fs.makeDirectory(join(base, 'worktrees'))
 
-      yield* changeRegistration('', `ln -s '${directory}' '${allocation.path}'`)
+      yield* changeRegistration('', `ln -s "${directory}" "${allocation.path}"`)
 
       expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
         _tag: 'GitFailure',
@@ -135,22 +177,6 @@ test('leaves alone a directory that appears at its path before the add is repeat
       expect(yield* fs.readDirectory(directory)).toEqual([])
       expect(yield* fs.readLink(allocation.path)).toBe(directory)
       expect(yield* hookRuns).toBe('')
-    }),
-  ))
-
-test('keeps the lock of another program that takes the path before the unlock is repeated', () =>
-  run(
-    Effect.gen(function* () {
-      const { fs, head, hook, allocation, registerDuringHook } = yield* repository
-      const lock = join(allocation.repository, 'worktrees/worker/locked')
-
-      yield* hook(registerDuringHook(`echo 'in use' > '${lock}'`))
-
-      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
-        _tag: 'GitFailure',
-      })
-
-      expect(yield* fs.readFileString(lock)).toBe('in use\n')
     }),
   ))
 

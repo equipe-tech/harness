@@ -1,10 +1,9 @@
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
-import type { GitFailure } from './git-checkout.ts'
 import { TaskCheckoutRefused } from './task-snapshot.ts'
 
 type Allocation = {
@@ -27,7 +26,7 @@ const adminDirectory = (worktree: string) => git(worktree, ['rev-parse', '--abso
 const registration = Effect.fnUntraced(function* ({ worker, repository, path }: Allocation) {
   const fs = yield* FileSystem.FileSystem
   const admin = yield* adminDirectory(path)
-  const linked = (yield* fs.readFileString(join(admin, 'gitdir'))).trim()
+  const linked = resolve(admin, (yield* fs.readFileString(join(admin, 'gitdir'))).trim())
 
   const registered =
     (yield* fs.realPath(dirname(admin))) === join(yield* fs.realPath(repository), 'worktrees') &&
@@ -73,26 +72,13 @@ export const inspectAllocation = Effect.fnUntraced(function* (allocation: Alloca
 const registrationReads = 5
 
 const changingRegistration =
-  /worktrees\/[^/\n]+\/commondir\b|Invalid path '[^'\n]+\/worktrees\/[^/'\n]+'/u
-
-const repeatedWhile = (
-  allocation: Allocation,
-  state: 'Absent' | 'Unfinished',
-  command: Effect.Effect<string, GitFailure>,
-) =>
-  Effect.retry(command, {
-    times: registrationReads - 1,
-    while: ({ output }) =>
-      changingRegistration.test(output)
-        ? Effect.map(inspectAllocation(allocation), (current) => current === state)
-        : Effect.succeed(false),
-  })
+  /worktrees\/[^/\n]+\/commondir\b|Invalid path '.+\/worktrees\/[^/\n]+'/u
 
 export const createAllocation = Effect.fnUntraced(function* (allocation: Allocation, head: string) {
   const { worker, repository, path } = allocation
   const fs = yield* FileSystem.FileSystem
 
-  const add = git(repository, [
+  yield* git(repository, [
     'worktree',
     'add',
     '--force',
@@ -102,9 +88,14 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
     '--detach',
     path,
     head,
-  ])
-
-  yield* repeatedWhile(allocation, 'Absent', add).pipe(
+  ]).pipe(
+    Effect.retry({
+      times: registrationReads - 1,
+      while: ({ output }) =>
+        changingRegistration.test(output)
+          ? Effect.map(inspectAllocation(allocation), (state) => state === 'Absent')
+          : Effect.succeed(false),
+    }),
     Effect.catch((error) =>
       Effect.flatMap(inspectAllocation(allocation), (state) =>
         state === 'Unfinished'
@@ -116,7 +107,7 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
 
   yield* fs.writeFileString(join(yield* adminDirectory(path), marker), worker)
 
-  yield* repeatedWhile(allocation, 'Unfinished', git(repository, ['worktree', 'unlock', path]))
+  yield* git(repository, ['worktree', 'unlock', path])
 })
 
 export const discardAllocation = (
