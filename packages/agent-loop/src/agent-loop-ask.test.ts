@@ -12,6 +12,7 @@ import {
   runWithLoop,
   scriptedProvider,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -227,16 +228,10 @@ test('exposes ask beside exec but does not expose it inside the cell', async () 
   })
 
   const saved = await Effect.runPromise(
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Check available tools.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }).pipe(Effect.provide(loopLayer(provider.layer, [reserved])), Effect.timeout('30 seconds')),
+    submitAndRead('Check available tools.').pipe(
+      Effect.provide(loopLayer(provider.layer, [reserved])),
+      Effect.timeout('30 seconds'),
+    ),
   )
 
   expect(projectPendingQuestion(saved)).toMatchObject({

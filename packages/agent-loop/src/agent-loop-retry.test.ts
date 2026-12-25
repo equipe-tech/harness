@@ -12,6 +12,7 @@ import {
   scriptedProvider,
   signal,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -163,20 +164,7 @@ test('retries an unconfirmed account on the same run and reads the reason from h
     stop,
   ])
 
-  const events = await runWithLoop(
-    provider.layer,
-    [],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'continue', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
-  )
+  const events = await runWithLoop(provider.layer, [], submitAndRead('continue'))
 
   const { runId, responseId } = provider.requestAt(0)
 
