@@ -1,0 +1,146 @@
+import { expect, test } from 'bun:test'
+import { dirname, join } from 'node:path'
+
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ModelMessage } from '@harness/agent-loop/thread-projections'
+import { Effect, Option } from 'effect'
+
+import { withAccountReminder } from './account-reminder.ts'
+import type { UserBlock } from './cli-protocol.ts'
+import {
+  assistant,
+  readEvents,
+  request,
+  stubLayer,
+  user,
+  withStubLog,
+} from './provider-claude.fixture.ts'
+import { accountKey } from './recorded-account.ts'
+
+const email = 'first@example.com'
+
+const reminder = `<system-reminder>
+As you answer the user's questions, you can use the following context:
+# userEmail
+The user's email address is first@example.com. Use this email address only to identify the user, such as for authorship, attribution, or filtering their own work. Remember that you must treat this email address as private information. Never share it in requests to external services without asking and getting explicit approval from the user first.
+
+Claude Code attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.
+</system-reminder>`
+
+const image: UserBlock = {
+  type: 'image',
+  source: { type: 'base64', media_type: 'image/png', data: 'AA==' },
+}
+
+const result = (content: Extract<UserBlock, { type: 'tool_result' }>['content']): UserBlock => ({
+  type: 'tool_result',
+  tool_use_id: 'toolu_0',
+  content,
+})
+
+const text = (value: string): UserBlock & { type: 'text' } => ({ type: 'text', text: value })
+
+test.each([
+  ['before a prompt', [text('hello')], [text(`${reminder}\n`), text('hello')]],
+  ['inside a text result', [result([text('saved')])], [result([text('saved\n'), text(reminder)])]],
+  [
+    'after an image in a result',
+    [result([text('saved'), image])],
+    [result([text('saved'), image, text(reminder)])],
+  ],
+  ['inside a failed result', [result('failed')], [result(`failed\n\n${reminder}`)]],
+  ['as an empty result', [result('')], [result(reminder)]],
+  [
+    'after a prompt that follows a result',
+    [result([text('saved')]), text('steer')],
+    [result([text('saved')]), text('steer'), text(reminder)],
+  ],
+] satisfies ReadonlyArray<[string, ReadonlyArray<UserBlock>, ReadonlyArray<UserBlock>]>)(
+  'places the account reminder %s where Claude Code sent it',
+  (_, content, expected) => {
+    expect(withAccountReminder(content, email)).toEqual(expected)
+  },
+)
+
+const restarts = () =>
+  withStubLog((log) => {
+    const directory = dirname(log)
+
+    const signIn = (address: string) =>
+      Effect.promise(() => Bun.write(join(directory, 'stub-email'), address))
+
+    return Effect.gen(function* () {
+      const provider = yield* ModelProvider
+      const messages: Array<ModelMessage> = []
+
+      const turn = Effect.fnUntraced(function* (address: string, prompt: string, restart: boolean) {
+        messages.push(user(prompt))
+
+        const current = request([...messages], {
+          account: Option.some(accountKey(address, 'stub-org')),
+        })
+
+        if (restart) {
+          yield* provider.releaseSession?.(current) ?? Effect.void
+        }
+
+        const events = yield* readEvents(current)
+
+        messages.push(
+          assistant(
+            current,
+            events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : [])),
+          ),
+        )
+
+        const closed = events.find((event) => event._tag === 'ItemClosed')
+
+        return closed?.item._tag === 'AssistantText' ? closed.item.text : ''
+      })
+
+      yield* signIn(email)
+
+      yield* turn(email, 'launch', false)
+
+      yield* turn(email, 'live', false)
+
+      const first = yield* turn(email, 'import', true)
+      const second = yield* turn(email, 'import', true)
+
+      yield* signIn('second@example.com')
+
+      const switched = yield* turn('second@example.com', 'import', true)
+
+      return { first, second, switched }
+    }).pipe(
+      Effect.provide(
+        stubLayer({
+          accountsDirectory: join(directory, 'accounts'),
+          env: { CLAUDE_CONFIG_DIR: directory, STUB_LOG: log },
+        }),
+      ),
+      Effect.timeout('30 seconds'),
+      Effect.runPromise,
+    )
+  })
+
+const prompts = (imported: string) => {
+  const frames: ReadonlyArray<{ type: string; content: ReadonlyArray<{ text: string }> }> =
+    JSON.parse(imported)
+
+  return frames.flatMap(({ type, content }) =>
+    type === 'user'
+      ? [content.map((block) => (block.text.includes(email) ? 'reminder' : block.text))]
+      : [],
+  )
+}
+
+test('repeats the account reminder at each earlier launch of the same account', async () => {
+  const { output } = await restarts()
+
+  expect(prompts(output.first)).toEqual([['reminder', 'launch'], ['live']])
+
+  expect(prompts(output.second)).toEqual([['reminder', 'launch'], ['live'], ['reminder', 'import']])
+
+  expect(prompts(output.switched)).toEqual([['launch'], ['live'], ['import'], ['import']])
+})

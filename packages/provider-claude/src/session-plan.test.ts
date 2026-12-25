@@ -38,12 +38,17 @@ test('continues with an evidence note next to a user message and replays after a
       'launch',
     ),
   ).toEqual({ _tag: 'Fresh' })
+})
 
-  expect(
-    planRequest(
-      session,
-      request([...history, { _tag: 'RunNote', text: 'Other change' }, user('continue')]),
-      'launch',
-    ),
-  ).toEqual({ _tag: 'Fresh' })
+test('continues the live process with a run note alone', () => {
+  const history = [user('hello')]
+  const session = acknowledge(request(history), 'launch', [], new Set())
+  const note = { _tag: 'RunNote', text: 'Background work finished.' } as const
+
+  expect(planRequest(session, request([...history, note]), 'launch')).toMatchObject({
+    _tag: 'Continue',
+    input: { _tag: 'User', messages: [user('RUN NOTE: Background work finished.')] },
+  })
+
+  expect(planRequest(session, request(history), 'launch')).toEqual({ _tag: 'Fresh' })
 })

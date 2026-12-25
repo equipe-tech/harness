@@ -1,6 +1,6 @@
 import { dirname, join, relative, sep } from 'node:path'
 
-import { Config, Data, Effect, FileSystem, Option } from 'effect'
+import { Config, Data, DateTime, Effect, FileSystem, Option } from 'effect'
 
 import { spawnGit } from './git-executable.ts'
 
@@ -91,6 +91,12 @@ export const makeProjectPrompt = Effect.gen(function* () {
       return instructionsFile(fs, file, relative(root, file))
     })
 
-    return [basePrompt, personal, ...sections].filter(Boolean).join('\n\n')
+    const started = DateTime.formatIsoDate(
+      yield* DateTime.nowInCurrentZone.pipe(DateTime.withCurrentZoneLocal),
+    )
+
+    const base = `${basePrompt}\nThis thread started on ${started}.`
+
+    return [base, personal, ...sections].filter(Boolean).join('\n\n')
   })
 })

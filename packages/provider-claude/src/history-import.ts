@@ -3,6 +3,8 @@ import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
 
+import { withAccountReminder } from './account-reminder.ts'
+import type { AccountReminder } from './account-reminder.ts'
 import type {
   AssistantBlock,
   CacheControl,
@@ -197,6 +199,7 @@ export const structuredHistory = (
   aliases: ToolAliases,
   cacheTtl: PromptCacheTtl,
   images: RequestImages,
+  reminder?: AccountReminder,
 ) => {
   const frames: Array<ReplayFrame> = []
   const unanswered = new Set<string>()
@@ -217,7 +220,18 @@ export const structuredHistory = (
     }
   }
 
-  const appendAssistant = (items: ReadonlyArray<ResponseItem>) => {
+  const repeatReminder = (length: number) => {
+    const last = frames.at(-1)
+
+    if (reminder?.launches.includes(length) && last?._tag === 'User') {
+      frames[frames.length - 1] = {
+        _tag: 'User',
+        content: withAccountReminder(last.content, reminder.email),
+      }
+    }
+  }
+
+  const appendAssistant = (items: ReadonlyArray<ResponseItem>, index: number) => {
     const hasVisibleOutput = items.some(
       (item) =>
         item._tag === 'ToolCall' || (item._tag === 'AssistantText' && item.text.trim() !== ''),
@@ -235,6 +249,8 @@ export const structuredHistory = (
 
     continueAfterAssistant()
 
+    repeatReminder(index)
+
     frames.push({ _tag: 'Assistant', content })
 
     for (const block of content) {
@@ -249,7 +265,7 @@ export const structuredHistory = (
   const append = (message: ModelMessage, index: number) => {
     switch (message._tag) {
       case 'ModelResponse':
-        return appendAssistant(message.items)
+        return appendAssistant(message.items, index)
       case 'ToolResult': {
         const tool_use_id = toWireId(message.toolCallId)
 

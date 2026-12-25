@@ -9,7 +9,7 @@ export type UserMessage = Extract<ModelMessage, { _tag: 'UserMessage' }>
 
 export type ToolResult = Extract<ModelMessage, { _tag: 'ToolResult' }>
 
-type Checkpoint = { readonly length: number; readonly hash: string }
+export type Checkpoint = { readonly length: number; readonly hash: string }
 
 type Acknowledged = { readonly signature: string; readonly prefix: Checkpoint }
 
@@ -52,10 +52,15 @@ export const launchSignature = (
 ): string =>
   hash([model, thinking, systemPrompt, cwd, tools, account?.directory ?? null, account?.id ?? null])
 
-const checkpoint = (messages: ReadonlyArray<ModelMessage>): Checkpoint => ({
+export const checkpoint = (messages: ReadonlyArray<ModelMessage>): Checkpoint => ({
   length: messages.length,
   hash: hash(messages),
 })
+
+export const extendsCheckpoint = (
+  messages: ReadonlyArray<ModelMessage>,
+  { length, hash: prefix }: Checkpoint,
+) => messages.length >= length && checkpoint(messages.slice(0, length)).hash === prefix
 
 export const acknowledge = (
   request: ModelRequest,
@@ -82,7 +87,7 @@ const continuationInput = (
   for (const message of messages) {
     if (message._tag === 'UserMessage') {
       input.push(message)
-    } else if (message._tag === 'RunNote' && message.memory) {
+    } else if (message._tag === 'RunNote') {
       input.push({
         _tag: 'UserMessage',
         text: `RUN NOTE: ${message.text}`,
@@ -94,7 +99,7 @@ const continuationInput = (
     }
   }
 
-  return messages.at(-1)?._tag === 'UserMessage' ? input : undefined
+  return input.length ? input : undefined
 }
 
 export const planRequest = (
@@ -108,16 +113,11 @@ export const planRequest = (
     return fresh
   }
 
-  const { length, hash: prefix } = session.prefix
-
-  if (
-    request.messages.length < length ||
-    checkpoint(request.messages.slice(0, length)).hash !== prefix
-  ) {
+  if (!extendsCheckpoint(request.messages, session.prefix)) {
     return fresh
   }
 
-  const delta = request.messages.slice(length)
+  const delta = request.messages.slice(session.prefix.length)
 
   if (session._tag === 'AwaitingToolResults') {
     return matchToolResults(delta, session.calls)

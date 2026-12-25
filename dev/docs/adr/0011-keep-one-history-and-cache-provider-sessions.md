@@ -46,6 +46,8 @@ On 2026-12-19 the server added a limit of eight idle Claude processes across run
 
 On 2026-12-20 the server limited reuse of directory routers to the 128 most recently used directories and any additional directories that active thread owners still need. Keeping a router until server shutdown retained a provider graph for every worktree ever visited. Evicting the oldest router unconditionally could interrupt a run or discard a warm CLI process. Thread ownership now protects the router during a run, and the server owns Claude run sessions separately by directory and thread ID. Rebuilding the router preserves the session limits, pending billing restrictions and ongoing retirements. Codex shares its account service across routers on the same server so a pending credential rotation survives eviction.
 
+On 2026-12-25 [ADR-0115](0115-repeat-the-live-claude-prefix-on-import.md) made an import repeat the prefix of the live process, so the 2026-12-10 note above no longer describes the cost of replacing a process within the cache lifetime.
+
 ## References
 
 - `pi-claude-cli` conversation synchronization: [`docs/CONTEXT-POLICY.md` at `b410260`](https://github.com/dmmulroy/pi-claude-cli/blob/b4102609d865b688cb2885e0c7dd73a3206f9b67/docs/CONTEXT-POLICY.md#conversation-synchronization).

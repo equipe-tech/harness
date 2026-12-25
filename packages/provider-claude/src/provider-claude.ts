@@ -22,6 +22,7 @@ import {
 } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
+import { accountReminder, withLaunch } from './account-reminder.ts'
 import { makeClaudeAccountControl } from './claude-account-control.ts'
 import type { ClaudeAccount } from './claude-accounts.ts'
 import { defaultAccountsDirectory, makeClaudeAccounts } from './claude-accounts.ts'
@@ -275,6 +276,8 @@ const makeProvider = Effect.fnUntraced(function* (
 
       const session = yield* launch()
 
+      const reminder = accountReminder(sessions.launches(threadId), request, account)
+
       const imported = supportsStructuredImport(installed)
         ? yield* importHistory(
             session.child,
@@ -284,10 +287,13 @@ const makeProvider = Effect.fnUntraced(function* (
             command.cacheTtl,
             checkRunBilling,
             images,
+            reminder,
           )
         : { _tag: 'Unavailable' as const }
 
       if (imported._tag === 'Imported') {
+        sessions.recordLaunch(threadId, withLaunch(request, account, reminder))
+
         return { ...session, dispatch: imported }
       }
 

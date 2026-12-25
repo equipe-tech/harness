@@ -3,6 +3,7 @@ import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-prov
 import type { ResponseItem } from '@harness/agent-loop/thread-projections'
 import { Effect, Option, Stream } from 'effect'
 
+import type { AccountReminder } from './account-reminder.ts'
 import { writeForResponse } from './claude-process.ts'
 import type { ClaudeProcess } from './claude-process.ts'
 import { quotaEvents } from './claude-quota.ts'
@@ -192,6 +193,7 @@ export const importHistory = Effect.fnUntraced(function* (
   cacheTtl: PromptCacheTtl,
   checkBilling: Effect.Effect<void, ProviderError>,
   images: Parameters<typeof structuredHistory>[4],
+  reminder?: AccountReminder,
 ) {
   const resolveAlias = hasDifferentSigner(request.messages, request.model)
 
@@ -203,7 +205,7 @@ export const importHistory = Effect.fnUntraced(function* (
     ? yield* resolveReplayModel(process, exchange, request.model)
     : request.model
 
-  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images)
+  const history = structuredHistory(request.messages, model, aliases, cacheTtl, images, reminder)
 
   if (!history) {
     return { _tag: 'Unrepresentable' } as const

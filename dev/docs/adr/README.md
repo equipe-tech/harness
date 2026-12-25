@@ -118,6 +118,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0110](0110-reset-pooled-cell-vms-in-place.md) | Reset pooled cell VMs in place | Accepted |
 | [0111](0111-read-only-the-changed-workspace-rows.md) | Read only the changed workspace rows | Accepted |
 | [0112](0112-send-a-large-thread-in-parts.md) | Send a large thread in parts | Accepted |
+| [0115](0115-repeat-the-live-claude-prefix-on-import.md) | Repeat the live Claude prefix when a new process imports the history | Accepted |
 
 ## When to write an ADR
 
