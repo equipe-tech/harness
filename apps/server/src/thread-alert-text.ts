@@ -30,15 +30,20 @@ const plainText: Bun.markdown.RenderCallbacks = {
   tr: line,
   th: (text) => text + ' ',
   td: (text) => text + ' ',
-  text: (text) => (text.startsWith('<') && text.endsWith('>') ? '' : text),
+  text: (text) => (text.startsWith('<') && text.endsWith('>') ? `\0${text}\0` : text),
+  codespan: (text) => text.replaceAll('\0', ''),
 }
 
-const clean = (text: string) =>
-  text
-    .replaceAll(/[\p{Cc}\p{Cf}]/gu, (character) => (character === '\u200d' ? character : ' '))
+const clean = (text: string) => {
+  const cleaned = text
+    .replaceAll(/\p{Cc}/gu, ' ')
+    .replaceAll(/\p{Bidi_Control}/gu, '')
     .replaceAll(/\b(?:[a-z][a-z0-9+.-]{0,31}:\/\/|mailto:|www\.)\S+/giu, '')
     .replaceAll(/\s+/gu, ' ')
     .trim()
+
+  return /[^\s\p{Cf}]/u.test(cleaned) ? cleaned : ''
+}
 
 export const threadAlertText = (kind: 'Done' | 'Waiting', text: string | null) => {
   if (!text) {
@@ -46,7 +51,10 @@ export const threadAlertText = (kind: 'Done' | 'Waiting', text: string | null) =
   }
 
   const source = Bun.stripANSI(text).replaceAll('\0', ' ')
-  const rendered = Bun.markdown.render(source, plainText, { autolinks: true })
+
+  const rendered = Bun.markdown
+    .render(source, plainText, { autolinks: true })
+    .replaceAll(/\0[^\0]*\0/gu, '')
 
   const detail =
     kind === 'Waiting'

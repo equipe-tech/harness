@@ -26,3 +26,26 @@ test('includes the ellipsis in the limit without splitting a joined emoji', () =
   expect(threadAlertText('Waiting', prefix + 'a')).toBe(prefix + 'a')
   expect(threadAlertText('Done', prefix + 'ab')).toBe(prefix + '…')
 })
+
+test('keeps inline code that looks like a tag while dropping real inline tags', () => {
+  expect(threadAlertText('Done', 'Renamed `<Button>` to <b>`<Link>`</b>.')).toBe(
+    'Renamed <Button> to <Link>.',
+  )
+
+  expect(threadAlertText('Waiting', 'Keep `<Suspense>`, or <a\nhref="/private">drop</a> it?')).toBe(
+    'Keep <Suspense>, or drop it?',
+  )
+
+  expect(threadAlertText('Done', '`<Button>`')).toBe('<Button>')
+})
+
+test('keeps invisible joiners inside words and flags, and skips a line with nothing visible', () => {
+  const scotland = '\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}'
+  const persian = '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'
+  const text = `co\u00adoperate ${persian} ${scotland} safe\u202etxt`
+
+  expect(threadAlertText('Waiting', text)).toBe(`co\u00adoperate ${persian} ${scotland} safetxt`)
+
+  expect(threadAlertText('Done', '\u200b\n\nReady')).toBe('Ready')
+  expect(threadAlertText('Waiting', '\u200b')).toBeNull()
+})
