@@ -46,13 +46,14 @@ const probeSelection: Probe = async ([tool, action]) => {
 const heldProbes = () => {
   const held: Array<{
     readonly command: Array<string>
+    readonly options: Parameters<Probe>[1]
     readonly answer: (output: string | undefined) => void
   }> = []
 
-  const probe: Probe = (command) => {
+  const probe: Probe = (command, options) => {
     const { promise, resolve } = Promise.withResolvers<string | undefined>()
 
-    held.push({ command, answer: resolve })
+    held.push({ command, options, answer: resolve })
 
     return promise
   }
@@ -64,7 +65,8 @@ const gitRunner = (probe?: Probe) => {
   const spawnGit = makeGitSpawner(
     {
       launcher: at('system/git'),
-      selected: at('selected'),
+      developerDirectory: undefined,
+      selectedDirectory: at('selected'),
       xcodeSelect: at('apple/xcode-select'),
       xcrun: at('apple/xcrun'),
     },
@@ -72,13 +74,16 @@ const gitRunner = (probe?: Probe) => {
   )
 
   return async (path = at('system')) => {
-    const child = spawnGit(['-c', 'echo "$(command -v "$0")${SDKROOT:+, }$SDKROOT"'], {
-      cwd: root,
-      env: { PATH: `${path}:/usr/bin:/bin` },
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'ignore',
-    })
+    const child = spawnGit(
+      ['-c', 'echo "$(command -v "$0")${SDKROOT:+, }$SDKROOT${DEVELOPER_DIR:+, pinned}"'],
+      {
+        cwd: root,
+        env: { PATH: `${path}:/usr/bin:/bin` },
+        stdin: 'ignore',
+        stdout: 'pipe',
+        stderr: 'ignore',
+      },
+    )
 
     const output = await child.stdout.text()
 
@@ -158,13 +163,13 @@ test('keeps the git of the newer selection when an older lookup finishes last', 
 
   await run()
 
-  await answer(0, ['old'])
+  await answer(0, [at('old')])
 
   await select('new')
 
   await run()
 
-  await answer(3, ['new'])
+  await answer(3, [at('new')])
 
   await answer(4, [at('new/usr/bin/git'), 'SDKROOT=sdk of new\0'])
 
@@ -200,4 +205,67 @@ test('leaves the answer to the launcher without developer tools', async () => {
   expect(await run()).toBe(launcher())
 
   expect(held.map(({ command }) => command)).toEqual([[at('apple/xcode-select'), '--print-path']])
+})
+
+test('takes git and its environment from the selection that started the lookup', async () => {
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
+
+  await run()
+
+  held[0]?.answer(at('old'))
+
+  await run()
+
+  expect(held.slice(1).map(({ options }) => options.env.DEVELOPER_DIR)).toEqual([
+    at('old'),
+    at('old'),
+  ])
+})
+
+test('gives up when the developer tools change before the lookup reads them', async () => {
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
+
+  await run()
+
+  held[0]?.answer(at('new'))
+
+  await run()
+
+  expect(held).toHaveLength(1)
+})
+
+test('stops a lookup when the selected developer tools change', async () => {
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
+
+  await run()
+
+  await select('new')
+
+  await run()
+
+  expect(held.map(({ options }) => options.signal.aborted)).toEqual([true, false])
+})
+
+test('looks again after a failed lookup, but not on every call', async () => {
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
+
+  await run()
+
+  held[0]?.answer(undefined)
+
+  for (let call = 0; call < 10; call++) {
+    await run()
+  }
+
+  expect(held).toHaveLength(1)
+
+  for (let call = 0; call < 100; call++) {
+    await run()
+  }
+
+  expect(held).toHaveLength(2)
 })

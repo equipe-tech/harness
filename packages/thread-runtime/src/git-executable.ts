@@ -3,7 +3,8 @@ import { isAbsolute } from 'node:path'
 
 interface DeveloperTools {
   readonly launcher: string
-  readonly selected: string
+  readonly developerDirectory: string | undefined
+  readonly selectedDirectory: string
   readonly xcodeSelect: string
   readonly xcrun: string
 }
@@ -13,26 +14,40 @@ interface DirectGit {
   readonly launcherEnvironment: Readonly<Record<string, string>>
 }
 
+interface Lookup {
+  readonly selection: string | undefined
+  readonly stop: () => void
+  git?: DirectGit | undefined
+  callsBeforeRetry: number
+}
+
 const appleTools: DeveloperTools = {
   launcher: '/usr/bin/git',
-  selected: process.env.DEVELOPER_DIR ?? '/var/db/xcode_select_link',
+  developerDirectory: process.env.DEVELOPER_DIR,
+  selectedDirectory: '/var/db/xcode_select_link',
   xcodeSelect: '/usr/bin/xcode-select',
   xcrun: '/usr/bin/xcrun',
 }
 
-type Probe = (command: Array<string>) => Promise<string | undefined>
+const failedLookupCalls = 50
 
-const runProbe: Probe = async (command) => {
+type Probe = (
+  command: Array<string>,
+  options: { readonly env: NodeJS.ProcessEnv; readonly signal: AbortSignal },
+) => Promise<string | undefined>
+
+const runProbe: Probe = async (command, options) => {
   try {
     const child = Bun.spawn(command, {
+      ...options,
       cwd: '/',
-      env: process.env,
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
-      timeout: 60_000,
       killSignal: 'SIGKILL',
     })
+
+    child.unref()
 
     const output = child.stdout.text()
 
@@ -44,17 +59,41 @@ const runProbe: Probe = async (command) => {
   }
 }
 
+const resolvedDirectory = (directory: string) => {
+  try {
+    return realpathSync(directory)
+  } catch {
+    return undefined
+  }
+}
+
 const findDirectGit = async (
-  { xcodeSelect, xcrun }: DeveloperTools,
+  { developerDirectory, xcodeSelect, xcrun }: DeveloperTools,
+  selection: string | undefined,
   probe: Probe,
+  signal: AbortSignal,
 ): Promise<DirectGit | undefined> => {
-  if ((await probe([xcodeSelect, '--print-path'])) === undefined) {
+  const printed = await probe([xcodeSelect, '--print-path'], { env: process.env, signal })
+
+  if (printed === undefined) {
     return undefined
   }
 
+  const directory = developerDirectory ?? printed.replace(/\n$/u, '')
+
+  if (
+    developerDirectory === undefined &&
+    selection !== undefined &&
+    resolvedDirectory(directory) !== selection
+  ) {
+    return undefined
+  }
+
+  const env: NodeJS.ProcessEnv = { ...process.env, DEVELOPER_DIR: directory }
+
   const [found, environment] = await Promise.all([
-    probe([xcrun, '--find', 'git']),
-    probe([xcrun, '/usr/bin/env', '-0']),
+    probe([xcrun, '--find', 'git'], { env, signal }),
+    probe([xcrun, '/usr/bin/env', '-0'], { env, signal }),
   ])
 
   const path = found?.replace(/\n$/u, '')
@@ -72,35 +111,49 @@ const findDirectGit = async (
 
         return [entry.slice(0, separator), entry.slice(separator + 1)]
       })
-      .filter(([name, value]) => process.env[name] !== value),
+      .filter(([name, value]) => env[name] !== value),
   )
 
   return { path, launcherEnvironment }
 }
 
-const selectedTools = ({ selected }: DeveloperTools) => {
-  try {
-    return realpathSync(selected)
-  } catch {
-    return undefined
-  }
+const startLookup = (
+  tools: DeveloperTools,
+  selection: string | undefined,
+  probe: Probe,
+): Lookup => {
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  const lookup: Lookup = { selection, stop, callsBeforeRetry: Infinity }
+
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)])
+
+  process.once('exit', stop)
+
+  void findDirectGit(tools, selection, probe, signal).then((git) => {
+    process.off('exit', stop)
+
+    lookup.git = git
+
+    lookup.callsBeforeRetry = git === undefined ? failedLookupCalls : Infinity
+  })
+
+  return lookup
 }
 
 export const makeGitSpawner = (tools: DeveloperTools | undefined, probe = runProbe) => {
-  let lookup: { readonly selection: string | undefined; git?: DirectGit | undefined } | undefined
+  let lookup: Lookup | undefined
 
   const directGit = (installed: DeveloperTools) => {
-    const selection = selectedTools(installed)
+    const selection = resolvedDirectory(installed.developerDirectory ?? installed.selectedDirectory)
 
-    if (lookup === undefined || lookup.selection !== selection) {
-      const started: NonNullable<typeof lookup> = { selection }
+    if (lookup === undefined || lookup.selection !== selection || lookup.callsBeforeRetry === 0) {
+      lookup?.stop()
 
-      lookup = started
-
-      void findDirectGit(installed, probe).then((git) => {
-        started.git = git
-      })
+      lookup = startLookup(installed, selection, probe)
     }
+
+    lookup.callsBeforeRetry -= 1
 
     return lookup.git
   }
