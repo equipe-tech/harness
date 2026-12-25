@@ -82,12 +82,13 @@ export type LogProjection = {
 }
 
 type Entry = {
+  readonly thread: ThreadId
   readonly index: ReturnType<typeof createIndex>
   readonly characters: number
 }
 
 const makeIndex = () => {
-  const indexes = new Map<ThreadId, Entry>()
+  const indexes = new Set<Entry>()
   const lock = Semaphore.makeUnsafe(1)
   let db: Database | undefined
   let slot = 0
@@ -103,46 +104,38 @@ const makeIndex = () => {
     db = undefined
   }
 
-  const take = (thread: ThreadId) => {
-    const saved = indexes.get(thread)
-
-    if (saved) {
-      indexes.delete(thread)
-
-      retained -= saved.characters
-    }
-
-    return saved?.index
-  }
-
   const evict = (characters: number) => {
-    while (indexes.size >= 64 || retained + characters > logCharacterLimit) {
-      const oldest = indexes.keys().next()
-
-      if (oldest.done) {
+    for (const oldest of indexes) {
+      if (indexes.size < 64 && retained + characters <= logCharacterLimit) {
         break
       }
 
-      take(oldest.value)?.drop()
+      indexes.delete(oldest)
+
+      retained -= oldest.characters
+
+      oldest.index.drop()
     }
   }
 
   const reserve = (thread: ThreadId, rows: ReadonlyArray<string>, characters: number) => {
-    let index = take(thread)
+    const saved = indexes
+      .values()
+      .find((entry) => entry.thread === thread && entry.index.texts.every((t, i) => t === rows[i]))
 
-    if (index && !index.texts.every((text, i) => text === rows[i])) {
-      index.drop()
+    if (saved) {
+      indexes.delete(saved)
 
-      index = undefined
+      retained -= saved.characters
     }
 
     evict(characters)
 
     db ??= open()
 
-    index ??= createIndex(db, ++slot)
+    const index = saved?.index ?? createIndex(db, ++slot)
 
-    indexes.set(thread, { index, characters })
+    indexes.add({ thread, index, characters })
 
     retained += characters
 
