@@ -465,6 +465,18 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
+describe.skipIf(native)('version', () => {
+  let printed: Awaited<ReturnType<typeof result>>
+
+  scheduleScenario(async () => {
+    printed = await result(start(home, home, ['--version']))
+  })
+
+  test('identifies a CLI that was not built from a release tag', () => {
+    expect(printed).toEqual({ code: 0, out: 'harness v0.0.0-dev\n', err: '' })
+  })
+})
+
 if (native) {
   describe('relocated native demo', () => {
     let script: Response
