@@ -1,4 +1,4 @@
-import { afterAll } from 'bun:test'
+import { afterAll, beforeAll } from 'bun:test'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -46,14 +46,6 @@ export const templateRepository = (
 ) => {
   let template: Promise<string> | undefined
 
-  afterAll(async () => {
-    const directory = await template?.catch(() => undefined)
-
-    if (directory) {
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
-
   const create = async () => {
     const directory = await mkdtemp(join(tmpdir(), prefix))
 
@@ -72,7 +64,21 @@ export const templateRepository = (
     }
   }
 
-  return () => (template ??= create())
+  const repository = () => (template ??= create())
+
+  beforeAll(repository)
+
+  afterAll(async () => {
+    const directory = await template?.catch(() => undefined)
+
+    template = undefined
+
+    if (directory) {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  return repository
 }
 
 const seededRepository = templateRepository('harness-placement-template-', (directory) =>
