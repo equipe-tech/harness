@@ -34,6 +34,7 @@ type WorkspaceTables = {
 
 type WorkspaceCache = {
   schemaVersion: number
+  utf8: boolean
   tables: WorkspaceTables
   threadsSql: string
 }
@@ -81,6 +82,9 @@ export const readTaskProgressWorker = (
     .query<TaskProgressRow, [string]>(threadTaskProgressSql(true))
     .all(JSON.stringify(threads))
 }
+
+const usesUtf8 = (db: Database) =>
+  db.query("SELECT 1 FROM pragma_encoding WHERE encoding = 'UTF-8'").get() !== null
 
 const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
   const triggerList = workspaceStateTriggers.map((name) => `'${name}'`).join(', ')
@@ -161,6 +165,7 @@ const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): Workspace
 
   cache.workspace = {
     schemaVersion: version,
+    utf8: usesUtf8(db),
     tables,
     threadsSql: buildThreadsSql(tables.events),
   }
@@ -185,11 +190,11 @@ export const readWorkspaceCheckpoint = (db: Database, cache: WorkerQueryCache) =
 
 const readChangedThreads = (
   db: Database,
-  { schemaVersion: schema, threadsSql }: WorkspaceCache,
+  { schemaVersion: schema, utf8, threadsSql }: WorkspaceCache,
   checkpoint: WorkspaceCheckpoint | undefined,
   after: WorkspaceBaseCursor | null,
 ) => {
-  if (!checkpoint || after?.schema !== schema) {
+  if (!utf8 || !checkpoint || after?.schema !== schema) {
     return null
   }
 

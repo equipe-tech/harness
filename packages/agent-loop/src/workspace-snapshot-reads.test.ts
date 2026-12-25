@@ -30,6 +30,7 @@ type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
 const withCatalog = (
   use: (storage: Storage, external: Database) => Effect.Effect<void, SqlError, Scope.Scope>,
   extraSchema = '',
+  settings = '',
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -39,6 +40,7 @@ const withCatalog = (
       using seed = new Database(filename)
 
       seed.exec(`
+        ${settings}
         ${workspaceCatalogTables}
         INSERT INTO projects VALUES ('/a', 'A', NULL), ('/b', 'B', NULL);
         INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES
@@ -304,6 +306,26 @@ test('entering, moved and leaving threads keep the other rows and the order of t
       expect(after.map(({ title }) => title)).toEqual(['First', 'Third', 'Wide', 'Astral'])
       expect(after[1]).toBe(third)
     }),
+  ))
+
+test('a database in UTF-16 keeps its own order when a thread enters the list', () =>
+  withCatalog(
+    (storage, external) =>
+      Effect.gen(function* () {
+        expect((yield* readRows(storage)).map(({ id }) => id)).toEqual(['one', 'three', 'two'])
+
+        external.exec(`INSERT INTO threads (id, cwd, project, model, thinking, title)
+          VALUES ('four', '/\u0100', '/\u0100', 'stub', 'low', 'Fourth')`)
+
+        expect((yield* readRows(storage)).map(({ id }) => id)).toEqual([
+          'four',
+          'one',
+          'three',
+          'two',
+        ])
+      }),
+    '',
+    "PRAGMA encoding = 'UTF-16le';",
   ))
 
 test('one minute after the last whole read the next refresh reads every row again, even if the clock moved back', () =>
