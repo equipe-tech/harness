@@ -20,7 +20,9 @@ const appleTools: DeveloperTools = {
   xcrun: '/usr/bin/xcrun',
 }
 
-const toolOutput = async (command: Array<string>) => {
+type Probe = (command: Array<string>) => Promise<string | undefined>
+
+const runProbe: Probe = async (command) => {
   try {
     const child = Bun.spawn(command, {
       cwd: '/',
@@ -28,27 +30,31 @@ const toolOutput = async (command: Array<string>) => {
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'ignore',
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
     })
 
-    const [code, output] = await Promise.all([child.exited, child.stdout.text()])
+    const output = child.stdout.text()
 
-    return code === 0 ? output : undefined
+    const code = await child.exited
+
+    return code === 0 ? await output : undefined
   } catch {
     return undefined
   }
 }
 
-const findDirectGit = async ({
-  xcodeSelect,
-  xcrun,
-}: DeveloperTools): Promise<DirectGit | undefined> => {
-  if ((await toolOutput([xcodeSelect, '--print-path'])) === undefined) {
+const findDirectGit = async (
+  { xcodeSelect, xcrun }: DeveloperTools,
+  probe: Probe,
+): Promise<DirectGit | undefined> => {
+  if ((await probe([xcodeSelect, '--print-path'])) === undefined) {
     return undefined
   }
 
   const [found, environment] = await Promise.all([
-    toolOutput([xcrun, '--find', 'git']),
-    toolOutput([xcrun, '/usr/bin/env', '-0']),
+    probe([xcrun, '--find', 'git']),
+    probe([xcrun, '/usr/bin/env', '-0']),
   ])
 
   const path = found?.replace(/\n$/u, '')
@@ -80,7 +86,7 @@ const selectedTools = ({ selected }: DeveloperTools) => {
   }
 }
 
-export const makeGitSpawner = (tools: DeveloperTools | undefined) => {
+export const makeGitSpawner = (tools: DeveloperTools | undefined, probe = runProbe) => {
   let lookup: { readonly selection: string | undefined; git?: DirectGit | undefined } | undefined
 
   const directGit = (installed: DeveloperTools) => {
@@ -91,7 +97,7 @@ export const makeGitSpawner = (tools: DeveloperTools | undefined) => {
 
       lookup = started
 
-      void findDirectGit(installed).then((git) => {
+      void findDirectGit(installed, probe).then((git) => {
         started.git = git
       })
     }

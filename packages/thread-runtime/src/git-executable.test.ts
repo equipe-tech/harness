@@ -23,13 +23,35 @@ const select = async (tools: string) => {
   await rename(at('next'), at('selected'))
 }
 
-const gitRunner = () => {
-  const spawnGit = makeGitSpawner({
-    launcher: at('system/git'),
-    selected: at('selected'),
-    xcodeSelect: at('apple/xcode-select'),
-    xcrun: at('apple/xcrun'),
-  })
+type Probe = Parameters<typeof makeGitSpawner>[1]
+
+const heldProbes = () => {
+  const held: Array<{
+    readonly command: Array<string>
+    readonly answer: (output: string | undefined) => void
+  }> = []
+
+  const probe: Probe = (command) => {
+    const { promise, resolve } = Promise.withResolvers<string | undefined>()
+
+    held.push({ command, answer: resolve })
+
+    return promise
+  }
+
+  return { held, probe }
+}
+
+const gitRunner = (probe?: Probe) => {
+  const spawnGit = makeGitSpawner(
+    {
+      launcher: at('system/git'),
+      selected: at('selected'),
+      xcodeSelect: at('apple/xcode-select'),
+      xcrun: at('apple/xcrun'),
+    },
+    probe,
+  )
 
   return async (path = at('system')) => {
     const child = spawnGit(['--version'], {
@@ -68,7 +90,6 @@ beforeEach(async () => {
   await program(
     'apple/xcrun',
     [
-      `: > '${at('xcrun-started')}'`,
       `selected=$(readlink '${at('selected')}')`,
       'if [ "$1" = --find ]; then echo "$selected/usr/bin/git"; exit; fi',
       'SDKROOT="sdk of $(basename "$selected")" exec "$@"',
@@ -95,7 +116,7 @@ test('keeps another git that comes first on PATH', async () => {
 
   await program('user/git', 'echo user git')
 
-  await runUntil(run, 'old git, sdk of old')
+  expect(await runUntil(run, 'old git, sdk of old')).toBe('old git, sdk of old')
 
   expect(await run(at('user'))).toBe('user git')
 })
@@ -103,13 +124,42 @@ test('keeps another git that comes first on PATH', async () => {
 test('follows a change of the selected developer tools', async () => {
   const run = gitRunner()
 
-  await runUntil(run, 'old git, sdk of old')
+  expect(await runUntil(run, 'old git, sdk of old')).toBe('old git, sdk of old')
 
   await select('new')
 
   expect(await run()).toBe('launcher')
 
   expect(await runUntil(run, 'new git, sdk of new')).toBe('new git, sdk of new')
+})
+
+test('keeps the git of the newer selection when an older lookup finishes last', async () => {
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
+
+  const answer = async (from: number, outputs: Array<string>) => {
+    outputs.forEach((output, index) => held[from + index]?.answer(output))
+
+    await run()
+  }
+
+  await run()
+
+  await answer(0, ['old'])
+
+  await select('new')
+
+  await run()
+
+  await answer(3, ['new'])
+
+  await answer(4, [at('new/usr/bin/git'), 'SDKROOT=sdk of new\0'])
+
+  expect(await run()).toBe('new git, sdk of new')
+
+  await answer(1, [at('old/usr/bin/git'), 'SDKROOT=sdk of old\0'])
+
+  expect(await run()).toBe('new git, sdk of new')
 })
 
 test('returns to the launcher when the located git disappears', async () => {
@@ -130,21 +180,16 @@ test('returns to the launcher when the located git disappears', async () => {
 })
 
 test('leaves the answer to the launcher without developer tools', async () => {
-  await rm(at('selected'))
+  const { held, probe } = heldProbes()
+  const run = gitRunner(probe)
 
-  await program('apple/xcode-select', `: > '${at('asked')}'; exit 2`)
+  await run()
 
-  const run = gitRunner()
+  held[0]?.answer(undefined)
 
-  const askedAfter = async () => {
-    await run()
-
-    return String(await Bun.file(at('asked')).exists())
-  }
-
-  expect(await runUntil(askedAfter, 'true')).toBe('true')
+  await run()
 
   expect(await run()).toBe('launcher')
 
-  expect(await Bun.file(at('xcrun-started')).exists()).toBe(false)
+  expect(held.map(({ command }) => command)).toEqual([[at('apple/xcode-select'), '--print-path']])
 })
