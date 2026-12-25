@@ -162,17 +162,20 @@ test('sees an uncommitted edit that a stale file monitor does not report', async
 
       yield* git(project, ['worktree', 'add', '--detach', path])
 
-      yield* breakFileMonitor(project)
-
-      yield* git(path, ['status'])
+      yield* breakFileMonitor(project, path)
 
       yield* fs.writeFileString(join(path, 'notes.txt'), 'only copy of this edit')
 
       expect(yield* git(path, ['status', '--porcelain'])).toBe('')
 
+      const index = yield* git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+      const before = yield* fs.readFile(index)
+
       expect(yield* inspectWorktree(project, path)).toMatchObject({
         losses: ['UncommittedChanges'],
       })
+
+      expect(yield* fs.readFile(index)).toEqual(before)
 
       expect((yield* Effect.flip(removeWorktree(project, path, false)))._tag).toBe('GitFailure')
       expect(yield* fs.readFileString(join(path, 'notes.txt'))).toBe('only copy of this edit')

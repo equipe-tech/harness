@@ -722,9 +722,7 @@ test('refuses to switch the project branch over an edit that a stale file monito
 
       yield* commitFile('release', 'notes.txt', 'release')
 
-      yield* breakFileMonitor(project)
-
-      yield* git(project, ['status'])
+      yield* breakFileMonitor(project, project)
 
       yield* fs.writeFileString(notes, 'only copy of this edit')
 

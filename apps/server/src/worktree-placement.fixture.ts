@@ -25,7 +25,7 @@ import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 export const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
-export const breakFileMonitor = Effect.fnUntraced(function* (project: string) {
+export const breakFileMonitor = Effect.fnUntraced(function* (project: string, checkout: string) {
   const fs = yield* FileSystem.FileSystem
   const monitor = join(yield* fs.makeTempDirectoryScoped(), 'monitor')
 
@@ -36,6 +36,8 @@ export const breakFileMonitor = Effect.fnUntraced(function* (project: string) {
   yield* git(project, ['config', 'core.fsmonitor', monitor])
 
   yield* git(project, ['config', 'core.fsmonitorHookVersion', '2'])
+
+  yield* git(checkout, ['status'], undefined, { GIT_OPTIONAL_LOCKS: '1' })
 })
 
 let templateRepo: Promise<string> | undefined

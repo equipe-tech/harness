@@ -255,7 +255,7 @@ export const inputHash = (inputId: string) =>
 
 export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`
 
-const withoutMonitor = ['-c', 'core.fsmonitor=false']
+export const withoutMonitor = ['-c', 'core.fsmonitor=false']
 
 export const cleanCheckout = (directory: string) =>
   git(directory, [...withoutMonitor, 'status', '--porcelain', '--untracked-files=no']).pipe(
