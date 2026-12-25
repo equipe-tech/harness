@@ -22,12 +22,12 @@ import {
   pollUntil,
   resultOf,
   run,
-  savedThreadEvents,
   serve,
   submitWhenParked,
   teamProvider,
   threadProject,
 } from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { makeWorkerStops } from './worker-stops.ts'
 
 const tags = (history: ReadonlyArray<ThreadEvent>, tag: ThreadEvent['_tag']) =>
@@ -82,8 +82,8 @@ test('stops only the named worker and runs its new task while the sibling keeps 
 
       return {
         last,
-        files: yield* savedThreadEvents(database, provider.worker('Count the files.')),
-        tests: yield* savedThreadEvents(database, provider.worker('Count the tests.')),
+        files: yield* savedEvents(database, provider.worker('Count the files.')),
+        tests: yield* savedEvents(database, provider.worker('Count the tests.')),
       }
     }),
   )
@@ -140,7 +140,7 @@ test('cancels the run of a stopped worker that waits for an answer', async () =>
       yield* Deferred.await(tests)
 
       return yield* pollUntil(
-        Effect.suspend(() => savedThreadEvents(database, provider.worker('Count the files.'))),
+        Effect.suspend(() => savedEvents(database, provider.worker('Count the files.'))),
         (saved) => saved.at(-1)?._tag === 'RunCancelled',
       )
     }),

@@ -4,10 +4,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, FileSystem, Layer, Option, Redacted, Scope, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Effect, Exit, FileSystem, Option, Redacted, Scope, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 
 import {
@@ -15,6 +12,7 @@ import {
   imageSha256,
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { access, workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
 import { serveWorkspace } from './server.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
@@ -22,7 +20,6 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
 const id = ThreadId.make('dossier-review')
-const access = Redacted.make('workspace-test-token')
 
 const pendingId = ThreadId.make('pending-draft')
 
@@ -283,24 +280,7 @@ test('refuses another host before it confirms a stored file', async () => {
 
 test('reads saved thread history without pending input or tool outputs', async () => {
   const result = await Effect.gen(function* () {
-    const http = Layer.effect(
-      HttpClient.HttpClient,
-      Effect.map(
-        HttpClient.HttpClient,
-        HttpClient.mapRequest(
-          HttpClientRequest.setHeaders({
-            Origin: url.origin,
-            Authorization: `Bearer ${Redacted.value(access)}`,
-          }),
-        ),
-      ),
-    ).pipe(Layer.provide(FetchHttpClient.layer))
-
-    const protocol = RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
-      Layer.provide([http, RpcSerialization.layerJson]),
-    )
-
-    const client = yield* RpcClient.make(WorkspaceRpc).pipe(Effect.provide(protocol))
+    const client = yield* workspaceClient(url)
 
     const workspace = yield* workspaceStream(url, (live) =>
       live.WatchWorkspace(undefined, {

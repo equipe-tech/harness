@@ -4,36 +4,28 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import type { ModelMessage } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import {
-  ThreadCatalog,
-  threadCatalogLayer,
   ThreadLockError,
   threadRunIsLive,
   trackThreadRun,
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Result, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Option, Result, Stream } from 'effect'
 
 import {
   assistantText,
+  handle,
   responseEnded,
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil } from './scenario.test-utils.ts'
+import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-
-const handle = (messages: ReadonlyArray<ModelMessage>) => {
-  const result = messages.findLast((message) => message._tag === 'ToolResult')
-  const content = result?.outcome._tag === 'Completed' ? String(result.outcome.content) : ''
-
-  return /cell ID (\S+)/.exec(content)?.[1] ?? ''
-}
 
 const cell = [
   '// @exec: {"yield_time_ms":0}',
@@ -60,30 +52,13 @@ const settled = (
   done: (events: Effect.Success<ReturnType<ThreadStore['Service']['read']>>) => boolean,
 ) =>
   pollUntil(
-    Effect.all([
-      Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      ),
-      threadRunIsLive(database, id),
-    ]),
+    Effect.all([savedEvents(database, id), threadRunIsLive(database, id)]),
     ([events, live]) => !live && done(events),
   ).pipe(Effect.map(([events]) => events))
 
 const executionThread = (providerLayer: typeof provider.layer, track?: typeof trackThreadRun) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-paused-run-' })
-    const database = join(directory, 'threads.sqlite')
-
-    const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd: directory,
-        systemPrompt: 'Fixture system prompt.',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
+    const { fs, directory, database, id } = yield* threadProject
 
     const execution = Context.get(
       yield* Layer.build(
@@ -101,7 +76,7 @@ const executionThread = (providerLayer: typeof provider.layer, track?: typeof tr
       ThreadExecution,
     )
 
-    return { database, directory, id, execution }
+    return { fs, directory, database, id, execution }
   })
 
 const scenario = Effect.gen(function* () {
@@ -143,10 +118,10 @@ const scenario = Effect.gen(function* () {
   const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
 
   return { failed, terminal, rejected, finished }
-}).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
+})
 
 test('keeps a failed browser run and its cells until the next send resumes it', async () => {
-  const { failed, terminal, rejected, finished } = await Effect.runPromise(scenario)
+  const { failed, terminal, rejected, finished } = await run(scenario)
 
   expect(rejected).toMatchObject({ _tag: 'Failure', failure: { reason: 'UnknownAttachment' } })
   expect(Option.isSome(activeRun(failed))).toBe(true)
@@ -173,50 +148,46 @@ test('rejects a retained run’s next send when activity cannot open and accepts
     () => Stream.make(assistantText('Resumed.'), responseEnded()),
   ])
 
-  await Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const { directory, database, id, execution } = yield* executionThread(provider.layer)
+  await run(
+    Effect.gen(function* () {
+      const { fs, directory, database, id, execution } = yield* executionThread(provider.layer)
 
-    const activity = join(
-      directory,
-      'thread-locks',
-      `${new Bun.CryptoHasher('sha256').update(id).digest('hex')}.lock.active`,
-    )
+      const activity = join(
+        directory,
+        'thread-locks',
+        `${new Bun.CryptoHasher('sha256').update(id).digest('hex')}.lock.active`,
+      )
 
-    yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
+      yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
 
-    yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
+      yield* settled(database, id, (events) => events.at(-1)?._tag === 'RunPaused')
 
-    yield* fs.remove(activity)
+      yield* fs.remove(activity)
 
-    yield* fs.makeDirectory(activity)
+      yield* fs.makeDirectory(activity)
 
-    const failed = yield* execution
-      .submit({ id, inputId: InputId.make('unavailable'), text: 'Resume.' })
-      .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }))
+      const failed = yield* execution
+        .submit({ id, inputId: InputId.make('unavailable'), text: 'Resume.' })
+        .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }))
 
-    yield* pollUntil(
-      withThreadLock(database, id, Effect.void).pipe(Effect.result),
-      Result.isSuccess,
-    )
+      yield* pollUntil(
+        withThreadLock(database, id, Effect.void).pipe(Effect.result),
+        Result.isSuccess,
+      )
 
-    yield* fs.remove(activity)
+      yield* fs.remove(activity)
 
-    const receipt = yield* execution
-      .submit({ id, inputId: InputId.make('recovered'), text: 'Resume now.' })
-      .pipe(Effect.result)
+      const receipt = yield* execution
+        .submit({ id, inputId: InputId.make('recovered'), text: 'Resume now.' })
+        .pipe(Effect.result)
 
-    expect(receipt).toMatchObject({ _tag: 'Success', success: 'recovered' })
+      expect(receipt).toMatchObject({ _tag: 'Success', success: 'recovered' })
 
-    expect(yield* Fiber.join(failed)).toMatchObject({
-      _tag: 'Failure',
-      failure: { reason: 'Unavailable' },
-    })
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunServices.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+      expect(yield* Fiber.join(failed)).toMatchObject({
+        _tag: 'Failure',
+        failure: { reason: 'Unavailable' },
+      })
+    }),
   )
 })
 
@@ -242,49 +213,46 @@ test('rejects buffered input and accepts the next send when a paused run fails t
       ),
     )
 
-  await Effect.gen(function* () {
-    const { database, id, execution } = yield* executionThread(provider.layer, track)
+  await run(
+    Effect.gen(function* () {
+      const { database, id, execution } = yield* executionThread(provider.layer, track)
 
-    yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
+      yield* execution.submit({ id, inputId: InputId.make('pause'), text: 'Pause.' })
 
-    yield* Deferred.await(registered)
+      yield* Deferred.await(registered)
 
-    const send = (key: string) =>
-      execution
-        .submit({ id, inputId: InputId.make(key), text: key })
-        .pipe(Effect.result, Effect.forkScoped)
+      const send = (key: string) =>
+        execution
+          .submit({ id, inputId: InputId.make(key), text: key })
+          .pipe(Effect.result, Effect.forkScoped)
 
-    const first = yield* send('first')
-    const second = yield* send('second')
-    const competing = yield* Effect.raceFirst(Fiber.join(first), Fiber.join(second))
+      const first = yield* send('first')
+      const second = yield* send('second')
+      const competing = yield* Effect.raceFirst(Fiber.join(first), Fiber.join(second))
 
-    expect(competing).toMatchObject({ _tag: 'Failure', failure: { reason: 'Busy' } })
+      expect(competing).toMatchObject({ _tag: 'Failure', failure: { reason: 'Busy' } })
 
-    yield* Deferred.succeed(release, undefined)
+      yield* Deferred.succeed(release, undefined)
 
-    const results = yield* Effect.all([Fiber.join(first), Fiber.join(second)])
+      const results = yield* Effect.all([Fiber.join(first), Fiber.join(second)])
 
-    expect(results).toContainEqual(
-      expect.objectContaining({
-        _tag: 'Failure',
-        failure: expect.objectContaining({ reason: 'Unavailable' }),
-      }),
-    )
+      expect(results).toContainEqual(
+        expect.objectContaining({
+          _tag: 'Failure',
+          failure: expect.objectContaining({ reason: 'Unavailable' }),
+        }),
+      )
 
-    const receipt = yield* execution
-      .submit({ id, inputId: InputId.make('resume'), text: 'Resume.' })
-      .pipe(Effect.result)
+      const receipt = yield* execution
+        .submit({ id, inputId: InputId.make('resume'), text: 'Resume.' })
+        .pipe(Effect.result)
 
-    expect(receipt).toMatchObject({ _tag: 'Success', success: 'resume' })
+      expect(receipt).toMatchObject({ _tag: 'Success', success: 'resume' })
 
-    const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
+      const finished = yield* settled(database, id, (events) => Option.isNone(activeRun(events)))
 
-    expect(finished.at(-1)?._tag).toBe('RunEnded')
-    expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunServices.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+      expect(finished.at(-1)?._tag).toBe('RunEnded')
+      expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
+    }),
   )
 })
