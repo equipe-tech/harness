@@ -72,10 +72,25 @@ type Replacement = {
   readonly insert: ReadonlyArray<string>
 }
 
-const partialLineHint = (lines: ReadonlyArray<string>, before: ReadonlyArray<string>) => {
-  const wholeLines = new Set(lines.map((line) => line.trim()))
+const partialLineHint = (
+  charge: Charge,
+  lines: ReadonlyArray<string>,
+  before: ReadonlyArray<string>,
+  start: number,
+) => {
+  const wholeLines = new Set<string>()
+
+  for (const line of lines.slice(start)) {
+    charge(1 + line.length)
+
+    wholeLines.add(line.trim())
+  }
+
   const unmatched = before.map((line) => line.trim()).find((line) => !wholeLines.has(line))
-  const index = unmatched ? lines.findIndex((line) => line.includes(unmatched)) : -1
+
+  const index = unmatched
+    ? lines.findIndex((line, position) => position >= start && line.includes(unmatched))
+    : -1
 
   return index === -1
     ? ''
@@ -106,7 +121,7 @@ const findChunk = (
   }
 
   throw new Error(
-    `Failed to find expected lines in ${path}:\n${before.join('\n')}${partialLineHint(lines, before)}`,
+    `Failed to find expected lines in ${path}:\n${before.join('\n')}${partialLineHint(charge, lines, before, endOfFile ? Math.max(start, lines.length - before.length) : start)}`,
   )
 }
 

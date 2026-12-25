@@ -316,6 +316,23 @@ test('names the file line when a patch gives only the start of it', () =>
     })
   }))
 
+test('names a partly matched line only after the locator of its chunk', () =>
+  withWorkspace(async (cwd) => {
+    await writeFile(
+      join(cwd, 'notes.md'),
+      '# First\nThe store keeps rows for 10 days.\n# Second\nThe store keeps rows for 20 days.\n',
+    )
+
+    const result = await applyBody(
+      '*** Update File: notes.md\n@@ # Second\n-The store keeps rows\n+The store drops rows',
+      cwd,
+    )
+
+    expect(result).toMatchObject({
+      failure: { message: expect.stringContaining('Line 4 of the file is longer') },
+    })
+  }))
+
 test('follows a directory symlink before resolving its parent component', () =>
   withWorkspace(async (cwd) => {
     await mkdir(join(cwd, 'nested', 'deep'), { recursive: true })
