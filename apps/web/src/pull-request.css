@@ -1149,6 +1149,7 @@ a.pull-request-number:hover {
 }
 @container workers (width >= 640px) {
   .page-scroll:has(> .page-rail) {
+    container-type: size;
     display: grid;
     grid-template-columns: minmax(0, 760px) 240px;
     gap: var(--space-8);
@@ -1163,6 +1164,11 @@ a.pull-request-number:hover {
   .page-rail {
     position: sticky;
     inset-block-start: 0;
+    max-height: calc(100cqb - var(--space-10));
+    margin-inline: calc(-1 * var(--space-3));
+    padding-inline: var(--space-3);
+    overflow: hidden auto;
+    scrollbar-width: thin;
   }
   .page-main:has(+ .page-rail) .page-heading > h2 {
     font-size: var(--type-title2-size);

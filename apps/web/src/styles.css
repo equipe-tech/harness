@@ -6836,7 +6836,11 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.pull-request-state,
+.pull-request-state {
+  display: grid;
+  flex: none;
+  color: var(--ink-text-muted);
+}
 .pull-request-state[data-state='Open'] {
   color: var(--status-ready);
 }
