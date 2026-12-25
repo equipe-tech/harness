@@ -92,7 +92,13 @@ const verifyWithoutPass = async () => {
 
   await writeFile(join(directory, 'source.txt'), 'first\n')
 
-  return [...failed, edited, await verify(edit)]
+  const rejectedEdit = await verify(edit)
+
+  await writeFile(join(directory, 'source.txt'), 'first\n')
+
+  const swap = 'echo swapped > source.txt; echo first > source.txt'
+
+  return [...failed, edited, rejectedEdit, await verify(swap), await verify(swap)]
 }
 
 const verifyFresh = async () => {
@@ -180,6 +186,8 @@ test('runs again after a failure or a file change during the run', () => {
     { exitCode: 3, runs: 2 },
     { exitCode: 0, runs: 3 },
     { exitCode: 0, runs: 4 },
+    { exitCode: 0, runs: 5 },
+    { exitCode: 0, runs: 6 },
   ])
 })
 

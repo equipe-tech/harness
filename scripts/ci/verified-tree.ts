@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { lstat, mkdir, readFile, readlink, writeFile } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
 
@@ -36,7 +36,7 @@ const listFiles = (root: string) => {
   return [...new Set(listed)].filter((path) => path !== '').toSorted()
 }
 
-const hashFile = async (root: string, path: string) => {
+const readEntry = async (root: string, path: string) => {
   const absolute = join(root, path)
 
   const stats = await lstat(absolute).catch(() => undefined)
@@ -45,46 +45,46 @@ const hashFile = async (root: string, path: string) => {
     return []
   }
 
-  if (stats.isSymbolicLink()) {
-    return [[path, 'link', await readlink(absolute)]]
-  }
-
-  return stats.isFile()
-    ? [
-        [
-          path,
+  const content = stats.isSymbolicLink()
+    ? ['link', await readlink(absolute)]
+    : stats.isFile()
+      ? [
           'file',
           createHash('sha256')
             .update(await readFile(absolute))
             .digest('hex'),
-        ],
-      ]
-    : [[path, 'other', '']]
+        ]
+      : ['other', '']
+
+  return [{ content: [path, ...content], changedAt: [path, stats.ino, stats.ctimeMs] }]
 }
 
-const fingerprint = async (root: string, command: ReadonlyArray<string>) => {
-  const files = await Promise.all(listFiles(root).map((path) => hashFile(root, path)))
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        Bun.version,
-        process.platform,
-        process.arch,
-        relative(root, process.cwd()),
-        command,
-        installedPackages(root),
-        files.flat(),
-      ]),
-    )
-    .digest('hex')
-}
-
-const locateRecord = async (command: ReadonlyArray<string>) => {
+const takeSnapshot = async (command: ReadonlyArray<string>) => {
   const root = git(['rev-parse', '--show-toplevel']).trimEnd()
 
-  return join(root, '.cache/verified-trees', await fingerprint(root, command))
+  const read = await Promise.all(listFiles(root).map((path) => readEntry(root, path)))
+
+  const entries = read.flat()
+
+  const key = digest([
+    Bun.version,
+    process.platform,
+    process.arch,
+    relative(root, process.cwd()),
+    command,
+    installedPackages(root),
+    entries.map(({ content }) => content),
+  ])
+
+  return {
+    record: join(root, '.cache/verified-trees', key),
+    changes: digest(entries.map(({ changedAt }) => changedAt)),
+  }
 }
+
+type Snapshot = Awaited<ReturnType<typeof takeSnapshot>>
 
 const warn = (cause: unknown) => {
   console.warn(`Could not reuse or record this verification: ${String(cause)}`)
@@ -92,11 +92,13 @@ const warn = (cause: unknown) => {
   return undefined
 }
 
-const recordPass = async (command: ReadonlyArray<string>, record: string) => {
-  if ((await locateRecord(command)) === record) {
-    await mkdir(join(record, '..'), { recursive: true })
+const recordPass = async (command: ReadonlyArray<string>, before: Snapshot) => {
+  const after = await takeSnapshot(command)
 
-    await writeFile(record, '')
+  if (after.record === before.record && after.changes === before.changes) {
+    await mkdir(dirname(before.record), { recursive: true })
+
+    await writeFile(before.record, '')
   }
 }
 
@@ -123,9 +125,9 @@ const verify = async (command: ReadonlyArray<string>) => {
     return await run(command)
   }
 
-  const record = await locateRecord(command).catch(warn)
+  const before = await takeSnapshot(command).catch(warn)
 
-  if (record !== undefined && existsSync(record)) {
+  if (before !== undefined && existsSync(before.record)) {
     console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
 
     return 0
@@ -133,8 +135,8 @@ const verify = async (command: ReadonlyArray<string>) => {
 
   const exitCode = await run(command)
 
-  if (exitCode === 0 && record !== undefined) {
-    await recordPass(command, record).catch(warn)
+  if (exitCode === 0 && before !== undefined) {
+    await recordPass(command, before).catch(warn)
   }
 
   return exitCode
