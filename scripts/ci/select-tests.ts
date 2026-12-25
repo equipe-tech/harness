@@ -236,13 +236,16 @@ export const reachableFrom = (entries: ReadonlyArray<string>) => {
   return seen
 }
 
-export const suiteInputs = (suite: Suite, paths: ReadonlyArray<string>): ReadonlyArray<string> =>
-  paths.filter((path) => {
-    const rule = fileRules.find(({ pattern }) => pattern.test(path))
+const ruleFor = (path: string) => fileRules.find(({ pattern }) => pattern.test(path))
 
-    return rule === undefined
-      ? !isWorkspaceModule(path)
-      : rule.suites.includes(suite) || (suite === 'core' && rule.coreReader !== undefined)
+export const suiteInputs = (suite: Suite, paths: ReadonlyArray<string>): ReadonlyArray<string> =>
+  paths.filter((path) => ruleFor(path)?.suites.includes(suite) ?? !isWorkspaceModule(path))
+
+export const readerInputs = (paths: ReadonlyArray<string>) =>
+  paths.flatMap((path) => {
+    const reader = ruleFor(path)?.coreReader
+
+    return reader === undefined ? [] : [{ path, reader }]
   })
 
 type Selection = {

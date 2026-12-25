@@ -4,7 +4,7 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
-import { reachableFrom, suiteInputs } from './select-tests.ts'
+import { reachableFrom, readerInputs, suiteInputs } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
@@ -66,6 +66,7 @@ const contentOf = (path: string) => {
 
 const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
   const paths = repositoryFiles()
+  const readers = readerInputs(paths)
   const contents = new Map<string, string>()
 
   const describe = (path: string) => {
@@ -94,11 +95,13 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
     suites.flatMap(({ suite, files }) => {
       const shared = suiteInputs(suite, paths)
       const sharedFingerprint = hashOf(JSON.stringify([machine, shared.map(describe)]))
-      const sharedChanges = hashOf(JSON.stringify(shared.map(changedAt)))
+      const sharedChanges = hashOf(JSON.stringify([paths, shared.map(changedAt)]))
 
       return files.map((file): [string, Inputs] => {
         const modules = reachableFrom([file])
-        const read = [...new Set([...modules, ...(modules.has(selector) ? paths : [])])].toSorted()
+        const loaded = readers.filter(({ reader }) => modules.has(reader)).map(({ path }) => path)
+        const listed = modules.has(selector) ? paths : []
+        const read = [...new Set([...modules, ...loaded, ...listed])].toSorted()
 
         return [
           file,
@@ -134,7 +137,9 @@ const hasPassed = (inputs: Inputs | undefined) =>
 const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
   await mkdir(passes, { recursive: true })
 
-  const expired = (await readdir(passes)).filter((name) => !isCurrentPass(join(passes, name)))
+  const expired = (await readdir(passes)).filter(
+    (name) => /^[0-9a-f]{64}$/u.test(name) && !isCurrentPass(join(passes, name)),
+  )
 
   await Promise.all(expired.map((name) => rm(join(passes, name), { force: true })))
 
@@ -172,6 +177,7 @@ const readInputsIfPossible = (suites: ReadonlyArray<SuiteTests>) => {
 export const runUnpassedTests = async (
   suites: ReadonlyArray<SuiteTests>,
   run: (files: ReadonlyArray<string>) => Promise<number>,
+  reuse = !process.env.HARNESS_FRESH_CHECKS,
 ): Promise<number> => {
   const files = suites.flatMap((suite) => suite.files)
 
@@ -186,9 +192,7 @@ export const runUnpassedTests = async (
   const before = readInputsIfPossible(suites)
 
   const pending =
-    before === undefined || process.env.HARNESS_FRESH_CHECKS
-      ? files
-      : files.filter((file) => !hasPassed(before.get(file)))
+    before === undefined || !reuse ? files : files.filter((file) => !hasPassed(before.get(file)))
 
   if (pending.length < files.length) {
     console.log(

@@ -157,9 +157,23 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
     })
   }
 
-  return await (shard === undefined
-    ? runUnpassedTests([{ suite, files: assigned }], (files) => runAndReport(files, files))
-    : runAndReport(assigned, selection.files))
+  if (shard !== undefined) {
+    return await runAndReport(assigned, selection.files)
+  }
+
+  let ran = false
+
+  const exitCode = await runUnpassedTests([{ suite, files: assigned }], (files) => {
+    ran = true
+
+    return runAndReport(files, files)
+  })
+
+  if (!ran) {
+    await prepareOutput([])
+  }
+
+  return exitCode
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -190,7 +204,7 @@ const runAll = async (): Promise<number> => {
   const selected = new Set(suites.flatMap(({ files }) => files))
 
   if (hasUnselectedTests(selected)) {
-    return await withTestSlot(() => runDirect([]))
+    return await runUnpassedTests(suites, () => withTestSlot(() => runDirect([])), false)
   }
 
   return await runUnpassedTests(suites, (files) =>

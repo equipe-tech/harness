@@ -110,9 +110,10 @@ const verifyFresh = async () => {
     await verify('true'),
     await verify('true', { CI: 'true' }),
     await verify('true', { HARNESS_FRESH_CHECKS: '1' }),
-    await verify(flaky, { HARNESS_FRESH_CHECKS: '1' }),
-    await verify(flaky, { HARNESS_FRESH_CHECKS: '1', FAIL: '1' }),
     await verify(flaky),
+    await verify(flaky, { FAIL: '1' }),
+    await verify(flaky, { FAIL: '1', HARNESS_FRESH_CHECKS: '1' }),
+    await verify(flaky, { FAIL: '1' }),
   ]
 }
 
@@ -202,8 +203,9 @@ test('ignores recorded passes in CI and for fresh checks, and drops one that fai
     { exitCode: 0, runs: 2 },
     { exitCode: 0, runs: 3 },
     { exitCode: 0, runs: 4 },
+    { exitCode: 0, runs: 4 },
     { exitCode: 1, runs: 5 },
-    { exitCode: 0, runs: 6 },
+    { exitCode: 1, runs: 6 },
   ])
 })
 

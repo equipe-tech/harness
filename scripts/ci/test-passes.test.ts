@@ -33,6 +33,12 @@ const exitCode = await runUnpassedTests(
   async (files) => {
     ran = files
 
+    const created = process.env.CREATED_DURING_RUN
+
+    if (created !== undefined) {
+      await writeFile(created, 'export const optional = 1\\n')
+    }
+
     const swapped = process.argv[3]
 
     if (swapped !== undefined) {
@@ -72,6 +78,8 @@ type Step =
   | 'importEdited'
   | 'stylesheetEdited'
   | 'configEdited'
+  | 'importCreated'
+  | 'afterImportCreated'
   | 'swapped'
   | 'afterSwap'
   | 'freshFailure'
@@ -84,8 +92,11 @@ type Step =
   | 'futurePass'
   | 'unreadableInput'
   | 'unrecorded'
+  | 'withoutGit'
 
 let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
+
+let keptUnrelatedFile: boolean
 
 const runTests = async (
   testExitCode: number,
@@ -126,8 +137,14 @@ beforeAll(async () => {
     mkdir(join(directory, 'dev/scripts'), { recursive: true }),
     Bun.write(join(directory, 'apps/web/src/base.css'), '.a {}\n'),
     Bun.write(join(directory, 'packages/demo/src/value.ts'), 'export const value = 1\n'),
-    Bun.write(join(directory, alpha), "import './value.ts'\n"),
-    Bun.write(join(directory, beta), "import 'bun:test'\n"),
+    Bun.write(join(directory, alpha), "import './value.ts'\nimport './optional.ts'\n"),
+    Bun.write(join(directory, beta), "import '../../../apps/server/src/web-assets.ts'\n"),
+    ...[
+      'apps/server/src/web-assets.ts',
+      'apps/web/src/main.ts',
+      'apps/web/src/dither-worker.ts',
+      'apps/web/src/highlight-worker.ts',
+    ].map((path) => Bun.write(join(directory, path), 'export {}\n')),
     Bun.write(join(directory, gamma), "import '../../../scripts/ci/select-tests.ts'\n"),
   ])
 
@@ -178,6 +195,20 @@ beforeAll(async () => {
 
   const afterSwap = await runTests(0)
 
+  const optional = join(directory, 'packages/demo/src/optional.ts')
+
+  await appendFile(join(directory, 'packages/demo/src/value.ts'), 'export const fourth = 4\n')
+
+  const importCreated = await runTests(0, { CREATED_DURING_RUN: optional })
+
+  await rm(optional)
+
+  const afterImportCreated = await runTests(0)
+
+  const keepsake = join(directory, '.cache/test-passes/keepsake')
+
+  await writeFile(keepsake, 'mine')
+
   const freshFailure = await runTests(1, { HARNESS_FRESH_CHECKS: '1' })
 
   const afterFreshFailure = await runTests(0)
@@ -196,6 +227,8 @@ beforeAll(async () => {
 
   const expiredPass = await runTests(0)
 
+  keptUnrelatedFile = await Bun.file(keepsake).exists()
+
   await setRecordAge(-0.01)
 
   const futurePass = await runTests(0)
@@ -211,6 +244,12 @@ beforeAll(async () => {
   await writeFile(join(directory, '.cache'), '')
 
   const unrecorded = await runTests(0)
+
+  await Promise.all(
+    ['.git', '.cache', 'bunfig.toml'].map((name) => rm(join(directory, name), { recursive: true })),
+  )
+
+  const withoutGit = await runTests(7)
 
   outcomes = {
     failed,
@@ -234,6 +273,9 @@ beforeAll(async () => {
     futurePass,
     unreadableInput,
     unrecorded,
+    withoutGit,
+    importCreated,
+    afterImportCreated,
   }
 })
 
@@ -248,10 +290,12 @@ test('skips a passing test file until its inputs change, even during the run', (
     sameWorker: { exitCode: 0, ran: [] },
     changedWorker: { exitCode: 0, ran: [alpha, beta, gamma] },
     importEdited: { exitCode: 0, ran: [alpha, gamma] },
-    stylesheetEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
+    stylesheetEdited: { exitCode: 0, ran: [beta, gamma] },
     configEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
     swapped: { exitCode: 0, ran: [alpha, gamma] },
     afterSwap: { exitCode: 0, ran: [alpha, gamma] },
+    importCreated: { exitCode: 0, ran: [alpha, gamma] },
+    afterImportCreated: { exitCode: 0, ran: [alpha, gamma] },
   })
 })
 
@@ -272,5 +316,10 @@ test('runs every file when a pass is too old, is in the future, or cannot be rea
     futurePass: { exitCode: 0, ran: [alpha, beta, gamma] },
     unreadableInput: { exitCode: 0, ran: [alpha, beta, gamma] },
     unrecorded: { exitCode: 0, ran: [alpha, beta, gamma] },
+    withoutGit: { exitCode: 7, ran: [alpha, beta, gamma] },
   })
+})
+
+test('leaves files that are not records in the record directory', () => {
+  expect(keptUnrelatedFile).toBe(true)
 })
