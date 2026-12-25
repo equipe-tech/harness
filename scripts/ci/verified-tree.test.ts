@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const script = join(import.meta.dirname, 'verified-tree.ts')
+const script = join(import.meta.dirname, './verified-tree.ts')
 
 const inherited = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -14,7 +14,10 @@ const inherited = Object.fromEntries(
 type Outcome = { readonly exitCode: number; readonly runs: number }
 
 let home: string
-let outcomes: Readonly<Record<'reuse' | 'rejected' | 'fresh', ReadonlyArray<Outcome>>>
+
+let outcomes: Readonly<
+  Record<'reuse' | 'rejected' | 'fresh' | 'hidden' | 'unrecorded', ReadonlyArray<Outcome>>
+>
 
 const createCheckout = async (name: string) => {
   const directory = join(home, name)
@@ -32,7 +35,7 @@ const createCheckout = async (name: string) => {
 
   await writeFile(join(directory, '.gitignore'), '.cache\n')
 
-  await spawn(['git', 'init', '--quiet'])
+  expect(await spawn(['git', 'init', '--quiet'])).toBe(0)
 
   const verify = async (
     check: string,
@@ -52,13 +55,20 @@ const createCheckout = async (name: string) => {
 const verifyAcrossEdits = async () => {
   const { directory, spawn, verify } = await createCheckout('reuse')
 
-  const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com']
+  const settings = [
+    'user.name=Test',
+    'user.email=test@example.com',
+    'commit.gpgSign=false',
+    'core.hooksPath=/dev/null',
+  ].flatMap((setting) => ['-c', setting])
 
   const first = await verify('true')
 
-  await spawn(['git', 'add', '--all'])
+  expect(await spawn(['git', 'add', '--all'])).toBe(0)
 
-  await spawn(['git', ...identity, 'commit', '--quiet', '--message', 'test: commit the files'])
+  expect(
+    await spawn(['git', ...settings, 'commit', '--quiet', '--message', 'test: commit the files']),
+  ).toBe(0)
 
   const committed = await verify('true')
 
@@ -95,16 +105,62 @@ const verifyFresh = async () => {
   ]
 }
 
+const verifyHiddenChanges = async () => {
+  const { directory, spawn, verify } = await createCheckout('hidden')
+
+  await writeFile(join(directory, '.gitignore'), '.cache\nnode_modules\ntmp\n')
+
+  await mkdir(join(directory, 'node_modules/.bun/demo'), { recursive: true })
+
+  await symlink('.bun/demo', join(directory, 'node_modules/demo'))
+
+  expect(await spawn(['git', 'add', '--all'])).toBe(0)
+
+  expect(await spawn(['git', 'update-index', '--assume-unchanged', 'source.txt'])).toBe(0)
+
+  const first = await verify('true')
+
+  await writeFile(join(directory, 'source.txt'), 'other\n')
+
+  const flagged = await verify('true')
+
+  await Bun.write(join(directory, 'apps/web/src/tmp/local.css'), '.a {}\n')
+
+  const ignored = await verify('true')
+
+  await rm(join(directory, 'node_modules/demo'))
+
+  return [first, flagged, ignored, await verify('true'), await verify('true')]
+}
+
+const verifyWithoutRecord = async () => {
+  const blocked = await createCheckout('blocked')
+
+  const exported = await createCheckout('exported')
+
+  await writeFile(join(blocked.directory, '.cache'), '')
+
+  await rm(join(exported.directory, '.git'), { recursive: true })
+
+  return [
+    await blocked.verify('true'),
+    await exported.verify('true'),
+    await exported.verify('exit 3'),
+  ]
+}
+
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), 'harness-verified-tree-test-'))
 
-  const [reuse, rejected, fresh] = await Promise.all([
+  const [reuse, rejected, fresh, hidden, unrecorded] = await Promise.all([
     verifyAcrossEdits(),
     verifyWithoutPass(),
     verifyFresh(),
+    verifyHiddenChanges(),
+    verifyWithoutRecord(),
   ])
 
-  outcomes = { reuse, rejected, fresh }
+  outcomes = { reuse, rejected, fresh, hidden, unrecorded }
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
@@ -132,5 +188,23 @@ test('ignores recorded passes in CI and when fresh checks are requested', () => 
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 2 },
     { exitCode: 0, runs: 3 },
+  ])
+})
+
+test('runs again when Git hides an edit, an ignored source appears, or a package link is lost', () => {
+  expect(outcomes.hidden).toEqual([
+    { exitCode: 0, runs: 1 },
+    { exitCode: 0, runs: 2 },
+    { exitCode: 0, runs: 3 },
+    { exitCode: 0, runs: 4 },
+    { exitCode: 0, runs: 4 },
+  ])
+})
+
+test('keeps the result of the checks when a pass cannot be recorded', () => {
+  expect(outcomes.unrecorded).toEqual([
+    { exitCode: 0, runs: 1 },
+    { exitCode: 0, runs: 1 },
+    { exitCode: 3, runs: 2 },
   ])
 })
