@@ -48,6 +48,7 @@ process.exitCode = suite === 'core' ? 7 : 0
 
   const child = Bun.spawn([process.execPath, hook], {
     cwd: repository,
+    env: { ...process.env, HK_FROM_REF: '', HK_TO_REF: '' },
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'inherit',
