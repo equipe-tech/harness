@@ -61,6 +61,8 @@ test('fetch follows a branch that was force-pushed after the last fetch', async 
 
       const source = { remote: 'origin', url: Redacted.make(upstream) }
 
+      yield* git(project, ['config', 'fetch.showForcedUpdates', 'true'])
+
       yield* fetchCheckoutBranch(project, 'main', source)
 
       yield* git(upstream, [...commit, '--amend', '--allow-empty', '-m', 'Rewritten'])
@@ -70,6 +72,89 @@ test('fetch follows a branch that was force-pushed after the last fetch', async 
       yield* fetchCheckoutBranch(project, 'main', source)
 
       expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/main'])).toBe(rewritten)
+    }),
+  )
+})
+
+test('fetch leaves the local branch behind a symbolic tracking ref alone', async () => {
+  await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+      const upstream = join(project, 'upstream')
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* git(project, [...commit, '--allow-empty', '-m', 'Local'])
+
+      const local = yield* git(project, ['rev-parse', 'HEAD'])
+
+      yield* git(project, ['symbolic-ref', 'refs/remotes/origin/main', 'refs/heads/main'])
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+
+      yield* git(upstream, [...commit, '--allow-empty', '-m', 'Upstream'])
+
+      const head = yield* git(upstream, ['rev-parse', 'HEAD'])
+
+      yield* fetchCheckoutBranch(project, 'main', {
+        remote: 'origin',
+        url: Redacted.make(upstream),
+      })
+
+      expect(yield* git(project, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(
+        `refs/heads/main ${local}\nrefs/remotes/origin/main ${head}`,
+      )
+    }),
+  )
+})
+
+test('fetch keeps a newer commit that another fetch published in the meantime', async () => {
+  await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+      const upstream = join(project, 'upstream')
+      const earlier = join(project, 'earlier')
+      const transport = join(project, 'transport')
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* git(project, ['config', 'protocol.ext.allow', 'always'])
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+
+      yield* git(upstream, [...commit, '--allow-empty', '-m', 'First'])
+
+      yield* git(project, ['clone', '--quiet', upstream, earlier])
+
+      yield* git(upstream, [...commit, '--allow-empty', '-m', 'Second'])
+
+      const newest = yield* git(upstream, ['rev-parse', 'HEAD'])
+
+      yield* git(project, ['fetch', '--quiet', '--no-write-fetch-head', upstream, 'main'])
+
+      yield* fs.writeFileString(
+        transport,
+        `#!/bin/sh
+if mkdir '${transport}.used' 2>/dev/null; then
+  git -C '${project}' update-ref refs/remotes/origin/main ${newest}
+  exec git upload-pack '${earlier}'
+fi
+exec git upload-pack '${upstream}'
+`,
+      )
+
+      yield* fs.chmod(transport, 0o755)
+
+      yield* fetchCheckoutBranch(project, 'main', {
+        remote: 'origin',
+        url: Redacted.make(`ext::${transport}`),
+      })
+
+      expect(yield* git(project, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(
+        `refs/remotes/origin/main ${newest}`,
+      )
     }),
   )
 })
