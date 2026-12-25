@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-
-import { Option, Schema } from 'effect'
 
 import { installedPackages } from './installed-packages.ts'
 import { reachableFrom, suiteInputs } from './select-tests.ts'
@@ -17,27 +15,15 @@ type InputsByTest = ReadonlyMap<string, Inputs>
 
 const root = resolve(import.meta.dirname, '../..')
 
-const passesPath = join(root, '.cache/test-passes.json')
+const passes = join(root, '.cache/test-passes')
 
 const lifetimeMs = 24 * 60 * 60 * 1000
 
-const Passes = Schema.fromJsonString(
-  Schema.Record(
-    Schema.String,
-    Schema.Struct({ fingerprint: Schema.String, passedAt: Schema.Finite }),
-  ),
-)
-
-const decodePasses = Schema.decodeUnknownOption(Passes)
-
-const readPasses = (): typeof Passes.Type =>
-  existsSync(passesPath)
-    ? Option.getOrElse(decodePasses(readFileSync(passesPath, 'utf8')), () => ({}))
-    : {}
+const selector = 'scripts/ci/select-tests.ts'
 
 const hashOf = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 
-const repositoryFiles = () => {
+export const repositoryFiles = (): ReadonlyArray<string> => {
   const result = Bun.spawnSync(
     ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
     { cwd: root },
@@ -54,23 +40,36 @@ const repositoryFiles = () => {
 
 const ignoredVariables = new Set(['HARNESS_DATABASE', 'HARNESS_PORT', 'HARNESS_FRESH_CHECKS'])
 
+const testVariable =
+  /^(?:(?:HARNESS|STUB|CLAUDE|CODEX|BUN|GIT_CONFIG)_.+|GIT_(?:CEILING_DIRECTORIES|COMMON_DIR|DIR|INDEX_FILE|OBJECT_DIRECTORY|WORK_TREE))$/u
+
 const testEnvironment = () =>
   Object.entries(process.env)
     .filter(
       ([name]) =>
-        /^(?:HARNESS|STUB|CLAUDE|CODEX|BUN)_/u.test(name) &&
+        testVariable.test(name) &&
         !ignoredVariables.has(name) &&
-        !name.startsWith('CLAUDE_CODE_'),
+        !/^(?:CLAUDE_CODE|BUN_INTERNAL)_/u.test(name),
     )
     .toSorted(([left], [right]) => (left < right ? -1 : 1))
+
+const contentOf = (path: string) => {
+  const absolute = join(root, path)
+  const stats = lstatSync(absolute)
+
+  if (stats.isSymbolicLink()) {
+    return `link ${readlinkSync(absolute)}`
+  }
+
+  return stats.isFile() ? hashOf(readFileSync(absolute)) : 'other'
+}
 
 const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
   const paths = repositoryFiles()
   const contents = new Map<string, string>()
 
   const describe = (path: string) => {
-    const known = contents.get(path)
-    const content = known ?? hashOf(readFileSync(join(root, path)))
+    const content = contents.get(path) ?? contentOf(path)
 
     contents.set(path, content)
 
@@ -98,13 +97,14 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
       const sharedChanges = hashOf(JSON.stringify(shared.map(changedAt)))
 
       return files.map((file): [string, Inputs] => {
-        const reached = [...reachableFrom([file])].toSorted()
+        const modules = reachableFrom([file])
+        const read = [...new Set([...modules, ...(modules.has(selector) ? paths : [])])].toSorted()
 
         return [
           file,
           {
-            fingerprint: hashOf(JSON.stringify([sharedFingerprint, reached.map(describe)])),
-            changes: hashOf(JSON.stringify([sharedChanges, reached.map(changedAt)])),
+            fingerprint: hashOf(JSON.stringify([file, sharedFingerprint, read.map(describe)])),
+            changes: hashOf(JSON.stringify([sharedChanges, read.map(changedAt)])),
           },
         ]
       })
@@ -112,25 +112,61 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
   )
 }
 
-const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
-  const after = readInputs(suites)
-  const passedAt = Date.now()
+const recordedAt = (path: string) => {
+  try {
+    const recorded = lstatSync(path)
 
-  const added = [...after].flatMap(([file, { fingerprint, changes }]) => {
+    return recorded.isFile() ? recorded.mtimeMs : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const isCurrentPass = (path: string) => {
+  const age = Date.now() - (recordedAt(path) ?? 0)
+
+  return age > -1000 && age <= lifetimeMs
+}
+
+const hasPassed = (inputs: Inputs | undefined) =>
+  inputs !== undefined && isCurrentPass(join(passes, inputs.fingerprint))
+
+const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
+  await mkdir(passes, { recursive: true })
+
+  const expired = (await readdir(passes)).filter((name) => !isCurrentPass(join(passes, name)))
+
+  await Promise.all(expired.map((name) => rm(join(passes, name), { force: true })))
+
+  const unchanged = [...readInputs(suites)].filter(([file, { fingerprint, changes }]) => {
     const started = before.get(file)
 
     return started?.fingerprint === fingerprint && started.changes === changes
-      ? [[file, { fingerprint, passedAt }]]
-      : []
   })
 
-  const draft = `${passesPath}.${String(process.pid)}`
+  await Promise.all(
+    unchanged.map(([, { fingerprint }]) => writeFile(join(passes, fingerprint), '')),
+  )
+}
 
-  await mkdir(join(root, '.cache'), { recursive: true })
+const forgetPasses = async (before: InputsByTest, files: ReadonlyArray<string>) => {
+  const fingerprints = files.flatMap((file) => before.get(file)?.fingerprint ?? [])
 
-  await writeFile(draft, JSON.stringify({ ...readPasses(), ...Object.fromEntries(added) }))
+  await Promise.all(fingerprints.map((name) => rm(join(passes, name), { force: true })))
+}
 
-  await rename(draft, passesPath)
+const warn = (cause: unknown) => {
+  console.warn(`Could not reuse or record test passes: ${String(cause)}`)
+
+  return undefined
+}
+
+const readInputsIfPossible = (suites: ReadonlyArray<SuiteTests>) => {
+  try {
+    return readInputs(suites)
+  } catch (error) {
+    return warn(error)
+  }
 }
 
 export const runUnpassedTests = async (
@@ -143,22 +179,16 @@ export const runUnpassedTests = async (
     return 0
   }
 
-  if (process.env.CI || process.env.HARNESS_FRESH_CHECKS) {
+  if (process.env.CI) {
     return await run(files)
   }
 
-  const before = readInputs(suites)
-  const passes = readPasses()
+  const before = readInputsIfPossible(suites)
 
-  const pending = files.filter((file) => {
-    const pass = passes[file]
-
-    return (
-      pass === undefined ||
-      pass.fingerprint !== before.get(file)?.fingerprint ||
-      Date.now() - pass.passedAt > lifetimeMs
-    )
-  })
+  const pending =
+    before === undefined || process.env.HARNESS_FRESH_CHECKS
+      ? files
+      : files.filter((file) => !hasPassed(before.get(file)))
 
   if (pending.length < files.length) {
     console.log(
@@ -172,15 +202,21 @@ export const runUnpassedTests = async (
 
   const exitCode = await run(pending)
 
+  if (before === undefined) {
+    return exitCode
+  }
+
   if (exitCode === 0) {
-    const ran = suites.map(({ suite, files: all }) => ({
+    const ran = new Set(pending)
+
+    const recorded = suites.map(({ suite, files: all }) => ({
       suite,
-      files: all.filter((file) => pending.includes(file)),
+      files: all.filter((file) => ran.has(file)),
     }))
 
-    await recordPasses(before, ran).catch((error: unknown) => {
-      console.warn(`Could not record the passing test files: ${String(error)}`)
-    })
+    await recordPasses(before, recorded).catch(warn)
+  } else {
+    await forgetPasses(before, pending).catch(warn)
   }
 
   return exitCode

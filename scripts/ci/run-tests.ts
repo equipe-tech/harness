@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
-import { runUnpassedTests } from './test-passes.ts'
+import { repositoryFiles, runUnpassedTests } from './test-passes.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -134,11 +134,26 @@ const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
     return await child.exited
   })
 
-const runAll = (): Promise<number> =>
-  runUnpassedTests(
-    allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files })),
-    (files) => runDirect(files.map((file) => `./${file}`)),
-  )
+const bunTestFile = /(?:\.|_)(?:test|spec)\.[cm]?[jt]sx?$/u
+
+const hasUnselectedTests = (selected: ReadonlySet<string>) => {
+  try {
+    return repositoryFiles().some((path) => bunTestFile.test(path) && !selected.has(path))
+  } catch {
+    return true
+  }
+}
+
+const runAll = async (): Promise<number> => {
+  const suites = allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files }))
+  const selected = new Set(suites.flatMap(({ files }) => files))
+
+  if (hasUnselectedTests(selected)) {
+    return await runDirect([])
+  }
+
+  return await runUnpassedTests(suites, (files) => runDirect(files.map((file) => `./${file}`)))
+}
 
 if (import.meta.main) {
   const args = process.argv.slice(2)

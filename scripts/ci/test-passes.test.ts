@@ -1,5 +1,15 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { appendFile, copyFile, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -9,6 +19,7 @@ const repository = resolve(import.meta.dirname, '../..')
 
 const alpha = 'packages/demo/src/alpha.test.ts'
 const beta = 'packages/demo/src/beta.test.ts'
+const gamma = 'packages/demo/src/gamma.test.ts'
 
 const driver = `
 import { readFile, writeFile } from 'node:fs/promises'
@@ -18,7 +29,7 @@ import { runUnpassedTests } from './test-passes.ts'
 let ran: ReadonlyArray<string> = []
 
 const exitCode = await runUnpassedTests(
-  [{ suite: 'core', files: ['${alpha}', '${beta}'] }],
+  [{ suite: 'core', files: ['${alpha}', '${beta}', '${gamma}'] }],
   async (files) => {
     ran = files
 
@@ -57,11 +68,16 @@ type Step =
   | 'repeated'
   | 'inCi'
   | 'fresh'
+  | 'gitVariable'
   | 'importEdited'
   | 'stylesheetEdited'
   | 'configEdited'
   | 'swapped'
   | 'afterSwap'
+  | 'freshFailure'
+  | 'afterFreshFailure'
+  | 'futurePass'
+  | 'unreadableInput'
   | 'unrecorded'
 
 let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
@@ -81,6 +97,15 @@ const runTests = async (
   return decodeOutcome(await Bun.file(join(directory, 'ran.log')).text())
 }
 
+const moveRecordsToFuture = async () => {
+  const records = join(directory, '.cache/test-passes')
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+
+  for (const name of await readdir(records)) {
+    await utimes(join(records, name), tomorrow, tomorrow)
+  }
+}
+
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'harness-test-passes-'))
 
@@ -92,6 +117,7 @@ beforeAll(async () => {
     Bun.write(join(directory, 'packages/demo/src/value.ts'), 'export const value = 1\n'),
     Bun.write(join(directory, alpha), "import './value.ts'\n"),
     Bun.write(join(directory, beta), "import 'bun:test'\n"),
+    Bun.write(join(directory, gamma), "import '../../../scripts/ci/select-tests.ts'\n"),
   ])
 
   await Promise.all([
@@ -99,18 +125,26 @@ beforeAll(async () => {
       copyFile(join(import.meta.dirname, name), join(directory, 'scripts/ci', name)),
     ),
     symlink(join(repository, 'node_modules'), join(directory, 'node_modules')),
-    Bun.spawn(['git', 'init', '--quiet'], { cwd: directory, env: inherited }).exited,
   ])
+
+  const git = (args: ReadonlyArray<string>) =>
+    Bun.spawn(['git', ...args], { cwd: directory, env: inherited }).exited
+
+  expect(await git(['init', '--quiet'])).toBe(0)
+
+  expect(await git(['add', '--all'])).toBe(0)
 
   const failed = await runTests(1)
 
   const passed = await runTests(0)
 
-  const repeated = await runTests(0)
+  const repeated = await runTests(0, { BUN_INTERNAL_SCRIPTS_OF_COMMANDS: 'run:1:/' })
 
   const inCi = await runTests(0, { CI: 'true' })
 
   const fresh = await runTests(0, { HARNESS_FRESH_CHECKS: '1' })
+
+  const gitVariable = await runTests(0, { GIT_CEILING_DIRECTORIES: '/' })
 
   await appendFile(join(directory, 'packages/demo/src/value.ts'), 'export const other = 2\n')
 
@@ -130,6 +164,20 @@ beforeAll(async () => {
 
   const afterSwap = await runTests(0)
 
+  const freshFailure = await runTests(1, { HARNESS_FRESH_CHECKS: '1' })
+
+  const afterFreshFailure = await runTests(0)
+
+  await moveRecordsToFuture()
+
+  const futurePass = await runTests(0)
+
+  await rm(join(directory, 'bunfig.toml'))
+
+  await mkdir(join(directory, 'bunfig.toml'))
+
+  const unreadableInput = await runTests(0)
+
   await rm(join(directory, '.cache'), { recursive: true })
 
   await writeFile(join(directory, '.cache'), '')
@@ -142,11 +190,16 @@ beforeAll(async () => {
     repeated,
     inCi,
     fresh,
+    gitVariable,
     importEdited,
     stylesheetEdited,
     configEdited,
     swapped,
     afterSwap,
+    freshFailure,
+    afterFreshFailure,
+    futurePass,
+    unreadableInput,
     unrecorded,
   }
 })
@@ -155,25 +208,31 @@ afterAll(() => rm(directory, { recursive: true, force: true }))
 
 test('skips a passing test file until its inputs change, even during the run', () => {
   expect(outcomes).toMatchObject({
-    passed: { exitCode: 0, ran: [alpha, beta] },
+    passed: { exitCode: 0, ran: [alpha, beta, gamma] },
     repeated: { exitCode: 0, ran: [] },
-    importEdited: { exitCode: 0, ran: [alpha] },
-    stylesheetEdited: { exitCode: 0, ran: [alpha, beta] },
-    configEdited: { exitCode: 0, ran: [alpha, beta] },
-    swapped: { exitCode: 0, ran: [alpha] },
-    afterSwap: { exitCode: 0, ran: [alpha] },
+    gitVariable: { exitCode: 0, ran: [alpha, beta, gamma] },
+    importEdited: { exitCode: 0, ran: [alpha, gamma] },
+    stylesheetEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
+    configEdited: { exitCode: 0, ran: [alpha, beta, gamma] },
+    swapped: { exitCode: 0, ran: [alpha, gamma] },
+    afterSwap: { exitCode: 0, ran: [alpha, gamma] },
   })
 })
 
-test('runs every file after a failed run, in CI, and when fresh checks are requested', () => {
+test('runs every file after a failed run, in CI, and for fresh checks', () => {
   expect(outcomes).toMatchObject({
-    failed: { exitCode: 1, ran: [alpha, beta] },
-    passed: { exitCode: 0, ran: [alpha, beta] },
-    inCi: { exitCode: 0, ran: [alpha, beta] },
-    fresh: { exitCode: 0, ran: [alpha, beta] },
+    failed: { exitCode: 1, ran: [alpha, beta, gamma] },
+    inCi: { exitCode: 0, ran: [alpha, beta, gamma] },
+    fresh: { exitCode: 0, ran: [alpha, beta, gamma] },
+    freshFailure: { exitCode: 1, ran: [alpha, beta, gamma] },
+    afterFreshFailure: { exitCode: 0, ran: [alpha, beta, gamma] },
   })
 })
 
-test('keeps the result of the run when its passes cannot be recorded', () => {
-  expect(outcomes.unrecorded).toEqual({ exitCode: 0, ran: [alpha, beta] })
+test('runs every file when a pass has a future date or cannot be read or saved', () => {
+  expect(outcomes).toMatchObject({
+    futurePass: { exitCode: 0, ran: [alpha, beta, gamma] },
+    unreadableInput: { exitCode: 0, ran: [alpha, beta, gamma] },
+    unrecorded: { exitCode: 0, ran: [alpha, beta, gamma] },
+  })
 })
