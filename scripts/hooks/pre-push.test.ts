@@ -1,0 +1,67 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const hook = join(import.meta.dirname, 'pre-push.ts')
+
+let repository = ''
+let exitCode: number | null = null
+let startedSuites: ReadonlyArray<string> = []
+
+const git = async (...args: ReadonlyArray<string>) => {
+  const child = Bun.spawn(
+    ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
+    { cwd: repository, stdout: 'ignore', stderr: 'inherit' },
+  )
+
+  expect(await child.exited).toBe(0)
+}
+
+beforeAll(async () => {
+  repository = await mkdtemp(join(tmpdir(), 'harness-pre-push-'))
+
+  const started = join(repository, 'started.txt')
+
+  await mkdir(join(repository, 'scripts/hooks'), { recursive: true })
+
+  await mkdir(join(repository, 'scripts/ci'), { recursive: true })
+
+  await appendFile(started, '')
+
+  await writeFile(join(repository, 'scripts/hooks/secret-scan.ts'), '')
+
+  await writeFile(join(repository, 'scripts/verify.sh'), 'exit 0\n')
+
+  await writeFile(
+    join(repository, 'scripts/ci/run-tests.ts'),
+    `import { appendFileSync } from 'node:fs'
+const suite = process.argv[2]
+appendFileSync(${JSON.stringify(started)}, suite + '\\n')
+process.exitCode = suite === 'core' ? 7 : 0
+`,
+  )
+
+  await git('init', '--quiet')
+
+  await git('commit', '--quiet', '--no-gpg-sign', '--allow-empty', '--message', 'fixture')
+
+  const child = Bun.spawn([process.execPath, hook], {
+    cwd: repository,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'inherit',
+  })
+
+  exitCode = await child.exited
+
+  startedSuites = (await readFile(started, 'utf8')).split('\n').filter((suite) => suite !== '')
+})
+
+afterAll(() => rm(repository, { recursive: true, force: true }))
+
+test('a failed core suite rejects the push before the browser suite starts', () => {
+  expect(startedSuites).toEqual(['core'])
+
+  expect(exitCode).toBe(1)
+})
