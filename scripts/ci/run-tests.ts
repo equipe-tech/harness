@@ -13,12 +13,38 @@ import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
 
-export const withBundledWorkers = async <A>(
-  run: (workerEnv: Readonly<Record<string, string>>) => Promise<A>,
+type Run<A> = (env: Readonly<Record<string, string>>) => Promise<A>
+
+const temporaryRoot = process.platform === 'darwin' ? '/tmp' : tmpdir()
+
+const outliveInterrupt = () => {
+  console.error('Interrupted. Removing temporary test files.')
+}
+
+export const withTemporaryFiles = async <A>(
+  run: (env: { readonly TMPDIR: string }) => Promise<A>,
 ): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-test-workers-'))
+  const directory = await mkdtemp(join(temporaryRoot, 'harness-test-'))
+
+  process.on('SIGINT', outliveInterrupt)
 
   try {
+    return await run({ TMPDIR: directory })
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
+      (error: unknown) => {
+        console.error(`Could not remove ${directory}.`, error)
+      },
+    )
+
+    process.off('SIGINT', outliveInterrupt)
+  }
+}
+
+export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
+  withTemporaryFiles(async (env) => {
+    const directory = env.TMPDIR
+
     const [databaseBuild, cellBuild] = await Promise.all([
       Bun.build({
         entrypoints: [join(agentLoop, 'database-worker.ts')],
@@ -45,13 +71,11 @@ export const withBundledWorkers = async <A>(
     }
 
     return await run({
+      ...env,
       HARNESS_TEST_DATABASE_WORKER: Bun.pathToFileURL(join(directory, 'database-worker.js')).href,
       HARNESS_TEST_CELL_WORKER: Bun.pathToFileURL(join(directory, 'cell-worker.js')).href,
     })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+  })
 
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
@@ -121,14 +145,17 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
     return await child.exited
   }
 
-  const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) =>
-    withSlotForFiles(files, async () => {
+  const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) => {
+    const runWithEnvironment = (env: Readonly<Record<string, string>>) => runFiles(files, env)
+
+    return withSlotForFiles(files, async () => {
       await prepareOutput(reported)
 
       return await (suite === 'browser'
-        ? runFiles(files, {})
-        : withBundledWorkers((workerEnv) => runFiles(files, workerEnv)))
+        ? withTemporaryFiles(runWithEnvironment)
+        : withBundledWorkers(runWithEnvironment))
     })
+  }
 
   return await (shard === undefined
     ? runUnpassedTests([{ suite, files: assigned }], (files) => runAndReport(files, files))
