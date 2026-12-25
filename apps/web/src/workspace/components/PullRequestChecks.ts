@@ -29,7 +29,10 @@ const ranked = (checkRuns: ReadonlyArray<PullRequestCheck>) =>
   checkRuns.toSorted((a, b) => checkStates[a.state].rank - checkStates[b.state].rank)
 
 export const worstCheck = (checkRuns: ReadonlyArray<PullRequestCheck>) =>
-  ranked(checkRuns)[0]?.state ?? 'Skipped'
+  checkRuns.reduce<PullRequestCheck['state']>(
+    (worst, { state }) => (checkStates[state].rank < checkStates[worst].rank ? state : worst),
+    'Skipped',
+  )
 
 const barStates = ['Failing', 'Pending', 'Skipped', 'Passing'] as const
 
