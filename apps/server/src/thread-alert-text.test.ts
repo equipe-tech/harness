@@ -46,6 +46,15 @@ test('keeps invisible joiners inside words and flags, and skips a line with noth
 
   expect(threadAlertText('Waiting', text)).toBe(`co\u00adoperate ${persian} ${scotland} safetxt`)
 
+  expect(threadAlertText('Done', '\u200b'.repeat(200) + 'Ready')).toBe('Ready')
   expect(threadAlertText('Done', '\u200b\n\nReady')).toBe('Ready')
   expect(threadAlertText('Waiting', '\u200b')).toBeNull()
+})
+
+test('drops an address up to a direction control or a zero-width space', () => {
+  expect(threadAlertText('Waiting', 'Ask 1\u202emailto:ana@private.test')).toBe('Ask 1')
+
+  expect(threadAlertText('Waiting', 'See https://private.test/\u200etoken')).toBe('See')
+
+  expect(threadAlertText('Waiting', '`https://private.test\u200bthen retry`')).toBe('then retry')
 })

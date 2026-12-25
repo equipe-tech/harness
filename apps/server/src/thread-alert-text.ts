@@ -34,16 +34,15 @@ const plainText: Bun.markdown.RenderCallbacks = {
   codespan: (text) => text.replaceAll('\0', ''),
 }
 
-const clean = (text: string) => {
-  const cleaned = text
+const clean = (text: string) =>
+  text
     .replaceAll(/\p{Cc}/gu, ' ')
-    .replaceAll(/\p{Bidi_Control}/gu, '')
-    .replaceAll(/\b(?:[a-z][a-z0-9+.-]{0,31}:\/\/|mailto:|www\.)\S+/giu, '')
+    .replaceAll(/\p{Bidi_Control}/gu, '\0')
+    .replaceAll(/\b(?:[a-z][a-z0-9+.-]{0,31}:\/\/|mailto:|www\.)[^\s\u200b]+/giu, '')
+    .replaceAll('\0', '')
     .replaceAll(/\s+/gu, ' ')
-    .trim()
-
-  return /[^\s\p{Cf}]/u.test(cleaned) ? cleaned : ''
-}
+    .replace(/^[\s\p{Default_Ignorable_Code_Point}]+/u, '')
+    .trimEnd()
 
 export const threadAlertText = (kind: 'Done' | 'Waiting', text: string | null) => {
   if (!text) {
