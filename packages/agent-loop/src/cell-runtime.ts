@@ -53,6 +53,7 @@ export const compileCellRuntime = Effect.tryPromise({
 export class CellStream {
   readonly flag = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT))
   private readonly yielded = Latch.makeUnsafe()
+  private readonly unread = Latch.makeUnsafe()
   private pending = new CellOutput()
   private checkpoint: CellOutput | undefined
   private generation = 0
@@ -75,8 +76,12 @@ export class CellStream {
     return this.yielded.await
   }
 
+  readonly awaitUnread: Effect.Effect<void> = this.unread.await
+
   append(batch: RetainedText): void {
     this.pending.append(batch)
+
+    this.unread.openUnsafe()
   }
 
   publish({ observer, output }: Extract<WorkerMessage, { _tag: 'Yield' }>): void {
@@ -103,6 +108,8 @@ export class CellStream {
     const name = `cell-image-${index}.${mediaType.slice('image/'.length)}`
 
     this.images.push({ name, mediaType, bytes })
+
+    this.unread.openUnsafe()
 
     return true
   }
@@ -152,6 +159,10 @@ export class CellStream {
     this.yielded.closeUnsafe()
 
     this.merge()
+
+    if (!this.pending.hasPending && this.images.length === 0) {
+      this.unread.closeUnsafe()
+    }
   }
 }
 

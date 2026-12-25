@@ -40,6 +40,10 @@ export class CellOutput {
   private truncated = false
   private pending = false
 
+  get hasPending(): boolean {
+    return this.pending
+  }
+
   append({ text, truncated }: RetainedText): void {
     if (this.pending) {
       this.buffer.append('\n')

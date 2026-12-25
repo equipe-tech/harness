@@ -323,7 +323,7 @@ export class CodeModeCells extends Context.Service<
               cell.output.awaitYield(),
               options.yieldRequested,
               options.yieldTimeMs === undefined
-                ? cell.waits.defaultYield
+                ? cell.waits.defaultYield(cell.output.awaitUnread)
                 : Effect.sleep(options.yieldTimeMs),
             ])
           }

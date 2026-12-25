@@ -2,6 +2,7 @@ import { Clock, Context, Deferred, Duration, Effect } from 'effect'
 
 const defaultYield = Duration.seconds(10)
 const nestedWaitLimit = Duration.minutes(4)
+const unreadLimit = Duration.seconds(30)
 const settleMargin = Duration.toNanosUnsafe(Duration.seconds(1))
 
 type KeepCellObserved = <A, E, R>(
@@ -51,27 +52,31 @@ export class NestedWaits {
     return latest
   }
 
-  readonly defaultYield = Clock.clockWith((clock) => {
-    const limit = clock.monotonicTimeNanosUnsafe() + Duration.toNanosUnsafe(nestedWaitLimit)
+  readonly defaultYield = (unread: Effect.Effect<void>) =>
+    Clock.clockWith((clock) => {
+      const limit = clock.monotonicTimeNanosUnsafe() + Duration.toNanosUnsafe(nestedWaitLimit)
 
-    const untilSettled: Effect.Effect<void> = Effect.suspend(() => {
-      const latest = this.latestEnd()
+      const untilSettled: Effect.Effect<void> = Effect.suspend(() => {
+        const latest = this.latestEnd()
 
-      if (latest === undefined) {
-        return Effect.void
-      }
+        if (latest === undefined) {
+          return Effect.void
+        }
 
-      const due = latest + settleMargin
-      const remaining = (due < limit ? due : limit) - clock.monotonicTimeNanosUnsafe()
+        const due = latest + settleMargin
+        const remaining = (due < limit ? due : limit) - clock.monotonicTimeNanosUnsafe()
 
-      return remaining > 0n
-        ? Effect.raceFirst(
-            Effect.sleep(Duration.nanos(remaining)),
-            Deferred.await(this.ended),
-          ).pipe(Effect.andThen(untilSettled))
-        : Effect.void
+        return remaining > 0n
+          ? Effect.raceFirst(
+              Effect.sleep(Duration.nanos(remaining)),
+              Deferred.await(this.ended),
+            ).pipe(Effect.andThen(untilSettled))
+          : Effect.void
+      })
+
+      return Effect.raceFirst(
+        Effect.sleep(defaultYield).pipe(Effect.andThen(untilSettled)),
+        unread.pipe(Effect.andThen(Effect.sleep(unreadLimit))),
+      )
     })
-
-    return Effect.sleep(defaultYield).pipe(Effect.andThen(untilSettled))
-  })
 }

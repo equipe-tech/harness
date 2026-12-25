@@ -121,9 +121,9 @@ test('yields one second after a command ends early while the script goes on', as
   expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: 'printed' })
 })
 
-test('yields after four minutes when a script keeps waiting for commands', async () => {
+test('yields after four minutes when a silent script keeps waiting for commands', async () => {
   const { early, observation } = await withScript(
-    'text("printed"); for (;;) await tools.command({})',
+    'for (;;) await tools.command({})',
     ({ started, observe }) =>
       Effect.gen(function* () {
         const observing = yield* observe()
@@ -147,7 +147,50 @@ test('yields after four minutes when a script keeps waiting for commands', async
   )
 
   expect(early).toBeUndefined()
-  expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: 'printed' })
+  expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: '' })
+})
+
+test.each([
+  ['text', 'text("first")'],
+  ['an image', 'image("data:image/png;base64,iVBORw0KGgo=")'],
+])('delivers %s within thirty seconds and then lets the next wait outlast it', async (_, print) => {
+  const { early, delivered, next } = await withScript(
+    `await tools.command({}); ${print}; for (;;) await tools.command({})`,
+    ({ started, observe }) =>
+      Effect.gen(function* () {
+        const observing = yield* observe()
+
+        yield* started
+
+        yield* TestClock.adjust('30 seconds')
+
+        yield* started
+
+        yield* TestClock.adjust('29999 millis')
+
+        const early = observing.pollUnsafe()
+
+        yield* TestClock.adjust('1 millis')
+
+        const delivered = yield* Fiber.join(observing)
+        const waiting = yield* observe()
+
+        for (let elapsed = 0; elapsed < 2; elapsed++) {
+          yield* started
+
+          yield* TestClock.adjust('30 seconds')
+        }
+
+        yield* started
+
+        return { early, delivered, next: waiting.pollUnsafe() }
+      }),
+  )
+
+  expect(early).toBeUndefined()
+  expect(delivered.state).toEqual({ _tag: 'Yielded' })
+  expect(delivered.output + (delivered.imageNotices ?? '')).toMatch(/^first$|^\[Image not sent/)
+  expect(next).toBeUndefined()
 })
 
 test('keeps an explicit yield time while a command is still waiting', async () => {
