@@ -38,7 +38,7 @@
 
 ## Consequences
 
-This supersedes the sixth decision of [ADR-0096](0096-patch-the-watched-timeline.md) for clients with the header. A slow link pays one more round trip per part and receives the latest entries twice.
+This supersedes the sixth decision of [ADR-0096](0096-patch-the-watched-timeline.md) for clients with the header. For them it also amends the first `Detail` frame in [ADR-0032](0032-push-thread-views-and-uncommitted-text.md), [ADR-0059](0059-send-read-status-separately-from-thread-detail.md) and ADR-0096. A slow link pays one more round trip per part and receives the latest entries twice.
 
 ## References
 
