@@ -162,5 +162,22 @@ export const stepTarget = <M>(
       }
 }
 
-export const detailFor = (detail: PullRequestDetail | null, target: PullRequestTarget) =>
-  detail !== null && pullRequestKey(detail.pullRequest) === pullRequestKey(target) ? detail : null
+const confirmed = (detail: PullRequestDetail, { autoMerge }: PullRequestPage) =>
+  autoMerge !== null &&
+  autoMerge.slot === actionSlot(pullRequestKey(detail.pullRequest)) &&
+  detail.pullRequest.observedAt <= autoMerge.observedAt
+    ? {
+        ...detail,
+        autoMerge: autoMerge.method && { method: autoMerge.method },
+        canAutoMerge: true,
+      }
+    : detail
+
+export const detailFor = (
+  detail: PullRequestDetail | null,
+  target: PullRequestTarget,
+  page: PullRequestPage,
+) =>
+  detail !== null && pullRequestKey(detail.pullRequest) === pullRequestKey(target)
+    ? confirmed(detail, page)
+    : null

@@ -16,6 +16,7 @@ import { diffView } from './workspace/components/DiffView.ts'
 import type { DiffActions } from './workspace/components/DiffView.ts'
 import { verdictControls } from './workspace/components/PullRequestControls.ts'
 import { pullRequestList } from './workspace/components/PullRequestList.ts'
+import { autoMergeSwitch } from './workspace/components/PullRequestMerge.ts'
 import { missingPullRequest, pullRequestPage } from './workspace/components/PullRequestPage.ts'
 import { loadFailure } from './workspace/components/PullRequestSection.ts'
 import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
@@ -240,7 +241,13 @@ const barOf = (
   url: changes ? view.linked.pullRequest.url : undefined,
   stack: stackPopover(h, view, actions),
   refresh: view.live ? actions.refreshed : undefined,
-  controls: view.wide && changes && verdictControls(h, view, actions),
+  controls:
+    view.wide &&
+    changes &&
+    h.div
+      .key('controls')
+      .class('page-bar')
+      .children(autoMergeSwitch(h, view, actions), verdictControls(h, view, actions)),
 })
 
 export const pullRequestTabs = (

@@ -89,7 +89,10 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
   const { workspace, thread, state, queries, wide } = scope
   const { id } = thread
   const base = pullRequestView(workspace, thread, state)
-  const detail = detailFor(Option.getOrNull(AsyncResult.value(queries.detail)), shown.target)
+  const { page } = state.pullRequests
+
+  const detail = detailFor(Option.getOrNull(AsyncResult.value(queries.detail)), shown.target, page)
+
   const linked = shown.linked ?? layerOf(state, id, shown, detail)
 
   return (
@@ -107,7 +110,7 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
       live: base.live && !base.archived,
       current: base.snapshot?.current === true,
       now: state.sidebarNow,
-      page: state.pullRequests.page,
+      page,
       method: state.pullRequests.method,
       requests: base.requests,
       archiving: base.archiving,

@@ -34,7 +34,7 @@ const messages = <M>(h: Html.H<M>, view: PageView) => {
   ]
 }
 
-const autoMergeSwitch = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
+export const autoMergeSwitch = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
   const { detail, linked, owned, live, key, target } = view
 
   if (!owned || detail === null || linked.pullRequest.state !== 'Open') {

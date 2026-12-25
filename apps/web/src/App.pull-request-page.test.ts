@@ -464,6 +464,52 @@ test('posts a comment once while its first request is pending', () => {
   expect(view.pending).toHaveLength(1)
 })
 
+const autoMergeSwitch = Locator.inside(panel, HtmlLocator.role('switch', { name: 'Auto-merge' }))
+
+const autoMergeWrite = (method: 'Squash' | null) =>
+  issued(
+    SendPullRequestChange.make({
+      id,
+      target,
+      change: { _tag: 'AutoMerge', method, head: commit('a') },
+    }),
+  )
+
+test('turns off the auto-merge that GitHub accepted before the page is read again', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), canAutoMerge: true })
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite('Squash'))
+    .resolve(SendPullRequestChange, Component.noop)
+    .keepPending('pullRequestDetail')
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'true')
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+})
+
+test('takes a newer read over the auto-merge that GitHub accepted before it', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), canAutoMerge: true })
+    .click(autoMergeSwitch)
+    .resolve(SendPullRequestChange, Component.noop)
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 6 }), canAutoMerge: true })
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'false')
+})
+
+test('turns off auto-merge from the maximized changes', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), autoMerge })
+    .click(HtmlLocator.role('button', { name: 'Maximize the environment panel' }))
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u })))
+    .loaded('diffFiles', files)
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+})
+
 const activityRegion = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
 
 const inActivity = (role: 'button' | 'textbox', name: string | RegExp) =>

@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { PullRequestTarget } from '@harness/contracts/pull-request'
+import { MergeMethod, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { LinkedPullRequest } from '@harness/contracts/pull-request'
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Record, Schema } from 'effect'
@@ -26,6 +26,12 @@ const PageChange = Schema.Struct({
   sequence: Schema.Natural,
   status: Schema.Literals(['Pending', 'Failed']),
   detail: Schema.String,
+})
+
+const ConfirmedAutoMerge = Schema.Struct({
+  slot: Schema.String,
+  method: Schema.NullOr(MergeMethod),
+  observedAt: Schema.Number,
 })
 
 export const DiffReveal = Schema.Struct({
@@ -58,6 +64,7 @@ export const PullRequestPage = Schema.Struct({
   texts: Schema.Record(Schema.String, Schema.String),
   viewed: Schema.Record(Schema.String, Schema.Boolean),
   changes: Schema.Array(PageChange),
+  autoMerge: Schema.NullOr(ConfirmedAutoMerge),
   sequence: Schema.Natural,
   revision: Schema.Natural,
 })
@@ -89,6 +96,7 @@ export const emptyPullRequestPage: PullRequestPage = {
   texts: {},
   viewed: {},
   changes: [],
+  autoMerge: null,
   sequence: 0,
   revision: 0,
 }
@@ -117,7 +125,6 @@ export const toggledEntry = (
 
 export const openedReply = (page: PullRequestPage, id: string | null): PullRequestPage => ({
   ...(id === null ? page : toggledEntry(page, [id], true)),
-  activity: id !== null && page.activity === 'Commits' ? 'All' : page.activity,
   reply: id,
 })
 
