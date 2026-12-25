@@ -10,7 +10,7 @@ import type {
   WorkerInit,
   WorkerRequest,
   WorkerResponse,
-  WorkspaceSnapshotData,
+  WorkspaceStamps,
 } from './database-protocol.ts'
 import { appendEvents } from './database-worker-append.ts'
 import {
@@ -19,6 +19,7 @@ import {
   readWorkspaceCheckpoint,
   readWorkspaceSnapshotWorker,
 } from './database-worker-queries.ts'
+import { projectionBytes, workspaceBudgetBytes, workspaceBytes } from './projection-budget.ts'
 import { makeProjectionProbe } from './projection-probe.ts'
 import { makeProjectionVersion } from './projection-revisions.ts'
 
@@ -209,106 +210,79 @@ let openError: SerializedSqlError | null = null
 const queryCache = makeWorkerQueryCache()
 let projectionVersion: ReturnType<typeof makeProjectionVersion>
 
-const withinProjectionBudget = (
-  result:
-    | Pick<Extract<WorkerResponse, { _tag: 'WorkspaceSnapshot' }>, '_tag' | 'value'>
-    | Pick<Extract<WorkerResponse, { _tag: 'TaskProgress' }>, '_tag' | 'value'>,
-) => {
-  if (!result.value) {
-    return false
-  }
+const taskBudgetBytes = 1024 * 1024
 
-  let remaining = result._tag === 'WorkspaceSnapshot' ? 8 * 1024 * 1024 : 1024 * 1024
-
-  const groups =
-    result._tag === 'WorkspaceSnapshot' ? [result.value.rows, result.value.starts] : [result.value]
-
-  for (const group of groups) {
-    remaining -= 256 * group.length
-
-    for (const row of group) {
-      for (const value of Object.values(row)) {
-        if (typeof value === 'string') {
-          remaining -= 2 * value.length
-        } else if (ArrayBuffer.isView(value)) {
-          remaining -= value.byteLength
-        }
-      }
-
-      if (remaining < 0) {
-        return false
-      }
-    }
-  }
-
-  return true
-}
-
-const reusableStamp = (
-  projection: 'workspace' | 'tasks',
-  version: ReturnType<typeof projectionVersion.current>,
-  result: Parameters<typeof withinProjectionBudget>[0],
-) => {
-  if (!withinProjectionBudget(result)) {
-    return null
-  }
-
-  const hasActiveRuns =
-    result._tag === 'WorkspaceSnapshot' &&
-    result.value?.rows.some((row) => row.settledKind === 'Active')
-
-  const stampOf = (sample: typeof version) =>
-    hasActiveRuns ? (sample.activeStamp ?? sample.stamp) : sample.stamp
-
-  const stamp = stampOf(version)
-
-  return stampOf(projectionVersion.current(projection)) === stamp ? stamp : null
-}
-
-const workspaceResponse = (
-  id: number,
-  value: WorkspaceSnapshotData | null,
-  stamp: string | null,
-  revision: string | undefined,
-): WorkerResponse => ({
-  id,
-  _tag: 'WorkspaceSnapshot',
-  stamp,
-  value: stamp && revision && value?.checkpoint ? { ...value, revision } : value,
-})
-
-const readProjection = (
+const readTasks = (
   db: Database,
-  request: Extract<WorkerRequest, { readonly _tag: 'WorkspaceSnapshot' | 'TaskProgress' }>,
+  { id, stamp, threads }: Extract<WorkerRequest, { readonly _tag: 'TaskProgress' }>,
 ): WorkerResponse => {
-  const { id } = request
-
-  if (request._tag === 'TaskProgress' && request.threads !== null) {
+  if (threads !== null) {
     return {
       id,
       _tag: 'TaskProgress',
       stamp: null,
-      value: readTaskProgressWorker(db, queryCache, request.threads),
+      value: readTaskProgressWorker(db, queryCache, threads),
     }
   }
 
-  const projection = request._tag === 'WorkspaceSnapshot' ? 'workspace' : 'tasks'
-  const version = projectionVersion.current(projection)
+  const version = projectionVersion.current('tasks')
 
-  if (request.stamp === version.stamp || request.stamp === version.activeStamp) {
+  if (stamp === version.stamp) {
     return { id, _tag: 'Unchanged' }
   }
 
-  const result =
-    request._tag === 'WorkspaceSnapshot'
-      ? { _tag: request._tag, value: readWorkspaceSnapshotWorker(db, queryCache) }
-      : { _tag: request._tag, value: readTaskProgressWorker(db, queryCache, null) }
+  const value = readTaskProgressWorker(db, queryCache, null)
 
-  const reusable = reusableStamp(projection, version, result)
+  const reusable =
+    value !== null &&
+    projectionBytes(value, taskBudgetBytes) <= taskBudgetBytes &&
+    projectionVersion.current('tasks').stamp === version.stamp
 
-  return result._tag === 'WorkspaceSnapshot'
-    ? workspaceResponse(id, result.value, reusable, version.revision)
-    : { ...result, id, stamp: reusable }
+  return { id, _tag: 'TaskProgress', stamp: reusable ? version.stamp : null, value }
+}
+
+const stableStamps = (before: ReturnType<typeof projectionVersion.current>): WorkspaceStamps => {
+  const after = projectionVersion.current('workspace')
+
+  return {
+    stamp: after.stamp === before.stamp ? before.stamp : null,
+    activeStamp: after.activeStamp === before.activeStamp ? before.activeStamp : null,
+    revision: before.journal?.revision,
+  }
+}
+
+const readWorkspace = (
+  db: Database,
+  { id, stamp, after }: Extract<WorkerRequest, { readonly _tag: 'WorkspaceSnapshot' }>,
+): WorkerResponse => {
+  const version = projectionVersion.current('workspace')
+
+  if (stamp === version.stamp || stamp === version.activeStamp) {
+    return { id, _tag: 'Unchanged' }
+  }
+
+  const covered = after?.schema === version.journal?.schema ? after : null
+  const result = readWorkspaceSnapshotWorker(db, queryCache, covered)
+  const stamps = stableStamps(version)
+
+  if (!result) {
+    return { id, _tag: 'WorkspaceSnapshot', stamps, value: null, size: null }
+  }
+
+  if (result._tag === 'WorkspaceChanges') {
+    return { id, stamps, ...result }
+  }
+
+  const { schema, snapshot } = result
+  const bytes = workspaceBytes(snapshot)
+
+  return {
+    id,
+    _tag: 'WorkspaceSnapshot',
+    stamps,
+    value: snapshot,
+    size: bytes <= workspaceBudgetBytes ? { schema, bytes } : null,
+  }
 }
 
 const readLookups = (
@@ -372,8 +346,9 @@ const dispatchRequest = async (request: WorkerRequest): Promise<WorkerResponse> 
         value: executeValues(db, request.text, request.params, request.safeIntegers),
       }
     case 'TaskProgress':
+      return readTasks(db, request)
     case 'WorkspaceSnapshot':
-      return readProjection(db, request)
+      return readWorkspace(db, request)
     case 'Append':
       return {
         id: request.id,

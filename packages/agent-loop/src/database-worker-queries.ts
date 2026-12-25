@@ -7,13 +7,19 @@ import { Schema } from 'effect'
 import { workspaceListRow } from './database-protocol.ts'
 import type {
   TaskProgressRow,
+  WorkspaceBaseCursor,
   WorkspaceSnapshotData,
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
 import { openTaskRunsSql, threadTaskProgressSql, workerTaskMode } from './open-task-runs.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
-import { latestWorkspaceChange } from './workspace-change-journal.ts'
+import {
+  changedKeysSql,
+  completeChanges,
+  latestWorkspaceChange,
+  replayDistance,
+} from './workspace-change-journal.ts'
 
 type TaskCache = {
   schemaVersion: number
@@ -256,6 +262,11 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
   `
 }
 
+const changedThreadsSql = (threadsSql: string) => `
+  WITH threads AS (SELECT * FROM main.threads WHERE id IN (SELECT value FROM json_each(?)))
+  SELECT * FROM (${threadsSql})
+`
+
 const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): WorkspaceCache => {
   const version = schemaVersion(db)
 
@@ -290,37 +301,73 @@ const readCheckpoint = (db: Database) => {
 export const readWorkspaceCheckpoint = (db: Database, cache: WorkerQueryCache) =>
   resolveWorkspaceCache(db, cache).tables.journal ? readCheckpoint(db) : undefined
 
+const readChangedThreads = (
+  db: Database,
+  { schemaVersion: schema, threadsSql }: WorkspaceCache,
+  checkpoint: WorkspaceCheckpoint | undefined,
+  after: WorkspaceBaseCursor | null,
+) => {
+  if (!checkpoint || threadsSql === null || after?.schema !== schema) {
+    return null
+  }
+
+  const distance = replayDistance(checkpoint, after.checkpoint)
+
+  if (!distance) {
+    return null
+  }
+
+  const changes = completeChanges(
+    db
+      .query<unknown, [number, number]>(changedKeysSql)
+      .all(checkpoint.sequence - distance, checkpoint.sequence),
+    distance,
+  )
+
+  if (!changes || changes.some(({ kind }) => kind !== 'Thread')) {
+    return null
+  }
+
+  const changed = changes.map(({ id }) => id)
+
+  const rows = db
+    .query<WorkspaceThreadRow, [string]>(changedThreadsSql(threadsSql))
+    .all(JSON.stringify(changed))
+
+  return { changed, rows: rows.map(workspaceListRow), checkpoint }
+}
+
 export const readWorkspaceSnapshotWorker = (
   db: Database,
   cache: WorkerQueryCache,
-): WorkspaceSnapshotData | null => {
-  db.run('BEGIN')
-
-  try {
+  after: WorkspaceBaseCursor | null,
+) =>
+  db.transaction(() => {
     const entry = resolveWorkspaceCache(db, cache)
 
     if (entry.tables.events && !entry.tables.workspaceState) {
-      db.run('COMMIT')
-
       return null
     }
+
+    const checkpoint = entry.tables.journal ? readCheckpoint(db) : undefined
 
     const starts =
       entry.startsSql === null ? [] : db.query<WorkspaceStartRow, []>(entry.startsSql).all()
 
+    const changes = readChangedThreads(db, entry, checkpoint, after)
+
+    if (changes) {
+      return { _tag: 'WorkspaceChanges', starts, ...changes } as const
+    }
+
     const rows =
       entry.threadsSql === null ? [] : db.query<WorkspaceThreadRow, []>(entry.threadsSql).all()
 
-    const checkpoint = entry.tables.journal ? readCheckpoint(db) : undefined
-
-    db.run('COMMIT')
-
-    return { starts, rows: rows.map(workspaceListRow), ...(checkpoint && { checkpoint }) }
-  } catch (error) {
-    if (db.inTransaction) {
-      db.run('ROLLBACK')
+    const snapshot: WorkspaceSnapshotData = {
+      starts,
+      rows: rows.map(workspaceListRow),
+      ...(checkpoint && { checkpoint }),
     }
 
-    throw error
-  }
-}
+    return { _tag: 'WorkspaceSnapshot', schema: entry.schemaVersion, snapshot } as const
+  })()

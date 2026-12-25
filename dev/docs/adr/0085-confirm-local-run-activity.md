@@ -32,3 +32,7 @@ Unrelated writes can cause extra work. A change to any local owner invalidates t
 - [SQLite 3.51.0 data version](https://sqlite.org/pragma.html#pragma_data_version)
 - [Server activity tests](../../../apps/server/src/workspace-activity.test.ts)
 - [Projection reuse tests](../../../apps/server/src/workspace-projection-cache.test.ts)
+
+## Notes
+
+- 2026-12-24: [ADR-0111](0111-read-only-the-changed-workspace-rows.md) lets a new list reuse the summary of a single unchanged row. The rules for reusing a complete running list still apply.

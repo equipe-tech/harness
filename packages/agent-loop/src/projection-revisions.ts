@@ -102,14 +102,19 @@ const projectionStamp = (projection: Projection, version: ProjectionVersion) => 
   if (projection === 'workspace' && cursor) {
     const stamp = `${schema}:journal:${cursor.epoch}:${cursor.sequence}`
 
-    return { stamp, revision: stamp, activeStamp: `${stamp}:data:${data}` }
+    return {
+      stamp,
+      activeStamp: `${stamp}:data:${data}`,
+      journal: { schema, revision: stamp },
+    }
   }
 
-  if (projection === 'tasks' && tasks !== undefined && Number.isSafeInteger(tasks) && tasks >= 0) {
-    return { stamp: `${schema}:revision:${tasks}` }
-  }
+  const stamp =
+    projection === 'tasks' && tasks !== undefined && Number.isSafeInteger(tasks) && tasks >= 0
+      ? `${schema}:revision:${tasks}`
+      : `${schema}:data:${data}`
 
-  return { stamp: `${schema}:data:${data}` }
+  return { stamp, activeStamp: stamp }
 }
 
 export const makeProjectionVersion = (
