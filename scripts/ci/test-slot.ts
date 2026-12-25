@@ -1,5 +1,5 @@
 import { Database, SQLiteError } from 'bun:sqlite'
-import { mkdir } from 'node:fs/promises'
+import { chmod, mkdir } from 'node:fs/promises'
 import { availableParallelism, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -26,7 +26,11 @@ export const withTestSlot = async <A>(
   file = userSlot,
   longestWait = longestWaitMilliseconds,
 ): Promise<A> => {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  const directory = dirname(file)
+
+  await mkdir(directory, { recursive: true })
+
+  await chmod(directory, 0o700)
 
   using slot = new Database(file, { create: true })
 
