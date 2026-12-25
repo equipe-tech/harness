@@ -163,7 +163,7 @@ test('gives a read-only worker no way to run a command or patch a file', async (
     /apply_patch|exec_command|write_stdin|background/u,
   )
 
-  expect(worker.systemPrompt).toBe(
+  expect(worker.systemPrompt.replace(/\n\nThis worker started on .*$/u, '')).toBe(
     `${provider.requestAt(0).systemPrompt}\n\n# Worker\n\nYou are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.\n\n# Worker role: reviewer\n\nReview carefully.\n\nYou are a read-only worker. You have no shell and cannot change files. Report what you could not verify.`,
   )
 

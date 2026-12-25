@@ -413,22 +413,20 @@ test('adds workspace settings to a current catalog and keeps its saved projects'
     Effect.runPromise,
   ))
 
-test('gives a worker its own start date after the prompt of its coordinator', async () => {
-  const worker = ThreadId.make('later-worker')
-
-  const saved = await run(
+test('gives a worker its own start date after the prompt of its coordinator', () =>
+  run(
     Effect.gen(function* () {
       const { catalog, id } = yield* fixture
+      const worker = ThreadId.make('later-worker')
 
       yield* TestClock.setTime(Date.UTC(2026, 11, 25, 11))
 
       yield* catalog.prepareWorker(worker, id)
 
-      return yield* catalog.find(worker)
-    }).pipe(Effect.provide(TestClock.layer())),
-  )
+      const saved = yield* catalog.find(worker)
 
-  expect(Option.getOrThrow(saved).systemPrompt).toEndWith(
-    'This worker started on 2026-12-25. An earlier start date above belongs to your coordinator.',
-  )
-})
+      expect(Option.getOrThrow(saved).systemPrompt).toEndWith(
+        'This worker started on 2026-12-25. An earlier start date above belongs to your coordinator.',
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
