@@ -138,8 +138,6 @@ if (!Number.isFinite(reloadEvery)) {
 
 const emit = <Line>(line: Line) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
-const rounded = (milliseconds: number) => Math.round(milliseconds)
-
 const savedTargets = async (database: string | undefined) => {
   if (database === undefined) {
     return []
@@ -247,7 +245,7 @@ const compareHistory = (history: History, checkouts: Checkouts) => {
     compared: differences.compared,
     differences: differences.differences,
     firstDifferences: differences.first,
-    elapsedMs: rounded(performance.now() - started),
+    elapsedMs: Math.round(performance.now() - started),
   }
 
   return { line, samples }
@@ -314,7 +312,7 @@ const main = async () => {
       const generated = performance.now()
       const history = syntheticHistory(name, reference, helpers, inputs)
 
-      return { history, generatedMs: rounded(performance.now() - generated) }
+      return { history, generatedMs: Math.round(performance.now() - generated) }
     }),
   ]
 
@@ -367,7 +365,7 @@ const main = async () => {
     },
     coverage: mergeCoverage(coverages),
     timings: summarizeSamples(overall),
-    elapsedMs: rounded(performance.now() - started),
+    elapsedMs: Math.round(performance.now() - started),
   })
 
   process.exitCode = totals.differences > 0 ? 1 : 0

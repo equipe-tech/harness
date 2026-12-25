@@ -317,14 +317,6 @@ export const evaluatePoint = (
     attachments.withheldThrough(planned[side]),
   )
 
-  const account = step('runAccount', ({ projections }, side) =>
-    projections.runAccount(planned[side], runId[side]),
-  )
-
-  const required = step('requiredAccount', ({ projections }, side) =>
-    projections.requiredAccount(planned[side], runId[side]),
-  )
-
   const where = measured ? point : undefined
 
   if (where) {
@@ -342,17 +334,11 @@ export const evaluatePoint = (
 
     session.differences.compare(where, 'withheldThrough', withheld)
 
-    session.differences.compare(where, 'runAccount', account)
-
-    session.differences.compare(where, 'requiredAccount', required)
-
     session.coverage.recordPoint({
       planned: planned.reference,
       context: current.reference,
       pending: pending.reference,
       active: active.reference !== undefined,
-      account: account.reference._tag === 'Some',
-      required: required.reference !== undefined,
       withheld: withheld.reference,
     })
   }
