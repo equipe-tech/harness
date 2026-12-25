@@ -40,21 +40,17 @@ test('ignores stale folder actions until the server returns matches for the type
       const dialog = OpenFolderDialogNoDeps.pipe(
         Component.provide(
           Layer.mergeAll(
-            GetProjectDefaults.toLayer(
-              Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
+            GetProjectDefaults.toLayer(() =>
+              Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
             ),
-            BrowseFolders.toLayer(
-              Effect.succeed(({ path }) =>
-                path === '/work/zinc' ? Deferred.await(fresh) : Effect.succeed(folders),
-              ),
+            BrowseFolders.toLayer(({ path }) =>
+              path === '/work/zinc' ? Deferred.await(fresh) : Effect.succeed(folders),
             ),
-            AddProject.toLayer(
-              Effect.succeed(({ path }) => {
-                added.push(path)
+            AddProject.toLayer(({ path }) => {
+              added.push(path)
 
-                return Effect.succeed({ name: 'zinc', path })
-              }),
-            ),
+              return Effect.succeed({ name: 'zinc', path })
+            }),
           ),
         ),
       )
@@ -115,24 +111,20 @@ test('adds the folder that the typed name starts and refuses a path without fold
   const dialog = OpenFolderDialogNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
+        GetProjectDefaults.toLayer(() =>
+          Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
         ),
-        BrowseFolders.toLayer(
-          Effect.succeed(({ path }) => {
-            const typed = path.slice(path.lastIndexOf('/') + 1)
+        BrowseFolders.toLayer(({ path }) => {
+          const typed = path.slice(path.lastIndexOf('/') + 1)
 
-            return Effect.succeed(folders.filter(({ name }) => name.startsWith(typed)))
+          return Effect.succeed(folders.filter(({ name }) => name.startsWith(typed)))
+        }),
+        AddProject.toLayer(({ path }) =>
+          Effect.sync(() => {
+            added.push(path)
+
+            return { name: 'ledger', path }
           }),
-        ),
-        AddProject.toLayer(
-          Effect.succeed(({ path }) =>
-            Effect.sync(() => {
-              added.push(path)
-
-              return { name: 'ledger', path }
-            }),
-          ),
         ),
       ),
     ),
@@ -175,11 +167,11 @@ test('asks for a typed path when the default folder is unreadable and browses th
   const dialog = OpenFolderDialogNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.fail(WorkspaceError.make({ reason: 'Unavailable' }))),
+        GetProjectDefaults.toLayer(() =>
+          Effect.fail(WorkspaceError.make({ reason: 'Unavailable' })),
         ),
-        BrowseFolders.toLayer(Effect.succeed(() => Effect.succeed(folders))),
-        AddProject.toLayer(Effect.succeed(() => Effect.never)),
+        BrowseFolders.toLayer(() => Effect.succeed(folders)),
+        AddProject.toLayer(() => Effect.never),
       ),
     ),
   )

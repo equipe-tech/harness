@@ -1,5 +1,5 @@
 import { Record, Schema } from 'effect'
-import { UiSchema } from 'effect/ui'
+import { Mount, UiSchema } from 'effect/ui'
 import type { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Toggle } from 'effect/ui/kit'
@@ -7,7 +7,10 @@ import { Toggle } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { highlightCode } from '../code-highlight.ts'
+import { codeLanguage, codeLines, codeSource } from '../code-colors.ts'
+import type { ColoredCode } from '../code-colors.ts'
+import { ColoredSources, HighlightCode } from '../code-highlight.ts'
+import { overlappingCode } from '../colored-code.ts'
 import { CopyButton } from './CopyButton.ts'
 
 const WrappedCode = Schema.Struct({ language: Schema.NullOr(Schema.String), code: Schema.String })
@@ -37,7 +40,6 @@ export const CodeWraps = Html.component({
 const CodeBlockProps = Schema.Struct({
   ...WrappedCode.fields,
   block: Schema.optionalKey(Schema.String),
-  streaming: Schema.optionalKey(Schema.Boolean),
 })
 
 export const wrapReads = { wrapped: { owner: CodeWraps, optional: true } } as const
@@ -81,35 +83,47 @@ export const codeWrap = <M>(
 
 const CodeBlockMessage = UiSchema.TaggedEnum({
   ToggledLineWrap: { pressed: Schema.Boolean },
+  HighlightedSource: { colored: ColoredSources },
 })
 
-const highlightedCode = <M>(
-  h: Html.H<M>,
-  language: string | null,
-  code: string,
-  streaming: boolean,
-) => {
-  const lines = highlightCode(language ?? undefined, code.replace(/\n$/u, ''), streaming)
+const highlightInput = ({ language: name, code }: typeof CodeBlockProps.Type) => {
+  const language = codeLanguage(name) ?? null
+  const source = code.replace(/\n$/u, '')
 
-  return h.code.children(
-    lines.flatMap((line, index) => [
+  return { language, sources: [language === null ? source : codeSource(source)] }
+}
+
+const highlightedCode = <M>(h: Html.H<M>, source: string, colored: ColoredCode | undefined) =>
+  h.code.children(
+    codeLines(source, colored).flatMap((line, index) => [
       index > 0 && '\n',
       ...line.map(({ text, syntax }) =>
         syntax === undefined ? text : h.span.class(syntax).children(text),
       ),
     ]),
   )
-}
 
 export const CodeBlock = Html.component({
   name: 'CodeBlock',
   props: CodeBlockProps,
   reads: wrapReads,
-  model: Schema.Struct({ wrapLines: Schema.Boolean }),
+  model: Schema.Struct({ wrapLines: Schema.Boolean, colored: ColoredSources }),
   message: CodeBlockMessage,
 }).make({
-  init: () => ({ wrapLines: false }),
+  init: ($) => {
+    const { language, sources } = highlightInput($.props)
+
+    return {
+      wrapLines: false,
+      colored:
+        language === null
+          ? []
+          : sources.flatMap((source) => overlappingCode(language, source) ?? []),
+    }
+  },
   update: {
+    HighlightedSource: ($, { colored }) =>
+      colored[0] === $.model.colored[0] ? $.model : $.evolve({ colored }),
     ToggledLineWrap: ($, { pressed }) => {
       const { block } = $.props
 
@@ -121,7 +135,10 @@ export const CodeBlock = Html.component({
     },
   },
   view: (h, model) => {
-    const { language, code, streaming } = h.props
+    const { language, code } = h.props
+    const input = highlightInput(h.props)
+    const [source = ''] = input.sources
+    const colored = model.colored.find((known) => known.language === input.language)
     const wrap = codeWrap(h, h.props, model.wrapLines, CodeBlockMessage.ToggledLineWrap)
 
     return h.div
@@ -135,7 +152,13 @@ export const CodeBlock = Html.component({
               .class('code-block-actions')
               .children(wrap.toggle, CopyButton(h, { key: 'copy', props: { text: code } })),
           ),
-        wrap.pre.children(h.lazy(highlightedCode, language, code, streaming === true)),
+        wrap.pre
+          .onMount(
+            HighlightCode(input).pipe(
+              Mount.map((result) => CodeBlockMessage.HighlightedSource({ colored: result })),
+            ),
+          )
+          .children(h.lazy(highlightedCode, source, colored)),
       )
   },
 })

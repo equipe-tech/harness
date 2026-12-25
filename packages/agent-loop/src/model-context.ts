@@ -25,8 +25,6 @@ type HistoryCut = Pick<
 
 type Owners = ReadonlyMap<string, ToolCallId>
 
-export { latestCompaction }
-
 const heldOwners = (tools: ModelToolHistory, facts: HistoryFacts): Owners => {
   const owners = new Map(tools.held)
 

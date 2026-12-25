@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { startupReply } from './startup-reply.ts'
 
-const setup = () => {
+const setup = (paired = Promise.resolve()) => {
   const events = new Array<string>()
   const decision = Promise.withResolvers<boolean>()
 
@@ -10,7 +10,10 @@ const setup = () => {
     waiting: () => events.push('waiting'),
     connect: async () => {
       events.push('pair')
+
+      await paired
     },
+    connected: () => events.push('connected'),
     quit: async () => {
       events.push('quit')
     },
@@ -37,7 +40,26 @@ test('a managed startup waits for the next reply without requesting a restart', 
 
   await reply(JSON.stringify({ link: '/pair', socket: '/next', owned: false, upgrade: false }))
 
-  expect(events).toEqual(['waiting', 'pair'])
+  expect(events).toEqual(['waiting', 'pair', 'connected'])
+})
+
+test('a connection is complete only after its page has loaded', async () => {
+  const paired = Promise.withResolvers<void>()
+  const { events, reply } = setup(paired.promise)
+
+  const pending = reply(
+    JSON.stringify({ link: '/pair', socket: '/open', owned: false, upgrade: false }),
+  )
+
+  await Promise.resolve()
+
+  expect(events).toEqual(['pair'])
+
+  paired.resolve()
+
+  await pending
+
+  expect(events).toEqual(['pair', 'connected'])
 })
 
 test('declining a pending upgrade quits without restarting or opening the old pairing link', async () => {
@@ -73,4 +95,8 @@ test('retrying an inspection requests a fresh connection without authorizing a r
   await reply(JSON.stringify({ inspectionFailed: true }))
 
   expect(events).toEqual(['confirm connect', 'connect'])
+
+  await reply(JSON.stringify({ link: '/pair', socket: '/open', owned: false, upgrade: false }))
+
+  expect(events).toEqual(['confirm connect', 'connect', 'pair', 'connected'])
 })

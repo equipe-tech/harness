@@ -155,7 +155,7 @@ Use an external checkout of [DolphinBench](https://github.com/mem0ai/dolphinbenc
 bun dev/scripts/dolphin-retrieval.ts "$checkout"
 ```
 
-The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and any local ranking projection. A separate no-match lookup checks that saved postings can answer without loading payloads.
+The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and the ranking. A separate no-match lookup checks that saved postings can answer without loading payloads.
 
 - `any` counts tasks with at least one required fact linked to a returned session. `all` counts tasks where every required fact has such a link. `found` and `total` count required facts across tasks. Multiple events from the same session cannot increase the score for a fact.
 - `buildMs` measures the first store search after seeding. `indexBytes` measures the increase in SQLite page count times page size. It excludes temporary files and WAL traffic. `lookupMs` covers only the individual retrieval operation.
@@ -252,7 +252,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`. It checks only the checked-out commit, so push one ref at a time. Deleting remote branches runs no checks.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.

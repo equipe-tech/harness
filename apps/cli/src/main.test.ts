@@ -314,20 +314,6 @@ const startStreamingThread = async (state: string) => {
   }
 }
 
-const observeConcurrency = async ({
-  child,
-  id,
-  ending,
-}: Awaited<ReturnType<typeof startStreamingThread>>) => {
-  process.kill(-child.pid, 'SIGINT')
-
-  const cancelled = await ending
-
-  const history = await readHistory(filename, id)
-
-  return { cancelled, history }
-}
-
 const observeCancellationFailure = async () => {
   const state = join(home, 'cancel-write-failure')
   const database = join(state, '.harness', 'threads.sqlite')
@@ -358,6 +344,7 @@ const observeCancellationFailure = async () => {
 }
 
 const sharedState = join(home, 'shared')
+const sharedDatabase = join(sharedState, '.harness', 'threads.sqlite')
 let sharedServerPromise: Promise<Awaited<ReturnType<typeof serve>>> | undefined
 
 const ensureSharedServer = () => {
@@ -1138,15 +1125,13 @@ describe('unavailable saved directory', () => {
   scheduleScenario(async () => {
     await ensureSharedServer()
 
-    const { id, catalog, store } = await seedThread(sharedState, 'claude-opus-5-6', directory)
+    const { id, catalog } = await seedThread(sharedState, 'claude-opus-5-6', directory)
 
     resumed = await result(
       start(sharedState, other, ['--thread', id, '--thinking', 'high', 'new input']),
     )
 
-    history = await Effect.runPromise(
-      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
-    )
+    history = await readHistory(sharedDatabase, id)
 
     saved = await Effect.runPromise(
       ThreadCatalog.use((service) => service.find(id)).pipe(Effect.provide(catalog)),
@@ -1220,9 +1205,7 @@ describe('an interrupt before the recovered input has a run', () => {
       }),
     })
 
-    history = await Effect.runPromise(
-      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
-    )
+    history = await readHistory(sharedDatabase, id)
   })
 
   test('cancels the run that accepts the input and exits with 130', () => {
@@ -1246,13 +1229,11 @@ describe('open run recovery', () => {
   scheduleScenario(async () => {
     await ensureSharedServer()
 
-    const { id, store } = await seedOpenRun(sharedState, 'claude-opus-5-6')
+    const { id } = await seedOpenRun(sharedState, 'claude-opus-5-6')
 
     recovered = await result(start(sharedState, other, ['--thread', id]))
 
-    history = await Effect.runPromise(
-      ThreadStore.use((service) => service.read(id)).pipe(Effect.provide(store)),
-    )
+    history = await readHistory(sharedDatabase, id)
   })
 
   test('resumes the same open run without queuing new input', () => {
@@ -1275,30 +1256,34 @@ describe('open run recovery', () => {
 })
 
 describe('active thread', () => {
-  let streaming: Awaited<ReturnType<typeof startStreamingThread>>
-  let concurrency: Awaited<ReturnType<typeof observeConcurrency>>
+  let cancelled: Awaited<ReturnType<typeof result>>
+  let history: ReadonlyArray<ThreadEvent>
 
   scheduleScenario(async () => {
-    streaming = await startStreamingThread(concurrencyHome)
+    const { child, id, ending, server } = await startStreamingThread(concurrencyHome)
 
     try {
-      concurrency = await observeConcurrency(streaming)
-    } finally {
-      stop(streaming.child)
+      process.kill(-child.pid, 'SIGINT')
 
-      await streaming.server.close()
+      cancelled = await ending
+
+      history = await readHistory(filename, id)
+    } finally {
+      stop(child)
+
+      await server.close()
     }
   })
 
   test('cancels the run on the server before exiting with 130 on SIGINT', () => {
-    expect(concurrency.cancelled).toMatchObject({
+    expect(cancelled).toMatchObject({
       code: 130,
       out: '',
       err: expect.stringContaining('Run cancelled.'),
     })
 
-    expect(concurrency.cancelled.err).toContain(' | Responses: 0 | ')
-    expect(concurrency.history.at(-1)?._tag).toBe('RunCancelled')
+    expect(cancelled.err).toContain(' | Responses: 0 | ')
+    expect(history.at(-1)?._tag).toBe('RunCancelled')
   })
 })
 

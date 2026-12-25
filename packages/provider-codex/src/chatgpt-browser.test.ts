@@ -152,7 +152,6 @@ test('exchanges the advertised browser redirect with PKCE and signs in again on 
 
   expect(observed.firstResult).toMatchObject(
     Exit.succeed({
-      _tag: 'SignedIn',
       accountId: 'acct-test',
       expiresAt: DateTime.makeUnsafe(600_000),
     }),

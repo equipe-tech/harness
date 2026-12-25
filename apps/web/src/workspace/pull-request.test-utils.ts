@@ -2,9 +2,11 @@ import { ThreadId } from '@harness/contracts/ids'
 import type {
   LinkedPullRequest,
   PullRequest,
+  PullRequestBadge,
   PullRequestLayer,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 export const commit = (character: string) => character.repeat(40)
 
@@ -76,5 +78,45 @@ export const environment = (change: Partial<ThreadEnvironment> = {}): ThreadEnvi
   checked: true,
   merge: null,
   hold: null,
+  ...change,
+})
+
+export const badge = (change: Partial<PullRequestBadge> = {}): PullRequestBadge => ({
+  id: ThreadId.make('alpha'),
+  number: 236,
+  state: 'Open',
+  checks: 'Passing',
+  attention: null,
+  review: 'None',
+  merge: 'Clean',
+  failing: 0,
+  running: 0,
+  passed: 0,
+  blocker: null,
+  stale: false,
+  others: 0,
+  ...change,
+})
+
+export const pullRequestDetail = (
+  { pullRequest }: LinkedPullRequest,
+  change: Partial<PullRequestDetail> = {},
+): PullRequestDetail => ({
+  pullRequest,
+  author: 'nothingrotf',
+  createdAt: 0,
+  body: '',
+  ended: null,
+  behindBy: 0,
+  reviewers: [],
+  suggested: [],
+  comments: 0,
+  openConversations: 0,
+  activity: [],
+  omitted: false,
+  autoMerge: null,
+  canAutoMerge: false,
+  canReopen: false,
+  canDeleteBranch: false,
   ...change,
 })

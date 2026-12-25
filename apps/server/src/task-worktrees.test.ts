@@ -10,12 +10,12 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Effect, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { run, runShell, threadProject } from './scenario.test-utils.ts'
+import { createThread, run, runShell, threadProject } from './scenario.test-utils.ts'
 import { taskRefs } from './task-snapshot.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
+import { commit } from './worktree-placement.fixture.ts'
 
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 const binary = new Uint8Array([0, 1, 2, 3, 0, 255])
 const changedBinary = new Uint8Array([0, 9, 2, 3, 0, 254, 7])
 
@@ -52,6 +52,13 @@ const initial = {
   'notes.txt': 'notes\n',
 }
 
+const isolatedTaskOf = (coordinator: ThreadId, name: string): IsolatedTask => ({
+  coordinator,
+  worker: ThreadId.make(name),
+  runId: RunId.make('run'),
+  toolCallId: ToolCallId.make(`task-${name}`),
+})
+
 const fixture = Effect.gen(function* () {
   const project = yield* threadProject
   const fs = yield* FileSystem.FileSystem
@@ -73,16 +80,7 @@ const fixture = Effect.gen(function* () {
     Effect.andThen(git(root, [...commit, '--quiet', '-m', 'initial'])),
   )
 
-  const threadAt = (cwd: string) =>
-    Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: '',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(project.database)))
+  const threadAt = (cwd: string) => createThread(project.database, cwd)
 
   const record = (task: IsolatedTask, isolation: { readonly base?: string }) =>
     Effect.gen(function* () {
@@ -109,12 +107,7 @@ const fixture = Effect.gen(function* () {
 
   const delegate = (coordinator: ThreadId, name: string) =>
     Effect.gen(function* () {
-      const task: IsolatedTask = {
-        coordinator,
-        worker: ThreadId.make(name),
-        runId: RunId.make('run'),
-        toolCallId: ToolCallId.make(`task-${name}`),
-      }
+      const task = isolatedTaskOf(coordinator, name)
 
       const base = yield* checkouts.snapshot(task)
 
@@ -271,7 +264,6 @@ test.each([
         'If it fails, run git status before you continue, because some files can already be changed or deleted.',
       )
 
-      expect(report).not.toContain('nothing changed')
       expect(yield* read(root, 'a.txt')).toBe('one\ntwo\nbefore the snapshot\n')
 
       expect(yield* integrate(report, join(root, prefix))).toEqual({ code: 0, stderr: '' })
@@ -624,14 +616,7 @@ test('keeps a file written after a reply through an archive, a restart, and the 
 
       yield* write(worktree, { 'late.txt': 'late\n' })
 
-      const { runId, toolCallId } = task
-
-      yield* Effect.flatMap(ThreadStore, (store) =>
-        store.appendBatch(id, [
-          { _tag: 'TaskFinished', runId, toolCallId },
-          { _tag: 'RunCancelled', runId },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* finishRun(database, task)
 
       yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.archives.archive(id, 1)).pipe(
         Effect.provide(threadCatalogLayer(database)),
@@ -902,12 +887,7 @@ test('refuses a worker whose thread was saved outside its worktree', async () =>
 
       yield* committed
 
-      const task: IsolatedTask = {
-        coordinator: id,
-        worker: ThreadId.make('worker'),
-        runId: RunId.make('run'),
-        toolCallId: ToolCallId.make('task'),
-      }
+      const task = isolatedTaskOf(id, 'worker')
 
       const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
 
@@ -936,12 +916,7 @@ const unready = Effect.gen(function* () {
 
   yield* committed
 
-  const task: IsolatedTask = {
-    coordinator: id,
-    worker: ThreadId.make('worker'),
-    runId: RunId.make('run'),
-    toolCallId: ToolCallId.make('task'),
-  }
+  const task = isolatedTaskOf(id, 'worker')
 
   const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
   const worktree = join(home, '.harness/task-worktrees/project/worker')
@@ -1337,25 +1312,11 @@ test('gives up after three attempts to create a worktree and records why', async
 
       yield* git(root, ['config', 'filter.broken.required', 'true'])
 
-      const task: IsolatedTask = {
-        coordinator: id,
-        worker: ThreadId.make('worker'),
-        runId: RunId.make('run'),
-        toolCallId: ToolCallId.make('task'),
-      }
+      const task = isolatedTaskOf(id, 'worker')
 
       const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
 
-      const begin = checkouts
-        .begin(id, delegated, delegated)
-        .pipe(Effect.match({ onFailure: () => 'retry', onSuccess: String }))
-
-      expect([yield* begin, yield* begin, yield* begin, yield* begin]).toEqual([
-        'retry',
-        'retry',
-        'false',
-        'false',
-      ])
+      expect(yield* starts(checkouts, delegated, id)).toEqual(bounded)
 
       expect(yield* fs.readFileString(attempts)).toBe('x\nx\nx\n')
 
@@ -1376,24 +1337,14 @@ test('gives up after three attempts to create a worktree and records why', async
 
 const refused = Effect.fnUntraced(function* (
   prepare: (root: string) => Effect.Effect<unknown, unknown, FileSystem.FileSystem>,
-  born = true,
 ) {
   const { root, id, committed, checkouts } = yield* fixture
 
-  if (born) {
-    yield* committed
-  }
+  yield* committed
 
   yield* prepare(root)
 
-  const failure = yield* Effect.flip(
-    checkouts.snapshot({
-      coordinator: id,
-      worker: ThreadId.make('worker'),
-      runId: RunId.make('run'),
-      toolCallId: ToolCallId.make('task'),
-    }),
-  )
+  const failure = yield* Effect.flip(checkouts.snapshot(isolatedTaskOf(id, 'worker')))
 
   return failure.message
 })

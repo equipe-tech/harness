@@ -1,42 +1,21 @@
 import { expect, test } from 'bun:test'
 
-import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { ChipTarget, emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
 import type { FieldChange } from './ChipEditor.ts'
+import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
-const choices: NewChat = {
-  quotas: {},
-  host: 'fixture',
-  projects: [{ name: 'fixture', path: '/fixture' }],
-  models: [
-    {
-      id: 'sol',
-      name: 'Sol',
-      provider: 'Codex',
-      thinkingLevels: ['low', 'high'],
-      speeds: ['standard'],
-    },
-  ],
-  accounts: [],
-  model: 'sol',
-  thinking: 'low',
-  speed: 'standard',
-}
-
-const checkout: ProjectCheckout = {
-  project: '/fixture',
-  current: null,
-  branches: [],
-  worktrees: [],
-}
-
-const props = { project: null, live: true, models: noModelPreferences, skillsInSlashMenu: true }
+const opened = (skillsInSlashMenu = true) =>
+  HtmlScene.start(NewChatNoDeps, { ...newChatProps, skillsInSlashMenu })
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', fixtureCheckout)
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
 
 const edited = (text: string): FieldChange => ({
   _tag: 'Edited',
@@ -50,12 +29,7 @@ const rows = HtmlLocator.role('option')
 test('warns while the draft holds the 10,000 character limit', () => {
   const notice = HtmlLocator.role('alert')
 
-  HtmlScene.start(NewChatNoDeps, props)
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+  opened()
     .mounted(ChipEditor, edited('a'.repeat(10_000)))
     .expect(notice)
     .toHaveText('Messages are limited to 10,000 characters. Text beyond that is not added.')
@@ -65,12 +39,7 @@ test('warns while the draft holds the 10,000 character limit', () => {
 })
 
 test('lists only the commands that apply to a new chat and runs one at once', () => {
-  HtmlScene.start(NewChatNoDeps, props)
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+  opened()
     .mounted(ChipEditor, edited('/'))
     .loaded('skills', [])
     .expect(rows)
@@ -92,12 +61,7 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
 })
 
 test('lists only commands on / and loads no skills when skills are off the slash menu', () => {
-  const view = HtmlScene.start(NewChatNoDeps, { ...props, skillsInSlashMenu: false })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+  const view = opened(false)
     .mounted(ChipEditor, edited('/st'))
     .expect(Locator.text('No matching command', { exact: true }))
     .toExist()
@@ -109,13 +73,7 @@ test('searches the files of the chosen project on @ and creates the chat with th
   const path = 'src/schema.sql'
   const label = `@${path}`
 
-  const view = HtmlScene.start(NewChatNoDeps, props)
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
-    .mounted(ChipEditor, edited('Check @sch'))
+  const view = opened().mounted(ChipEditor, edited('Check @sch'))
 
   expect(view.queryInfo.find(({ name }) => name === 'files')?.args).toEqual({
     scope: { _tag: 'NewChat', project: '/fixture', checkout: { _tag: 'Current' } },
@@ -148,13 +106,7 @@ test('searches the files of the chosen project on @ and creates the chat with th
 test('lists the skills of the chosen project after Commands and creates the chat with the picked skill', () => {
   const label = '/testing'
 
-  const view = HtmlScene.start(NewChatNoDeps, props)
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
-    .mounted(ChipEditor, edited('Use /te'))
+  const view = opened().mounted(ChipEditor, edited('Use /te'))
 
   expect(view.queryInfo.find(({ name }) => name === 'skills')?.args).toEqual({
     scope: { _tag: 'NewChat', project: '/fixture', checkout: { _tag: 'Current' } },
@@ -205,12 +157,7 @@ test('lists the skills of the chosen project after Commands and creates the chat
 test('lists only the skills of the chosen project on $ and picks the active one', () => {
   const label = '/testing'
 
-  HtmlScene.start(NewChatNoDeps, props)
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+  opened()
     .mounted(ChipEditor, edited('$'))
     .loaded('skills', [
       { name: 'testing', description: 'Choose test layers', source: 'Project' },

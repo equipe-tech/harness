@@ -15,7 +15,7 @@ import type { HttpClientResponse } from 'effect/http'
 
 import type { SignedOut, SignInFailed } from './chatgpt-auth-error.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
-import type { ChatGptAccess } from './chatgpt-auth.ts'
+import type { ChatGptAccess, SignedIn } from './chatgpt-auth.ts'
 import { codexModels } from './codex-models.ts'
 import { codexQuota, probeUsage } from './codex-usage.ts'
 import { ChatGptAccountId } from './credential-store.ts'
@@ -30,6 +30,12 @@ const httpDeadline = '30 seconds'
 class Unauthorized extends Data.TaggedError('Unauthorized')<{
   readonly response: HttpClientResponse.HttpClientResponse
 }> {}
+
+const providerAccount = ({ accountId, email }: SignedIn) => ({
+  provider: 'Codex' as const,
+  id: accountId,
+  label: email ?? accountId,
+})
 
 const accountError = (error: SignInFailed | SignedOut | StoreUnavailable) =>
   new ProviderError({
@@ -189,14 +195,7 @@ const makeProvider = Effect.gen(function* () {
                 : { url: prompt.url, code: Redacted.value(prompt.userCode) },
             ),
         })
-        .pipe(
-          Effect.map(({ accountId, email }) => ({
-            provider: 'Codex' as const,
-            id: accountId,
-            label: email ?? accountId,
-          })),
-          Effect.mapError(accountError),
-        ),
+        .pipe(Effect.map(providerAccount), Effect.mapError(accountError)),
     setDefault: (account) =>
       auth.setDefault(ChatGptAccountId.make(account)).pipe(Effect.mapError(accountError)),
     signOut: (account) =>
@@ -209,13 +208,7 @@ const makeProvider = Effect.gen(function* () {
     accountControls: [accountControl],
     accounts: () =>
       auth.accounts.pipe(
-        Effect.map((accounts) =>
-          accounts.map(({ accountId, email }) => ({
-            provider: 'Codex' as const,
-            id: accountId,
-            label: email ?? accountId,
-          })),
-        ),
+        Effect.map((accounts) => accounts.map(providerAccount)),
         Effect.mapError(
           (error) =>
             new ProviderError({

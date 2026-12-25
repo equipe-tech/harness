@@ -1,6 +1,5 @@
-#!/usr/bin/env bun
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 export type Suite = 'core' | 'browser'
 
@@ -141,10 +140,7 @@ const suiteFiles = (suite: Suite): ReadonlyArray<string> =>
     suite === 'browser' ? isBrowserTest(path) : !isBrowserTest(path),
   )
 
-const transpilers = {
-  ts: new Bun.Transpiler({ loader: 'ts' }),
-  tsx: new Bun.Transpiler({ loader: 'tsx' }),
-}
+const transpiler = new Bun.Transpiler({ loader: 'ts' })
 
 const relativeModuleLiteral = /['"`](\.{1,2}\/[^'"`\s]+\.(?:[cm]?[jt]sx?|json))['"`]/gu
 
@@ -152,14 +148,6 @@ const workspaceModuleLiteral =
   /['"`]((?:apps|packages|scripts|dev)\/[^'"`\s]+\.(?:[cm]?[jt]sx?|json))['"`]/gu
 
 const siblingModuleLiteral = /['"`]([^'"`\s/]+\.[cm]?[jt]sx?)['"`]/gu
-
-const isWorkspaceSpecifier = (specifier: string) =>
-  specifier === '.' ||
-  specifier === '..' ||
-  specifier.startsWith('./') ||
-  specifier.startsWith('../') ||
-  specifier.startsWith('#') ||
-  specifier.startsWith('@harness/')
 
 type PackageExports = {
   readonly directory: string
@@ -221,25 +209,10 @@ const matchPattern = (entries: Readonly<Record<string, string>>, key: string) =>
   return undefined
 }
 
-const resolveFilePath = (candidate: string): string | undefined => {
-  const extensions = ['', '.ts', '.tsx', '.js', '.jsx', '.json', '/index.ts', '/index.tsx']
-
-  for (const extension of extensions) {
-    const full = join(root, `${candidate}${extension}`)
-
-    if (existsSync(full) && !statSync(full).isDirectory()) {
-      return relative(root, full)
-    }
-  }
-
-  return undefined
-}
+const resolveFilePath = (path: string): string | undefined =>
+  existsSync(join(root, path)) ? path : undefined
 
 const resolveFrom = (specifier: string, from: string): string | undefined => {
-  if (!isWorkspaceSpecifier(specifier)) {
-    return undefined
-  }
-
   if (specifier.startsWith('.')) {
     return resolveFilePath(join(dirname(from), specifier))
   }
@@ -267,7 +240,10 @@ const resolveFrom = (specifier: string, from: string): string | undefined => {
 }
 
 const explicitDependencies = new Map<string, ReadonlyArray<string>>([
-  ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],
+  [
+    'apps/server/src/web-assets.ts',
+    ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts', 'apps/web/src/highlight-worker.ts'],
+  ],
 ])
 
 const dependencyCache = new Map<string, ReadonlyArray<string>>()
@@ -278,7 +254,6 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
   }
 
   const source = readFileSync(join(root, path), 'utf8').replace(/^#!.*\n/u, '\n')
-  const transpiler = path.endsWith('x') ? transpilers.tsx : transpilers.ts
   const imports = transpiler.scanImports(source).map((entry) => entry.path)
 
   const literals = [...source.matchAll(relativeModuleLiteral)].flatMap((match) =>
@@ -326,11 +301,7 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
   const pending = [...entries]
 
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (
-      seen.has(next) ||
-      !existsSync(join(root, next)) ||
-      statSync(join(root, next)).isDirectory()
-    ) {
+    if (seen.has(next)) {
       continue
     }
 
@@ -464,29 +435,4 @@ export const changedSince = (base: string): ReadonlyArray<string> => {
     .toString()
     .split('\0')
     .filter((line) => line !== '')
-}
-
-if (import.meta.main) {
-  const suite = process.argv[2]
-
-  if (suite !== 'core' && suite !== 'browser') {
-    throw new Error('Usage: select-tests.ts <core|browser> [output]')
-  }
-
-  const base = process.env.SELECT_BASE_SHA
-
-  const selection = selectTests(
-    suite,
-    base === undefined || base === '' ? undefined : changedSince(base),
-  )
-
-  const output = process.argv[3]
-
-  if (output !== undefined) {
-    await Bun.write(output, `${selection.files.join('\n')}\n`)
-  }
-
-  console.log(
-    `${suite}: ${selection.mode} - ${String(selection.files.length)} file(s) - ${selection.reason}`,
-  )
 }

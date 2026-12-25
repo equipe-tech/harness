@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Schema } from 'effect'
 
 import { imageBase64 } from '../../agent-loop/src/attachment.fixture.ts'
+import { runStage } from './stage-process.fixture.ts'
 
 const Report = Schema.fromJsonString(
   Schema.Struct({
@@ -19,26 +20,9 @@ const Report = Schema.fromJsonString(
 const directory = await mkdtemp(join(tmpdir(), 'codex-attachments-'))
 
 const database = join(directory, 'threads.sqlite')
-const worker = new URL('./attachment-worker.fixture.ts', import.meta.url).pathname
 
-const stage = async (name: string) => {
-  const child = Bun.spawn([process.execPath, worker, database, name], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-
-  const [code, out, err] = await Promise.all([
-    child.exited,
-    child.stdout.text(),
-    child.stderr.text(),
-  ])
-
-  if (code !== 0) {
-    throw new Error(`Attachment fixture exited with ${code}: ${err}`)
-  }
-
-  return Schema.decodeUnknownSync(Report)(out)
-}
+const stage = async (name: string) =>
+  Schema.decodeUnknownSync(Report)(await runStage('./attachment-worker.fixture.ts', database, name))
 
 let first: typeof Report.Type
 let resumed: typeof Report.Type

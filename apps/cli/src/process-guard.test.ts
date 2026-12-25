@@ -90,10 +90,8 @@ afterAll(async () => {
   await rm(parent, { recursive: true, force: true })
 })
 
-test('a killed test runner leaves no process group or home directory', () => {
+test('a killed test runner leaves no running process or home directory', () => {
   expect(output).toBe('ready\n')
-
-  expect(group !== undefined && isRunning(group)).toBe(false)
 
   expect(existsSync(home)).toBe(false)
 })

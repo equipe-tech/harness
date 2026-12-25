@@ -1,8 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
 
-import type { ModelMessage } from './thread-projections.ts'
-
 export type RetainedSessions = ReadonlyMap<RunId, ReadonlyArray<number>>
 
 export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSessions => {
@@ -62,60 +60,40 @@ const cellRestartNote = (event: Extract<ThreadEvent, { _tag: 'CellEnded' }>) =>
     ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
     : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`
 
-export const runNote = (
-  event: ThreadEvent,
-  sessions: RetainedSessions,
-):
-  | {
-      readonly runId: RunId
-      readonly message: Extract<ModelMessage, { _tag: 'RunNote' }>
-    }
-  | undefined => {
-  if (event._tag === 'ThreadRequested') {
-    const text = `Recorded request ${JSON.stringify(event.request)} for thread ${JSON.stringify(event.target)}.`
+const note = (runId: RunId, text: string) => ({
+  runId,
+  message: { _tag: 'RunNote', text } as const,
+})
 
-    return { runId: event.runId, message: { _tag: 'RunNote', text } }
+export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
+  if (event._tag === 'ThreadRequested') {
+    return note(
+      event.runId,
+      `Recorded request ${JSON.stringify(event.request)} for thread ${JSON.stringify(event.target)}.`,
+    )
   }
 
   if (event._tag === 'InstructionsLoaded') {
-    return {
-      runId: event.runId,
-      message: { _tag: 'RunNote', text: instructionsNote(event.files) },
-    }
+    return note(event.runId, instructionsNote(event.files))
   }
 
   if (event._tag === 'RunCancelled') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: cancellationNote(sessions.get(event.runId) ?? []),
-      },
-    }
+    return note(event.runId, cancellationNote(sessions.get(event.runId) ?? []))
   }
 
   if (event._tag === 'CellOutputLost') {
-    return { runId: event.runId, message: { _tag: 'RunNote', text: lostOutputNote(event) } }
+    return note(event.runId, lostOutputNote(event))
   }
 
   if (event._tag === 'CellEnded' && event.status === 'InterruptedByRestart') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: cellRestartNote(event),
-      },
-    }
+    return note(event.runId, cellRestartNote(event))
   }
 
   if (event._tag === 'CommandSessionClosed' && event.reason === 'Lost') {
-    return {
-      runId: event.runId,
-      message: {
-        _tag: 'RunNote',
-        text: `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
-      },
-    }
+    return note(
+      event.runId,
+      `Harness no longer holds command session ${event.sessionId}. Its session ID no longer works. Start the command again if you still need it.`,
+    )
   }
 
   return undefined

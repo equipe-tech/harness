@@ -21,7 +21,6 @@ import {
   pollUntil,
   resultOf,
   run,
-  savedThreadEvents,
   serve,
   submitWhenParked,
   teamProvider,
@@ -29,11 +28,11 @@ import {
 } from './scenario.test-utils.ts'
 import { TraceRetention } from './server-trace.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { commit } from './worktree-placement.fixture.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const project = Effect.gen(function* () {
   const fixture = yield* threadProject
@@ -130,7 +129,7 @@ test('gives each isolated worker its own worktree and returns each result with i
       const last = yield* Deferred.await(continued)
 
       const first = provider.worker('Write first.')
-      const events = yield* savedThreadEvents(database, id)
+      const events = yield* savedEvents(database, id)
 
       const saved = yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.find(first)).pipe(
         Effect.provide(threadCatalogLayer(database)),
@@ -344,7 +343,7 @@ test('saves cancelled work, removes the worktree on archive, and recreates it fo
 
       expect(report(last, 'again')).toContain('Changed files (2):\nA more.txt\nA partial.txt\n')
       expect(yield* fs.readFileString(join(worktree(worker), 'more.txt'))).toBe('partial\n')
-      expect((yield* savedThreadEvents(database, worker)).at(-1)?._tag).toBe('RunEnded')
+      expect((yield* savedEvents(database, worker)).at(-1)?._tag).toBe('RunEnded')
 
       yield* pollUntil(execution.activeRuns, (count) => count === 0)
 
@@ -382,7 +381,7 @@ test('refuses isolation outside Git with a tool error and delegates the sibling'
 
       const last = yield* Deferred.await(continued)
 
-      const events = yield* savedThreadEvents(database, id)
+      const events = yield* savedEvents(database, id)
 
       expect(content(last, 'task-0')).toContain(
         'isolate needs a Git repository with a working tree.',

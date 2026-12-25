@@ -1,30 +1,26 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
 import { escapeMessage } from './app-escape.ts'
+import { threadDetail } from './app-scene.test-utils.ts'
 import { initialModel } from './app-state.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 
 const id = ThreadId.make('thread-escape-routing')
 const runId = RunId.make('run-escape-routing')
 
-const running: ThreadDetail = {
-  id,
-  project: '/work/harness',
-  projectName: 'harness',
-  title: 'Escape routing',
-  provider: 'Codex',
-  status: 'Running',
+const running = {
+  ...threadDetail({
+    id,
+    project: '/work/harness',
+    projectName: 'harness',
+    title: 'Escape routing',
+    provider: 'Codex',
+    status: 'Running',
+    lastActivityAt: null,
+  }),
   runId,
-  lastActivityAt: null,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
 }
 
 const model = initialModel({ ...defaultPreferences, escapeStopsRun: true }, null, {})
