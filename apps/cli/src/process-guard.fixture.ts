@@ -43,7 +43,11 @@ export const guardProcesses = (directory: string) => {
 
       void guard.stdin.end()
 
-      await guard.exited
+      const exitCode = await guard.exited
+
+      if (exitCode !== 0) {
+        throw new Error(`Could not remove ${directory}: the process guard exited with ${exitCode}.`)
+      }
     },
   }
 }
