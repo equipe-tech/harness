@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from 'effect'
 import { Command, Component, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { makeSelect, Switch } from 'effect/ui/kit'
+import { makeSelect } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
@@ -9,7 +9,7 @@ import { icon } from '#components/Icon'
 import { completionSoundOptions, PlayCompletionSound } from '../completion-sound.ts'
 import { CompletionSound, NotificationContent, Preferences } from '../preferences.ts'
 import { accessChanges, currentAccess, NotificationAccess } from '../system-notifications.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { settingsSelect, settingsSelectRow } from './SettingsSelect.ts'
 import { switchRow } from './SwitchRow.ts'
 
 class RequestNotificationAccess extends Command.Service<RequestNotificationAccess>()(
@@ -184,43 +184,16 @@ const NotificationsPageNoDeps = Html.component({
           checked: preferences.inAppNotifications,
           toggled: (checked) => NotificationsPageMessage.ToggledInAppNotifications({ checked }),
         }),
-        h.div
-          .class('settings-row')
-          .attr('data-disabled', off ? '' : undefined)
-          .children(
-            h.div
-              .class('settings-row-text')
-              .children(
-                h.span
-                  .class('settings-row-title')
-                  .attr('id', 'system-notifications')
-                  .children('System notifications'),
-                h.span
-                  .class('settings-row-detail')
-                  .attr('id', 'system-notifications-detail')
-                  .children(
-                    'Show thread alerts when Harness is in the background. Also get quota notices at 90% usage and after confirmed resets.',
-                  ),
-              ),
-            Switch(h, {
-              props: {
-                checked: preferences.systemNotifications && model.access === 'Granted',
-                disabled: off || model.access === null,
-              },
-              onToggle: ({ checked }) =>
-                NotificationsPageMessage.ToggledSystemNotifications({ checked }),
-              view: (parts) =>
-                parts
-                  .root(
-                    h.button.class('switch').attrs({
-                      type: 'button',
-                      'aria-labelledby': 'system-notifications',
-                      'aria-describedby': 'system-notifications-detail',
-                    }),
-                  )
-                  .children(parts.thumb(h.span.class('switch-thumb'))),
-            }),
-          ),
+        switchRow(h, {
+          id: 'system-notifications',
+          title: 'System notifications',
+          detail:
+            'Show thread alerts when Harness is in the background. Also get quota notices at 90% usage and after confirmed resets.',
+          checked: preferences.systemNotifications && model.access === 'Granted',
+          disabled: off || model.access === null,
+          dimmed: off,
+          toggled: (checked) => NotificationsPageMessage.ToggledSystemNotifications({ checked }),
+        }),
         h.div.class('settings-row').children(
           h.span
             .class('settings-row-title')
@@ -250,33 +223,17 @@ const NotificationsPageNoDeps = Html.component({
         ),
       ),
       h.div.class('settings-rows').children(
-        h.div.class('settings-row').children(
-          h.div
-            .class('settings-row-text')
-            .children(
-              h.span
-                .class('settings-row-title')
-                .attr('id', 'notification-content')
-                .children('System notification content'),
-              h.span
-                .class('settings-row-detail')
-                .attr('id', 'notification-content-detail')
-                .children(
-                  'Applies only to thread alerts. Names and excerpts may appear on your lock screen.',
-                ),
-            ),
-          settingsSelect(h, ContentSelect, {
-            key: 'notification-content',
-            labelledBy: 'notification-content',
-            describedBy: 'notification-content-detail',
-            open: model.contentMenu,
-            value: preferences.notificationContent,
-            items: contentLevels,
-            picked: (notificationContent) =>
-              NotificationsPageMessage.PickedContent({ notificationContent }),
-            changedOpen: (open) => NotificationsPageMessage.ChangedContentMenu({ open }),
-          }),
-        ),
+        settingsSelectRow(h, 'System notification content', ContentSelect, {
+          key: 'notification-content',
+          detail:
+            'Applies only to thread alerts. Names and excerpts may appear on your lock screen.',
+          open: model.contentMenu,
+          value: preferences.notificationContent,
+          items: contentLevels,
+          picked: (notificationContent) =>
+            NotificationsPageMessage.PickedContent({ notificationContent }),
+          changedOpen: (open) => NotificationsPageMessage.ChangedContentMenu({ open }),
+        }),
         h.div
           .class('settings-row')
           .children(

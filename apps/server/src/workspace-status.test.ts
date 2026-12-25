@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
@@ -369,7 +370,10 @@ test('the list keeps healthy threads when one activity file or saved run is unre
 
         expect(lifecycleIndex.get()).toEqual({ partial: 1 })
 
-        const indexed = yield* reader.readWorkspace()
+        const indexed = yield* WorkspaceReader.use((projected) => projected.readWorkspace()).pipe(
+          Effect.provide(localWorkspace(filename)),
+          Effect.provide(threadDatabaseWorkers(filename)),
+        )
 
         expect(indexed).toEqual(original)
 

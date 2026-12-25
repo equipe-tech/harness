@@ -23,10 +23,6 @@ const cancellation = Effect.gen(function* () {
   const { submitAgent, resumeAgent, resumeAcceptedAgent, agentBusy, cancelAgent, changes } =
     execution
 
-  if (!submitAgent || !resumeAgent || !resumeAcceptedAgent || !agentBusy || !cancelAgent) {
-    return yield* Effect.die('Agent delivery unavailable')
-  }
-
   const intent = yield* store.append(source, {
     _tag: 'ThreadRequested',
     runId: RunId.make('sending'),

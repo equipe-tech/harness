@@ -1,8 +1,8 @@
-import { ThreadGroup } from '@harness/contracts/coordination'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Equal, Exit, Schedule, Schema } from 'effect'
+import { Deferred, Effect, Equal, Exit, Schedule } from 'effect'
 
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -15,18 +15,6 @@ type PendingCreation = {
   readonly agent: AgentStart | undefined
   readonly done: Deferred.Deferred<ThreadId, WorkspaceError>
 }
-
-const validRequest = Schema.is(CreateThread)
-const validTitle = Schema.is(ThreadGroup.fields.name)
-
-const validAgentStart = (request: CreateThread, title: string) =>
-  validRequest(request) &&
-  validTitle(title) &&
-  request.group === undefined &&
-  !request.mentions?.length &&
-  !request.attachmentIds?.length &&
-  request.checkout._tag !== 'Branch' &&
-  request.checkout._tag !== 'BranchWorktree'
 
 export const placementError = ({ cause }: { readonly cause: unknown }) =>
   cause instanceof WorkspaceError ? cause : unavailable()
@@ -102,9 +90,9 @@ export const threadStartup = Effect.fnUntraced(function* (
   const pending = new Map<InputId, PendingCreation>()
 
   const startAgent = Effect.fnUntraced(function* (request: CreateThread, agent: AgentStart) {
-    const { target, title } = agent
+    const { target } = agent
 
-    if (!validAgentStart(request, title)) {
+    if (request.checkout._tag === 'Branch' || request.checkout._tag === 'BranchWorktree') {
       return yield* new WorkspaceError({ reason: 'InvalidInput' })
     }
 

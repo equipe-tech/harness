@@ -27,6 +27,14 @@ const pair = <M>(h: Html.H<M>, index: number, question: string, answer: string |
         : h.dd.class('answer-text').children(answer),
     )
 
+const questionRows = <M>(h: Html.H<M>, questions: Answer['questions']) =>
+  questions.map((question, index) =>
+    h.div
+      .key(String(index))
+      .class('answer-pair')
+      .children(h.dt.class('answer-question').children(question)),
+  )
+
 const pairs = <M>(h: Html.H<M>, { questions, reply }: Answer) => {
   switch (reply._tag) {
     case 'Answered':
@@ -41,22 +49,12 @@ const pairs = <M>(h: Html.H<M>, { questions, reply }: Answer) => {
         )
       })
     case 'Dismissed':
-      return questions.map((question, index) =>
-        h.div
-          .key(String(index))
-          .class('answer-pair')
-          .children(h.dt.class('answer-question').children(question)),
-      )
+      return questionRows(h, questions)
     case 'Text':
       return questions.length === 1
         ? [pair(h, 0, questions[0] ?? '', reply.text)]
         : [
-            ...questions.map((question, index) =>
-              h.div
-                .key(String(index))
-                .class('answer-pair')
-                .children(h.dt.class('answer-question').children(question)),
-            ),
+            ...questionRows(h, questions),
             h.div
               .key('reply')
               .class('answer-pair')

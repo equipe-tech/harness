@@ -9,7 +9,7 @@ type Select<V extends string> = ReturnType<typeof makeSelect<V>>
 type SelectOptions<V extends string, M> = {
   readonly key: string
   readonly labelledBy: string
-  readonly describedBy?: string
+  readonly describedBy?: string | undefined
   readonly disabled?: boolean
   readonly open: boolean
   readonly value: V
@@ -89,15 +89,37 @@ export const settingsSelect = <V extends string, M>(
       ),
   })
 
+type SelectRowOptions<V extends string, M> = Omit<
+  SelectOptions<V, M>,
+  'labelledBy' | 'describedBy'
+> & {
+  readonly detail?: string
+  readonly detailClass?: string
+}
+
 export const settingsSelectRow = <V extends string, M>(
   h: Html.H<M>,
   label: string,
   select: Select<V>,
-  options: Omit<SelectOptions<V, M>, 'labelledBy'>,
-) =>
-  h.div
+  { detail, detailClass, ...options }: SelectRowOptions<V, M>,
+) => {
+  const title = h.span.class('settings-row-title').attr('id', options.key).children(label)
+  const describedBy = detail === undefined ? undefined : `${options.key}-detail`
+
+  return h.div
     .class('settings-row')
     .children(
-      h.span.class('settings-row-title').attr('id', options.key).children(label),
-      settingsSelect(h, select, { ...options, labelledBy: options.key }),
+      detail === undefined
+        ? title
+        : h.div
+            .class('settings-row-text')
+            .children(
+              title,
+              h.span
+                .class('settings-row-detail', detailClass)
+                .attr('id', describedBy)
+                .children(detail),
+            ),
+      settingsSelect(h, select, { ...options, labelledBy: options.key, describedBy }),
     )
+}

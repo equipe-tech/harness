@@ -2,64 +2,21 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer } from 'effect'
+import { Effect } from 'effect'
 
+import { ownedCheckout } from './checkout-recovery.fixture.ts'
 import { makeCheckoutRepair } from './checkout-repair.ts'
-import { createBranch, git } from './git-checkout.ts'
+import { git } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
+import { commit } from './worktree-placement.fixture.ts'
 
-const branch = 'fix/checkout'
-const ref = 'refs/heads/fix/checkout'
-const remote = 'refs/remotes/origin/fix/checkout'
-const token = 'harness-placement-test'
-
-const commit = (path: string, message: string) =>
-  git(path, ['-c', 'commit.gpgSign=false', 'commit', '-qam', message])
+const branch = 'fix/answer'
+const ref = 'refs/heads/fix/answer'
+const remote = 'refs/remotes/origin/fix/answer'
+const token = 'harness-placement-recovery'
 
 const fixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
-  const project = join(directory, 'project')
-  const root = join(directory, 'worktrees')
-  const path = join(root, 'saved path')
-
-  const catalog = Context.get(
-    yield* Layer.build(threadCatalogLayer(join(directory, 'threads.sqlite'))),
-    ThreadCatalog,
-  )
-
-  yield* fs.makeDirectory(project)
-
-  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
-
-  yield* git(project, ['config', 'user.name', 'Fixture'])
-
-  yield* git(project, ['config', 'user.email', 'fixture@example.com'])
-
-  yield* git(project, ['config', 'core.hooksPath', '/dev/null'])
-
-  yield* fs.writeFileString(join(project, 'file'), 'initial')
-
-  yield* git(project, ['add', 'file'])
-
-  yield* commit(project, 'Initial')
-
-  const head = yield* git(project, ['rev-parse', 'HEAD'])
-
-  yield* createBranch(project, ref, head, token)
-
-  yield* git(project, ['worktree', 'add', path, branch])
-
-  const id = yield* catalog.create({
-    project,
-    cwd: path,
-    systemPrompt: '',
-    model: 'stub',
-    thinking: 'low',
-    speed: 'standard',
-    automaticBranch: { branch, head, token },
-  })
+  const { fs, project, root, cwd: path, threads: catalog, id, head } = yield* ownedCheckout
 
   const load = (key: ThreadId) =>
     catalog.find(key).pipe(
@@ -75,7 +32,7 @@ const fixture = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* fs.writeFileString(join(cwd, 'file'), 'advanced')
 
-      yield* commit(cwd, 'Advance')
+      yield* git(cwd, [...commit, '-qam', 'Advance'])
 
       return yield* git(cwd, ['rev-parse', 'HEAD'])
     })
@@ -225,11 +182,11 @@ test('Remote uses only a unique cached remote-tracking ref and rejects a stale c
 
       yield* git(project, ['update-ref', remote, head])
 
-      yield* git(project, ['update-ref', 'refs/remotes/second/fix/checkout', head])
+      yield* git(project, ['update-ref', 'refs/remotes/second/fix/answer', head])
 
       expect((yield* engine.inspect(thread)).remote).toBeNull()
 
-      yield* git(project, ['update-ref', '-d', 'refs/remotes/second/fix/checkout'])
+      yield* git(project, ['update-ref', '-d', 'refs/remotes/second/fix/answer'])
 
       const report = yield* engine.inspect(thread)
       const request = { id, revision: report.revision, action: { _tag: 'Remote' } } as const

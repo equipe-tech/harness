@@ -54,10 +54,6 @@ test('places one independent checkout without submitting and preserves a later r
 
       yield* fs.writeFileString(join(project, 'AGENTS.md'), 'Uncommitted.')
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const place = creation.placeAgent(target, input, 'Client review', source)
       const first = yield* Effect.forkChild(place)
 
@@ -101,10 +97,6 @@ test('places one independent checkout without submitting and preserves a later r
 
       const reopened = yield* restart(scenario)
 
-      if (!reopened.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const replay = reopened.placeAgent(target, input, 'Client review', source)
 
       yield* replay
@@ -146,10 +138,6 @@ test('recovers a reserved worktree after a crash before catalog placement withou
 
       const creation = yield* restart(scenario)
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       expect(yield* threads.starts.unfinished).toEqual([])
       expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidInput')
 
@@ -186,17 +174,7 @@ test('refuses to switch a branch or take over an existing startup identity', asy
       const { creation, request, threads, project, archive, source } = yield* agentPlacement()
       const input = { ...request, checkout: { _tag: 'Current' } as const }
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const place = creation.placeAgent
-
-      expect(
-        (yield* place(target, { ...input, group: 'user-group' }, 'Review', source).pipe(
-          Effect.flip,
-        )).reason,
-      ).toBe('InvalidInput')
 
       yield* git(project, ['branch', 'feature'])
 
@@ -249,10 +227,6 @@ test('rolls back the thread and releases the provisional checkout when starts ar
         },
       )
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const placing = yield* Effect.forkChild(creation.placeAgent(target, input, 'Review', source))
 
       yield* Deferred.await(inside)
@@ -279,10 +253,6 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
 
       yield* fs.makeDirectory(root)
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       yield* creation.placeAgent(target, input, 'Review', source)
 
       const saved = Option.getOrThrow(yield* threads.find(target))
@@ -298,10 +268,6 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
       yield* policy.set({ project, change: { _tag: 'RevokeStart', source, target } })
 
       const reopened = yield* restart(scenario)
-
-      if (!reopened.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
 
       const retry = reopened.placeAgent(target, input, 'Review', source)
 
@@ -374,10 +340,6 @@ const locks = (project: string) =>
 const reservedBranch = Effect.fnUntraced(function* () {
   const scenario = yield* reservation()
   const creation = yield* restart(scenario)
-
-  if (!creation.placeAgent) {
-    return yield* Effect.die('Expected internal placement')
-  }
 
   const replay = creation.placeAgent(target, scenario.request, 'Review', scenario.source)
 

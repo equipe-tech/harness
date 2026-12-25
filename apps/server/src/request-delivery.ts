@@ -26,8 +26,8 @@ import type { Policy } from './request-intent.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadCreation } from './thread-creation.ts'
 
-export type DeliveryServices = Required<AgentDelivery> & {
-  readonly place: NonNullable<ThreadCreation['Service']['placeAgent']>
+export type DeliveryServices = AgentDelivery & {
+  readonly place: ThreadCreation['Service']['placeAgent']
   readonly changes: ThreadChanges
 }
 

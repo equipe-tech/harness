@@ -4,7 +4,6 @@ import { noModelPreferences } from '../../settings/model-preferences.ts'
 
 export const newChatProps = {
   project: null,
-  live: true,
   skillsInSlashMenu: true,
   models: noModelPreferences,
 }

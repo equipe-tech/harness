@@ -6,8 +6,9 @@ import { join, resolve } from 'node:path'
 
 import { Option, Schema } from 'effect'
 
-import { withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
-import { selectTests } from './select-tests.ts'
+import { reportChecks, runCheck } from '../captured-checks.ts'
+import { testCommand, withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
+import { allSuites, selectTests } from './select-tests.ts'
 import { withSlotForFiles } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -26,12 +27,6 @@ const decodeCachedPass = Schema.decodeUnknownOption(CachedPassSchema)
 type CheckChangedOptions = {
   readonly base: string | undefined
   readonly useCache: boolean
-}
-
-type StepResult = {
-  readonly label: string
-  readonly exitCode: number
-  readonly output: string
 }
 
 const parseCheckChangedArgs = (args: ReadonlyArray<string>): CheckChangedOptions => {
@@ -125,27 +120,6 @@ const computeTreeFingerprint = (base: string | undefined, files: ReadonlyArray<s
   return hash.digest('hex')
 }
 
-const runStep = async (
-  label: string,
-  command: ReadonlyArray<string>,
-  extraEnv: Readonly<Record<string, string>> = {},
-): Promise<StepResult> => {
-  const child = Bun.spawn([...command], {
-    cwd: root,
-    env: { ...process.env, ...extraEnv },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-
-  return { label, exitCode, output: `${stdout}${stderr}` }
-}
-
 const main = async () => {
   const options = parseCheckChangedArgs(process.argv.slice(2))
   const base = resolveBaseRef(options.base)
@@ -168,75 +142,40 @@ const main = async () => {
     }
   }
 
-  const coreSelection = selectTests('core', changed)
-  const browserSelection = selectTests('browser', changed)
-  const results: Array<StepResult> = []
+  const selections = allSuites.map((suite) => ({
+    suite,
+    files: selectTests(suite, changed).files,
+  }))
 
-  results.push(
-    await runStep(
-      'verify',
-      ['bash', 'scripts/verify.sh'],
-      options.useCache ? {} : { HARNESS_FRESH_CHECKS: '1' },
-    ),
-  )
+  const results = [
+    await runCheck('verify', ['bash', 'scripts/verify.sh'], {
+      cwd: root,
+      env: { ...process.env, ...(!options.useCache && { HARNESS_FRESH_CHECKS: '1' }) },
+    }),
+  ]
 
-  if (coreSelection.files.length > 0) {
-    results.push(
-      await withSlotForFiles(coreSelection.files, () =>
-        withBundledWorkers((workerEnv) =>
-          runStep(
-            `core (${String(coreSelection.files.length)} file(s))`,
-            [
-              process.execPath,
-              'test',
-              '--parallel',
-              '--isolate=modules',
-              '--randomize',
-              ...coreSelection.files.map((file) => `./${file}`),
-            ],
-            workerEnv,
-          ),
-        ),
-      ),
-    )
-  } else {
-    results.push({ label: 'core (skipped - 0 files)', exitCode: 0, output: '' })
-  }
+  for (const { suite, files } of selections) {
+    if (files.length === 0) {
+      results.push({ label: `${suite} (skipped - 0 files)`, exitCode: 0, output: '' })
 
-  if (browserSelection.files.length > 0) {
-    results.push(
-      await withSlotForFiles(browserSelection.files, () =>
-        withTemporaryFiles((env) =>
-          runStep(
-            `browser (${String(browserSelection.files.length)} file(s))`,
-            [
-              process.execPath,
-              'test',
-              '--parallel',
-              '--isolate=modules',
-              '--randomize',
-              ...browserSelection.files.map((file) => `./${file}`),
-            ],
-            env,
-          ),
-        ),
-      ),
-    )
-  } else {
-    results.push({ label: 'browser (skipped - 0 files)', exitCode: 0, output: '' })
-  }
-
-  for (const result of results) {
-    console.log(`${result.exitCode === 0 ? 'ok  ' : 'FAIL'} ${result.label}`)
-
-    if (result.exitCode !== 0 && result.output.length > 0) {
-      console.log(result.output.trimEnd())
+      continue
     }
+
+    const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+      runCheck(
+        `${suite} (${String(files.length)} file(s))`,
+        testCommand(files.map((file) => `./${file}`)),
+        { cwd: root, env: { ...process.env, ...extraEnv } },
+      )
+
+    results.push(
+      await withSlotForFiles(files, () =>
+        suite === 'core' ? withBundledWorkers(runFiles) : withTemporaryFiles(runFiles),
+      ),
+    )
   }
 
-  if (results.some((result) => result.exitCode !== 0)) {
-    process.exit(1)
-  }
+  reportChecks(results)
 
   const summary = results.map((result) => result.label).join(', ')
 

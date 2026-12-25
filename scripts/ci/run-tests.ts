@@ -80,6 +80,22 @@ export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
+export const testCommand = (args: ReadonlyArray<string>) => [
+  process.execPath,
+  'test',
+  '--parallel',
+  '--isolate=modules',
+  '--randomize',
+  ...args,
+]
+
+const spawnTests = (args: ReadonlyArray<string>, extraEnv: Readonly<Record<string, string>>) =>
+  Bun.spawn(testCommand(args), {
+    cwd: root,
+    env: { ...process.env, ...extraEnv },
+    stdio: ['inherit', 'inherit', 'inherit'],
+  }).exited
+
 const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<number> => {
   const index = shard ?? '1'
   const base = process.env.SELECT_BASE_SHA
@@ -120,40 +136,19 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
     return 0
   }
 
-  const runFiles = async (
-    files: ReadonlyArray<string>,
-    extraEnv: Readonly<Record<string, string>>,
-  ) => {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        '--reporter=junit',
-        `--reporter-outfile=${report}`,
-        ...files.map((file) => `./${file}`),
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, ...extraEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
-    )
-
-    return await child.exited
-  }
-
   const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) => {
-    const runWithEnvironment = (env: Readonly<Record<string, string>>) => runFiles(files, env)
+    const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+      spawnTests(
+        ['--reporter=junit', `--reporter-outfile=${report}`, ...files.map((file) => `./${file}`)],
+        extraEnv,
+      )
 
     return withSlotForFiles(files, async () => {
       await prepareOutput(reported)
 
       return await (suite === 'browser'
-        ? withTemporaryFiles(runWithEnvironment)
-        : withBundledWorkers(runWithEnvironment))
+        ? withTemporaryFiles(runFiles)
+        : withBundledWorkers(runFiles))
     })
   }
 
@@ -176,19 +171,8 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   return exitCode
 }
 
-const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
-  withBundledWorkers(async (workerEnv) => {
-    const child = Bun.spawn(
-      [process.execPath, 'test', '--parallel', '--isolate=modules', '--randomize', ...args],
-      {
-        cwd: root,
-        env: { ...process.env, ...workerEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
-    )
-
-    return await child.exited
-  })
+const runDirect = (args: ReadonlyArray<string>) =>
+  withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
 
 const bunTestFiles = ['*{.,_}{test,spec}', '.*{.,_}{test,spec}', '.test', '.spec'].map(
   (name) => new Bun.Glob(`**/${name}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`),
