@@ -8,18 +8,9 @@ import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
 import { counted } from '../count-label.ts'
 import { currentLifecycleReview, lifecycleChange } from '../lifecycle-actions.ts'
-import type { LifecycleAction, LifecycleBatch } from '../lifecycle-actions.ts'
+import type { LifecycleBatch } from '../lifecycle-actions.ts'
+import { choices } from '../lifecycle-choices.ts'
 import { bulkButton } from './BulkThreads.ts'
-
-const labels: Record<LifecycleAction, string> = {
-  Complete: 'Complete',
-  CompleteNext: 'Complete and open next',
-  Reopen: 'Reopen',
-  Snooze: 'Snooze',
-  Wake: 'Wake',
-  Never: 'Never auto-complete',
-  Inherit: 'Use project settings',
-}
 
 type Item = LifecycleBatch['items'][number]
 
@@ -113,7 +104,7 @@ const results = (h: H, batch: LifecycleBatch, archiveUndo: boolean) => {
       .attr('role', failed ? 'alert' : 'status')
       .children(
         undo && 'Undo: ',
-        action === 'CompleteNext' ? 'Complete' : labels[action],
+        action === 'CompleteNext' ? 'Complete' : choices[action].label,
         ': ',
         pending > 0 && pending + ' pending, ',
         saved + ' succeeded',
@@ -186,7 +177,7 @@ const review = (h: H, model: AppModel, batch: LifecycleBatch) => {
   const change = lifecycleChange(batch, model.sidebarNow)
 
   return [
-    h.strong.children(labels[action], ' ', counted(count, 'thread'), '?'),
+    h.strong.children(choices[action].label, ' ', counted(count, 'thread'), '?'),
     ...targets(h, batch),
     action === 'Snooze' && snoozePicker(h, batch),
     change?._tag === 'Snooze' &&
@@ -199,7 +190,7 @@ const review = (h: H, model: AppModel, batch: LifecycleBatch) => {
         close(h, request, 'Cancel'),
         bulkButton(
           h,
-          labels[action] + ' (' + count + ')',
+          choices[action].label + ' (' + count + ')',
           AppMessage.ConfirmedLifecycle({ request }),
           !change || count === 0,
         ),

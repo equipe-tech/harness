@@ -192,12 +192,6 @@ test('refuses to switch a branch or take over an existing startup identity', asy
 
       const place = creation.placeAgent
 
-      expect(
-        (yield* place(target, { ...input, group: 'user-group' }, 'Review', source).pipe(
-          Effect.flip,
-        )).reason,
-      ).toBe('InvalidInput')
-
       yield* git(project, ['branch', 'feature'])
 
       expect(

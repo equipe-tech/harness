@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -36,109 +36,105 @@ text("suffix");
 `
 
 test('releases a suspended worker and reconstructs one deterministic read prefix after reopening the database', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'cell-checkpoint-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'cell-checkpoint-'))
 
-  const database = join(directory, 'history.sqlite')
+  const database = join(directory.path, 'history.sqlite')
 
-  try {
-    const waiting = Deferred.makeUnsafe<void>()
+  const waiting = Deferred.makeUnsafe<void>()
 
-    const before = scriptedProvider([
-      () => Stream.make(exec('start', source), responseEnded('ToolUse')),
-      () => hold(waiting),
-    ])
+  const before = scriptedProvider([
+    () => Stream.make(exec('start', source), responseEnded('ToolUse')),
+    () => hold(waiting),
+  ])
 
-    let calls = 0
+  let calls = 0
 
-    const tools = [
-      testTool('read', { lockMode: 'shared', run: () => Effect.sync(() => String(++calls)) }),
-      testTool('write', { lockMode: 'exclusive', run: () => Effect.die('Unexpected write') }),
-    ]
+  const tools = [
+    testTool('read', { lockMode: 'shared', run: () => Effect.sync(() => String(++calls)) }),
+    testTool('write', { lockMode: 'exclusive', run: () => Effect.die('Unexpected write') }),
+  ]
 
-    const history = await runWithLoop(
-      before.layer,
-      tools,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
+  const history = await runWithLoop(
+    before.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
 
-        yield* loop.submit(thread, 'Read once.', 'Interrupt')
+      yield* loop.submit(thread, 'Read once.', 'Interrupt')
 
-        yield* loop.run(thread).pipe(Effect.forkScoped)
+      yield* loop.run(thread).pipe(Effect.forkScoped)
 
-        yield* Deferred.await(waiting)
+      yield* Deferred.await(waiting)
 
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+      return yield* store.read(thread)
+    }),
+    database,
+  )
 
-    const end = history.find((event) => event._tag === 'CellEnded')
-    const first = before.requestAt(1).messages.at(-1)
+  const end = history.find((event) => event._tag === 'CellEnded')
+  const first = before.requestAt(1).messages.at(-1)
 
-    expect(end).toMatchObject({
-      status: 'Completed',
-      workerShutdown: 'Closed',
-      checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/u),
-    })
+  expect(end).toMatchObject({
+    status: 'Completed',
+    workerShutdown: 'Closed',
+    checkpoint: expect.stringMatching(/^[a-f0-9]{64}$/u),
+  })
 
-    if (
-      first?._tag !== 'ToolResult' ||
-      first.outcome._tag !== 'Completed' ||
-      typeof first.outcome.content !== 'string' ||
-      !end
-    ) {
-      throw new Error('Expected the suspension receipt.')
-    }
-
-    const [header, prefix, value] = first.outcome.content.split('\n')
-
-    expect(header).toContain(
-      `Script suspended. Resume with wait({cell_id:"${end.cellId}",resume:true})`,
-    )
-
-    expect(prefix).toBe('prefix')
-    expect(value).toMatch(/^\[\d+,0\.\d+,"12"\]$/u)
-
-    const after = scriptedProvider([
-      () =>
-        Stream.make(
-          toolCall('wait', 'resume', { cell_id: end.cellId, resume: true }),
-          responseEnded('ToolUse'),
-        ),
-      stop,
-    ])
-
-    const resumed = await runWithLoop(
-      after.layer,
-      tools,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-
-        yield* loop.run(thread)
-
-        return yield* (yield* ThreadStore).read(thread)
-      }),
-      database,
-    )
-
-    expect(calls).toBe(2)
-
-    expect(resumed.filter((event) => event._tag === 'CellStarted')).toMatchObject([
-      {},
-      { replayOf: end.cellId },
-    ])
-
-    expect(after.requestAt(1).messages.at(-1)).toMatchObject({
-      _tag: 'ToolResult',
-      outcome: {
-        _tag: 'Completed',
-        content: `Script completed. Historical reads from cell ${end.cellId}; no live tools ran.\nsuffix\n[${value},"undefined","undefined","undefined"]`,
-      },
-    })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
+  if (
+    first?._tag !== 'ToolResult' ||
+    first.outcome._tag !== 'Completed' ||
+    typeof first.outcome.content !== 'string' ||
+    !end
+  ) {
+    throw new Error('Expected the suspension receipt.')
   }
+
+  const [header, prefix, value] = first.outcome.content.split('\n')
+
+  expect(header).toContain(
+    `Script suspended. Resume with wait({cell_id:"${end.cellId}",resume:true})`,
+  )
+
+  expect(prefix).toBe('prefix')
+  expect(value).toMatch(/^\[\d+,0\.\d+,"12"\]$/u)
+
+  const after = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('wait', 'resume', { cell_id: end.cellId, resume: true }),
+        responseEnded('ToolUse'),
+      ),
+    stop,
+  ])
+
+  const resumed = await runWithLoop(
+    after.layer,
+    tools,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+
+      yield* loop.run(thread)
+
+      return yield* (yield* ThreadStore).read(thread)
+    }),
+    database,
+  )
+
+  expect(calls).toBe(2)
+
+  expect(resumed.filter((event) => event._tag === 'CellStarted')).toMatchObject([
+    {},
+    { replayOf: end.cellId },
+  ])
+
+  expect(after.requestAt(1).messages.at(-1)).toMatchObject({
+    _tag: 'ToolResult',
+    outcome: {
+      _tag: 'Completed',
+      content: `Script completed. Historical reads from cell ${end.cellId}; no live tools ran.\nsuffix\n[${value},"undefined","undefined","undefined"]`,
+    },
+  })
 })
 
 test('rejects divergence before exposing replayed output or entering the continuation', async () => {

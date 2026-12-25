@@ -33,24 +33,15 @@ const draftError: Record<NonNullable<ThreadDraft['error']>, string> = {
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 
-const stopError: Record<Reason, string> = {
+const stopError: Partial<Record<Reason, string>> = {
   ...attachmentFailureCopy,
   ...checkoutCopy,
-  Unavailable: 'Could not stop the run. Try again.',
   NotFound: 'This thread no longer exists.',
   Unauthorized: 'Unlock Harness again to stop the run.',
   Busy: 'Another process is changing this run. Try again in a moment.',
   InvalidSettings: 'Check this thread’s settings before retrying.',
   InvalidAccount: accountGuidance,
-  InvalidInput: 'Could not stop the run. Try again.',
   ReadOnly: 'This workspace is read-only.',
-  UncommittedChanges: 'Could not stop the run. Try again.',
-  BranchNameConflict: 'Could not stop the run. Try again.',
-  RemoteMissing: 'Could not stop the run. Try again.',
-  WorkerThread: 'Could not stop the run. Try again.',
-  Archived: 'Could not stop the run. Try again.',
-  OpenRun: 'Could not stop the run. Try again.',
-  DeletionChanged: 'Could not stop the run. Try again.',
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 
@@ -62,7 +53,7 @@ type NoticeThread = Pick<ThreadDetail, 'runId'>
 
 const stateNotice = (thread: NoticeThread, draft: DraftState, stop: StopState) => {
   if (stop.error !== null && stop.runId === thread.runId) {
-    return stopError[stop.error]
+    return stopError[stop.error] ?? 'Could not stop the run. Try again.'
   }
 
   const uploadFailure = uploadFailureText(draft.uploadErrors)
