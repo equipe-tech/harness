@@ -19,7 +19,7 @@ const segmentViews = <M>(
     const key = `${scope}-${index}`
 
     return segment._tag === 'Markdown'
-      ? messageMarkdown(h, thread, key, segment.text, index)
+      ? messageMarkdown(h, thread, key, segment.text, index, 'GitHub')
       : h.details
           .class('environment-disclosure page-details')
           .attr('open', segment.open ? '' : undefined)
