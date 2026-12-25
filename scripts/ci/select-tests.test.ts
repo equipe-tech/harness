@@ -43,7 +43,10 @@ test('tracks string-referenced worker modules and keeps core and browser suites 
   expect(workerSelection.mode).toBe('selected')
   expect(workerSelection.files).toContain('packages/agent-loop/src/database-pool.test.ts')
   expect(workerSelection.files).toContain('apps/cli/src/main.test.ts')
-  expect(selectTests('browser', ['packages/agent-loop/src/database-worker.ts']).files).toEqual([])
+
+  expect(selectTests('browser', ['packages/agent-loop/src/database-worker.ts']).files).toEqual([
+    'apps/server/src/highlight-worker.test.ts',
+  ])
 })
 
 test('routes browser fixture changes only to affected browser tests', () => {

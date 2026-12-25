@@ -130,8 +130,7 @@ const isWorkspaceModule = (path: string) =>
   !path.includes('/node_modules/') &&
   !path.includes('/dist/')
 
-const isBrowserTest = (path: string) =>
-  path.startsWith('apps/web/') && browserMarker.test(readFileSync(join(root, path), 'utf8'))
+const isBrowserTest = (path: string) => browserMarker.test(readFileSync(join(root, path), 'utf8'))
 
 const allTestFiles = () =>
   [...new Set(testGlobs.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]))]
