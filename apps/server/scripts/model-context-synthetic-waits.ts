@@ -1,7 +1,7 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
-import type { ResponseDecision, RunFailure, ThreadEventData } from '@harness/contracts/thread-event'
+import type { RunFailure, ThreadEventData } from '@harness/contracts/thread-event'
 
 import type { Response, SyntheticThread, Wait } from './model-context-synthetic-thread.ts'
 
@@ -80,8 +80,8 @@ export const makeSyntheticWaits = (thread: SyntheticThread) => {
     }
   }
 
-  const end = (response: Response, decision?: ResponseDecision) => {
-    thread.end(response, decision)
+  const end = (response: Response) => {
+    thread.end(response)
 
     response.waits.forEach(register)
   }
