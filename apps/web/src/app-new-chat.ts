@@ -49,7 +49,6 @@ export const newChat = (
     slots: { header, recovery: groupDraftRecovery(h, model, workspace) },
     props: {
       project,
-      live: true,
       models,
       skillsInSlashMenu,
       ...editor,

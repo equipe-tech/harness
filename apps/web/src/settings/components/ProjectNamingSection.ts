@@ -4,13 +4,14 @@ import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Switch } from 'effect/ui/kit'
 
 import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
+import { projectFailureText } from '../../projects/project-failure.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { namingModelRow } from './NamingModelRow.ts'
+import { switchRow } from './SwitchRow.ts'
 
 const SaveStatus = UiSchema.TaggedEnum({
   Idle: {},
@@ -26,52 +27,6 @@ const ProjectNamingSectionMessage = UiSchema.TaggedEnum({
   FailedSave: { reason: WorkspaceError.fields.reason },
 })
 
-type H = Html.H<typeof ProjectNamingSectionMessage.Type>
-
-const titleRow = (h: H, checked: boolean, disabled: boolean) =>
-  h.li.class('settings-row').children(
-    h.div
-      .class('settings-row-text')
-      .children(
-        h.span
-          .class('settings-row-title')
-          .attr('id', 'automatic-titles')
-          .children('Automatic thread titles'),
-        h.span
-          .class('settings-row-detail')
-          .attr('id', 'automatic-titles-detail')
-          .children('Ask the model to title new threads from their first message.'),
-      ),
-    Switch(h, {
-      props: { checked, disabled },
-      onToggle: ({ checked }) =>
-        ProjectNamingSectionMessage.EditedSettings({
-          change: { field: 'automaticTitles', value: checked },
-        }),
-      view: (parts) =>
-        parts
-          .root(
-            h.button.class('switch').attrs({
-              type: 'button',
-              'aria-labelledby': 'automatic-titles',
-              'aria-describedby': 'automatic-titles-detail',
-            }),
-          )
-          .children(parts.thumb(h.span.class('switch-thumb'))),
-    }),
-  )
-
-const namingFailure = (reason: WorkspaceError['reason']) => {
-  switch (reason) {
-    case 'ReadOnly':
-      return 'This workspace is read-only.'
-    case 'NotFound':
-      return 'This project is no longer listed.'
-    default:
-      return 'Could not save naming settings. Try again.'
-  }
-}
-
 const saveFeedback = (status: typeof SaveStatus.Type, live: boolean, refreshing: boolean) => {
   if (refreshing && (status._tag === 'Idle' || status._tag === 'Saved')) {
     return 'Refreshing naming settings…'
@@ -85,7 +40,7 @@ const saveFeedback = (status: typeof SaveStatus.Type, live: boolean, refreshing:
     case 'Saved':
       return 'Saved'
     case 'Failed':
-      return namingFailure(status.reason)
+      return projectFailureText(status.reason, 'Could not save naming settings. Try again.')
   }
 }
 
@@ -157,8 +112,18 @@ export const ProjectNamingSectionNoDeps = Html.component({
             .children(saveFeedback(model.save, live, refreshing && AsyncResult.isSuccess(naming))),
         ),
         AsyncResult.isSuccess(naming)
-          ? h.ul.class('settings-rows').children(
-              titleRow(h, naming.value.automaticTitles, disabled),
+          ? h.div.class('settings-rows').children(
+              switchRow(h, {
+                id: 'automatic-titles',
+                title: 'Automatic thread titles',
+                detail: 'Ask the model to title new threads from their first message.',
+                checked: naming.value.automaticTitles,
+                disabled,
+                toggled: (checked) =>
+                  ProjectNamingSectionMessage.EditedSettings({
+                    change: { field: 'automaticTitles', value: checked },
+                  }),
+              }),
               namingModelRow(h, choices, naming.value.namingModel ?? null, {
                 open: model.open,
                 disabled,

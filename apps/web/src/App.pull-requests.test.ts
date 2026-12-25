@@ -480,6 +480,15 @@ test('reads but offers no write in a preview workspace', () => {
     .toBeAbsent()
 })
 
+test('shows a check that ran for more than an hour in hours and minutes', () => {
+  const checkRuns = [{ name: 'build', state: 'Passing', url: null, seconds: 3723 }] as const
+
+  opened()
+    .subscription(environmentKey, received(environment({ pullRequests: [linked({ checkRuns })] })))
+    .expect(Locator.inside(section, Locator.className('check-duration')))
+    .toHaveText('1h 2m')
+})
+
 const asked = (action: 'Checks' | 'Create') =>
   AppMessage.RequestedAgentAction({
     id,

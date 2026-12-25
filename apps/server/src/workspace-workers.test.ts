@@ -32,9 +32,10 @@ test('marks worker threads with their coordinator and lists workers in delegatio
     using db = new Database(filename)
 
     db.exec(`
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
       CREATE TABLE threads (
         id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT,
-        coordinator TEXT
+        project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
       ) WITHOUT ROWID;
       CREATE TABLE thread_events (
         thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -43,7 +44,7 @@ test('marks worker threads with their coordinator and lists workers in delegatio
 
     for (const id of [coordinator, ...workers]) {
       db.run(
-        "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', ?)",
+        "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt, coordinator) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', ?)",
         [id, id === coordinator ? null : coordinator],
       )
     }

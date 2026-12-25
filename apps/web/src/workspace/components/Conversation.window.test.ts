@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser, currentTurn, pickTurn } from './Conversation.window.test-utils.ts'
+import {
+  alignedTurn,
+  conversationBrowser,
+  currentTurn,
+  pickTurn,
+} from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -18,10 +23,7 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
     window.timeline = document.querySelector('.timeline')
     window.previous = () => timeline.querySelector('[data-turn="41"]')
     window.target = () => timeline.querySelector('[data-turn="43"]')
-    window.aligned = () => target() && Math.abs(
-      target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-      parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
-    ) < 1
+    window.aligned = () => ${alignedTurn('target()')}
   })()`)
 
   expect(await waitFor(page, 'timeline.scrollTop > 0 && !target()')).toBe(true)
@@ -391,10 +393,7 @@ test('reaches an unmounted turn from the rail, then returns to live work without
     }
     window.atEnd = node => node.scrollHeight - node.clientHeight - node.scrollTop < 1
     window.target = () => timeline.querySelector('[data-turn="301"]')
-    window.atTarget = () => target() && Math.abs(
-      target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-      parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
-    ) < 1
+    window.atTarget = () => ${alignedTurn('target()')}
   })()`)
 
   expect(await waitFor(page, 'atEnd(timeline) && jump.inert')).toBe(true)
@@ -453,6 +452,39 @@ test('scrolls full work on a narrow sheet, follows an append at the bottom and l
   expect(await waitFor(page, 'list.textContent.includes("file-151.ts")')).toBe(true)
 
   expect(await page.evaluate('list.scrollTop')).toBe(position)
+})
+
+test('follows an append while a step above shrinks, and keeps a reader who scrolls in the same frame', async () => {
+  const page = await openPage({ width: 360, height: 640, head: '<title>Shrinking step</title>' })
+
+  await page.evaluate(`(() => {
+    window.list = document.querySelector('.work-steps-full')
+    window.row = (file) => [...list.children].find(node => node.textContent.includes(file))
+    window.atEnd = () => list.scrollHeight - list.clientHeight - list.scrollTop < 1
+    list.scrollTop = list.scrollHeight
+  })()`)
+
+  expect(await waitFor(page, 'atEnd() && row("file-139.ts") && !row("file-130.ts")')).toBe(true)
+
+  await page.evaluate(`(() => {
+    const step = row('file-139.ts')
+    const before = list.scrollTop
+    step.style.cssText = 'min-height: 0; height: 4px'
+    window.moved = list.scrollTop < before
+    document.querySelector('#append').click()
+  })()`)
+
+  expect(await waitFor(page, 'moved && atEnd() && row("file-150.ts")')).toBe(true)
+
+  await page.evaluate(`requestAnimationFrame(() => {
+    list.scrollTop = list.scrollHeight / 2
+    window.place = list.scrollTop
+    document.querySelector('#append').click()
+  })`)
+
+  expect(await waitFor(page, 'row("file-151.ts") && row("file-76.ts")')).toBe(true)
+
+  expect(await page.evaluate('list.scrollTop - place')).toBe(0)
 })
 
 test('keeps the middle of a work-only worker history reachable by scrolling without the turn rail', async () => {

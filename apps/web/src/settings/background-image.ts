@@ -1,4 +1,4 @@
-import { Data, Effect, Equal, Result, Schema } from 'effect'
+import { Effect, Equal, Result, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
@@ -12,10 +12,6 @@ export const BackgroundImageFailure = Schema.Literals([
 ])
 
 export type BackgroundImageFailure = typeof BackgroundImageFailure.Type
-
-class BackgroundImageError extends Data.TaggedError('BackgroundImageError')<{
-  readonly reason: BackgroundImageFailure
-}> {}
 
 const imageKey = 'harness/background-image'
 
@@ -51,15 +47,13 @@ export const loadBackgroundImage = Effect.gen(function* () {
   return dataUrl === undefined ? null : imageBlob(dataUrl)
 }).pipe(Effect.orElseSucceed(() => null))
 
-const unreadable = () => new BackgroundImageError({ reason: 'Unreadable' })
-
-const tooLarge = new BackgroundImageError({ reason: 'TooLarge' })
+const unreadable = () => 'Unreadable' as const
 
 const imageSize = (file: File) =>
   Effect.acquireUseRelease(
     Effect.sync(() => URL.createObjectURL(file)),
     (url) =>
-      Effect.callback<{ readonly width: number; readonly height: number }, BackgroundImageError>(
+      Effect.callback<{ readonly width: number; readonly height: number }, 'Unreadable'>(
         (resume) => {
           const image = new Image()
 
@@ -80,13 +74,13 @@ const imageSize = (file: File) =>
 const scaledImage = (file: File) =>
   Effect.gen(function* () {
     if (file.size > maxBytes) {
-      return yield* tooLarge
+      return yield* Effect.fail('TooLarge' as const)
     }
 
     const { width, height } = yield* imageSize(file)
 
     if (width * height > maxPixels) {
-      return yield* tooLarge
+      return yield* Effect.fail('TooLarge' as const)
     }
 
     const scale = Math.min(1, longestEdge / Math.max(width, height))
@@ -113,16 +107,13 @@ const scaledImage = (file: File) =>
     })
   })
 
-const storedImage = (file: File) =>
+const storedImage = (store: KeyValueStore.KeyValueStore, file: File) =>
   Effect.gen(function* () {
-    const store = yield* KeyValueStore.KeyValueStore
     const blob = yield* scaledImage(file)
 
     const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(Effect.mapError(unreadable))
 
-    yield* store
-      .set(imageKey, dataUrl)
-      .pipe(Effect.mapError(() => new BackgroundImageError({ reason: 'Unstorable' })))
+    yield* store.set(imageKey, dataUrl).pipe(Effect.mapError(() => 'Unstorable' as const))
 
     return blob
   })
@@ -141,10 +132,7 @@ export class SaveBackgroundImage extends Command.Service<SaveBackgroundImage>()(
       KeyValueStore.KeyValueStore,
       (store) =>
         ({ file }) =>
-          storedImage(file).pipe(
-            Effect.mapError(({ reason }) => reason),
-            Effect.provideService(KeyValueStore.KeyValueStore, store),
-          ),
+          storedImage(store, file),
     ),
   )
 }

@@ -59,6 +59,15 @@ export const listedProject = (catalog: ThreadCatalog['Service'], project: string
     }
   })
 
+export const catalogThread = (catalog: ThreadCatalog['Service'], id: ThreadId) =>
+  catalog.find(id).pipe(
+    Effect.mapError(unavailable),
+    Effect.flatMap(Effect.fromOption),
+    Effect.catchTag('NoSuchElementError', () =>
+      Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+    ),
+  )
+
 const modelChoice = (model: ModelCapability): ModelChoice => ({
   id: model.id,
   name: model.name,

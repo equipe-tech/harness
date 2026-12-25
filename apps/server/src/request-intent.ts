@@ -14,17 +14,13 @@ import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { jsonDigest } from './json-digest.ts'
 import { storedThread } from './thread-attempt.ts'
 
 export type Policy = ReturnType<typeof makeCoordination>
 
 export const requestId = ({ threadId, runId, toolCallId }: ToolCallIdentity) =>
-  InputId.make(
-    'request:' +
-      new Bun.CryptoHasher('sha256')
-        .update(JSON.stringify([threadId, runId, toolCallId]))
-        .digest('hex'),
-  )
+  InputId.make('request:' + jsonDigest([threadId, runId, toolCallId]))
 
 export const notificationId = (request: InputId) => InputId.make('outcome:' + request)
 

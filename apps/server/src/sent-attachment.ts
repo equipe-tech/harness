@@ -1,4 +1,5 @@
 import { readSavedAttachment } from '@harness/agent-loop/attachment-store'
+import { receiptEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import { StoredThreadEventData } from '@harness/contracts/thread-event'
@@ -14,18 +15,13 @@ const SentAttachment = Schema.Struct({ id: ThreadId, attachmentId: AttachmentId 
 export const readSentAttachment = (sql: SqlClient.SqlClient, filename: string) => {
   const payload = sql`CASE WHEN json_valid(payload) THEN payload END`
 
-  const receipt = sql`
-    CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-      IN ('InputQueued', 'QuestionAnswered') END
-  `
-
   const reference = SqlSchema.findOneOption({
     Request: SentAttachment,
     Result: Schema.Struct({ event: Schema.fromJsonString(StoredThreadEventData) }),
     execute: ({ id, attachmentId }) => sql`
       SELECT payload AS event
       FROM thread_events
-      WHERE thread_id = ${id} AND ${receipt} AND json_extract(${payload}, '$._tag') = 'InputQueued'
+      WHERE thread_id = ${id} AND ${receiptEvent(sql)} AND json_extract(${payload}, '$._tag') = 'InputQueued'
         AND EXISTS (
           SELECT 1 FROM json_each(${payload}, '$.attachments') a
           WHERE CASE WHEN a.type = 'object' THEN json_extract(a.value, '$.id') END = ${attachmentId}

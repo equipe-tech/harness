@@ -7,15 +7,19 @@ import type {
   PullRequest,
   PullRequestLayer,
 } from '@harness/contracts/pull-request'
+import { Schema } from 'effect'
 
-export type AgentAction =
-  | 'Create'
-  | 'Push'
-  | 'Restack'
-  | 'Conflicts'
-  | 'Checks'
-  | 'Review'
-  | 'Update'
+export const AgentAction = Schema.Literals([
+  'Create',
+  'Push',
+  'Restack',
+  'Conflicts',
+  'Checks',
+  'Review',
+  'Update',
+])
+
+export type AgentAction = typeof AgentAction.Type
 
 type Elsewhere = {
   readonly _tag: 'Elsewhere'

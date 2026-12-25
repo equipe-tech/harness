@@ -65,11 +65,7 @@ const insertBatch = (
   for (const { payload, output } of payloads) {
     next += 1
 
-    const inserted = insert.run(encoded.threadId, next, payload, encoded.recordedAt, output)
-
-    if (inserted.changes !== 1) {
-      throw new Error('Thread event was not inserted.')
-    }
+    insert.run(encoded.threadId, next, payload, encoded.recordedAt, output)
 
     const receipt = { sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt }
 

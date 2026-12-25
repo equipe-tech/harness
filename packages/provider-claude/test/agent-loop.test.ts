@@ -1,20 +1,17 @@
 import { beforeAll, expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { MemoryReader } from '@harness/agent-loop/context-memory'
-import { ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Schema } from 'effect'
 
+import { agentLoopLayer } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { definition, stubLayer, withStubLog } from '../src/provider-claude.fixture.ts'
 
 let unknownHistory: ReadonlyArray<ModelMessage>
@@ -22,32 +19,26 @@ let waitingLog: string
 let resumedLog: string
 
 const loopLayer = (database: string, provider: ReturnType<typeof stubLayer>) =>
-  AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge(
-      Layer.mergeAll(
-        Layer.succeed(ModelSettings, {
-          model: 'stub-model',
-          thinking: 'off',
-          speed: 'standard',
-          systemPrompt: 'Fixture',
-        }),
-        ToolWorkingDirectory.layer(dirname(database)),
-        ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-        ToolRegistry.layer([
-          defineTool({
-            ...definition,
-            outputSchema: Schema.Json,
-            inputSchema: Schema.Struct({ index: Schema.Int }),
-            lockMode: 'shared',
-            run: (args) => Effect.succeed({ echoed: args }),
-          }),
-        ]),
-        ThreadStore.sqlite(database),
-        provider,
-      ),
-    ),
-  )
+  agentLoopLayer({
+    provider,
+    store: database,
+    directories: dirname(database),
+    registry: ToolRegistry.layer([
+      defineTool({
+        ...definition,
+        outputSchema: Schema.Json,
+        inputSchema: Schema.Struct({ index: Schema.Int }),
+        lockMode: 'shared',
+        run: (args) => Effect.succeed({ echoed: args }),
+      }),
+    ]),
+    settings: {
+      model: 'stub-model',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Fixture',
+    },
+  })
 
 const roundTrip = (database: string, provider: ReturnType<typeof stubLayer>) =>
   Effect.gen(function* () {

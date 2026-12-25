@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser, pickTurn } from './Conversation.window.test-utils.ts'
+import { alignedTurn, conversationBrowser, pickTurn } from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -121,10 +121,7 @@ test('aligns a local prompt when its matching echo replaces pending input above 
       `(() => {
       const turn = view().querySelector('.turn-latest')
       return !view().querySelector('.message-pending') && turn.textContent.includes('Next task') &&
-        turn.clientHeight > view().clientHeight && Math.abs(
-          turn.getBoundingClientRect().top - view().getBoundingClientRect().top -
-          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
-        ) < 1
+        turn.clientHeight > view().clientHeight && ${alignedTurn('turn')}
     })()`,
     ),
   ).toBe(true)
@@ -267,13 +264,8 @@ test('keeps an inline turn jump when the first live snapshot arrives before its 
   expect(
     await waitFor(
       page,
-      `(() => {
-      const turn = view().querySelector('[data-turn="3"]')
-      return view().textContent.includes('Next task') && Math.abs(
-        turn.getBoundingClientRect().top - view().getBoundingClientRect().top -
-        parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
-      ) < 1
-    })()`,
+      `view().textContent.includes('Next task') &&
+       ${alignedTurn(`view().querySelector('[data-turn="3"]')`)}`,
     ),
   ).toBe(true)
 })

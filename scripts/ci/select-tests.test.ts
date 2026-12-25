@@ -93,6 +93,12 @@ test.each(['sidecar.ts', 'sidecar-session.ts'])(
   },
 )
 
+test('runs both full suites when the shared import resolver changes', () => {
+  for (const suite of ['core', 'browser'] as const) {
+    expect(selectTests(suite, ['dev/scripts/workspace-packages.ts']).mode).toBe('all')
+  }
+})
+
 test('fails closed to the full suite when a workspace module is deleted', () => {
   const coreAll = selectTests('core', undefined)
   const selection = selectTests('core', ['apps/web/src/components/deleted-helper.ts'])

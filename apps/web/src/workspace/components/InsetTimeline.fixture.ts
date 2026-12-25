@@ -1,5 +1,5 @@
 import { InputId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
@@ -32,8 +32,4 @@ const Fixture = Html.component({
     ),
 })
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(Fixture, {}, document.body)
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+BrowserHost.mount(Fixture, {}, document.body).pipe(Layer.launch, Effect.runFork)

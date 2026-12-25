@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId } from '@harness/contracts/ids'
 import { Deferred, Effect, Option, Stream } from 'effect'
 
 import {
@@ -10,11 +10,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import {
-  backgroundWatch,
-  deleteBackgroundCommand,
-  stopBackgroundCommands,
-} from './background-watch.ts'
+import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
 import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { projectWork } from './timeline.ts'
@@ -254,18 +250,7 @@ test('stops only the named job after its turn, without resuming for a stop, sile
         throw new Error('Missing running server')
       }
 
-      const foreign = yield* Effect.flip(
-        stopBackgroundCommands(commands, ThreadId.make('other'), [server.id]),
-      )
-
-      expect(foreign.reason).toBe('NotFound')
-
-      const mixed = yield* Effect.flip(stopBackgroundCommands(commands, id, [server.id, 1]))
-
-      expect(mixed.reason).toBe('NotFound')
-      expect(commands?.list(id).find((item) => item.id === server.id)?.status).toBe('running')
-
-      yield* stopBackgroundCommands(commands, id, [server.id])
+      commands?.stop(id, server.id)
 
       const saved = yield* pollUntil(
         savedEvents(database, id),

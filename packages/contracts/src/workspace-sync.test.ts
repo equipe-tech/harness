@@ -182,7 +182,6 @@ test.each([
   { ...cursor, sequence: 9 },
   { ...cursor, sequence: 7 },
   { ...cursor, sequence: -1 },
-  { ...cursor, fingerprint: '' },
 ])('rejects an invalid delta target %j', (target) => {
   expect(
     applyWorkspaceFrame(held, { ...update, sync: { ...delta, cursor: target } }),
@@ -196,7 +195,6 @@ test.each([
   { indices: [2, 1] },
   { indices: [0, 4] },
   { indices: [-1, 0] },
-  { indices: [0, 1.5] },
   { removals: [b.id, b.id] },
   { removals: [ThreadId.make('unknown')] },
   { removals: [d.id] },

@@ -2,18 +2,21 @@ import { expect, test } from 'bun:test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 
-import { exec, responseEnded, signal, stop } from '../../agent-loop/src/agent-loop.fixture.ts'
+import {
+  agentLoopLayer,
+  exec,
+  responseEnded,
+  signal,
+  stop,
+} from '../../agent-loop/src/agent-loop.fixture.ts'
 import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { read } from './read.ts'
@@ -31,46 +34,41 @@ const loopLayer = (
   locks: Layer.Layer<FileMutationLocks>,
   tools: ReadonlyArray<Tool>,
 ) =>
-  AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      Layer.succeed(ModelProvider, {
-        models: [],
-        stream: (request) =>
-          request.messages.some((message) => message._tag === 'ToolResult')
-            ? stop()
-            : Stream.make(
-                exec(
-                  'patch-and-read',
-                  [
-                    `const patched = tools.apply_patch(${JSON.stringify(patch)});`,
-                    'await tools.entered({});',
-                    'const reading = tools.read({ path: "fixture.txt" });',
-                    'text(await tools.release({}));',
-                    'text(await patched);',
-                    'text(await reading);',
-                  ].join('\n'),
-                ),
-                responseEnded('ToolUse'),
+  agentLoopLayer({
+    provider: Layer.succeed(ModelProvider, {
+      models: [],
+      stream: (request) =>
+        request.messages.some((message) => message._tag === 'ToolResult')
+          ? stop()
+          : Stream.make(
+              exec(
+                'patch-and-read',
+                [
+                  `const patched = tools.apply_patch(${JSON.stringify(patch)});`,
+                  'await tools.entered({});',
+                  'const reading = tools.read({ path: "fixture.txt" });',
+                  'text(await tools.release({}));',
+                  'text(await patched);',
+                  'text(await reading);',
+                ].join('\n'),
               ),
-      }),
-      Layer.succeed(ModelSettings, {
-        model: 'fixture',
-        thinking: 'off',
-        speed: 'standard',
-        systemPrompt: 'Work on fixture.txt.',
-      }),
-      Layer.effect(
-        ToolRegistry,
-        makeApplyPatch.pipe(
-          Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch, ...tools])),
-        ),
-      ).pipe(Layer.provide(locks)),
-      ThreadStore.sqlite(':memory:'),
-      ToolWorkingDirectory.layer(cwd),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-    ]),
-  )
+              responseEnded('ToolUse'),
+            ),
+    }),
+    settings: {
+      model: 'fixture',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Work on fixture.txt.',
+    },
+    directories: cwd,
+    registry: Layer.effect(
+      ToolRegistry,
+      makeApplyPatch.pipe(
+        Effect.map((applyPatch) => ToolRegistry.make([read, applyPatch, ...tools])),
+      ),
+    ).pipe(Layer.provide(locks)),
+  })
 
 test('keeps read out of a live apply_patch while a no-lock tool can run', () =>
   withTemporaryDirectory(async (cwd) => {

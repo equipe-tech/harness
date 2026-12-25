@@ -328,8 +328,12 @@ const command = run.pipe(
   Command.withSubcommands([serverCommand, serviceCommand, openCommand, traceCommand]),
 )
 
+declare const HARNESS_VERSION: string
+
+const version = typeof HARNESS_VERSION === 'string' ? HARNESS_VERSION : '0.0.0-dev'
+
 const exit = await Effect.runPromiseExit(
-  Command.runWith(command, { version: '0.1.0' })(process.argv.slice(2)).pipe(
+  Command.runWith(command, { version })(process.argv.slice(2)).pipe(
     Effect.provide(BunServices.layer),
   ),
 )

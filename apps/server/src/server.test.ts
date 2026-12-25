@@ -24,19 +24,18 @@ const id = ThreadId.make('dossier-review')
 const pendingId = ThreadId.make('pending-draft')
 
 const seedCatalog = (db: Database) => {
-  db.run(
-    'CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT)',
-  )
+  db.run(`
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT, model TEXT, thinking TEXT, speed TEXT, tool_mode TEXT,
+      project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+    );
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+  `)
 
-  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
-    id,
-    '/work/cases',
-    'private system prompt',
-    'gpt-6.2-sol',
-    'high',
-    'standard',
-    'code',
-  ])
+  db.run(
+    'INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [id, '/work/cases', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
+  )
 }
 
 const seedDatabase = (filename: string) => {
@@ -48,15 +47,10 @@ const seedDatabase = (filename: string) => {
     'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence))',
   )
 
-  db.run('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)', [
-    pendingId,
-    '/work/drafts',
-    'private system prompt',
-    'gpt-6.2-sol',
-    'high',
-    'standard',
-    'code',
-  ])
+  db.run(
+    'INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, tool_mode) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [pendingId, '/work/drafts', 'private system prompt', 'gpt-6.2-sol', 'high', 'standard', 'code'],
+  )
 
   db.run('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)', [
     pendingId,

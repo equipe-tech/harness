@@ -111,14 +111,7 @@ const KnownMessage = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal('assistant'),
-    message: Schema.Struct({
-      id: Schema.optionalKey(Schema.String),
-      content: Schema.Array(Block),
-    }),
-  }),
-  Schema.Struct({
-    type: Schema.Literal('user'),
-    message: Schema.Struct({ content: Schema.Union([Schema.String, Schema.Array(Schema.Json)]) }),
+    message: Schema.Struct({ content: Schema.Array(Block) }),
   }),
 ])
 
@@ -165,7 +158,6 @@ const knownTypes = new Set([
   'rate_limit_event',
   'control_response',
   'assistant',
-  'user',
 ])
 
 const knownEvents = new Set([

@@ -1,28 +1,23 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
-import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
+import type { DialogParts } from '#components/DialogFrame'
 import { threadStatus } from '#components/ThreadStatus'
 
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { threadChangeFailureText } from './ThreadArchive.ts'
 
 export class GetThreadDeletion extends Command.Service<GetThreadDeletion>()(
   'workspace/GetThreadDeletion',
   { args: { id: ThreadId }, success: ThreadDeletion, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.GetThreadDeletion(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.GetThreadDeletion))
 }
 
 export class DeleteThread extends Command.Service<DeleteThread>()('workspace/DeleteThread', {
@@ -30,13 +25,7 @@ export class DeleteThread extends Command.Service<DeleteThread>()('workspace/Del
   success: WorktreeOutcome,
   error: WorkspaceError,
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.DeleteThread(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.DeleteThread))
 }
 
 const KeptWorktree = WorktreeOutcome.cases.Kept
@@ -207,9 +196,7 @@ const deletionError = <M>(h: Html.H<M>, error: DeletionPrompt['error'] | undefin
         h.p.attr('role', 'alert').children(threadChangeFailureText(error, 'delete')),
     )
 
-type Dialog = Parameters<NonNullable<Parameters<typeof AlertDialog>[1]['view']>>[0]
-
-const keptContent = <M>(h: Html.H<M>, dialog: Dialog, kept: KeptWorktree) => [
+const keptContent = <M>(h: Html.H<M>, dialog: DialogParts, kept: KeptWorktree) => [
   h.div
     .class('dialog-header')
     .children(
@@ -237,7 +224,7 @@ const keptContent = <M>(h: Html.H<M>, dialog: Dialog, kept: KeptWorktree) => [
 
 const confirmContent = <M>(
   h: Html.H<M>,
-  dialog: Dialog,
+  dialog: DialogParts,
   prompt: DeletionPrompt | null,
   thread: Thread,
   confirmed: M,
@@ -279,33 +266,18 @@ export const deletionDialog = <M>(
   thread: Thread,
   actions: DeletionActions<M>,
 ) =>
-  AlertDialog(h, {
+  dialogFrame(h, {
     key: 'thread-deletion',
-    props: { open: prompt !== null },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => (prompt?.sending === true ? undefined : actions.closed),
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div
-        .class('dialog-host')
+    role: 'alertdialog',
+    open: prompt !== null,
+    closed: prompt?.sending === true ? undefined : actions.closed,
+    viewportClass: 'deletion-viewport',
+    popup: (dialog) =>
+      dialog
+        .popup(h.div.class('dialog'))
         .children(
-          dialog
-            .portal(h.div)
-            ?.children(
-              dialog.backdrop(h.div.class('dialog-backdrop')),
-              dialog
-                .viewport(h.div.class('dialog-viewport deletion-viewport'))
-                .children(
-                  dialog
-                    .popup(h.div.class('dialog'))
-                    .children(
-                      ...(prompt?.kept
-                        ? keptContent(h, dialog, prompt.kept)
-                        : confirmContent(h, dialog, prompt, thread, actions.confirmed)),
-                    ),
-                ),
-            ),
+          ...(prompt?.kept
+            ? keptContent(h, dialog, prompt.kept)
+            : confirmContent(h, dialog, prompt, thread, actions.confirmed)),
         ),
   })

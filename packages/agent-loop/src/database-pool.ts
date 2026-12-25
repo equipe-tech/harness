@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Deferred, Effect, Exit, Pool, Scope } from 'effect'
+import { Context, Deferred, Effect, Exit, Pool, Scope } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import type { SqlConnection } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
@@ -7,10 +7,8 @@ import type { SqlError } from 'effect/sql/SqlError'
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
 import type {
   AppendInput,
-  AppendResult,
   AppendWrite,
   Lookup,
-  LookupResult,
   ProjectionNotice,
   TaskProgressRow,
   WorkerInit,
@@ -28,8 +26,14 @@ import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
 
 const entry = new URL('./database-worker.ts', import.meta.url)
 
-const requestTimeoutMs = 120_000
 const closeTimeoutMs = 1000
+
+export const RequestPolicy = Context.Reference<{
+  readonly limitMs: number
+  readonly interrupt: 'Wait' | 'Retire'
+}>('harness/RequestPolicy', {
+  defaultValue: () => ({ limitMs: 120_000, interrupt: 'Wait' }),
+})
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 
@@ -92,6 +96,8 @@ const acquire = Effect.fnUntraced(function* (
     closed = true
 
     if (reason === 'Retired') {
+      worker.unref()
+
       worker.terminate()
     }
 
@@ -150,37 +156,44 @@ const acquire = Effect.fnUntraced(function* (
 
   const send = (
     makeRequest: (id: number) => WorkerRequest,
-    timeoutMs = requestTimeoutMs,
+    timeoutMs?: number,
   ): Effect.Effect<WorkerSuccess, SqlError> =>
-    Effect.suspend(() => {
-      if (closed) {
-        return Effect.fail(lostWorkerError())
-      }
+    Effect.uninterruptibleMask((restore) =>
+      Effect.flatMap(RequestPolicy, ({ limitMs, interrupt }) => {
+        if (closed) {
+          return Effect.fail(lostWorkerError())
+        }
 
-      const id = nextId
+        const id = nextId
 
-      nextId += 1
+        nextId += 1
 
-      const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
-      const timer = setTimeout(retire, timeoutMs)
+        const reply = Deferred.makeUnsafe<WorkerSuccess, SqlError>()
+        const timer = setTimeout(retire, timeoutMs ?? limitMs)
 
-      pending.set(id, { reply, timer })
+        pending.set(id, { reply, timer })
 
-      const request = makeRequest(id)
+        const request = makeRequest(id)
 
-      worker.postMessage(request)
+        worker.postMessage(request)
 
-      return Deferred.await(reply).pipe(
-        Effect.withSpan(
-          'database.worker.reply',
-          {
-            attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
-          },
-          { captureStackTrace: false },
-        ),
-        Effect.uninterruptible,
-      )
-    })
+        const answer = Deferred.await(reply)
+
+        return (
+          interrupt === 'Retire'
+            ? Effect.onInterrupt(restore(answer), () => Effect.sync(retire))
+            : answer
+        ).pipe(
+          Effect.withSpan(
+            'database.worker.reply',
+            {
+              attributes: { role: readonly ? 'reader' : 'writer', operation: request._tag },
+            },
+            { captureStackTrace: false },
+          ),
+        )
+      }),
+    )
 
   yield* Effect.addFinalizer(() =>
     closed || pending.size > 0
@@ -191,80 +204,69 @@ const acquire = Effect.fnUntraced(function* (
         ),
   )
 
+  const reply = <Tag extends WorkerSuccess['_tag']>(
+    makeRequest: (id: number) => WorkerRequest,
+    ...tags: ReadonlyArray<Tag>
+  ) =>
+    Effect.filterOrFail(
+      send(makeRequest),
+      (response): response is Extract<WorkerSuccess, { _tag: Tag }> =>
+        tags.some((tag) => tag === response._tag),
+      lostWorkerError,
+    )
+
   const rows = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Query', id, text, params, safeIntegers })),
-        (response) =>
-          response._tag === 'Query'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+      Effect.map(
+        reply((id) => ({ _tag: 'Query', id, text, params, safeIntegers }), 'Query'),
+        ({ value }) => value,
       ),
     )
 
   const values = (text: string, params: ReadonlyArray<unknown>) =>
     Effect.flatMap(SqlClient.SafeIntegers, (safeIntegers) =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Values', id, text, params, safeIntegers })),
-        (response) =>
-          response._tag === 'Values'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+      Effect.map(
+        reply((id) => ({ _tag: 'Values', id, text, params, safeIntegers }), 'Values'),
+        ({ value }) => value,
       ),
     )
 
   const openTasks = cachedRead<ReadonlyArray<TaskProgressRow>>((stamp) =>
-    Effect.flatMap(
-      send((id) => ({ _tag: 'TaskProgress', id, threads: null, stamp })),
-      (response) =>
-        response._tag === 'TaskProgress' || response._tag === 'Unchanged'
-          ? Effect.succeed(response)
-          : Effect.fail(lostWorkerError()),
+    reply(
+      (id) => ({ _tag: 'TaskProgress', id, threads: null, stamp }),
+      'TaskProgress',
+      'Unchanged',
     ),
   )
 
   const snapshot = workspaceReads((stamp, after) =>
-    Effect.flatMap(
-      send((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp, after })),
-      (response) =>
-        response._tag === 'WorkspaceSnapshot' ||
-        response._tag === 'WorkspaceChanges' ||
-        response._tag === 'Unchanged'
-          ? Effect.succeed(response)
-          : Effect.fail(lostWorkerError()),
+    reply(
+      (id) => ({ _tag: 'WorkspaceSnapshot', id, stamp, after }),
+      'WorkspaceSnapshot',
+      'WorkspaceChanges',
+      'Unchanged',
     ),
   )
 
   return {
     connection: statementConnection(rows, values),
-    lookup: (group: ReadonlyArray<Lookup>): Effect.Effect<ReadonlyArray<LookupResult>, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Lookups', id, group })),
-        (response) =>
-          response._tag === 'Lookups'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+    lookup: (group: ReadonlyArray<Lookup>) =>
+      Effect.map(
+        reply((id) => ({ _tag: 'Lookups', id, group }), 'Lookups'),
+        ({ value }) => value,
       ),
     closed: () => closed,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       threads === null
         ? openTasks
-        : Effect.flatMap(
-            send((id) => ({ _tag: 'TaskProgress', id, threads, stamp: null })),
-            (response) =>
-              response._tag === 'TaskProgress'
-                ? Effect.succeed(response.value)
-                : Effect.fail(lostWorkerError()),
+        : Effect.map(
+            reply((id) => ({ _tag: 'TaskProgress', id, threads, stamp: null }), 'TaskProgress'),
+            ({ value }) => value,
           ),
-    append: (
-      group: ReadonlyArray<AppendWrite>,
-    ): Effect.Effect<ReadonlyArray<AppendResult>, SqlError> =>
-      Effect.flatMap(
-        send((id) => ({ _tag: 'Append', id, group })),
-        (response) =>
-          response._tag === 'Append'
-            ? Effect.succeed(response.value)
-            : Effect.fail(lostWorkerError()),
+    append: (group: ReadonlyArray<AppendWrite>) =>
+      Effect.map(
+        reply((id) => ({ _tag: 'Append', id, group }), 'Append'),
+        ({ value }) => value,
       ),
     workspaceSnapshot: () => snapshot,
   }

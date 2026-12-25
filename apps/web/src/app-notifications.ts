@@ -26,6 +26,7 @@ import {
   threadStatuses,
 } from './settings/thread-alerts.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Open = AppModel['openAlerts'][number]
 
@@ -48,11 +49,7 @@ const canShow = ({ channel }: Open, preferences: Preferences) =>
   channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
 
 const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
-  if (!AsyncResult.isSuccess(workspace)) {
-    return false
-  }
-
-  if (workspace.value.preview || workspace.value.reconnecting) {
+  if (connectedWorkspace(workspace) === undefined) {
     return false
   }
 
@@ -227,13 +224,8 @@ const viewingLimit = (scope: Scope, limit: NonNullable<typeof QuotaNotice.Type.e
 
 const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted }) => {
   const channel = channelFor($.model)
-  const { workspace } = $.queries
 
-  if (
-    !AsyncResult.isSuccess(workspace) ||
-    workspace.value.preview ||
-    workspace.value.reconnecting
-  ) {
+  if (connectedWorkspace($.queries.workspace) === undefined) {
     return $.model
   }
 

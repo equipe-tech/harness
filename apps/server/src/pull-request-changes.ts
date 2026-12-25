@@ -1,8 +1,9 @@
 import type { PullRequestError, PullRequestTarget } from '@harness/contracts/pull-request'
 import { PullRequestChange } from '@harness/contracts/pull-request-detail'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
-import type { GitHubFailure, GitHubInput, GitHubReply, GitHubTransport } from './github-graphql.ts'
+import type { GitHubFailure, GitHubInput, GitHubTransport } from './github-graphql.ts'
+import { decodedReply } from './github-graphql.ts'
 import { changed, refused, unconfirmed } from './pull-request-merge.ts'
 
 const subjectQuery = `query($owner: String!, $name: String!, $number: Int!) {
@@ -67,43 +68,33 @@ const settle = (failure: GitHubFailure): Effect.Effect<never, PullRequestError |
   }
 }
 
-const submit = (
-  request: Effect.Effect<GitHubReply, GitHubFailure>,
-  acknowledged: (reply: GitHubReply) => boolean,
-) =>
-  request.pipe(
-    Effect.flatMap((reply) => (acknowledged(reply) ? Effect.void : Effect.fail(reply.failure))),
-    Effect.catchTag('GitHubFailure', settle),
-  )
+const submit = <A>(request: Effect.Effect<A, GitHubFailure>) =>
+  request.pipe(Effect.asVoid, Effect.catchTag('GitHubFailure', settle))
 
 export const pullRequestChanges = (transport: GitHubTransport) => {
   const mutate = (name: string, input: GitHubInput) =>
-    submit(transport.graphql(mutationOf(name), { input }), ({ data }) =>
-      Option.isSome(decodeMutation(data)),
-    )
+    submit(decodedReply(transport.graphql(mutationOf(name), { input }), decodeMutation))
 
   const post = ({ owner, name, number }: PullRequestTarget, path: string, body: GitHubInput) =>
     submit(
-      transport.rest('POST', `repos/${owner}/${name}/pulls/${number}/${path}`, body),
-      ({ body: created }) => Option.isSome(decodeCreated(created)),
+      decodedReply(
+        transport.rest('POST', `repos/${owner}/${name}/pulls/${number}/${path}`, body),
+        decodeCreated,
+        'body',
+      ),
     )
 
   const subjectOf = ({ owner, name, number }: PullRequestTarget) =>
-    Effect.gen(function* () {
-      const reply = yield* transport.graphql(subjectQuery, { owner, name, number })
-      const subject = decodeSubject(reply.data)
-
-      return Option.isSome(subject) ? subject.value.repository : yield* reply.failure
-    })
+    decodedReply(transport.graphql(subjectQuery, { owner, name, number }), decodeSubject).pipe(
+      Effect.map(({ repository }) => repository),
+    )
 
   const ownConversation = (id: string, pullRequestId: string) =>
     Effect.gen(function* () {
-      const reply = yield* transport.graphql(conversationQuery, { id })
-      const found = Option.getOrUndefined(decodeConversation(reply.data))
-
-      if (found === undefined) {
-        return yield* reply.failure
-      }
+      const found = yield* decodedReply(
+        transport.graphql(conversationQuery, { id }),
+        decodeConversation,
+      )
 
       if (found.node.pullRequest.id !== pullRequestId) {
         return yield* refused('That conversation belongs to another pull request.')

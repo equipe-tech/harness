@@ -3,6 +3,7 @@ import { SqlClient } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
+import { RequestPolicy } from './database-pool.ts'
 import { historyRevisionCoverage, installHistoryRevisions } from './history-revisions.ts'
 import {
   eventIndexes,
@@ -14,6 +15,7 @@ import {
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
+import { reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
 import {
@@ -23,10 +25,12 @@ import {
   receiptEvent,
 } from './thread-event-filters.ts'
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
-import { installWorkspaceState, workspaceStateStatus } from './thread-workspace-state.ts'
+import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
 const isOutputColumn = ({ name }: { readonly name: string }) => name === 'output_zstd'
+
+const migrationPolicy = { limitMs: 3_600_000, interrupt: 'Retire' } as const
 
 const accountBinding = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
@@ -69,7 +73,7 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
 
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
-    (yield* workspaceStateStatus(reader)) !== 'Ready' ||
+    !(yield* workspaceStateReady(reader)) ||
     !(yield* cellStorageReady(reader)) ||
     !(yield* retainedOutputsReady(reader)) ||
     !(yield* searchStorageReady(reader)) ||
@@ -166,6 +170,19 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
     }),
   )
 
+const updateEvents = Effect.fnUntraced(function* (
+  reader: SqlClient.SqlClient,
+  writer: SqlClient.SqlClient,
+) {
+  const saved = yield* eventColumns(reader)
+
+  const migration = migrateEvents(writer, true).pipe(
+    Effect.provideService(RequestPolicy, migrationPolicy),
+  )
+
+  return yield* saved.length === 0 ? migration : reportUpdate(migration)
+})
+
 const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =>
   reader
     .withTransaction(
@@ -179,7 +196,7 @@ const inspectEvents = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient)
     )
     .pipe(
       Effect.flatMap((checked) =>
-        checked === undefined ? migrateEvents(writer, true) : Effect.succeed(checked),
+        checked === undefined ? updateEvents(reader, writer) : Effect.succeed(checked),
       ),
     )
 

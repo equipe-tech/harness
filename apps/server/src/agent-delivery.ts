@@ -20,30 +20,40 @@ import type { ThreadEvent, ThreadOrigin } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Option } from 'effect'
 
+import { readOnly } from './workspace-unavailable.ts'
+
 type Authorization = Effect.Effect<void | CoordinationGuard, WorkspaceError>
 
 export type AgentWake = 'Pending' | { readonly readyRun: RunId }
 
 export type AgentDelivery = {
-  readonly submitAgent?: (
+  readonly submitAgent: (
     id: ThreadId,
     inputId: InputId,
     text: string,
     origin: ThreadOrigin,
     authorize: Authorization,
   ) => Effect.Effect<void, WorkspaceError>
-  readonly resumeAgent?: (id: ThreadId, wake?: AgentWake) => Effect.Effect<void, WorkspaceError>
-  readonly resumeAcceptedAgent?: (
+  readonly resumeAgent: (id: ThreadId, wake?: AgentWake) => Effect.Effect<void, WorkspaceError>
+  readonly resumeAcceptedAgent: (
     id: ThreadId,
     inputId: InputId,
     authorize: Authorization,
   ) => Effect.Effect<void, WorkspaceError>
-  readonly agentBusy?: (id: ThreadId) => boolean
-  readonly cancelAgent?: (
+  readonly agentBusy: (id: ThreadId) => boolean
+  readonly cancelAgent: (
     id: ThreadId,
     inputId: InputId,
     requester?: AgentRequester,
   ) => Effect.Effect<'unchanged' | 'withdrawn' | 'cancelled', WorkspaceError>
+}
+
+export const readOnlyDelivery: AgentDelivery = {
+  submitAgent: readOnly,
+  resumeAgent: readOnly,
+  resumeAcceptedAgent: readOnly,
+  agentBusy: () => false,
+  cancelAgent: readOnly,
 }
 
 type Delivery = { readonly text: string; readonly origin: ThreadOrigin }

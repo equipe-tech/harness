@@ -1,10 +1,10 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
-import { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import { hasInputContent, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { attachmentIds, hasSendableContent, isUploading } from './attachment-draft.ts'
+import { attachmentIds, isUploading } from './attachment-draft.ts'
 import { withoutChips } from './chip-text.ts'
 import { submittedMentions } from './image-chips.ts'
 import { inputRetry } from './input-retry.ts'
@@ -21,7 +21,7 @@ type Request = {
 }
 
 const draftContinuation = (draft: ThreadDraft, { thread, busy, stopping }: Request) =>
-  thread === undefined || hasSendableContent({ text: draft.message.text, images: draft.images })
+  thread === undefined || hasInputContent(draft.message.text, draft.images.length)
     ? undefined
     : runContinuation(thread, draft, { saving: busy, stopping })
 
@@ -67,7 +67,7 @@ const sameInput = Schema.toEquivalence(SubmitThreadInput)
 
 export const unchangedDraft = (draft: ThreadDraft, input: SubmitThreadInput) => {
   if (input.continuation) {
-    return !hasSendableContent({ text: draft.message.text, images: draft.images })
+    return !hasInputContent(draft.message.text, draft.images.length)
   }
 
   if (draft.submission?.restored && draft.images.length === 0) {

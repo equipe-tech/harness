@@ -1,6 +1,6 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { BrowserHost, Html } from 'effect/ui/html'
 
@@ -397,39 +397,35 @@ const Fixture = Html.component({
   },
 })
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(
-    Fixture,
-    {
-      count: Number(document.body.dataset['count'] ?? 150),
-      completed: document.body.hasAttribute('data-completed'),
-      reading: document.body.hasAttribute('data-reading'),
-      paged: document.body.hasAttribute('data-paged'),
-      inline: document.body.hasAttribute('data-inline'),
-      returnZen: document.body.hasAttribute('data-return-zen'),
-      echo: document.body.hasAttribute('data-echo'),
-      narrated: document.body.hasAttribute('data-narrated'),
-      code: document.body.hasAttribute('data-code'),
-      worker: document.body.hasAttribute('data-worker'),
-      thoughts: document.body.hasAttribute('data-thoughts'),
-      middle: document.body.hasAttribute('data-middle'),
-      tall: document.body.hasAttribute('data-tall'),
-      short: document.body.hasAttribute('data-short'),
-      zen: document.body.hasAttribute('data-zen'),
-      summary: document.body.hasAttribute('data-summary'),
-      intermediate: Number(document.body.dataset['intermediate'] ?? 1),
-      answer: Number(document.body.dataset['answer'] ?? 0),
-      trailing: Number(document.body.dataset['trailing'] ?? 0),
-      answers: document.body.hasAttribute('data-answers'),
-    },
-    document.body,
-  )
-
-  yield* Effect.never
-}).pipe(
-  Effect.scoped,
-  Effect.provide(TimelinePositions.layer),
-  Effect.provide(WorkspaceClient.layer),
-  Effect.provide(FetchHttpClient.layer),
+BrowserHost.mount(
+  Fixture,
+  {
+    count: Number(document.body.dataset['count'] ?? 150),
+    completed: document.body.hasAttribute('data-completed'),
+    reading: document.body.hasAttribute('data-reading'),
+    paged: document.body.hasAttribute('data-paged'),
+    inline: document.body.hasAttribute('data-inline'),
+    returnZen: document.body.hasAttribute('data-return-zen'),
+    echo: document.body.hasAttribute('data-echo'),
+    narrated: document.body.hasAttribute('data-narrated'),
+    code: document.body.hasAttribute('data-code'),
+    worker: document.body.hasAttribute('data-worker'),
+    thoughts: document.body.hasAttribute('data-thoughts'),
+    middle: document.body.hasAttribute('data-middle'),
+    tall: document.body.hasAttribute('data-tall'),
+    short: document.body.hasAttribute('data-short'),
+    zen: document.body.hasAttribute('data-zen'),
+    summary: document.body.hasAttribute('data-summary'),
+    intermediate: Number(document.body.dataset['intermediate'] ?? 1),
+    answer: Number(document.body.dataset['answer'] ?? 0),
+    trailing: Number(document.body.dataset['trailing'] ?? 0),
+    answers: document.body.hasAttribute('data-answers'),
+  },
+  document.body,
+).pipe(
+  Layer.provide(TimelinePositions.layer),
+  Layer.provide(WorkspaceClient.layer),
+  Layer.provide(FetchHttpClient.layer),
+  Layer.launch,
   Effect.runFork,
 )
