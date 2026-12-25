@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 
 import { providerIcon } from '#components/Icon'
 
-import { modelPicker } from '../../workspace/model-picker.ts'
+import { modelName, modelPicker } from '../../workspace/model-picker.ts'
 import { pickerModels } from '../model-preferences.ts'
 
 const inherit = 'Use conversation model'
@@ -66,7 +66,9 @@ export const namingModelRow = <M>(
       modelsDisabled: choices.waiting,
       trigger: [
         saved && providerIcon(h, saved.provider),
-        h.span.class('truncate').children(savedLabel(value, saved?.name, loaded)),
+        h.span
+          .class('truncate')
+          .children(savedLabel(value, saved && modelName(catalog, saved), loaded)),
       ],
       labelledBy: 'naming-model',
       describedBy: 'naming-model-detail',

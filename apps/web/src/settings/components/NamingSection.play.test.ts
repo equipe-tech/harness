@@ -162,3 +162,32 @@ test('offers the models of the picker and still names a saved model outside it',
     yield* play.expect(HtmlLocator.role('option', { name: 'Fable' })).toHaveCount(0)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
+
+test('tells models with the same name apart by provider in a custom picker order', async () => {
+  const store: NamingStore = { settings: { automaticTitles: true } }
+
+  const models: NewChat['models'] = [
+    { id: 'sol', name: 'Sol', provider: 'Codex', thinkingLevels: [], speeds: [] },
+    { id: 'sol-2', name: 'Sol', provider: 'Claude', thinkingLevels: [], speeds: [] },
+    { id: 'luna', name: 'Luna', provider: 'Codex', thinkingLevels: [], speeds: [] },
+  ]
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(sectionFor(store, Effect.succeed({ ...choices, models })), {
+      live: true,
+      picker: ['sol', 'sol-2', 'luna'],
+    })
+
+    yield* play.click(model)
+
+    yield* play.expect(HtmlLocator.role('option', { name: 'Codex: Sol' })).toHaveCount(1)
+
+    yield* play.expect(HtmlLocator.role('option', { name: 'Luna' })).toHaveCount(1)
+
+    yield* play.click(HtmlLocator.role('option', { name: 'Claude: Sol' }))
+
+    yield* play.expect(model).toHaveText('Claude: Sol')
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+
+  expect(store.settings).toEqual({ automaticTitles: true, namingModel: 'sol-2' })
+})

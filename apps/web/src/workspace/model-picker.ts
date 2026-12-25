@@ -29,17 +29,25 @@ type ModelPicker<M> = {
   readonly editedSearch: (text: string) => M
 }
 
+export const modelName = (
+  models: ReadonlyArray<ModelChoice>,
+  { name, provider }: Pick<ModelChoice, 'name' | 'provider'>,
+) =>
+  models.some((model) => model.name === name && model.provider !== provider)
+    ? `${provider}: ${name}`
+    : name
+
 const pickerItems = <M>({ models, inherit, modelsDisabled }: ModelPicker<M>) => {
   const runs = models.filter((model, index) => models[index - 1]?.provider !== model.provider)
   const grouped = new Set(runs.map(({ provider }) => provider)).size === runs.length
 
   return [
     ...(inherit === undefined ? [] : [{ value: inheritValue, label: inherit }]),
-    ...models.map(({ id, name, provider }) => ({
-      value: modelValue(id),
-      label: name,
+    ...models.map((model) => ({
+      value: modelValue(model.id),
+      label: modelName(models, model),
       disabled: modelsDisabled,
-      ...(grouped && { group: provider }),
+      ...(grouped && { group: model.provider }),
     })),
   ]
 }
