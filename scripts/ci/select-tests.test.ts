@@ -79,6 +79,14 @@ test('selects the server test when the computed dither worker entry changes', ()
   expect(selection.files).toContain('apps/server/src/server.test.ts')
 })
 
+test('selects the sidecar tests when a module that only the spawned sidecar loads changes', () => {
+  const selection = selectTests('core', [['apps/desktop/src', 'sidecar-session.ts'].join('/')])
+
+  expect(selection.mode).toBe('selected')
+  expect(selection.files).toContain('apps/desktop/src/sidecar.test.ts')
+  expect(selection.files).toContain('apps/desktop/src/compiled-upgrade.test.ts')
+})
+
 test('fails closed to the full suite when a workspace module is deleted', () => {
   const coreAll = selectTests('core', undefined)
   const selection = selectTests('core', ['apps/web/src/components/deleted-helper.ts'])

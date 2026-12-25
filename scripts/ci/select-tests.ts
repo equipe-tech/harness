@@ -149,6 +149,8 @@ const relativeModuleLiteral = /['"`](\.{1,2}\/[^'"`\s]+\.(?:[cm]?[jt]sx?|json))[
 const workspaceModuleLiteral =
   /['"`]((?:apps|packages|scripts|dev)\/[^'"`\s]+\.(?:[cm]?[jt]sx?|json))['"`]/gu
 
+const siblingModuleLiteral = /['"`]([^'"`\s/]+\.[cm]?[jt]sx?)['"`]/gu
+
 const isWorkspaceSpecifier = (specifier: string) =>
   specifier === '.' ||
   specifier === '..' ||
@@ -281,13 +283,16 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
     match[1] === undefined ? [] : [match[1]],
   )
 
-  const rooted = [...source.matchAll(workspaceModuleLiteral)].flatMap((match) => {
-    const target = match[1]
+  const rooted = [...source.matchAll(workspaceModuleLiteral)].map(([, target = '']) => target)
 
-    return target !== undefined && !/\.test\.tsx?$/u.test(target) && existsSync(join(root, target))
-      ? [target]
-      : []
-  })
+  const siblings = [...source.matchAll(siblingModuleLiteral)].map(([, name = '']) =>
+    join(dirname(path), name),
+  )
+
+  const named = [...rooted, ...siblings].filter(
+    (target) =>
+      isWorkspaceModule(target) && !/\.test\.tsx?$/u.test(target) && existsSync(join(root, target)),
+  )
 
   return [
     ...[...imports, ...literals].flatMap((specifier) => {
@@ -295,7 +300,7 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
 
       return target !== undefined && isWorkspaceModule(target) ? [target] : []
     }),
-    ...rooted.filter(isWorkspaceModule),
+    ...named,
     ...(explicitDependencies.get(path) ?? []),
   ]
 }
