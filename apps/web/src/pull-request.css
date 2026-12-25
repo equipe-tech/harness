@@ -910,9 +910,6 @@ a.pull-request-number:hover {
   min-width: 0;
   padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
-.pull-request-details > .pull-request-meta {
-  flex-wrap: nowrap;
-}
 .pull-request-facts > span:not(:last-child)::after {
   content: ' · ';
   color: var(--ink-text-faint);

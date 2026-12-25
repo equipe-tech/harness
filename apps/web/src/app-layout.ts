@@ -2,7 +2,6 @@ import { AppDef } from './app-definition.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
 import {
   cancelledRailResize,
-  endedRailResize,
   movedRailResize,
   nudgedRail,
   startedRailResize,
@@ -12,7 +11,6 @@ import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
   closedPanel,
-  endedResize,
   movedResize,
   nudgedWidth,
   startedResize,
@@ -27,8 +25,8 @@ const releasedPointer = AppDef.update('ReleasedPointer', ($, { pointer }) => {
     return $.model
   }
 
-  const nextRail = railEnds ? endedRailResize(rail) : rail
-  const nextPanel = panelEnds ? endedResize(workerPanel) : workerPanel
+  const nextRail = railEnds ? { ...rail, resize: null } : rail
+  const nextPanel = panelEnds ? { ...workerPanel, resize: null } : workerPanel
 
   return $.evolve({ rail: nextRail, workerPanel: nextPanel }).run(
     ...(railEnds ? [savedRail(nextRail)] : []),

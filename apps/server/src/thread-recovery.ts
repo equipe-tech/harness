@@ -3,11 +3,13 @@ import { basename } from 'node:path'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
-import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option } from 'effect'
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { Effect } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 
+import type { PlacedThread } from './checkout-registration.ts'
 import { branchExists, git } from './git-checkout.ts'
+import { catalogThread } from './project-folders.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { placementError } from './thread-startup.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -29,8 +31,6 @@ const linkedCheckout = Effect.fnUntraced(
   },
   Effect.orElseSucceed(() => false),
 )
-
-type PlacedThread = SavedThread & { readonly id: ThreadId }
 
 const selectedBranch = (checkout: Checkout) => {
   if (checkout._tag === 'NewWorktree') {
@@ -128,13 +128,7 @@ export const recoverThreadCheckout = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, WorkspaceError, Scope.Scope | FileSystem.FileSystem> {
   yield* reclaim.exclusive(
     Effect.gen(function* () {
-      const saved = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
-
-      if (Option.isNone(saved)) {
-        return yield* new WorkspaceError({ reason: 'NotFound' })
-      }
-
-      const thread = { ...saved.value, id }
+      const thread = { ...(yield* catalogThread(catalog, id)), id }
 
       if (thread.archivedAt !== null) {
         return yield* new WorkspaceError({ reason: 'Archived' })

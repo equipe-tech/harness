@@ -6,6 +6,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
+import { projectFailureText } from '../../projects/project-failure.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
@@ -26,17 +27,6 @@ const ProjectNamingSectionMessage = UiSchema.TaggedEnum({
   FailedSave: { reason: WorkspaceError.fields.reason },
 })
 
-const namingFailure = (reason: WorkspaceError['reason']) => {
-  switch (reason) {
-    case 'ReadOnly':
-      return 'This workspace is read-only.'
-    case 'NotFound':
-      return 'This project is no longer listed.'
-    default:
-      return 'Could not save naming settings. Try again.'
-  }
-}
-
 const saveFeedback = (status: typeof SaveStatus.Type, live: boolean, refreshing: boolean) => {
   if (refreshing && (status._tag === 'Idle' || status._tag === 'Saved')) {
     return 'Refreshing naming settings…'
@@ -50,7 +40,7 @@ const saveFeedback = (status: typeof SaveStatus.Type, live: boolean, refreshing:
     case 'Saved':
       return 'Saved'
     case 'Failed':
-      return namingFailure(status.reason)
+      return projectFailureText(status.reason, 'Could not save naming settings. Try again.')
   }
 }
 

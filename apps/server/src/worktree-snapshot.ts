@@ -5,6 +5,7 @@ import { ByteSize, Data, Effect, Equal, Option, Stream } from 'effect'
 
 import { inspectWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
+import { optionalInfo } from './optional-path.ts'
 
 class UnverifiedWorktree extends Data.TaggedError('UnverifiedWorktree') {}
 
@@ -43,12 +44,7 @@ const changedPaths = (status: string) =>
   })
 
 const fileState = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, path: string) {
-  const info = yield* fs.lstat(path).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === 'NotFound',
-      () => Effect.succeed(undefined),
-    ),
-  )
+  const info = yield* optionalInfo(fs, path)
 
   if (info === undefined) {
     return null

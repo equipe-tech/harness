@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -41,30 +41,26 @@ const reportOf = (...files: ReadonlyArray<string>) =>
   `<testsuites>${files.map((file) => `<testcase file="${file}" />`).join('')}</testsuites>`
 
 const prove = async (index: string, report: string | undefined, total = '2') => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-shards-'))
 
-  try {
-    await writeFile(join(directory, 'selection.txt'), 'x.test.ts\ny.test.ts\nz.test.ts\n')
+  await writeFile(join(directory.path, 'selection.txt'), 'x.test.ts\ny.test.ts\nz.test.ts\n')
 
-    if (report !== undefined) {
-      await writeFile(join(directory, 'report.xml'), report)
-    }
-
-    const child = Bun.spawn(
-      [process.execPath, 'scripts/ci/shards.ts', 'prove', directory, index, total],
-      { stdout: 'pipe', stderr: 'pipe' },
-    )
-
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      child.stdout.text(),
-      child.stderr.text(),
-    ])
-
-    return { exitCode, stdout, stderr }
-  } finally {
-    await rm(directory, { recursive: true, force: true })
+  if (report !== undefined) {
+    await writeFile(join(directory.path, 'report.xml'), report)
   }
+
+  const child = Bun.spawn(
+    [process.execPath, 'scripts/ci/shards.ts', 'prove', directory.path, index, total],
+    { stdout: 'pipe', stderr: 'pipe' },
+  )
+
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    child.stdout.text(),
+    child.stderr.text(),
+  ])
+
+  return { exitCode, stdout, stderr }
 }
 
 describe('shards prove', () => {
@@ -99,27 +95,23 @@ describe('shards prove', () => {
 })
 
 const record = async (selection: string) => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-shards-'))
 
-  try {
-    await writeFile(join(directory, 'selection.txt'), selection)
+  await writeFile(join(directory.path, 'selection.txt'), selection)
 
-    await writeFile(
-      join(directory, 'report.xml'),
-      '<testsuites><testsuite file="x.test.ts" time="1.5"></testsuite></testsuites>',
-    )
+  await writeFile(
+    join(directory.path, 'report.xml'),
+    '<testsuites><testsuite file="x.test.ts" time="1.5"></testsuite></testsuites>',
+  )
 
-    const child = Bun.spawn([process.execPath, 'scripts/ci/shards.ts', 'record', directory], {
-      stdout: 'ignore',
-      stderr: 'pipe',
-    })
+  const child = Bun.spawn([process.execPath, 'scripts/ci/shards.ts', 'record', directory.path], {
+    stdout: 'ignore',
+    stderr: 'pipe',
+  })
 
-    const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
+  const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
 
-    return { exitCode, stderr }
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  return { exitCode, stderr }
 }
 
 describe('shards record', () => {

@@ -128,23 +128,13 @@ const runInstructions = (
     return
   }
 
-  differences.compare(
-    where,
-    'planned.instructionLoader.touched',
-    pairMap(loaded, ({ touched }) => touched),
-  )
-
-  differences.compare(
-    where,
-    'planned.instructionLoader.appended',
-    pairMap(loaded, ({ appended }) => appended),
-  )
-
-  differences.compare(
-    where,
-    'planned.instructionLoader.events',
-    pairMap(loaded, ({ events }) => events),
-  )
+  for (const field of ['touched', 'appended', 'events'] as const) {
+    differences.compare(
+      where,
+      `planned.instructionLoader.${field}`,
+      pairMap(loaded, (instructions) => instructions[field]),
+    )
+  }
 
   session.coverage.recordInstructions(loaded.reference)
 }

@@ -115,7 +115,7 @@ const decodeProjectedRows = Schema.decodeUnknownEffect(Schema.Array(ProjectedThr
 
 const decodeStarts = Schema.decodeUnknownEffect(Schema.Array(ThreadStart))
 
-const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
+export const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
 const isSettled = (row: ProjectedThreadRow): boolean =>
   row.settledKind === 'Done' || row.settledKind === 'Idle'

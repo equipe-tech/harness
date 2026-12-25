@@ -1,22 +1,8 @@
-const turnScrollTop = ({
-  scrollTop,
-  timelineTop,
-  turnTop,
-  scrollMargin,
-}: {
-  readonly scrollTop: number
-  readonly timelineTop: number
-  readonly turnTop: number
-  readonly scrollMargin: string
-}) => scrollTop + turnTop - timelineTop - (Number.parseFloat(scrollMargin) || 0)
-
 export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
-  turnScrollTop({
-    scrollTop: timeline.scrollTop,
-    timelineTop: timeline.getBoundingClientRect().top,
-    turnTop: turn.getBoundingClientRect().top,
-    scrollMargin: getComputedStyle(turn).scrollMarginBlockStart,
-  })
+  timeline.scrollTop +
+  turn.getBoundingClientRect().top -
+  timeline.getBoundingClientRect().top -
+  (Number.parseFloat(getComputedStyle(turn).scrollMarginBlockStart) || 0)
 
 export const turnScrollTarget = (timeline: HTMLElement, sequence: number) => {
   const turn =
