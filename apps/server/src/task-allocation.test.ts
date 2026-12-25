@@ -12,7 +12,7 @@ import { commit } from './worktree-placement.fixture.ts'
 const repository = Effect.gen(function* () {
   const { directory, fs } = yield* threadProject
   const base = yield* fs.realPath(directory)
-  const root = join(base, "team's project")
+  const root = join(base, "team's\nproject")
   const admin = join(root, '.git')
   const hooks = join(admin, 'hooks')
   const log = join(base, 'hooks.log')

@@ -72,7 +72,7 @@ export const inspectAllocation = Effect.fnUntraced(function* (allocation: Alloca
 const registrationReads = 5
 
 const changingRegistration =
-  /worktrees\/[^/\n]+\/commondir\b|Invalid path '.+\/worktrees\/[^/\n]+'/u
+  /worktrees\/[^/\n]+\/commondir\b|Invalid path '.+\/worktrees\/[^/\n]+'/su
 
 export const createAllocation = Effect.fnUntraced(function* (allocation: Allocation, head: string) {
   const { worker, repository, path } = allocation
