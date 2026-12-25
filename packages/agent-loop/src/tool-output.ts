@@ -19,15 +19,16 @@ const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).dig
 
 class UnsafeSpillDirectory extends Data.TaggedError('UnsafeSpillDirectory') {}
 
-const checkDirectory = (info: FileSystem.File.Info) => {
+const isPrivate = ({ mode, uid }: FileSystem.File.Info) => {
   const user = process.getuid?.()
 
-  return info.type === 'Directory' &&
-    (info.mode & 0o077) === 0 &&
-    (user === undefined || Option.getOrUndefined(info.uid) === user)
+  return (mode & 0o077) === 0 && (user === undefined || Option.getOrUndefined(uid) === user)
+}
+
+const checkDirectory = (info: FileSystem.File.Info) =>
+  info.type === 'Directory' && isPrivate(info)
     ? Effect.void
     : Effect.fail(new UnsafeSpillDirectory())
-}
 
 const fileName = ({ runId, toolCallId }: ToolCallIdentity) => {
   const label = toolCallId.replaceAll(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48)
@@ -56,16 +57,8 @@ const spillDirectory = (database: string, id: ThreadId) => {
   return join(dirname(database), `harness-tool-output-${key}`)
 }
 
-const privateFile = (info: FileSystem.File.Info) => {
-  const user = process.getuid?.()
-
-  return (
-    info.type === 'File' &&
-    (info.mode & 0o077) === 0 &&
-    (user === undefined || Option.getOrUndefined(info.uid) === user) &&
-    Option.getOrUndefined(info.nlink) === 1n
-  )
-}
+const privateFile = (info: FileSystem.File.Info) =>
+  info.type === 'File' && isPrivate(info) && Option.getOrUndefined(info.nlink) === 1n
 
 const readSpill = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,

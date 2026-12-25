@@ -18,7 +18,7 @@ import {
   oversizedLog,
 } from './thread-log.ts'
 import type { LogQuery, makeLogSearch } from './thread-log.ts'
-import { ToolFailure } from './tool-registry.ts'
+import { toolFailureOr } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
 
 type QueryLog = Effect.Success<typeof makeLogSearch>
@@ -316,13 +316,7 @@ export const makeLogLookup = (
           ? expandedLog(reader, id, query, filename, access)
           : visibleLog(reader, id, query, access),
       )
-      .pipe(
-        Effect.mapError((error) =>
-          error._tag === 'ToolFailure'
-            ? error
-            : new ToolFailure({ message: 'Could not read the thread events.' }),
-        ),
-      )
+      .pipe(Effect.mapError(toolFailureOr('Could not read the thread events.')))
 
     return yield* queryLog.query(id, events, query, fileOperations)
   })

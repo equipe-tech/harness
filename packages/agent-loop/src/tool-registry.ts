@@ -1,10 +1,15 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery } from '@harness/contracts/thread-event'
 import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
+import type { SqlError } from 'effect/sql/SqlError'
 
 export type ToolOutput = Schema.Json
 
 export class ToolFailure extends Data.TaggedError('ToolFailure')<{ readonly message: string }> {}
+
+export const toolFailureOr =
+  (message: string) => (error: ToolFailure | SqlError | Schema.SchemaError) =>
+    error._tag === 'ToolFailure' ? error : new ToolFailure({ message })
 
 export type ToolDefinition = {
   readonly name: string
