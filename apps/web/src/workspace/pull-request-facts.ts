@@ -23,6 +23,3 @@ export const mergeFact = ({ pullRequest }: LinkedPullRequest): MergeFact | undef
       return { tone: 'Ready', icon: 'circleCheck', text: 'Can merge without conflicts' }
   }
 }
-
-export const durationLabel = (seconds: number) =>
-  seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`

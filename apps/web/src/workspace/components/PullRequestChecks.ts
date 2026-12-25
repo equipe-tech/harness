@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
-import { durationLabel } from '../pull-request-facts.ts'
+import { elapsedText } from '../work-summary.ts'
 import { outbound } from './ExternalLink.ts'
 
 export const checkStates: Record<
@@ -78,7 +78,7 @@ export const checkRows = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestC
             h.span.class('visually-hidden').children(`${checkStates[check.state].label}: `),
             checkName(h, check),
             check.seconds !== undefined &&
-              h.span.class('check-duration').children(durationLabel(check.seconds)),
+              h.span.class('check-duration').children(elapsedText(check.seconds * 1000)),
           ),
       ),
     )
