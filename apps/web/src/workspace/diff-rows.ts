@@ -132,7 +132,7 @@ const preparedRows = (
     ),
   ])
 
-  let latest: { readonly colored: ReadonlyArray<ColoredCode>; readonly code: DiffCode } | undefined
+  const painted = new WeakMap<ReadonlyArray<ColoredCode>, DiffCode>()
 
   return {
     blocks,
@@ -140,8 +140,10 @@ const preparedRows = (
     language,
     sources: sides.map(({ source }) => source),
     code: (colored) => {
-      if (latest?.colored === colored) {
-        return latest.code
+      const known = painted.get(colored)
+
+      if (known !== undefined) {
+        return known
       }
 
       const code = {
@@ -158,7 +160,7 @@ const preparedRows = (
         }
       }
 
-      latest = { colored, code }
+      painted.set(colored, code)
 
       return code
     },
