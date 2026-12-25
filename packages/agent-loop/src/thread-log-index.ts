@@ -3,8 +3,10 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Semaphore } from 'effect'
 
+import { denseExcerpt } from './dense-excerpt.ts'
 import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
+import { recordUses, maximumUsesOf, wordUses } from './word-uses.ts'
 
 type Hit = { readonly position: number; readonly excerpt: string }
 
@@ -29,10 +31,17 @@ const createIndex = (db: Database, slot: number) => {
 
   const insert = db.prepare(`INSERT INTO ${table}(rowid, body) VALUES (?, ?)`)
 
-  const find = db.prepare<Hit, [string, number]>(`
-    SELECT rowid - 1 AS position, snippet(${table}, 0, '', '', '…', 24) AS excerpt
-    FROM ${table} WHERE ${table} MATCH ? ORDER BY rank, rowid DESC LIMIT ?
-  `)
+  const ranked = db.prepare<{ readonly position: number }, [string, number]>(
+    `SELECT rowid - 1 AS position FROM ${table}
+    WHERE ${table} MATCH ? ORDER BY rank, rowid DESC LIMIT ?`,
+  )
+
+  const snippet = db.prepare<{ readonly excerpt: string }, [string, number]>(
+    `SELECT snippet(${table}, 0, '', '', '…', 24) AS excerpt
+    FROM ${table} WHERE ${table} MATCH ? AND rowid = ?`,
+  )
+
+  const uses = wordUses(db, table)
 
   const texts: Array<string> = []
 
@@ -58,10 +67,38 @@ const createIndex = (db: Database, slot: number) => {
     }
   })
 
-  const drop = () => {
-    insert.finalize()
+  const find = (query: string, limit: number) => {
+    const words = query.slice(1, -1).split('" OR "')
+    const positions = ranked.all(query, limit).map(({ position }) => position)
 
-    find.finalize()
+    const long = positions
+      .map((position) => texts[position] ?? '')
+      .filter((text) => (text.length + 1) * words.length > 1024)
+
+    using record = long.length ? recordUses(words) : undefined
+
+    const mayBeDense =
+      record !== undefined && uses.exceed(record.terms, Math.min(...long.map(maximumUsesOf)))
+
+    return positions.map((position): Hit => {
+      const text = texts[position] ?? ''
+
+      return {
+        position,
+        excerpt:
+          mayBeDense && record.isDense(text)
+            ? denseExcerpt(text, words)
+            : (snippet.get(query, position + 1)?.excerpt ?? text),
+      }
+    })
+  }
+
+  const drop = () => {
+    for (const statement of [insert, ranked, snippet]) {
+      statement.finalize()
+    }
+
+    uses.drop()
 
     db.run(`DROP TABLE ${table}`)
   }
@@ -166,7 +203,7 @@ const makeIndex = () => {
         yield* Effect.yieldNow
       }
 
-      return yield* attempt(() => index.find.all(query, limit))
+      return yield* attempt(() => index.find(query, limit))
     },
     (effect) =>
       effect.pipe(
