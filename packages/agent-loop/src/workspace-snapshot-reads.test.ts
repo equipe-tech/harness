@@ -13,6 +13,7 @@ import type {
 } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
+import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
 
 type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
@@ -29,15 +30,9 @@ const withCatalog = (
       using seed = new Database(filename)
 
       seed.exec(`
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, title TEXT
-        ) WITHOUT ROWID;
-        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-        CREATE TABLE thread_starts (
-          id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT, revision INTEGER
-        ) WITHOUT ROWID;
+        ${workspaceCatalogTables}
         INSERT INTO projects VALUES ('/a', 'A', NULL), ('/b', 'B', NULL);
-        INSERT INTO threads VALUES
+        INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES
           ('one', '/a', '/a', 'stub', 'low', 'First'),
           ('three', '/b', '/b', 'stub', 'low', 'Third'),
           ('two', '/b', '/b', 'stub', 'low', 'Second');
@@ -241,7 +236,7 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
 
       const steps: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
         [
-          "INSERT INTO threads VALUES ('four', '/b', '/b', 'stub', 'low', 'Fourth')",
+          "INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES ('four', '/b', '/b', 'stub', 'low', 'Fourth')",
           ['/a A one First', '/b B four Fourth', '/b B three Third', '/b B two Second'],
         ],
         [
@@ -269,7 +264,7 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
           ['/a New one First', '/a New two Second', '/b B four Sent', '/b B three Third'],
         ],
         [
-          "DELETE FROM threads WHERE id = 'one'; INSERT INTO threads VALUES ('zero', '/a', '/a', 'stub', 'low', 'Zero')",
+          "DELETE FROM threads WHERE id = 'one'; INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES ('zero', '/a', '/a', 'stub', 'low', 'Zero')",
           ['/a New two Second', '/a New zero Zero', '/b B four Sent', '/b B three Third'],
         ],
       ]
@@ -283,7 +278,7 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
   ))
 
 const addHidden = (id: string, origin: string) =>
-  `INSERT OR REPLACE INTO threads VALUES ('${id}', '/gone', '/gone', 'stub', 'low', 'Hidden', '${origin}')`
+  `INSERT OR REPLACE INTO threads (id, cwd, project, model, thinking, title, origin_input) VALUES ('${id}', '/gone', '/gone', 'stub', 'low', 'Hidden', '${origin}')`
 
 test('rows that conflict replacement deletes without a delete trigger never leave a stale list', () =>
   withCatalog(
@@ -302,11 +297,11 @@ test('rows that conflict replacement deletes without a delete trigger never leav
           ],
           [addHidden('thief', 'three'), [one]],
           [
-            "INSERT INTO threads VALUES ('two', '/b', '/b', 'stub', 'low', 'Second', 'again'), ('three', '/b', '/b', 'stub', 'low', 'Third', 'third')",
+            "INSERT INTO threads (id, cwd, project, model, thinking, title, origin_input) VALUES ('two', '/b', '/b', 'stub', 'low', 'Second', 'again'), ('three', '/b', '/b', 'stub', 'low', 'Third', 'third')",
             [one, three, two],
           ],
           [
-            "INSERT OR REPLACE INTO threads VALUES ('one', '/a', '/a', 'stub', 'low', 'First', 'third')",
+            "INSERT OR REPLACE INTO threads (id, cwd, project, model, thinking, title, origin_input) VALUES ('one', '/a', '/a', 'stub', 'low', 'First', 'third')",
             [one, two],
           ],
           ["INSERT INTO thread_starts VALUES ('two', '{}', 1, NULL, 0, 'start')", [one]],

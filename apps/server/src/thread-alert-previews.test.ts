@@ -10,6 +10,7 @@ import { legacyQuestion } from '@harness/contracts/question'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const runId = RunId.make('run')
@@ -61,11 +62,7 @@ test('previews only the current form or committed final answer of a listed coord
 
     db.exec(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE projects (path TEXT PRIMARY KEY, removed_at INTEGER);
-      CREATE TABLE threads (
-        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER DEFAULT 0,
-        coordinator TEXT, archived_at INTEGER
-      ) WITHOUT ROWID;
+      ${workspaceCatalogTables}
       INSERT INTO threads (id, cwd, model, thinking) VALUES
         ('done', '/a', 'stub', 'low'), ('empty', '/b', 'stub', 'low'), ('waiting', '/c', 'stub', 'low');
     `)
@@ -126,7 +123,7 @@ test('previews only the current form or committed final answer of a listed coord
       db.exec(`
         UPDATE threads SET coordinator = 'done' WHERE id = 'waiting';
         UPDATE threads SET archived_at = 1 WHERE id = 'empty';
-        INSERT INTO projects VALUES ('/a', 1);
+        INSERT INTO projects (path, removed_at) VALUES ('/a', 1);
       `)
 
       expect(yield* previews).toEqual([])

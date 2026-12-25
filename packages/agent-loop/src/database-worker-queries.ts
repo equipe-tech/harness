@@ -27,20 +27,7 @@ type TaskCache = {
 }
 
 type WorkspaceTables = {
-  readonly threads: boolean
-  readonly starts: boolean
-  readonly startRevision: boolean
   readonly events: boolean
-  readonly projects: boolean
-  readonly readSequence: boolean
-  readonly coordinator: boolean
-  readonly archived: boolean
-  readonly projectNames: boolean
-  readonly titles: boolean
-  readonly pins: boolean
-  readonly groups: boolean
-  readonly lifecycle: boolean
-  readonly removals: boolean
   readonly workspaceState: boolean
   readonly journal: boolean
 }
@@ -48,8 +35,7 @@ type WorkspaceTables = {
 type WorkspaceCache = {
   schemaVersion: number
   tables: WorkspaceTables
-  startsSql: string | null
-  threadsSql: string | null
+  threadsSql: string
 }
 
 type WorkerQueryCache = {
@@ -101,41 +87,17 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
 
   const rows = db
     .query<{ readonly name: string }, []>(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state')
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state')
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
-        WHERE state.name = 'epoch' AND change.name = 'sequence'
-      UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
-      UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
-      UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
-      UNION ALL SELECT 'threads.coordinator' FROM pragma_table_info('threads') WHERE name = 'coordinator'
-      UNION ALL SELECT 'threads.archived_at' FROM pragma_table_info('threads') WHERE name = 'archived_at'
-      UNION ALL SELECT 'projects.name' FROM pragma_table_info('projects') WHERE name = 'name'
-      UNION ALL SELECT 'threads.title' FROM pragma_table_info('threads') WHERE name = 'title'
-      UNION ALL SELECT 'threads.pinned_at' FROM pragma_table_info('threads') WHERE name = 'pinned_at'
-      UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
-      UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
-      UNION ALL SELECT 'projects.removed_at' FROM pragma_table_info('projects') WHERE name = 'removed_at'`,
+        WHERE state.name = 'epoch' AND change.name = 'sequence'`,
     )
     .all()
 
   const names = new Set(rows.map(({ name }) => name))
 
   return {
-    threads: names.has('threads'),
-    starts: names.has('thread_starts'),
-    startRevision: names.has('thread_starts.revision'),
     events: names.has('thread_events'),
-    projects: names.has('threads.project'),
-    readSequence: names.has('threads.read_sequence'),
-    coordinator: names.has('threads.coordinator'),
-    archived: names.has('threads.archived_at'),
-    projectNames: names.has('projects.name'),
-    titles: names.has('threads.title'),
-    pins: names.has('threads.pinned_at'),
-    groups: names.has('threads.thread_group'),
-    lifecycle: names.has('threads.lifecycle'),
-    removals: names.has('projects.removed_at'),
     journal: names.has('journal'),
     workspaceState:
       names.has('thread_workspace_state') &&
@@ -143,118 +105,45 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
   }
 }
 
-const buildStartsSql = (tables: WorkspaceTables): string | null => {
-  if (!tables.starts) {
-    return null
-  }
-
-  const revision = tables.startRevision ? 's.revision' : '0'
-  const projectName = tables.projectNames ? 'p.name' : 'NULL'
-
-  const joinProjects =
-    tables.projectNames || tables.removals
-      ? "LEFT JOIN projects p ON p.path = json_extract(s.request, '$.project')"
-      : ''
-
-  const listed = tables.removals ? 'p.removed_at IS NULL' : '1'
-
-  return `
-    SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
-      ${revision} AS revision, ${projectName} AS projectName
-    FROM thread_starts s
-    ${joinProjects}
-    WHERE ${listed}
-  `
-}
-
-const buildTitleSql = (tables: WorkspaceTables) => {
-  if (tables.titles && tables.events) {
-    return 'COALESCE(t.title, ws.derived_title)'
-  }
-
-  if (tables.titles) {
-    return 't.title'
-  }
-
-  return tables.events ? 'ws.derived_title' : 'NULL'
-}
-
-const threadColumnsSql = (tables: WorkspaceTables, project: string) => {
-  const projectName = tables.projectNames ? 'p.name' : 'NULL'
-  const title = buildTitleSql(tables)
-  const readSequence = tables.readSequence ? 't.read_sequence' : '0'
-  const coordinator = tables.coordinator ? 't.coordinator' : 'NULL'
-  const archivedAt = tables.archived ? 't.archived_at' : 'NULL'
-  const pinnedAt = tables.pins ? 't.pinned_at' : 'NULL'
-  const threadGroup = tables.groups ? 't.thread_group' : 'NULL'
-  const lifecycle = tables.lifecycle ? 't.lifecycle' : 'NULL'
-
-  return `t.id, t.cwd, ${project} AS project, ${projectName} AS projectName,
-      t.model, t.thinking, ${title} AS title,
-      ${readSequence} AS readSequence, ${coordinator} AS coordinator,
-      ${archivedAt} AS archivedAt, ${pinnedAt} AS pinnedAt, ${threadGroup} AS threadGroup,
-      ${lifecycle} AS lifecycle`
-}
-
-const listedColumnsSql = (tables: WorkspaceTables) =>
-  [
-    'id, cwd, model, thinking',
-    tables.projects && 'project',
-    tables.titles && 'title',
-    tables.readSequence && 'read_sequence',
-    tables.coordinator && 'coordinator',
-    tables.archived && 'archived_at',
-    tables.pins && 'pinned_at',
-    tables.groups && 'thread_group',
-    tables.lifecycle && 'lifecycle',
-  ]
-    .filter(Boolean)
-    .join(', ')
+const startsSql = `
+  SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
+    s.revision AS revision, p.name AS projectName
+  FROM thread_starts s
+  LEFT JOIN projects p ON p.path = json_extract(s.request, '$.project')
+  WHERE p.removed_at IS NULL
+`
 
 const stateColumnsSql = (events: boolean) =>
   events
-    ? `ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
+    ? `COALESCE(t.title, ws.derived_title) AS title,
+      ws.last_activity_at AS lastActivityAt, COALESCE(ws.settled_kind, 'Idle') AS settledKind,
       ws.completed_sequence AS completedSequence, ws.run_started_at AS runStartedAt,
       COALESCE(ws.last_sequence, 0) AS lifecycleSequence`
-    : "NULL AS lastActivityAt, 'Idle' AS settledKind, NULL AS completedSequence, NULL AS runStartedAt, 0 AS lifecycleSequence"
+    : `t.title AS title, NULL AS lastActivityAt, 'Idle' AS settledKind,
+      NULL AS completedSequence, NULL AS runStartedAt, 0 AS lifecycleSequence`
 
-const buildThreadsSql = (tables: WorkspaceTables): string | null => {
-  if (!tables.threads) {
-    return null
-  }
+const project = 'COALESCE(t.project, t.cwd)'
 
-  const project = tables.projects ? 'COALESCE(t.project, t.cwd)' : 't.cwd'
-
-  const joinProjects = tables.projectNames ? `LEFT JOIN projects p ON p.path = ${project}` : ''
-
-  const listed = tables.removals
-    ? `NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)`
-    : '1'
-
-  const submitted = tables.starts
-    ? 'NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)'
-    : '1'
-
-  const stateJoin = tables.events
-    ? 'LEFT JOIN thread_workspace_state ws ON ws.thread_id = t.id'
-    : ''
-
-  return `
-    WITH t AS MATERIALIZED (
-      SELECT ${listedColumnsSql(tables)}
-      FROM threads t
-      WHERE ${listed} AND ${submitted}
-      ORDER BY id
-    )
-    SELECT
-      ${threadColumnsSql(tables, project)},
-      ${stateColumnsSql(tables.events)}
-    FROM t
-    ${joinProjects}
-    ${stateJoin}
-    ORDER BY ${project}, t.id
-  `
-}
+const buildThreadsSql = (events: boolean) => `
+  WITH t AS MATERIALIZED (
+    SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
+      pinned_at, thread_group, lifecycle
+    FROM threads t
+    WHERE NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
+    ORDER BY id
+  )
+  SELECT
+    t.id, t.cwd, ${project} AS project, p.name AS projectName, t.model, t.thinking,
+    t.read_sequence AS readSequence, t.coordinator AS coordinator,
+    t.archived_at AS archivedAt, t.pinned_at AS pinnedAt, t.thread_group AS threadGroup,
+    t.lifecycle AS lifecycle,
+    ${stateColumnsSql(events)}
+  FROM t
+  LEFT JOIN projects p ON p.path = ${project}
+  ${events ? 'LEFT JOIN thread_workspace_state ws ON ws.thread_id = t.id' : ''}
+  ORDER BY ${project}, t.id
+`
 
 const changedThreadsSql = (threadsSql: string) => `
   WITH threads AS (SELECT * FROM main.threads WHERE id IN (SELECT value FROM json_each(?)))
@@ -273,8 +162,7 @@ const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): Workspace
   cache.workspace = {
     schemaVersion: version,
     tables,
-    startsSql: buildStartsSql(tables),
-    threadsSql: buildThreadsSql(tables),
+    threadsSql: buildThreadsSql(tables.events),
   }
 
   return cache.workspace
@@ -301,7 +189,7 @@ const readChangedThreads = (
   checkpoint: WorkspaceCheckpoint | undefined,
   after: WorkspaceBaseCursor | null,
 ) => {
-  if (!checkpoint || threadsSql === null || after?.schema !== schema) {
+  if (!checkpoint || after?.schema !== schema) {
     return null
   }
 
@@ -345,17 +233,14 @@ export const readWorkspaceSnapshotWorker = (
 
     const checkpoint = entry.tables.journal ? readCheckpoint(db) : undefined
 
-    const starts =
-      entry.startsSql === null ? [] : db.query<WorkspaceStartRow, []>(entry.startsSql).all()
-
+    const starts = db.query<WorkspaceStartRow, []>(startsSql).all()
     const changes = readChangedThreads(db, entry, checkpoint, after)
 
     if (changes) {
       return { _tag: 'WorkspaceChanges', starts, ...changes } as const
     }
 
-    const rows =
-      entry.threadsSql === null ? [] : db.query<WorkspaceThreadRow, []>(entry.threadsSql).all()
+    const rows = db.query<WorkspaceThreadRow, []>(entry.threadsSql).all()
 
     const snapshot: WorkspaceSnapshotData = {
       starts,

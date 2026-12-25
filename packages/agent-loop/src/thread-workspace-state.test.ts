@@ -12,6 +12,7 @@ import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import type { WorkspaceSnapshotData } from './thread-database.ts'
 import { readOpenTaskRuns, ThreadStore, workspaceStateTriggers } from './thread-store.ts'
 import { workspaceTriggerStatements } from './thread-workspace-state.ts'
+import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 import { open, withCatalog } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
@@ -36,17 +37,19 @@ test('workspace state projection tracks backfill, live appends, external writes,
 
       seed.exec(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER NOT NULL DEFAULT 0
-        ) WITHOUT ROWID;
+        ${workspaceCatalogTables}
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID;
       `)
 
-      seed.run("INSERT INTO threads VALUES ('t1', '/proj', 'gpt-6.2-sol', 'medium', 0)")
+      seed.run(
+        "INSERT INTO threads (id, cwd, model, thinking) VALUES ('t1', '/proj', 'gpt-6.2-sol', 'medium')",
+      )
 
-      seed.run("INSERT INTO threads VALUES ('t2', '/proj', 'gpt-6.2-sol', 'medium', 0)")
+      seed.run(
+        "INSERT INTO threads (id, cwd, model, thinking) VALUES ('t2', '/proj', 'gpt-6.2-sol', 'medium')",
+      )
 
       seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
         't2',
@@ -304,12 +307,10 @@ test('isolates projection revisions across external commits, rolls back cleanly 
     using external = new Database(filename)
 
     external.exec(`
-      CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER);
-      CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT);
-      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT);
+      ${workspaceCatalogTables}
       CREATE TABLE quota (remaining INTEGER);
-      INSERT INTO projects VALUES ('/repo', 'Original');
-      INSERT INTO threads VALUES ('one', '/repo', 'gpt-6.2-sol', 'medium', 0);
+      INSERT INTO projects (path, name) VALUES ('/repo', 'Original');
+      INSERT INTO threads (id, cwd, model, thinking) VALUES ('one', '/repo', 'gpt-6.2-sol', 'medium');
     `)
 
     return yield* Effect.gen(function* () {
@@ -335,7 +336,7 @@ test('isolates projection revisions across external commits, rolls back cleanly 
 
       const project = firstRow(yield* snapshot).projectName
 
-      external.exec("INSERT INTO thread_starts VALUES ('one', '{}', 1, NULL)")
+      external.exec("INSERT INTO thread_starts (id, request, started_at) VALUES ('one', '{}', 1)")
 
       const started = yield* snapshot
 

@@ -8,6 +8,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { run } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { watchThread } from './thread-watch.ts'
@@ -18,15 +19,15 @@ const id = ThreadId.make('one')
 const snoozed = { state: 'Snoozed', revision: 'later', at: 41, wakeOnResult: false } as const
 const active = { state: 'Active', revision: 'awake', at: 42, never: true } as const
 
-const catalog = Effect.gen(function* () {
+const catalog = Effect.fnUntraced(function* (tables: string) {
   const fs = yield* FileSystem.FileSystem
   const file = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
   using db = new Database(file)
 
   db.exec(`
     PRAGMA journal_mode = WAL;
-    CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT);
-    INSERT INTO threads VALUES ('one', '/project', 'stub', 'medium', 'standard', '');
+    ${tables}
+    INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt) VALUES ('one', '/project', 'stub', 'medium', 'standard', '');
   `)
 
   return file
@@ -34,7 +35,6 @@ const catalog = Effect.gen(function* () {
 
 const addHistory = (db: Database) => {
   db.exec(`
-    ALTER TABLE threads ADD COLUMN lifecycle TEXT;
     CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence));
     INSERT INTO thread_events VALUES ('one', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}');
     INSERT INTO thread_events VALUES ('one', 7, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}');
@@ -46,7 +46,10 @@ const addHistory = (db: Database) => {
 test('read-only fallback projects the event maximum and patches lifecycle without new history', () =>
   run(
     Effect.gen(function* () {
-      const file = yield* catalog
+      const file = yield* catalog(
+        'CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT);',
+      )
+
       using db = new Database(file)
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(file)))
       const legacy = yield* reader.readWorkspace()
@@ -54,6 +57,8 @@ test('read-only fallback projects the event maximum and patches lifecycle withou
       expect(legacy.threads[0]?.lifecycleSequence).toBe(0)
       expect(legacy.threads[0]).not.toHaveProperty('lifecycle')
       expect((yield* reader.GetThread({ id })).lifecycleSequence).toBe(0)
+
+      db.exec('ALTER TABLE threads ADD COLUMN lifecycle TEXT')
 
       addHistory(db)
 
@@ -101,7 +106,7 @@ test('read-only fallback projects the event maximum and patches lifecycle withou
 test('a worker active-row recheck pairs a new run result with the refreshed lifecycle', () =>
   run(
     Effect.gen(function* () {
-      const file = yield* catalog
+      const file = yield* catalog(workspaceCatalogTables)
       using db = new Database(file)
 
       addHistory(db)

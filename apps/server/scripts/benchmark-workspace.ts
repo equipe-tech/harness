@@ -10,6 +10,7 @@ import { Console, Effect, Fiber, FileSystem, Latch, Stream } from 'effect'
 import { isSqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
@@ -62,16 +63,14 @@ const seed = (filename: string) => {
 
   database.exec(`
     PRAGMA journal_mode = WAL;
-    CREATE TABLE threads (
-      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER NOT NULL DEFAULT 0
-    ) WITHOUT ROWID;
+    ${workspaceCatalogTables}
     CREATE TABLE thread_events (
       thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
     ) WITHOUT ROWID;
   `)
 
   const insertThread = database.prepare(
-    "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 0)",
+    "INSERT INTO threads (id, cwd, model, thinking) VALUES (?, '/project', 'gpt-6.2-sol', 'medium')",
   )
 
   const insertEvent = database.prepare('INSERT INTO thread_events VALUES (?, ?, ?, ?)')
