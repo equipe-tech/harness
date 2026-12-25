@@ -19,15 +19,22 @@ const original = await Effect.runPromise(
 await $`mkdir -p ${runtime}`
 
 const release =
-  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --exclude ${'*.*.*.*'} --exclude ${'?*v*'} --dirty`
+  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --exclude ${'*.*.*.*'} --exclude ${'?*v*'} --always --dirty`
     .cwd(cli)
     .quiet()
     .nothrow()
 
-const version = release.exitCode === 0 ? release.text().trim().replace(/^v/, '') : undefined
+const version =
+  release.exitCode === 0
+    ? release
+        .text()
+        .trim()
+        .replace(/^(?!v)/, '0.0.0-g')
+        .replace(/^v/, '')
+    : undefined
 
 if (version === undefined) {
-  process.stderr.write(`No release version for this build. ${release.stderr.toString()}`)
+  process.stderr.write(`No version for this build. ${release.stderr.toString()}`)
 }
 
 await compileExecutable(
