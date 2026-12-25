@@ -73,7 +73,7 @@ const createIndex = (db: Database, slot: number) => {
 
     const long = positions
       .map((position) => texts[position] ?? '')
-      .filter((text) => text.length * words.length > 1024)
+      .filter((text) => (text.length + 1) * words.length > 1024)
 
     using record = long.length ? recordUses(words) : undefined
 

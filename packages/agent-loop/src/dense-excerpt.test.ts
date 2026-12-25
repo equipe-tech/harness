@@ -184,7 +184,11 @@ test('ignores the start of a longer word where the text around a passage ends', 
 test('stops after 64 passages without a real match and shows the start of the record', () => {
   const text = `${cut.repeat(500)}keeper. The real lighthouse. ${'sand '.repeat(600)}`
 
-  expect(denseExcerpt(text, ['lighthouse'])).toStartWith('keeper sand')
+  const excerpt = denseExcerpt(text, ['lighthouse'])
+
+  expect(excerpt).toStartWith('keeper sand')
+  expect(excerpt).toEndWith('…')
+  expect(excerpt.length).toBeLessThanOrEqual(400)
 })
 
 test('keeps search words apart that SQLite does not treat as the same', () => {
@@ -214,6 +218,12 @@ test('counts the uses of each record on a page alone', async () => {
   expect(sparse).toStartWith('…tide tide')
 })
 
+test('counts both letter cases of a search word toward the limit', async () => {
+  expect(await search(padded(256, 6000), 'tide TIDE')).toStartWith('…tide tide')
+
+  expect(await search(padded(257, 6000), 'tide TIDE')).toStartWith('…sand sand')
+})
+
 test('checks a page against the lowest limit of its records', async () => {
   const [short, long] = await searchAll([padded(30, 2000), padded(100, 2_100_000)], 'tide')
 
@@ -235,6 +245,8 @@ test('a search of a finished index writes nothing to it', async () => {
 
         const [index] = run.mock.contexts
 
+        run.call(index, 'PRAGMA query_only = ON')
+
         run.mockClear()
 
         const [hit] = yield* search(thread, [body], body.length, '"tide"', 1)
@@ -242,6 +254,8 @@ test('a search of a finished index writes nothing to it', async () => {
         expect(hit?.excerpt).toStartWith('…sand sand')
         expect(run).toHaveBeenCalled()
         expect(run.mock.contexts).not.toContain(index)
+
+        run.call(index, 'PRAGMA query_only = OFF')
       }),
     ),
   ).finally(() => run.mockRestore())
