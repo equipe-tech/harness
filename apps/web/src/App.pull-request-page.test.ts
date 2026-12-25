@@ -240,6 +240,32 @@ test('reads the changes of the layer opened from the list after a return to the 
   expect(filesArgs(scope(), id)?.target).toEqual({ owner: 'acme', name: 'app', number: 227 })
 })
 
+test('opens the remaining pull request when the selected one is unlinked', () => {
+  const other = linked({ number: 90 }, { source: 'Manual', current: false })
+  const back = HtmlLocator.role('button', { name: 'All pull requests' })
+
+  threadScene(workspace)(thread)
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      received(environment({ pullRequests: [linked(), other] })),
+    )
+    .mounted(ReturnFocus)
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
+    .click(Locator.inside(panel, Locator.text('Layer 90')))
+    .loaded('pullRequestDetail', detailOf({ number: 90 }))
+    .click(Locator.inside(panel, back))
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      received(environment({ pullRequests: [linked()] })),
+    )
+    .loaded('pullRequestDetail', detailOf())
+    .expect(Locator.inside(panel, Locator.text('Body of 236')))
+    .toExist()
+})
+
 const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })
 
 const pageScene = () =>
