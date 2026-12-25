@@ -12,7 +12,7 @@ import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-r
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, workspaceWaitSequences } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
@@ -20,7 +20,6 @@ import { threadRunProbe } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { savedTables } from './saved-columns.ts'
 import type { ThreadArchive } from './thread-archive.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
@@ -100,10 +99,9 @@ const progressEvents = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   target: ThreadId,
-  waitIndex: boolean,
 ) {
   const tag = sql`json_extract(payload, '$._tag')`
-  const waits = workspaceWaitSequences(sql, sql`${target}`, sql`0`, waitIndex)
+  const waits = workspaceWaitSequences(sql, sql`${target}`, sql`0`, true)
 
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt, payload AS data
@@ -167,58 +165,6 @@ const sentRequests = Effect.fnUntraced(function* (
   return sent
 })
 
-type Progress = { readonly request: InputId; status: string }
-
-const stop = (event: ThreadEvent) => {
-  switch (event._tag) {
-    case 'QuestionAnswered':
-    case 'InputAccepted':
-      return 'taken_over'
-    case 'RunPaused':
-      return 'paused'
-    case 'RunCancelled':
-      return 'cancelled'
-    case 'RunEnded':
-      return event.failure ? 'failed' : 'completed'
-    default:
-      return undefined
-  }
-}
-
-const trackRun = (
-  event: Extract<ThreadEvent, { readonly runId: RunId }>,
-  incoming: ReadonlyMap<InputId, Progress>,
-  runs: Map<RunId, Progress | undefined>,
-  live: ReturnType<typeof projectThreadStatus>,
-) => {
-  const previous = runs.get(event.runId)
-  const terminal = stop(event)
-
-  if (previous && terminal) {
-    previous.status = terminal
-
-    runs.set(event.runId, undefined)
-  }
-
-  if (event._tag === 'InputAccepted') {
-    const accepted = incoming.get(event.inputId)
-
-    if (runs.has(event.runId)) {
-      if (accepted) {
-        accepted.status = 'taken_over'
-      }
-
-      return
-    }
-
-    if (accepted?.status === 'queued') {
-      accepted.status = live.runId === event.runId ? live.status.toLowerCase() : 'unavailable'
-    }
-
-    runs.set(event.runId, accepted)
-  }
-}
-
 const sentStatus = (
   { intent, closed }: Sent,
   input: InputId | undefined,
@@ -241,60 +187,25 @@ const sentStatus = (
   })
 }
 
-const projectDeliveries = (
-  events: ReadonlyArray<ThreadEvent>,
-  live: ReturnType<typeof projectThreadStatus>,
-  incoming: ReadonlyMap<InputId, Progress>,
-) => {
-  const runs = new Map<RunId, Progress | undefined>()
-
-  for (const event of events) {
-    if (event._tag === 'InputWithdrawn') {
-      const queued = incoming.get(event.inputId)
-
-      if (queued?.status === 'queued') {
-        queued.status = 'cancelled'
-      }
-    } else if ('runId' in event) {
-      trackRun(event, incoming, runs, live)
-    }
-  }
-}
-
 const requests = (
   events: ReadonlyArray<ThreadEvent>,
   live: ReturnType<typeof projectThreadStatus>,
   sent: ReadonlyMap<InputId, Sent>,
 ) => {
   const deliveries = new Map<InputId, InputId>()
-  const unrecorded = new Map<InputId, Progress>()
 
   for (const event of events) {
-    if (event._tag !== 'InputQueued' || !event.origin) {
-      continue
-    }
-
-    const { request } = event.origin
-
-    if (sent.has(request)) {
-      deliveries.set(request, event.inputId)
-    } else {
-      unrecorded.set(event.inputId, { request, status: 'queued' })
+    if (event._tag === 'InputQueued' && event.origin) {
+      deliveries.set(event.origin.request, event.inputId)
     }
   }
 
-  if (unrecorded.size) {
-    projectDeliveries(events, live, unrecorded)
-  }
-
-  const outgoing = Array.from(sent)
+  return Array.from(sent)
     .slice(-limit)
     .map(([request, item]) => ({
       request,
       status: sentStatus(item, deliveries.get(request), events, live),
     }))
-
-  return [...unrecorded.values(), ...outgoing].slice(-limit)
 }
 
 const readProgress = Effect.fnUntraced(function* <R>(
@@ -302,23 +213,21 @@ const readProgress = Effect.fnUntraced(function* <R>(
   source: ThreadId,
   { id, readSequence }: Entry,
   active: Effect.Effect<boolean | null, never, R>,
-  waitIndex: boolean,
-  sent: ReadonlyMap<InputId, Sent> | undefined,
+  details: boolean,
 ) {
-  if (!sent) {
-    const recent = yield* lifecycle(sql, id)
-    const saved = projectThreadStatus(recent, readSequence, false)
+  if (!details) {
+    const events = yield* lifecycle(sql, id)
+    const live = projectThreadStatus(events, readSequence, false)
 
-    if (saved.runId === undefined || saved.status === 'Waiting') {
-      return { status: saved.status }
+    if (live.runId === undefined || live.status === 'Waiting') {
+      return { events, live }
     }
   }
 
   const before = yield* active
-  const events = yield* progressEvents(sql, source, id, waitIndex)
-  const live = projectThreadStatus(events, readSequence, before || (yield* active))
+  const events = yield* progressEvents(sql, source, id)
 
-  return { status: live.status, ...(sent && { requests: requests(events, live, sent) }) }
+  return { events, live: projectThreadStatus(events, readSequence, before || (yield* active)) }
 })
 
 const inspect = Effect.fnUntraced(function* (
@@ -340,37 +249,35 @@ const inspect = Effect.fnUntraced(function* (
 
   const progress = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const tables = yield* savedTables(sql)
     const details = name === 'thread_status'
-    const sent = details && tables.events ? yield* sentRequests(sql, source, selected) : undefined
     const probe = yield* threadRunProbe(database)
 
-    return yield* Stream.fromIterable(selected).pipe(
+    const found = yield* Stream.fromIterable(selected).pipe(
       Stream.mapEffect(
         Effect.fnUntraced(function* (entry) {
           const active = probe
             ? probe(entry.id).pipe(Effect.orElseSucceed(() => null))
             : Effect.succeed(false)
 
-          const state = tables.events
-            ? yield* readProgress(
-                sql,
-                source,
-                entry,
-                active,
-                tables.waitIndex,
-                sent && (sent.get(entry.id) ?? new Map()),
-              )
-            : { status: 'Idle', ...(details && { requests: [] }) }
-
-          return [entry.id, { state, observed: entry.observed }] as const
+          return { entry, ...(yield* readProgress(sql, source, entry, active, details)) }
         }),
         { concurrency: 4 },
       ),
-      Stream.filter(([, { state }]) => !status || state.status === status),
+      Stream.filter(({ live }) => !status || live.status === status),
       Stream.take(count),
       Stream.runCollect,
     )
+
+    const sent = details ? yield* sentRequests(sql, source, selected) : undefined
+
+    return found.map(({ entry, events, live }) => {
+      const state = {
+        status: live.status,
+        ...(sent && { requests: requests(events, live, sent.get(entry.id) ?? new Map()) }),
+      }
+
+      return [entry.id, { state, observed: entry.observed }] as const
+    })
   }).pipe(Effect.provide([threadDatabaseReader(database), BunFileSystem.layer]))
 
   const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
