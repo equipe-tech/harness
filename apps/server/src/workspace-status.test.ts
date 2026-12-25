@@ -37,7 +37,11 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
       CREATE TABLE threads (
         id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
         project TEXT, origin_input TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, account TEXT, coordinator TEXT,
-        archived_at INTEGER, title TEXT, pinned_at INTEGER
+        archived_at INTEGER, title TEXT, pinned_at INTEGER, thread_group TEXT, lifecycle TEXT
+      ) WITHOUT ROWID;
+      CREATE TABLE thread_starts (
+        id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT,
+        revision INTEGER NOT NULL DEFAULT 0
       ) WITHOUT ROWID;
       CREATE TABLE thread_events (
         thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -77,11 +81,6 @@ test('publishes a repeated startup failure even when the watcher misses the runn
           thinking: 'low',
           speed: 'standard',
         }
-
-        db.exec(`CREATE TABLE thread_starts (
-          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT,
-          revision INTEGER NOT NULL DEFAULT 0
-        ) WITHOUT ROWID`)
 
         db.run(
           "INSERT INTO thread_starts (id, origin_input, request, started_at, failure) VALUES (?, ?, ?, 100, 'BranchNameConflict')",

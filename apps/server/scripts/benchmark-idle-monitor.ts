@@ -6,6 +6,7 @@ import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/threa
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { Console, Effect, FileSystem, Queue, Stream } from 'effect'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
@@ -16,12 +17,8 @@ const benchmark = Effect.gen(function* () {
   using external = new Database(filename)
 
   external.exec(`
-    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-    CREATE TABLE threads (
-      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, title TEXT,
-      project TEXT, coordinator TEXT, archived_at INTEGER, pinned_at INTEGER
-    );
-    INSERT INTO threads (id, cwd, model, thinking, read_sequence, title) VALUES ('one', '/repo', 'model', 'medium', 0, 'Initial');
+    ${workspaceCatalogTables}
+    INSERT INTO threads (id, cwd, model, thinking, title) VALUES ('one', '/repo', 'model', 'medium', 'Initial');
     CREATE TABLE unrelated (value INTEGER);
   `)
 

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -9,6 +10,7 @@ import { Reactivity } from 'effect/reactivity'
 import { databasePool } from './database-pool.ts'
 import type { WorkerResponse } from './database-protocol.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
+import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
 
@@ -18,11 +20,11 @@ test('commands pass detail and workspace reads, then tasks and maintenance proce
     const filename = join(yield* fs.makeTempDirectoryScoped(), 'admission.sqlite')
     const writer = yield* databasePool(filename, false)
 
-    yield* writer.sql`CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID`
+    {
+      using seed = new Database(filename)
 
-    yield* writer.sql`CREATE TABLE threads (
-      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, project TEXT, coordinator TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
-    )`
+      seed.exec(workspaceCatalogTables)
+    }
 
     const pool = yield* databasePool(filename, true)
     const order: Array<string> = []
@@ -57,7 +59,7 @@ test('commands pass detail and workspace reads, then tasks and maintenance proce
 
       yield* Fiber.interrupt(abandoned)
 
-      yield* writer.sql`INSERT INTO threads (id, cwd, model, thinking, read_sequence) VALUES ('one','/a','model','medium',0)`
+      yield* writer.sql`INSERT INTO threads (id, cwd, model, thinking) VALUES ('one','/a','model','medium')`
 
       return [all, filtered, snapshot, detail, submit, cancel] as const
     }).pipe(Effect.scoped)
