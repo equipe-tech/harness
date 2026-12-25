@@ -161,6 +161,10 @@ test('reads calls from the start of their run and records from their own index',
       expect(image.found).toEqual([16, 17, 18, 19])
       expect(threadScans(image.plan)).toEqual([])
 
+      expect(image.plan).not.toContain(
+        'SEARCH thread_events USING COVERING INDEX thread_events_lifecycle (thread_id=?)',
+      )
+
       const page = yield* read(readIndexEvents(sql, id, 17, 21, false))
 
       expect(page.found).toEqual([16, 17, 18, 19, 20, 21])
@@ -171,15 +175,14 @@ test('reads calls from the start of their run and records from their own index',
       expect(delayed.found).toEqual([2, 15, 16, 17])
       expect(threadScans(delayed.plan)).toEqual([])
 
-      const user = yield* read(readSavedLog(sql, id, { source: 'user' }))
-
-      expect(user.found).toEqual([1, 2, 3, 15])
-      expect(user.plan.join('\n')).toContain('USING INDEX thread_events_input_receipt')
+      expect(yield* sequences(readSavedLog(sql, id, { source: 'user' }))).toEqual([1, 2, 3, 15])
 
       const assistant = yield* read(readSavedLog(sql, id, { source: 'assistant' }))
 
       expect(assistant.found).toEqual([8, 22])
       expect(assistant.plan.join('\n')).toContain('thread_events_assistant_text')
+      expect(assistant.plan.join('\n')).not.toContain('SEARCH thread_events USING PRIMARY KEY')
+      expect(assistant.plan).not.toContain('USE TEMP B-TREE FOR ORDER BY')
     }),
   ))
 
@@ -216,5 +219,32 @@ test('finds the calls before the first input that a run recorded as accepted', (
       yield* Effect.forEach(events, (event) => eventWriter(sql)(id, event), { discard: true })
 
       expect(yield* sequences(readSavedLog(sql, id, { from: 9, through: 9 }))).toEqual([4, 5, 6, 9])
+    }),
+  ))
+
+test('keeps the calls of an old run without lifecycle events when read with a later run', () =>
+  run((sql) =>
+    Effect.gen(function* () {
+      const events: ReadonlyArray<ThreadEventData> = [
+        legacy.exec,
+        legacy.started,
+        legacy.recall,
+        legacy.image,
+        queued('first'),
+        first.accepted,
+        first.ended,
+        queued('last'),
+        last.accepted,
+        last.exec,
+        last.started,
+        last.recall,
+        last.image,
+      ]
+
+      yield* Effect.forEach(events, (event) => eventWriter(sql)(id, event), { discard: true })
+
+      expect(yield* sequences(readLogPositions(sql, id, [4, 13]))).toEqual([
+        1, 2, 3, 4, 10, 11, 12, 13,
+      ])
     }),
   ))

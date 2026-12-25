@@ -10,13 +10,7 @@ import { callKey, waitedCell, waitToolName } from './cell-collection.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { permittedBounds, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
-import {
-  cellStart,
-  queuedInputs,
-  runStart,
-  sourceEvents,
-  sourceFilter,
-} from './log-event-selection.ts'
+import { cellStart, runStart, sourceEvents, sourceFilter } from './log-event-selection.ts'
 import { recallToolName } from './recall-records.ts'
 import { loadRetainedOutputs } from './retained-output.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
@@ -63,10 +57,14 @@ const readBatches = (sql: SqlClient.SqlClient, id: ThreadId, tools = true) => {
   let remainingBytes = logByteLimit
   let remainingRows = 3 * logRecordLimit
 
-  return Effect.fnUntraced(function* (filter: Statement.Fragment, limit = remainingRows) {
+  return Effect.fnUntraced(function* (
+    filter: Statement.Fragment,
+    limit = remainingRows,
+    events = sql`thread_events`,
+  ) {
     const selected = yield* sql<SavedRow & { readonly total: number }>`
       WITH picked AS MATERIALIZED (
-        SELECT sequence, ${bytes} AS bytes FROM thread_events
+        SELECT sequence, ${bytes} AS bytes FROM ${events}
         WHERE thread_id = ${id} AND ${filter}
         ORDER BY sequence LIMIT ${limit + 1}
       ), cost AS (
@@ -111,7 +109,7 @@ const toolMetadata = Effect.fnUntraced(function* (
   ])
 
   const metadata = yield* read(sql`
-    sequence >= ${runStart(sql, id, runs)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+    sequence >= ${runStart(sql, id, runs, through)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
       (json_extract(payload, '$._tag') = 'CellStarted'
         OR (json_extract(payload, '$._tag') = 'ItemCompleted' AND json_extract(payload, '$.item._tag') = 'ToolCall')
         OR (json_extract(payload, '$._tag') = 'ToolCallStarted' AND json_type(payload, '$.nested') = 'object'))
@@ -140,7 +138,7 @@ const toolMetadata = Effect.fnUntraced(function* (
   }
 
   const nested = yield* read(sql`
-    sequence >= ${cellStart(sql, id, runs, cells)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+    sequence >= ${cellStart(sql, id, runs, cells, through)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
       json_extract(payload, '$._tag') = 'ToolCallStarted'
       AND json_extract(payload, '$.nested.name') = ${recallToolName}
       AND json_extract(payload, '$.nested.cellId') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
@@ -238,7 +236,12 @@ export const readIndexEvents = Effect.fnUntraced(function* (
     return page
   }
 
-  const inputs = delayed.length ? yield* read(queuedInputs(sql, id, delayed, after)) : []
+  const inputFilter = sql`sequence <= ${after} AND ${receiptEvent(sql)}
+    AND json_extract(payload,'$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(delayed)}))
+    AND json_extract(payload,'$._tag')='InputQueued'`
+
+  const receipts = sql`thread_events INDEXED BY thread_events_input_receipt`
+  const inputs = delayed.length ? yield* read(inputFilter, undefined, receipts) : []
 
   const calls = missing.length ? yield* toolMetadata(sql, id, read, missing, through + 1) : []
 
@@ -265,7 +268,11 @@ export const readSavedLog = Effect.fnUntraced(function* (
 
   const selected = sql`sequence BETWEEN ${from} AND ${through}`
 
-  let events = yield* read(sourceEvents(sql, id, source, selected), logRecordLimit)
+  let events = yield* read(
+    sql`${selected} AND ${sourceFilter(sql, source)}`,
+    logRecordLimit,
+    sourceEvents(sql, source),
+  )
 
   if (relatedTo !== undefined && !events.some((event) => event.sequence === relatedTo)) {
     events = events.concat(
