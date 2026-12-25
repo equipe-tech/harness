@@ -59,7 +59,7 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
           expectedMemberships: [{ thread: id, group: null }],
         } as const
 
-        const created = yield* client.GroupThreads(create)
+        const created = yield* client.EditThreadGroup(create)
         const group = created.groups[0]?.id ?? 'missing'
 
         expect(yield* summary).toMatchObject({
@@ -74,7 +74,7 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
 
         const rename = { project, group, action: 'rename', expectedName: 'API' } as const
 
-        yield* client.GroupThreads({ ...rename, name: 'Client' })
+        yield* client.EditThreadGroup({ ...rename, name: 'Client' })
 
         const renamed = { id: group, name: 'Client', icon: 'package' } as const
 
@@ -82,7 +82,7 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
         expect((yield* client.GetThread({ id })).group).toEqual(renamed)
 
         expect(
-          yield* Effect.flip(client.GroupThreads({ ...rename, name: 'Stale', icon: null })),
+          yield* Effect.flip(client.EditThreadGroup({ ...rename, name: 'Stale', icon: null })),
         ).toMatchObject({ reason: 'InvalidSettings' })
 
         expect((yield* groups.get(project)).groups).toEqual([{ ...renamed, threads: [id] }])
@@ -90,25 +90,27 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
         const clear = { ...rename, expectedName: 'Client', icon: null }
 
         expect(
-          yield* Effect.flip(client.GroupThreads({ ...clear, expectedIcon: null })),
+          yield* Effect.flip(client.EditThreadGroup({ ...clear, expectedIcon: null })),
         ).toMatchObject({ reason: 'InvalidSettings' })
 
-        yield* client.GroupThreads({ ...clear, expectedIcon: 'package' })
+        yield* client.EditThreadGroup({ ...clear, expectedIcon: 'package' })
 
         expect((yield* summary)?.group).toEqual({ id: group, name: 'Client' })
         expect((yield* client.GetThread({ id })).group).toEqual({ id: group, name: 'Client' })
 
-        expect(yield* Effect.flip(passive.GroupThreads(create))).toMatchObject({
+        expect(yield* Effect.flip(passive.EditThreadGroup(create))).toMatchObject({
           reason: 'ReadOnly',
         })
 
         const ungroup = { project, group, action: 'ungroup', threads: [id] } as const
 
-        expect(yield* Effect.flip(client.GroupThreads({ ...ungroup, name: 'API' }))).toMatchObject({
+        expect(
+          yield* Effect.flip(client.EditThreadGroup({ ...ungroup, name: 'API' })),
+        ).toMatchObject({
           reason: 'InvalidSettings',
         })
 
-        expect(yield* Effect.flip(client.GroupThreads(ungroup))).toMatchObject({
+        expect(yield* Effect.flip(client.EditThreadGroup(ungroup))).toMatchObject({
           reason: 'InvalidSettings',
         })
 
@@ -116,7 +118,7 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
           { id: group, name: 'Client', threads: [id] },
         ])
 
-        yield* client.GroupThreads({ ...ungroup, name: 'Client' })
+        yield* client.EditThreadGroup({ ...ungroup, name: 'Client' })
 
         expect(yield* summary).not.toHaveProperty('group')
         expect(yield* groups.get(project)).toEqual({ project, groups: [] })

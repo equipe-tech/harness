@@ -130,7 +130,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
-          GroupThreads: (request) => threadGroups.group(request).pipe(Effect.tap(published)),
+          EditThreadGroup: (request) => threadGroups.group(request).pipe(Effect.tap(published)),
           GetCheckout: ({ id }) => maintenance.inspect(id),
           RepairCheckout: maintenance.repair,
           GetStorage: () => maintenance.storage,

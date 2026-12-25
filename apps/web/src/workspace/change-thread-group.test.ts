@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
-import { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
+import { GroupThreads } from '@harness/contracts/coordination'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Struct } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
 import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
@@ -11,13 +11,13 @@ import { WorkspaceClient } from './services/WorkspaceClient.ts'
 
 const olderServer = RpcGroup.make(
   Rpc.make('GroupThreads', {
-    payload: GroupThreads.mapFields(Struct.omit(['expectedName'])),
-    success: ProjectGroups,
+    payload: GroupThreads,
+    success: Schema.Void,
     error: WorkspaceError,
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
 )
 
-test('reports a guarded rename that an older server refuses instead of crashing', async () => {
+test('asks for an update when the server predates the group reply and changes nothing', async () => {
   let renamed = false
 
   const client = WorkspaceClient.layer.pipe(
@@ -25,10 +25,8 @@ test('reports a guarded rename that an older server refuses instead of crashing'
     Layer.provide(
       olderServer.toLayer({
         GroupThreads: () =>
-          Effect.suspend(() => {
+          Effect.sync(() => {
             renamed = true
-
-            return Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
           }),
       }),
     ),
@@ -52,6 +50,6 @@ test('reports a guarded rename that an older server refuses instead of crashing'
     Effect.runPromise,
   )
 
-  expect(failure).toMatchObject({ _tag: 'WorkspaceError', reason: 'Unavailable' })
+  expect(failure).toMatchObject({ _tag: 'WorkspaceError', reason: 'ServerOutdated' })
   expect(renamed).toBe(false)
 })

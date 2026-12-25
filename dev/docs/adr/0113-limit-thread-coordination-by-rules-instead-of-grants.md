@@ -31,6 +31,7 @@ The request limits, ownership, delivery and recovery of ADR-0107 and the complet
 - The global completion rules saved by an earlier build stay in effect. Project overrides, coordination grants and revocations are ignored.
 - Collaboration starts on, including in projects where the user had turned it off.
 - The older tables and project rows stay in the database, so an older build finds its own grants again. It ignores the new switch.
+- `EditThreadGroup` replaces the `GroupThreads` RPC, whose reply carried the grants. A page and a server from different builds refuse the group edit without changing anything.
 - Any thread can now record the first request, which is a [one-way boundary](../runbooks/roll-back-before-thread-requests.md) for the database.
 
 ## Alternatives considered

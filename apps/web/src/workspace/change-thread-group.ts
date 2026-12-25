@@ -13,7 +13,7 @@ export class ChangeThreadGroup extends Command.Service<ChangeThreadGroup>()(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
 
-      return ({ request }) => requireServerSupport(client.GroupThreads(request))
+      return ({ request }) => requireServerSupport(client.EditThreadGroup(request))
     }),
   )
 }

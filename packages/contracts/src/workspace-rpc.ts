@@ -285,7 +285,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
   ...lifecycleRpcs,
   ...memoryRpcs,
-  Rpc.make('GroupThreads', {
+  Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
     success: ProjectGroups,
     error: WorkspaceError,
