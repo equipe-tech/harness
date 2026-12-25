@@ -20,15 +20,13 @@ import {
 import type { PullRequestPage } from '../pull-request-page.ts'
 import { placeLabel } from '../pull-request-verdict.ts'
 import { activityAge } from '../thread-summary.ts'
+import { actorAvatar, ghost } from './ActorAvatar.ts'
 import { outbound } from './ExternalLink.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
-import { initial } from './PullRequestFacts.ts'
 
 type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
 
 type Remark = Conversation['comments'][number]
-
-const authorOf = (author: string | null) => author ?? 'ghost'
 
 const timeOf = <M>(h: Html.H<M>, at: number, now: number | null) =>
   now !== null &&
@@ -53,8 +51,8 @@ const remark = <M>(
       h.div
         .class('page-byline')
         .children(
-          initial(h, authorOf(author)),
-          h.span.class('page-author').children(authorOf(author)),
+          actorAvatar(h, author ?? ghost),
+          h.span.class('page-author').children((author ?? ghost).login),
           place !== undefined && h.span.class('page-place truncate').children(place),
           timeOf(h, at, view.now),
         ),
@@ -220,7 +218,7 @@ const conversationEntry = <M>(
         .children(
           h.summary.children(
             icon(h, 'circleCheck'),
-            h.span.class('page-author').children(authorOf(comments[0].author)),
+            h.span.class('page-author').children((comments[0].author ?? ghost).login),
             h.span.class('page-place truncate').children(place),
             h.span.class('page-time').children('Resolved'),
           ),
@@ -249,7 +247,7 @@ const event = <M>(
     .children(
       h.div.class('page-byline').children(
         icon(h, commit ? 'commit' : 'thought'),
-        h.span.class('page-author').children(authorOf(entry.author)),
+        h.span.class('page-author').children(entry.author ?? ghost.login),
         h.span.children(commit ? 'committed' : reviewVerbs[entry.state]),
         commit &&
           h.a

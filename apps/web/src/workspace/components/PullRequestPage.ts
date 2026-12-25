@@ -8,10 +8,11 @@ import { stateIcons, stateNames } from '../pull-request-label.ts'
 import { actionFailure } from '../pull-request-page-view.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { age } from '../pull-request-verdict.ts'
+import { actorAvatar, ghost } from './ActorAvatar.ts'
 import { outbound } from './ExternalLink.ts'
 import { commentForm, pullRequestActivity, remarkBody } from './PullRequestActivity.ts'
 import { verdictControls } from './PullRequestControls.ts'
-import { initial, pullRequestFacts } from './PullRequestFacts.ts'
+import { pullRequestFacts } from './PullRequestFacts.ts'
 import { pullRequestTitle } from './PullRequestMark.ts'
 
 const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
@@ -23,7 +24,7 @@ const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
 const heading = <M>(h: Html.H<M>, { linked, detail, now }: PageView) => {
   const { pullRequest } = linked
   const { name, number, title, url, branch, base } = pullRequest
-  const author = detail === null ? undefined : (detail.author ?? 'ghost')
+  const author = detail === null ? undefined : (detail.author ?? ghost)
 
   return h.header.class('page-heading').children(
     h.div.class('page-identity').children(
@@ -37,7 +38,10 @@ const heading = <M>(h: Html.H<M>, { linked, detail, now }: PageView) => {
     h.div
       .class('page-meta')
       .children(
-        author !== undefined && [initial(h, author), h.span.class('page-author').children(author)],
+        author !== undefined && [
+          actorAvatar(h, author),
+          h.span.class('page-author').children(author.login),
+        ],
         detail !== null && now !== null && h.span.children(`· ${age(detail.createdAt, now)} ·`),
         h.span.class('page-branch truncate').attr('title', branch).children(branch),
         icon(h, 'arrowRight'),

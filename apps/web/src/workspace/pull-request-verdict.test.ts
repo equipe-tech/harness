@@ -45,7 +45,7 @@ const seen = (
 }
 
 const commented = (body: string): Partial<PullRequestDetail> => ({
-  reviewers: [{ name: 'ayla', state: 'ChangesRequested' }],
+  reviewers: [{ name: 'ayla', avatarUrl: null, state: 'ChangesRequested' }],
   activity: [
     {
       _tag: 'Conversation',
@@ -54,7 +54,7 @@ const commented = (body: string): Partial<PullRequestDetail> => ({
       line: 14,
       resolved: false,
       outdated: false,
-      comments: [{ id: 'c', author: 'ayla', body, at: 0 }],
+      comments: [{ id: 'c', author: { login: 'ayla', avatarUrl: null }, body, at: 0 }],
       omitted: 0,
       at: 0,
     },

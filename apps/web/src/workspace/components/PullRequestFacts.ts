@@ -10,6 +10,7 @@ import { counted } from '../count-label.ts'
 import { mergeFact } from '../pull-request-facts.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { checksLabel } from '../pull-request-verdict.ts'
+import { actorAvatar } from './ActorAvatar.ts'
 import { checkBar, checkRows, checkStates, worstCheck } from './PullRequestChecks.ts'
 import { requestReview } from './PullRequestControls.ts'
 
@@ -69,11 +70,11 @@ const reviewerList = <M>(h: Html.H<M>, { detail }: PageView) => {
     h.ul
       .class('page-reviewers')
       .children(
-        reviewers.map(({ name, state }) =>
+        reviewers.map(({ name, avatarUrl, state }) =>
           h.li
             .key(name)
             .children(
-              initial(h, name),
+              actorAvatar(h, { login: name, avatarUrl }),
               h.span.class('truncate').children(name),
               h.span
                 .class('page-tone')
@@ -84,9 +85,6 @@ const reviewerList = <M>(h: Html.H<M>, { detail }: PageView) => {
       )
   )
 }
-
-export const initial = <M>(h: Html.H<M>, name: string) =>
-  h.span.class('page-initial').attr('aria-hidden', 'true').children(name.slice(0, 1).toUpperCase())
 
 const reviewSummary = ({ detail, linked }: PageView) => {
   const [first, ...others] = detail?.reviewers ?? []

@@ -112,11 +112,11 @@ const previewFiles = (head: string | null, base: string): DiffFiles => ({
 
 const reviewed = ({ review, unresolved }: PullRequest) => {
   if (review === 'Approved') {
-    return [{ name: 'ayla', state: 'Approved' as const }]
+    return [{ name: 'ayla', avatarUrl: null, state: 'Approved' as const }]
   }
 
   return review === 'ChangesRequested' || unresolved > 0
-    ? [{ name: 'ayla', state: 'ChangesRequested' as const }]
+    ? [{ name: 'ayla', avatarUrl: null, state: 'ChangesRequested' as const }]
     : []
 }
 
@@ -133,7 +133,7 @@ const conversation = (
   line,
   resolved,
   outdated: false,
-  comments: [{ id: `${id}-1`, author: 'ayla', body, at }],
+  comments: [{ id: `${id}-1`, author: { login: 'ayla', avatarUrl: null }, body, at }],
   omitted: 0,
   at,
 })
@@ -144,7 +144,7 @@ const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail
 
   return {
     pullRequest,
-    author: 'nothingrotf',
+    author: { login: 'nothingrotf', avatarUrl: null },
     createdAt: now - 12 * minute,
     body: `${title}.\n\n- covers a pinned command\n- keeps the current log unrounded in storage`,
     ended: ended ? { by: 'nothingrotf', at: now - 2 * minute } : null,

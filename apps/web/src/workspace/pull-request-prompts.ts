@@ -131,7 +131,7 @@ export const conversationPrompt = (
       branches(pullRequest),
       `It is on ${quoted(path)}${line === null ? '' : `, line ${line}`}:`,
       ...comments.flatMap(({ author, body }) => [
-        `From ${author === null ? 'a deleted account' : quoted(author)}:`,
+        `From ${author === null ? 'a deleted account' : quoted(author.login)}:`,
         ...quotedText(body),
       ]),
     ],

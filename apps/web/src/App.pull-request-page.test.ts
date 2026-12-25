@@ -137,6 +137,35 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
     .toExist()
 })
 
+const avatar = (user: number) => `https://avatars.githubusercontent.com/u/${user}?s=40`
+
+test('shows the avatar of the author, a reviewer and a commenter', () => {
+  const image = (user: number) =>
+    Locator.inside(panel, Locator.and(Locator.tag('img'), Locator.attr('src', avatar(user))))
+
+  const comment = {
+    _tag: 'Comment' as const,
+    id: 'IC_1',
+    author: { login: 'davi', avatarUrl: avatar(3) },
+    body: 'Looks right',
+    at: 0,
+  }
+
+  pageScene()
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      author: { login: 'ana', avatarUrl: avatar(1) },
+      reviewers: [{ name: 'ayla', avatarUrl: avatar(2), state: 'Approved' }],
+      activity: [comment],
+    })
+    .expect(image(1))
+    .toExist()
+    .expect(image(2))
+    .toExist()
+    .expect(image(3))
+    .toExist()
+})
+
 test.each([
   [1, 'and 1 more reply'],
   [2, 'and 2 more replies'],
@@ -148,7 +177,9 @@ test.each([
     line: 14,
     resolved: false,
     outdated: false,
-    comments: [{ id: 'c', author: 'ayla', body: 'round before?', at: 0 }] as const,
+    comments: [
+      { id: 'c', author: { login: 'ayla', avatarUrl: null }, body: 'round before?', at: 0 },
+    ] as const,
     omitted,
     at: 0,
   }

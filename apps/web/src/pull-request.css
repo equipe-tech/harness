@@ -179,7 +179,7 @@ a.page-place:hover {
   color: var(--ink-text);
   font-weight: var(--type-weight-medium);
 }
-.page-initial {
+.actor-avatar {
   display: grid;
   flex: none;
   place-items: center;
@@ -190,6 +190,15 @@ a.page-place:hover {
   color: var(--ink-text);
   font-size: var(--type-micro-size);
   line-height: 1;
+}
+.actor-avatar > * {
+  grid-area: 1 / 1;
+}
+.actor-avatar > img {
+  max-width: var(--space-4);
+  max-height: var(--space-4);
+  border-radius: inherit;
+  background: var(--control-secondary);
 }
 
 .page-fact > summary,

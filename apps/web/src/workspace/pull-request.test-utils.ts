@@ -103,7 +103,7 @@ export const pullRequestDetail = (
   change: Partial<PullRequestDetail> = {},
 ): PullRequestDetail => ({
   pullRequest,
-  author: 'nothingrotf',
+  author: { login: 'nothingrotf', avatarUrl: null },
   createdAt: 0,
   body: '',
   ended: null,
