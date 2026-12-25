@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
+import { connect } from 'node:net'
+import { constants, inflateRawSync } from 'node:zlib'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { workspaceSocketPath } from '@harness/contracts/workspace-rpc'
-import { Effect, Redacted, Stream } from 'effect'
+import { Effect, Redacted } from 'effect'
 
-import { access, setup, watch } from './attachments.fixture.ts'
+import { access, setup } from './attachments.fixture.ts'
 
 const handshake = (url: URL) =>
   [
@@ -30,76 +32,80 @@ const maskedText = (text: string) => {
   ])
 }
 
-const serverFrame = (bytes: Buffer) => {
-  const marker = (bytes[1] ?? 0) & 0x7f
-  const header = marker === 127 ? 10 : marker === 126 ? 4 : 2
+const messageIn = (bytes: Buffer) => {
+  const [first = 0, second = 0] = bytes
+  const header = second === 127 ? 10 : second === 126 ? 4 : 2
 
   if (bytes.length < header) {
     return undefined
   }
 
   const length =
-    marker === 127
+    second === 127
       ? Number(bytes.readBigUInt64BE(2))
-      : marker === 126
+      : second === 126
         ? bytes.readUInt16BE(2)
-        : marker
+        : second
 
   if (bytes.length < header + length) {
     return undefined
   }
 
-  return { compressed: ((bytes[0] ?? 0) & 0x40) !== 0, length }
+  expect(first & 0x8f).toBe(0x81)
+
+  const compressed = (first & 0x40) !== 0
+  const payload = bytes.subarray(header, header + length)
+
+  const text = compressed
+    ? inflateRawSync(payload, { finishFlush: constants.Z_SYNC_FLUSH })
+    : payload
+
+  return { compressed, length, reply: JSON.parse(text.toString()) }
 }
 
-const firstLiveFrame = (url: URL, id: ThreadId) =>
-  Effect.callback<NonNullable<ReturnType<typeof serverFrame>>>((resume) => {
-    let received = Buffer.alloc(0)
-    let upgraded = false
+const firstReply = async (url: URL, id: ThreadId) => {
+  const socket = connect(Number(url.port), url.hostname)
+  let received = Buffer.alloc(0)
+  let upgraded = false
 
-    const connection = Bun.connect({
-      hostname: url.hostname,
-      port: Number(url.port),
-      socket: {
-        open: (socket) => {
-          socket.write(handshake(url))
-        },
-        data: (socket, chunk) => {
-          received = Buffer.concat([received, chunk])
+  socket.write(handshake(url))
 
-          const end = received.indexOf('\r\n\r\n')
+  for await (const chunk of socket) {
+    received = Buffer.concat([received, chunk])
 
-          if (!upgraded && end >= 0) {
-            upgraded = true
+    const end = received.indexOf('\r\n\r\n')
 
-            received = received.subarray(end + 4)
+    if (!upgraded && end >= 0) {
+      expect(received.subarray(0, end).toString()).toMatch(
+        /^HTTP\/1\.1 101 [^]*sec-websocket-extensions: permessage-deflate/iu,
+      )
 
-            socket.write(
-              maskedText(
-                JSON.stringify({
-                  _tag: 'Request',
-                  id: '1',
-                  tag: 'WatchThread',
-                  payload: { id },
-                  headers: [['authorization', `Bearer ${Redacted.value(access)}`]],
-                }),
-              ),
-            )
-          }
+      upgraded = true
 
-          const frame = upgraded ? serverFrame(received) : undefined
+      received = received.subarray(end + 4)
 
-          if (frame) {
-            socket.end()
+      socket.write(
+        maskedText(
+          JSON.stringify({
+            _tag: 'Request',
+            id: '1',
+            tag: 'WatchThread',
+            payload: { id },
+            headers: [['authorization', `Bearer ${Redacted.value(access)}`]],
+          }),
+        ),
+      )
+    }
 
-            resume(Effect.succeed(frame))
-          }
-        },
-      },
-    })
+    const message = upgraded ? messageIn(received) : undefined
 
-    return Effect.promise(async () => (await connection).end())
-  })
+    if (message) {
+      return message
+    }
+  }
+
+  throw new Error('The connection ended before the first reply.')
+}
 
 test('a large live frame crosses the socket compressed and a small one unchanged', () =>
   Effect.gen(function* () {
@@ -119,16 +125,25 @@ test('a large live frame crosses the socket compressed and a small one unchanged
       { _tag: 'InputAccepted', inputId, runId: RunId.make('sent') },
     ])
 
-    const large = yield* firstLiveFrame(url, id)
-    const small = yield* firstLiveFrame(url, other)
+    const large = yield* Effect.promise(() => firstReply(url, id))
+    const small = yield* Effect.promise(() => firstReply(url, other))
 
     expect(large.compressed).toBe(true)
     expect(large.length).toBeLessThan(text.length / 10)
+
+    expect(large.reply).toMatchObject({
+      requestId: '1',
+      values: [
+        { _tag: 'Detail', thread: { id, timeline: [{ _tag: 'Message', role: 'User', text }] } },
+      ],
+    })
+
     expect(small.compressed).toBe(false)
 
-    const [thread] = yield* watch(url, id).pipe(Stream.take(1), Stream.runCollect)
-
-    expect(thread?.timeline).toMatchObject([{ _tag: 'Message', role: 'User', text }])
+    expect(small.reply).toMatchObject({
+      requestId: '1',
+      values: [{ _tag: 'Detail', thread: { id: other, timeline: [] } }],
+    })
   }).pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),
