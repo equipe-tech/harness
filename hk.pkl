@@ -42,17 +42,4 @@ hooks {
       }
     }
   }
-  ["check"] {
-    steps {
-      ["lint"] = lintStep
-      ["fmt"] = fmtStep
-    }
-  }
-  ["fix"] {
-    fix = true
-    steps {
-      ["lint"] = lintStep
-      ["fmt"] = fmtStep
-    }
-  }
 }
