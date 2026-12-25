@@ -65,6 +65,7 @@ test.each([
         const { reconcile } = makeRequestDelivery(store, policy, {
           changes: makeThreadChanges(),
           agentBusy: () => false,
+          fetchBase: () => Effect.succeedNone,
           place: () => Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
           submitAgent: record('submit'),
           resumeAcceptedAgent: record('resume'),

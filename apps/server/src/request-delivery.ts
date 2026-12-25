@@ -10,9 +10,10 @@ import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-r
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Option, Semaphore } from 'effect'
+import { Effect, Exit, Option, Semaphore } from 'effect'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
@@ -28,6 +29,7 @@ import type { ThreadCreation } from './thread-creation.ts'
 
 export type DeliveryServices = AgentDelivery & {
   readonly place: ThreadCreation['Service']['placeAgent']
+  readonly fetchBase: ThreadCreation['Service']['fetchAgentBase']
   readonly changes: ThreadChanges
 }
 
@@ -37,7 +39,7 @@ export const trackRequest = (
   intent: ThreadRequest,
   recover: boolean,
   outcome?: RequestOutcome,
-) => ({
+): Delivery => ({
   source,
   project,
   intent,
@@ -46,9 +48,20 @@ export const trackRequest = (
   placed: !intent.create,
   gate: Semaphore.makeUnsafe(1),
   placementFailures: 0,
+  base: undefined,
 })
 
-export type Delivery = ReturnType<typeof trackRequest>
+export type Delivery = {
+  readonly source: ThreadId
+  readonly project: string
+  readonly intent: ThreadRequest
+  readonly gate: Semaphore.Semaphore
+  recover: boolean
+  closed: boolean
+  placed: boolean
+  placementFailures: number
+  base: Exit.Exit<Option.Option<string>, WorkspaceError> | undefined
+}
 
 const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>) => {
   const outcome = recordedOutcome(history, delivery.intent.request)
@@ -76,6 +89,7 @@ export const outcomeText = (target: ThreadId, outcome: RequestOutcome) =>
     thread: target,
     request: outcome.request,
     status: outcome.status,
+    reason: outcome.reason && requestFailureText(outcome.reason),
     run: outcome.targetRun,
     answer: outcome.answer,
   })
@@ -100,7 +114,8 @@ export const makeRequestDelivery = (
   policy: Policy,
   services: DeliveryServices,
 ) => {
-  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place } = services
+  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place, fetchBase } =
+    services
 
   const close = Effect.fnUntraced(function* (delivery: Delivery, outcome: RequestOutcome) {
     const { source } = delivery
@@ -115,9 +130,26 @@ export const makeRequestDelivery = (
     }
   })
 
+  const prefetch = Effect.fnUntraced(function* (delivery: Delivery) {
+    const {
+      source,
+      base,
+      intent: { target, create },
+    } = delivery
+
+    if (!create || delivery.placed || delivery.closed || (base && Exit.isSuccess(base))) {
+      return
+    }
+
+    delivery.base = yield* policy
+      .access(source)
+      .pipe(Effect.andThen(fetchBase(target, create)), Effect.exit)
+  })
+
   const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
+      base,
       intent: { target, request, create, title },
     } = delivery
 
@@ -128,7 +160,7 @@ export const makeRequestDelivery = (
     if (!delivery.placed && create && title) {
       yield* policy.access(source)
 
-      yield* place(target, create, title, source).pipe(
+      yield* place(target, create, title, source, base).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => {
             if (error.reason === 'Unavailable') {
@@ -325,6 +357,25 @@ export const makeRequestDelivery = (
     )
   })
 
+  const fail = Effect.fnUntraced(function* (
+    delivery: Delivery,
+    { reason }: WorkspaceError,
+    status: 'failed' | 'unavailable',
+  ) {
+    const {
+      source,
+      intent: { target, request },
+    } = delivery
+
+    yield* close(delivery, { _tag: 'ThreadRequestClosed', request, status, reason })
+
+    const attributes = { threadId: source, request, target, status, reason }
+
+    yield* Effect.logWarning('A thread request closed without a result.', attributes).pipe(
+      Effect.withSpan('ThreadRequest.failed', { attributes }),
+    )
+  })
+
   const reconcile = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
@@ -355,7 +406,7 @@ export const makeRequestDelivery = (
               ? 'unavailable'
               : 'failed'
 
-          const record = close(delivery, { _tag: 'ThreadRequestClosed', request, status })
+          const record = fail(delivery, error, status)
 
           if (error.reason !== 'Unauthorized') {
             return record
@@ -403,5 +454,5 @@ export const makeRequestDelivery = (
     return yield* services.cancelAgent(target, request, { source })
   })
 
-  return { reconcile, cancel }
+  return { prefetch, reconcile, cancel }
 }

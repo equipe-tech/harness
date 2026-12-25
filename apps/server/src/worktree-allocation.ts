@@ -152,7 +152,14 @@ type BranchChoice = {
   readonly branches: ReadonlyArray<string>
 }
 
-export const branchCandidates = ({ name, automaticName, branches }: BranchChoice) => {
+export const branchCandidates = ({
+  name,
+  automaticName,
+  branches,
+}: BranchChoice): Effect.Effect<
+  Iterable<{ readonly branch: string; readonly suffix: string }>,
+  BranchNameConflict
+> => {
   const requested = name ?? automaticName
 
   const refTaken = (branch: string) =>

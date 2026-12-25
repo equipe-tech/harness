@@ -3826,6 +3826,10 @@ textarea:focus-visible {
 .thread-request-body p {
   white-space: pre-line;
 }
+.thread-request-failure {
+  color: var(--ink-text-muted);
+  margin-block-end: var(--space-2);
+}
 .thread-request-actions {
   display: flex;
   align-items: center;

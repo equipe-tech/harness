@@ -4,7 +4,8 @@ import { Effect, Option, Redacted } from 'effect'
 
 import { fetchCheckoutBranch } from './checkout-fetch.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
-import { git, refExists } from './git-checkout.ts'
+import type { GitRefs, GitRemotes } from './checkout-refs.ts'
+import { branchExists, git, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
@@ -13,23 +14,73 @@ type BaseSource = { readonly remote: string; readonly branch: string }
 
 type CommittedBase = { readonly namespace: BranchNamespace; readonly branch: string }
 
+export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | undefined => {
+  const [remote] = Array.from(remotes.keys())
+    .filter((candidate) => name.startsWith(`${candidate}/`))
+    .toSorted((left, right) => right.length - left.length)
+
+  return remote === undefined ? undefined : { remote, branch: name.slice(remote.length + 1) }
+}
+
+const sourceOf = (base: string, refs: GitRefs, remotes: GitRemotes): BaseSource | undefined => {
+  const local = refs.branches.get(base)
+
+  if (local === undefined) {
+    return remoteBranch(base, remotes)
+  }
+
+  const { upstream } = local
+
+  if (upstream !== undefined && remotes.has(upstream.remote)) {
+    return { remote: upstream.remote, branch: upstream.branch }
+  }
+
+  const fallback = defaultRemote(remotes)
+
+  return remotes.has(fallback) ? { remote: fallback, branch: base } : undefined
+}
+
+const repositoryRefs = (project: string) =>
+  Effect.all([readGitRefs(project), readGitRemotes(project)])
+
+const baseSource = (project: string, base: string) =>
+  Effect.map(repositoryRefs(project), ([refs, remotes]) => sourceOf(base, refs, remotes))
+
 export const baseSources = (project: string) =>
-  Effect.all([readGitRefs(project), readGitRemotes(project)]).pipe(
+  repositoryRefs(project).pipe(
     Effect.map(([refs, remotes]) => {
-      const fallback = defaultRemote(remotes)
       const sources = new Map<string, BaseSource>()
 
-      for (const [base, { upstream }] of refs.branches) {
-        if (upstream !== undefined && remotes.has(upstream.remote)) {
-          sources.set(base, { remote: upstream.remote, branch: upstream.branch })
-        } else if (remotes.has(fallback)) {
-          sources.set(base, { remote: fallback, branch: base })
+      for (const base of refs.branches.keys()) {
+        const source = sourceOf(base, refs, remotes)
+
+        if (source !== undefined) {
+          sources.set(base, source)
         }
       }
 
       return sources
     }),
   )
+
+export const baseExists = Effect.fnUntraced(function* (
+  project: string,
+  { base, fromRemote }: NewWorktree,
+) {
+  if (yield* branchExists(project, base)) {
+    return true
+  }
+
+  if (fromRemote !== true) {
+    return false
+  }
+
+  const remotes = yield* readGitRemotes(project).pipe(
+    Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+  )
+
+  return remoteBranch(base, remotes) !== undefined
+})
 
 export const committedBase = (project: string, { base, fromRemote }: NewWorktree) =>
   Effect.gen(function* () {
@@ -39,7 +90,7 @@ export const committedBase = (project: string, { base, fromRemote }: NewWorktree
       return local
     }
 
-    const source = (yield* baseSources(project)).get(base)
+    const source = yield* baseSource(project, base)
 
     if (source === undefined) {
       return local
@@ -59,9 +110,9 @@ export const fetchBase = (project: string, checkout: Checkout) =>
       return Option.none<string>()
     }
 
-    const source = (yield* baseSources(project).pipe(
+    const source = yield* baseSource(project, checkout.base).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-    )).get(checkout.base)
+    )
 
     if (source === undefined) {
       return yield* new WorkspaceError({ reason: 'RemoteMissing' })

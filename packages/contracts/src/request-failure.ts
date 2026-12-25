@@ -1,0 +1,15 @@
+import type { WorkspaceError } from './workspace-error.ts'
+
+const failures: Partial<Record<WorkspaceError['reason'], string>> = {
+  Archived: 'The thread is archived.',
+  BranchMissing: 'The base branch does not exist.',
+  BranchNameConflict: 'The branch name conflicts with an existing branch.',
+  InvalidSettings: 'The model, its settings or the project instructions are not available.',
+  NotFound: 'The project, checkout or thread no longer exists.',
+  RemoteMissing: 'The base branch is not on its remote.',
+  RemoteUnavailable: 'The base branch could not be fetched from its remote.',
+  Unauthorized: 'Thread coordination is off or no longer allows this request.',
+}
+
+export const requestFailureText = (reason: WorkspaceError['reason']) =>
+  failures[reason] ?? 'The server could not complete this request.'

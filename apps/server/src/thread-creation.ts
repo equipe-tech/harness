@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import type { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -15,9 +16,9 @@ import {
 import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
+import { checkAgentStart, refusedStart } from './agent-start.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
-  branchExists,
   cleanCheckout,
   localBranches,
   provisionalBranch,
@@ -25,7 +26,7 @@ import {
   switchBranch,
 } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
-import { fetchBase } from './remote-base.ts'
+import { baseExists, fetchBase } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -33,6 +34,7 @@ import { automaticBranchName } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
+import type { AgentBase } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
 import { WorktreeReclaim, worktreeRoot } from './worktree-reclaim.ts'
 
@@ -40,17 +42,22 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
+    readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
+    readonly fetchAgentBase: (target: ThreadId, request: CreateThread) => AgentBase
     readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
       title: string,
       source: ThreadId,
+      base?: AgentBase,
     ) => Effect.Effect<void, WorkspaceError>
     readonly ensureReady: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    checkAgent: () => Effect.fail(refusedStart('This workspace is read-only.')),
+    fetchAgentBase: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     ensureReady: () => Effect.void,
   })
@@ -63,6 +70,9 @@ type CreatedThread = {
 }
 
 const rejected = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
+
+const missingBase = (agent: boolean) =>
+  new WorkspaceError({ reason: agent ? 'BranchMissing' : 'InvalidSettings' })
 
 const firstInput = (id: ThreadId, request: CreateThread) => ({
   id,
@@ -155,8 +165,8 @@ export const threadCreationLayer = <E>(
           )
 
           if (choice._tag === 'NewWorktree') {
-            if (!branches.includes(choice.base)) {
-              return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+            if (Option.isNone(baseCommit) && !branches.includes(choice.base)) {
+              return yield* missingBase(allocation !== undefined)
             }
 
             const created = yield* allocateWorktree({
@@ -213,7 +223,12 @@ export const threadCreationLayer = <E>(
         request: CreateThread,
         startId?: ThreadId,
         recovering = false,
-        agent?: { readonly source: ThreadId; readonly title: string; readonly allocation: string },
+        agent?: {
+          readonly source: ThreadId
+          readonly title: string
+          readonly allocation: string
+          readonly base: AgentBase | undefined
+        },
       ) =>
         Effect.gen(function* () {
           yield* listedProject(catalog, request.project)
@@ -261,13 +276,13 @@ export const threadCreationLayer = <E>(
 
           if (
             request.checkout._tag === 'NewWorktree' &&
-            !(yield* branchExists(request.project, request.checkout.base))
+            !(yield* baseExists(request.project, request.checkout))
           ) {
-            return yield* new WorkspaceError({ reason: 'InvalidSettings' })
+            return yield* missingBase(agent !== undefined)
           }
 
           const fetched = yield* fetchBranchAhead(request.project, request.checkout)
-          const baseCommit = yield* fetchBase(request.project, request.checkout)
+          const baseCommit = yield* agent?.base ?? fetchBase(request.project, request.checkout)
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -433,11 +448,11 @@ export const threadCreationLayer = <E>(
         Effect.forkIn(scope),
       )
 
-      return yield* threadStartup(
+      const startup = yield* threadStartup(
         catalog,
         execution.changes,
         submitFirst,
-        (request, { source, target, title }, reserved) =>
+        (request, { source, target, title }, reserved, base) =>
           reserved._tag === 'Saved'
             ? recoverThreadCheckout(target, request, catalog, execution, reclaim, {
                 source,
@@ -447,8 +462,28 @@ export const threadCreationLayer = <E>(
                 source,
                 title,
                 allocation: reserved.allocation,
+                base,
               }).pipe(Effect.scoped, Effect.asVoid),
       )
+
+      return {
+        ...startup,
+        checkAgent: (request) =>
+          Layer.build(providers(request.project)).pipe(
+            Effect.mapError(() => refusedStart('The models of this project are not available.')),
+            Effect.flatMap((models) =>
+              checkAgentStart(request).pipe(Effect.provideContext(models)),
+            ),
+            Effect.scoped,
+          ),
+        fetchAgentBase: (target, { project, checkout }) =>
+          catalog.find(target).pipe(
+            Effect.mapError(rejected('Unavailable')),
+            Effect.flatMap((placed) =>
+              Option.isSome(placed) ? Effect.succeedNone : fetchBase(project, checkout),
+            ),
+          ),
+      }
     }),
   )
 }

@@ -24,6 +24,7 @@ export const requestServer = Effect.fnUntraced(function* (
   database: string,
   home: string,
   provider: ReturnType<typeof scriptedProvider>,
+  worktrees?: (project: string) => string,
 ) {
   const authority = yield* makeThreadAuthority
   const manager = yield* makeThreadRequests(database, authority)
@@ -42,11 +43,11 @@ export const requestServer = Effect.fnUntraced(function* (
     manager.service,
   ).pipe(Layer.provide(BunServices.layer))
 
-  const creation = threadCreationLayer(() => provider.layer, undefined, home).pipe(
+  const creation = threadCreationLayer(() => provider.layer, worktrees, home).pipe(
     Layer.provide([
       catalog,
       BunServices.layer,
-      worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+      worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer])),
     ]),
   )
 
