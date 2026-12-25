@@ -18,6 +18,7 @@ import {
 } from '../../agent-loop/src/attachment.fixture.ts'
 import {
   assistant,
+  definition,
   outcome,
   readEvents,
   request,
@@ -170,6 +171,16 @@ const reviewScenarios = () =>
     run(read('The phrase is out of extra usage.').pipe(Effect.result)),
     run(read('billing-error').pipe(Effect.result)),
     run(read('result-only').pipe(Effect.result)),
+    run(
+      readEvents(
+        request([user('start')], {
+          tools: [
+            { ...definition, name: 'a/b' },
+            { ...definition, name: 'a_b_c14cddc0' },
+          ],
+        }),
+      ).pipe(Effect.result),
+    ),
     run(
       readEvents(
         request(
@@ -615,8 +626,12 @@ describe('request and response validation', () => {
     })
   })
 
+  test('rejects colliding tool aliases at the request boundary', () => {
+    expect(reviewCases[3]).toMatchObject({ _tag: 'Failure', failure: { reason: 'InvalidRequest' } })
+  })
+
   test('replays array tool arguments as labeled text without resolving the alias', () => {
-    expect(Result.getOrThrow(reviewCases[3])).toContainEqual(
+    expect(Result.getOrThrow(reviewCases[4])).toContainEqual(
       text(
         'USER: original\n\nASSISTANT:\nREASONING: old thought\nTOOL CALL sample (toolu_0): [1,"keep"]\n\nTOOL RESULT (toolu_0, Completed): saved\n\nUSER: import',
       ),
@@ -624,7 +639,7 @@ describe('request and response validation', () => {
   })
 
   test('reports a prompt that is too long as a context overflow', () => {
-    expect(reviewCases[4]).toMatchObject({
+    expect(reviewCases[5]).toMatchObject({
       _tag: 'Failure',
       failure: { reason: 'ContextOverflow' },
     })

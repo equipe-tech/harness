@@ -1,7 +1,8 @@
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ImageMediaType } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Option } from 'effect'
+import { Effect, Option } from 'effect'
 import type { Schema } from 'effect'
 
 import {
@@ -31,10 +32,34 @@ const mcpName = (name: string): string => {
 
 export type ToolAliases = ReadonlyMap<string, ToolDefinition>
 
-export const makeToolAliases = (tools: ReadonlyArray<ToolDefinition>): ToolAliases =>
-  new Map(tools.map((tool) => [mcpName(tool.name), tool]))
+export const makeToolAliases = Effect.fnUntraced(function* (
+  tools: ReadonlyArray<ToolDefinition>,
+): Effect.fn.Return<ToolAliases, ProviderError> {
+  const aliases = new Map<string, ToolDefinition>()
 
-export const replayToolName = (name: string) => mcpPrefix + mcpName(name)
+  for (const tool of tools) {
+    const alias = mcpName(tool.name)
+    const previous = aliases.get(alias)
+
+    if (previous) {
+      return yield* new ProviderError({
+        reason: 'InvalidRequest',
+        message: `Claude tools ${JSON.stringify(previous.name)} and ${JSON.stringify(tool.name)} share MCP alias ${JSON.stringify(alias)}.`,
+      })
+    }
+
+    aliases.set(alias, tool)
+  }
+
+  return aliases
+})
+
+export const replayToolName = (aliases: ToolAliases, name: string) => {
+  const alias = mcpName(name)
+  const advertised = aliases.get(alias)
+
+  return !advertised || advertised.name === name ? mcpPrefix + alias : undefined
+}
 
 type Address = { readonly requestId: string; readonly id: RpcId }
 

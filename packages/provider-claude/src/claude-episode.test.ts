@@ -71,10 +71,18 @@ test('starts timing after history confirmation but before the live user write re
     write: (line) => (line.includes('"text":"live"') ? TestClock.adjust('20 millis') : Effect.void),
   }
 
+  const aliases = new Map()
+
   const dispatch = await Effect.runPromise(
-    importHistory(child, makeExchange(child, new Map()), history, '1h', Effect.void, () => '').pipe(
-      Effect.provide(TestClock.layer()),
-    ),
+    importHistory(
+      child,
+      makeExchange(child, aliases),
+      history,
+      aliases,
+      '1h',
+      Effect.void,
+      () => '',
+    ).pipe(Effect.provide(TestClock.layer())),
   )
 
   expect(dispatch).toEqual({ _tag: 'Imported', startedAt: 100_000_000n })
