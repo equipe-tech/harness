@@ -467,9 +467,6 @@ test('a cached cancellation note stops naming a session once it closes', () => {
 })
 
 test('holds a worker call whose unseen reply arrived before the cut', () => {
-  const batch = ResponseId.make('batch')
-  const check = ToolCallId.make('check')
-
   const call = {
     _tag: 'ToolCall',
     toolCallId: check,
@@ -481,13 +478,7 @@ test('holds a worker call whose unseen reply arrived before the cut', () => {
     messages([
       item(batch, call),
       ended(batch),
-      {
-        _tag: 'TaskDelegated',
-        runId,
-        toolCallId: check,
-        worker: ThreadId.make('tests'),
-        task: 'Check tests',
-      },
+      { _tag: 'TaskDelegated', runId, toolCallId: check, worker: tests, task: 'Check tests' },
       { _tag: 'TaskFinished', runId, toolCallId: check },
       completed(check, 'Tests pass'),
       cutAt(6),

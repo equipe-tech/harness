@@ -13,19 +13,13 @@ export const logCharacterLimit = 8 * 1024 * 1024
 const open = () => {
   const db = new Database(':memory:')
 
-  try {
-    db.run('PRAGMA page_size = 4096')
+  db.run('PRAGMA page_size = 4096')
 
-    db.run('PRAGMA temp_store = MEMORY')
+  db.run('PRAGMA temp_store = MEMORY')
 
-    db.run('PRAGMA max_page_count = 4096')
+  db.run('PRAGMA max_page_count = 4096')
 
-    return db
-  } catch (error) {
-    db.close(true)
-
-    throw error
-  }
+  return db
 }
 
 const createIndex = (db: Database, slot: number) => {

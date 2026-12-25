@@ -1,12 +1,11 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { BunFileSystem } from '@effect/platform-bun'
 import { Effect } from 'effect'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
-import { open, seedCatalog, withJournal } from './workspace-change-journal.fixture.ts'
+import { open, withCatalog, withJournal } from './workspace-change-journal.fixture.ts'
 import type { ReadChanges } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
@@ -99,62 +98,57 @@ test('external commits invalidate both sides of moves, but rollbacks and unrelat
   ))
 
 test('the journal survives worker reopen and resets after interrupted or substituted coverage', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const before = yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const cursor = yield* baseline(read)
 
-    const before = yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const cursor = yield* baseline(read)
+          db.exec("INSERT INTO threads VALUES ('one', NULL); UPDATE threads SET title = 'changed'")
 
-        db.exec("INSERT INTO threads VALUES ('one', NULL); UPDATE threads SET title = 'changed'")
+          return cursor
+        }),
+      )
 
-        return cursor
-      }),
-    )
+      const previous = { ...before, sequence: 2 }
 
-    const previous = { ...before, sequence: 2 }
+      yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          expect(yield* read(before)).toEqual({
+            cursor: previous,
+            changes: [{ kind: 'Thread', id: 'one' }],
+          })
 
-    yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        expect(yield* read(before)).toEqual({
-          cursor: previous,
-          changes: [{ kind: 'Thread', id: 'one' }],
-        })
-
-        db.exec(`
+          db.exec(`
           DROP TRIGGER workspace_change_threads_update;
           UPDATE threads SET title = 'not recorded';
           CREATE TRIGGER workspace_change_threads_update AFTER UPDATE ON threads BEGIN SELECT 1; END;
         `)
 
-        expect(yield* read(previous)).toBeNull()
-      }),
-    )
+          expect(yield* read(previous)).toBeNull()
+        }),
+      )
 
-    yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const repaired = yield* baseline(read)
+      yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const repaired = yield* baseline(read)
 
-        expect(repaired.epoch).not.toBe(previous.epoch)
-        expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
+          expect(repaired.epoch).not.toBe(previous.epoch)
+          expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
 
-        db.exec("UPDATE threads SET title = 'recorded'")
+          db.exec("UPDATE threads SET title = 'recorded'")
 
-        expect(yield* read(repaired)).toEqual({
-          cursor: { ...repaired, sequence: 1 },
-          changes: [{ kind: 'Thread', id: 'one' }],
-        })
+          expect(yield* read(repaired)).toEqual({
+            cursor: { ...repaired, sequence: 1 },
+            changes: [{ kind: 'Thread', id: 'one' }],
+          })
 
-        db.exec('DROP TRIGGER workspace_change_projects_delete')
+          db.exec('DROP TRIGGER workspace_change_projects_delete')
 
-        expect(yield* read(repaired)).toBeNull()
-      }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+          expect(yield* read(repaired)).toBeNull()
+        }),
+      )
+    }),
   ))
 
 test('batched trimming bounds the journal without extending the replay limit', () =>
@@ -250,187 +244,172 @@ test('invalid cursors, missing entries and malformed rows never give partial del
   ))
 
 test('a substituted event trigger disables replay until migration rebuilds the projection and resets the epoch', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const previous = yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const cursor = yield* baseline(read)
 
-    const previous = yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const cursor = yield* baseline(read)
-
-        db.exec(`
+          db.exec(`
           DROP TRIGGER thread_workspace_state_insert_other;
           CREATE TRIGGER thread_workspace_state_insert_other AFTER INSERT ON thread_events BEGIN SELECT 1; END;
           INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('lost', 1, '{"_tag":"InputQueued"}', 17);
         `)
 
-        expect(yield* read(cursor)).toBeNull()
+          expect(yield* read(cursor)).toBeNull()
 
-        return cursor
-      }),
-    )
+          return cursor
+        }),
+      )
 
-    yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const repaired = yield* baseline(read)
+      yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const repaired = yield* baseline(read)
 
-        expect(repaired.epoch).not.toBe(previous.epoch)
-        expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
+          expect(repaired.epoch).not.toBe(previous.epoch)
+          expect(yield* read(previous)).toEqual({ cursor: repaired, changes: null })
 
-        expect(
-          db
-            .query("SELECT last_activity_at FROM thread_workspace_state WHERE thread_id = 'lost'")
-            .get(),
-        ).toEqual({ last_activity_at: 17 })
-      }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+          expect(
+            db
+              .query("SELECT last_activity_at FROM thread_workspace_state WHERE thread_id = 'lost'")
+              .get(),
+          ).toEqual({ last_activity_at: 17 })
+        }),
+      )
+    }),
   ))
 
 test('event opens on the same workers keep valid cursors and repair missing or altered coverage', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
 
-    yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
+        if (!database) {
+          return yield* Effect.die('Missing server database')
+        }
 
-      if (!database) {
-        return yield* Effect.die('Missing server database')
-      }
-
-      const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-      yield* reopen
-
-      const previous = yield* baseline(database.workspaceChanges)
-      using external = new Database(filename)
-
-      external.exec(
-        "DELETE FROM workspace_change_cursor; INSERT INTO threads VALUES ('missed', NULL)",
-      )
-
-      expect(yield* database.workspaceChanges(previous)).toBeNull()
-
-      yield* reopen
-
-      const repaired = yield* baseline(database.workspaceChanges)
-
-      expect(repaired.epoch).not.toBe(previous.epoch)
-
-      expect(yield* database.workspaceChanges(previous)).toEqual({
-        cursor: repaired,
-        changes: null,
-      })
-
-      external.exec("UPDATE threads SET title = 'tracked'")
-
-      expect((yield* database.workspaceChanges(repaired))?.changes).toEqual([
-        { kind: 'Thread', id: 'missed' },
-      ])
-
-      for (const change of [
-        "UPDATE workspace_change_cursor SET sources = 'threads'",
-        'DROP TABLE workspace_changes',
-        'DROP TABLE workspace_change_cursor',
-      ]) {
-        const prior = yield* baseline(database.workspaceChanges)
+        const reopen = Effect.void.pipe(Effect.provide(ThreadStore.sqlite(filename)))
 
         yield* reopen
 
-        expect(yield* baseline(database.workspaceChanges)).toEqual(prior)
+        const previous = yield* baseline(database.workspaceChanges)
+        using external = new Database(filename)
 
-        external.exec(change)
+        external.exec(
+          "DELETE FROM workspace_change_cursor; INSERT INTO threads VALUES ('missed', NULL)",
+        )
+
+        expect(yield* database.workspaceChanges(previous)).toBeNull()
 
         yield* reopen
 
-        expect((yield* baseline(database.workspaceChanges)).epoch).not.toBe(prior.epoch)
-      }
+        const repaired = yield* baseline(database.workspaceChanges)
 
-      external.exec('DROP INDEX thread_events_input_receipt')
+        expect(repaired.epoch).not.toBe(previous.epoch)
 
-      yield* installWorkspaceJournal(database.writer.sql)
+        expect(yield* database.workspaceChanges(previous)).toEqual({
+          cursor: repaired,
+          changes: null,
+        })
 
-      yield* reopen
+        external.exec("UPDATE threads SET title = 'tracked'")
 
-      expect(
-        external
-          .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events_input_receipt'")
-          .values(),
-      ).toEqual([['thread_events_input_receipt']])
-    }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+        expect((yield* database.workspaceChanges(repaired))?.changes).toEqual([
+          { kind: 'Thread', id: 'missed' },
+        ])
+
+        for (const change of [
+          "UPDATE workspace_change_cursor SET sources = 'threads'",
+          'DROP TABLE workspace_changes',
+          'DROP TABLE workspace_change_cursor',
+        ]) {
+          const prior = yield* baseline(database.workspaceChanges)
+
+          yield* reopen
+
+          expect(yield* baseline(database.workspaceChanges)).toEqual(prior)
+
+          external.exec(change)
+
+          yield* reopen
+
+          expect((yield* baseline(database.workspaceChanges)).epoch).not.toBe(prior.epoch)
+        }
+
+        external.exec('DROP INDEX thread_events_input_receipt')
+
+        yield* installWorkspaceJournal(database.writer.sql)
+
+        yield* reopen
+
+        expect(
+          external
+            .query("SELECT name FROM sqlite_schema WHERE name = 'thread_events_input_receipt'")
+            .values(),
+        ).toEqual([['thread_events_input_receipt']])
+      }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+    }),
   ))
 
 test('restoring identical trigger SQL cannot hide an untracked write from a prior cursor', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const previous = yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const cursor = yield* baseline(read)
 
-    const previous = yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const cursor = yield* baseline(read)
+          const trigger = db
+            .query<{ sql: string }, []>(
+              "SELECT sql FROM sqlite_schema WHERE name = 'workspace_change_threads_insert'",
+            )
+            .get()
 
-        const trigger = db
-          .query<{ sql: string }, []>(
-            "SELECT sql FROM sqlite_schema WHERE name = 'workspace_change_threads_insert'",
+          if (!trigger) {
+            return yield* Effect.die('Missing thread trigger')
+          }
+
+          db.exec(
+            "DROP TRIGGER workspace_change_threads_insert; INSERT INTO threads VALUES ('missed', NULL)",
           )
-          .get()
 
-        if (!trigger) {
-          return yield* Effect.die('Missing thread trigger')
-        }
+          db.exec(trigger.sql)
 
-        db.exec(
-          "DROP TRIGGER workspace_change_threads_insert; INSERT INTO threads VALUES ('missed', NULL)",
-        )
+          expect(yield* read(cursor)).toBeNull()
 
-        db.exec(trigger.sql)
+          return cursor
+        }),
+      )
 
-        expect(yield* read(cursor)).toBeNull()
+      yield* open(filename, (read) =>
+        Effect.gen(function* () {
+          const current = yield* baseline(read)
 
-        return cursor
-      }),
-    )
-
-    yield* open(filename, (read) =>
-      Effect.gen(function* () {
-        const current = yield* baseline(read)
-
-        expect(current.epoch).not.toBe(previous.epoch)
-        expect(yield* read(previous)).toEqual({ cursor: current, changes: null })
-      }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+          expect(current.epoch).not.toBe(previous.epoch)
+          expect(yield* read(previous)).toEqual({ cursor: current, changes: null })
+        }),
+      )
+    }),
   ))
 
 test('upgrading a working journal from the previous release replaces its triggers and requires a snapshot', () =>
-  Effect.gen(function* () {
-    const filename = yield* seedCatalog
-    const epoch = 'a'.repeat(32)
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const epoch = 'a'.repeat(32)
 
-    yield* open(filename, (_read, db) =>
-      Effect.sync(() => {
-        const installed = db
-          .query<{ name: string }, []>(
-            "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'workspace_change_*'",
-          )
-          .all()
+      yield* open(filename, (_read, db) =>
+        Effect.sync(() => {
+          const installed = db
+            .query<{ name: string }, []>(
+              "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'workspace_change_*'",
+            )
+            .all()
 
-        for (const { name } of installed) {
-          db.exec(`DROP TRIGGER ${name}`)
-        }
+          for (const { name } of installed) {
+            db.exec(`DROP TRIGGER ${name}`)
+          }
 
-        db.exec(`
+          db.exec(`
           DROP TABLE workspace_change_cursor;
           CREATE TABLE workspace_change_cursor (
             singleton INTEGER PRIMARY KEY, sources TEXT, epoch TEXT, sequence INTEGER, schema_cookie INTEGER
@@ -455,40 +434,36 @@ test('upgrading a working journal from the previous release replaces its trigger
           INSERT INTO threads VALUES ('before', NULL);
         `)
 
-        expect(db.query('SELECT sequence, id FROM workspace_changes').values()).toEqual([
-          [1, 'before'],
-        ])
+          expect(db.query('SELECT sequence, id FROM workspace_changes').values()).toEqual([
+            [1, 'before'],
+          ])
 
-        expect(db.query('SELECT sequence FROM workspace_change_cursor').values()).toEqual([[1]])
-      }),
-    )
+          expect(db.query('SELECT sequence FROM workspace_change_cursor').values()).toEqual([[1]])
+        }),
+      )
 
-    yield* open(filename, (read, db) =>
-      Effect.gen(function* () {
-        const cursor = yield* baseline(read)
+      yield* open(filename, (read, db) =>
+        Effect.gen(function* () {
+          const cursor = yield* baseline(read)
 
-        expect(yield* read({ epoch, sequence: 1 })).toEqual({ cursor, changes: null })
+          expect(yield* read({ epoch, sequence: 1 })).toEqual({ cursor, changes: null })
 
-        db.exec("INSERT INTO threads VALUES ('after', NULL)")
+          db.exec("INSERT INTO threads VALUES ('after', NULL)")
 
-        expect(yield* read(cursor)).toEqual({
-          cursor: { ...cursor, sequence: 1 },
-          changes: [{ kind: 'Thread', id: 'after' }],
-        })
+          expect(yield* read(cursor)).toEqual({
+            cursor: { ...cursor, sequence: 1 },
+            changes: [{ kind: 'Thread', id: 'after' }],
+          })
 
-        expect(db.query('SELECT id FROM threads ORDER BY id').values()).toEqual([
-          ['after'],
-          ['before'],
-        ])
+          expect(db.query('SELECT id FROM threads ORDER BY id').values()).toEqual([
+            ['after'],
+            ['before'],
+          ])
 
-        expect(db.query('SELECT workspace FROM thread_projection_revisions').values()).toEqual([
-          [1],
-        ])
-      }),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(BunFileSystem.layer),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+          expect(db.query('SELECT workspace FROM thread_projection_revisions').values()).toEqual([
+            [1],
+          ])
+        }),
+      )
+    }),
   ))

@@ -1,23 +1,17 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { Toaster } from 'effect/ui/kit'
 
-import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../workspace/services/WorkspaceClient.ts'
 import { AnnounceThread } from './announce-thread.ts'
 import { AnnounceQuota } from './quota-alerts.ts'
 import { NotificationHost } from './system-notifications.ts'
 
-const previews = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) => rpc._tag === 'GetThreadAlertPreviews',
-  ),
-)
+const previews = workspaceRequests('GetThreadAlertPreviews')
 
 const preview = AnnounceThread.make({
   id: ThreadId.make('private-thread'),

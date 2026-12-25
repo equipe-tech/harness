@@ -15,13 +15,8 @@ import { CommandSessions } from './command-sessions.ts'
 
 type CommandResult = Effect.Success<ReturnType<typeof CommandSessions.Service.exec>>
 
-const nonNegative = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-)
-
 const maxOutput = Schema.optionalKey(
-  nonNegative.annotate({
+  Schema.Natural.annotate({
     description: 'Output token budget. Defaults to 10000 tokens; larger requests may be capped.',
   }),
 )
@@ -123,7 +118,7 @@ const execTool = compileTool({
       }),
     ),
     yield_time_ms: Schema.optionalKey(
-      nonNegative.annotate({
+      Schema.Natural.annotate({
         description:
           'Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.',
       }),
@@ -140,10 +135,7 @@ const writeTool = compileTool({
   yieldOnStop: true,
   outputSchema: CommandOutput,
   inputSchema: Schema.Struct({
-    session_id: Schema.Int.check(
-      Schema.isGreaterThan(0),
-      Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER),
-    ).annotate({
+    session_id: Schema.Int.check(Schema.isGreaterThan(0)).annotate({
       description: 'Identifier returned by exec_command for the running command session.',
     }),
     chars: Schema.optionalKey(
@@ -153,7 +145,7 @@ const writeTool = compileTool({
       }),
     ),
     yield_time_ms: Schema.optionalKey(
-      nonNegative.annotate({
+      Schema.Natural.annotate({
         description:
           'Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms.',
       }),

@@ -3,14 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
+import { Deferred, Effect, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -24,6 +22,7 @@ import {
   outcome,
   readEvents,
   request,
+  streamPlatform,
   stubLayer,
   toolResponse,
   user,
@@ -222,35 +221,18 @@ const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
 
     const overage = Stream.fromEffect(Effect.as(Deferred.await(releaseOverage), frame))
 
-    const platform = Layer.effect(
-      ChildProcessSpawner.ChildProcessSpawner,
-      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-        ChildProcessSpawner.make((command) =>
-          spawner.spawn(command).pipe(
-            Effect.map((child) => {
-              if (
-                !ChildProcess.isStandardCommand(command) ||
-                !command.args.includes('stream-json')
-              ) {
-                return child
-              }
-
-              return ChildProcessSpawner.makeHandle({
-                ...child,
-                stdout: child.stdout.pipe(
-                  Stream.decodeText(),
-                  Stream.splitLines,
-                  Stream.map((entry) => Stream.succeed(`${entry}\n`)),
-                  Stream.merge(overage, { haltStrategy: 'left' }),
-                  Stream.flatten,
-                  Stream.encodeText,
-                ),
-              })
-            }),
-          ),
+    const platform = streamPlatform((child) =>
+      Effect.succeed(
+        child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.map((entry) => Stream.succeed(`${entry}\n`)),
+          Stream.merge(overage, { haltStrategy: 'left' }),
+          Stream.flatten,
+          Stream.encodeText,
         ),
       ),
-    ).pipe(Layer.provideMerge(BunServices.layer))
+    )
 
     return run(
       Effect.gen(function* () {

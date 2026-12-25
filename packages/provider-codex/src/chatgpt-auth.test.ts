@@ -589,6 +589,136 @@ test('returns the rotation on write failure and retries saving it before reusing
   ).toEqual(Option.some(nextRefresh))
 })
 
+test('keeps the rotated token when the store cannot be read right after the refresh', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const saved = yield* CredentialStore
+      const attempted: Array<string | undefined> = []
+      let readable = true
+
+      const store = Layer.succeed(CredentialStore, {
+        ...saved,
+        get: (account) =>
+          Effect.suspend(() =>
+            readable ? saved.get(account) : Effect.fail(new StoreUnavailable({ reason: 'Read' })),
+          ),
+      })
+
+      const layer = authLayer(
+        (request) =>
+          Effect.sync(() => {
+            const token = form(request).refresh_token
+            const reused = attempted.includes(token)
+
+            attempted.push(token)
+
+            readable = false
+
+            return reused
+              ? Response.json({ error: { code: 'refresh_token_reused' } }, { status: 401 })
+              : tokenResponse()
+          }),
+        store,
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+
+        yield* TestClock.setTime(120_000)
+
+        const failure = yield* Effect.flip(auth.credential)
+
+        readable = true
+
+        return {
+          failure,
+          recovered: yield* Effect.result(auth.credential),
+          saved: yield* saved.get(accountId),
+          attempted,
+        }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(outcome.failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'Read' })
+
+  expect(outcome.recovered).toEqual(
+    Result.succeed({ accountId, accessToken: Redacted.make(accessToken) }),
+  )
+
+  expect(outcome.attempted).toEqual([oldRefresh])
+
+  expect(
+    Option.map(outcome.saved, (credential) => Redacted.value(credential.refreshToken)),
+  ).toEqual(Option.some(nextRefresh))
+})
+
+test('saves the second of two unsaved rotations after the store recovers', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const saved = yield* CredentialStore
+      const attempted: Array<string | undefined> = []
+      let available = false
+      let readable = true
+
+      const store = Layer.succeed(CredentialStore, {
+        ...saved,
+        get: (account) =>
+          Effect.suspend(() =>
+            readable ? saved.get(account) : Effect.fail(new StoreUnavailable({ reason: 'Read' })),
+          ),
+        set: (credential) =>
+          Effect.suspend(() =>
+            available
+              ? saved.set(credential)
+              : Effect.fail(new StoreUnavailable({ reason: 'Write' })),
+          ),
+      })
+
+      const layer = authLayer(
+        (request) =>
+          Effect.sync(() => {
+            attempted.push(form(request).refresh_token)
+
+            readable = attempted.length < 2
+
+            return Response.json({
+              access_token: `${oldAccess}-${attempted.length}`,
+              refresh_token: `rotation-${attempted.length}`,
+              expires_in: 600,
+            })
+          }),
+        store,
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+        const first = yield* auth.refreshRejectedAccess(yield* auth.credential)
+        const failure = yield* Effect.flip(auth.refreshRejectedAccess(first))
+
+        readable = true
+
+        available = true
+
+        return {
+          failure,
+          recovered: yield* auth.credential,
+          saved: yield* saved.get(accountId),
+          attempted,
+        }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(outcome.failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'Read' })
+  expect(Redacted.value(outcome.recovered.accessToken)).toBe(`${oldAccess}-2`)
+  expect(outcome.attempted).toEqual([oldRefresh, 'rotation-1'])
+
+  expect(
+    Option.map(outcome.saved, (credential) => Redacted.value(credential.refreshToken)),
+  ).toEqual(Option.some('rotation-2'))
+})
+
 test('drops an unsaved rotation when 401 recovery finds a newer same-account credential', async () => {
   const rotatedAccess = `${oldAccess}-rotated`
 

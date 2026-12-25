@@ -10,6 +10,12 @@ export class UnverifiedBackup extends Data.TaggedError('UnverifiedBackup') {}
 export const requireMatch = (matches: boolean) =>
   matches ? Effect.void : Effect.fail(new UnverifiedBackup())
 
+const stagePrefix = '.harness-stage-'
+const transferPrefix = '.harness-transfer-'
+
+export const isBackupDirectory = (name: string) =>
+  /^\.harness-(?:stage-[a-zA-Z0-9]{6}|transfer-[0-9a-f]{64})$/u.test(name)
+
 const maxBytes = 128n * 1024n * 1024n
 
 export const digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
@@ -136,7 +142,7 @@ export const backupFiles = (
   ) {
     const directory = yield* fs.makeTempDirectoryScoped({
       directory: dirname(real),
-      prefix: '.harness-stage-',
+      prefix: stagePrefix,
     })
 
     const names = files.flatMap(({ name, to }) => (to === 'deleted' ? [] : [name]))
@@ -153,7 +159,7 @@ export const backupFiles = (
   })
 
   const holdingArea = (name: string, ref: string) =>
-    join(dirname(real), '.harness-transfer-' + digest(JSON.stringify([real, ref, name])))
+    join(dirname(real), transferPrefix + digest(JSON.stringify([real, ref, name])))
 
   const retain = Effect.fnUntraced(function* (name: string, ref: string, hold: string) {
     const original = join(hold, 'original')

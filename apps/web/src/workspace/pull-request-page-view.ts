@@ -58,7 +58,7 @@ export const actionFailure = (view: PageView) => {
     return change.detail
   }
 
-  return view.requests.find(
+  return view.requests.findLast(
     ({ pullRequest, status, kind }) =>
       pullRequest === view.key && status === 'Failed' && kind !== 'Refresh',
   )?.detail

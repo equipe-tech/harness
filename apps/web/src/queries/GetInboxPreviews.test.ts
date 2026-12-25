@@ -1,21 +1,16 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadAlertPreview, ThreadAlertPreviewKey } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
-import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../workspace/services/WorkspaceClient.ts'
 import { GetInboxPreviews } from './GetInboxPreviews.ts'
 
-const previewRpc = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) => rpc._tag === 'GetThreadAlertPreviews',
-  ),
-)
+const previewRpc = workspaceRequests('GetThreadAlertPreviews')
 
 const keys = Array.from({ length: 17 }, (_, index) => ({
   id: ThreadId.make(`thread-${index + 1}`),
