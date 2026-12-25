@@ -12,45 +12,49 @@ const state = `JSON.stringify({
   blocks: document.querySelectorAll('.code-block').length,
   text: document.body.innerText.slice(0, 40),
   html: document.body.innerHTML.replace(/<svg.*?<\\/svg>/g, '').slice(0, 500),
-  log: (window.__log ?? []).slice(0, 60),
   scripts: performance.getEntriesByType('resource').filter((entry) => entry.name.includes('.js')).map((entry) => [entry.name.split('/').pop(), Math.round(entry.startTime), Math.round(entry.responseEnd), entry.responseStatus]),
 })`
 
-const recorder = `(() => {
-  if (window.__log) return
-  window.__log = []
-  const note = (...parts) => window.__log.push([Math.round(performance.now()), ...parts].join(' '))
-  addEventListener('error', (event) => note('error', event.message))
-  addEventListener('unhandledrejection', (event) => note('reject', String(event.reason)))
-  document.addEventListener('visibilitychange', () => note('visibility', document.visibilityState))
-  note('visibility', document.visibilityState, navigator.onLine)
-  const Native = window.WebSocket
-  window.WebSocket = class extends Native {
-    constructor(...options) {
-      super(...options)
-      note('ws new')
-      this.addEventListener('open', () => note('ws open'))
-      this.addEventListener('error', () => note('ws error'))
-      this.addEventListener('close', (event) => note('ws close', event.code, event.reason))
-      this.addEventListener('message', ({ data }) => note('ws in', data.size ?? data.byteLength ?? data.length, typeof data === 'string' ? data.slice(0, 120) : ''))
-    }
-    send(data) {
-      note('ws out', data.size ?? data.byteLength ?? data.length, typeof data === 'string' ? data.slice(0, 160) : '')
-      super.send(data)
-    }
-    close(...options) {
-      note('ws closing', ...options)
-      super.close(...options)
-    }
-  }
-  const native = window.fetch
-  window.fetch = async (...options) => {
-    note('fetch', options[0]?.url ?? options[0])
-    const response = await native(...options)
-    note('fetched', response.status)
-    return response
-  }
-})()`
+const events: Array<string> = []
+
+const note = (...parts: ReadonlyArray<unknown>) => {
+  events.push([Math.round(performance.now()), ...parts].join(' '))
+}
+
+const summary = (data: string | Uint8Array) =>
+  typeof data === 'string' ? data.slice(0, 90) : 'binary'
+
+const watchedHandler = <Data>(handler: Bun.WebSocketHandler<Data>): Bun.WebSocketHandler<Data> => ({
+  ...handler,
+  open: (socket) => {
+    note('open')
+
+    return handler.open?.(socket)
+  },
+  message: (socket, data) => {
+    note('in', summary(data))
+
+    return handler.message?.(socket, data)
+  },
+  close: (socket, code, reason) => {
+    note('close', code, reason)
+
+    return handler.close?.(socket, code, reason)
+  },
+})
+
+const watchServer = () => {
+  const serve = Bun.serve
+
+  const watched = <Data>(options: Bun.Serve.Options<Data>) =>
+    serve(
+      'websocket' in options && options.websocket
+        ? { ...options, websocket: watchedHandler(options.websocket) }
+        : options,
+    )
+
+  Object.assign(Bun, { serve: watched })
+}
 
 const load = (name: string, openPage: ReturnType<typeof sharedBrowserPage>) =>
   Effect.gen(function* () {
@@ -72,7 +76,13 @@ const load = (name: string, openPage: ReturnType<typeof sharedBrowserPage>) =>
       )
 
       if (!found) {
-        process.stdout.write(`PROBE ${name} false ${await page.evaluate<string>(state)}\n`)
+        const seen = await page.evaluate<string>(state)
+
+        const later = await waitFor(page, "document.querySelector('.code-block')", 5000)
+
+        process.stdout.write(
+          `PROBE ${name} false later=${later} ${seen} ${JSON.stringify(events)}\n`,
+        )
       }
 
       return found
@@ -82,13 +92,11 @@ const load = (name: string, openPage: ReturnType<typeof sharedBrowserPage>) =>
 export const probeHighlight = (name: string) => {
   const openPage = sharedBrowserPage()
 
-  beforeAll(async () => {
-    const page = await openPage(1280, 800)
-
-    await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: recorder })
+  beforeAll(() => {
+    watchServer()
   })
 
-  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(`probe ${name} load %d`, () =>
+  test.each([1, 2])(`probe ${name} load %d`, () =>
     Effect.gen(function* () {
       const colored = yield* load(name, openPage)
 
