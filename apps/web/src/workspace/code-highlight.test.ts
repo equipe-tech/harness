@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
-import { Deferred, Effect, Fiber } from 'effect'
+import { Deferred, Effect, Fiber, Option } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import type { HighlightInput } from './code-colors.ts'
 import { silentWorker, tokenizingWorker } from './code-highlight.fixture.ts'
 import { makeCodeHighlighter } from './code-highlight.ts'
 import { codeRuns } from './code-tokenizer.ts'
@@ -28,6 +29,8 @@ const ask = (highlight: ReturnType<typeof makeCodeHighlighter>, source: string) 
     Effect.map(highlight(json(source)), (colored) => colored?.map((code) => code.source)),
     { startImmediately: true },
   )
+
+const once = (posted: Deferred.Deferred<void>) => () => Deferred.doneUnsafe(posted, Effect.void)
 
 const outages = [
   { outage: 'fails to load', broken: unreachableWorker },
@@ -65,11 +68,12 @@ test.each(outages)(
 
 test('starts a worker that never loads every 30 seconds and then stops for the whole page', async () => {
   let starts = 0
+  let reachable = false
 
   const highlight = makeCodeHighlighter(() => {
     starts += 1
 
-    return unreachableWorker()
+    return reachable ? tokenizingWorker() : unreachableWorker()
   })
 
   const results = await run(
@@ -80,56 +84,188 @@ test('starts a worker that never loads every 30 seconds and then stops for the w
 
       const counts: Array<number> = []
 
-      for (const seconds of [25, 5, 30, 240, 3600]) {
+      for (const seconds of [25, 5, 30, 240, 5]) {
         yield* wait(seconds)
 
         counts.push(starts)
       }
 
-      return { counts, colors: yield* Effect.forEach(blocks, (block) => Fiber.join(block)) }
+      const colors = yield* Effect.forEach(blocks, (block) => Fiber.join(block))
+
+      reachable = true
+
+      const resting = yield* Fiber.join(yield* ask(highlight, '[13]'))
+
+      yield* wait(30)
+
+      const later = yield* Fiber.join(yield* ask(highlight, '[13]'))
+
+      return { counts, colors, resting, later }
     }),
   )
 
   expect(results).toEqual({
     counts: [1, 2, 3, 11, 11],
     colors: [undefined, undefined, undefined],
+    resting: undefined,
+    later: ['[13]'],
   })
 })
 
-test('replaces a loaded worker that stops replying and colors the next code at once', async () => {
+test('replaces a worker that is silent for ten seconds', async () => {
   const posted = Deferred.makeUnsafe<void>()
-  let stuck = true
+  let stopped = 0
 
-  const stuckWorker = (): ReturnType<typeof silentWorker> => {
-    const worker: ReturnType<typeof silentWorker> = silentWorker(() => {
-      worker.dispatchEvent(new Event('message'))
-
-      Deferred.doneUnsafe(posted, Effect.void)
-    })
-
-    return worker
-  }
-
-  const highlight = makeCodeHighlighter(() => (stuck ? stuckWorker() : tokenizingWorker()))
-
-  const results = await run(
-    Effect.gen(function* () {
-      const [first, second] = yield* Effect.all([ask(highlight, '[2]'), ask(highlight, '[2, 2]')])
-
-      yield* Deferred.await(posted)
-
-      stuck = false
-
-      yield* TestClock.adjust('10 seconds')
-
-      return yield* Effect.all([Fiber.join(first), Fiber.join(second)])
+  const highlight = makeCodeHighlighter(() =>
+    Object.assign(silentWorker(once(posted)), {
+      terminate: () => {
+        stopped += 1
+      },
     }),
   )
 
-  expect(results).toEqual([undefined, ['[2, 2]']])
+  const counts = await run(
+    Effect.gen(function* () {
+      yield* ask(highlight, '[14]')
+
+      yield* Deferred.await(posted)
+
+      yield* TestClock.adjust('9 seconds')
+
+      const early = stopped
+
+      yield* TestClock.adjust('1 second')
+
+      return [early, stopped]
+    }),
+  )
+
+  expect(counts).toEqual([0, 1])
 })
 
-test('drops queued code when its block leaves before the worker is free', async () => {
+test('sends the newest text when it tries again', async () => {
+  const received: Array<string> = []
+  let source = '[15]'
+
+  const highlight = makeCodeHighlighter(() =>
+    source === '[15]'
+      ? unreachableWorker()
+      : tokenizingWorker(({ input, reply }) => {
+          received.push(...input.sources)
+
+          reply()
+        }),
+  )
+
+  const colored = await run(
+    Effect.gen(function* () {
+      const block = yield* Effect.forkChild(
+        highlight(json(source), {
+          owner: Symbol('block'),
+          newest: Effect.sync(() => Option.some(json(source))),
+        }),
+        { startImmediately: true },
+      )
+
+      yield* wait(15)
+
+      source = '[16]'
+
+      yield* wait(15)
+
+      return yield* Fiber.join(block)
+    }),
+  )
+
+  expect(colored?.map((code) => code.source)).toEqual(['[16]'])
+  expect(received).toEqual(['[16]'])
+})
+
+test.each([0, 15])(
+  'lets the next block ask at once when a block leaves %d seconds after a failed start',
+  async (seconds) => {
+    let reachable = false
+
+    const highlight = makeCodeHighlighter(() =>
+      reachable ? tokenizingWorker() : unreachableWorker(),
+    )
+
+    const colored = await run(
+      Effect.gen(function* () {
+        const left = yield* ask(highlight, `[17, ${seconds}]`)
+
+        if (seconds > 0) {
+          yield* wait(seconds)
+        }
+
+        const next = yield* ask(highlight, `[18, ${seconds}]`)
+
+        reachable = true
+
+        yield* Fiber.interrupt(left)
+
+        return yield* Fiber.join(next)
+      }),
+    )
+
+    expect(colored).toEqual([`[18, ${seconds}]`])
+  },
+)
+
+const refusals = [
+  { failure: 'refuses', refuse: ([port]: [MessagePort]) => port.postMessage(null) },
+  { failure: 'never answers', refuse: () => undefined },
+]
+
+test.each(refusals)(
+  'colors the next code at once after a loaded worker $failure',
+  async ({ failure, refuse }) => {
+    const posted = Deferred.makeUnsafe<void>()
+    let refused = 0
+
+    const highlight = makeCodeHighlighter(() => {
+      const healthy = tokenizingWorker()
+
+      const worker = Object.assign(new EventTarget(), {
+        postMessage: (input: HighlightInput, ports: [MessagePort]) => {
+          worker.dispatchEvent(new Event('message'))
+
+          if (input.sources.some((source) => source.startsWith('{'))) {
+            refused += 1
+
+            refuse(ports)
+
+            Deferred.doneUnsafe(posted, Effect.void)
+          } else {
+            healthy.postMessage(input, ports)
+          }
+        },
+        terminate: () => undefined,
+      })
+
+      return worker
+    })
+
+    const colored = await run(
+      Effect.gen(function* () {
+        const bad = yield* ask(highlight, `{"${failure}": 1}`)
+        const next = yield* ask(highlight, `["${failure}"]`)
+
+        yield* Deferred.await(posted)
+
+        yield* TestClock.adjust('10 seconds')
+
+        return yield* Effect.all([Fiber.join(bad), Fiber.join(next)])
+      }),
+    )
+
+    expect(colored).toEqual([undefined, [`["${failure}"]`]])
+    expect(refused).toBe(1)
+  },
+)
+
+test('keeps one request at a time and drops queued code when blocks leave', async () => {
+  const sentEarly: Array<string> = []
   const posted = Deferred.makeUnsafe<() => void>()
   const received: Array<string> = []
 
@@ -156,17 +292,20 @@ test('drops queued code when its block leaves before the worker is free', async 
         Effect.forkChild(highlight(json('[5]')), { startImmediately: true }),
       ])
 
-      yield* Fiber.interrupt(left)
+      yield* Fiber.interruptAll([left, first])
+
+      yield* Effect.repeat(TestClock.adjust('1 second'), { times: 7 })
+
+      sentEarly.push(...received)
 
       reply()
-
-      yield* Fiber.join(first)
 
       return yield* Fiber.join(last)
     }),
   )
 
   expect(colored?.map(({ source }) => source)).toEqual(['[5]'])
+  expect(sentEarly).toEqual(['[3]'])
   expect(received).toEqual(['[3]', '[5]'])
 })
 

@@ -90,8 +90,12 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
           Effect.andThen(
             newest.pipe(
               Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: colors })),
-              Effect.catchTag('TimeoutError', () => Effect.undefined),
+              Effect.catchTag('WorkerRequestFailed', () => Effect.undefined),
+              Effect.forkDetach,
+              Effect.flatMap(Fiber.join),
+              Effect.uninterruptible,
               Effect.retry(nextAttempts),
+              Effect.interruptible,
               Effect.catch(() =>
                 Effect.map(Clock.monotonicTimeNanos, (now) => {
                   retryAt = now + Duration.toNanosUnsafe(restAfterFailure)
@@ -100,10 +104,14 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
                 }),
               ),
               Effect.ensuring(Semaphore.release(turn, 1)),
-              Effect.forkDetach,
+              Effect.forkDetach({ uninterruptible: true }),
             ),
           ),
-          Effect.flatMap((job) => restore(Fiber.join(job))),
+          Effect.flatMap((job) =>
+            Effect.onInterrupt(restore(Fiber.join(job)), () =>
+              Effect.sync(() => job.interruptUnsafe()),
+            ),
+          ),
         ),
       )
     })
