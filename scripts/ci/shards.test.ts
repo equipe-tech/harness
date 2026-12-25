@@ -98,35 +98,43 @@ describe('shards prove', () => {
   })
 })
 
+const record = async (selection: string) => {
+  const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
+
+  try {
+    await writeFile(join(directory, 'selection.txt'), selection)
+
+    await writeFile(
+      join(directory, 'report.xml'),
+      '<testsuites><testsuite file="x.test.ts" time="1.5"></testsuite></testsuites>',
+    )
+
+    const child = Bun.spawn([process.execPath, 'scripts/ci/shards.ts', 'record', directory], {
+      stdout: 'ignore',
+      stderr: 'pipe',
+    })
+
+    const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
+
+    return { exitCode, stderr }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
 describe('shards record', () => {
-  let result = { exitCode: 0, stderr: '' }
+  let results: ReadonlyArray<Awaited<ReturnType<typeof record>>> = []
 
   beforeAll(async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
-
-    try {
-      await writeFile(join(directory, 'selection.txt'), 'x.test.ts\ny.test.ts\n')
-
-      await writeFile(
-        join(directory, 'report.xml'),
-        '<testsuites><testsuite file="x.test.ts" time="1.5"></testsuite></testsuites>',
-      )
-
-      const child = Bun.spawn([process.execPath, 'scripts/ci/shards.ts', 'record', directory], {
-        stdout: 'ignore',
-        stderr: 'pipe',
-      })
-
-      const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
-
-      result = { exitCode, stderr }
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
+    results = await Promise.all([record('x.test.ts\ny.test.ts\n'), record('x.test.ts\n')])
   })
 
   test('refuses to record durations when a downloaded shard is missing', () => {
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain('miss:\ny.test.ts')
+    const [shard, suite] = results
+
+    expect(shard?.exitCode).toBe(1)
+    expect(shard?.stderr).toContain('miss:\ny.test.ts')
+    expect(suite?.exitCode).toBe(1)
+    expect(suite?.stderr).toContain('\napps/web/src/App.drop.test.ts\n')
   })
 })

@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+const root = join(import.meta.dirname, '../..')
 const durationsPath = join(import.meta.dirname, 'test-durations.json')
 
 type Durations = ReadonlyMap<string, number>
@@ -173,6 +175,12 @@ const record = async (directory: string) => {
 
   if (recorded.size === 0) {
     throw new Error(`No shard reports under ${directory}`)
+  }
+
+  for (const file of (await readDurations()).keys()) {
+    if (existsSync(join(root, file))) {
+      selected.add(file)
+    }
   }
 
   const missing = [...selected].filter((file) => !recorded.has(file))

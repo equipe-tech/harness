@@ -204,7 +204,7 @@ Each shard runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), whic
 On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files runs no tests, but still writes its selection, proves its empty share, uploads its artifact, and checks its budgets.
 On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
 Each shard then runs `shards.ts prove`, which fails when its report misses an assigned file. `Required validation` only checks that every job succeeded.
-A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run. `record` refuses a download that misses a selected file:
+A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run. `record` refuses a download that misses a selected file or an existing file with a recorded duration:
 
 ```sh
 reports=$(mktemp -d) &&
