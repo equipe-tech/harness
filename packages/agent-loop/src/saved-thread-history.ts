@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Array as Arr, Effect, Option, Schema, SchemaIssue } from 'effect'
@@ -147,18 +147,14 @@ export const readHistoryRows = Effect.fnUntraced(function* (
   return { events, sizes, characters, sharedCharacters }
 })
 
-const encodeThread = Schema.encodeEffect(ThreadId)
-
 export const readSavedHistory = (
   sql: SqlClient.SqlClient,
   recordedAt: Statement.Fragment = sql`recorded_at`,
 ) =>
   Effect.fnUntraced(function* (threadId: ThreadId) {
-    const id = yield* encodeThread(threadId)
-
     const rows = yield* sql<SavedRow>`
       SELECT *, ${recordedAt} AS recordedAt
-      FROM thread_events WHERE thread_id = ${id} ORDER BY sequence
+      FROM thread_events WHERE thread_id = ${threadId} ORDER BY sequence
     `
 
     return (yield* readHistoryRows(rows, 0)).events

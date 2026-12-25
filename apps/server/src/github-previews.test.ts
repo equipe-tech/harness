@@ -215,3 +215,20 @@ test('shows the title and opener of an issue closed as not planned', async () =>
     },
   })
 })
+
+test('shows an issue closed as a duplicate as not planned', async () => {
+  const result = await preview(
+    {
+      'repos/team/app/issues/6': JSON.stringify({
+        title: 'Crash on start again',
+        state: 'closed',
+        state_reason: 'duplicate',
+        user: { login: 'reporter', avatar_url: avatar },
+        created_at: '2026-11-30T08:00:00Z',
+      }),
+    },
+    { ...item, number: 6 },
+  )
+
+  expect(result).toMatchObject({ item: { _tag: 'Issue', number: 6, state: 'NotPlanned' } })
+})

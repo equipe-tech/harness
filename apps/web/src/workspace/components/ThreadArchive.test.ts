@@ -1,17 +1,13 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { ArchiveThread } from './ThreadArchive.ts'
 
-const olderServer = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter((rpc) => rpc._tag === 'ArchiveThread'),
-)
+const olderServer = workspaceRequests('ArchiveThread')
 
 test('a server without conditional archive refuses a reviewed completion and archives nothing', async () => {
   const id = ThreadId.make('done')

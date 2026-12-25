@@ -8,26 +8,16 @@ import type {
   MemoryUpdate,
   MemoryView,
 } from '@harness/contracts/memory'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { MemoryPage } from './MemoryPage.ts'
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'ListProjects' ||
-      rpc._tag === 'GetMemory' ||
-      rpc._tag === 'GetMemoryEvidence' ||
-      rpc._tag === 'UpdateMemory',
-  ),
-)
+const requests = workspaceRequests('ListProjects', 'GetMemory', 'GetMemoryEvidence', 'UpdateMemory')
 
 const select = (name: string) => HtmlLocator.role('combobox', { name })
 const option = (name: string) => HtmlLocator.role('option', { name })

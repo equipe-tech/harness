@@ -1,25 +1,20 @@
 import { test } from 'bun:test'
 
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { ProjectsPage } from './ProjectsPage.ts'
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'ListProjects' ||
-      rpc._tag === 'GetCompletionPolicy' ||
-      rpc._tag === 'GetCoordination' ||
-      rpc._tag === 'GetProjectNamingSettings' ||
-      rpc._tag === 'GetNewChat',
-  ),
+const requests = workspaceRequests(
+  'ListProjects',
+  'GetCompletionPolicy',
+  'GetCoordination',
+  'GetProjectNamingSettings',
+  'GetNewChat',
 )
 
 const refresh = Effect.gen(function* () {

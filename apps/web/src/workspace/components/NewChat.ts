@@ -171,7 +171,7 @@ const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
     if (folder.added) {
       return $.evolve({
         ...closedMenu,
-        ...projectPick($.model, shownProject($), path, $.props.project),
+        ...projectPick($.model, shownProject($), folder.project ?? path, $.props.project),
       })
     }
 

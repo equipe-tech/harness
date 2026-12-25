@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Deferred, Duration, Effect, Fiber, Stream } from 'effect'
-import type { Scope } from 'effect'
 
 import {
   handle,
-  loopLayer,
   responseEnded,
+  runWithLoop,
   scriptedProvider,
   signal,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -22,20 +22,6 @@ import type { HostMessage } from './cell-protocol.ts'
 import { CellWorkerFactory } from './cell-runtime.ts'
 import { ProviderError } from './model-provider.ts'
 import { ThreadStore } from './thread-store.ts'
-
-const withLoop = <A, E>(
-  provider: ReturnType<typeof scriptedProvider>,
-  tools: Parameters<typeof loopLayer>[1],
-  program: Effect.Effect<A, E, AgentLoop | ThreadStore | Scope.Scope>,
-  database?: string,
-) =>
-  Effect.runPromise(
-    program.pipe(
-      Effect.scoped,
-      Effect.provide(loopLayer(provider.layer, tools, database)),
-      Effect.timeout('30 seconds'),
-    ),
-  )
 
 test('yields on input, preserves nested locks and events, and replays only cell output', async () => {
   const readersReady = Deferred.makeUnsafe<void>()
@@ -91,8 +77,8 @@ test('yields on input, preserves nested locks and events, and replays only cell 
     run: () => signal(checkpoint).pipe(Effect.as(null)),
   })
 
-  const { beforeRelease, events } = await withLoop(
-    provider,
+  const { beforeRelease, events } = await runWithLoop(
+    provider.layer,
     [scan, change, marker],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -213,8 +199,8 @@ test('yields a pending wait on interrupt input and returns the same cell ID', as
       signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('collected')),
   })
 
-  await withLoop(
-    requests,
+  await runWithLoop(
+    requests.layer,
     [nested],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -271,19 +257,10 @@ test('bounds the nested arguments and results committed by one cell', async () =
     run: () => Effect.succeed('y'.repeat(3 * 1024 * 1024)),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [write, read],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Run the bounded cell.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
+    submitAndRead('Run the bounded cell.'),
   )
 
   expect(
@@ -353,8 +330,8 @@ test.each([
     run: () => signal(entered).pipe(Effect.andThen(Deferred.await(release)), Effect.as('retained')),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [hold],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -432,8 +409,8 @@ test.each([
       run: () => signal(spinning).pipe(Effect.as('entered')),
     })
 
-    const events = await withLoop(
-      provider,
+    const events = await runWithLoop(
+      provider.layer,
       [hold, enter],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
@@ -579,8 +556,8 @@ test('bounds cancellation when a cell worker never closes and reuses all eight s
       }),
   })
 
-  const events = await withLoop(
-    provider,
+  const events = await runWithLoop(
+    provider.layer,
     [hold],
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -706,8 +683,8 @@ const recoverCrashedCell = async () => {
       run: () => Effect.die('The interrupted tool was replayed.'),
     })
 
-    const events = await withLoop(
-      provider,
+    const events = await runWithLoop(
+      provider.layer,
       [nestedTool, historical],
       Effect.gen(function* () {
         const loop = yield* AgentLoop
