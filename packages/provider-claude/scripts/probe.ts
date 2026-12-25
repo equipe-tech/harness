@@ -131,7 +131,7 @@ const elapsed = (start: number, end: number | undefined) =>
   end === undefined ? null : round(end - start)
 
 const toolProbe = Effect.fnUntraced(function* (child: ClaudeProcess) {
-  const aliases = yield* makeToolAliases(tools)
+  const aliases = makeToolAliases(tools)
   const trace = toolTranscript()
   const waiting: Array<McpCall> = []
   const calls: Array<{ readonly id: string; readonly at: number }> = []

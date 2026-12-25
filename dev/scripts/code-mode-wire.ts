@@ -1,5 +1,3 @@
-import { Effect } from 'effect'
-
 import type { ModelRequest } from '../../packages/agent-loop/src/model-provider.ts'
 import type { ToolCallId } from '../../packages/contracts/src/ids.ts'
 import { structuredHistory } from '../../packages/provider-claude/src/history-import.ts'
@@ -43,7 +41,7 @@ export const adapterBytes = (requests: ReadonlyArray<ModelRequest>) => {
   let claudeReplayBytes = 0
 
   for (const request of requests) {
-    const aliases = Effect.runSync(makeToolAliases(request.tools))
+    const aliases = makeToolAliases(request.tools)
 
     const listing = respondToControl(
       {
@@ -59,7 +57,7 @@ export const adapterBytes = (requests: ReadonlyArray<ModelRequest>) => {
       () => false,
     )
 
-    const history = structuredHistory(request.messages, request.model, aliases, '5m', noImages)
+    const history = structuredHistory(request.messages, request.model, '5m', noImages)
 
     if (!history || listing._tag !== 'Reply' || !listing.line.includes('exec')) {
       throw new Error('The Claude adapter could not prepare a complete replay.')

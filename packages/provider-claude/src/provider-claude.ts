@@ -187,7 +187,7 @@ const makeProvider = Effect.fnUntraced(function* (
   ) {
     const { threadId } = request
 
-    const aliases = yield* makeToolAliases(request.tools)
+    const aliases = makeToolAliases(request.tools)
 
     let active: ClaudeProcess | undefined
 
@@ -280,7 +280,6 @@ const makeProvider = Effect.fnUntraced(function* (
             session.child,
             session.exchange,
             request,
-            aliases,
             command.cacheTtl,
             checkRunBilling,
             images,

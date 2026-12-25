@@ -299,14 +299,13 @@ const observe = Effect.fnUntraced(function* (name: string, env: Record<string, s
   }
 
   const child = yield* startProcess(spawner, fs, scope, command, request)
-  const aliases = yield* makeToolAliases(request.tools)
+  const aliases = makeToolAliases(request.tools)
   const exchange = makeExchange(child, aliases)
 
   const { _tag: imported } = yield* importHistory(
     child,
     exchange,
     request,
-    aliases,
     cacheTtl,
     Effect.void,
     () => '',
