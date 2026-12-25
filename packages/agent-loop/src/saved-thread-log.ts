@@ -17,7 +17,7 @@ import type { SavedRow } from './saved-thread-history.ts'
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
 import type { LogQuery, SavedLogQuery } from './thread-log.ts'
-import { ToolFailure } from './tool-registry.ts'
+import { ToolFailure, toolFailureOr } from './tool-registry.ts'
 import { workerInputPrefixes } from './worker-input-id.ts'
 
 export const referencesInRun = (
@@ -480,10 +480,4 @@ export const makeLogReader =
       .withTransaction(
         access ? expandedLog(sql, id, query, filename, access) : readSavedLog(sql, id, query),
       )
-      .pipe(
-        Effect.mapError((error) =>
-          error._tag === 'ToolFailure'
-            ? error
-            : new ToolFailure({ message: 'Could not read the thread events.' }),
-        ),
-      )
+      .pipe(Effect.mapError(toolFailureOr('Could not read the thread events.')))
