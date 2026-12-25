@@ -169,7 +169,6 @@ export const recoveredCalls = (
   })
 
   const cells = Array.from(recovery.live.values())
-    .filter(({ latest }) => latest._tag === 'ToolCallStarted' && latest.nested !== undefined)
     .sort((left, right) => left.first - right.first)
     .flatMap(({ latest }): ReadonlyArray<FinishedCall> => {
       if (latest._tag !== 'ToolCallStarted' || latest.nested === undefined) {
