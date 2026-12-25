@@ -20,6 +20,7 @@ import type { ChosenModel } from './model-settings.ts'
 import {
   baseBranch,
   canNameWorktree,
+  checkedBranch,
   hasRemoteBase,
   isWorktreeName,
   orderedBranches,
@@ -326,7 +327,9 @@ export const branchMenu = (
   ]
 
   const hintOf = (value: string) => modes.find((mode) => mode.value === value)?.hint
-  const checked = (value: string) => isChecked(value, model, choice, base)
+
+  const checked = (value: string) =>
+    isChecked(value, model, choice, checkedBranch(checkout, choice, base))
 
   return Combobox(h, {
     key: 'branch',

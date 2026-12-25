@@ -61,7 +61,9 @@ export const checkoutChoice = (
     return newWorktree(checkout, model, base)
   }
 
-  return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
+  return model.base === null || base === checkout.current
+    ? { _tag: 'Current' }
+    : { _tag: 'Branch', branch: base }
 }
 
 export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
@@ -173,3 +175,9 @@ export const orderedBranches = (checkout: ProjectCheckout, base: string | null) 
   base === null
     ? checkout.branches
     : [base, ...checkout.branches.filter((branch) => branch !== base)]
+
+export const checkedBranch = (
+  checkout: ProjectCheckout,
+  choice: Checkout | undefined,
+  base: string | null,
+) => (choice?._tag === 'Current' ? checkout.current : base)

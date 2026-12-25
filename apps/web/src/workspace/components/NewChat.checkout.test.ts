@@ -229,6 +229,20 @@ test('a draft keeps the checkout it started with after the defaults change', () 
   expect(sentCheckout(fresh)).toHaveProperty('checkout', { _tag: 'Current' })
 })
 
+const detachedStory = () =>
+  opensWith({ newWorktree: false, fromRemote: false })
+    .loaded('checkout', { ...checkout, current: null })
+    .send(typed)
+
+test('stays on a detached HEAD until a branch is picked', () => {
+  expect(
+    [detachedStory(), detachedStory().send(pick('branch:main'))].map(sentCheckout),
+  ).toMatchObject([
+    { checkout: { _tag: 'Current' } },
+    { checkout: { _tag: 'Branch', branch: 'main' } },
+  ])
+})
+
 test('requires an explicit current checkout pick when no branches remain', () => {
   const view = missingCheckout(draft, /release/, {
     project: '/atlas',
