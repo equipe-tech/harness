@@ -2,7 +2,7 @@ import { Data, Deferred, Effect } from 'effect'
 
 const replyLimit = '10 seconds'
 
-export class WorkerUnavailable extends Data.TaggedError('WorkerUnavailable') {}
+class WorkerUnavailable extends Data.TaggedError('WorkerUnavailable') {}
 
 export type RequestWorker<Request> = EventTarget & {
   readonly postMessage: (request: Request, transfer: [MessagePort]) => void
@@ -59,9 +59,19 @@ export const makeWorkerConnection = <Request, Reply>(
       Deferred.doneUnsafe(failed, Effect.fail(new WorkerUnavailable()))
     }
 
+    const connection = { worker, failed, discard, loaded: false }
+
     worker.addEventListener('error', discard, { once: true })
 
-    return { worker, failed, discard }
+    worker.addEventListener(
+      'message',
+      () => {
+        connection.loaded = true
+      },
+      { once: true },
+    )
+
+    return connection
   }
 
   let current: ReturnType<typeof connect> | undefined
@@ -76,7 +86,11 @@ export const makeWorkerConnection = <Request, Reply>(
       return yield* exchange(target.worker, request, isReply).pipe(
         Effect.raceFirst(Deferred.await(target.failed)),
         Effect.timeout(replyLimit),
-        Effect.tapErrorTag('TimeoutError', () => Effect.sync(target.discard)),
+        Effect.catchTag('TimeoutError', (timeout) => {
+          target.discard()
+
+          return Effect.fail(target.loaded ? timeout : new WorkerUnavailable())
+        }),
       )
     })
 }

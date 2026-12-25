@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import { Deferred, Effect, Fiber, Option, Stream, SubscriptionRef } from 'effect'
+import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { silentWorker, tokenizingWorker } from './code-highlight.fixture.ts'
-import { blockColors, makeCodeHighlighter } from './code-highlight.ts'
+import { makeCodeHighlighter } from './code-highlight.ts'
 import { codeRuns } from './code-tokenizer.ts'
 
 const json = (source: string) => ({ language: 'json', sources: [source] })
@@ -20,43 +20,101 @@ const unreachableWorker = (): ReturnType<typeof silentWorker> => {
   return worker
 }
 
-test('leaves code plain when the worker cannot load and colors it after a pause', async () => {
-  let reachable = false
+const wait = (seconds: number) =>
+  Effect.repeat(TestClock.adjust('5 seconds'), { times: seconds / 5 - 1 })
+
+const ask = (highlight: ReturnType<typeof makeCodeHighlighter>, source: string) =>
+  Effect.forkChild(
+    Effect.map(highlight(json(source)), (colored) => colored?.map((code) => code.source)),
+    { startImmediately: true },
+  )
+
+const outages = [
+  { outage: 'fails to load', broken: unreachableWorker },
+  { outage: 'never finishes loading', broken: () => silentWorker() },
+]
+
+test.each(outages)(
+  'colors every waiting block by itself after the worker $outage',
+  async ({ outage, broken }) => {
+    let reachable = false
+
+    const highlight = makeCodeHighlighter(() => (reachable ? tokenizingWorker() : broken()))
+
+    const colored = await run(
+      Effect.gen(function* () {
+        const first = yield* ask(highlight, `["${outage}", 1]`)
+
+        yield* wait(150)
+
+        const second = yield* ask(highlight, `["${outage}", 2]`)
+
+        yield* wait(15)
+
+        reachable = true
+
+        yield* wait(60)
+
+        return yield* Effect.all([Fiber.join(first), Fiber.join(second)])
+      }),
+    )
+
+    expect(colored).toEqual([[`["${outage}", 1]`], [`["${outage}", 2]`]])
+  },
+)
+
+test('starts a worker that never loads every 30 seconds and then stops for the whole page', async () => {
+  let starts = 0
 
   const highlight = makeCodeHighlighter(() => {
-    return reachable ? tokenizingWorker() : unreachableWorker()
+    starts += 1
+
+    return unreachableWorker()
   })
 
   const results = await run(
     Effect.gen(function* () {
-      const failed = yield* Effect.option(highlight(json('[1]')))
+      const blocks = yield* Effect.forEach(['[10]', '[11]', '[12]'], (source) =>
+        ask(highlight, source),
+      )
 
-      reachable = true
+      const counts: Array<number> = []
 
-      const resting = yield* Effect.option(highlight(json('[1]')))
+      for (const seconds of [25, 5, 30, 240, 3600]) {
+        yield* wait(seconds)
 
-      yield* TestClock.adjust('30 seconds')
+        counts.push(starts)
+      }
 
-      const [colored] = (yield* highlight(json('[1]'))) ?? []
-
-      return { failed, resting, colored: colored?.source }
+      return { counts, colors: yield* Effect.forEach(blocks, (block) => Fiber.join(block)) }
     }),
   )
 
-  expect(results).toEqual({ failed: Option.none(), resting: Option.none(), colored: '[1]' })
+  expect(results).toEqual({
+    counts: [1, 2, 3, 11, 11],
+    colors: [undefined, undefined, undefined],
+  })
 })
 
-test('replaces a worker that stops replying', async () => {
+test('replaces a loaded worker that stops replying and colors the next code at once', async () => {
   const posted = Deferred.makeUnsafe<void>()
   let stuck = true
 
-  const highlight = makeCodeHighlighter(() =>
-    stuck ? silentWorker(() => Deferred.doneUnsafe(posted, Effect.void)) : tokenizingWorker(),
-  )
+  const stuckWorker = (): ReturnType<typeof silentWorker> => {
+    const worker: ReturnType<typeof silentWorker> = silentWorker(() => {
+      worker.dispatchEvent(new Event('message'))
+
+      Deferred.doneUnsafe(posted, Effect.void)
+    })
+
+    return worker
+  }
+
+  const highlight = makeCodeHighlighter(() => (stuck ? stuckWorker() : tokenizingWorker()))
 
   const results = await run(
     Effect.gen(function* () {
-      const waiting = yield* Effect.forkChild(Effect.option(highlight(json('[2]'))))
+      const [first, second] = yield* Effect.all([ask(highlight, '[2]'), ask(highlight, '[2, 2]')])
 
       yield* Deferred.await(posted)
 
@@ -64,14 +122,11 @@ test('replaces a worker that stops replying', async () => {
 
       yield* TestClock.adjust('10 seconds')
 
-      const first = yield* Fiber.join(waiting)
-      const [second] = (yield* highlight(json('[2]'))) ?? []
-
-      return { first, second: second?.source }
+      return yield* Effect.all([Fiber.join(first), Fiber.join(second)])
     }),
   )
 
-  expect(results).toEqual({ first: Option.none(), second: '[2]' })
+  expect(results).toEqual([undefined, ['[2, 2]']])
 })
 
 test('drops queued code when its block leaves before the worker is free', async () => {
@@ -138,94 +193,4 @@ test('keeps the order of a batch that mixes cached, repeated and new code', asyn
   expect(colored?.map(({ source, runs }) => [source, runs])).toEqual(
     ['{"a": 7}', '[6]', '{"a": 7}', '[8, 8]'].map((source) => [source, codeRuns('json', source)]),
   )
-})
-
-const firstColors = (
-  highlight: ReturnType<typeof makeCodeHighlighter>,
-  code: SubscriptionRef.SubscriptionRef<ReturnType<typeof json>>,
-) =>
-  blockColors(highlight, Symbol('block'), SubscriptionRef.changes(code)).pipe(
-    Stream.runHead,
-    Effect.map(Option.map((colored) => colored.map(({ source }) => source))),
-    Effect.forkChild({ startImmediately: true }),
-  )
-
-const minutes = (times: number) => Effect.repeat(TestClock.adjust('1 minute'), { times })
-
-test('colors a block by itself once the worker loads again', async () => {
-  let starts = 0
-
-  const highlight = makeCodeHighlighter(() => {
-    starts += 1
-
-    return starts > 2 ? tokenizingWorker() : unreachableWorker()
-  })
-
-  const colored = await run(
-    Effect.gen(function* () {
-      const waiting = yield* firstColors(highlight, yield* SubscriptionRef.make(json('[9]')))
-
-      yield* minutes(5)
-
-      return yield* Fiber.join(waiting)
-    }),
-  )
-
-  expect(colored).toEqual(Option.some(['[9]']))
-})
-
-test('stops asking a worker that never loads', async () => {
-  let starts = 0
-
-  const highlight = makeCodeHighlighter(() => {
-    starts += 1
-
-    return unreachableWorker()
-  })
-
-  const counts = await run(
-    Effect.gen(function* () {
-      const waiting = yield* firstColors(highlight, yield* SubscriptionRef.make(json('[10]')))
-
-      yield* minutes(60)
-
-      const known = starts
-
-      yield* minutes(60)
-
-      yield* Fiber.interrupt(waiting)
-
-      return { early: known, late: starts }
-    }),
-  )
-
-  expect(counts).toEqual({ early: 6, late: 6 })
-})
-
-test('sends changed text at once while a block waits to ask again', async () => {
-  const posted = Deferred.makeUnsafe<void>()
-  let stuck = true
-
-  const highlight = makeCodeHighlighter(() =>
-    stuck ? silentWorker(() => Deferred.doneUnsafe(posted, Effect.void)) : tokenizingWorker(),
-  )
-
-  const colored = await run(
-    Effect.gen(function* () {
-      const code = yield* SubscriptionRef.make(json('[13'))
-      const waiting = yield* firstColors(highlight, code)
-
-      yield* Deferred.await(posted)
-
-      stuck = false
-
-      yield* TestClock.adjust('10 seconds')
-
-      yield* SubscriptionRef.set(code, json('[13]'))
-
-      return yield* Fiber.join(waiting)
-    }),
-  )
-
-  expect(colored).toEqual(Option.some(['[13]']))
 })
