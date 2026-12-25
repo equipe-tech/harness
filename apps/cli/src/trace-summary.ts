@@ -11,7 +11,7 @@ import {
 import type { ChildGroup, SpanRecord, TraceRecord } from '@harness/contracts/server-trace'
 import { Array as Arr, Option, Schema } from 'effect'
 
-import { tokenTables } from './token-summary.ts'
+import { tokenAttribute, tokenTables } from './token-summary.ts'
 
 type VitalsRecord = Extract<TraceRecord, { readonly _tag: 'Vitals' }>
 
@@ -78,11 +78,7 @@ const spanTable = (spans: ReadonlyArray<SpanRecord>) => {
   return ['Spans', ...table(['NAME', 'COUNT', 'FAILED', 'P50', 'P95', 'MAX'], rows)]
 }
 
-const numberAttribute = (span: SpanRecord, key: string) => {
-  const value = span.attributes[key]
-
-  return typeof value === 'number' ? value : 0
-}
+const numberAttribute = (span: SpanRecord, key: string) => tokenAttribute(span, key) ?? 0
 
 const browserDuration = (ms: number) => (ms === workspaceDurationLimitMs ? '>=7 days' : `${ms} ms`)
 

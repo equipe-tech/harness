@@ -25,7 +25,7 @@ const [version, arch, mode] = Schema.decodeUnknownSync(
   Schema.Tuple([
     Schema.String.check(Schema.isPattern(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)),
     Schema.Literals(['arm64', 'x64']),
-    Schema.Literals(['signed', 'unsigned', 'dir']),
+    Schema.Literals(['signed', 'unsigned']),
   ]),
 )(Bun.argv.slice(2))
 
@@ -135,6 +135,5 @@ await Bun.write(
 )
 
 const cli = Bun.resolveSync('electron-builder/cli.js', desktop)
-const target = mode === 'dir' ? ['--dir'] : []
 
-await $`node ${cli} --publish never --${arch} ${target}`.cwd(project)
+await $`node ${cli} --publish never --${arch}`.cwd(project)
