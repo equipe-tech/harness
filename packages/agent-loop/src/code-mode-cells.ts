@@ -297,7 +297,7 @@ export class CodeModeCells extends Context.Service<
 
         if (!cell || !sameOwner(cell, owner)) {
           return yield* new ToolFailure({
-            message: `No result available for cell ${cellId} in this run.`,
+            message: `No result available for cell ${cellId} in this run. A finished exec already returned its output. Use wait only with a cell ID from an exec result that is still running.`,
           })
         }
 

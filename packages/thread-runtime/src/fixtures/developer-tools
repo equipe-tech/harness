@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  --print-path) echo "${0%/apple/xcode-select}/old" ;;
+  --find) echo "${0%/apple/xcrun}/old/usr/bin/git" ;;
+  *) SDKROOT='sdk of old' exec "$@" ;;
+esac

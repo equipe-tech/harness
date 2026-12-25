@@ -61,4 +61,5 @@ export const pullRequestMessages = {
   ClosedMergeDialog: {},
   MergedPullRequest: { ...subject, outcome: MergeOutcome },
   FailedMerge: { ...subject, changed: Schema.Boolean, detail: Schema.String },
+  FailedMergeReload: { ...subject, reload: Schema.Natural, detail: Schema.String },
 }
