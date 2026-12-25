@@ -1,9 +1,4 @@
-import {
-  ProjectChoice,
-  projectNameLimit,
-  ThreadSummary,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import { ProjectChoice, projectNameLimit, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -16,8 +11,6 @@ import { fieldKeys } from '#components/Input'
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { projectFailureText } from '../../projects/project-failure.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { CompletionSection } from './CompletionSection.ts'
-import { CoordinationSection } from './CoordinationSection.ts'
 
 const Reason = WorkspaceError.fields.reason
 
@@ -52,7 +45,6 @@ type ProjectDetailModel = typeof ProjectDetailModel.Type
 
 const ProjectDetailProps = Schema.Struct({
   live: Schema.Boolean,
-  threads: Schema.optionalKey(Schema.Array(ThreadSummary)),
   refreshing: Schema.optionalKey(Schema.Boolean),
   project: Schema.Struct({ name: Schema.String, path: Schema.String, shown: Schema.String }),
 })
@@ -272,18 +264,15 @@ export const ProjectDetailNoDeps = Html.component({
     const { project, live } = h.props
     const editable = live && !h.props.refreshing
 
-    return h.div.class('settings-section').children(
-      h.ul
-        .class('settings-rows')
-        .children(nameRow(h, model, project, editable), folderRow(h, project)),
-      CompletionSection(h, { key: project.path, props: { live: editable, project: project.path } }),
-      CoordinationSection(h, {
-        key: project.path,
-        props: { project: project.path, live: editable, threads: h.props.threads ?? [] },
-      }),
-      h.ul.class('settings-rows').children(removeRow(h, editable && !model.saving)),
-      removalDialog(h, model.removal, project, editable),
-    )
+    return h.div
+      .class('settings-section')
+      .children(
+        h.ul
+          .class('settings-rows')
+          .children(nameRow(h, model, project, editable), folderRow(h, project)),
+        h.ul.class('settings-rows').children(removeRow(h, editable && !model.saving)),
+        removalDialog(h, model.removal, project, editable),
+      )
   },
 })
 

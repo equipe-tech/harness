@@ -2,7 +2,7 @@ import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { activePullRequest, PullRequest } from '@harness/contracts/pull-request'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
-import type { CompletionPolicy } from '@harness/contracts/thread-lifecycle'
+import type { ThreadRules } from '@harness/contracts/thread-lifecycle'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, SqlError } from 'effect/sql'
 
@@ -26,7 +26,7 @@ export type Candidate = typeof Candidate.Type
 
 const decode = Schema.decodeUnknownOption(Candidate)
 
-export const candidates = (sql: SqlClient.SqlClient, project: string | null, id?: ThreadId) =>
+export const candidates = (sql: SqlClient.SqlClient, id?: ThreadId) =>
   sql`
     SELECT t.id, COALESCE(t.project, t.cwd) AS project, t.cwd, t.title,
       w.derived_title AS derived, w.last_sequence AS sequence, t.read_sequence AS readSequence,
@@ -39,7 +39,6 @@ export const candidates = (sql: SqlClient.SqlClient, project: string | null, id?
       AND p.removed_at IS NULL AND w.last_terminal = 1 AND w.settled_kind <> 'Idle'
       AND t.read_sequence >= COALESCE(w.completed_sequence, 1)
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
-      ${project === null ? sql`` : sql`AND COALESCE(t.project, t.cwd) = ${project}`}
       ${id === undefined ? sql`` : sql`AND t.id = ${id}`}
     ORDER BY w.last_activity_at, t.id
   `.pipe(
@@ -98,17 +97,11 @@ const uncertain = (link: Observation, now: number) =>
   link.linkedAt > now ||
   (link.snapshot.mergedAt ?? 0) > link.observed
 
-export type Decision =
-  | { readonly outcome: 'Complete'; readonly reason: 'Merged' | 'Inactivity' }
-  | { readonly outcome: 'Suggest' | 'Hold'; readonly reason: string }
-
-export const hold = (reason: string): Decision => ({ outcome: 'Hold', reason })
-
 const day = 86_400_000
 
 export const inactive = (
   { activity, lifecycle, touched }: Candidate,
-  { inactivityDays }: CompletionPolicy,
+  { inactivityDays }: ThreadRules,
   now: number,
 ) =>
   inactivityDays !== null &&
@@ -122,44 +115,25 @@ const freshMerge = ({ activity, lifecycle, touched }: Candidate, user: number, m
   return touched === null || merged > touched || Math.min(merged, activity) > touched - day
 }
 
-const blocked = (
-  links: ReadonlyArray<Observation>,
-  policy: CompletionPolicy,
-  now: number,
-): Decision | undefined => {
-  if (links.some((link) => uncertain(link, now))) {
-    return hold('Pull request status unavailable')
-  }
-
-  if (links.some(({ snapshot }) => activePullRequest(snapshot))) {
-    return hold('Open pull request')
-  }
-
-  if (links.some(({ snapshot }) => snapshot.state === 'Closed')) {
-    return policy.suggestClosed &&
-      links.some(({ source, snapshot }) => source === 'Manual' && snapshot.state === 'Closed')
-      ? { outcome: 'Suggest', reason: 'Closed pull request' }
-      : hold('Closed pull request')
-  }
-
-  return undefined
-}
+const blocked = (links: ReadonlyArray<Observation>, now: number) =>
+  links.some(
+    (link) =>
+      uncertain(link, now) || activePullRequest(link.snapshot) || link.snapshot.state === 'Closed',
+  )
 
 export const decide = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   candidate: Candidate,
-  policy: CompletionPolicy,
+  rules: ThreadRules,
   links: ReadonlyArray<Observation>,
   now: number,
-): Effect.fn.Return<Decision | 'MissingMergeTime' | undefined, SqlError.SqlError> {
-  const protection = blocked(links, policy, now)
-
-  if (protection) {
-    return protection
+): Effect.fn.Return<'Merged' | 'Inactivity' | 'MissingMergeTime' | undefined, SqlError.SqlError> {
+  if (blocked(links, now)) {
+    return undefined
   }
 
   const manual = links.filter(
-    ({ source, snapshot }) => policy.merged && source === 'Manual' && snapshot.state === 'Merged',
+    ({ source, snapshot }) => rules.merged && source === 'Manual' && snapshot.state === 'Merged',
   )
 
   const times = manual.flatMap(({ snapshot }) =>
@@ -170,16 +144,14 @@ export const decide = Effect.fnUntraced(function* (
   const known = Schema.is(Schema.Natural)(user)
 
   if (known && times.some((merged) => freshMerge(candidate, user, merged))) {
-    return { outcome: 'Complete', reason: 'Merged' }
+    return 'Merged'
   }
 
-  if (inactive(candidate, policy, now)) {
-    return { outcome: 'Complete', reason: 'Inactivity' }
+  if (inactive(candidate, rules, now)) {
+    return 'Inactivity'
   }
 
-  if (times.length > 0 && !known) {
-    return hold('User activity unavailable')
-  }
-
-  return times.length < manual.length ? 'MissingMergeTime' : undefined
+  return times.length < manual.length && (times.length === 0 || known)
+    ? 'MissingMergeTime'
+    : undefined
 })

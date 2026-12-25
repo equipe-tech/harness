@@ -63,7 +63,7 @@ const direct = [
   ),
   threadTool(
     'message_thread',
-    'Send a request to an eligible thread from tools.threads. Queues behind active work and returns a receipt without waiting.',
+    'Send a request to another thread of this project from tools.threads. Queues behind active work and returns a receipt without waiting.',
     MessageThread,
   ),
   threadTool(
@@ -109,22 +109,22 @@ export const GroupThreads = Schema.Struct(Struct.omit(WorkspaceGroupThreads.fiel
 const nested = [
   threadTool(
     'threads',
-    'List eligible threads in this project without conversation text. Filter by status, group ID (null for ungrouped) or, with management permission, lifecycle. Returns JSON.',
+    'List the other threads of this project without conversation text. Filter by status, group ID (null for ungrouped) or lifecycle. Returns JSON.',
     ListThreads,
   ),
   threadTool(
     'thread_status',
-    'Check thread state and request progress without conversation text. Management permission adds lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
+    'Check thread state and request progress without conversation text. Includes lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
     ThreadStatus,
   ),
   threadTool(
     'organize_thread',
-    'Rename, pin, unpin, archive, complete or reopen a thread with management permission. Provide title for rename. For complete or reopen, pass the exact sequence and revision (including null) from tools.threads or tools.thread_status. Eligibility is rechecked on write.',
+    'Rename, pin, unpin, archive, complete or reopen another thread, only when the user asks for it. Provide title for rename. For complete or reopen, pass the exact sequence and revision (including null) from tools.threads or tools.thread_status. Eligibility is rechecked on write.',
     OrganizeThread,
   ),
   threadTool(
     'group_threads',
-    'Manage groups of independent threads. Group membership does not grant access.',
+    'Manage groups of independent threads, only when the user asks for it.',
     GroupThreads,
   ),
 ]

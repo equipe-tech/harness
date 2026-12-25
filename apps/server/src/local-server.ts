@@ -35,7 +35,6 @@ import {
 import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
-import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -63,6 +62,7 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
@@ -309,7 +309,7 @@ const serve = Effect.fnUntraced(function* (
     naming,
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
     lifecycle: ThreadLifecycleStore.layer(database),
-    coordination: CoordinationStore.sqlite(database),
+    threadGroups: ThreadGroupStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),

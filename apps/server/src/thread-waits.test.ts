@@ -3,10 +3,8 @@ import { expect, test } from 'bun:test'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import type { SetCoordination } from '@harness/contracts/coordination'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -35,16 +33,13 @@ const completed = {
 } as const
 
 const waitAcrossRevocation = Effect.fnUntraced(function* (
-  { database, source, target, project, policy }: Effect.Success<typeof projectPair>,
-  change: typeof SetCoordination.Type.change,
+  { database, source, target, allow }: Effect.Success<typeof projectPair>,
   sender: ReadonlyArray<ThreadEventData>,
   recipient: ReadonlyArray<ThreadEventData> = [],
 ) {
-  yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
-
   const { service } = yield* makeThreadRequests(database)
   const output = yield* ToolOutputSpill.pipe(Effect.provide(ToolOutputSpill.layer()))
-  const revoke = yield* Effect.cached(policy.set({ project, change }).pipe(Effect.orDie))
+  const revoke = yield* Effect.cached(allow(false))
   const projected: Array<ToolOutcome> = []
 
   const spill = Layer.succeed(ToolOutputSpill, {
@@ -98,44 +93,12 @@ const waitAcrossRevocation = Effect.fnUntraced(function* (
   return { projected: projected[0], saved, delivered }
 })
 
-test('a wait commits only status when sharing is revoked after projecting the answer', () =>
+test('turning collaboration off prevents a projected answer from reaching the sender', () =>
   run(
     Effect.gen(function* () {
       const pair = yield* projectPair
 
-      const { projected, saved, delivered } = yield* waitAcrossRevocation(
-        pair,
-        { _tag: 'Grant', field: 'results', checked: false },
-        [completed],
-      ).pipe(Effect.provide(threadDatabaseWorkers(pair.database)))
-
-      expect(projected).toMatchObject({ content: expect.stringContaining('Private answer.') })
-
-      const outcome: ToolOutcome = {
-        _tag: 'Completed',
-        content: JSON.stringify({
-          thread: pair.target,
-          request: 'review',
-          status: 'completed',
-          run: 'client-run',
-        }),
-      }
-
-      expect(saved).toMatchObject([{ toolCallId: 'join', outcome }])
-      expect(delivered).toEqual(outcome)
-    }),
-  ))
-
-test('revoking contact prevents the answer and its status fallback from reaching the sender', () =>
-  run(
-    Effect.gen(function* () {
-      const pair = yield* projectPair
-
-      const { projected, saved, delivered } = yield* waitAcrossRevocation(
-        pair,
-        { _tag: 'Recipient', thread: pair.target, checked: false },
-        [completed],
-      )
+      const { projected, saved, delivered } = yield* waitAcrossRevocation(pair, [completed])
 
       expect(projected).toMatchObject({ content: expect.stringContaining('Private answer.') })
       expect(saved).toMatchObject([{ toolCallId: 'join', outcome: { _tag: 'Failed' } }])
@@ -143,14 +106,13 @@ test('revoking contact prevents the answer and its status fallback from reaching
     }),
   ))
 
-test('revoking contact before commit blocks live waiting status', () =>
+test('turning collaboration off before commit blocks live waiting status', () =>
   run(
     Effect.gen(function* () {
       const pair = yield* projectPair
 
       const { projected, saved, delivered } = yield* waitAcrossRevocation(
         pair,
-        { _tag: 'Recipient', thread: pair.target, checked: false },
         [],
         [
           { _tag: 'InputAccepted', inputId: request, runId: targetRun },

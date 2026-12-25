@@ -178,10 +178,6 @@ const workspacePage = (
         props: {
           live: currentWorkspace(workspace) !== undefined,
           project: state.settingsProject,
-          threads:
-            state.settingsProject !== null && AsyncResult.isSuccess(workspace)
-              ? workspace.value.threads.filter((thread) => thread.project === state.settingsProject)
-              : [],
         },
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })

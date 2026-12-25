@@ -54,7 +54,6 @@ const stopStatus = (event: ThreadEvent): RequestOutcome['status'] | undefined =>
 const boundOutcome = (
   accepted: Extract<ThreadEvent, { _tag: 'InputAccepted' }>,
   events: ReadonlyArray<ThreadEvent>,
-  results: boolean,
 ): RequestOutcome | 'waiting' | 'pending' => {
   const { inputId: request, runId: targetRun } = accepted
   const bound = { _tag: 'ThreadRequestClosed', request, targetRun } as const
@@ -74,7 +73,7 @@ const boundOutcome = (
     if (status) {
       const closed = { ...bound, status }
 
-      if (status !== 'completed' || !results) {
+      if (status !== 'completed') {
         return closed
       }
 
@@ -90,7 +89,6 @@ const boundOutcome = (
 export const requestOutcome = (
   { request }: ThreadRequest,
   events: ReadonlyArray<ThreadEvent>,
-  results: boolean,
 ): RequestOutcome | 'waiting' | 'pending' => {
   const bound = events.find(
     (event) =>
@@ -113,7 +111,7 @@ export const requestOutcome = (
     return { _tag: 'ThreadRequestClosed', request, targetRun, status: 'taken_over' }
   }
 
-  return boundOutcome(bound, events.slice(events.indexOf(bound) + 1), results)
+  return boundOutcome(bound, events.slice(events.indexOf(bound) + 1))
 }
 
 const decodeResult = Schema.decodeUnknownOption(

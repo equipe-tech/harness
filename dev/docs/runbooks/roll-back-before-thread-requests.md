@@ -20,9 +20,9 @@ An older build must not open a database that holds thread requests:
 
 ### Back up before the first use
 
-Do this before you turn on **Allow thread requests** for any project.
+Do this before you start the newer build for the first time. Collaboration between threads is on by default, so any thread can record the first request.
 
-1. Stop the server. `threads.sqlite.server.json` must be absent.
+1. Stop the older server. `threads.sqlite.server.json` must be absent.
 2. Copy the database and its attachments:
 
    ```sh
@@ -44,7 +44,7 @@ Do this before you turn on **Allow thread requests** for any project.
 Do this in the newer build before you stop it. Draining stops agent work in progress. It does not make the database readable by an older build.
 
 1. Wait for open requests to finish if you need their results.
-2. In Settings, open each project and turn off **Allow thread requests**. The server closes the remaining requests as unavailable and withdraws the agent input that no run accepted. Accepted work continues.
+2. In Settings > Threads, turn off **Let agents work with other threads**. The server closes the remaining requests as unavailable and withdraws the agent input that no run accepted. Accepted work continues.
 3. Let the runs that agent input started finish, or stop them.
 4. Confirm that no request is open. The command prints `0`:
 
@@ -78,7 +78,7 @@ Stop the older build, move its database aside, and restore the files from step 3
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| No backup from before the first request exists | The boundary was crossed without a copy | Stay on the newer build with coordination turned off |
+| No backup from before the first request exists | The boundary was crossed without a copy | Stay on the newer build with collaboration turned off |
 | The older build lists a thread but cannot open it | The database holds request events | Stop the older build at once and restore the backup |
-| A request stays open after coordination is off | Its sender history cannot be read or its thread is busy | Check the server log for the sender, stop its run, and repeat the check |
+| A request stays open after collaboration is off | Its sender history cannot be read or its thread is busy | Check the server log for the sender, stop its run, and repeat the check |
 | Worktrees exist that no restored thread uses | Threads started after the backup created them | Review each with `git worktree list` and keep any uncommitted work |

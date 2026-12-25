@@ -12,8 +12,6 @@ import { PullRequestHostFailure } from './github-pull-requests.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
 import { follow, pullRequest, scenario, start } from './pull-request.fixture.ts'
 
-const merged = { inactivityDays: null, merged: true, suggestClosed: false }
-
 test('ages a thread with an undated input but never completes it from the merge alone', () =>
   scenario(
     Effect.gen(function* () {
@@ -36,15 +34,11 @@ test('ages a thread with an undated input but never completes it from the merge 
 
       yield* service.link({ id, target })
 
-      const enabled = yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
-
-      expect(yield* policies.preview(enabled)).toMatchObject([
-        { id, outcome: 'Hold', reason: 'User activity unavailable' },
-      ])
+      yield* policies.update({ field: 'merged', value: true })
 
       expect(yield* policies.sweep()).toEqual([])
 
-      yield* policies.set({ ...enabled, policy: { ...merged, inactivityDays: 1 } })
+      yield* policies.update({ field: 'inactivityDays', value: 1 })
 
       expect(yield* policies.sweep()).toEqual([id])
       expect(saved(id).lifecycle?.reason).toBe('Inactivity')
@@ -71,7 +65,7 @@ test('completes a merged thread that only another agent has ever given input', (
 
       yield* service.link({ id, target })
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
+      yield* policies.update({ field: 'merged', value: true })
 
       expect(yield* policies.sweep()).toEqual([id])
       expect(saved(id).lifecycle?.reason).toBe('Merged')
@@ -99,7 +93,7 @@ test('later sweeps recover a merge time after a failed read and an answer withou
 
       yield* panel.until(({ checked }) => checked)
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
+      yield* policies.update({ field: 'merged', value: true })
 
       github.behavior.observing = Effect.fail(
         new PullRequestHostFailure({ hold: { reason: 'Offline', until: null } }),

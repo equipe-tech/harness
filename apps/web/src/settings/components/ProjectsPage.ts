@@ -1,4 +1,4 @@
-import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -220,13 +220,7 @@ const missingProjectText = (projects: ProjectList) => {
   return AsyncResult.isSuccess(projects) ? 'This project is no longer listed.' : null
 }
 
-const detailPage = (
-  h: Html.H<Message>,
-  path: string,
-  projects: ProjectList,
-  live: boolean,
-  threads: ReadonlyArray<ThreadSummary>,
-) => {
+const detailPage = (h: Html.H<Message>, path: string, projects: ProjectList, live: boolean) => {
   const project = AsyncResult.isSuccess(projects)
     ? projects.value.find((entry) => entry.path === path)
     : undefined
@@ -247,7 +241,7 @@ const detailPage = (
       ? h.ul.class('settings-rows').children(statusRow(h, missingProjectText(projects)))
       : ProjectDetail(h, {
           key: project.path,
-          props: { live, project, refreshing: projects.waiting, threads },
+          props: { live, project, refreshing: projects.waiting },
           onEmit: {
             RenamedProject: ({ project: change }) => ProjectsPageMessage.ChangedProject({ change }),
             RemovedProject: () =>
@@ -281,7 +275,6 @@ export const ProjectsPageNoDeps = Html.component({
   props: Schema.Struct({
     live: Schema.Boolean,
     project: Schema.NullOr(Schema.String),
-    threads: Schema.optionalKey(Schema.Array(ThreadSummary)),
   }),
   model: ProjectsPageModel,
   message: ProjectsPageMessage,
@@ -331,7 +324,7 @@ export const ProjectsPageNoDeps = Html.component({
     const projects = currentProjects(h.queries.projects, model.pending, h.props.project)
 
     if (h.props.project !== null) {
-      return detailPage(h, h.props.project, projects, h.props.live, h.props.threads ?? [])
+      return detailPage(h, h.props.project, projects, h.props.live)
     }
 
     return h.div

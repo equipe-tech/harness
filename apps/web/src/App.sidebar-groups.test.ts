@@ -11,7 +11,7 @@ import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -67,7 +67,7 @@ test('creates a group from the selected threads with the last name and icon, not
     .keydown(name, 'Enter')
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             action: 'create',
@@ -134,7 +134,7 @@ test('edits and dissolves the original group including archived members but pins
     .send(AppMessage.SubmittedGroup())
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             group: group.id,
@@ -154,7 +154,7 @@ test('edits and dissolves the original group including archived members but pins
     .send(AppMessage.SubmittedGroup())
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             project,
             group: group.id,

@@ -23,51 +23,50 @@ import {
   worktree,
 } from './pull-request.fixture.ts'
 
-const off = { inactivityDays: null, merged: false, suggestClosed: false }
-const age = { ...off, inactivityDays: 1 }
-const merged = { ...off, merged: true, suggestClosed: true }
+const age = { field: 'inactivityDays', value: 1 } as const
+const merged = { field: 'merged', value: true } as const
 
-test('rejects stale edits and previews and keeps a project override until explicitly reset', () =>
+test('saves one rule at a time, keeps the saved global rules and ignores old project rules', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, execution, finished, open, saved, reopen } = yield* fixture
+      const { database, project, finished, open, saved, reopen } = yield* fixture
       const id = yield* finished()
-      const { service, policies } = yield* open(id)
-      const global = yield* policies.get(null)
-      const projectBefore = yield* policies.get(project)
+      const { policies } = yield* open(id)
+      const off = { inactivityDays: null, merged: false, coordination: true }
 
+      expect(yield* policies.get).toEqual(off)
       expect(yield* policies.sweep()).toEqual([])
 
-      expect(yield* Effect.flip(policies.get(project + '-missing'))).toMatchObject({
-        reason: 'NotFound',
+      using db = new Database(database)
+
+      const save = (name: string, inactivityDays: number | null) =>
+        db.run('INSERT INTO workspace_settings (name, value) VALUES (?, ?)', [
+          name,
+          JSON.stringify({
+            revision: crypto.randomUUID(),
+            policy: { inactivityDays, merged: false, suggestClosed: true },
+          }),
+        ])
+
+      save('completion:', 14)
+
+      save('completion:' + project, null)
+
+      expect(yield* policies.get).toEqual({ ...off, inactivityDays: 14 })
+
+      expect(yield* policies.update({ field: 'coordination', value: false })).toEqual({
+        inactivityDays: 14,
+        merged: false,
+        coordination: false,
       })
 
-      const enabled = yield* policies.set({ ...global, policy: age })
-
-      expect(yield* Effect.flip(policies.set({ ...global, policy: off }))).toMatchObject({
-        reason: 'Busy',
+      expect(yield* policies.update(age)).toEqual({
+        inactivityDays: 1,
+        merged: false,
+        coordination: false,
       })
 
-      expect(yield* Effect.flip(policies.preview(projectBefore))).toMatchObject({ reason: 'Busy' })
-
-      const local = yield* policies.set({ ...(yield* policies.get(project)), policy: off })
-      const restarted = makeCompletionPolicies(database, execution, service)
-
-      expect(yield* restarted.get(project)).toEqual({ ...local, inherited: age, policy: off })
-      expect(yield* restarted.preview(enabled)).toEqual([])
-      expect(yield* restarted.sweep()).toEqual([])
-
-      const draft = { ...local, policy: null }
-
-      expect(yield* restarted.preview(draft)).toEqual([
-        { id, title: 'Fix input', outcome: 'Complete', reason: 'Inactivity' },
-      ])
-
-      expect(saved(id)).toEqual({ lifecycle: null, read_sequence: 3 })
-
-      yield* restarted.set(draft)
-
-      expect(yield* restarted.sweep()).toEqual([id])
+      expect(yield* policies.sweep()).toEqual([id])
 
       expect(saved(id)).toMatchObject({
         lifecycle: { state: 'Completed', reason: 'Inactivity' },
@@ -76,7 +75,7 @@ test('rejects stale edits and previews and keeps a project override until explic
 
       yield* reopen(id)
 
-      expect(yield* restarted.sweep()).toEqual([])
+      expect(yield* policies.sweep()).toEqual([])
     }),
   ))
 
@@ -115,13 +114,8 @@ test('protects pinned, opted-out, unseen, queued and unavailable threads indepen
       yield* finished(join(project, 'missing'))
 
       const { policies } = yield* open(id)
-      const enabled = yield* policies.set({ ...(yield* policies.get(null)), policy: age })
 
-      expect(
-        (yield* policies.preview(enabled))
-          .filter(({ outcome }) => outcome === 'Complete')
-          .map((row) => row.id),
-      ).toEqual([id])
+      yield* policies.update(age)
 
       expect(yield* policies.sweep()).toEqual([id])
     }),
@@ -134,7 +128,7 @@ test('protects untracked files even when hidden by Git configuration and waits f
       const id = yield* finished()
       const { policies, service } = yield* open(id)
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: age })
+      yield* policies.update(age)
 
       yield* git(project, ['config', 'status.showUntrackedFiles', 'no'])
 
@@ -169,7 +163,7 @@ test('does not treat an expired rate limit as evidence that a branch has no open
       const id = yield* finished(cwd)
       const { service, policies } = yield* open(id)
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: age })
+      yield* policies.update(age)
 
       github.behavior.observing = Effect.fail(
         new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 86_400_201 } }),
@@ -210,7 +204,8 @@ test('requires an explicit merge after user activity, never updatedAt, and consu
       github.world.set(1, target)
 
       const { policies, service } = yield* open(id)
-      const enabled = yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
+
+      yield* policies.update(merged)
 
       expect(yield* policies.sweep()).toEqual([])
 
@@ -238,10 +233,6 @@ test('requires an explicit merge after user activity, never updatedAt, and consu
 
       const requests = [...github.queries]
 
-      expect(yield* policies.preview(enabled)).toEqual([
-        { id, title: 'Fix input', outcome: 'Complete', reason: 'Merged' },
-      ])
-
       expect(yield* policies.sweep()).toEqual([id])
       expect(saved(id).lifecycle?.reason).toBe('Merged')
 
@@ -252,7 +243,7 @@ test('requires an explicit merge after user activity, never updatedAt, and consu
     }),
   ))
 
-test('holds open or unknown pull requests and only suggests closed ones', () =>
+test('holds threads with open, closed or unknown pull requests', () =>
   scenario(
     Effect.gen(function* () {
       const { project, finished, open, github, database } = yield* fixture
@@ -261,10 +252,7 @@ test('holds open or unknown pull requests and only suggests closed ones', () =>
       const target = pullRequest(3, 'change', head)
       const { policies, service } = yield* open(id)
 
-      const enabled = yield* policies.set({
-        ...(yield* policies.get(null)),
-        policy: { ...age, suggestClosed: true },
-      })
+      yield* policies.update(age)
 
       github.world.set(3, target)
 
@@ -276,14 +264,12 @@ test('holds open or unknown pull requests and only suggests closed ones', () =>
 
       yield* service.refresh(id)
 
-      expect(yield* policies.preview(enabled)).toMatchObject([{ id, outcome: 'Suggest' }])
       expect(yield* policies.sweep()).toEqual([])
 
       using db = new Database(database)
 
       db.run('DELETE FROM pull_request_observations')
 
-      expect(yield* policies.preview(enabled)).toMatchObject([{ id, outcome: 'Hold' }])
       expect(yield* policies.sweep()).toEqual([])
     }),
   ))
@@ -296,11 +282,14 @@ test('rechecks a policy reversal even when the same rule is enabled again before
 
       yield* Effect.gen(function* () {
         const { policies, pauseSweep } = yield* open(id)
-        const enabled = yield* policies.set({ ...(yield* policies.get(null)), policy: age })
-        const resume = yield* pauseSweep
-        const disabled = yield* policies.set({ ...enabled, policy: off })
 
-        yield* policies.set({ ...disabled, policy: age })
+        yield* policies.update(age)
+
+        const resume = yield* pauseSweep
+
+        yield* policies.update({ field: 'inactivityDays', value: null })
+
+        yield* policies.update(age)
 
         expect(yield* resume).toEqual([])
         expect(saved(id).lifecycle).toBeNull()
@@ -322,7 +311,7 @@ test('abandons a matched merge when an open pull request replaces the observed s
 
       yield* service.link({ id, target })
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: merged })
+      yield* policies.update(merged)
 
       const resume = yield* pauseSweep
 
@@ -342,7 +331,7 @@ test('abandons a match if a pin and unpin restore the candidate while checkout w
       const id = yield* finished()
       const { policies, pauseSweep } = yield* open(id)
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: age })
+      yield* policies.update(age)
 
       const resume = yield* pauseSweep
 
@@ -390,12 +379,10 @@ test('ages from the latest touch and does not reuse a merge from before a long a
 
       yield* service.link({ id, target })
 
-      const enabled = yield* policies.set({
-        ...(yield* policies.get(null)),
-        policy: { ...age, merged: true },
-      })
+      yield* policies.update(age)
 
-      expect(yield* policies.preview(enabled)).toEqual([])
+      yield* policies.update(merged)
+
       expect(yield* policies.sweep()).toEqual([])
 
       yield* TestClock.adjust(1)
@@ -414,7 +401,7 @@ test('shares a dirty checkout hold only within one sweep and inspects again befo
       const { service, policies } = yield* open(first)
       const file = join(project, 'draft')
 
-      yield* policies.set({ ...(yield* policies.get(null)), policy: age })
+      yield* policies.update(age)
 
       yield* fs.writeFileString(file, 'dirty')
 
@@ -456,21 +443,14 @@ test('recovers a missing merge time once through the synchronizer only for a sav
 
       const { service } = yield* start(database, github)
       const policies = makeCompletionPolicies(database, execution, service)
-      const draft = { ...(yield* policies.get(null)), policy: merged }
       const panel = yield* TestClock.withLive(follow(service.watch(id)))
 
       yield* panel.until((value) => value.checked)
 
-      expect(yield* policies.preview(draft)).toMatchObject([{ id, outcome: 'Hold' }])
-
-      expect(yield* policies.preview({ ...draft, policy: { ...age, merged: true } })).toMatchObject(
-        [{ id, outcome: 'Complete', reason: 'Inactivity' }],
-      )
-
       expect(yield* policies.sweep()).toEqual([])
       expect(github.queries).toEqual([])
 
-      yield* policies.set(draft)
+      yield* policies.update(merged)
 
       expect(yield* policies.sweep()).toEqual([])
 

@@ -1,18 +1,18 @@
 import { expect, test } from 'bun:test'
 
-import { CoordinationSettings, GroupThreads } from '@harness/contracts/coordination'
+import { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Struct } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
-import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { ChangeCoordination } from './CoordinationSection.ts'
+import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
+import { ChangeThreadGroup } from './change-thread-group.ts'
+import { WorkspaceClient } from './services/WorkspaceClient.ts'
 
 const olderServer = RpcGroup.make(
   Rpc.make('GroupThreads', {
     payload: GroupThreads.mapFields(Struct.omit(['expectedName'])),
-    success: CoordinationSettings,
+    success: ProjectGroups,
     error: WorkspaceError,
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
 )
@@ -34,7 +34,7 @@ test('reports a guarded rename that an older server refuses instead of crashing'
     ),
   )
 
-  const rename = ChangeCoordination.make({
+  const rename = ChangeThreadGroup.make({
     request: {
       project: '/work/ledger',
       action: 'rename',
@@ -46,7 +46,7 @@ test('reports a guarded rename that an older server refuses instead of crashing'
 
   const failure = await rename.effect.pipe(
     Effect.flip,
-    Effect.provide(ChangeCoordination.layer.pipe(Layer.provide(client))),
+    Effect.provide(ChangeThreadGroup.layer.pipe(Layer.provide(client))),
     Effect.scoped,
     Effect.timeout('30 seconds'),
     Effect.runPromise,

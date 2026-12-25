@@ -78,10 +78,10 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
 import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
@@ -455,7 +455,7 @@ export const App = AppNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       WatchWorkspace.layer,
-      ChangeCoordination.layer,
+      ChangeThreadGroup.layer,
       DeleteBackgroundCommand.layer,
       GetInboxPreviews.layer,
       GetNewChat.layer,
