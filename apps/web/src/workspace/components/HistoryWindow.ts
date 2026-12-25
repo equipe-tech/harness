@@ -3,6 +3,7 @@ import { Mount, UiSchema, Virtualizer } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { isAtTimelineEnd } from '../timeline-scroll.ts'
+import { anchorAt, restoreAnchor } from './history-anchor.ts'
 import { canFoldThought } from './Thought.ts'
 
 const Indices = Schema.Array(Schema.Natural)
@@ -170,33 +171,6 @@ const spaceRows = (rows: ReadonlyArray<Row>, plan: Virtualizer.Plan) => {
     node.style.marginBlockStart = omitted > 0 ? `${omitted}px` : ''
 
     next = index + 1
-  }
-}
-
-const anchorAt = (rows: ReadonlyArray<Row>, viewport: HTMLElement) => {
-  const line = viewport.getBoundingClientRect().top
-  const row = rows.find(({ node }) => node.getBoundingClientRect().bottom > line) ?? rows.at(-1)
-
-  if (row === undefined || row.node.getBoundingClientRect().top > line + viewport.clientHeight) {
-    return undefined
-  }
-
-  const { node } = row
-
-  return { node, top: node.getBoundingClientRect().top - line, scroll: viewport.scrollTop }
-}
-
-const restoreAnchor = (anchor: ReturnType<typeof anchorAt>, viewport: HTMLElement) => {
-  if (anchor?.node.isConnected) {
-    const scrolled = viewport.scrollTop - anchor.scroll
-    const top = anchor.node.getBoundingClientRect().top - viewport.getBoundingClientRect().top
-    const delta = top + scrolled - anchor.top
-
-    const readerScrolled = Math.abs(scrolled) < viewport.clientHeight && !isAtTimelineEnd(viewport)
-
-    if (Math.abs(delta) >= 1 && (Math.abs(scrolled) < 1 || readerScrolled)) {
-      viewport.scrollTop += delta
-    }
   }
 }
 

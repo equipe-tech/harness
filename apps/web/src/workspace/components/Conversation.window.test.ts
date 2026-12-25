@@ -64,6 +64,83 @@ test('keeps the reading position when a mounted reply above it wraps onto more l
   ).toBe(true)
 })
 
+test('keeps a scroll made in the same frame that a reply above the reader grows', async () => {
+  const page = await openPage({ width: 1060, height: 720, head: '<title>Scroll and grow</title>' })
+
+  await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.line = timeline.getBoundingClientRect().top
+    window.reading = () => [...timeline.querySelectorAll('[data-history-window] [data-turn]')]
+      .find(row => row.getBoundingClientRect().top <= line && row.getBoundingClientRect().bottom > line)
+    timeline.scrollTop = timeline.scrollHeight / 2
+  })()`)
+
+  expect(await waitFor(page, 'reading()?.previousElementSibling')).toBe(true)
+
+  const moved = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const row = reading()
+    const above = row.previousElementSibling
+    const top = row.getBoundingClientRect().top
+    const height = above.offsetHeight
+    timeline.scrollTop += 60
+    above.firstElementChild.style.paddingBlockEnd = '80px'
+    const grown = above.offsetHeight - height
+    requestAnimationFrame(() => requestAnimationFrame(() =>
+      resolve({ grown, moved: Math.round(row.getBoundingClientRect().top - top) })))
+  }))`)
+
+  expect(moved).toEqual({ grown: 80, moved: -60 })
+})
+
+test.each([
+  ['auto', 0],
+  ['none', 40],
+] as const)(
+  'corrects the reading position once when history and the latest turn resize together with %s scroll anchoring and the read page growing %i px',
+  async (anchoring, growth) => {
+    const page = await openPage({
+      width: 1060,
+      height: 720,
+      head: `<title>Shared viewport</title><style>.timeline { overflow-anchor: ${anchoring} }</style>`,
+      body: '<body data-paged>',
+    })
+
+    await page.evaluate(`(() => {
+    window.timeline = document.querySelector('.timeline')
+    window.pages = kind => [...timeline.querySelectorAll('[data-history-window="' + kind + '"] > *')]
+  })()`)
+
+    expect(await waitFor(page, 'pages("History").length > 1 && pages("Latest").length > 1')).toBe(
+      true,
+    )
+
+    await page.evaluate(`timeline.scrollTop += pages('Latest')[0].getBoundingClientRect().top -
+    timeline.getBoundingClientRect().top - 100`)
+
+    expect(
+      await waitFor(
+        page,
+        `Math.abs(pages('Latest')[0].getBoundingClientRect().top - timeline.getBoundingClientRect().top - 100) < 1`,
+      ),
+    ).toBe(true)
+
+    const moved = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const row = pages('History').at(-1)
+    const above = pages('History').at(-2)
+    const top = row.getBoundingClientRect().top
+    const height = above.offsetHeight
+    above.firstElementChild.style.paddingBlockEnd = '80px'
+    row.lastElementChild.style.paddingBlockEnd = '${growth}px'
+    timeline.style.blockSize = timeline.offsetHeight - 1 + 'px'
+    const grown = above.offsetHeight - height
+    requestAnimationFrame(() => requestAnimationFrame(() =>
+      resolve({ grown, moved: Math.round(row.getBoundingClientRect().top - top) })))
+  }))`)
+
+    expect(moved).toEqual({ grown: 80, moved: 0 })
+  },
+)
+
 test('keeps an expanded recent thought through both work range changes', async () => {
   const page = await openPage({
     width: 360,

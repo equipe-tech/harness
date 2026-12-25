@@ -108,61 +108,6 @@ test('restores the visible part of an offscreen reply after another thread and a
   expect(await waitFor(page, 'atEnd() && document.querySelector(".jump-latest").inert')).toBe(true)
 })
 
-test('keeps the reading place when the reader scrolls while restored rows are still measured', async () => {
-  const page = await openConversation('', 1060, 720, 'reduce')
-
-  expect(await waitFor(page, 'view().scrollTop > 0 && !reply()')).toBe(true)
-
-  await page.evaluate(pickTurn(21))
-
-  expect(
-    await waitFor(
-      page,
-      `reply() && view().querySelector('[data-turn="41"]') && offset() > 0 && offset() < 250`,
-    ),
-  ).toBe(true)
-
-  await page.evaluate(`new Promise(resolve => {
-    view().addEventListener('scroll', () => resolve(true), { once: true })
-    view().scrollTop += offset() + 93
-  })`)
-
-  expect(await waitFor(page, 'Math.abs(offset() + 93) < 1')).toBe(true)
-
-  await page.evaluate('click("switch")')
-
-  expect(await waitFor(page, 'document.querySelector("#back") && !reply()')).toBe(true)
-
-  await page.cdp('Emulation.setCPUThrottlingRate', { rate: 4 })
-
-  try {
-    await page.evaluate(`new Promise(resolve => {
-      const { port1, port2 } = new MessageChannel()
-      port1.onmessage = () => {
-        if (!document.querySelector('#switch') || !reply() || Math.abs(offset() + 93) >= 1) return
-        port1.close()
-        view().addEventListener('scroll', () => resolve(true), { once: true })
-        view().scrollTop += 60
-      }
-      document.addEventListener('harness:rendered-turns', () => port2.postMessage(0), { capture: true })
-      click('back')
-    })`)
-  } finally {
-    await page.cdp('Emulation.setCPUThrottlingRate', { rate: 1 })
-  }
-
-  expect(await waitFor(page, 'Math.abs(offset() + 153) < 1')).toBe(true)
-
-  await page.evaluate('click("prompt")')
-
-  expect(
-    await waitFor(
-      page,
-      'view().textContent.includes("Next task") && reply() && Math.abs(offset() + 153) < 1',
-    ),
-  ).toBe(true)
-})
-
 test('aligns a local prompt when its matching echo replaces pending input above a long reply', async () => {
   const page = await openConversation('data-echo')
 
