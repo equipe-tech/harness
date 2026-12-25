@@ -9,7 +9,7 @@ import type { IconName } from '#components/Icon'
 
 import { counted } from '../count-label.ts'
 import { eagerFiles, fittingFiles, lineCount, openFiles } from '../diff-files.ts'
-import { fileName } from '../file-mentions.ts'
+import { fileFolder, fileName } from '../file-mentions.ts'
 import { DiffReveal, isViewed, rowsOf } from '../pull-request-page.ts'
 import { DiffBodyWindow } from './DiffBodyWindow.ts'
 import type { DiffLineActions, DiffScope } from './DiffComment.ts'
@@ -77,8 +77,6 @@ const viewedToggle = <M>(h: Html.H<M>, view: DiffView<M>, file: DiffFile) => {
     )
 }
 
-const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
-
 const fileHeading = <M>(
   h: Html.H<M>,
   view: DiffView<M>,
@@ -108,7 +106,7 @@ const fileHeading = <M>(
                 h.span.class('diff-previous').children('→'),
               ],
             h.span.class('diff-name').children(fileName(path)),
-            h.span.class('diff-folder truncate').children(folderOf(path)),
+            h.span.class('diff-folder truncate').children(fileFolder(path)),
           ),
         openConversations(h, view.conversations.get(path)),
         state !== 'Modified' && fileState(h, state),
