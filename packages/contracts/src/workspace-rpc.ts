@@ -145,6 +145,8 @@ export const threadPatchHeader = 'x-harness-thread-patch'
 
 export const threadRequestsHeader = 'x-harness-thread-requests'
 
+export const threadPartsHeader = 'x-harness-thread-parts'
+
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
@@ -159,6 +161,13 @@ export const ThreadFrame = Schema.TaggedUnion({
 })
 
 export type ThreadFrame = typeof ThreadFrame.Type
+
+export const ThreadPart = Schema.TaggedUnion({
+  Latest: { thread: ThreadDetail },
+  Part: { text: Schema.String, last: Schema.Boolean },
+})
+
+export type ThreadPart = typeof ThreadPart.Type
 
 export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
@@ -456,7 +465,7 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
-    success: ThreadFrame,
+    success: Schema.Union([ThreadFrame, ThreadPart]),
     error: WorkspaceError,
     stream: true,
   }),

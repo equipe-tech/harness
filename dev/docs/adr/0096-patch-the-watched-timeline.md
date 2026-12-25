@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-22
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0112](0112-send-a-large-thread-in-parts.md) supersedes item 6 and amends the `Detail` frames in items 1, 3 and 5 for clients that opt into parts.
 
 **Issue:** [PR #279](https://github.com/equipe-tech/harness/pull/279)
 

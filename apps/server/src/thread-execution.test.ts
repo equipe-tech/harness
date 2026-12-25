@@ -8,7 +8,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import { threadPatchHeader } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame, ThreadPart } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -288,7 +288,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     )
 
     const patching = yield* Deferred.make<void>()
-    const frameTags = new Set<ThreadFrame['_tag']>()
+    const frameTags = new Set<(ThreadFrame | ThreadPart)['_tag']>()
 
     const patchedFailure = yield* workspaceStream(url, (client) =>
       client.WatchThread({ id }, { headers: { authorization, [threadPatchHeader]: '1' } }),

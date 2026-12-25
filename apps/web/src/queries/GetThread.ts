@@ -34,7 +34,7 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
                 ),
               ),
             )
-          : watchThread(id)
+          : recent.trackOpening(id, watchThread(id))
 
         return source.pipe(
           Stream.tapError(({ reason }) => {
