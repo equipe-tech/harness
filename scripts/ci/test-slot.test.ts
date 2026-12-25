@@ -25,9 +25,11 @@ const holder = (file: string) =>
 const held = async (child: ReturnType<typeof holder>) => {
   const reader = child.stdout.getReader()
 
-  await reader.read()
+  const { value } = await reader.read()
 
   reader.releaseLock()
+
+  expect(new TextDecoder().decode(value)).toContain('held')
 }
 
 const queued = join(directory, 'queued')
@@ -50,6 +52,10 @@ afterAll(async () => {
   abandoned.kill('SIGKILL')
 
   await rm(directory, { recursive: true, force: true })
+})
+
+test('a full run starts anyway when its longest wait ends', async () => {
+  expect(await withTestSlot(async () => 'started', queued, 0)).toBe('started')
 })
 
 test('a full run starts only after the run of another process releases the slot', async () => {

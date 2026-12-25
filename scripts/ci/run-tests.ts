@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { availableParallelism, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 import { changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
-import { assignShards, durationsPath, parseDurations, parsePlan } from './shards.ts'
-import { withTestSlot } from './test-slot.ts'
+import { assignShards, readDurations } from './shards.ts'
+import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -54,52 +55,21 @@ export const withBundledWorkers = async <A>(
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
-const plannedShardFiles = async (planPath: string, index: string) => {
-  const files = parsePlan(await Bun.file(planPath).text()).get(index)
-
-  if (files === undefined || files.length === 0) {
-    throw new Error(`No files planned for shard ${index}`)
-  }
-
-  return files
-}
-
-const plannedSelectionFiles = async (planPath: string, suite: Suite) => {
-  const planFile = Bun.file(join(dirname(planPath), 'plan.json'))
-
-  if (!(await planFile.exists())) {
-    return undefined
-  }
-
-  return parsePlan(await planFile.text()).get(suite)
-}
-
-const readDurations = async () => {
-  const file = Bun.file(durationsPath)
-
-  return (await file.exists()) ? parseDurations(await file.text()) : new Map<string, number>()
-}
-
-const runSuite = async (
-  suite: Suite,
-  index = '1',
-  total = '1',
-  planPath?: string,
-): Promise<number> => {
-  const planned = planPath === undefined ? undefined : await plannedSelectionFiles(planPath, suite)
-
+const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
   const base = process.env.SELECT_BASE_SHA
 
-  const selection =
-    planned === undefined
-      ? selectTests(suite, base === undefined || base === '' ? undefined : changedSince(base))
-      : { mode: 'planned', reason: 'from plan.json', files: planned }
+  const selection = selectTests(
+    suite,
+    base === undefined || base === '' ? undefined : changedSince(base),
+  )
 
-  const files =
-    planPath === undefined
-      ? (assignShards(selection.files, await readDurations(), Number(total))[Number(index) - 1] ??
-        [])
-      : await plannedShardFiles(planPath, index)
+  const files = assignShards(selection.files, await readDurations(), Number(total))[
+    Number(index) - 1
+  ]
+
+  if (files === undefined) {
+    throw new Error(`Shard ${index} is outside 1..${total}`)
+  }
 
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
@@ -145,9 +115,9 @@ const runSuite = async (
     return await child.exited
   }
 
-  const runFiles = () => (suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand))
-
-  return files.length > availableParallelism() ? withTestSlot(runFiles) : runFiles()
+  return withSlotForFiles(files, () =>
+    suite === 'browser' ? runCommand({}) : withBundledWorkers(runCommand),
+  )
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -164,13 +134,34 @@ const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
     return await child.exited
   })
 
+const namesFiles = (args: ReadonlyArray<string>) =>
+  parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: false,
+    options: {
+      'coverage-dir': { type: 'string' },
+      'coverage-reporter': { type: 'string' },
+      'max-concurrency': { type: 'string' },
+      preload: { type: 'string', short: 'r' },
+      reporter: { type: 'string' },
+      'reporter-outfile': { type: 'string' },
+      'rerun-each': { type: 'string' },
+      seed: { type: 'string' },
+      'test-name-pattern': { type: 'string', short: 't' },
+      timeout: { type: 'string' },
+    },
+  }).positionals.length > 0
+
 if (import.meta.main) {
   const args = process.argv.slice(2)
-  const [first, index, total, planPath] = args
+  const [first, index, total] = args
 
-  process.exitCode = isSuite(first)
-    ? await runSuite(first, index, total, planPath)
-    : await (args.some((arg) => arg.includes('.test.'))
-        ? runDirect(args)
-        : withTestSlot(() => runDirect(args)))
+  if (isSuite(first)) {
+    process.exitCode = await runSuite(first, index, total)
+  } else {
+    process.exitCode = await (namesFiles(args)
+      ? runDirect(args)
+      : withTestSlot(() => runDirect(args)))
+  }
 }

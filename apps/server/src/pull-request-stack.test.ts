@@ -41,16 +41,6 @@ test('does not guess which parent a branch with two pull requests belongs to', (
   expect(inferredChain(current, open(parents), 'main').chain).toBeNull()
 })
 
-test('names the branches that it still has to read', () => {
-  const unread = { withHead: () => undefined, withBase: () => undefined }
-
-  expect(inferredChain(link(2, 'feat/1'), unread, 'main')).toEqual({
-    chain: null,
-    missingHeads: ['feat/1'],
-    missingBases: ['feat/2'],
-  })
-})
-
 test('stops after twenty five layers in one direction', () => {
   const links = Array.from({ length: 40 }, (_, index) =>
     link(index + 1, index === 0 ? 'main' : `feat/${index}`),

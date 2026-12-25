@@ -1,8 +1,9 @@
 import { Database, SQLiteError } from 'bun:sqlite'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { availableParallelism, homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 
-const machineSlot = join(tmpdir(), 'harness-test-slot.sqlite')
+const userSlot = join(homedir(), '.cache', 'harness', 'test-slot.sqlite')
 const pollMilliseconds = 250
 const longestWaitMilliseconds = 20 * 60 * 1000
 
@@ -20,7 +21,13 @@ const claim = (slot: Database) => {
   }
 }
 
-export const withTestSlot = async <A>(run: () => Promise<A>, file = machineSlot): Promise<A> => {
+export const withTestSlot = async <A>(
+  run: () => Promise<A>,
+  file = userSlot,
+  longestWait = longestWaitMilliseconds,
+): Promise<A> => {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+
   using slot = new Database(file, { create: true })
 
   slot.run('PRAGMA busy_timeout = 0')
@@ -28,11 +35,11 @@ export const withTestSlot = async <A>(run: () => Promise<A>, file = machineSlot)
   if (!claim(slot)) {
     console.log('Waiting for a full test run in another checkout to finish.')
 
-    const deadline = performance.now() + longestWaitMilliseconds
+    const deadline = performance.now() + longestWait
 
     while (!claim(slot)) {
-      if (performance.now() > deadline) {
-        console.log('The other test run is still active after 20 minutes. Starting anyway.')
+      if (performance.now() >= deadline) {
+        console.log('The other test run is still active. Starting anyway.')
 
         break
       }
@@ -43,3 +50,8 @@ export const withTestSlot = async <A>(run: () => Promise<A>, file = machineSlot)
 
   return await run()
 }
+
+export const withSlotForFiles = <A>(
+  files: ReadonlyArray<string>,
+  run: () => Promise<A>,
+): Promise<A> => (files.length > availableParallelism() ? withTestSlot(run) : run())
