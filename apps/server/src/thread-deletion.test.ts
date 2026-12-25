@@ -29,10 +29,10 @@ import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const settings = { model: 'stub', thinking: 'low', speed: 'standard', systemPrompt: '' } as const
 
-const deletionFor = (database: string) =>
+const deletionFor = (database: string, execution = ThreadExecution.readOnly) =>
   Layer.build(
     threadDeletionLayer(database).pipe(
-      Layer.provide([ThreadExecution.readOnly, worktreeReclaimLayer()]),
+      Layer.provide([execution, worktreeReclaimLayer()]),
       Layer.provide(threadCatalogLayer(database)),
     ),
   ).pipe(Effect.map(Context.get(ThreadDeletion)))
@@ -171,28 +171,20 @@ test('removes task worktrees only after the deletion is committed', () =>
 
       const readOnly = Context.get(yield* Layer.build(ThreadExecution.readOnly), ThreadExecution)
 
-      const deletion = Context.get(
-        yield* Layer.build(
-          threadDeletionLayer(database).pipe(
-            Layer.provide([
-              Layer.succeed(ThreadExecution, {
-                ...readOnly,
-                releaseTaskWorktrees: (coordinator) =>
-                  catalog.find(coordinator).pipe(
-                    Effect.flatMap((found) =>
-                      Effect.sync(() => {
-                        released.push(Option.isSome(found))
-                      }),
-                    ),
-                    Effect.orDie,
-                  ),
-              }),
-              worktreeReclaimLayer(),
-            ]),
-            Layer.provide(threadCatalogLayer(database)),
-          ),
-        ),
-        ThreadDeletion,
+      const deletion = yield* deletionFor(
+        database,
+        Layer.succeed(ThreadExecution, {
+          ...readOnly,
+          releaseTaskWorktrees: (coordinator) =>
+            catalog.find(coordinator).pipe(
+              Effect.flatMap((found) =>
+                Effect.sync(() => {
+                  released.push(Option.isSome(found))
+                }),
+              ),
+              Effect.orDie,
+            ),
+        }),
       )
 
       const append = (events: ReadonlyArray<ThreadEventData>) =>

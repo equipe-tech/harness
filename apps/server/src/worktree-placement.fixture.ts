@@ -40,19 +40,28 @@ export const breakFileMonitor = Effect.fnUntraced(function* (project: string, ch
   yield* git(checkout, ['status'], undefined, { GIT_OPTIONAL_LOCKS: '1' })
 })
 
-let templateRepo: Promise<string> | undefined
+export const templateRepository = (
+  prefix: string,
+  seed: (directory: string) => Effect.Effect<unknown, unknown>,
+) => {
+  let template: Promise<string> | undefined
 
-const seedTemplateRepo = () => {
-  templateRepo ??= (async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'harness-placement-template-'))
+  afterAll(async () => {
+    const directory = await template?.catch(() => undefined)
+
+    if (directory) {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  const create = async () => {
+    const directory = await mkdtemp(join(tmpdir(), prefix))
 
     try {
       await Effect.runPromise(
-        Effect.gen(function* () {
-          yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
-
-          yield* git(directory, [...commit, '--allow-empty', '-m', 'Seed'])
-        }).pipe(Effect.provide(BunServices.layer)),
+        git(directory, ['init', '--quiet', '--initial-branch=main']).pipe(
+          Effect.andThen(seed(directory)),
+        ),
       )
 
       return directory
@@ -61,22 +70,14 @@ const seedTemplateRepo = () => {
 
       throw error
     }
-  })()
+  }
 
-  return templateRepo
+  return () => (template ??= create())
 }
 
-afterAll(async () => {
-  if (templateRepo) {
-    const directory = await templateRepo.catch(() => undefined)
-
-    if (directory) {
-      await rm(directory, { recursive: true, force: true })
-    }
-
-    templateRepo = undefined
-  }
-})
+const seededRepository = templateRepository('harness-placement-template-', (directory) =>
+  git(directory, [...commit, '--allow-empty', '-m', 'Seed']),
+)
 
 type Placement = {
   readonly provider?: ReturnType<typeof scriptedProvider>
@@ -153,7 +154,7 @@ export const placement = Effect.fnUntraced(function* ({
     ),
   )
 
-  const template = yield* Effect.promise(seedTemplateRepo)
+  const template = yield* Effect.promise(seededRepository)
 
   yield* Effect.promise(() => cp(template, project, { recursive: true }))
 
@@ -258,3 +259,28 @@ export const waitingForName = Effect.fnUntraced(function* (
     outputs,
   }
 })
+
+export const restart = ({
+  database,
+  provider,
+  project,
+  root,
+  execution,
+  reclaim,
+}: Pick<
+  Effect.Success<ReturnType<typeof placement>>,
+  'database' | 'provider' | 'project' | 'root' | 'execution' | 'reclaim'
+>) =>
+  Layer.build(
+    threadCreationLayer(
+      () => provider.layer,
+      () => root,
+      project,
+    ).pipe(
+      Layer.provide([
+        threadCatalogLayer(database),
+        Layer.succeed(WorktreeReclaim, reclaim),
+        Layer.succeed(ThreadExecution, execution),
+      ]),
+    ),
+  ).pipe(Effect.map(Context.get(ThreadCreation)))

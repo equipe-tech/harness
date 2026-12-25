@@ -12,12 +12,11 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
-import { threadCreationLayer } from './thread-creation.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { placement } from './worktree-placement.fixture.ts'
+import { placement, restart } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 test('current checkout starts can overlap but a waiting worktree change takes priority', async () => {
@@ -209,9 +208,8 @@ test('keeps a failed checkout visible and retries the original input on the same
 test('recovers a saved creation on startup and permits confirmed deletion after checkout fails', async () => {
   await run(
     Effect.gen(function* () {
-      const { database, request, threads, provider, reclaim, execution, root, project } =
-        yield* placement()
-
+      const scenario = yield* placement()
+      const { database, request, threads, provider, reclaim, execution } = scenario
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
       const input = { ...request, background: true as const }
       const reserved = yield* threads.starts.reserve(input)
@@ -228,13 +226,7 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
         Layer.succeed(ThreadExecution, execution),
       )
 
-      const creation = threadCreationLayer(
-        () => provider.layer,
-        () => root,
-        project,
-      ).pipe(Layer.provide(services))
-
-      yield* Layer.build(creation)
+      yield* restart(scenario)
 
       yield* watchThread(reader, execution, id).pipe(
         Stream.filter((frame) => frame._tag === 'Detail' && frame.thread.status === 'Failed'),
@@ -297,8 +289,8 @@ test('recovers a saved creation on a retired model but refuses that model for a 
         [retiredModel(stubModel)],
       )
 
-      const { database, request, creation, threads, reclaim, execution, root, project } =
-        yield* placement({ provider })
+      const scenario = yield* placement({ provider })
+      const { database, request, creation, threads, execution } = scenario
 
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
       const input = { ...request, checkout: { _tag: 'Current' } as const }
@@ -313,19 +305,7 @@ test('recovers a saved creation on a retired model but refuses that model for a 
 
       const { id } = reserved
 
-      const services = Layer.mergeAll(
-        Layer.succeed(ThreadCatalog, threads),
-        Layer.succeed(WorktreeReclaim, reclaim),
-        Layer.succeed(ThreadExecution, execution),
-      )
-
-      yield* Layer.build(
-        threadCreationLayer(
-          () => provider.layer,
-          () => root,
-          project,
-        ).pipe(Layer.provide(services)),
-      )
+      yield* restart(scenario)
 
       const settled = yield* watchThread(reader, execution, id).pipe(
         Stream.filter((frame) => frame._tag === 'Detail' && frame.thread.starting !== true),
