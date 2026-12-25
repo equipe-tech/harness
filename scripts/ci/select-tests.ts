@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 export type Suite = 'core' | 'browser'
 
-export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
+const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 
 type FileRule = {
   readonly pattern: RegExp
@@ -34,7 +34,7 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|plan|run-tests|select-tests|shards|within)\.ts$/u,
+    pattern: /^scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -335,7 +335,7 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
   return seen
 }
 
-export type Selection = {
+type Selection = {
   readonly mode: 'all' | 'selected'
   readonly reason: string
   readonly files: ReadonlyArray<string>
