@@ -7,7 +7,7 @@ import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect } from 'effect'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -113,9 +113,9 @@ test('rejects a retry of a typed answer that names a different question call', a
       },
     ])
 
-    return yield* withThreadLock(
-      database,
-      id,
+    const authority = yield* makeThreadAuthority
+
+    return yield* authority.withOwnership(id, () =>
       Effect.flatMap(ThreadExecution, (execution) =>
         execution.submit({
           id,
@@ -124,7 +124,7 @@ test('rejects a retry of a typed answer that names a different question call', a
           answer: { toolCallId: ToolCallId.make('ask-older'), reply },
         }),
       ).pipe(
-        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
+        Effect.provide(threadExecutionLayer(database, authority, () => scriptedProvider([]).layer)),
         Effect.flip,
       ),
     )
@@ -147,7 +147,11 @@ test('retries a saved answer after the original execution exited before resuming
       const request = yield* Deferred.await(requested)
 
       return { receipt, runId: request.runId, messages: request.messages }
-    }).pipe(Effect.provide(threadExecutionLayer(database, () => provider.layer)))
+    }).pipe(
+      Effect.provide(
+        threadExecutionLayer(database, yield* makeThreadAuthority, () => provider.layer),
+      ),
+    )
   }).pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),
@@ -221,7 +225,9 @@ const answerForm = (reply: QuestionReply, answeredCall = toolCallId) =>
 
       return { receipt, messages: request.messages, history }
     }).pipe(
-      Effect.provide(threadExecutionLayer(database, () => provider.layer)),
+      Effect.provide(
+        threadExecutionLayer(database, yield* makeThreadAuthority, () => provider.layer),
+      ),
       Effect.provide(ThreadStore.sqlite(database)),
     )
   }).pipe(
@@ -279,7 +285,13 @@ test('rejects a typed answer whose text names a different choice', async () => {
           },
         }),
       ).pipe(
-        Effect.provide(threadExecutionLayer(database, () => scriptedProvider([]).layer)),
+        Effect.provide(
+          threadExecutionLayer(
+            database,
+            yield* makeThreadAuthority,
+            () => scriptedProvider([]).layer,
+          ),
+        ),
         Effect.flip,
       )
 
@@ -318,7 +330,11 @@ test('rejects an answer for a question that is no longer pending', async () => {
 test('the session cursor includes the last tool result and clears an answered question', () =>
   Effect.gen(function* () {
     const { id, database } = yield* seed(waiting)
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+    )
+
     const session = reader.GetThreadSession({ id })
 
     expect(yield* session).toMatchObject({

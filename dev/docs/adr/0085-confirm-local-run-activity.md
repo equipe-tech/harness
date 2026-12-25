@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0114](0114-scope-thread-authority-to-the-local-server.md) supersedes the per-thread file protocol.
 
 ## Context
 

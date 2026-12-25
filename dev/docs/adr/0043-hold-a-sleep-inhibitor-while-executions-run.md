@@ -41,3 +41,7 @@ On Linux the inhibitor needs systemd-logind. Without it, the server logs a warni
 - [`thread-execution.ts`](../../../apps/server/src/thread-execution.ts) counts the executions.
 - [`keep-awake.ts`](../../../apps/server/src/keep-awake.ts) holds the inhibitor.
 - [T3 Code `KeepAwake.ts` at `c4c0b71`](https://github.com/pingdotgg/t3code/blob/c4c0b716c2e144c3f8a0ddedd4dbe8a0d19fd616/apps/server/src/background/KeepAwake.ts), the source of the release grace and the inhibitor commands.
+
+## Notes
+
+2026-12-25: Under [ADR-0114](0114-scope-thread-authority-to-the-local-server.md), the server counts executions inside the owner’s in-memory activity bracket instead of the activity file lock. The inhibitor follows the same work interval.

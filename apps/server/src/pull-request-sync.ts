@@ -1,10 +1,9 @@
-import { serverDatabase } from '@harness/agent-loop/thread-database'
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestHold, PullRequestTarget } from '@harness/contracts/pull-request'
 import { Effect } from 'effect'
 
-import { executionActivity } from './execution-count.ts'
+import type { ExecutionActivity } from './execution-count.ts'
 import { makeFollowedCheckouts } from './followed-checkouts.ts'
 import { makePullRequestAudience } from './pull-request-audience.ts'
 import { makePullRequestReads } from './pull-request-reads.ts'
@@ -12,9 +11,11 @@ import { makePullRequestRepositories } from './pull-request-repositories.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-export const makePullRequestSync = Effect.fnUntraced(function* (database: string) {
+export const makePullRequestSync = Effect.fnUntraced(function* (
+  database: string,
+  activity: ExecutionActivity,
+) {
   const store = yield* makePullRequestStore(database)
-  const server = yield* serverDatabase(database)
   const audience = yield* makePullRequestAudience
   const repositories = makePullRequestRepositories()
 
@@ -22,7 +23,7 @@ export const makePullRequestSync = Effect.fnUntraced(function* (database: string
     store,
     repositories,
     audience,
-    activity: server && executionActivity(server),
+    activity,
     moved: (checkout) => {
       reads.want(checkout)
     },

@@ -82,7 +82,7 @@ test('saves one rule at a time, keeps the saved global rules and ignores old pro
 test('protects pinned, opted-out, unseen, queued and unavailable threads independently', () =>
   scenario(
     Effect.gen(function* () {
-      const { database, project, catalog, store, finished, open } = yield* fixture
+      const { database, authority, project, catalog, store, finished, open } = yield* fixture
       const pinned = yield* finished()
       const optedOut = yield* finished()
       const unseen = yield* finished()
@@ -92,7 +92,7 @@ test('protects pinned, opted-out, unseen, queued and unavailable threads indepen
 
       yield* catalog.organization.pin(pinned, 200)
 
-      yield* makeThreadLifecycle(database).change({
+      yield* makeThreadLifecycle(database, authority).change({
         id: optedOut,
         sequence: 3,
         revision: null,
@@ -394,7 +394,7 @@ test('ages from the latest touch and does not reuse a merge from before a long a
 test('shares a dirty checkout hold only within one sweep and inspects again before each write', () =>
   scenario(
     Effect.gen(function* () {
-      const { project, database, execution, finished, open } = yield* fixture
+      const { project, database, authority, execution, finished, open } = yield* fixture
       const fs = yield* FileSystem.FileSystem
       const first = yield* finished()
       const second = yield* finished()
@@ -408,6 +408,7 @@ test('shares a dirty checkout hold only within one sweep and inspects again befo
       const afterEach = (change: Effect.Effect<void>) =>
         makeCompletionPolicies(
           database,
+          authority,
           {
             ...execution,
             withIdleCheckout: (cwd, work) =>
@@ -427,7 +428,7 @@ test('shares a dirty checkout hold only within one sweep and inspects again befo
 test('recovers a missing merge time once through the synchronizer only for a saved merge rule', () =>
   scenario(
     Effect.gen(function* () {
-      const { project, database, github, execution, finished } = yield* fixture
+      const { project, database, authority, github, execution, finished } = yield* fixture
       const id = yield* finished()
       const head = yield* git(project, ['rev-parse', 'HEAD'])
       const target = pullRequest(6, 'change', head, { state: 'Merged', observedAt: 400 })
@@ -441,8 +442,8 @@ test('recovers a missing merge time once through the synchronizer only for a sav
 
       yield* TestClock.setTime(86_400_200)
 
-      const { service } = yield* start(database, github)
-      const policies = makeCompletionPolicies(database, execution, service)
+      const { service } = yield* start(database, github, authority)
+      const policies = makeCompletionPolicies(database, authority, execution, service)
       const panel = yield* TestClock.withLive(follow(service.watch(id)))
 
       yield* panel.until((value) => value.checked)

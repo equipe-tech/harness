@@ -6,7 +6,6 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, FileSystem, Option } from 'effect'
 
 import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -170,13 +169,13 @@ test('only a recovered queued input restores a removed project, not a receipt re
 test('a queued retry reports a blocked recovery without authorizing another account or reopening an archive', async () => {
   const result = await run(
     Effect.gen(function* () {
-      const { database, id, other, store, rpc, threads } = yield* setup()
+      const { authority, id, other, store, rpc, threads } = yield* setup()
       const runId = RunId.make('stopped')
 
       yield* store.append(id, queued)
 
       const send = rpc.SubmitThreadInput(retry(id))
-      const busy = yield* withThreadLock(database, id, Effect.flip(send))
+      const busy = yield* authority.withOwnership(id, () => Effect.flip(send))
 
       yield* threads.archives.archive(id, 100)
 

@@ -10,6 +10,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -635,6 +636,8 @@ describe('an image without a prompt', () => {
 
 describe('a pending question', () => {
   const state = join(home, 'questions')
+  const project = join(state, 'project')
+  const moved = join(state, 'moved')
   const log = join(state, 'claude.ndjson')
   const database = join(state, '.harness', 'threads.sqlite')
 
@@ -659,7 +662,9 @@ describe('a pending question', () => {
 
   scheduleScenario(() =>
     withServer(state, { STUB_LOG: log }, async () => {
-      asked = await result(start(state, cwd, ['--model', 'claude-opus-5-6', 'ask-multiline']))
+      await mkdir(project)
+
+      asked = await result(start(state, project, ['--model', 'claude-opus-5-6', 'ask-multiline']))
 
       id = threadFrom(asked.err)
 
@@ -667,19 +672,14 @@ describe('a pending question', () => {
 
       readWhileWaiting = readSequence()
 
-      const key = new Bun.CryptoHasher('sha256').update(id).digest('hex')
-      const activity = join(state, '.harness', 'thread-locks', `${key}.lock.active`)
-
-      const savedActivity = await readFile(activity)
-
-      await writeFile(activity, 'not a SQLite file'.repeat(16))
+      await rename(project, moved)
 
       try {
         blocked = await result(start(state, other, ['--thread', id, 'blue']))
 
         afterBlocked = await readHistory(database, id)
       } finally {
-        await writeFile(activity, savedActivity)
+        await rename(moved, project)
       }
 
       const image = join(state, 'question.png')
@@ -706,10 +706,10 @@ describe('a pending question', () => {
     expect(attachmentDirectoryExists).toBe(false)
   })
 
-  test('leaves the question unanswered when the server cannot publish run activity', () => {
+  test('leaves the question unanswered when the server cannot reopen its working directory', () => {
     expect(blocked).toMatchObject({
       code: 1,
-      err: expect.stringContaining('The Harness server could not complete the request.'),
+      err: expect.stringContaining('saved working directory'),
     })
 
     expect(afterBlocked).toEqual(waiting)
@@ -1335,6 +1335,7 @@ describe('cancellation write failure', () => {
 
 describe('server ownership', () => {
   const state = join(home, 'ownership')
+  let conflict: string
   let absent: Awaited<ReturnType<typeof result>>
   let stateFiles: ReadonlyArray<string>
   let threads: unknown
@@ -1352,7 +1353,17 @@ describe('server ownership', () => {
 
     await symlink(target, join(directory, 'threads.sqlite.server.json.draft'))
 
-    await withServer(state, {}, () => Promise.resolve())
+    await withServer(state, {}, async () => {
+      const alias = join(state, 'alias.sqlite')
+
+      await symlink(join(directory, 'threads.sqlite'), alias)
+
+      conflict = await serve(state, { HARNESS_DATABASE: alias }).then(async (server) => {
+        await server.close()
+
+        return 'started'
+      }, String)
+    })
 
     stateFiles = await readdir(directory)
 
@@ -1371,6 +1382,10 @@ describe('server ownership', () => {
     })
 
     expect(threads).toEqual([[0]])
+  })
+
+  test('excludes another server process opening the same database through a symlink', () => {
+    expect(conflict).toContain('A Harness server already runs at')
   })
 
   test('publishes its address without writing through a link at the draft path', () => {

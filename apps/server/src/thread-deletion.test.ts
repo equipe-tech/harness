@@ -7,12 +7,13 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
   harnessRuntimeLayer,
   ThreadCatalog,
   threadCatalogLayer,
-  withThreadLock,
   workToolServices,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option, Stream } from 'effect'
 
@@ -29,9 +30,13 @@ import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const settings = { model: 'stub', thinking: 'low', speed: 'standard', systemPrompt: '' } as const
 
-const deletionFor = (database: string, execution = ThreadExecution.readOnly) =>
+const deletionFor = (
+  database: string,
+  authority: ThreadAuthority,
+  execution = ThreadExecution.readOnly,
+) =>
   Layer.build(
-    threadDeletionLayer(database).pipe(
+    threadDeletionLayer(authority).pipe(
       Layer.provide([execution, worktreeReclaimLayer()]),
       Layer.provide(threadCatalogLayer(database)),
     ),
@@ -102,11 +107,15 @@ test('deletes released coordinator and worker spills under both locks without to
       const workerPath = outputPath(yield* render(alias, worker))
       const unrelated = outputPath(yield* render(database, other))
       const foreign = outputPath(yield* render(sibling, worker))
-      const deletion = yield* deletionFor(database)
+      const authority = yield* makeThreadAuthority
+      const deletion = yield* deletionFor(database, authority)
       const impact = yield* deletion.impact(id)
       const remove = deletion.remove(id, impact)
 
-      expect((yield* withThreadLock(database, worker, Effect.flip(remove))).reason).toBe('Busy')
+      expect((yield* authority.withOwnership(worker, () => Effect.flip(remove))).reason).toBe(
+        'Busy',
+      )
+
       expect(yield* fs.readFileString(coordinatorPath)).toBe('Script completed.\nprivate')
       expect(yield* fs.readFileString(workerPath)).toBe('private')
       expect((yield* fs.lstat(workerPath)).mode & 0o777).toBe(0o600)
@@ -135,7 +144,7 @@ test('refuses a redirected spill directory and retains the deletion for retry af
       const second = outputPath(yield* render(database, worker))
       const saved = join(directory, 'saved')
       const target = join(directory, 'target')
-      const deletion = yield* deletionFor(database)
+      const deletion = yield* deletionFor(database, yield* makeThreadAuthority)
       const impact = yield* deletion.impact(id)
 
       yield* fs.makeDirectory(target, { mode: 0o700 })
@@ -154,7 +163,7 @@ test('refuses a redirected spill directory and retains the deletion for retry af
 
       yield* fs.rename(saved, dirname(second))
 
-      const reopened = yield* deletionFor(database)
+      const reopened = yield* deletionFor(database, yield* makeThreadAuthority)
 
       expect(yield* reopened.remove(id, impact)).toEqual({ _tag: 'None' })
       expect(yield* fs.exists(second)).toBe(false)
@@ -173,6 +182,7 @@ test('removes task worktrees only after the deletion is committed', () =>
 
       const deletion = yield* deletionFor(
         database,
+        yield* makeThreadAuthority,
         Layer.succeed(ThreadExecution, {
           ...readOnly,
           releaseTaskWorktrees: (coordinator) =>

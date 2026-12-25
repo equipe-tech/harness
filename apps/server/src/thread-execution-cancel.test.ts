@@ -1,16 +1,23 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
+import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { threadRunIsLive, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import {
+  makeThreadAuthority,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option, Queue, Result, Stream } from 'effect'
 
 import {
   assistantText,
   hold,
+  loopLayer,
   responseEnded,
   scriptedProvider,
   signal,
@@ -22,9 +29,12 @@ import {
   pollUntil,
   run,
   serve,
+  startedInput,
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
+import { registerRunOwner } from './thread-cancellation.ts'
+import type { RunOwner } from './thread-cancellation.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
@@ -34,7 +44,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
 
     const events = savedEvents(database, id)
 
-    const live = threadRunIsLive(database, id)
+    const live = execution.authority.isLive(id)
 
     const until = (done: (events: ReadonlyArray<ThreadEvent>, live: boolean) => boolean) =>
       pollUntil(Effect.all([events, live]), ([saved, active]) => done(saved, active)).pipe(
@@ -44,7 +54,7 @@ const fixture = (provider: ReturnType<typeof scriptedProvider>) =>
     const openRun = events.pipe(Effect.map((saved) => Option.getOrThrow(activeRun(saved))))
 
     const released = pollUntil(
-      withThreadLock(database, id, Effect.void).pipe(Effect.result),
+      execution.authority.withOwnership(id, () => Effect.void).pipe(Effect.result),
       Result.isSuccess,
     )
 
@@ -164,7 +174,7 @@ test('cancels a failed run that the server still holds and stops its cells', asy
       const { database, id, execution, events, until, released } = yield* fixture(provider)
 
       const detail = WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, execution.authority)),
       )
 
       yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Start the cell.' })
@@ -230,9 +240,7 @@ test('cancels an open saved run after its working directory is gone', async () =
 
       const before = yield* events
 
-      const refused = yield* withThreadLock(
-        database,
-        id,
+      const refused = yield* execution.authority.withOwnership(id, () =>
         Effect.zip(execution.cancel(id, orphan).pipe(Effect.result), events),
       )
 
@@ -248,3 +256,109 @@ test('cancels an open saved run after its working directory is gone', async () =
   expect(result.refused[1]).toEqual(result.before)
   expect(cancelled(result.events)).toBe(true)
 })
+
+test('separate databases isolate equal IDs and a restarted server recovers the interrupted run', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, directory } = yield* threadProject
+      const sibling = join(directory, 'other.sqlite')
+      const entered = yield* Deferred.make<void>()
+      const provider = scriptedProvider([() => hold(entered)])
+      const request = { id, inputId: InputId.make('shared'), text: 'Start.' }
+
+      yield* ThreadCatalog.use((catalog) =>
+        catalog.create({
+          startId: id,
+          cwd,
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+          systemPrompt: '',
+        }),
+      ).pipe(Effect.provide(threadCatalogLayer(sibling)))
+
+      const prior = yield* Effect.gen(function* () {
+        const execution = yield* serve(database, provider)
+
+        const other = yield* serve(
+          sibling,
+          scriptedProvider([() => Stream.make(assistantText('Finished.'), responseEnded())]),
+        )
+
+        yield* execution.submit(request)
+
+        yield* Deferred.await(entered)
+
+        expect(yield* other.submit(request)).toBe(request.inputId)
+
+        yield* Stream.runDrain(other.follow({ id, after: 0, resume: false }))
+
+        expect((yield* savedEvents(sibling, id)).at(-1)).toMatchObject({ _tag: 'RunEnded' })
+        expect(yield* execution.authority.isLive(id)).toBe(true)
+        expect(yield* other.authority.isLive(id)).toBe(false)
+
+        return execution.authority
+      }).pipe(Effect.scoped)
+
+      expect(yield* prior.isLive(id)).toBe(false)
+
+      expect(yield* Effect.flip(prior.withOwnership(id, () => Effect.void))).toMatchObject({
+        reason: 'Unavailable',
+      })
+
+      const restarted = yield* serve(database, scriptedProvider([]))
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, restarted.authority)),
+      )
+
+      const detail = yield* reader.GetThread({ id })
+
+      expect(detail).toMatchObject({ status: 'Failed', failure: { reason: 'RunInterrupted' } })
+      expect(yield* restarted.submit(request)).toBe(request.inputId)
+
+      yield* restarted.cancel(id, provider.requestAt(0).runId)
+
+      const events = yield* savedEvents(database, id)
+
+      expect(cancelled(events)).toBe(true)
+      expect(events.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
+    }),
+  ))
+
+test('a delayed cancellation cannot use an old runtime after ownership changes', () =>
+  run(
+    Effect.gen(function* () {
+      const id = ThreadId.make('handoff')
+      const runId = RunId.make('resumed')
+      const authority = yield* makeThreadAuthority
+      const owners = new Map<ThreadId, RunOwner>()
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+
+      yield* store.appendBatch(id, startedInput(InputId.make('first'), runId))
+
+      const capture = Effect.gen(function* () {
+        yield* registerRunOwner(owners, id, loop)
+
+        return Option.getOrThrow(Option.fromUndefinedOr(owners.get(id))).cancel(runId)
+      }).pipe(Effect.scoped)
+
+      const delayed = yield* authority.withOwnership(id, () => capture)
+
+      yield* authority.withOwnership(id, (owner) =>
+        owner.trackRun(
+          Effect.gen(function* () {
+            yield* registerRunOwner(owners, id, loop)
+
+            expect(yield* Effect.result(delayed)).toMatchObject({
+              _tag: 'Failure',
+              failure: { _tag: 'WorkspaceError', reason: 'Busy' },
+            })
+
+            expect((yield* store.read(id)).at(-1)).toMatchObject({ _tag: 'InputAccepted', runId })
+          }).pipe(Effect.scoped),
+        ),
+      )
+    }).pipe(Effect.provide(loopLayer(scriptedProvider([]).layer, []))),
+  ))

@@ -75,7 +75,7 @@ test('completes a merged thread that only another agent has ever given input', (
 test('later sweeps recover a merge time after a failed read and an answer without it', () =>
   scenario(
     Effect.gen(function* () {
-      const { project, database, github, execution, finished } = yield* fixture
+      const { project, database, authority, github, execution, finished } = yield* fixture
       const id = yield* finished()
       const head = yield* git(project, ['rev-parse', 'HEAD'])
       const target = pullRequest(8, 'change', head, { state: 'Merged', observedAt: 400 })
@@ -87,8 +87,8 @@ test('later sweeps recover a merge time after a failed read and an answer withou
 
       yield* TestClock.setTime(1000)
 
-      const { service } = yield* start(database, github)
-      const policies = makeCompletionPolicies(database, execution, service)
+      const { service } = yield* start(database, github, authority)
+      const policies = makeCompletionPolicies(database, authority, execution, service)
       const panel = yield* TestClock.withLive(follow(service.watch(id)))
 
       yield* panel.until(({ checked }) => checked)

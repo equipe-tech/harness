@@ -1,8 +1,9 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CheckoutReport, RepairCheckout } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer, Option } from 'effect'
 
 import { coordinatorThread, withWorkerLocks } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -24,11 +25,10 @@ export class WorkspaceMaintenance extends Context.Service<
     repair: readOnly,
   })
 
-  static readonly layer = (database: string) =>
+  static readonly layer = (authority: ThreadAuthority) =>
     Layer.effect(
       WorkspaceMaintenance,
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
         const execution = yield* ThreadExecution
         const { storage, clean, configure, recovery, exclusive } = yield* WorktreeReclaim
@@ -61,7 +61,7 @@ export class WorkspaceMaintenance extends Context.Service<
               .withWorkers(id)
               .pipe(Effect.mapError(unavailable))
 
-            yield* withWorkerLocks(database, id, members, recovery.repair(thread, request))
+            yield* withWorkerLocks(authority, id, members, recovery.repair(thread, request))
 
             if (request.action._tag === 'Fetch') {
               return
@@ -74,10 +74,9 @@ export class WorkspaceMaintenance extends Context.Service<
             }
           })
 
-          const change = withThreadLock(database, id, apply)
+          const change = authority.withOwnership(id, () => apply)
 
           return (request.action._tag === 'Fetch' ? change : exclusive(change)).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
             Effect.catchTag('ThreadLockError', ({ reason }) =>
               Effect.fail(new WorkspaceError({ reason })),
             ),

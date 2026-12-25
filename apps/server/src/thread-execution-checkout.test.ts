@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
-import { threadCatalogLayer, withThreadLock } from '@harness/thread-runtime/thread-runtime'
+import { threadCatalogLayer, makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -37,12 +37,14 @@ test('a rejected reply releases the retained run for checkout repair and retry',
 
       const catalog = Layer.succeedContext(services)
 
+      const authority = yield* makeThreadAuthority
+
       const runtime = threadExecutionLayer(
         database,
+        authority,
         () => provider.layer,
         catalog,
         directory,
-        undefined,
         undefined,
         undefined,
         undefined,
@@ -50,7 +52,7 @@ test('a rejected reply releases the retained run for checkout repair and retry',
       )
 
       const context = yield* Layer.build(
-        WorkspaceMaintenance.layer(database).pipe(
+        WorkspaceMaintenance.layer(authority).pipe(
           Layer.provideMerge(runtime),
           Layer.provide(catalog),
         ),
@@ -69,7 +71,7 @@ test('a rejected reply releases the retained run for checkout repair and retry',
 
       expect(before.at(-1)).toMatchObject({ _tag: 'RunPaused' })
 
-      expect(yield* Effect.flip(withThreadLock(database, id, Effect.void))).toMatchObject({
+      expect(yield* Effect.flip(authority.withOwnership(id, () => Effect.void))).toMatchObject({
         reason: 'Busy',
       })
 

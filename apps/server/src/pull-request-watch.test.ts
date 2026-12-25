@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { PullRequestError } from '@harness/contracts/pull-request'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Exit, Fiber, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
@@ -32,7 +33,14 @@ const published = Effect.gen(function* () {
 
   github.world.set(21, pullRequest(21, 'feat/panel', head))
 
-  return { ...fixture, ...(yield* start(fixture.database, github)), cwd, head, id, github }
+  return {
+    ...fixture,
+    ...(yield* start(fixture.database, github, yield* makeThreadAuthority)),
+    cwd,
+    head,
+    id,
+    github,
+  }
 })
 
 test('shows the checkout before GitHub answers and follows the checkout while watched', () =>

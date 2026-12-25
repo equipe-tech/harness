@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem } from 'effect'
 
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -58,7 +59,10 @@ test('marks worker threads with their coordinator and lists workers in delegatio
       ])
     }
 
-    const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+    const reader = yield* WorkspaceReader.pipe(
+      Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+    )
+
     const { threads } = yield* reader.readWorkspace()
     const detail = yield* reader.GetThread({ id: coordinator })
 

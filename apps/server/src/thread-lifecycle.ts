@@ -3,6 +3,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, Latch, Layer, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -40,9 +41,12 @@ const publish = (changes: ThreadChanges) => (ids: ReadonlyArray<ThreadId>) =>
     }
   })
 
-const watchDeadlines = (database: string, changes: ThreadChanges, signal: Latch.Latch) => {
-  const store = makeThreadLifecycle(database)
-
+const watchDeadlines = (
+  database: string,
+  store: ReturnType<typeof makeThreadLifecycle>,
+  changes: ThreadChanges,
+  signal: Latch.Latch,
+) => {
   return Effect.gen(function* () {
     signal.closeUnsafe()
 
@@ -78,17 +82,17 @@ export class ThreadLifecycleStore extends Context.Service<
     update: readOnly,
   })
 
-  static readonly layer = (database: string) =>
+  static readonly layer = (database: string, authority: ThreadAuthority) =>
     Layer.effect(
       ThreadLifecycleStore,
       Effect.gen(function* () {
         const execution = yield* ThreadExecution
         const { changes } = execution
         const signal = yield* Latch.make()
-        const store = makeThreadLifecycle(database)
-        const policies = makeCompletionPolicies(database, execution, yield* PullRequests)
+        const store = makeThreadLifecycle(database, authority)
+        const policies = makeCompletionPolicies(database, authority, execution, yield* PullRequests)
 
-        yield* watchDeadlines(database, changes, signal)
+        yield* watchDeadlines(database, store, changes, signal)
 
         const maintain = (
           job: 'Interruptions' | 'Completion',
@@ -103,7 +107,7 @@ export class ThreadLifecycleStore extends Context.Service<
             Effect.forkScoped,
           )
 
-        yield* maintain('Interruptions', wakeInterrupted(database), '1 minute')
+        yield* maintain('Interruptions', wakeInterrupted(database, authority), '1 minute')
 
         yield* maintain('Completion', policies.sweep(), '5 minutes')
 

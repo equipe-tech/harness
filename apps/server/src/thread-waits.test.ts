@@ -8,6 +8,7 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Stream } from 'effect'
 
 import {
@@ -37,7 +38,7 @@ const waitAcrossRevocation = Effect.fnUntraced(function* (
   sender: ReadonlyArray<ThreadEventData>,
   recipient: ReadonlyArray<ThreadEventData> = [],
 ) {
-  const { service } = yield* makeThreadRequests(database)
+  const { service } = yield* makeThreadRequests(database, yield* makeThreadAuthority)
   const output = yield* ToolOutputSpill.pipe(Effect.provide(ToolOutputSpill.layer()))
   const revoke = yield* Effect.cached(allow(false))
   const projected: Array<ToolOutcome> = []

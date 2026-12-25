@@ -12,6 +12,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   workToolServices,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Option, Queue, Stream } from 'effect'
 
@@ -83,10 +84,13 @@ test.each([
             ]),
         })
 
+        const authority = yield* makeThreadAuthority
+
         const execution = Context.get(
           yield* Layer.build(
             threadExecutionLayer(
               database,
+              authority,
               () => connected,
               Layer.succeedContext(catalog),
               directory,
@@ -122,7 +126,7 @@ test.each([
         const first = yield* Queue.take(finished)
 
         const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
-          Effect.provide(localWorkspace(database)),
+          Effect.provide(localWorkspace(database, authority)),
         )
 
         return {
@@ -216,7 +220,7 @@ test('does not request a title when cancellation claims a queued input before mo
       ).pipe(Effect.provide(runtime))
 
       const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id })).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
       )
 
       return {

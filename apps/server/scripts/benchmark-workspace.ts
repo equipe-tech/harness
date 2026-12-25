@@ -6,6 +6,7 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { readOpenTaskRuns, ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Console, Effect, Fiber, FileSystem, Latch, Stream } from 'effect'
 import { isSqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
@@ -117,7 +118,10 @@ const latency = (values: Array<number>) => {
 }
 
 const measure = Effect.fnUntraced(function* (filename: string) {
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
+  const reader = yield* WorkspaceReader.pipe(
+    Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
+  )
+
   const samples: Array<number> = []
   const taskScans: Array<number> = []
   const warmups = 2
@@ -408,7 +412,7 @@ const measureReactive = Effect.fnUntraced(function* (filename: string, ipc: Map<
   yield* measureAppends(ipc)
 })
 
-const reactiveBenchmark = (filename: string) => {
+const reactiveBenchmark = Effect.fnUntraced(function* (filename: string) {
   const ipc = new Map<string, number>()
 
   class CountingWorker extends Worker {
@@ -429,12 +433,12 @@ const reactiveBenchmark = (filename: string) => {
     }
   }
 
-  return measureReactive(filename, ipc).pipe(
-    Effect.provide(localWorkspace(filename)),
+  return yield* measureReactive(filename, ipc).pipe(
+    Effect.provide(localWorkspace(filename, yield* makeThreadAuthority)),
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new CountingWorker(url))),
   )
-}
+})
 
 const benchmark = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

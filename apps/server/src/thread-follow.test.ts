@@ -3,7 +3,6 @@ import { expect, test } from 'bun:test'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadOutput } from '@harness/contracts/workspace-rpc'
-import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, FileSystem, Stream } from 'effect'
 
 import {
@@ -220,12 +219,10 @@ test('reports a busy thread to a follower whose resume cannot take the thread lo
 
   const refused = await run(
     Effect.gen(function* () {
-      const { id, database, execution } = yield* fixture(provider)
+      const { id, execution } = yield* fixture(provider)
       const idle = yield* Stream.runCollect(execution.follow({ id, after: 0, resume: false }))
 
-      return yield* withThreadLock(
-        database,
-        id,
+      return yield* execution.authority.withOwnership(id, () =>
         Effect.flip(Stream.runCollect(execution.follow({ id, after: idle.length, resume: true }))),
       )
     }),

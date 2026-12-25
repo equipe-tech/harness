@@ -18,8 +18,9 @@ import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { readStoredThread, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem, Option, Queue, Semaphore } from 'effect'
+import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Effect, Option, Queue, Semaphore } from 'effect'
 import type { Cause } from 'effect'
 
 type OwnerOperation<R = void> = Effect.Effect<R, ThreadStoreError | WorkspaceError>
@@ -38,18 +39,18 @@ export const registerRunOwner = Effect.fnUntraced(function* (
 ) {
   const cancellations = yield* Semaphore.make(1)
 
-  const owner: RunOwner = {
-    cancel: (runId) => loop.cancel(id, runId),
-    cancelInput: (inputId) => loop.cancelInput(id, inputId),
-    withdrawInput: (inputId) => loop.withdrawInput(id, inputId),
-    cancelAgent: (target) =>
-      cancellations.withPermit(
-        Effect.suspend((): OwnerOperation<AgentCancellationResult> =>
-          owners.get(id) === owner
-            ? loop.cancelAgent(id, target)
-            : Effect.fail(new WorkspaceError({ reason: 'Busy' })),
-        ),
+  const whileOwned = <R>(operation: OwnerOperation<R>) =>
+    cancellations.withPermit(
+      Effect.suspend((): OwnerOperation<R> =>
+        owners.get(id) === owner ? operation : Effect.fail(new WorkspaceError({ reason: 'Busy' })),
       ),
+    )
+
+  const owner: RunOwner = {
+    cancel: (runId) => whileOwned(loop.cancel(id, runId)),
+    cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
+    withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
+    cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
   }
 
   yield* Effect.addFinalizer(() => {
@@ -70,25 +71,27 @@ const cancellationError = (error: unknown) =>
 
 export const makeThreadCancellation = <A>(options: {
   readonly database: string
-  readonly fs: FileSystem.FileSystem
+  readonly authority: ThreadAuthority
   readonly owner: (id: ThreadId) => RunOwner | undefined
   readonly isRunning: (id: ThreadId) => boolean
   readonly pausedInbox: (id: ThreadId) => Queue.Queue<A, Cause.Done> | undefined
   readonly ownershipChanged: (id: ThreadId) => void
 }) => {
-  const { database, fs } = options
+  const { database, authority } = options
 
   const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, ThreadStoreError, ThreadStore>) =>
-    withThreadLock(
-      database,
-      id,
-      cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(cancellationError)),
-    ).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.catchTag('ThreadLockError', ({ reason }) =>
-        Effect.fail(new WorkspaceError({ reason })),
-      ),
-    )
+    authority
+      .withOwnership(id, () =>
+        cancel.pipe(
+          Effect.provide(ThreadStore.sqlite(database)),
+          Effect.mapError(cancellationError),
+        ),
+      )
+      .pipe(
+        Effect.catchTag('ThreadLockError', ({ reason }) =>
+          Effect.fail(new WorkspaceError({ reason })),
+        ),
+      )
 
   const withOwner = <R extends Option.Option<CancelledRun> | AgentCancellationResult>(
     id: ThreadId,
@@ -143,7 +146,7 @@ export const makeThreadCancellation = <A>(options: {
 
         const inbox = options.pausedInbox(id)
 
-        if (inbox !== undefined && Option.isSome(result)) {
+        if (inbox !== undefined && Option.isSome(result) && options.owner(id) === owner) {
           yield* Queue.end(inbox)
         }
 
