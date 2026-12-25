@@ -10,6 +10,7 @@ The local user owns the database.
 - Authorization from the database owner to change completion rules and threads.
 - The `sqlite3` command and read access to the database file.
 - The database path: `HARNESS_DATABASE`, or `~/.harness/threads.sqlite` by default.
+- Whether the older build supports thread requests. If it does not, a database that holds one needs the [backup taken before the first request](roll-back-before-thread-requests.md#back-up-before-the-first-use).
 - The newer server still running. Its browser is the only interface for these changes.
 
 ## Steps
@@ -22,12 +23,14 @@ The local user owns the database.
    ```
 
 3. Wake each unarchived thread from the Snoozed view. An archived thread keeps its snooze until someone unarchives it.
-4. Stop the server, copy the database file, and start the older server and browser together.
+4. Stop the server and copy the database file.
+5. If the older build also predates [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), follow [Restore](roll-back-before-thread-requests.md#restore) in its runbook instead of the next step. Collaboration between threads is on by default, so the database can hold requests that this build cannot read.
+6. Start the older server and browser together.
 
 ## Verify
 
 Before step 4, the query from step 2 lists only archived threads.
-After it, the older build lists the completed threads among the active ones.
+After step 6, the older build lists the completed threads among the active ones.
 
 ## Back out
 
