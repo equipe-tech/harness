@@ -455,7 +455,7 @@ test('scrolls full work on a narrow sheet, follows an append at the bottom and l
   expect(await page.evaluate('list.scrollTop')).toBe(position)
 })
 
-test('follows an append at the bottom while a step above the list shrinks', async () => {
+test('follows an append while a step above shrinks, and keeps a reader who scrolls in the same frame', async () => {
   const page = await openPage({ width: 360, height: 640, head: '<title>Shrinking step</title>' })
 
   await page.evaluate(`(() => {
@@ -476,6 +476,16 @@ test('follows an append at the bottom while a step above the list shrinks', asyn
   })()`)
 
   expect(await waitFor(page, 'moved && atEnd() && row("file-150.ts")')).toBe(true)
+
+  await page.evaluate(`requestAnimationFrame(() => {
+    list.scrollTop = list.scrollHeight / 2
+    window.place = list.scrollTop
+    document.querySelector('#append').click()
+  })`)
+
+  expect(await waitFor(page, 'row("file-151.ts") && row("file-76.ts")')).toBe(true)
+
+  expect(await page.evaluate('list.scrollTop - place')).toBe(0)
 })
 
 test('keeps the middle of a work-only worker history reachable by scrolling without the turn rail', async () => {

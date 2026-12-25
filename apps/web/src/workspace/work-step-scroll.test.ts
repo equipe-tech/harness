@@ -13,6 +13,10 @@ class StepRow {
   }
 
   getBoundingClientRect() {
+    if (!this.isConnected) {
+      return { top: 0, bottom: 0 }
+    }
+
     const above = this.list.rows.slice(0, this.list.rows.indexOf(this))
     const top = above.reduce((height, row) => height + row.height, 0) - this.list.scrollTop
 
@@ -21,7 +25,7 @@ class StepRow {
 }
 
 class StepList extends EventTarget {
-  readonly clientHeight = 100
+  clientHeight = 100
   readonly rows = [new StepRow(this, 80), new StepRow(this, 80)]
   scrollTop = 60
 
@@ -39,6 +43,18 @@ class StepList extends EventTarget {
 
   append(height: number) {
     this.rows.push(new StepRow(this, height))
+  }
+
+  resizeTail(height: number) {
+    const tail = this.rows.at(-1)
+
+    if (tail !== undefined) {
+      tail.height = height
+    }
+  }
+
+  clamp() {
+    this.scrollTop = Math.min(this.scrollTop, this.scrollHeight - this.clientHeight)
   }
 
   replaceTail(...heights: ReadonlyArray<number>) {
@@ -91,6 +107,42 @@ test('leaves a reader in place when rows change before the scroll event arrives'
   changed()
 
   expect(list.scrollTop).toBe(30)
+})
+
+test.each([
+  {
+    name: 'the last row grows',
+    change: (list: StepList) => {
+      list.resizeTail(100)
+    },
+    end: 120,
+  },
+  {
+    name: 'the last row shrinks',
+    change: (list: StepList) => {
+      list.resizeTail(50)
+    },
+    end: 70,
+  },
+  {
+    name: 'the list grows taller',
+    change: (list: StepList) => {
+      list.clientHeight = 120
+    },
+    end: 80,
+  },
+])('keeps following when $name before a new step arrives', ({ change, end }) => {
+  const { list, changed } = watchList(60)
+
+  change(list)
+
+  list.clamp()
+
+  list.append(40)
+
+  changed()
+
+  expect(list.scrollTop).toBe(end)
 })
 
 test('follows two rows replacing the old tail after the reader returns to the bottom', () => {

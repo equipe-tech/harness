@@ -4,7 +4,7 @@ import { Component, Mount } from 'effect/ui'
 import { isAtTimelineEnd } from './timeline-scroll.ts'
 
 type Row = Pick<Element, 'isConnected'> & {
-  readonly getBoundingClientRect: () => Pick<DOMRect, 'top' | 'bottom'>
+  readonly getBoundingClientRect: () => Pick<DOMRect, 'bottom'>
 }
 
 type StepViewport = EventTarget &
@@ -13,47 +13,42 @@ type StepViewport = EventTarget &
     readonly getBoundingClientRect: () => Pick<DOMRect, 'top'>
   }
 
-const edgesOf = (list: StepViewport, row: Row) => {
-  const start = list.getBoundingClientRect().top
-  const { top, bottom } = row.getBoundingClientRect()
+const belowEnd = (list: StepViewport, row: Row) =>
+  row.getBoundingClientRect().bottom - list.getBoundingClientRect().top - list.clientHeight
 
-  return { row, top: top - start, bottom: bottom - start }
-}
+const endPlace = (list: StepViewport) =>
+  isAtTimelineEnd(list)
+    ? {
+        scroll: list.scrollTop,
+        rows: Array.from(list.children, (row) => ({ row, below: belowEnd(list, row) })),
+      }
+    : undefined
 
-const placeOf = (list: StepViewport) => ({
-  scroll: list.scrollTop,
-  rows: Array.from(list.children, (row) => edgesOf(list, row)),
-})
+const readerScrolledUp = (
+  list: StepViewport,
+  { scroll, rows }: NonNullable<ReturnType<typeof endPlace>>,
+) => {
+  const held = rows.findLast(({ row }) => row.isConnected)
 
-const readerScrolledUp = (list: StepViewport, before: ReturnType<typeof placeOf>) => {
-  const held = before.rows.findLast(({ row }) => row.isConnected)
-
-  if (held === undefined || before.scroll - list.scrollTop < 1) {
-    return false
-  }
-
-  const { top, bottom } = edgesOf(list, held.row)
-
-  return Math.min(top - held.top, bottom - held.bottom) >= 1
+  return (
+    held !== undefined && scroll - list.scrollTop >= 1 && belowEnd(list, held.row) - held.below >= 1
+  )
 }
 
 export const followWorkSteps = (
   list: StepViewport,
   observeRows: (changed: () => void) => () => void,
 ) => {
-  let atEnd = isAtTimelineEnd(list)
-  let place = placeOf(list)
+  let place = endPlace(list)
 
   const scrolled = () => {
-    atEnd = isAtTimelineEnd(list)
-
-    place = placeOf(list)
+    place = endPlace(list)
   }
 
   list.addEventListener('scroll', scrolled)
 
   const disconnect = observeRows(() => {
-    if (atEnd && !readerScrolledUp(list, place)) {
+    if (place !== undefined && !readerScrolledUp(list, place)) {
       list.scrollTop = list.scrollHeight - list.clientHeight
     }
 
