@@ -130,3 +130,82 @@ test('keeps every patch with its own file when a tracked file was rewritten with
       expect(total).toBe(3)
     }),
   ))
+
+test('keeps the patches of two renames whose joined names read the same', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
+      const cwd = yield* repository(join(root, 'project'))
+
+      yield* fs.makeDirectory(join(cwd, 'x b'))
+
+      yield* fs.writeFileString(join(cwd, 'x'), 'one\ntwo\nthree\nfour\n')
+
+      yield* fs.writeFileString(join(cwd, 'x b', 'y'), 'red\ngreen\nblue\nblack\n')
+
+      yield* git(cwd, ['add', '.'])
+
+      yield* commit(cwd, 'files')
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+
+      yield* fs.makeDirectory(join(cwd, 'y b'))
+
+      yield* git(cwd, ['mv', 'x', 'y b/z'])
+
+      yield* git(cwd, ['mv', 'x b/y', 'z'])
+
+      yield* fs.writeFileString(join(cwd, 'y b', 'z'), 'one\ntwo\nthree\nfive\n')
+
+      yield* fs.writeFileString(join(cwd, 'z'), 'red\ngreen\nblue\nwhite\n')
+
+      const { files } = yield* readCheckoutDiff(cwd, 'origin', undefined)
+      const counts = { state: 'Renamed', additions: 1, deletions: 1 }
+
+      expect(files).toEqual([
+        {
+          ...counts,
+          path: 'y b/z',
+          previousPath: 'x',
+          patch: '@@ -1,4 +1,4 @@\n one\n two\n three\n-four\n+five',
+        },
+        {
+          ...counts,
+          path: 'z',
+          previousPath: 'x b/y',
+          patch: '@@ -1,4 +1,4 @@\n red\n green\n blue\n-black\n+white',
+        },
+      ])
+    }),
+  ))
+
+test('keeps the patches of two names that are not valid UTF-8', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
+      const cwd = yield* repository(join(root, 'project'))
+      const first = yield* git(cwd, ['hash-object', '-w', '--stdin'], 'ação\n')
+      const second = yield* git(cwd, ['hash-object', '-w', '--stdin'], 'second\n')
+
+      yield* git(
+        cwd,
+        ['update-index', '--index-info'],
+        `100644 ${first}\t"\\376.txt"\n100644 ${second}\t"\\377.txt"\n`,
+      )
+
+      yield* commit(cwd, 'files')
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+
+      yield* git(cwd, ['read-tree', 'HEAD~1'])
+
+      const { files } = yield* readCheckoutDiff(cwd, 'origin', undefined)
+
+      expect(files.map(({ state, patch }) => ({ state, patch }))).toEqual([
+        { state: 'Deleted', patch: '@@ -1 +0,0 @@\n-ação' },
+        { state: 'Deleted', patch: '@@ -1 +0,0 @@\n-second' },
+      ])
+    }),
+  ))

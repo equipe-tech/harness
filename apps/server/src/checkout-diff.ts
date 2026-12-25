@@ -91,30 +91,40 @@ const headerPath = (path: string) => {
   return escaped === path ? path : `"${escaped}"`
 }
 
-const patchesByHeader = (patches: string) =>
+const patchesByFile = (patches: string) =>
   new Map(
-    patches
-      .split(/(?<=\n)(?=diff --git )/u)
-      .map((patch) => [patch.slice(0, patch.indexOf('\n')), patch] as const),
+    patches.split(/(?<=\n)(?=diff --git )/u).map((patch) => {
+      const moved = /^(?:rename|copy) from (.*)\n(?:rename|copy) to (.*)$/mu.exec(patch)
+
+      return [moved ? `${moved[1]}\n${moved[2]}` : patch.slice(0, patch.indexOf('\n')), patch]
+    }),
   )
+
+const patchKey = ({ status, from, path }: RawFile) =>
+  status === 'R' || status === 'C'
+    ? `${headerPath(from)}\n${headerPath(path)}`
+    : `diff --git ${headerPath(`a/${from}`)} ${headerPath(`b/${path}`)}`
+
+const decoded = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
 
 const parseDiff = (output: string): ReadonlyArray<DiffFile> => {
   const [listed = '', ...rest] = output.split('\0\0')
-  const patches = patchesByHeader(rest.join('\0\0'))
+  const patches = patchesByFile(rest.join('\0\0'))
 
-  return rawFiles(listed).flatMap(({ status, from, path }) => {
-    const section = patches.get(`diff --git ${headerPath(`a/${from}`)} ${headerPath(`b/${path}`)}`)
+  return rawFiles(listed).flatMap((file) => {
+    const { status, from, path } = file
+    const section = patches.get(patchKey(file))
 
     if (status === 'M' && section === undefined) {
       return []
     }
 
-    const patch = status === 'T' || section === undefined ? null : hunksOf(section)
+    const patch = status === 'T' || section === undefined ? null : hunksOf(decoded(section))
 
     return [
       {
-        path,
-        ...(status === 'R' && { previousPath: from }),
+        path: decoded(path),
+        ...(status === 'R' && { previousPath: decoded(from) }),
         state: stateOf(status),
         ...countsOf(patch),
         patch,
@@ -182,16 +192,20 @@ export const readCheckoutDiff = (
     const root = (yield* readGitOutput(cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/u, '')
 
     const tracked = parseDiff(
-      yield* readGitOutput(root, [
-        ...diffArguments,
-        '--diff-filter=ACDMRT',
-        '--find-renames',
-        '--raw',
-        '--patch',
-        '-z',
-        commit,
-        '--',
-      ]),
+      yield* readGitOutput(
+        root,
+        [
+          ...diffArguments,
+          '--diff-filter=ACDMRT',
+          '--find-renames',
+          '--raw',
+          '--patch',
+          '-z',
+          commit,
+          '--',
+        ],
+        'latin1',
+      ),
     )
 
     const listed = yield* readGitOutput(root, ['ls-files', '--others', '--exclude-standard', '-z'])

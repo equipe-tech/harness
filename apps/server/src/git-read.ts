@@ -15,7 +15,7 @@ const spawnGit = (cwd: string, args: ReadonlyArray<string>) =>
     stderr: 'ignore',
   })
 
-const collect = async (child: ReturnType<typeof spawnGit>) => {
+const collect = async (child: ReturnType<typeof spawnGit>, encoding: 'utf8' | 'latin1') => {
   const chunks: Array<Uint8Array> = []
   let size = 0
 
@@ -29,7 +29,7 @@ const collect = async (child: ReturnType<typeof spawnGit>) => {
     chunks.push(chunk)
   }
 
-  return { code: await child.exited, stdout: Buffer.concat(chunks).toString('utf8') }
+  return { code: await child.exited, stdout: Buffer.concat(chunks).toString(encoding) }
 }
 
 const stop = async (child: ReturnType<typeof spawnGit>) => {
@@ -42,13 +42,17 @@ const stop = async (child: ReturnType<typeof spawnGit>) => {
   clearTimeout(forced)
 }
 
-export const readGit = (cwd: string, args: ReadonlyArray<string>) => {
+export const readGit = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  encoding: 'utf8' | 'latin1' = 'utf8',
+) => {
   const failed = (cause: unknown) => new GitFailure({ args, output: String(cause) })
 
   return Effect.acquireUseRelease(
     Effect.try({ try: () => spawnGit(cwd, args), catch: failed }),
     (child) =>
-      Effect.tryPromise({ try: () => collect(child), catch: failed }).pipe(
+      Effect.tryPromise({ try: () => collect(child, encoding), catch: failed }).pipe(
         Effect.timeoutOrElse({
           duration: timeLimit,
           orElse: () => Effect.fail(failed('Timed out')),
@@ -58,8 +62,12 @@ export const readGit = (cwd: string, args: ReadonlyArray<string>) => {
   )
 }
 
-export const readGitOutput = (cwd: string, args: ReadonlyArray<string>) =>
-  readGit(cwd, args).pipe(
+export const readGitOutput = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  encoding?: 'utf8' | 'latin1',
+) =>
+  readGit(cwd, args, encoding).pipe(
     Effect.flatMap(({ code, stdout }) =>
       code === 0
         ? Effect.succeed(stdout)
