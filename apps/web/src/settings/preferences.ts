@@ -3,7 +3,6 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
-import { CheckoutDefaults, initialCheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
@@ -55,9 +54,8 @@ export const Preferences = Schema.Struct({
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  checkoutDefaults: CheckoutDefaults.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(initialCheckoutDefaults)),
-  ),
+  startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
@@ -90,7 +88,8 @@ export const defaultPreferences: Preferences = {
   usage: defaultUsage,
   skillsInSlashMenu: true,
   escapeStopsRun: false,
-  checkoutDefaults: initialCheckoutDefaults,
+  startInNewWorktree: true,
+  startFromRemote: false,
   workDisplay: defaultWorkDisplay,
 }
 

@@ -5,7 +5,7 @@ import { switchRow } from './SwitchRow.ts'
 
 type ComposerPreferences = Pick<
   Preferences,
-  'skillsInSlashMenu' | 'escapeStopsRun' | 'checkoutDefaults'
+  'skillsInSlashMenu' | 'escapeStopsRun' | 'startInNewWorktree' | 'startFromRemote'
 >
 
 export const composerPage = <M>(
@@ -42,24 +42,16 @@ export const composerPage = <M>(
             id: 'default-new-worktree',
             title: 'New worktree',
             detail: 'Start new chats in their own worktree and keep your checkout untouched.',
-            checked: preferences.checkoutDefaults.newWorktree,
-            toggled: (newWorktree) =>
-              changed({
-                ...preferences,
-                checkoutDefaults: { ...preferences.checkoutDefaults, newWorktree },
-              }),
+            checked: preferences.startInNewWorktree,
+            toggled: (startInNewWorktree) => changed({ ...preferences, startInNewWorktree }),
           }),
           switchRow(h, {
             id: 'default-from-remote',
             title: 'Start from remote',
             detail:
               'Create worktrees from the latest remote commits when the base branch has a remote.',
-            checked: preferences.checkoutDefaults.fromRemote,
-            toggled: (fromRemote) =>
-              changed({
-                ...preferences,
-                checkoutDefaults: { ...preferences.checkoutDefaults, fromRemote },
-              }),
+            checked: preferences.startFromRemote,
+            toggled: (startFromRemote) => changed({ ...preferences, startFromRemote }),
           }),
         ),
       ),
