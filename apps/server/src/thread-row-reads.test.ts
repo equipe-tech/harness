@@ -42,14 +42,17 @@ test('one snapshot per lookup keeps the requested order, absent rows and startin
         speed: 'standard',
       }
 
+      yield* sql`CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID`
+
       yield* sql`CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, system_prompt TEXT,
-      title TEXT, model TEXT, thinking TEXT, speed TEXT, read_sequence INTEGER)`
+      title TEXT, model TEXT, thinking TEXT, speed TEXT, read_sequence INTEGER,
+      project TEXT, coordinator TEXT, account TEXT, archived_at INTEGER, pinned_at INTEGER)`
 
-      yield* sql`CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT)`
+      yield* sql`CREATE TABLE thread_starts (id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT, revision INTEGER)`
 
-      yield* sql`INSERT INTO thread_starts VALUES (${opening}, ${JSON.stringify(request)}, 42, NULL)`
+      yield* sql`INSERT INTO thread_starts VALUES (${opening}, ${JSON.stringify(request)}, 42, NULL, 0)`
 
-      yield* sql`INSERT INTO threads VALUES
+      yield* sql`INSERT INTO threads (id, cwd, system_prompt, title, model, thinking, speed, read_sequence) VALUES
       (${a}, '/a', '', 'First', 'a', 'low', 'standard', 2),
       (${z}, '/z', '', 'Last', 'z', 'high', 'standard', 7),
       (${opening}, '/', '', '', '', '', '', 0),

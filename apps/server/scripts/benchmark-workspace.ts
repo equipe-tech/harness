@@ -53,8 +53,10 @@ const seed = (filename: string) => {
 
   database.exec(`
     PRAGMA journal_mode = WAL;
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
     CREATE TABLE threads (
-      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER NOT NULL DEFAULT 0
+      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER NOT NULL DEFAULT 0,
+      project TEXT, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
     ) WITHOUT ROWID;
     CREATE TABLE thread_events (
       thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -62,7 +64,7 @@ const seed = (filename: string) => {
   `)
 
   const insertThread = database.prepare(
-    "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 0)",
+    "INSERT INTO threads (id, cwd, model, thinking, read_sequence) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 0)",
   )
 
   const insertEvent = database.prepare('INSERT INTO thread_events VALUES (?, ?, ?, ?)')

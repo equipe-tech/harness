@@ -88,37 +88,6 @@ const waitForRequest = Effect.fnUntraced(function* (
   return []
 })
 
-const requireDelivery = (
-  execution: ThreadExecution['Service'],
-  creation: ThreadCreation['Service'],
-): DeliveryServices => {
-  const { submitAgent, agentBusy, cancelAgent, resumeAgent, resumeAcceptedAgent, changes } =
-    execution
-
-  const { placeAgent } = creation
-
-  if (
-    !submitAgent ||
-    !agentBusy ||
-    !cancelAgent ||
-    !resumeAgent ||
-    !resumeAcceptedAgent ||
-    !placeAgent
-  ) {
-    throw new Error('Thread coordination needs a writable server.')
-  }
-
-  return {
-    submitAgent,
-    agentBusy,
-    cancelAgent,
-    resumeAgent,
-    resumeAcceptedAgent,
-    changes,
-    place: placeAgent,
-  }
-}
-
 const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, project: string) => {
   let sender = 0
   let total = 0
@@ -252,7 +221,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (database: string)
 
   const connect = Effect.gen(function* () {
     const execution = yield* ThreadExecution
-    const services = requireDelivery(execution, yield* ThreadCreation)
+    const services = { ...execution, place: (yield* ThreadCreation).placeAgent }
 
     const operations = makeCoordinationOperations(
       database,

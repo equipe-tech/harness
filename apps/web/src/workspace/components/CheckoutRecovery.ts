@@ -8,9 +8,9 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
 import { inputClass } from '#components/Input'
 
 import {
@@ -174,51 +174,40 @@ const confirmation = (h: H, model: Review) => {
   const { source, report } = model
   const pending = model._tag === 'Repairing'
 
-  return AlertDialog(h, {
+  return dialogFrame(h, {
     key: 'confirm-repair',
-    props: { open: true },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => CheckoutRecoveryMessage.CancelledRepair(),
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div.class('dialog-host').children(
-        dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class('dialog-backdrop')),
-          dialog.viewport(h.div.class('dialog-viewport checkout-viewport')).children(
-            dialog.popup(h.div.class('dialog')).children(
-              h.div
-                .class('dialog-header')
-                .children(
-                  dialog.title(h.h2.class('dialog-title')).children(labels[source] + '?'),
-                  dialog
-                    .description(h.p.class('dialog-description'))
-                    .children(descriptions[source]),
-                ),
-              repairDetails(h, model),
-              h.div.class('dialog-footer').children(
-                h.div.attr('role', 'status').children(pending && 'Applying repair…'),
-                h.div.class('dialog-actions').children(
-                  dialog
-                    .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-                    .disabled(pending)
-                    .children('Cancel'),
-                  h.button
-                    .class(buttonClass({}))
-                    .attr('type', 'button')
-                    .disabled(pending || !actionFor(model))
-                    .on(
-                      'click',
-                      CheckoutRecoveryMessage.ConfirmedRepair({
-                        source,
-                        revision: report.revision,
-                      }),
-                    )
-                    .children('Confirm ', source.toLowerCase()),
-                ),
-              ),
-            ),
+    role: 'alertdialog',
+    open: true,
+    closed: CheckoutRecoveryMessage.CancelledRepair(),
+    viewportClass: 'checkout-viewport',
+    popup: (dialog) =>
+      dialog.popup(h.div.class('dialog')).children(
+        h.div
+          .class('dialog-header')
+          .children(
+            dialog.title(h.h2.class('dialog-title')).children(labels[source] + '?'),
+            dialog.description(h.p.class('dialog-description')).children(descriptions[source]),
+          ),
+        repairDetails(h, model),
+        h.div.class('dialog-footer').children(
+          h.div.attr('role', 'status').children(pending && 'Applying repair…'),
+          h.div.class('dialog-actions').children(
+            dialog
+              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
+              .disabled(pending)
+              .children('Cancel'),
+            h.button
+              .class(buttonClass({}))
+              .attr('type', 'button')
+              .disabled(pending || !actionFor(model))
+              .on(
+                'click',
+                CheckoutRecoveryMessage.ConfirmedRepair({
+                  source,
+                  revision: report.revision,
+                }),
+              )
+              .children('Confirm ', source.toLowerCase()),
           ),
         ),
       ),

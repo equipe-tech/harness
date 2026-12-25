@@ -40,7 +40,7 @@ export class ThreadCreation extends Context.Service<
   ThreadCreation,
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
-    readonly placeAgent?: (
+    readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
       title: string,
@@ -51,6 +51,7 @@ export class ThreadCreation extends Context.Service<
 >()('@harness/server/ThreadCreation') {
   static readonly readOnly = Layer.succeed(ThreadCreation, {
     create: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    placeAgent: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     ensureReady: () => Effect.void,
   })
 }

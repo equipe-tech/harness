@@ -61,10 +61,6 @@ export const deliveryFixture = (
 
     const { submitAgent, agentBusy, resumeAgent, cancelAgent, resumeAcceptedAgent } = execution
 
-    if (!submitAgent || !agentBusy || !cancelAgent || !resumeAgent || !resumeAcceptedAgent) {
-      return yield* Effect.die('Agent delivery unavailable')
-    }
-
     const released = pollUntil(
       Effect.sync(() => agentBusy(id)),
       (busy) => !busy,

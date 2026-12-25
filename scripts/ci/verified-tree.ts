@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { lstat, mkdir, readFile, readlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
@@ -121,13 +121,13 @@ const run = async (command: ReadonlyArray<string>) => {
 }
 
 const verify = async (command: ReadonlyArray<string>) => {
-  if (process.env.CI || process.env.HARNESS_FRESH_CHECKS) {
+  if (process.env.CI) {
     return await run(command)
   }
 
   const before = await takeSnapshot(command).catch(warn)
 
-  if (before !== undefined && existsSync(before.record)) {
+  if (!process.env.HARNESS_FRESH_CHECKS && before !== undefined && existsSync(before.record)) {
     console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
 
     return 0
@@ -135,8 +135,10 @@ const verify = async (command: ReadonlyArray<string>) => {
 
   const exitCode = await run(command)
 
-  if (exitCode === 0 && before !== undefined) {
-    await recordPass(command, before).catch(warn)
+  if (before !== undefined) {
+    await (exitCode === 0 ? recordPass(command, before) : rm(before.record, { force: true })).catch(
+      warn,
+    )
   }
 
   return exitCode

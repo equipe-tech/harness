@@ -24,7 +24,7 @@ import type { NewProjectJob, NewProjectQueries } from '../new-project-state.ts'
 import { AddProject } from '../project-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { accountArgs, signedInLogin } from '../project-github.ts'
-import { addFailureText, targetInspection } from '../project-paths.ts'
+import { addFailureText } from '../project-paths.ts'
 import { newProjectDialog } from './new-project-view.ts'
 
 const queries = {
@@ -50,7 +50,9 @@ const queries = {
     },
   },
   target: {
-    ...targetInspection,
+    query: InspectProjectTarget,
+    dropPrevious: true as const,
+    debounce: '120 millis' as const,
     args: ({
       model,
       queries: loaded,

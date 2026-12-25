@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { changedSince, selectTests } from './select-tests.ts'
+import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
+import { runUnpassedTests } from './test-passes.ts'
 import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -79,7 +80,24 @@ export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
-const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
+export const testCommand = (args: ReadonlyArray<string>) => [
+  process.execPath,
+  'test',
+  '--parallel',
+  '--isolate=modules',
+  '--randomize',
+  ...args,
+]
+
+const spawnTests = (args: ReadonlyArray<string>, extraEnv: Readonly<Record<string, string>>) =>
+  Bun.spawn(testCommand(args), {
+    cwd: root,
+    env: { ...process.env, ...extraEnv },
+    stdio: ['inherit', 'inherit', 'inherit'],
+  }).exited
+
+const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<number> => {
+  const index = shard ?? '1'
   const base = process.env.SELECT_BASE_SHA
 
   const selection = selectTests(
@@ -87,84 +105,96 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
     base === undefined || base === '' ? undefined : changedSince(base),
   )
 
-  const files = assignShards(selection.files, await readDurations(), Number(total))[
+  const assigned = assignShards(selection.files, await readDurations(), Number(total))[
     Number(index) - 1
   ]
 
-  if (files === undefined) {
+  if (assigned === undefined) {
     throw new Error(`Shard ${index} is outside 1..${total}`)
   }
 
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
 
-  const prepareOutput = async () => {
+  const prepareOutput = async (reported: ReadonlyArray<string>) => {
     await mkdir(output, { recursive: true })
 
     await rm(report, { force: true })
 
-    await writeFile(
-      join(output, 'selection.txt'),
-      selection.files.map((file) => `${file}\n`).join(''),
-    )
+    await writeFile(join(output, 'selection.txt'), reported.map((file) => `${file}\n`).join(''))
   }
 
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
   console.log(
-    `Shard ${index}/${total} runs ${String(files.length)} of ${String(selection.files.length)} file(s).`,
+    `Shard ${index}/${total} has ${String(assigned.length)} of ${String(selection.files.length)} file(s).`,
   )
 
-  if (files.length === 0) {
-    await prepareOutput()
+  if (assigned.length === 0) {
+    await prepareOutput(selection.files)
 
     return 0
   }
 
-  const runCommand = async (extraEnv: Readonly<Record<string, string>>) => {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        '--reporter=junit',
-        `--reporter-outfile=${report}`,
-        ...files.map((file) => `./${file}`),
-      ],
-      {
-        cwd: root,
-        env: { ...process.env, ...extraEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
-    )
+  const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) => {
+    const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+      spawnTests(
+        ['--reporter=junit', `--reporter-outfile=${report}`, ...files.map((file) => `./${file}`)],
+        extraEnv,
+      )
 
-    return await child.exited
+    return withSlotForFiles(files, async () => {
+      await prepareOutput(reported)
+
+      return await (suite === 'browser'
+        ? withTemporaryFiles(runFiles)
+        : withBundledWorkers(runFiles))
+    })
   }
 
-  return withSlotForFiles(files, async () => {
-    await prepareOutput()
+  if (shard !== undefined) {
+    return await runAndReport(assigned, selection.files)
+  }
 
-    return await (suite === 'browser'
-      ? withTemporaryFiles(runCommand)
-      : withBundledWorkers(runCommand))
+  let ran = false
+
+  const exitCode = await runUnpassedTests([{ suite, files: assigned }], (files) => {
+    ran = true
+
+    return runAndReport(files, files)
   })
+
+  if (!ran) {
+    await prepareOutput([])
+  }
+
+  return exitCode
 }
 
-const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
-  withBundledWorkers(async (workerEnv) => {
-    const child = Bun.spawn(
-      [process.execPath, 'test', '--parallel', '--isolate=modules', '--randomize', ...args],
-      {
-        cwd: root,
-        env: { ...process.env, ...workerEnv },
-        stdio: ['inherit', 'inherit', 'inherit'],
-      },
-    )
+const runDirect = (args: ReadonlyArray<string>) =>
+  withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
 
-    return await child.exited
-  })
+const bunTestFiles = ['*{.,_}{test,spec}', '.*{.,_}{test,spec}', '.test', '.spec'].map(
+  (name) => new Bun.Glob(`**/${name}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`),
+)
+
+const hasUnselectedTests = (selected: ReadonlySet<string>) =>
+  bunTestFiles
+    .flatMap((glob) => [...glob.scanSync({ cwd: root })])
+    .some((path) => !/(?:^repos|(?:^|\/)node_modules)\//u.test(path) && !selected.has(path))
+
+const runAll = async (): Promise<number> => {
+  const suites = allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files }))
+  const selected = new Set(suites.flatMap(({ files }) => files))
+
+  if (hasUnselectedTests(selected)) {
+    return await runUnpassedTests(suites, () => withTestSlot(() => runDirect([])), false)
+  }
+
+  return await runUnpassedTests(suites, (files) =>
+    withSlotForFiles(files, () => runDirect(files.map((file) => `./${file}`))),
+  )
+}
 
 const namesFiles = (args: ReadonlyArray<string>) =>
   parseArgs({
@@ -191,6 +221,8 @@ if (import.meta.main) {
 
   if (isSuite(first)) {
     process.exitCode = await runSuite(first, index, total)
+  } else if (args.length === 0) {
+    process.exitCode = await runAll()
   } else {
     process.exitCode = await (namesFiles(args)
       ? runDirect(args)

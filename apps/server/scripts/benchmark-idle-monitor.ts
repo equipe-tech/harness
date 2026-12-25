@@ -16,8 +16,12 @@ const benchmark = Effect.gen(function* () {
   using external = new Database(filename)
 
   external.exec(`
-    CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, title TEXT);
-    INSERT INTO threads VALUES ('one', '/repo', 'model', 'medium', 0, 'Initial');
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, title TEXT,
+      project TEXT, coordinator TEXT, archived_at INTEGER, pinned_at INTEGER
+    );
+    INSERT INTO threads (id, cwd, model, thinking, read_sequence, title) VALUES ('one', '/repo', 'model', 'medium', 0, 'Initial');
     CREATE TABLE unrelated (value INTEGER);
   `)
 

@@ -12,7 +12,7 @@ import { icon } from '#components/Icon'
 
 import { GetStorage } from '../../queries/GetStorage.ts'
 import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { settingsSelectRow } from './SettingsSelect.ts'
 import { canClean, sameTarget, storageUsage } from './StorageUsage.ts'
 import { switchRow } from './SwitchRow.ts'
 
@@ -122,38 +122,22 @@ const policySection = (h: H, model: Model, report: StorageReport, disabled: bool
             h.span.class('settings-row-detail').attr('role', 'status').children('Saving…'),
         ),
       h.div.class('settings-rows').children(
-        h.div.class('settings-row').children(
-          h.div
-            .class('settings-row-text')
-            .children(
-              h.span
-                .class('settings-row-title')
-                .attr('id', 'storage-retention')
-                .children('Automatic cleanup'),
-              h.span
-                .class('settings-row-detail')
-                .attr('id', 'storage-retention-detail')
-                .children(
-                  'By default, eligible worktrees are removed immediately after archive. Choose Keep to turn off automatic cleanup.',
-                ),
-            ),
-          settingsSelect(h, Retention, {
-            key: 'storage-retention',
-            labelledBy: 'storage-retention',
-            describedBy: 'storage-retention-detail',
-            open: model.open && !disabled,
-            disabled,
-            value: String(hours),
-            items: periods,
-            changedOpen: (open) => StoragePageMessage.ChangedMenu({ open }),
-            picked: (value) =>
-              StoragePageMessage.EditedPolicy({
-                change: {
-                  hours: RetentionHours.literals.find((item) => String(item) === value) ?? hours,
-                },
-              }),
-          }),
-        ),
+        settingsSelectRow(h, 'Automatic cleanup', Retention, {
+          key: 'storage-retention',
+          detail:
+            'By default, eligible worktrees are removed immediately after archive. Choose Keep to turn off automatic cleanup.',
+          open: model.open && !disabled,
+          disabled,
+          value: String(hours),
+          items: periods,
+          changedOpen: (open) => StoragePageMessage.ChangedMenu({ open }),
+          picked: (value) =>
+            StoragePageMessage.EditedPolicy({
+              change: {
+                hours: RetentionHours.literals.find((item) => String(item) === value) ?? hours,
+              },
+            }),
+        }),
         switchRow(h, {
           id: 'storage-snapshots',
           title: 'Snapshot changes',

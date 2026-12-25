@@ -61,8 +61,7 @@ const threadQueries = (
 ) => {
   const columns = savedColumns(sql, tables)
 
-  const { project, projectName, readSequence, coordinator, account, archivedAt, recordedAt } =
-    columns
+  const { project, projectName, recordedAt } = columns
 
   const lastSequence = tables.events
     ? sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = t.id)`
@@ -72,12 +71,12 @@ const threadQueries = (
     ? sql`(SELECT text FROM (${firstAcceptedInput(sql, sql`t.id`)}))`
     : sql`NULL`
 
-  const title = sql`COALESCE(${columns.savedTitle}, ${derivedTitle})`
+  const title = sql`COALESCE(t.title, ${derivedTitle})`
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
-    ${readSequence} AS readSequence, ${coordinator} AS coordinator, ${archivedAt} AS archivedAt,
-    ${columns.pinnedAt} AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle
+    t.read_sequence AS readSequence, t.coordinator, t.archived_at AS archivedAt,
+    t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -129,7 +128,7 @@ const threadQueries = (
     Result: ThreadStart,
     execute: (ids) => sql`
       SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
-        ${tables.startRevision ? sql`s.revision` : sql`0`} AS revision,
+        s.revision,
         ${columns.start.projectName} AS projectName
       FROM thread_starts s WHERE ${ids === undefined ? columns.start.listed : sql`s.id IN ${sql.in(ids)}`}
     `,
@@ -172,7 +171,7 @@ const threadQueries = (
   const find = SqlSchema.findAll({
     Request: Schema.Array(ThreadId),
     Result: SavedThread,
-    execute: (ids) => sql`SELECT ${threadFields}, t.speed, ${account} AS account,
+    execute: (ids) => sql`SELECT ${threadFields}, t.speed, t.account,
       ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
@@ -190,7 +189,7 @@ const threadQueries = (
       runEvents: Schema.String,
     }),
     execute: (ids) => sql`
-      SELECT t.id, t.cwd, t.model, t.thinking, t.speed, ${coordinator} AS coordinator,
+      SELECT t.id, t.cwd, t.model, t.thinking, t.speed, t.coordinator,
         ${lastSequence} AS sequence, ${runEvents} AS runEvents
       FROM threads t WHERE t.id IN ${sql.in(ids)}
     `,
@@ -200,10 +199,10 @@ const threadQueries = (
     Request: Schema.Array(ThreadId),
     Result: Schema.Struct({ ...SavedRevision.fields, id: ThreadId, cwd: ThreadRow.fields.cwd }),
     execute: (ids) =>
-      sql`SELECT t.id, ${lastSequence} AS sequence, ${readSequence} AS readSequence, t.cwd, t.model, t.thinking,
-        t.speed, ${account} AS account, ${archivedAt} AS archivedAt,
+      sql`SELECT t.id, ${lastSequence} AS sequence, t.read_sequence AS readSequence, t.cwd, t.model, t.thinking,
+        t.speed, t.account, t.archived_at AS archivedAt,
         ${columns.resume} AS resume,
-        ${columns.savedTitle} AS savedTitle, ${columns.pinnedAt} AS pinnedAt,
+        t.title AS savedTitle, t.pinned_at AS pinnedAt,
         ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
         ${projectName} AS projectName
         FROM threads t WHERE t.id IN ${sql.in(ids)}`,
@@ -214,7 +213,7 @@ const threadQueries = (
     previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
       threadAlertPreviews(
         sql,
-        sql`${columns.listed} AND ${submitted} AND ${coordinator} IS NULL AND ${archivedAt} IS NULL`,
+        sql`${columns.listed} AND ${submitted} AND t.coordinator IS NULL AND t.archived_at IS NULL`,
         lifecycleTable,
       )(keys),
     list,

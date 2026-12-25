@@ -39,10 +39,7 @@ const report = (action: Action) => ({
 const DownloadMessageFile = Command.make(
   'workspace/DownloadMessageFile',
   { args: { file: Schema.instanceOf(File) } },
-  ({ file }) =>
-    typeof URL.createObjectURL === 'function'
-      ? HtmlFiles.download(file).pipe(Effect.as(settled('Download', true)))
-      : Effect.succeed(settled('Download', false)),
+  ({ file }) => HtmlFiles.download(file).pipe(Effect.as(settled('Download', true))),
 )
 
 const labels = {

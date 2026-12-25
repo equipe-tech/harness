@@ -20,7 +20,7 @@ type TreeView = {
   readonly conversations: ReadonlyMap<string, number>
 }
 
-const stateLetters: Record<DiffFile['state'], string> = {
+export const stateLetters: Record<DiffFile['state'], string> = {
   Added: 'A',
   Modified: 'M',
   Deleted: 'D',
