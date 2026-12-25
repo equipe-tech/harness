@@ -1,6 +1,5 @@
 import type { ToolDefinition } from '@harness/agent-loop/tool-registry'
 import type { ImageMediaType } from '@harness/contracts/input-attachment'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Option } from 'effect'
 import type { Schema } from 'effect'
 
@@ -52,28 +51,6 @@ type McpAction =
 
 const rpcReply = ({ requestId, id }: Address, result: Schema.Json) =>
   controlResponseLine(requestId, { mcp_response: { jsonrpc: '2.0', id, result } })
-
-export const toolResult = (outcome: ToolOutcome) => {
-  switch (outcome._tag) {
-    case 'Completed':
-      return {
-        text:
-          typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content),
-        isError: false,
-      }
-    case 'Failed':
-      return { text: outcome.message, isError: true }
-    case 'Cancelled':
-      return { text: 'The tool call was cancelled.', isError: true }
-    case 'NotRunAfterRestart':
-      return { text: 'Restart stopped the tool before it ran.', isError: true }
-    case 'InterruptedByRestart':
-      return {
-        text: 'Restart interrupted the tool. It may have partly run, and a command process may still be running.',
-        isError: true,
-      }
-  }
-}
 
 export const toolReply = (
   address: Address,

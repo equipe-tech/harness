@@ -1,3 +1,4 @@
+import { toolResult } from '@harness/agent-loop/event-text'
 import type { RequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import type { ToolCallId } from '@harness/contracts/ids'
@@ -10,7 +11,7 @@ import type {
   UserBlock,
   UserContent,
 } from './cli-protocol.ts'
-import { replayToolName, toolResult } from './mcp-inband.ts'
+import { replayToolName } from './mcp-inband.ts'
 import type { ToolResult, UserMessage } from './session-plan.ts'
 
 type ReplayFrame =
