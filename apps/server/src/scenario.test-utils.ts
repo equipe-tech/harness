@@ -2,7 +2,9 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
@@ -132,3 +134,18 @@ export const runShell = (command: string, cwd: string) =>
 
     return { code: await child.exited, stderr: await child.stderr.text() }
   })
+
+export const startedInput = (
+  inputId: InputId,
+  runId: RunId,
+): readonly [ThreadEventData, ThreadEventData] => [
+  {
+    _tag: 'InputQueued',
+    inputId,
+    text: 'Start',
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', inputId, runId },
+]

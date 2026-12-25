@@ -9,7 +9,7 @@ import { Deferred, Effect, Fiber } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { makeExecutionCount } from './execution-count.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test.each([
@@ -32,17 +32,7 @@ test.each([
           const store = yield* ThreadStore
           const inputId = InputId.make('live')
 
-          yield* store.appendBatch(id, [
-            {
-              _tag: 'InputQueued',
-              inputId,
-              text: 'Start',
-              delivery: 'Interrupt',
-              attachments: [],
-              mentions: [],
-            },
-            { _tag: 'InputAccepted', inputId, runId: RunId.make('active') },
-          ])
+          yield* store.appendBatch(id, startedInput(inputId, RunId.make('active')))
 
           const entered = yield* Deferred.make<void>()
           const release = yield* Deferred.make<void>()
@@ -106,17 +96,7 @@ test('a local run refreshes after a counter reset and after its owner exits with
         const store = yield* ThreadStore
         const inputId = InputId.make('live')
 
-        yield* store.appendBatch(id, [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: 'Start',
-            delivery: 'Interrupt',
-            attachments: [],
-            mentions: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId: RunId.make('active') },
-        ])
+        yield* store.appendBatch(id, startedInput(inputId, RunId.make('active')))
 
         yield* storage.reader.reserve
 
