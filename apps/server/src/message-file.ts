@@ -14,6 +14,7 @@ import { Mime } from 'effect/http'
 import { within } from './checkout-access.ts'
 import { checkDesktopReport, desktopRevealPath, readDesktopReport } from './desktop-report.ts'
 import { openNoFollow, readFilePrefix } from './no-follow-file.ts'
+import { catalogThread } from './project-folders.ts'
 import { existingWorktree } from './thread-creation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -281,13 +282,7 @@ export const makeMessageFiles = (
       use: (file: OpenFile) => Effect.Effect<A, WorkspaceError, Scope.Scope>,
     ) =>
       Effect.gen(function* () {
-        const thread = yield* catalog.find(id).pipe(Effect.mapError(unavailable))
-
-        if (Option.isNone(thread)) {
-          return yield* denied()
-        }
-
-        const { cwd, project } = thread.value
+        const { cwd, project } = yield* catalogThread(catalog, id)
         const target = yield* allowedPath(database, roots, id, cwd, path)
         const file = openMessageFile(fs, target).pipe(Effect.flatMap(use))
 

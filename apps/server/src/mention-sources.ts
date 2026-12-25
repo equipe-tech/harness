@@ -9,7 +9,7 @@ import { branchRemote } from './branch-remote.ts'
 import { branchLocation } from './existing-branch.ts'
 import { branchFiles, branchNamespace, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
-import { listedProject } from './project-folders.ts'
+import { catalogThread, listedProject } from './project-folders.ts'
 import { committedBase } from './remote-base.ts'
 import { listSkills, personalSkills, skillsFrom } from './skills.ts'
 import { existingWorktree } from './thread-creation.ts'
@@ -132,13 +132,7 @@ export const mentionSourcesLayer = (home: string) =>
       const selected = ({ scope, query }: SearchFiles) =>
         Effect.gen(function* () {
           if (scope._tag === 'Thread') {
-            const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
-
-            if (Option.isNone(found)) {
-              return yield* new WorkspaceError({ reason: 'NotFound' })
-            }
-
-            const { cwd, project } = found.value
+            const { cwd, project } = yield* catalogThread(catalog, scope.id)
 
             return project === null || project === cwd
               ? yield* inDirectory(cwd, query)
@@ -169,12 +163,7 @@ export const mentionSourcesLayer = (home: string) =>
       const skillDirectory = (scope: ListSkills['scope']) =>
         Effect.gen(function* () {
           if (scope._tag === 'Thread') {
-            const found = yield* catalog.find(scope.id).pipe(Effect.mapError(unavailable))
-
-            return yield* Option.match(found, {
-              onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-              onSome: ({ cwd }) => Effect.succeed(cwd),
-            })
+            return (yield* catalogThread(catalog, scope.id)).cwd
           }
 
           yield* listedProject(catalog, scope.project)
