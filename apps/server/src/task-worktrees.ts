@@ -17,6 +17,7 @@ import {
   lostLink,
   presentWorktree,
   refusedWorktree,
+  rereadRegistrations,
 } from './task-allocation.ts'
 import { isolatedPrompt } from './task-prompt.ts'
 import {
@@ -36,8 +37,6 @@ import {
 import { makeTaskStarts } from './task-start.ts'
 import type { TaskWorktree } from './task-start.ts'
 import { savedEvents } from './thread-attempt.ts'
-
-const concurrentSetups = 8
 
 const unclean = (path: string) => (error: unknown) =>
   Effect.logWarning('Could not clean up a task worktree.', { path, error })
@@ -60,9 +59,6 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     (worker: ThreadId) =>
     <A, E>(work: Effect.Effect<A, E>) =>
       Effect.scoped(Effect.flatMap(RcMap.get(turns, worker), (turn) => turn.withPermit(work)))
-
-  const checks = yield* Semaphore.make(concurrentSetups)
-  const setups = yield* Semaphore.make(concurrentSetups)
 
   const saved = Effect.fnUntraced(function* (worker: ThreadId) {
     const row = yield* catalog.taskWorktrees.find(worker)
@@ -92,7 +88,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
   })
 
   const ensure = Effect.fnUntraced(function* (row: TaskWorktree) {
-    const state = yield* checks.withPermit(inspect(row))
+    const state = yield* inspect(row)
 
     if (state === 'Foreign') {
       return yield* onDisk(refusedWorktree(row))
@@ -110,7 +106,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       yield* discardAllocation(row, state)
     }
 
-    yield* setups.withPermit(onDisk(createAllocation(row, row.head)))
+    yield* onDisk(createAllocation(row, row.head))
 
     yield* fs.makeDirectory(join(row.path, row.prefix), { recursive: true })
 
@@ -232,7 +228,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       'worktree',
       'remove',
       row.path,
-    ])
+    ]).pipe(rereadRegistrations)
 
     yield* catalog.taskWorktrees.setReady(row.worker, false)
   })
@@ -429,7 +425,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
       }),
     begin: (coordinator: ThreadId, task: DelegatedTask, call: Parameters<typeof starts.start>[1]) =>
       Effect.gen(function* () {
-        const row = yield* checks.withPermit(saved(task.worker))
+        const row = yield* saved(task.worker)
 
         return yield* onDisk(starts.start(row, call, prepare(coordinator, row, task)))
       }).pipe(serialized(task.worker)),

@@ -3,8 +3,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Stream } from 'effect'
 
@@ -18,6 +17,7 @@ import {
 import { git } from './git-checkout.ts'
 import {
   capture,
+  createThread,
   pollUntil,
   resultOf,
   run,
@@ -161,6 +161,63 @@ test('gives each isolated worker its own worktree and returns each result with i
       expect(yield* fs.readFileString(join(worktree(first), 'shared.txt'))).toBe('first\n')
       expect(yield* fs.readFileString(join(worktree(second), 'shared.txt'))).toBe('second\n')
       expect(results(yield* harnessRefs(root))).toHaveLength(2)
+    }),
+  )
+})
+
+test('replies to a coordinator and cancels another while eight checkout hooks are stuck', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const stuck = Array.from({ length: 8 }, (_, index) => `Wait ${index}.`)
+
+  const provider = teamProvider(
+    [
+      () => isolated(...stuck),
+      () => Stream.make(toolCall('delegate', 'read', { task: 'Read.' }), responseEnded('ToolUse')),
+      untilSettled(continued),
+      untilSettled(continued),
+    ],
+    { 'Read.': [says('Read it.')] },
+  )
+
+  await run(
+    Effect.gen(function* () {
+      const { database, id, cwd, root, home, fs } = yield* project
+      const held = join(root, '.git/held')
+      const log = join(root, '.git/hooks.log')
+      const hook = join(root, '.git/hooks/post-checkout')
+
+      yield* fs.writeFileString(held, '')
+
+      yield* fs.writeFileString(log, '')
+
+      yield* fs.writeFileString(
+        hook,
+        `#!/bin/sh\necho started >> '${log}'\nwhile [ -e '${held}' ]; do sleep 0.05; done\necho finished >> '${log}'\n`,
+      )
+
+      yield* fs.chmod(hook, 0o755)
+
+      const steps = fs.readFileString(log).pipe(Effect.map((text) => text.split('\n').slice(0, -1)))
+      const other = yield* createThread(database, cwd)
+      const execution = yield* serve(database, provider, home)
+
+      yield* execution.submit({ id, inputId: InputId.make('isolate'), text: 'Isolate.' })
+
+      yield* pollUntil(steps, (lines) => lines.length === 8)
+
+      yield* execution.submit({ id: other, inputId: InputId.make('share'), text: 'Share.' })
+
+      expect(report(yield* Deferred.await(continued), 'read')).toContain('Read it.')
+
+      yield* execution.cancel(id, provider.requestAt(0).runId)
+
+      expect(yield* steps).toEqual(Array.from({ length: 8 }, () => 'started'))
+
+      yield* fs.remove(held)
+
+      yield* pollUntil(steps, (lines) => lines.length === 16)
+
+      expect(stuck.map(provider.worker)).toEqual(stuck.map(() => ThreadId.make('unknown')))
     }),
   )
 })
