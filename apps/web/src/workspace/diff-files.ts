@@ -1,4 +1,5 @@
 import type { DiffFile, PullRequestActivity } from '@harness/contracts/pull-request-detail'
+import { Function } from 'effect'
 
 import { rowLimit } from './diff-lines.ts'
 import { foldOf, isViewed } from './pull-request-page.ts'
@@ -83,21 +84,9 @@ export const openConversationCounts = (
   return counts
 }
 
-const lineCounts = new WeakMap<DiffFile, number>()
-
-export const lineCount = (file: DiffFile) => {
-  const cached = lineCounts.get(file)
-
-  if (cached !== undefined) {
-    return cached
-  }
-
-  const count = file.patch === null ? 0 : file.patch.split('\n').length
-
-  lineCounts.set(file, count)
-
-  return count
-}
+export const lineCount = Function.memoize(({ patch }: DiffFile) =>
+  patch === null ? 0 : patch.split('\n').length,
+)
 
 export const fittingFiles = (files: ReadonlyArray<DiffFile>): ReadonlyArray<string> => {
   const paths: Array<string> = []

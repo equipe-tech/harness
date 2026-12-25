@@ -25,19 +25,14 @@ const checkName = <M>(h: Html.H<M>, { name, url }: PullRequestCheck) =>
         .attrs({ ...outbound, href: url, title: name })
         .children(name)
 
-export const worstCheck = (checkRuns: ReadonlyArray<PullRequestCheck>) => {
-  const has = (wanted: PullRequestCheck['state']) => checkRuns.some(({ state }) => state === wanted)
+const ranked = (checkRuns: ReadonlyArray<PullRequestCheck>) =>
+  checkRuns.toSorted((a, b) => checkStates[a.state].rank - checkStates[b.state].rank)
 
-  if (has('Failing')) {
-    return 'Failing'
-  }
-
-  if (has('Pending')) {
-    return 'Pending'
-  }
-
-  return has('Passing') ? 'Passing' : 'Skipped'
-}
+export const worstCheck = (checkRuns: ReadonlyArray<PullRequestCheck>) =>
+  checkRuns.reduce<PullRequestCheck['state']>(
+    (worst, { state }) => (checkStates[state].rank < checkStates[worst].rank ? state : worst),
+    'Skipped',
+  )
 
 const barStates = ['Failing', 'Pending', 'Skipped', 'Passing'] as const
 
@@ -72,22 +67,20 @@ export const checkRows = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestC
   h.ul
     .class('check-list')
     .children(
-      checkRuns
-        .toSorted((a, b) => checkStates[a.state].rank - checkStates[b.state].rank)
-        .map((check, index) =>
-          h.li
-            .key(`${index}-${check.name}`)
-            .children(
-              h.span
-                .class('check-state')
-                .attr('data-check', check.state)
-                .children(icon(h, checkStates[check.state].icon)),
-              h.span.class('visually-hidden').children(`${checkStates[check.state].label}: `),
-              checkName(h, check),
-              check.seconds !== undefined &&
-                h.span.class('check-duration').children(durationLabel(check.seconds)),
-            ),
-        ),
+      ranked(checkRuns).map((check, index) =>
+        h.li
+          .key(`${index}-${check.name}`)
+          .children(
+            h.span
+              .class('check-state')
+              .attr('data-check', check.state)
+              .children(icon(h, checkStates[check.state].icon)),
+            h.span.class('visually-hidden').children(`${checkStates[check.state].label}: `),
+            checkName(h, check),
+            check.seconds !== undefined &&
+              h.span.class('check-duration').children(durationLabel(check.seconds)),
+          ),
+      ),
     )
 
 export const pullRequestChecks = <M>(h: Html.H<M>, { number, checkRuns }: PullRequest) => {

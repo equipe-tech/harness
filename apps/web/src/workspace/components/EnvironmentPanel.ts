@@ -6,6 +6,7 @@ import type { IconName } from '#components/Icon'
 
 import { counted } from '../count-label.ts'
 import { CopyButton } from './CopyButton.ts'
+import { stateLetters } from './DiffFileTree.ts'
 
 type Location = {
   readonly project: string
@@ -13,18 +14,10 @@ type Location = {
   readonly environment: ThreadEnvironment | null
 }
 
-const fileLimit = 200
-
-const fileStates: Record<
-  CheckoutChanges['files'][number]['state'],
-  { readonly letter: string; readonly label: string }
-> = {
-  Added: { letter: 'A', label: 'Added' },
-  Modified: { letter: 'M', label: 'Modified' },
-  Deleted: { letter: 'D', label: 'Deleted' },
-  Renamed: { letter: 'R', label: 'Renamed' },
-  Untracked: { letter: 'U', label: 'Untracked' },
-  Conflicted: { letter: '!', label: 'Conflicted' },
+const changeLetters: Record<CheckoutChanges['files'][number]['state'], string> = {
+  ...stateLetters,
+  Untracked: 'U',
+  Conflicted: '!',
 }
 
 const row = <M>(h: Html.H<M>, name: IconName, text: string, title?: string) =>
@@ -69,8 +62,7 @@ const changedFiles = <M>(h: Html.H<M>, changes: CheckoutChanges) => {
     return h.p.class('environment-note').children('No uncommitted changes')
   }
 
-  const shown = changes.files.slice(0, fileLimit)
-  const omitted = changes.total - shown.length
+  const omitted = changes.total - changes.files.length
 
   return h.details
     .class('environment-disclosure')
@@ -84,15 +76,15 @@ const changedFiles = <M>(h: Html.H<M>, changes: CheckoutChanges) => {
       h.ul
         .class('changed-files')
         .children(
-          shown.map(({ path, state }) =>
+          changes.files.map(({ path, state }) =>
             h.li
               .key(path)
               .children(
                 h.span
                   .class('changed-state')
                   .attrs({ 'data-change': state, 'aria-hidden': 'true' })
-                  .children(fileStates[state].letter),
-                h.span.class('visually-hidden').children(`${fileStates[state].label}: `),
+                  .children(changeLetters[state]),
+                h.span.class('visually-hidden').children(`${state}: `),
                 h.span.class('truncate').attr('title', path).children(path),
               ),
           ),
