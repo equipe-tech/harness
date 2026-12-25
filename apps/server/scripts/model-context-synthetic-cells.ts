@@ -22,7 +22,6 @@ type CellPlan = {
 
 type CellCall = {
   readonly cellId: CellId
-  readonly toolCallId: ToolCallId
   readonly sessions: ReadonlyArray<number>
 }
 
@@ -225,7 +224,7 @@ export const makeSyntheticCells = (thread: SyntheticThread) => {
 
     settle(response, toolCallId, cellId, plan)
 
-    return { cellId, toolCallId, sessions }
+    return { cellId, sessions }
   }
 
   const wait = (response: Response, cellId: CellId, plan: CellPlan, replay = false): CellCall => {
@@ -253,23 +252,23 @@ export const makeSyntheticCells = (thread: SyntheticThread) => {
 
     settle(response, toolCallId, target, plan)
 
-    return { cellId: target, toolCallId, sessions }
+    return { cellId: target, sessions }
   }
 
-  const endCell = (cellId: CellId, status: 'Completed' | 'Failed' = 'Completed') => {
+  const endCell = (cellId: CellId) => {
     const cell = cells.get(cellId)
 
     if (cell === undefined || cell.ended) {
       throw new Error(`Cell ${cellId} is not running`)
     }
 
-    cell.ended = status
+    cell.ended = 'Completed'
 
     return append({
       _tag: 'CellEnded',
       runId: cell.runId,
       cellId,
-      status,
+      status: 'Completed',
       ...(cell.replayOf && { replayOf: cell.replayOf }),
     })
   }
