@@ -704,9 +704,26 @@ test('opening a database whose index lacks word positions rebuilds it on the nex
 
     db.run("INSERT INTO thread_search_state VALUES ('source', 3, 0, 1, 1, 1, 'old')")
 
+    db.run(`INSERT INTO thread_search_records
+      VALUES (1, 'source', 1, 'assistant', 1, 'trip', NULL, NULL, NULL, 'old', 0)`)
+
+    db.run("INSERT INTO thread_search_terms(rowid, scope, body) VALUES (1, 'old', 'windward')")
+
+    const indexed = () => [
+      db.query('SELECT thread_id FROM thread_search_state').values(),
+      db.query('SELECT sequence FROM thread_search_records').values(),
+      db
+        .query("SELECT rowid FROM thread_search_terms WHERE thread_search_terms MATCH 'windward'")
+        .values(),
+    ]
+
+    expect(indexed()).toEqual([[['source']], [[1]], [[1]]])
+
     yield* standalone(
       Effect.gen(function* () {
         const store = yield* ThreadStore
+
+        expect(indexed()).toEqual([[], [], []])
 
         yield* store.append(id, answer('Windward windward'))
 
@@ -718,3 +735,117 @@ test('opening a database whose index lacks word positions rebuilds it on the nex
       }),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test.each([
+  { size: 'one token', word: 'tide', order: [1, 2] },
+  { size: 'several tokens', word: 'नमस्ते', order: [2, 1] },
+])(
+  'a hidden attachment name never changes a referenced search for a word of $size',
+  ({ word, order }) =>
+    isolated((store) =>
+      Effect.gen(function* () {
+        const search = Effect.fnUntraced(function* (thread: ThreadId, name: string) {
+          const attachments = [
+            {
+              id: AttachmentId.make('c'.repeat(64)),
+              name,
+              mediaType: 'image/png' as const,
+              size: 1,
+              sha256: 'c'.repeat(64),
+            },
+          ]
+
+          yield* store.appendBatch(thread, [
+            answer(word),
+            answer(`${word} ${word} ${word} ${'plain '.repeat(7)}`),
+            { ...input, inputId: InputId.make('photo'), text: 'filler '.repeat(200), attachments },
+            { _tag: 'InputAccepted', inputId: InputId.make('photo'), runId },
+          ])
+
+          const pages = yield* Effect.forEach([1, 2, 5], (limit) =>
+            store.searchLog(
+              thread,
+              { search: word, limit },
+              () => [],
+              () => Effect.succeed('all'),
+            ),
+          )
+
+          return pages.map((page) => ({ ...page, events: positions(page) }))
+        })
+
+        const counts = { user: 1, assistant: 2, tool: 0 }
+
+        const pages = [
+          { counts, events: order.slice(0, 1), more: true },
+          { counts, events: order, more: false },
+          { counts, events: order, more: false },
+        ]
+
+        expect(yield* search(id, `${word}.png`)).toMatchObject(pages)
+        expect(yield* search(foreign, 'other.png')).toMatchObject(pages)
+      }),
+    ),
+)
+
+test('a word of several tokens ranks against the whole searched log', () =>
+  isolated((store) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [
+        answer('नमस्ते'),
+        answer(`नमस्ते नमस्ते नमस्ते ${'plain '.repeat(7)}`),
+        answer('filler '.repeat(200)),
+      ])
+
+      expect(positions(yield* lookup(store, 'नमस्ते'))).toEqual([2, 1])
+    }),
+  ))
+
+test('a saved word that its event lacks rebuilds the index once and shows the real match', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [answer('tide by the old pier'), answer('sand')])
+
+      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
+
+      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
+        BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
+
+      const search = store
+        .searchLog(id, { search: 'tide', limit: 1 }, () => [])
+        .pipe(Effect.map(positions))
+
+      expect(yield* search).toEqual([1])
+
+      const [row] = db.query('SELECT id FROM thread_search_records WHERE sequence=2').values()
+      const [rowid] = row ?? []
+
+      db.run(`DELETE FROM thread_search_terms WHERE rowid=${rowid}`)
+
+      db.run(`INSERT INTO thread_search_terms(rowid, scope, body)
+        VALUES (${rowid}, 't${Bun.hash.xxHash64(id).toString(16)}', 'tide')`)
+
+      expect(yield* search).toEqual([1])
+      expect(yield* search).toEqual([1])
+      expect(db.query('SELECT * FROM discarded_indexes').values()).toEqual([[id]])
+    }),
+  ))
+
+test('counts every word of a record past the 127-word boundary', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(id, [answer('tide'), answer(`tide ${'sand '.repeat(127)}`)])
+
+      const page = yield* store.searchLog(id, { search: 'tide', limit: 1 }, () => [])
+
+      expect(positions(page)).toEqual([1])
+      expect(page.more).toBe(true)
+
+      expect(
+        db.query('SELECT sequence,words FROM thread_search_records ORDER BY sequence').values(),
+      ).toEqual([
+        [1, 1],
+        [2, 128],
+      ])
+    }),
+  ))

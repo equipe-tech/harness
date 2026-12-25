@@ -52,7 +52,7 @@ export const inventory = Effect.fnUntraced(function* (
   return { counts, words, characters }
 })
 
-const searchTerms = (words: ReadonlyArray<string>) => {
+const tokenized = <A>(texts: ReadonlyArray<string>, read: (db: Database) => A) => {
   using db = new Database(':memory:')
 
   db.run("CREATE VIRTUAL TABLE phrases USING fts5(body, tokenize='unicode61 remove_diacritics 2')")
@@ -61,12 +61,38 @@ const searchTerms = (words: ReadonlyArray<string>) => {
 
   const insert = db.prepare('INSERT INTO phrases(body) VALUES (?)')
 
-  for (const word of words) {
-    insert.run(word)
+  for (const text of texts) {
+    insert.run(text.replaceAll('\0', ' '))
   }
 
-  return JSON.stringify(db.query('SELECT doc, offset, term FROM terms').values())
+  return read(db)
 }
+
+const searchTerms = (words: ReadonlyArray<string>) =>
+  tokenized(words, (db) =>
+    db
+      .query<{ phrase: number; place: number; term: string }, []>(
+        'SELECT doc AS phrase, offset AS place, term FROM terms',
+      )
+      .all(),
+  )
+
+export const hasSplitWord = (words: ReadonlyArray<string>) =>
+  searchTerms(words).some(({ place }) => place > 0)
+
+export const matchingTexts = (texts: ReadonlyArray<string>, expression: string) =>
+  tokenized(
+    texts,
+    (db) =>
+      new Set(
+        db
+          .query<{ position: number }, [string]>(
+            'SELECT rowid - 1 AS position FROM phrases WHERE phrases MATCH ?',
+          )
+          .all(expression)
+          .map(({ position }) => position),
+      ),
+  )
 
 type RankedSearch = {
   readonly match: string
@@ -92,9 +118,11 @@ export const rankSavedRecords = Effect.fnUntraced(function* (
   const matches = yield* matching(found)
   const records = counts.user + counts.assistant + counts.tool
 
+  const terms = searchTerms(words)
+
   const corpus =
-    wholeThread &&
-    matches.records > wholeThreadMatches &&
+    (terms.some(({ place }) => place > 0) ||
+      (wholeThread && matches.records > wholeThreadMatches)) &&
     records <= logRecordLimit &&
     characters <= logCharacterLimit
       ? { records, words: written }
@@ -107,18 +135,18 @@ export const rankSavedRecords = Effect.fnUntraced(function* (
   const top = yield* locatedHits(
     yield* sql`WITH matched AS MATERIALIZED (${matched}),
     phrases AS MATERIALIZED (
-      SELECT json_extract(value,'$[0]') AS phrase, json_extract(value,'$[1]') AS place,
-        json_extract(value,'$[2]') AS term,
-        COUNT(*) OVER (PARTITION BY json_extract(value,'$[0]')) AS size
-      FROM json_each(${searchTerms(words)})
+      SELECT json_extract(value,'$.phrase') AS phrase, json_extract(value,'$.place') AS place,
+        json_extract(value,'$.term') AS term,
+        COUNT(*) OVER (PARTITION BY json_extract(value,'$.phrase')) AS size
+      FROM json_each(${JSON.stringify(terms)})
     ),
     uses AS MATERIALIZED (
-      SELECT p.phrase, w.doc FROM phrases p CROSS JOIN thread_search_words w ON w.term=p.term
+      SELECT p.phrase, w.doc, iif(p.size=1,COUNT(*),COUNT(*)=p.size) AS uses FROM phrases p CROSS JOIN thread_search_words w ON w.term=p.term
       WHERE w.col='body' AND w.doc IN (SELECT id FROM matched)
-      GROUP BY p.phrase, w.doc, w.offset-p.place HAVING COUNT(*)=MAX(p.size)
+      GROUP BY p.phrase, w.doc, iif(p.size=1,0,w.offset-p.place)
     ),
     frequencies AS MATERIALIZED (
-      SELECT phrase, doc, COUNT(*) AS uses FROM uses GROUP BY phrase, doc
+      SELECT phrase, doc, SUM(uses) AS uses FROM uses GROUP BY phrase, doc HAVING SUM(uses)>0
     ),
     weights AS MATERIALIZED (
       SELECT phrase, max(1e-6,ln((${corpus.records}-COUNT(*)+0.5)/(COUNT(*)+0.5))) AS weight

@@ -8,7 +8,14 @@ import { signalBits } from './evidence-signals.ts'
 import { authorizeIndex, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
 import { loadRetainedOutputs } from './retained-output.ts'
-import { hitColumns, inventory, locatedHits, rankSavedRecords } from './saved-ranking.ts'
+import {
+  hasSplitWord,
+  hitColumns,
+  inventory,
+  locatedHits,
+  matchingTexts,
+  rankSavedRecords,
+} from './saved-ranking.ts'
 import { expandedLog, readLogPositions, visibleLog } from './saved-thread-log.ts'
 import { indexCursor, recordLocator, searchScope, updateSearchIndex } from './search-cursor.ts'
 import {
@@ -19,7 +26,7 @@ import {
   logWords,
   oversizedLog,
 } from './thread-log.ts'
-import type { LogQuery, makeLogSearch } from './thread-log.ts'
+import type { LogQuery, LogRecord, makeLogSearch } from './thread-log.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
 
@@ -82,6 +89,7 @@ type SavedSearch = {
   readonly query: LogQuery
   readonly filename: string
   readonly fileOperations: FileOperations
+  readonly expression: string
   readonly match: string
   readonly stamp: Effect.Success<ReturnType<typeof indexCursor>>
 }
@@ -134,12 +142,31 @@ const localMatches = Effect.fnUntraced(function* (search: SavedSearch) {
     ? {
         projection: { ...found.projection, counts },
         ranking: { order: top.map(({ sequence }) => sequence), more },
+        token: stamp.token,
       }
-    : { damaged: stamp.token }
+    : { token: stamp.token }
 })
 
+const permittedMatches = (
+  indexed: ReadonlyArray<LogRecord>,
+  permitted: ReadonlyArray<LogRecord>,
+  expression: string,
+) => {
+  const texts = new Map(indexed.map(({ sequence, text }) => [sequence, text]))
+  const redacted = permitted.filter(({ sequence, text }) => texts.get(sequence) !== text)
+
+  const matching = matchingTexts(
+    redacted.map(({ text }) => text),
+    expression,
+  )
+
+  const hidden = new Set(redacted.filter((_, position) => !matching.has(position)))
+
+  return permitted.filter((record) => !hidden.has(record))
+}
+
 const sharedMatches = Effect.fnUntraced(function* (search: SavedSearch) {
-  const { sql, id, query, match, stamp, fileOperations } = search
+  const { sql, id, query, match, stamp, fileOperations, expression } = search
   const filter = recordFilter(sql, id, query)
   const { counts } = yield* inventory(sql, filter)
 
@@ -158,12 +185,18 @@ const sharedMatches = Effect.fnUntraced(function* (search: SavedSearch) {
   const verified = yield* verifiedRecords(search, found)
 
   if (!verified) {
-    return { damaged: stamp.token }
+    return { token: stamp.token }
   }
 
   const visible = collectLog(sharedEvents(verified.events), {}, fileOperations)
 
-  return visible && { projection: { ...visible, counts }, ranking: undefined }
+  if (!visible) {
+    return undefined
+  }
+
+  const records = permittedMatches(verified.projection.records, visible.records, expression)
+
+  return { projection: { ...visible, records, counts }, ranking: undefined, token: stamp.token }
 })
 
 const select = Effect.fnUntraced(function* (
@@ -182,9 +215,25 @@ const select = Effect.fnUntraced(function* (
   }
 
   const match = 'scope:' + searchScope(id) + ' AND body:(' + expression + ')'
-  const search = { sql, id, query, filename, fileOperations, match, stamp }
+  const search = { sql, id, query, filename, fileOperations, expression, match, stamp }
 
   return yield* access ? sharedMatches(search) : localMatches(search)
+})
+
+const rankPage = Effect.fnUntraced(function* (
+  queryLog: QueryLog,
+  id: ThreadId,
+  query: LogQuery,
+  expression: string,
+  { projection, ranking }: NonNullable<Effect.Success<ReturnType<typeof select>>>,
+) {
+  if (!projection) {
+    return undefined
+  }
+
+  const result = yield* queryLog.rank(id, projection, expression, query.limit ?? 5, ranking)
+
+  return ranking && result.events.length !== ranking.order.length ? undefined : result
 })
 
 const indexedLookup = (
@@ -208,17 +257,17 @@ const indexedLookup = (
         ),
       )
 
-      if (page?.projection) {
-        const { projection, ranking } = page
+      const result = page && (yield* rankPage(queryLog, id, query, expression, page))
 
-        return yield* queryLog.rank(id, projection, expression, query.limit ?? 5, ranking)
+      if (result) {
+        return result
       }
 
-      if (page?.damaged) {
+      if (page) {
         yield* writer.withTransaction(
           Effect.andThen(
             authorizeIndex(writer, id, access),
-            writer`DELETE FROM thread_search_state WHERE thread_id=${id} AND token=${page.damaged}`,
+            writer`DELETE FROM thread_search_state WHERE thread_id=${id} AND token=${page.token}`,
           ),
         )
       }
@@ -247,7 +296,7 @@ export const makeLogLookup = (
   ) {
     const expression = yield* logExpression(query)
 
-    if (expression) {
+    if (expression && !(access && hasSplitWord(logWords(query.search)))) {
       const result = yield* indexed(id, query, expression, fileOperations, access).pipe(
         Effect.catch(() => Effect.succeed(undefined)),
       )
