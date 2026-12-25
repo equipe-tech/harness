@@ -11,10 +11,7 @@ import type { ThreadExecution } from './thread-execution.ts'
 import type { NamingRequest } from './workspace-name-generation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
-export type ProjectNameSuggestion = (
-  project: string,
-  request: NamingRequest,
-) => Effect.Effect<string | null>
+export type NameSuggestion = (request: NamingRequest) => Effect.Effect<string | null>
 
 export const automaticBranchName =
   (
@@ -22,11 +19,11 @@ export const automaticBranchName =
     reclaim: WorktreeReclaim['Service'],
     { changes, withIdleCheckout }: Pick<ThreadExecution['Service'], 'changes' | 'withIdleCheckout'>,
     fs: FileSystem.FileSystem,
-    suggest: ProjectNameSuggestion,
+    suggest: NameSuggestion,
   ) =>
   (provisional: BranchOwnership, { project, text, model, account }: CreateThread) =>
     Effect.gen(function* () {
-      const name = yield* suggest(project, { kind: 'branch', text, cwd: project, model, account })
+      const name = yield* suggest({ kind: 'branch', text, cwd: project, model, account })
 
       if (name === null) {
         return
@@ -55,7 +52,7 @@ export const automaticBranchName =
     }).pipe(Effect.ignore)
 
 export const automaticThreadTitle =
-  (organization: ThreadCatalog['Service']['organization'], suggest: ProjectNameSuggestion) =>
+  (organization: ThreadCatalog['Service']['organization'], suggest: NameSuggestion) =>
   ({ threadId: id, sequence, model, account }: InputHandoff) =>
     Effect.gen(function* () {
       const input = yield* organization.firstTitleInput(id, sequence)
@@ -64,8 +61,8 @@ export const automaticThreadTitle =
         return false
       }
 
-      const { project, cwd, text } = input
-      const title = yield* suggest(project, { kind: 'title', cwd, model, account, text })
+      const { cwd, text } = input
+      const title = yield* suggest({ kind: 'title', cwd, model, account, text })
 
       return title ? yield* organization.setAutomaticTitle(id, title) : false
     }).pipe(Effect.orElseSucceed(() => false))

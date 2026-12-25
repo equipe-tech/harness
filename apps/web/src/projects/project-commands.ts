@@ -1,9 +1,4 @@
 import {
-  FolderPath,
-  ProjectNamingChange,
-  ProjectNamingSettings,
-} from '@harness/contracts/project-folders'
-import {
   ProjectChoice,
   ProjectDefaults,
   ProjectName,
@@ -13,7 +8,6 @@ import { Schema } from 'effect'
 import { Command } from 'effect/ui'
 
 import { GetProjectDefaults } from '../queries/GetProjectDefaults.ts'
-import { GetProjectNamingSettings } from '../queries/GetProjectNamingSettings.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
 import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
@@ -41,24 +35,6 @@ export class RemoveProject extends Command.Service<RemoveProject>()('projects/Re
   invalidates: () => [ProjectsTag],
 }) {
   static readonly layer = this.toLayer(workspaceCall((client) => client.RemoveProject))
-}
-
-export class UpdateProjectNamingSetting extends Command.Service<UpdateProjectNamingSetting>()(
-  'projects/UpdateProjectNamingSetting',
-  {
-    args: { project: FolderPath, change: ProjectNamingChange },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-    optimistic: ({ project, change }) => [
-      GetProjectNamingSettings.patch({ project }, (settings) => ({
-        ...settings,
-        [change.field]: change.value,
-      })),
-    ],
-    writes: (settings, { project }) => [GetProjectNamingSettings.set({ project }, settings)],
-  },
-) {
-  static readonly layer = this.toLayer(workspaceCall((client) => client.UpdateProjectNamingSetting))
 }
 
 export class SetDefaultFolder extends Command.Service<SetDefaultFolder>()(

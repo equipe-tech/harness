@@ -25,21 +25,10 @@ const toolCallId = ToolCallId.make('join')
 const attemptDelivery = Effect.fnUntraced(function* (
   stage: 'Queue' | 'Accept' | 'Notify' | 'Wait',
 ) {
-  const { database, source, target, policy, project } = yield* projectPair
-
-  yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
+  const { database, source, target, policy, project, allow } = yield* projectPair
 
   const provider = scriptedProvider([stop])
   const notification = stage === 'Notify' || stage === 'Wait'
-
-  const revoke = policy
-    .set({
-      project,
-      change: notification
-        ? { _tag: 'Grant', field: 'results', checked: false }
-        : { _tag: 'Recipient', thread: target, checked: false },
-    })
-    .pipe(Effect.orDie)
 
   const program = Effect.gen(function* () {
     const loop = yield* AgentLoop
@@ -113,11 +102,15 @@ const attemptDelivery = Effect.fnUntraced(function* (
             {
               ...loop,
               submit: (...args) =>
-                Effect.andThen(stage === 'Queue' ? revoke : Effect.void, loop.submit(...args)),
-              run: (...args) =>
-                Effect.andThen(stage === 'Wait' ? Effect.void : revoke, loop.run(...args)).pipe(
-                  Effect.tap(() => Deferred.succeed(started, undefined)),
+                Effect.andThen(
+                  stage === 'Queue' ? allow(false) : Effect.void,
+                  loop.submit(...args),
                 ),
+              run: (...args) =>
+                Effect.andThen(
+                  stage === 'Wait' ? Effect.void : allow(false),
+                  loop.run(...args),
+                ).pipe(Effect.tap(() => Deferred.succeed(started, undefined))),
             },
             { _tag: 'Agent', id, inputId, delivery: { origin, text }, started, authorize },
           ).pipe(
@@ -175,7 +168,7 @@ test('revocation after queueing withdraws the request before acceptance', () =>
     }),
   ))
 
-test('revoking sharing before notification acceptance keeps the saved answer out of the model', () =>
+test('turning collaboration off before notification acceptance keeps the saved answer out of the model', () =>
   run(
     Effect.gen(function* () {
       expect(yield* attemptDelivery('Notify')).toEqual({

@@ -41,16 +41,15 @@ const finishWait = Effect.fnUntraced(function* (
     return yield* append({ _tag: 'Failed', message: result.failure.message })
   }
 
-  if (result.success.length === 0) {
+  if (!result.success) {
     return []
   }
 
-  for (const { content, guard } of result.success) {
-    const saved = yield* append({ _tag: 'Completed', content }, guard)
+  const { content, guard } = result.success
+  const saved = yield* append({ _tag: 'Completed', content }, guard)
 
-    if (saved.length > 0) {
-      return saved
-    }
+  if (saved.length > 0) {
+    return saved
   }
 
   return yield* append({ _tag: 'Failed', message: 'Thread request is no longer available.' })

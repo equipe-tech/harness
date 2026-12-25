@@ -118,6 +118,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0110](0110-reset-pooled-cell-vms-in-place.md) | Reset pooled cell VMs in place | Accepted |
 | [0111](0111-read-only-the-changed-workspace-rows.md) | Read only the changed workspace rows | Accepted |
 | [0112](0112-send-a-large-thread-in-parts.md) | Send a large thread in parts | Accepted |
+| [0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) | Limit thread coordination by rules instead of grants | Accepted |
 
 ## When to write an ADR
 

@@ -78,27 +78,16 @@ test('publishes confirmed lifecycle changes and denies preview writes even if th
 
         expect((yield* summary)?.lifecycle?.state).toBe('Active')
 
-        const settings = yield* client.GetCompletionPolicy({ project: null })
+        const change = { field: 'inactivityDays', value: 14 } as const
+        const rules = { inactivityDays: null, merged: false, coordination: true }
 
-        expect(settings.policy).toEqual({
-          inactivityDays: null,
-          merged: false,
-          suggestClosed: false,
-        })
+        expect(yield* client.GetThreadRules()).toEqual(rules)
 
-        const draft = {
-          project: null,
-          revision: settings.revision,
-          policy: { inactivityDays: 14, merged: false, suggestClosed: false },
-        }
-
-        expect(yield* client.PreviewCompletion(draft)).toEqual([])
-
-        expect(yield* Effect.flip(passive.SetCompletionPolicy(draft))).toMatchObject({
+        expect(yield* Effect.flip(passive.UpdateThreadRule({ change }))).toMatchObject({
           reason: 'ReadOnly',
         })
 
-        expect((yield* client.SetCompletionPolicy(draft)).policy).toEqual(draft.policy)
+        expect(yield* client.UpdateThreadRule({ change })).toEqual({ ...rules, inactivityDays: 14 })
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }),
   ))
@@ -196,11 +185,7 @@ test('names each failed maintenance job once with its database cause and recover
         database,
         execution,
         yield* PullRequests.pipe(Effect.provide(PullRequests.readOnly())),
-      ).set({
-        project: null,
-        revision: '0',
-        policy: { inactivityDays: 1, merged: false, suggestClosed: false },
-      })
+      ).update({ field: 'inactivityDays', value: 1 })
 
       using db = new Database(database)
 

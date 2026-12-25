@@ -61,7 +61,7 @@ const snapshot: ThreadDetail = {
 
 const requests = workspaceRequests(
   'GetThreadAlertPreviews',
-  'GetCompletionPolicy',
+  'GetThreadRules',
   'GetThread',
   'GetProviderUsage',
   'GetNewChat',
@@ -144,11 +144,8 @@ const app = (
     Layer.provide(
       requests.toLayer({
         GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
-        GetCompletionPolicy: () => {
-          const policy = { inactivityDays: null, merged: false, suggestClosed: false }
-
-          return Effect.succeed({ project: null, revision: 'initial', policy, inherited: policy })
-        },
+        GetThreadRules: () =>
+          Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
         GetThread: () => Effect.succeed(snapshot),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,

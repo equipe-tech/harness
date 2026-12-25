@@ -1,22 +1,17 @@
+import {
+  coordinationAccessSql,
+  coordinationBindings,
+} from '@harness/agent-loop/coordination-append'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadGroup } from '@harness/contracts/coordination'
-import type {
-  CoordinationSettings,
-  GroupThreads,
-  SetCoordination,
-} from '@harness/contracts/coordination'
+import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { directoryRows } from './coordination-directory.ts'
-import {
-  changePolicy,
-  invalidCoordination as invalid,
-  requireMembers,
-} from './coordination-policy.ts'
-import { memoryOwner } from './memory-views.ts'
+import { invalidMembers as invalid, requireMembers } from './group-members.ts'
 import { storedProjects } from './saved-projects.ts'
 import { assignGroup, groupMetadata, healGroups, readGroups } from './thread-groups.ts'
 
@@ -38,37 +33,13 @@ const requireProject = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, pr
   }
 })
 
-type Policy = { readonly enabled: number; readonly results: number; readonly manage: number }
-
-const settings = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, project: string) {
-  const [policy] = yield* sql<Policy>`
-    SELECT enabled, results, manage FROM coordination_settings WHERE project = ${project}
-  `
-
-  const recipients = yield* sql<{ readonly target: ThreadId }>`
-    SELECT target FROM coordination_recipients WHERE project = ${project} ORDER BY target
-  `
-
-  const starts = yield* sql<CoordinationSettings['starts'][number]>`
-    SELECT started_by AS source, target FROM coordination_starts
-    WHERE project = ${project} AND granted = 1 ORDER BY started_by, target
-  `
-
-  const view: CoordinationSettings = {
-    starts,
-    project,
-    enabled: policy?.enabled === 1,
-    results: policy?.results === 1,
-    manage: policy?.manage === 1,
-    recipients: recipients.map(({ target }) => target),
-    groups: (yield* readGroups(sql, project)).map(({ metadata, threads }) => ({
-      ...metadata,
-      threads,
+const projectGroups = (sql: SqlClient.SqlClient, project: string) =>
+  readGroups(sql, project).pipe(
+    Effect.map((groups): ProjectGroups => ({
+      project,
+      groups: groups.map(({ metadata, threads }) => ({ ...metadata, threads })),
     })),
-  }
-
-  return view
-})
+  )
 
 const validName = Schema.is(ThreadGroup.fields.name)
 
@@ -199,37 +170,31 @@ const editGroup = Effect.fnUntraced(function* (
   }
 })
 
-const authority = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
-  const [policy] = yield* sql<Omit<Policy, 'enabled'> & { readonly project: string }>`
-    SELECT p.project, p.results, p.manage FROM threads t
-    JOIN coordination_settings p ON p.project = COALESCE(t.project, t.cwd)
-    WHERE t.id = ${source} AND t.coordinator IS NULL AND t.archived_at IS NULL AND p.enabled = 1
-      AND NOT EXISTS (SELECT 1 FROM projects WHERE path = p.project AND removed_at IS NOT NULL)
+const access = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  target?: ThreadId,
+) {
+  const allowed = yield* sql.unsafe(
+    coordinationAccessSql,
+    coordinationBindings({ coordination: { source, target } }),
+  )
+
+  const [sender] = yield* sql<{ readonly project: string }>`
+    SELECT COALESCE(project, cwd) AS project FROM threads WHERE id = ${source}
   `
 
-  if (!policy) {
+  if (!allowed.length || !sender) {
     return yield* denied()
   }
 
-  return { project: policy.project, results: policy.results === 1, manage: policy.manage === 1 }
+  return sender
 })
 
-const permitted = (
-  sql: SqlClient.SqlClient,
-  project: string,
-  source: ThreadId,
-  target?: ThreadId,
-) => sql<{ readonly id: ThreadId }>`
+const peers = (sql: SqlClient.SqlClient, project: string, source: ThreadId) => sql`
   SELECT t.id FROM threads t WHERE t.id <> ${source} AND t.coordinator IS NULL
     AND t.archived_at IS NULL AND COALESCE(t.project, t.cwd) = ${project}
-    AND ${target === undefined ? sql`NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)` : sql`t.id = ${target}`}
-    AND t.id IN (
-      SELECT target FROM coordination_recipients WHERE project = ${project}
-      UNION ALL
-      SELECT target FROM coordination_starts
-        WHERE project = ${project} AND started_by = ${source} AND granted = 1
-    )
-  ORDER BY t.id
+    AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
 `
 
 export const recordStart = Effect.fnUntraced(function* (
@@ -237,11 +202,10 @@ export const recordStart = Effect.fnUntraced(function* (
   source: ThreadId,
   target: ThreadId,
 ) {
-  const { project } = yield* authority(sql, source)
+  const { project } = yield* access(sql, source, target)
 
   const [recipient] = yield* sql<{ readonly thread_group: string | null }>`
-    SELECT thread_group FROM threads WHERE id = ${target} AND id <> ${source}
-      AND coordinator IS NULL AND archived_at IS NULL AND COALESCE(project, cwd) = ${project}
+    SELECT thread_group FROM threads WHERE id = ${target}
   `
 
   if (!recipient) {
@@ -256,7 +220,7 @@ export const recordStart = Effect.fnUntraced(function* (
 
   if (!inserted.length) {
     const existing = yield* sql`SELECT 1 FROM coordination_starts WHERE target = ${target}
-      AND project = ${project} AND started_by = ${source} AND granted = 1`
+      AND project = ${project} AND started_by = ${source}`
 
     if (!existing.length) {
       return yield* denied()
@@ -283,28 +247,13 @@ export const recordStart = Effect.fnUntraced(function* (
   }
 })
 
-const sharesHistory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
-  const owner = yield* memoryOwner(sql, source)
-
-  return owner?.enabled === true && owner.history === 'All'
-})
-
 const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
-  const { project, manage } = yield* authority(sql, source)
-  const shared = yield* sharesHistory(sql, source)
-  const ids = permitted(sql, project, source)
-  const rows = yield* directoryRows(sql, ids, { shared, manage })
+  const { project } = yield* access(sql, source)
+  const rows = yield* directoryRows(sql, peers(sql, project, source))
 
-  const visible = new Set([source, ...rows.map(({ id }) => id)])
-  const groups = new Map<string, typeof ThreadGroup.Type>()
-
-  if (shared && rows.some(({ groupId }) => groupId !== null)) {
-    for (const { metadata, threads } of yield* readGroups(sql, project)) {
-      if (threads.every((id) => visible.has(id))) {
-        groups.set(metadata.id, metadata)
-      }
-    }
-  }
+  const groups = new Map(
+    (yield* readGroups(sql, project)).map(({ metadata }) => [metadata.id, metadata]),
+  )
 
   return rows.map(
     ({ id, location, title, pinnedAt, groupId, readSequence, readOnly, lifecycle, sequence }) => ({
@@ -315,73 +264,32 @@ const directory = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source:
       pinned: pinnedAt !== null,
       ...(title && { title }),
       ...(groupId && { group: { id: groupId, ...groups.get(groupId) } }),
-      ...(manage && {
-        observed: {
-          lifecycle: lifecycle?.state ?? 'Active',
-          revision: lifecycle?.revision ?? null,
-          sequence,
-        },
-      }),
+      observed: {
+        lifecycle: lifecycle?.state ?? 'Active',
+        revision: lifecycle?.revision ?? null,
+        sequence,
+      },
     }),
   )
 })
 
-const management = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, source: ThreadId) {
-  const { project, manage } = yield* authority(sql, source)
-
-  if (!manage) {
-    return yield* denied()
-  }
-
-  const eligible = new Set((yield* permitted(sql, project, source)).map(({ id }) => id))
-
-  return { project, eligible }
-})
-
-export const authorizeOrganization = Effect.fnUntraced(function* (
+export const authorizeOrganization = (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   target: ThreadId,
-) {
-  const { eligible } = yield* management(sql, source)
-
-  if (!eligible.has(target)) {
-    return yield* denied()
-  }
-})
-
-const checksMetadata = ({
-  action,
-  name,
-  expectedName,
-  expectedIcon,
-}: Omit<typeof GroupThreads.Type, 'project'>) =>
-  expectedName !== undefined ||
-  expectedIcon !== undefined ||
-  (action === 'ungroup' && name !== undefined)
+) => Effect.asVoid(access(sql, source, target))
 
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   input: Omit<typeof GroupThreads.Type, 'project'>,
 ) {
-  const { project, eligible } = yield* management(sql, source)
-  const selected = new Set(input.threads)
+  const { project } = yield* access(sql, source)
 
-  if (!selected.isSubsetOf(eligible)) {
-    return yield* denied()
-  }
-
-  for (const { metadata, threads } of yield* readGroups(sql, project)) {
-    const affected = metadata.id === input.group || threads.some((id) => selected.has(id))
-
-    if (affected && !threads.every((id) => eligible.has(id))) {
-      return yield* denied()
+  if ((input.action === 'rename' || input.action === 'ungroup') && input.group !== undefined) {
+    for (const { threads } of yield* readGroups(sql, project, input.group)) {
+      yield* requireMembers(sql, project, threads)
     }
-  }
-
-  if (checksMetadata(input) && !(yield* sharesHistory(sql, source))) {
-    return yield* denied()
   }
 
   return yield* editGroup(sql, { ...input, project })
@@ -391,20 +299,6 @@ export const makeCoordination = (database: string) => {
   const read = transaction(threadDatabaseReader(database))
   const write = transaction(threadDatabaseWriter(database))
 
-  const update = <A, E>(
-    project: string,
-    change: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>,
-  ) =>
-    write((sql) =>
-      Effect.gen(function* () {
-        yield* requireProject(sql, project)
-
-        yield* change(sql)
-
-        return yield* settings(sql, project)
-      }),
-    )
-
   return {
     directory: (source: ThreadId) => read((sql) => directory(sql, source)),
     authorizeOrganization: (source: ThreadId, target: ThreadId) =>
@@ -412,40 +306,25 @@ export const makeCoordination = (database: string) => {
     manageGroup: (source: ThreadId, input: Omit<typeof GroupThreads.Type, 'project'>) =>
       write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>
-      read((sql) => Effect.andThen(requireProject(sql, project), settings(sql, project))),
-    set: (input: typeof SetCoordination.Type) =>
-      update(input.project, (sql) => changePolicy(sql, input)),
+      read((sql) => Effect.andThen(requireProject(sql, project), projectGroups(sql, project))),
     group: (input: typeof GroupThreads.Type) =>
-      update(input.project, (sql) =>
-        input.action === 'ungroup' && input.name === undefined
-          ? Effect.fail(invalid())
-          : editGroup(sql, input),
+      write((sql) =>
+        Effect.gen(function* () {
+          const { project, action, name } = input
+
+          yield* requireProject(sql, project)
+
+          if (action === 'ungroup' && name === undefined) {
+            return yield* invalid()
+          }
+
+          yield* editGroup(sql, input)
+
+          return yield* projectGroups(sql, project)
+        }),
       ),
     started: (source: ThreadId, target: ThreadId) =>
       write((sql) => recordStart(sql, source, target)),
-    access: (source: ThreadId, target?: ThreadId) =>
-      read((sql) =>
-        Effect.gen(function* () {
-          const policy = yield* authority(sql, source)
-
-          if (
-            target !== undefined &&
-            !(yield* permitted(sql, policy.project, source, target)).length
-          ) {
-            return yield* denied()
-          }
-
-          return policy
-        }),
-      ),
-    eligible: (source: ThreadId): Effect.Effect<ReadonlyArray<ThreadId>, WorkspaceError> =>
-      read((sql) =>
-        Effect.gen(function* () {
-          const { project } = yield* authority(sql, source)
-          const rows = yield* permitted(sql, project, source)
-
-          return rows.map(({ id }) => id)
-        }),
-      ),
+    access: (source: ThreadId, target?: ThreadId) => read((sql) => access(sql, source, target)),
   }
 }

@@ -243,13 +243,11 @@ const withServer = async <A>(
   }
 }
 
-const disableAutomaticTitles = (stateDirectory: string, directory = cwd) =>
+const disableAutomaticTitles = (stateDirectory: string) =>
   Effect.gen(function* () {
     const client = yield* ServerClient
-    const { path } = yield* client.AddProject({ path: directory })
 
-    yield* client.UpdateProjectNamingSetting({
-      project: path,
+    yield* client.UpdateNamingSetting({
       change: { field: 'automaticTitles', value: false },
     })
   }).pipe(
@@ -782,7 +780,7 @@ describe('thread resume', () => {
     const database = join(resumeHome, '.harness', 'threads.sqlite')
 
     await withServer(resumeHome, {}, async () => {
-      await disableAutomaticTitles(resumeHome, resumeCwd)
+      await disableAutomaticTitles(resumeHome)
 
       created = await result(
         start(resumeHome, resumeCwd, ['--model', 'claude-opus-5-6', '    first run\n']),
