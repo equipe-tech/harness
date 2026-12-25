@@ -43,6 +43,7 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { webAssetResponse } from './web-asset.ts'
 import { browserAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -84,7 +85,7 @@ const revalidatedAssets = new Set([
 ])
 
 const responseHeaders = (method: string, path: string, status: number) => {
-  if (method !== 'GET' || status !== 200) {
+  if ((method !== 'GET' && method !== 'HEAD') || (status !== 200 && status !== 304)) {
     return headers
   }
 
@@ -159,18 +160,19 @@ const scriptRoute = (
 
       return script === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(script))
+        : webAssetResponse(script, request)
     }),
   )
 
 const pages = (sessions: BrowserSessions | undefined, { scripts, file }: BrowserAssets) => {
   const fileResponse = (path: string) =>
-    Effect.sync(() => {
-      const asset = file(path)
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const asset = yield* file(path)
 
       return asset === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(asset))
+        : webAssetResponse(asset, request)
     })
 
   return Layer.mergeAll(

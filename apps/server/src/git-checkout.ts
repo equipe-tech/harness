@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, join } from 'node:path'
 
+import { spawnGit } from '@harness/thread-runtime/git-executable'
 import { Data, Effect, FileSystem, Option, Stream } from 'effect'
 
 import { makeBranchFilesCache } from './branch-files-cache.ts'
@@ -21,7 +22,7 @@ export const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
   Stream.unwrap(
     Effect.acquireRelease(
       Effect.try({
-        try: () => Bun.spawn(['git', ...args], { ...gitProcess(cwd), stderr: 'ignore' }),
+        try: () => spawnGit(args, { ...gitProcess(cwd), stderr: 'ignore' }),
         catch: (cause) => new GitFailure({ args, output: String(cause) }),
       }),
       (child) => Effect.sync(() => child.kill()),
@@ -43,7 +44,7 @@ export const git = (
 ) =>
   Effect.tryPromise({
     try: async () => {
-      const child = Bun.spawn(['git', ...args], {
+      const child = spawnGit(args, {
         ...gitProcess(cwd),
         env: { ...gitProcess(cwd).env, ...env },
         stdin: input === undefined ? 'ignore' : Buffer.from(input),
@@ -188,9 +189,8 @@ export const branchNamespace = (directory: string, branch: string, remote: Optio
 const fetchProcess = (directory: string, remote: string, branch: string) => {
   const options = gitProcess(directory)
 
-  return Bun.spawn(
+  return spawnGit(
     [
-      'git',
       'fetch',
       '--no-tags',
       '--no-recurse-submodules',

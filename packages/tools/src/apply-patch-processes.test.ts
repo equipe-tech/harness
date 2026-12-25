@@ -4,11 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
 
-import { makeApplyPatch } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
+import { invokePatch } from './patch-invocation.test-utils.ts'
 
 const editFirst = (old: string, next: string) =>
   `*** Begin Patch\n*** Update File: first\n@@\n-${old}\n+${next}\n*** End Patch`
@@ -33,17 +32,7 @@ const patchDuringRollbackWindow = async () => {
 
   const apply = (patch: string) =>
     Effect.runPromise(
-      makeApplyPatch.pipe(
-        Effect.flatMap((tool) => tool.prepare({ input: patch })),
-        Effect.flatMap((invoke) =>
-          invoke.run({
-            workingDirectory: cwd,
-            threadId: ThreadId.make('contender'),
-            runId: RunId.make('run'),
-            toolCallId: ToolCallId.make('patch'),
-          }),
-        ),
-        Effect.result,
+      invokePatch(patch, cwd).pipe(
         Effect.provide(
           FileMutationLocks.layerDirectory(lockDirectory, 0).pipe(
             Layer.provide(BunFileSystem.layer),

@@ -2,10 +2,9 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -13,7 +12,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
-import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { PullRequestWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -30,12 +29,7 @@ const detail = threadDetail({
   lastActivityAt: null,
 })
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'MarkThreadRead' || rpc._tag === 'GetProviderUsage' || rpc._tag === 'GetNewChat',
-  ),
-)
+const requests = workspaceRequests('MarkThreadRead', 'GetProviderUsage', 'GetNewChat')
 
 const host = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))

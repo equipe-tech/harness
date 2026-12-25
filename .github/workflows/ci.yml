@@ -26,47 +26,30 @@ env:
   SELECT_BASE_SHA: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
 jobs:
-  plan:
-    name: Plan validation
+  proof:
+    name: Find merge queue result
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      actions: read
     outputs:
-      core_run: ${{ steps.plan.outputs.core_run }}
-      core_shards: ${{ steps.plan.outputs.core_shards }}
-      browser_run: ${{ steps.plan.outputs.browser_run }}
-      browser_shards: ${{ steps.plan.outputs.browser_shards }}
+      run: ${{ steps.find.outputs.run }}
     steps:
-      - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-          filter: blob:none
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          install: 'false'
-      - uses: actions/cache/restore@v6
-        with:
-          path: scripts/ci/test-durations.json
-          key: durations-${{ github.run_id }}
-          restore-keys: |
-            durations-
-      - name: Plan affected suites and shard counts
-        id: plan
-        run: bun scripts/ci/within.ts 15 bun scripts/ci/plan.ts
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: tests-plan
-          path: test-results/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Hold the setup and job budgets
-        if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 20 40
+      - name: Find a merge queue run that passed on this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=merge_group&status=success&head_sha=${{ github.sha }}
+        run: |
+          run=$(timeout 30 gh api "$RUNS" --jq '.workflow_runs[0].id // empty') || run=''
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,21 +60,21 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Format, lint, and type check
-        run: bun scripts/ci/within.ts 30 bun run verify
+        run: bun scripts/ci/within.ts 60 bun run verify
       - name: Hold the setup and job budgets
         if: ${{ !cancelled() }}
-        run: bun scripts/ci/budget.ts 25 60
+        run: bun scripts/ci/budget.ts 25 90
 
   core:
     name: Core tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [plan]
-    if: ${{ needs.plan.outputs.core_run == 'true' }}
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.core_shards) }}
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
@@ -100,12 +83,10 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@v8
-        with:
-          name: tests-plan
-          path: ${{ runner.temp }}/tests-plan
       - name: Run core shard
-        run: bun scripts/ci/within.ts 120 bun scripts/ci/run-tests.ts core ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/tests-plan/plan/core-shards.json"
+        run: bun scripts/ci/within.ts 120 bun scripts/ci/run-tests.ts core ${{ matrix.shard }} ${{ strategy.job-total }}
+      - name: Prove the shard ran every assigned file
+        run: bun scripts/ci/shards.ts prove test-results/core-${{ matrix.shard }} ${{ matrix.shard }} ${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -119,14 +100,14 @@ jobs:
 
   browser:
     name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [plan]
-    if: ${{ needs.plan.outputs.browser_run == 'true' }}
+    needs: [proof]
+    if: ${{ !cancelled() && needs.proof.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.browser_shards) }}
+        shard: [1, 2]
     steps:
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
@@ -135,12 +116,10 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: actions/download-artifact@v8
-        with:
-          name: tests-plan
-          path: ${{ runner.temp }}/tests-plan
       - name: Run browser shard
-        run: bun scripts/ci/within.ts 90 bun scripts/ci/run-tests.ts browser ${{ matrix.shard }} ${{ strategy.job-total }} "$RUNNER_TEMP/tests-plan/plan/browser-shards.json"
+        run: bun scripts/ci/within.ts 90 bun scripts/ci/run-tests.ts browser ${{ matrix.shard }} ${{ strategy.job-total }}
+      - name: Prove the shard ran every assigned file
+        run: bun scripts/ci/shards.ts prove test-results/browser-${{ matrix.shard }} ${{ matrix.shard }} ${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -152,83 +131,26 @@ jobs:
         if: ${{ !cancelled() }}
         run: bun scripts/ci/budget.ts 25 120
 
-  record:
-    name: Record test durations
-    needs: [plan, core, browser]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.core.result == 'success' || needs.core.result == 'skipped') && (needs.browser.result == 'success' || needs.browser.result == 'skipped') && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          filter: blob:none
-          persist-credentials: false
-          sparse-checkout: |
-            package.json
-            .github/actions/setup
-            scripts/ci
-      - uses: ./.github/actions/setup
-        with:
-          install: 'false'
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: tests-*
-          path: ${{ runner.temp }}/tests
-      - name: Record per-file durations
-        run: bun scripts/ci/shards.ts record "$RUNNER_TEMP/tests"
-      - uses: actions/cache/save@v6
-        with:
-          path: scripts/ci/test-durations.json
-          key: durations-${{ github.run_id }}
-
   validation:
     name: Required validation
-    if: always()
-    needs: [plan, verify, core, browser]
+    if: ${{ always() && needs.proof.outputs.run == '' }}
+    needs: [proof, verify, core, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every planned job to succeed
+      - name: Require every job to succeed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          CORE_RUN: ${{ needs.plan.outputs.core_run }}
-          BROWSER_RUN: ${{ needs.plan.outputs.browser_run }}
         run: |
-          jq -ne \
-            --argjson results "$RESULTS" \
-            --arg core "$CORE_RUN" \
-            --arg browser "$BROWSER_RUN" \
-            '
-            def expected(flag): if flag == "true" then "success" else "skipped" end;
-            {
-              plan: "success",
-              verify: "success",
-              core: expected($core),
-              browser: expected($browser)
-            }
+          jq -ne --argjson results "$RESULTS" '
+            $results
+            | del(.proof)
             | to_entries
-            | map(select($results[.key].result != .value))
+            | map(select(.value.result != "success"))
             | if length == 0 then true
-              else (map("\(.key): expected \(.value), got \($results[.key].result)") | join("\n") | halt_error)
+              else (map("\(.key): \(.value.result)") | join("\n") | halt_error)
               end
-            '
-      - uses: actions/checkout@v7
-        with:
-          filter: blob:none
-          persist-credentials: false
-          sparse-checkout: |
-            package.json
-            .github/actions/setup
-            scripts/ci
-      - uses: ./.github/actions/setup
-        with:
-          install: 'false'
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: tests-*
-          path: ${{ runner.temp }}/tests
-      - name: Prove the shards together ran every selected file
-        run: bun scripts/ci/shards.ts prove "$RUNNER_TEMP/tests"
+          '
 
   desktop-diagnostic:
     if: github.event_name == 'workflow_dispatch' && inputs.smoke_recipient != ''

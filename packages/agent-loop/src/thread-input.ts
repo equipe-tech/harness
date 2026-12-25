@@ -283,7 +283,7 @@ const commitAgentInput = Effect.fnUntraced(function* (
   threadId: ThreadId,
   inputId: InputId,
   origin: ThreadOrigin,
-  { text, mentions, answer, attachmentIds, continuation, account }: ThreadSubmission,
+  { text, mentions, answer, attachmentIds, account }: ThreadSubmission,
 ) {
   if (mentions.length > 0) {
     return yield* new InvalidMentions()
@@ -291,10 +291,6 @@ const commitAgentInput = Effect.fnUntraced(function* (
 
   if (answer !== undefined) {
     return yield* new AnswerRejected({ reason: 'InvalidAnswer' })
-  }
-
-  if (continuation) {
-    return yield* new ContinuationRejected()
   }
 
   yield* validateInputAttachments(attachmentIds.length, false)

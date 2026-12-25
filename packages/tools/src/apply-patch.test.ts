@@ -5,60 +5,34 @@ import {
   link,
   lstat,
   mkdir,
-  mkdtemp,
   open,
   readFile,
   readdir,
   readlink,
   realpath,
-  rm,
   stat,
   symlink,
   truncate,
   unlink,
   writeFile,
 } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { makeApplyPatch, makeApplyPatchWithCommit } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { commitPatch } from './patch-files/patch-commit.ts'
+import { invokePatch } from './patch-invocation.test-utils.ts'
+import { withTemporaryDirectory } from './temporary-directory.test-utils.ts'
 
 const scenarios = join(import.meta.dir, 'codex-patch/fixtures/scenarios')
 const partialFailure = '015_failure_after_partial_success_leaves_changes'
 const invalidHunk = '013_rejects_invalid_hunk_header'
 const moveOverwrite = '010_move_overwrites_existing_destination'
 
-const invokePatch = (patch: string, cwd: string, tool = makeApplyPatch) =>
-  tool.pipe(
-    Effect.flatMap((tool) => tool.prepare({ input: patch })),
-    Effect.flatMap((invoke) =>
-      invoke.run({
-        workingDirectory: cwd,
-        threadId: ThreadId.make('scenario'),
-        runId: RunId.make('run'),
-        toolCallId: ToolCallId.make('patch'),
-      }),
-    ),
-    Effect.result,
-  )
-
 const apply = (patch: string, cwd: string, locks = FileMutationLocks.layer) =>
   Effect.runPromise(invokePatch(patch, cwd).pipe(Effect.provide(locks)))
-
-const withWorkspace = async <A>(run: (cwd: string) => Promise<A>) => {
-  const cwd = await mkdtemp(join(tmpdir(), 'harness-apply-patch-'))
-
-  try {
-    return await run(cwd)
-  } finally {
-    await rm(cwd, { recursive: true, force: true })
-  }
-}
 
 const applyBody = (body: string, cwd: string) =>
   apply(`*** Begin Patch\n${body}\n*** End Patch`, cwd)
@@ -80,7 +54,7 @@ const snapshot = async (directory: string): Promise<Snapshot> => {
 }
 
 const runScenario = (name: string) =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const input = join(scenarios, name, 'input')
 
     if (existsSync(input)) {
@@ -150,7 +124,7 @@ const editLine = (path: string, old: string, next: string) =>
 const makePatch = (...hunks: Array<string>) => `*** Begin Patch\n${hunks.join('\n')}\n*** End Patch`
 
 const patchFixture = (original: string, body: string) =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const path = join(cwd, 'fixture.txt')
 
     await writeFile(path, original)
@@ -195,7 +169,7 @@ test('preserves lone carriage returns as source file endings', async () => {
 })
 
 test('does not split patch input on a lone carriage return', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const result = await applyBody('*** Add File: fixture.txt\n+a\rb', cwd)
 
     expect(result._tag).toBe('Success')
@@ -204,7 +178,7 @@ test('does not split patch input on a lone carriage return', () =>
   }))
 
 test('rejects invalid UTF-8 without changing the file', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const path = join(cwd, 'fixture.txt')
     const original = Buffer.from([255, 10])
 
@@ -221,7 +195,7 @@ test('rejects invalid UTF-8 without changing the file', () =>
   }))
 
 test('updates through a symlink and deletes only the link', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const target = join(cwd, 'target')
     const alias = join(cwd, 'alias')
 
@@ -246,7 +220,7 @@ const movePatch = (source: string, destination: string) =>
   `*** Update File: ${source}\n*** Move to: ${destination}\n@@\n-old\n+new`
 
 test('moves the original inode and writes new content through it', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const source = join(cwd, 'private')
     const destination = join(cwd, 'moved')
 
@@ -281,7 +255,7 @@ test('rejects the Codex move-overwrite fixture and preserves both files', async 
 })
 
 test('rejects a move whose symlink destination would be left dangling', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await writeFile(join(cwd, 'source'), 'old\n')
 
     await symlink('source', join(cwd, 'destination'))
@@ -299,7 +273,7 @@ test('rejects a move whose symlink destination would be left dangling', () =>
   }))
 
 test('follows a directory symlink before resolving its parent component', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await mkdir(join(cwd, 'nested', 'deep'), { recursive: true })
 
     await writeFile(join(cwd, 'nested', 'fixture.txt'), 'old\n')
@@ -327,7 +301,7 @@ test('anchors an empty EOF fallback at the end rather than the start', async () 
 })
 
 test('rejects an oversized patch target before changing any file', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await writeFile(join(cwd, 'large'), '')
 
     await truncate(join(cwd, 'large'), 5 * 1024 * 1024)
@@ -348,7 +322,7 @@ test('rejects an oversized patch target before changing any file', () =>
   }))
 
 test('reacquires locks if a waiting patch resolves to a different file', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const alias = join(cwd, 'alias')
     const before = join(cwd, 'before')
     const after = join(cwd, 'after')
@@ -408,7 +382,7 @@ test('reacquires locks if a waiting patch resolves to a different file', () =>
   }))
 
 test('rejects a trailing slash on a file operand before any write', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await writeFile(join(cwd, 'fixture.txt'), 'old\n')
 
     const result = await applyBody('*** Add File: other\n+new\n*** Delete File: fixture.txt/', cwd)
@@ -419,7 +393,7 @@ test('rejects a trailing slash on a file operand before any write', () =>
   }))
 
 test('recreates a deleted path without overwriting its former hard link', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const path = join(cwd, 'fixture.txt')
     const alias = join(cwd, 'alias')
 
@@ -442,7 +416,7 @@ test('recreates a deleted path without overwriting its former hard link', () =>
   }))
 
 test('writes an inode even when the patch also deletes the edited name', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const path = join(cwd, 'fixture.txt')
 
     await writeFile(path, 'old\n')
@@ -457,7 +431,7 @@ test('writes an inode even when the patch also deletes the edited name', () =>
   }))
 
 test('can replace a deleted symlink loop without following the old entry', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     await symlink('loop', join(cwd, 'loop'))
 
     const result = await applyBody('*** Delete File: loop\n*** Add File: loop\n+regular', cwd)
@@ -470,7 +444,7 @@ test('can replace a deleted symlink loop without following the old entry', () =>
   }))
 
 test('keeps the moved inode when an Add File hunk writes to its new path', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const source = join(cwd, 'source')
     const destination = join(cwd, 'destination')
 
@@ -493,7 +467,7 @@ test('keeps the moved inode when an Add File hunk writes to its new path', () =>
   }))
 
 test('charges only retained file versions against the plan limit', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const suffix = 'z'.repeat(3 * 1024 * 1024) + '\n'
     const file = join(cwd, 'fixture.txt')
 
@@ -525,7 +499,7 @@ test('bounds matching work for a repetitive near-match without changing the file
 })
 
 test('holds the file locks until an interrupted patch finishes the real commit', () =>
-  withWorkspace(async (cwd) => {
+  withTemporaryDirectory(async (cwd) => {
     const firstFile = join(cwd, 'first')
     const secondFile = join(cwd, 'second')
 

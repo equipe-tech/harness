@@ -276,6 +276,25 @@ test('rejects a folder pick after the path changes while the next list is pendin
   expect(story.model).toMatchObject({ open: 'Project', search: '/code/new', project: null })
 })
 
+test('picks the saved project of a folder that is reached through a symlink', () => {
+  const story = startedChat(checkout)
+    .send(NewChatMessage.RequestedOpenMenu({ menu: 'Project' }))
+    .send(NewChatMessage.EditedMenuSearch({ menu: 'Project', text: '/work/' }))
+    .loaded('folders', [
+      {
+        path: '/work/app',
+        project: '/data/app',
+        name: 'app',
+        git: true,
+        branch: 'main',
+        added: true,
+      },
+    ])
+    .send(NewChatMessage.PickedProject({ value: 'folder:/work/app' }))
+
+  expect(story.model).toMatchObject({ open: null, project: '/data/app' })
+})
+
 const typedCommand = (text: string) =>
   NewChatMessage.EditedDraft({
     message: { text, mentions: [] },
