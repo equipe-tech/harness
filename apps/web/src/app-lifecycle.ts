@@ -3,7 +3,6 @@ import { quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
 
@@ -24,7 +23,7 @@ import {
   visibleLifecycleBatch,
 } from './workspace/lifecycle-actions.ts'
 import type { LifecycleBatch } from './workspace/lifecycle-actions.ts'
-import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
+import { workspaceCall } from './workspace/services/WorkspaceClient.ts'
 import { adjacentThread } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
@@ -39,14 +38,7 @@ export class ChangeThreadLifecycle extends Command.Service<ChangeThreadLifecycle
     group: ['id'],
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) =>
-        client.ChangeThreadLifecycle(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.ChangeThreadLifecycle))
 }
 
 type Update = Parameters<typeof pickedThread>[0]

@@ -11,7 +11,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { GetStorage } from '../../queries/GetStorage.ts'
-import { WorkspaceClient, workspaceFailure } from '../../workspace/services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { canClean, sameTarget, storageUsage } from './StorageUsage.ts'
 import { switchRow } from './SwitchRow.ts'
@@ -24,13 +24,7 @@ export class SetStoragePolicy extends Command.Service<SetStoragePolicy>()(
     invalidates: () => [GetStorage.entry({})],
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (policy) => client.SetStoragePolicy(policy).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SetStoragePolicy))
 }
 
 export class CleanWorktree extends Command.Service<CleanWorktree>()('settings/CleanStorage', {
@@ -38,13 +32,7 @@ export class CleanWorktree extends Command.Service<CleanWorktree>()('settings/Cl
   error: WorkspaceError,
   invalidates: () => [GetStorage.entry({})],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (target) => client.CleanStorage(target).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.CleanStorage))
 }
 
 const RefreshStorage = Command.make('settings/RefreshStorage', { args: {} }, () =>

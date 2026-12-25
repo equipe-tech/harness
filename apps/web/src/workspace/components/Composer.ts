@@ -6,7 +6,6 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -23,7 +22,7 @@ import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
@@ -44,26 +43,14 @@ export class SendThreadInput extends Command.Service<SendThreadInput>()(
     error: WorkspaceError,
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.SubmitThreadInput(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SubmitThreadInput))
 }
 
 export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
   'workspace/CancelThreadRun',
   { args: { id: ThreadId, runId: RunId }, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.CancelThreadRun))
 }
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [

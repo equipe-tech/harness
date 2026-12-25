@@ -10,7 +10,7 @@ import {
 } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -27,7 +27,7 @@ import {
   pickedDraft,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
@@ -45,19 +45,16 @@ export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>(
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ id, inputId, toolCallId, questions, reply }) =>
-        client
-          .SubmitThreadInput({
+    workspaceCall(
+      (client) =>
+        ({ id, inputId, toolCallId, questions, reply }) =>
+          client.SubmitThreadInput({
             id,
             inputId,
             text: replyText(questions, reply),
             answer: { toolCallId, reply },
-          })
-          .pipe(Effect.mapError(workspaceFailure))
-    }),
+          }),
+    ),
   )
 }
 
