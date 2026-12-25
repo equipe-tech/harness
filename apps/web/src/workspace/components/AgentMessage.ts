@@ -38,15 +38,16 @@ type Exchange = {
   readonly kind: string
   readonly outbound: boolean
   readonly thread: ThreadId | undefined
-  readonly state: State | undefined
+  readonly states: ReadonlyArray<State>
   readonly text: string
 }
 
 const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
   const received = { outbound: false, thread: origin?.thread }
+  const delivery = queued ? [states.queued] : []
 
   if (origin?.kind !== 'Outcome') {
-    return { ...received, kind: 'Request from', state: queued ? states.queued : undefined, text }
+    return { ...received, kind: 'Request from', states: delivery, text }
   }
 
   const outcome = requestOutcome(text)
@@ -54,7 +55,7 @@ const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
   return {
     ...received,
     kind: 'Result from',
-    state: outcome && states[outcome.status],
+    states: outcome ? [states[outcome.status], ...delivery] : delivery,
     text: outcome ? (outcome.answer ?? '') : text,
   }
 }
@@ -65,10 +66,15 @@ const exchangeOf = (entry: AgentEntry): Exchange =>
         kind: 'Request to',
         outbound: true,
         thread: entry.target,
-        state: states[entry.status],
+        states: [states[entry.status]],
         text: entry.text,
       }
     : receivedExchange(entry)
+
+const foldOf = (entry: AgentEntry) =>
+  entry._tag === 'Message' && entry.inputId !== undefined
+    ? `input:${entry.inputId}`
+    : String(entry.sequence)
 
 const excerptLength = 200
 
@@ -128,12 +134,13 @@ export const agentMessage = <M>(
 ) => {
   const { sequence } = entry
   const exchange = exchangeOf(entry)
-  const { kind, outbound, thread, state, text } = exchange
+  const { kind, outbound, thread, text } = exchange
+  const fold = foldOf(entry)
   const title = threadTitle(thread === undefined ? undefined : links?.(thread), thread)
 
   return PromptFold(h, {
-    key: `request-${owner}-${sequence}`,
-    props: { sequence, open },
+    key: `request-${owner}-${fold}`,
+    props: { fold, open },
     view: ({ expanded, id, toggle }) =>
       h.section
         .key(String(sequence))
@@ -153,11 +160,13 @@ export const agentMessage = <M>(
                 !expanded &&
                   h.span.class('thread-request-excerpt truncate').children(excerpt(text)),
               ),
-            state &&
+            exchange.states.map(({ glyph, label }) =>
               h.span
+                .key(label)
                 .class('thread-request-state')
                 .attr('role', 'status')
-                .children(threadStatus(h, state.glyph), state.label),
+                .children(threadStatus(h, glyph), label),
+            ),
             icon(h, expanded ? 'chevronUp' : 'chevronDown'),
           ),
           h.div

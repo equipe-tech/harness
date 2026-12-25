@@ -202,6 +202,33 @@ test('shows the status and answer of a returned result instead of its stored rec
     .toHaveText('Failed')
 })
 
+test('shows a result without an answer as status only and keeps it queued until accepted', () => {
+  const result = {
+    _tag: 'Message',
+    role: 'Agent',
+    sequence: 1,
+    sentAt: null,
+    origin: { thread: second.id, request: request.request, kind: 'Outcome' },
+    text: '{"thread":"thread-second","request":"release","status":"completed"}',
+  } as const
+
+  const row = Locator.attr('data-entry', '1')
+  const status = Locator.inside(row, HtmlLocator.role('status'))
+
+  scene({ ...firstDetail, timeline: [{ ...result, queued: true }] })
+    .expect(status)
+    .toHaveCount(2)
+    .expect(Locator.inside(row, Locator.text('Queued')))
+    .toExist()
+    .loaded('thread', { ...firstDetail, timeline: [result] })
+    .expect(status)
+    .toHaveText('Completed')
+    .expect(row)
+    .toHaveText('Draft release notesCompletedOpen thread')
+    .expect(HtmlLocator.role('button', { name: 'Copy message' }))
+    .toBeAbsent()
+})
+
 test('steps to the next and previous sidebar thread with Alt and the arrow keys while typing', () => {
   scene(firstDetail)
     .expectMount(blankEditor)

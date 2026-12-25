@@ -147,7 +147,7 @@ const userText = <M>(
 const ExpandedPrompts = Schema.Record(Schema.String, Schema.Boolean)
 
 const PromptFoldsMessage = UiSchema.TaggedEnum({
-  ToggledPrompt: { sequence: Schema.Natural, expanded: Schema.Boolean },
+  ToggledPrompt: { fold: Schema.String, expanded: Schema.Boolean },
 })
 
 export const PromptFolds = Html.component({
@@ -162,20 +162,20 @@ export const PromptFolds = Html.component({
 }).make({
   init: () => ({ expanded: {} }),
   update: {
-    ToggledPrompt: ($, { sequence, expanded }) =>
-      $.evolve({ expanded: (choices) => ({ ...choices, [sequence]: expanded }) }),
+    ToggledPrompt: ($, { fold, expanded }) =>
+      $.evolve({ expanded: (choices) => ({ ...choices, [fold]: expanded }) }),
   },
   parts: () => ({}),
 })
 
 const PromptFoldMessage = UiSchema.TaggedEnum({ ClickedFold: {} })
 
-const PromptFoldProps = Schema.Struct({ sequence: Schema.Natural, open: Schema.Boolean })
+const PromptFoldProps = Schema.Struct({ fold: Schema.String, open: Schema.Boolean })
 
 const isExpanded = (
   choices: typeof ExpandedPrompts.Type,
-  { sequence, open }: typeof PromptFoldProps.Type,
-) => choices[sequence] ?? open
+  { fold, open }: typeof PromptFoldProps.Type,
+) => choices[fold] ?? open
 
 export const PromptFold = Html.component({
   name: 'PromptFold',
@@ -190,7 +190,7 @@ export const PromptFold = Html.component({
       $.send(
         PromptFolds,
         PromptFoldsMessage.ToggledPrompt({
-          sequence: $.props.sequence,
+          fold: $.props.fold,
           expanded: !isExpanded($.reads.expanded, $.props),
         }),
       ),
@@ -286,7 +286,7 @@ export const userMessage = <M>(
 
   return PromptFold(h, {
     key: `prompt-${thread}-${sequence}`,
-    props: { sequence, open: false },
+    props: { fold: String(sequence), open: false },
     view: ({ expanded, id, toggle }) =>
       render({
         id,
