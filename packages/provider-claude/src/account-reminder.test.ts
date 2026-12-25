@@ -7,6 +7,7 @@ import { Effect, Option } from 'effect'
 
 import { withAccountReminder } from './account-reminder.ts'
 import type { UserBlock } from './cli-protocol.ts'
+import { structuredHistory } from './history-import.ts'
 import {
   assistant,
   readEvents,
@@ -62,7 +63,7 @@ test.each([
   },
 )
 
-const restarts = () =>
+const restarts = (env: Readonly<Record<string, string>> = {}) =>
   withStubLog((log) => {
     const directory = dirname(log)
 
@@ -116,7 +117,7 @@ const restarts = () =>
       Effect.provide(
         stubLayer({
           accountsDirectory: join(directory, 'accounts'),
-          env: { CLAUDE_CONFIG_DIR: directory, STUB_LOG: log },
+          env: { CLAUDE_CONFIG_DIR: directory, STUB_LOG: log, ...env },
         }),
       ),
       Effect.timeout('30 seconds'),
@@ -143,4 +144,39 @@ test('repeats the account reminder at each earlier launch of the same account', 
   expect(prompts(output.second)).toEqual([['reminder', 'launch'], ['live'], ['reminder', 'import']])
 
   expect(prompts(output.switched)).toEqual([['launch'], ['live'], ['import'], ['import']])
+})
+
+test('does not repeat the account email when the new process reports another account', async () => {
+  const { output } = await restarts({ STUB_INITIALIZE_EMAIL: 'second@example.com' })
+
+  expect(prompts(output.first)).toEqual([['launch'], ['live']])
+})
+
+const replay = (...messages: ReadonlyArray<ModelMessage>) =>
+  structuredHistory(messages, 'stub-model', new Map(), '1h', () => '', {
+    email,
+    launches: [1, 2],
+  })
+
+test('repeats the reminder once when the response to a launch is omitted', () => {
+  const thinking = assistant(request([]), [{ _tag: 'Reasoning', text: 'Think.' }])
+  const answer = assistant(request([]), [{ _tag: 'AssistantText', text: 'Done.' }])
+
+  const launch = [
+    text(`${reminder}
+`),
+    text('launch'),
+  ]
+
+  expect(replay(user('launch'), thinking, user('next'))).toMatchObject({
+    held: [{ _tag: 'User', content: launch }],
+    last: { _tag: 'User', content: [text('next')] },
+  })
+
+  expect(replay(user('launch'), thinking, answer, user('next'))?.held[0]?.content).toEqual(launch)
+
+  expect(replay(user('launch'), thinking)).toEqual({
+    held: [],
+    last: { _tag: 'User', content: [text('launch')] },
+  })
 })

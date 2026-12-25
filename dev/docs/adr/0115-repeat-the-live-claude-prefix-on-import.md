@@ -20,9 +20,9 @@ On Claude Code 2.1.358 against the live API, an import before this decision read
 
 An import repeats the messages that the replaced process sent.
 
-1. The provider launches the CLI with `CLAUDE_CODE_DISABLE_CURRENT_DATE`. The system prompt of a new thread states the date on which the thread started, for every provider.
+1. The provider launches the CLI with `CLAUDE_CODE_DISABLE_CURRENT_DATE`. The system prompt of a new thread states the date on which the thread started, for every provider. A worker states its own start date after the prompt of its coordinator.
 2. The session pool records, for each thread, the account and the history length of every process launch. It keeps the 128 most recently launched threads in memory. A record applies only to the same account and to a history that extends the recorded one, so a compaction or an edit clears it.
-3. When an import reaches a response that followed a recorded launch, [`account-reminder.ts`](../../../packages/provider-claude/src/account-reminder.ts) adds the reminder to the prompt before that response, in the position and form that the CLI uses. The CLI still adds the reminder to the new last prompt.
+3. When an import reaches a response that followed a recorded launch, [`account-reminder.ts`](../../../packages/provider-claude/src/account-reminder.ts) adds the reminder to the prompt before that response, in the position and form that the CLI uses. The CLI still adds the reminder to the new last prompt. The provider first asks the new process for its account, and leaves the reminder out if the email differs.
 4. A run note, with or without a user message, continues a live process. Before, only an approved memory note did.
 
 ## Alternatives considered
@@ -34,7 +34,8 @@ An import repeats the messages that the replaced process sent.
 
 ## Consequences
 
-Replacing a process within the cache lifetime costs a cache read instead of a cache write of the whole prompt.
+Replacing a process within the cache lifetime costs a cache read instead of a cache write of the whole prompt, as long as the pool still holds the launch record of the thread and the record applies.
+The pool drops the record of a thread after 128 other threads launch a process. The next import of that thread rewrites the cache, even without a restart or a compaction.
 The provider repeats text that belongs to the CLI. If a CLI version changes that text, imports rewrite the cache again but stay correct. The import parity probe detects the change.
 A server restart forgets the launches, so the first import of each thread after it rewrites the cache.
 A thread created before this decision no longer states the date to Claude. The model can still read it with a command.

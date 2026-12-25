@@ -360,6 +360,13 @@ export const resolvedModelFrom = (response: unknown, requested: string) =>
   Option.getOrUndefined(decodeModels(response))?.models.find(({ value }) => value === requested)
     ?.resolvedModel
 
+const decodeAccount = Schema.decodeUnknownOption(
+  Schema.Struct({ account: Schema.Struct({ email: Schema.String }) }),
+)
+
+export const accountEmailFrom = (response: unknown) =>
+  Option.getOrUndefined(decodeAccount(response))?.account.email
+
 export const controlResponseLine = (requestId: string, response: Schema.Json) =>
   line({
     type: 'control_response',

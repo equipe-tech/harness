@@ -220,16 +220,20 @@ export const structuredHistory = (
     }
   }
 
-  const repeatReminder = (length: number) => {
+  const launched = new Set<ReplayFrame>()
+
+  const markLaunch = (length: number) => {
     const last = frames.at(-1)
 
-    if (reminder?.launches.includes(length) && last?._tag === 'User') {
-      frames[frames.length - 1] = {
-        _tag: 'User',
-        content: withAccountReminder(last.content, reminder.email),
-      }
+    if (last && reminder?.launches.includes(length)) {
+      launched.add(last)
     }
   }
+
+  const withReminder = (frame: ReplayFrame): ReplayFrame =>
+    reminder && frame._tag === 'User' && launched.has(frame)
+      ? { _tag: 'User', content: withAccountReminder(frame.content, reminder.email) }
+      : frame
 
   const appendAssistant = (items: ReadonlyArray<ResponseItem>, index: number) => {
     const hasVisibleOutput = items.some(
@@ -238,6 +242,8 @@ export const structuredHistory = (
     )
 
     if (!hasVisibleOutput) {
+      markLaunch(index)
+
       return true
     }
 
@@ -249,7 +255,7 @@ export const structuredHistory = (
 
     continueAfterAssistant()
 
-    repeatReminder(index)
+    markLaunch(index)
 
     frames.push({ _tag: 'Assistant', content })
 
@@ -301,5 +307,7 @@ export const structuredHistory = (
 
   const last = frames.pop()
 
-  return last?._tag === 'User' ? { held: withCacheMarker(frames, cacheTtl), last } : undefined
+  return last?._tag === 'User'
+    ? { held: withCacheMarker(frames.map(withReminder), cacheTtl), last }
+    : undefined
 }

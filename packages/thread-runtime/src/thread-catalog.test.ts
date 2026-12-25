@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer, Option } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { accepted, ended, fixture, queued, run } from './thread-lifecycle.fixture.ts'
 import {
@@ -86,7 +87,7 @@ test('keeps the workers of an older catalog writable and new read-only workers r
         readOnly: thread.readOnly,
         readOnlyTools: runtimeConfiguration({ ...thread, thinking: 'low', speed: 'standard' })
           .readOnlyTools,
-        systemPrompt: thread.systemPrompt,
+        systemPrompt: thread.systemPrompt.replace(/\n\nThis worker started on .*$/u, ''),
       }
     })
   }).pipe(
@@ -411,3 +412,23 @@ test('adds workspace settings to a current catalog and keeps its saved projects'
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
+
+test('gives a worker its own start date after the prompt of its coordinator', async () => {
+  const worker = ThreadId.make('later-worker')
+
+  const saved = await run(
+    Effect.gen(function* () {
+      const { catalog, id } = yield* fixture
+
+      yield* TestClock.setTime(Date.UTC(2026, 11, 25, 11))
+
+      yield* catalog.prepareWorker(worker, id)
+
+      return yield* catalog.find(worker)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+
+  expect(Option.getOrThrow(saved).systemPrompt).toEndWith(
+    'This worker started on 2026-12-25. An earlier start date above belongs to your coordinator.',
+  )
+})

@@ -238,14 +238,14 @@ const makeRequest = (
   messages,
 })
 
-const converse = Effect.gen(function* () {
+const converse = Effect.fnUntraced(function* (requests: ReadonlyArray<Wire>) {
   const provider = yield* ModelProvider
   const accounts = yield* provider.accounts?.(model) ?? Effect.succeed([])
   const account = Option.fromUndefinedOr(accounts[0]?.id)
 
   const messages: Array<ModelMessage> = []
 
-  for (const [index, { input, restart }] of steps.entries()) {
+  for (const [index, { label, input, restart }] of steps.entries()) {
     if (input !== undefined) {
       messages.push({ _tag: 'UserMessage', attachments: [], mentions: [], text: input })
     }
@@ -257,6 +257,13 @@ const converse = Effect.gen(function* () {
     }
 
     const events = yield* Stream.runCollect(provider.stream(request))
+
+    if (requests.length !== index + 1) {
+      return yield* Effect.fail(
+        `${label} ended after ${requests.length} model requests instead of ${index + 1}.`,
+      )
+    }
+
     const items = events.flatMap((event) => (event._tag === 'ItemClosed' ? [event.item] : []))
 
     messages.push(
@@ -290,7 +297,7 @@ const program = Effect.gen(function* () {
     },
   })
 
-  yield* converse.pipe(Effect.provide(layers()))
+  yield* converse(requests).pipe(Effect.provide(layers()))
 
   return steps
     .slice(1)
