@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { makeGitSpawner } from './git-executable.ts'
 
 let root = ''
+let selection = ''
 
 const at = (path: string) => join(root, path)
 
@@ -21,9 +22,19 @@ const select = async (tools: string) => {
   await symlink(at(tools), at('next'))
 
   await rename(at('next'), at('selected'))
+
+  selection = tools
 }
 
-type Probe = Parameters<typeof makeGitSpawner>[1]
+type Probe = NonNullable<Parameters<typeof makeGitSpawner>[1]>
+
+const probeSelection: Probe = async ([tool, action]) => {
+  if (tool === at('apple/xcode-select')) {
+    return at(selection)
+  }
+
+  return action === '--find' ? `${at(selection)}/usr/bin/git\n` : `SDKROOT=sdk of ${selection}\0`
+}
 
 const heldProbes = () => {
   const held: Array<{
@@ -66,16 +77,6 @@ const gitRunner = (probe?: Probe) => {
   }
 }
 
-const runUntil = async (run: () => Promise<string>, expected: string) => {
-  let output = await run()
-
-  for (let attempt = 0; attempt < 100 && output !== expected; attempt++) {
-    output = await run()
-  }
-
-  return output
-}
-
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'harness-git-executable-'))
 
@@ -85,17 +86,6 @@ beforeEach(async () => {
 
   await program('new/usr/bin/git', 'echo "new git, $SDKROOT"')
 
-  await program('apple/xcode-select', `readlink '${at('selected')}'`)
-
-  await program(
-    'apple/xcrun',
-    [
-      `selected=$(readlink '${at('selected')}')`,
-      'if [ "$1" = --find ]; then echo "$selected/usr/bin/git"; exit; fi',
-      'SDKROOT="sdk of $(basename "$selected")" exec "$@"',
-    ].join('\n'),
-  )
-
   await select('old')
 })
 
@@ -103,34 +93,51 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-test('starts the selected git with the launcher environment after a first call through the launcher', async () => {
+test('locates git with the developer tools while calls go through the launcher', async () => {
+  await program('apple/xcode-select', 'exit 0')
+
+  await program(
+    'apple/xcrun',
+    `if [ "$1" = --find ]; then echo '${at('old/usr/bin/git')}'; exit; fi\nSDKROOT='sdk of old' exec "$@"`,
+  )
+
   const run = gitRunner()
 
   expect(await run()).toBe('launcher')
 
-  expect(await runUntil(run, 'old git, sdk of old')).toBe('old git, sdk of old')
+  let output = await run()
+
+  while (output === 'launcher') {
+    output = await run()
+  }
+
+  expect(output).toBe('old git, sdk of old')
 })
 
 test('keeps another git that comes first on PATH', async () => {
-  const run = gitRunner()
+  const run = gitRunner(probeSelection)
 
   await program('user/git', 'echo user git')
 
-  expect(await runUntil(run, 'old git, sdk of old')).toBe('old git, sdk of old')
+  await run()
+
+  expect(await run()).toBe('old git, sdk of old')
 
   expect(await run(at('user'))).toBe('user git')
 })
 
 test('follows a change of the selected developer tools', async () => {
-  const run = gitRunner()
+  const run = gitRunner(probeSelection)
 
-  expect(await runUntil(run, 'old git, sdk of old')).toBe('old git, sdk of old')
+  await run()
+
+  expect(await run()).toBe('old git, sdk of old')
 
   await select('new')
 
   expect(await run()).toBe('launcher')
 
-  expect(await runUntil(run, 'new git, sdk of new')).toBe('new git, sdk of new')
+  expect(await run()).toBe('new git, sdk of new')
 })
 
 test('keeps the git of the newer selection when an older lookup finishes last', async () => {
@@ -163,18 +170,13 @@ test('keeps the git of the newer selection when an older lookup finishes last', 
 })
 
 test('returns to the launcher when the located git disappears', async () => {
-  await program('override/usr/bin/git', 'echo override git')
+  const run = gitRunner(probeSelection)
 
-  await program(
-    'apple/xcrun',
-    `if [ "$1" = --find ]; then echo '${at('override/usr/bin/git')}'; exit; fi\nexec "$@"`,
-  )
+  await run()
 
-  const run = gitRunner()
+  expect(await run()).toBe('old git, sdk of old')
 
-  expect(await runUntil(run, 'override git')).toBe('override git')
-
-  await rm(at('override'), { recursive: true })
+  await rm(at('old/usr'), { recursive: true })
 
   expect(await run()).toBe('launcher')
 })
