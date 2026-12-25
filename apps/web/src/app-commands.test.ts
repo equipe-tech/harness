@@ -5,6 +5,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
+import { threadDetail } from './app-scene.test-utils.ts'
 import { idleStop } from './app-state.ts'
 import { Trigger } from './workspace/composer-trigger.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -12,7 +13,7 @@ import { blankDraft } from './workspace/thread-draft.ts'
 const id = ThreadId.make('thread-commands')
 const runId = RunId.make('run-commands')
 
-const thread: ThreadDetail = {
+const thread = threadDetail({
   id,
   project: '/work/harness',
   projectName: 'harness',
@@ -20,13 +21,7 @@ const thread: ThreadDetail = {
   provider: 'Codex',
   status: 'Idle',
   lastActivityAt: null,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+})
 
 const nothing = { files: AsyncResult.initial(), workers: [], skills: AsyncResult.initial() }
 
