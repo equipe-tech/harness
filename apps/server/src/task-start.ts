@@ -9,7 +9,7 @@ import { failureText } from './task-snapshot.ts'
 
 type Catalog = ThreadCatalog['Service']
 
-type TaskWorktree = NonNullable<Effect.Success<ReturnType<Catalog['taskWorktrees']['find']>>>
+export type TaskWorktree = NonNullable<Effect.Success<ReturnType<Catalog['taskWorktrees']['find']>>>
 
 type Call = {
   readonly worker: ThreadId

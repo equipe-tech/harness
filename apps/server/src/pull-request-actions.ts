@@ -12,10 +12,9 @@ import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
+import type { LinkChange } from './pull-requests.ts'
 import { mergeConcerns, reachablePullRequest, shownPullRequests } from './thread-pull-requests.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-type LinkChange = { readonly id: ThreadId; readonly target: PullRequestTarget }
 
 const refused = (detail: string) => new PullRequestError({ reason: 'Refused', detail })
 

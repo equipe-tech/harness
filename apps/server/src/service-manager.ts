@@ -7,6 +7,9 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export class ServiceError extends Data.TaggedError('ServiceError')<{ readonly message: string }> {}
 
+export const serviceChanged = () =>
+  new ServiceError({ message: 'The service changed. Reopen Harness and try again.' })
+
 type Launch = {
   readonly home: string
   readonly executable: string

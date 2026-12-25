@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Function, Layer, Option, Order, Semaphore } from 'effect'
+import { Context, Effect, Function, Layer, Option, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -48,6 +48,7 @@ import {
   decodeLifecycle,
   projectWorkspaceSnapshot,
   resolveActiveRows,
+  threadOrder,
   toEvent,
 } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
@@ -133,8 +134,6 @@ const emptyWorkspace: LocalReader = {
   GetThreadAlertPreviews: () => Effect.succeed([]),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
-
-const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
 type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null

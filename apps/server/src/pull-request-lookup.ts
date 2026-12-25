@@ -30,7 +30,7 @@ type Placed = {
   readonly pullRequest: (record: PullRequestRecord) => PullRequest
 }
 
-type ObserveQuery = {
+export type ObserveQuery = {
   readonly branches: ReadonlyArray<string>
   readonly numbers: ReadonlyArray<number>
 }
