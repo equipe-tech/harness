@@ -842,3 +842,23 @@ test('shows the logo of a requested team that shares its name with the author', 
     .expect(Locator.inside(panel, Locator.attr('src', person)))
     .toExist()
 })
+
+test('shows the initial of a team without a logo that shares its name with the author', () => {
+  const person = 'https://avatars.githubusercontent.com/u/1?s=40'
+  const reviews = Locator.inside(panel, HtmlLocator.role('region', { name: 'Reviews' }))
+  const avatar = Locator.inside(reviews, Locator.className('page-avatar'))
+
+  pageScene()
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      author: 'core',
+      avatars: { core: person },
+      reviewers: [{ name: 'core', state: 'Requested', teamAvatar: null }],
+    })
+    .expect(Locator.inside(avatar, Locator.text('C', { exact: true })))
+    .toExist()
+    .expect(Locator.inside(reviews, Locator.tag('img')))
+    .toBeAbsent()
+    .expect(Locator.inside(panel, Locator.attr('src', person)))
+    .toExist()
+})
