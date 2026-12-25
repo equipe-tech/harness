@@ -8,6 +8,7 @@ export class GetThreadRules extends Query.Service<GetThreadRules>()('settings/Ge
   success: ThreadRules,
   error: WorkspaceError,
   staleTime: '5 seconds',
+  refetchInterval: '5 seconds',
 }) {
   static readonly layer = this.toLayer(workspaceCall((client) => () => client.GetThreadRules()))
 }

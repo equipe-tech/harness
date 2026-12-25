@@ -61,10 +61,7 @@ export const ThreadRulesSectionNoDeps = Html.component({
     EditedRule: ($, { change }) => {
       const { rules } = $.queries
 
-      if (
-        !canEditSetting($.props.live, $.model.save, rules.waiting) ||
-        !AsyncResult.isSuccess(rules)
-      ) {
+      if (!canEditSetting($.props.live, $.model.save, false) || !AsyncResult.isSuccess(rules)) {
         return $.model
       }
 
@@ -87,9 +84,8 @@ export const ThreadRulesSectionNoDeps = Html.component({
   view: (h, { open, save }) => {
     const { rules } = h.queries
     const { live } = h.props
-    const refreshing = rules.waiting || h.patched.rules
     const loaded = AsyncResult.isSuccess(rules)
-    const disabled = !canEditSetting(live, save, refreshing)
+    const disabled = !canEditSetting(live, save, false)
 
     return h.section
       .class('settings-section')
@@ -101,7 +97,7 @@ export const ThreadRulesSectionNoDeps = Html.component({
           subject,
           save,
           live,
-          refreshing: refreshing && loaded,
+          refreshing: false,
         }),
         loaded
           ? h.div.class('settings-rows').children(
@@ -135,7 +131,7 @@ export const ThreadRulesSectionNoDeps = Html.component({
                 id: 'thread-collaboration',
                 title: 'Let agents work with other threads',
                 detail:
-                  'Agents can start and message threads in the same project and read their final answers.',
+                  'Agents can start, message and organize threads in the same project and read their final answers.',
                 checked: rules.value.coordination,
                 disabled,
                 toggled: (value) =>
