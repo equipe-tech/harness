@@ -198,3 +198,35 @@ test('falls back from a removed default folder to ~/Workspaces and then to the h
 
   expect(result).toEqual(['~/projects', '~/Workspaces', '~'])
 })
+
+test('marks an added project when the browser reaches it through a symlinked folder', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-folders-' })
+
+      for (const name of ['app', 'other']) {
+        yield* fs.makeDirectory(join(home, 'data', name), { recursive: true })
+      }
+
+      yield* fs.symlink(join(home, 'data'), join(home, 'work'))
+
+      const folders = Context.get(
+        yield* Layer.build(
+          localProjectFolders([], undefined, home).pipe(
+            Layer.provide(threadCatalogLayer(join(home, 'threads.sqlite'))),
+          ),
+        ),
+        ProjectFolders,
+      )
+
+      yield* folders.add('~/work/app')
+
+      const rows = yield* folders.browse('~/work/')
+
+      expect(rows.map(({ path, added }) => [path, added])).toEqual([
+        [join(home, 'work', 'app'), true],
+        [join(home, 'work', 'other'), false],
+      ])
+    }),
+  ))
