@@ -11,7 +11,7 @@ import {
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import type { FollowThread } from '@harness/contracts/workspace-rpc'
-import { localServer, ServerNotRunning } from '@harness/server/local-connection'
+import { localServer, serverLookupError } from '@harness/server/local-connection'
 import type { UntrustedServerFile } from '@harness/server/private-file'
 import { Context, Effect, FileSystem, Layer, Option, Stream } from 'effect'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
@@ -71,11 +71,7 @@ const connect = Effect.gen(function* () {
         ),
       ).pipe(Stream.provide(live)),
   }
-}).pipe(
-  Effect.mapError((error) =>
-    error._tag === 'UntrustedServerFile' ? error : new ServerNotRunning(),
-  ),
-)
+}).pipe(Effect.mapError(serverLookupError))
 
 export class ServerClient extends Context.Service<ServerClient, Effect.Success<typeof connect>>()(
   '@harness/cli/ServerClient',
