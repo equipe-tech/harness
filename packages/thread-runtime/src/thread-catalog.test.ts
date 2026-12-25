@@ -447,6 +447,32 @@ test('adds task worktree storage to a current catalog and keeps its saved projec
   })
 })
 
+test('adds workspace settings to a current catalog and keeps its saved projects', () =>
+  Effect.gen(function* () {
+    const { filename, catalog } = yield* savedCatalog
+
+    {
+      using db = new Database(filename)
+
+      db.run('DROP TABLE workspace_settings')
+    }
+
+    yield* ThreadCatalog.use((threads) => threads.saveDefaultFolder('/work')).pipe(
+      Effect.provide(catalog),
+    )
+
+    const reopened = yield* ThreadCatalog.use((threads) =>
+      Effect.all({ folder: threads.defaultFolder, projects: threads.projects }),
+    ).pipe(Effect.provide(catalog))
+
+    expect(reopened).toEqual({ folder: Option.some('/work'), projects: ['/saved-project'] })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
 test('upgrades a catalog saved before project names and keeps its saved projects', async () => {
   const result = await Effect.runPromise(
     Effect.gen(function* () {
