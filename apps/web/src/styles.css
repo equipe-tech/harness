@@ -4027,7 +4027,7 @@ textarea:focus-visible {
   .worker-tab-list:has(> :nth-child(3)) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .worker-tab-list:has(> :nth-child(3)) > :first-child {
+  .worker-tab-list:has(> :nth-child(3)) > :where(.worker-tab):first-child {
     grid-column: 1 / -1;
     justify-self: start;
   }
