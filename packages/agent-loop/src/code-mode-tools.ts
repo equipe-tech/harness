@@ -27,7 +27,6 @@ import {
 import type { Tool, ToolCallIdentity, ToolDefinition, ToolStop } from './tool-registry.ts'
 import { stopWorkerTool } from './worker-stop.ts'
 
-const defaultYieldMs = 10_000
 const defaultMaxTokens = 10_000
 const observationLimitMs = 300_000
 
@@ -43,7 +42,7 @@ SOURCE: /[\s\S]+/
 const maxTokens = Schema.optionalKey(Schema.NullOr(Schema.Natural))
 
 const observationTime = (yieldMs: number | null | undefined) =>
-  Math.min(yieldMs ?? defaultYieldMs, observationLimitMs)
+  typeof yieldMs === 'number' ? Math.min(yieldMs, observationLimitMs) : undefined
 
 const ExecInput = Schema.Struct({
   code: Schema.NonEmptyString.check(Schema.isMaxLength(cellTransportLimit)),
@@ -180,7 +179,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
+    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, extended while a nested command waits: up to 4 min, or 30s once output is unread; 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
@@ -314,7 +313,7 @@ export const codeModeTools = (
     context: ToolCallIdentity,
     stop: ToolStop | undefined,
     start: () => Effect.Effect<CellId, ToolFailure>,
-    yieldTimeMs: number,
+    yieldTimeMs: number | undefined,
     maxTokens: number | null | undefined,
     terminate?: boolean,
   ) {

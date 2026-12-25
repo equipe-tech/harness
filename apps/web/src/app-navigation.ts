@@ -1,10 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type {
-  NewChat,
-  ThreadAlertPreview,
-  ThreadDetail,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import type { NewChat, ThreadAlertPreview, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { MentionSources } from './app-commands.ts'
@@ -23,6 +18,7 @@ import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
+import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
 import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
@@ -151,7 +147,7 @@ export const navigation = (
   )
 }
 
-type RecentThread = AsyncResult.AsyncResult<ThreadDetail | null>
+type RecentThread = AsyncResult.AsyncResult<typeof PartialThread.Type | null>
 
 const displayedThread = (
   { workspace, thread }: Queries,

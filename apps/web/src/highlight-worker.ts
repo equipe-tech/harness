@@ -8,3 +8,5 @@ globalThis.addEventListener('message', ({ data, ports: [reply] }: MessageEvent<H
     reply?.postMessage(null)
   }
 })
+
+globalThis.postMessage('loaded')

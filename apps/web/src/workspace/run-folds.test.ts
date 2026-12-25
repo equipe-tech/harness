@@ -4,6 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 
 import { conversationPages } from './conversation-pages.ts'
+import { withoutCutRun } from './run-folds.ts'
 
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
@@ -278,4 +279,65 @@ test('keeps command outcomes after the final reply visible and out of the fold',
   expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
 
   expect(details(timeline)).toEqual(['1 call'])
+})
+
+const continued = (sequence: number) => ({ _tag: 'RunContinued', sequence }) as const
+
+const stopped = (sequence: number) =>
+  ({ _tag: 'RunStopped', sequence, cause: 'Cancelled' }) as const
+
+test('the latest entries without a cut run show the same rows, folds and pages as the whole thread', () => {
+  const timeline: ReadonlyArray<TimelineEntry> = [
+    user(1),
+    said(2),
+    work(3, [tool(3), tool(4)]),
+    said(5),
+    final(6),
+    user(7),
+    work(8),
+    stopped(9),
+    continued(10),
+    said(11),
+    work(12),
+    said(13),
+    work(14),
+    said(15),
+    final(16),
+    user(17),
+    said(18),
+    work(19),
+    joined(20),
+    said(21),
+    work(22),
+    final(23),
+    user(24),
+    said(25),
+    work(26),
+  ]
+
+  const views = (['Summary', 'Recent', 'Full'] as const).map((display) => ({
+    display,
+    whole: conversationPages(thread(timeline), display),
+  }))
+
+  const lastTurn = timeline.findLastIndex(({ sequence }) => sequence === 24)
+
+  const starts = timeline.map((_, cut) => {
+    const tail = withoutCutRun(timeline.slice(cut))
+
+    for (const { display, whole } of views) {
+      const shown = conversationPages(thread(tail), display)
+      const pages = keys(shown).slice(cut > lastTurn ? 1 : 0)
+
+      expect(pages).toEqual(keys(whole).slice(keys(whole).length - pages.length))
+      expect(folds(shown)).toEqual(folds(whole).slice(folds(whole).length - folds(shown).length))
+      expect(rows(shown)).toEqual(rows(whole).slice(rows(whole).length - rows(shown).length))
+    }
+
+    return tail[0]?.sequence
+  })
+
+  expect(starts).toEqual([
+    1, 6, 6, 6, 6, 7, 10, 10, 10, 16, 16, 16, 16, 16, 16, 17, 20, 20, 20, 23, 23, 23, 24, 25, 26,
+  ])
 })

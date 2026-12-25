@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-12
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0112](0112-send-a-large-thread-in-parts.md) amends the first `Detail` frame of a subscription in item 1 for clients that opt into parts.
 
 **Issue:** [PR #154](https://github.com/equipe-tech/harness/pull/154)
 

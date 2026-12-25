@@ -4,6 +4,7 @@ import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
 import {
   threadFailureReadHeader,
   threadMetadataHeader,
+  threadPartsHeader,
   threadPatchHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -39,6 +40,7 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { sendInParts } from './thread-parts.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -313,7 +315,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
             })
 
-            return acceptsThreadRequests(headers) ? frames : Stream.map(frames, legacyFrame)
+            const readable = acceptsThreadRequests(headers)
+              ? frames
+              : Stream.map(frames, legacyFrame)
+
+            return headers[threadPartsHeader] === '1' ? sendInParts(readable) : readable
           },
           FollowThread: (request, { headers }) => {
             const outputs = request.resume

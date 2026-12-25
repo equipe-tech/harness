@@ -281,7 +281,12 @@ export const serveWorkspace = (options: ServeOptions) =>
   Effect.gen(function* () {
     const limits = {
       maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
-      websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
+      websocket: {
+        maxPayloadLength: 64 * 1024,
+        highWaterMark: 128 * 1024,
+        perMessageDeflate: true,
+        compressionThreshold: 16 * 1024,
+      },
       gracefulShutdownTimeout: '1 second',
     } as const
 

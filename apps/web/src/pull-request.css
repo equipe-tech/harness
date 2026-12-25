@@ -924,7 +924,7 @@ a.pull-request-number:hover {
     align-items: start;
     padding: var(--space-4) var(--space-10) var(--space-6);
   }
-  .page-scroll:has(> .page-facts) > * {
+  .page-scroll:has(> .page-facts) > :where(.page-main, .page-facts) {
     padding: 0;
   }
   .page-scroll:has(> .page-facts) .page-heading > h2 {

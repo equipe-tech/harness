@@ -38,6 +38,7 @@ import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
+import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import {
   acceptsImages,
@@ -56,7 +57,9 @@ export type H = Html.H<typeof AppMessage.Type>
 
 export type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
-export type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
+type DisplayedThread = typeof PartialThread.Type
+
+export type ThreadResult = AsyncResult.AsyncResult<DisplayedThread, WorkspaceError>
 
 export type AppScope = {
   readonly model: AppModel
@@ -244,6 +247,14 @@ const threadArea = (
 const selectedDraft = ({ selected, drafts }: AppModel) =>
   selected === null ? blankDraft : (drafts[selected] ?? blankDraft)
 
+const shownPending = (state: AppModel, { waiting }: ThreadResult, data?: DisplayedThread) =>
+  pendingMessage(selectedDraft(state), waiting && !data?.incomplete ? undefined : data)
+
+const turnRail = (h: H, data: DisplayedThread, display: Preferences['workDisplay']) =>
+  !data.incomplete &&
+  hasMultipleTurns(data.timeline) &&
+  h.lazy(turnNavigator, data.timeline, data.id, display)
+
 const threadView = (
   h: H,
   workspace: WorkspaceResult,
@@ -255,7 +266,7 @@ const threadView = (
   next: string | undefined,
 ) => {
   const data = openThread(thread, state.selected)
-  const pending = pendingMessage(selectedDraft(state), thread.waiting ? undefined : data)
+  const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
     return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
@@ -296,7 +307,7 @@ const threadView = (
 
   return [
     conversation(h, data, markRead, workers, display, options),
-    hasMultipleTurns(data.timeline) && h.lazy(turnNavigator, data.timeline, data.id, display),
+    turnRail(h, data, display),
     area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
 }

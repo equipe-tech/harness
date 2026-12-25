@@ -123,6 +123,7 @@ const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: Fibe
         ),
         Effect.map(nestedResult),
         Effect.flatMap(sendResult),
+        cell.waits.holdUntilDelivered,
       ),
     )
   })

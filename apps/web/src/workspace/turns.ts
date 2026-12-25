@@ -40,7 +40,7 @@ export const replySlots = Function.memoize((timeline: Timeline) => {
   return { saved, next }
 })
 
-const startsTurn = (entry: TimelineEntry) =>
+export const startsTurn = (entry: TimelineEntry) =>
   entry._tag === 'RunContinued' ||
   (isMessage(entry) && (entry.role === 'User' || (entry.role === 'Agent' && !entry.queued)))
 

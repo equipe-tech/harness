@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 import { Query } from 'effect/ui'
 
 import { threadDetail } from '../app-scene.test-utils.ts'
+import { OpeningThread } from '../workspace/services/thread-frames.ts'
 import { WorkspaceWatch } from '../workspace/services/WorkspaceClient.ts'
 import { BrowserAccessSignal, GetRecentThread, RecentThreads } from './GetRecentThread.ts'
 import { WatchWorkspace } from './WatchWorkspace.ts'
@@ -101,4 +103,74 @@ test('ending browser access blocks retained lookups and pending writes before te
     Effect.provideService(BrowserAccessSignal, lifetime.signal),
     Effect.runPromise,
   )
+})
+
+test('the early view of a thread belongs to its own watch and ignores the other threads', async () => {
+  await Effect.gen(function* () {
+    const recent = yield* RecentThreads
+    const selected = conversation('selected')
+    const titles: Array<string | undefined> = []
+
+    const opened = (name: string, title: string, end: Deferred.Deferred<void>) =>
+      recent.trackOpening(
+        ThreadId.make(name),
+        Stream.fromEffect(
+          Effect.gen(function* () {
+            const open = yield* OpeningThread
+
+            yield* open({ ...conversation(name), title })
+
+            yield* Deferred.await(end)
+          }),
+        ),
+      )
+
+    const start = (name: string, title: string) =>
+      Effect.gen(function* () {
+        const end = yield* Deferred.make<void>()
+
+        const fiber = yield* Effect.forkChild(Stream.runDrain(opened(name, title, end)), {
+          startImmediately: true,
+        })
+
+        return { end, fiber }
+      })
+
+    yield* recent.opening(selected.id).pipe(
+      Stream.runForEach((thread) => Effect.sync(() => titles.push(thread?.title))),
+      Effect.forkChild({ startImmediately: true }),
+    )
+
+    const first = yield* start('selected', 'First watch')
+
+    yield* TestClock.adjust('200 millis')
+
+    yield* start('hovered', 'Another thread')
+
+    yield* TestClock.adjust('100 millis')
+
+    expect(titles).toEqual(['First watch'])
+
+    const second = yield* start('selected', 'Second watch')
+
+    yield* Fiber.interrupt(first.fiber)
+
+    yield* TestClock.adjust('300 millis')
+
+    expect(titles).toEqual(['First watch', 'Second watch'])
+
+    yield* Fiber.interrupt(second.fiber)
+
+    yield* TestClock.adjust('300 millis')
+
+    expect(titles).toEqual(['First watch', 'Second watch', undefined])
+
+    const complete = yield* start('selected', 'Third watch')
+
+    yield* Deferred.succeed(complete.end, undefined)
+
+    yield* TestClock.adjust('300 millis')
+
+    expect(titles).toEqual(['First watch', 'Second watch', undefined])
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(session, TestClock.layer())), Effect.runPromise)
 })

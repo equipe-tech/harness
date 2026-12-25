@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-06
 
-**Status:** Accepted. The read status and wake rules are superseded by [ADR-0059](0059-send-read-status-separately-from-thread-detail.md).
+**Status:** Accepted. The read status and wake rules are superseded by [ADR-0059](0059-send-read-status-separately-from-thread-detail.md). [ADR-0112](0112-send-a-large-thread-in-parts.md) amends the first `Detail` frame of a subscription for clients that opt into parts.
 
 ## Context
 
