@@ -51,11 +51,6 @@ export const projectRpcs = [
     success: ProjectNamingSettings,
     error: WorkspaceError,
   }),
-  Rpc.make('SetProjectNamingSettings', {
-    payload: { project: FolderPath, ...ProjectNamingSettings.fields },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-  }),
   Rpc.make('SetDefaultFolder', {
     payload: { path: FolderPath },
     success: ProjectDefaults,

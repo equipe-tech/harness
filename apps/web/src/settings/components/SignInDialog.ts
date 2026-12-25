@@ -12,6 +12,24 @@ export const SignInPrompt = Schema.Struct({
 
 export type SignInPrompt = typeof SignInPrompt.Type
 
+const progressed =
+  ({ url, code }: Pick<SignInPrompt, 'url' | 'code'>) =>
+  (prompt: SignInPrompt | null) =>
+    prompt === null ? prompt : { ...prompt, url, code }
+
+const failed = <Prompt extends SignInPrompt>(prompt: Prompt | null) =>
+  prompt === null ? prompt : { ...prompt, failed: true }
+
+export const signInPrompt = {
+  opened: { url: null, code: null, failed: false },
+  progressed,
+  failed,
+  gitHub: {
+    title: 'Connect GitHub',
+    note: 'Open the sign-in page and enter the code to connect GitHub.',
+  },
+}
+
 type SignInDialog<M> = {
   readonly prompt: SignInPrompt | null
   readonly title: string

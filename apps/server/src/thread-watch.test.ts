@@ -557,6 +557,30 @@ test('sends the streaming text from the first changed offset when an earlier ite
   ])
 })
 
+test('sends a whole emoji when the new text differs only in its second half', async () => {
+  const frames = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.observe(accepted)
+
+    thread.delta('a', responseId, 0)
+
+    thread.delta('🪵', responseId, 1)
+
+    const pull = yield* Stream.toPull(thread.watch)
+
+    yield* pull
+
+    thread.delta('🪴', responseId, 0)
+
+    return yield* pull
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(frames).toEqual([{ _tag: 'Streaming', from: 1, text: '🪴🪵' }])
+})
+
 test('removes only the draft whose index matches each committed item', async () => {
   const frames = await Effect.gen(function* () {
     const thread = fixture()

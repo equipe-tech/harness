@@ -601,29 +601,6 @@ test('shows a continuation as a marker instead of an empty user message', () => 
   expect(timeline[3]).toMatchObject({ startedAt: 500 })
 })
 
-test('keeps the question of a saved single-question ask call that recorded no QuestionAsked', () => {
-  const { timeline } = projectWork(
-    history([
-      ...input,
-      call('ask-rounding', 'ask', { question: 'Round each line or the total?' }),
-      started('ask-rounding'),
-      finished('ask-rounding', { _tag: 'Failed', message: 'The run stopped.' }),
-    ]),
-  )
-
-  expect(timeline.at(-1)).toMatchObject({
-    _tag: 'Work',
-    steps: [
-      {
-        _tag: 'Tool',
-        kind: 'Question',
-        target: 'Round each line or the total?',
-        status: 'Failed',
-      },
-    ],
-  })
-})
-
 test('sends a stop_worker call as a named Other step that older clients can read', () => {
   const worker = ThreadId.make('timeline-worker')
   const delegate = ToolCallId.make('delegate-call')

@@ -2,6 +2,7 @@ import { dirname, join, resolve } from 'node:path'
 
 import { Effect, FileSystem, Option } from 'effect'
 
+import { optionalInfo } from './optional-path.ts'
 import { ServiceError } from './service-manager.ts'
 
 const unsafePath = (path: string) =>
@@ -80,12 +81,7 @@ export const prepareRegistration = Effect.fnUntraced(function* (file: string, in
     }
   }
 
-  const info = yield* fs.lstat(registration).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === 'NotFound',
-      () => Effect.succeed(undefined),
-    ),
-  )
+  const info = yield* optionalInfo(fs, registration)
 
   if (
     info &&

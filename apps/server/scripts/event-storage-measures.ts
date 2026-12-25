@@ -1,7 +1,5 @@
 import type { Database } from 'bun:sqlite'
 
-import { separateOutputs } from './event-encoding.ts'
-import type { StorageFormat } from './event-encoding.ts'
 import {
   appendBatch,
   checkpoint,
@@ -10,7 +8,7 @@ import {
   setupFormat,
   thread,
 } from './event-storage.ts'
-import type { StorageBatch } from './event-storage.ts'
+import type { StorageBatch, StorageFormat } from './event-storage.ts'
 import { processUsage } from './thread-history-measures.ts'
 
 export const expectedRows = (batches: ReadonlyArray<StorageBatch>) =>
@@ -86,24 +84,15 @@ const verifyProjection = (db: Database) => {
 }
 
 const storedSize = (db: Database, format: StorageFormat) => {
-  const column = format === 'outputs-zstd' ? 'output_zstd' : 'body'
-  const output = separateOutputs(format) ? ` + coalesce(length(${column}), 0)` : ''
+  const output = format === 'inline-json' ? '' : ' + coalesce(length(output_zstd), 0)'
 
-  const payloads =
+  return (
     db
       .query<{ bytes: number }, []>(
         `SELECT sum(length(cast(payload AS BLOB))${output}) AS bytes FROM thread_events`,
       )
       .get()?.bytes ?? 0
-
-  const blocks =
-    format === 'inline-json' || separateOutputs(format)
-      ? 0
-      : (db
-          .query<{ bytes: number }, []>('SELECT sum(length(body)) AS bytes FROM event_blocks')
-          .get()?.bytes ?? 0)
-
-  return { payloads, blocks }
+  )
 }
 
 const checkReplay = (db: Database, format: StorageFormat, expected: Expected) => {
@@ -172,7 +161,7 @@ export const measureStorage = async (
 
   return {
     ...write,
-    ...storedSize(db, format),
+    payloads: storedSize(db, format),
     firstReadMs,
     fullMs,
     tailUs,

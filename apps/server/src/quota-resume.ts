@@ -88,14 +88,7 @@ const freshBlockers = (job: ResumeJob, quota: ReturnType<typeof matchingQuota>, 
   const { windows, health } = quota
 
   if (health) {
-    const success = health.lastSuccessAt ?? health.checkedAt
-
-    if (
-      health.status !== 'Ready' ||
-      success < job.resetsAt ||
-      health.checkedAt > now ||
-      success > health.checkedAt
-    ) {
+    if (health.status !== 'Ready' || health.checkedAt < job.resetsAt || health.checkedAt > now) {
       return undefined
     }
   }

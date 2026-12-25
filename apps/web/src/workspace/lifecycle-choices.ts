@@ -4,11 +4,11 @@ import type { IconName } from '#components/Icon'
 
 import type { LifecycleAction } from './lifecycle-actions.ts'
 
-const choices = {
+export const choices = {
   Complete: { label: 'Complete', icon: 'circleCheck' },
   CompleteNext: { label: 'Complete and open next', icon: 'chevronRight' },
   Reopen: { label: 'Reopen', icon: 'retry' },
-  Snooze: { label: 'Snooze…', icon: 'history' },
+  Snooze: { label: 'Snooze', icon: 'history' },
   Wake: { label: 'Wake', icon: 'play' },
   Never: { label: 'Never auto-complete', icon: 'remove' },
   Inherit: { label: 'Use project settings', icon: 'sliders' },
@@ -51,5 +51,9 @@ export const lifecycleChoices = (rows: ReadonlyArray<ThreadSummary>, single: boo
     actions.push('Inherit')
   }
 
-  return actions.map((value) => ({ value, ...choices[value] }))
+  return actions.map((value) => ({
+    value,
+    ...choices[value],
+    ...(value === 'Snooze' && { label: 'Snooze…' }),
+  }))
 }

@@ -8,6 +8,7 @@ const setup = (paired = Promise.resolve()) => {
 
   const reply = startupReply({
     waiting: () => events.push('waiting'),
+    update: (updating) => events.push(updating ? 'updating' : 'updated'),
     connect: async () => {
       events.push('pair')
 
@@ -60,6 +61,18 @@ test('a connection is complete only after its page has loaded', async () => {
   await pending
 
   expect(events).toEqual(['pair', 'connected'])
+})
+
+test('a history update keeps the startup open until the pairing link arrives', async () => {
+  const { events, reply } = setup()
+
+  await reply(JSON.stringify({ updating: true }))
+
+  await reply(JSON.stringify({ updating: false }))
+
+  await reply(JSON.stringify({ link: '/pair', socket: '/own', owned: true, upgrade: false }))
+
+  expect(events).toEqual(['updating', 'updated', 'pair', 'connected'])
 })
 
 test('declining a pending upgrade quits without restarting or opening the old pairing link', async () => {
