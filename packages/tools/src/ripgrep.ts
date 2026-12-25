@@ -45,17 +45,10 @@ const resolveRipgrepTarget = Effect.fnUntraced(function* (
 ) {
   const absolute = resolve(workingDirectory, path)
 
-  const pathFailure = (error: PlatformError) => {
-    const { reason } = error
-    const detail = fileErrorMessage(reason.cause ?? error)
-
-    const message =
-      reason.method === 'realPath' && 'syscall' in reason && reason.syscall === 'lstat'
-        ? detail.replace(", lstat '", ", realpath '")
-        : detail
-
-    return new ToolFailure({ message: `Cannot search ${path}: ${message}` })
-  }
+  const pathFailure = (error: PlatformError) =>
+    new ToolFailure({
+      message: `Cannot search ${path}: ${fileErrorMessage(error.reason.cause ?? error)}`,
+    })
 
   if (isGitMetadata(absolute)) {
     return yield* gitMetadataFailure
