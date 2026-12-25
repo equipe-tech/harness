@@ -10,7 +10,7 @@ import { listedStatus } from '../pull-request-stack-view.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
 import { linkForm, linkOpener } from './PullRequestLinkForm.ts'
-import { holdLine, offersLink } from './PullRequestSection.ts'
+import { holdLine, loadFailure, offersLink } from './PullRequestSection.ts'
 import { layerRow, stackList } from './PullRequestStackList.ts'
 
 const listedLook =
@@ -42,6 +42,7 @@ export const pullRequestList = <M>(
           h.h2.children('Pull requests'),
           offersLink(view, environment) && linkOpener(h, view, actions),
         ),
+      loadFailure(h, view, actions),
       holdLine(h, environment, actions),
       stacks.map(({ linked, ...stack }) =>
         h.div

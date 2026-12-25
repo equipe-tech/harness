@@ -17,6 +17,7 @@ import type { DiffActions } from './workspace/components/DiffView.ts'
 import { verdictControls } from './workspace/components/PullRequestControls.ts'
 import { pullRequestList } from './workspace/components/PullRequestList.ts'
 import { missingPullRequest, pullRequestPage } from './workspace/components/PullRequestPage.ts'
+import { loadFailure } from './workspace/components/PullRequestSection.ts'
 import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
 import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
 import { counted } from './workspace/count-label.ts'
@@ -133,12 +134,16 @@ const missingNote = ({ changes }: ThreadEnvironment) =>
     ? ''
     : `${counted(changes.total, 'file')} with uncommitted changes`
 
-const missingBody = (h: H, { thread, workspace, state }: PageScope) => {
+const missingBody = (
+  h: H,
+  { thread, workspace, state }: PageScope,
+  { base }: PageActions<typeof AppMessage.Type>,
+) => {
   const view = pullRequestView(workspace, thread, state)
   const environment = view.snapshot?.value ?? null
 
   if (view.snapshot?.status === 'Failed' && environment === null) {
-    return warning(h, 'Could not load pull requests.')
+    return h.div.class('page-missing').children(loadFailure(h, view, base))
   }
 
   if (environment?.checked !== true) {
@@ -167,7 +172,7 @@ const pullRequestBody = (
   }
 
   if (!shown) {
-    return missingBody(h, scope)
+    return missingBody(h, scope, actions)
   }
 
   return failedQuery(scope.queries.detail)
@@ -181,7 +186,7 @@ const listBody = (h: H, scope: PageScope, actions: PageActions<typeof AppMessage
 
   return environment
     ? pullRequestList(h, pullRequestView(workspace, thread, state), environment, actions.base)
-    : missingBody(h, scope)
+    : missingBody(h, scope, actions)
 }
 
 const noBadge = { number: undefined, state: undefined }

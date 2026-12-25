@@ -199,13 +199,20 @@ const loadedSection = <M>(
   ]
 }
 
-const loadFailure = <M>(h: Html.H<M>, actions: PullRequestActions<M>) =>
+export const loadFailure = <M>(
+  h: Html.H<M>,
+  { snapshot }: PullRequestView,
+  actions: PullRequestActions<M>,
+) =>
+  snapshot?.status === 'Failed' &&
   h.p
     .key('failed')
     .class('environment-alert')
     .attr('role', 'alert')
     .children(
-      'Could not load pull requests.',
+      snapshot.value === null
+        ? 'Could not load pull requests.'
+        : 'Could not update pull requests. Showing the last state.',
       h.button
         .class(buttonClass({ variant: 'ghost', size: 'xs' }))
         .attr('type', 'button')
@@ -219,7 +226,7 @@ const sectionContent = <M>(h: Html.H<M>, view: PullRequestView, actions: PullReq
   const loading = h.p.key('loading').class('environment-note').children('Checking pull requests…')
 
   return [
-    failed && loadFailure(h, actions),
+    loadFailure(h, view, actions),
     ...(value ? loadedSection(h, view, value, actions) : [!failed && loading]),
   ]
 }

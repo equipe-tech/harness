@@ -165,6 +165,32 @@ test('marks the checked out layer that another pull request brings into the list
     .toExist()
 })
 
+test('keeps the last pull requests with a retry when their updates fail', () => {
+  const pullRequests = [linked(), linked({ number: 90 }, { source: 'Manual', current: false })]
+  const list = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull requests' }))
+  const alert = Locator.inside(list, HtmlLocator.role('alert'))
+
+  threadScene(workspace)(thread)
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
+    .expect(alert)
+    .toBeAbsent()
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      AppMessage.ReceivedEnvironment({ id, value: null, failed: true }),
+    )
+    .expect(Locator.inside(list, Locator.text('Layer 90')))
+    .toExist()
+    .click(Locator.inside(alert, HtmlLocator.role('button', { name: 'Retry' })))
+    .subscription('thread-environment:"alpha",1,0', received(environment({ pullRequests })))
+    .expect(alert)
+    .toBeAbsent()
+})
+
 const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })
 
 const pageScene = () =>
