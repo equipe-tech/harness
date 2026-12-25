@@ -18,6 +18,11 @@ test.each([
   ['*', 'gzip'],
   ['gzip;q=0, *', null],
   ['gzip; q=0.0', null],
+  ['identity;q=0.5, gzip;q=0.5', 'gzip'],
+  ['gzip;q=0.5, identity;q=0', 'gzip'],
+  ['identity;q=1, gzip;q=0.1', null],
+  ['identity, *;q=0.5', null],
+  ['gzip;q=0, identity;q=0', null],
   ['br', null],
   ['', null],
 ])('answers Accept-Encoding %p with the encoding %p', (accepted, encoding) => {

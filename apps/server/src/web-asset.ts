@@ -26,7 +26,7 @@ export const webAsset = (
 
 export type WebAsset = ReturnType<typeof webAsset>
 
-const acceptsGzip = (accepted = '') => {
+const prefersGzip = (accepted = '') => {
   const qualities = new Map(
     accepted.split(',').map((member) => {
       const [coding = '', ...parameters] = member
@@ -40,7 +40,9 @@ const acceptsGzip = (accepted = '') => {
     }),
   )
 
-  return (qualities.get('gzip') ?? qualities.get('*') ?? 0) > 0
+  const gzip = qualities.get('gzip') ?? qualities.get('*') ?? 0
+
+  return gzip > 0 && gzip >= (qualities.get('identity') ?? 0)
 }
 
 const matches = (candidates: string, tag: string) =>
@@ -51,7 +53,7 @@ export const webAssetResponse = (
   asset: WebAsset,
   { headers: incoming }: Pick<HttpServerRequest.HttpServerRequest, 'headers'>,
 ) => {
-  const compressed = asset.compressible && acceptsGzip(incoming['accept-encoding'])
+  const compressed = asset.compressible && prefersGzip(incoming['accept-encoding'])
   const tag = compressed ? `"${asset.digest()}-gzip"` : `"${asset.digest()}"`
 
   const headers = {
