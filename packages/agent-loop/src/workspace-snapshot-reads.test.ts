@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { Deferred, Effect, Exit, Fiber, FileSystem, Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
+import { TestClock } from 'effect/testing'
 
 import type {
   WorkspaceBaseCursor,
   WorkspaceSnapshotReply,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
+import { readWorkspaceSnapshotWorker } from './database-worker-queries.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
@@ -277,6 +279,54 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
     }),
   ))
 
+test('entering, moved and leaving threads keep the other rows and the order of the database', () =>
+  withCatalog((storage, external) =>
+    Effect.gen(function* () {
+      const [, third] = yield* readRows(storage)
+
+      external.exec(`
+        INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES
+          ('\u{1f600}', '/b', '/b', 'stub', 'low', 'Astral'),
+          ('\u{ff01}', '/b', '/b', 'stub', 'low', 'Wide');
+        UPDATE threads SET project = '/b' WHERE id = 'one';
+        DELETE FROM threads WHERE id = 'two'
+      `)
+
+      const after = yield* readRows(storage)
+
+      expect(after.map(({ title }) => title)).toEqual(['First', 'Third', 'Wide', 'Astral'])
+      expect(after[1]).toBe(third)
+    }),
+  ))
+
+test('one minute after the last whole read the next refresh reads every row again', () =>
+  Effect.gen(function* () {
+    const requested: Array<number | undefined> = []
+
+    const read = makeWorkspaceSnapshotReads()((_stamp, after) => {
+      requested.push(after?.checkpoint.sequence)
+
+      return Effect.succeed(after ? patch(after.checkpoint.sequence + 1, row('one', 'New')) : full)
+    })
+
+    yield* read
+
+    yield* TestClock.adjust('59 seconds')
+
+    yield* read
+
+    yield* read
+
+    yield* TestClock.adjust('1 second')
+
+    const healed = yield* read
+
+    yield* read
+
+    expect(healed?.rows.map(({ title }) => title)).toEqual(['First', 'Second'])
+    expect(requested).toEqual([undefined, 10, 11, undefined, 10])
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise))
+
 const addHidden = (id: string, origin: string) =>
   `INSERT OR REPLACE INTO threads (id, cwd, project, model, thinking, title, origin_input) VALUES ('${id}', '/gone', '/gone', 'stub', 'low', 'Hidden', '${origin}')`
 
@@ -389,5 +439,66 @@ test('a journal gap, a reset epoch, an expired base and an untracked write read 
           '/b B two Second',
         ])
       }
+    }),
+  ))
+
+test('a list over the size limit is read whole until it fits again', () =>
+  withCatalog((storage, external) =>
+    Effect.gen(function* () {
+      const setModel = Effect.fnUntraced(function* (id: string, model: string) {
+        const before = (yield* storage.workspaceSnapshot())?.rows
+
+        external.run('UPDATE threads SET model = ? WHERE id = ?', [model, id])
+
+        const after = yield* readRows(storage)
+
+        expect(after.find((found) => found.id === id)?.model).toBe(model)
+
+        return after[1] === before?.[1]
+      })
+
+      const reused = [
+        yield* setModel('one', 'x'.repeat(4_300_000)),
+        yield* setModel('two', 'After the patch that passed the limit'),
+        yield* setModel('two', 'After a whole list over the limit'),
+        yield* setModel('one', 'Short'),
+        yield* setModel('two', 'After a list that fits'),
+      ]
+
+      expect(reused).toEqual([true, false, false, false, true])
+    }),
+  ))
+
+test('a schema change between the version check and the read returns the whole list', () =>
+  withCatalog((storage, external) =>
+    Effect.gen(function* () {
+      yield* readRows(storage)
+
+      const cache = { workspace: null, task: null }
+      const before = readWorkspaceSnapshotWorker(external, cache, null)
+
+      if (before?._tag !== 'WorkspaceSnapshot' || !before.snapshot.checkpoint) {
+        return yield* Effect.die('Missing journaled list')
+      }
+
+      const trigger = external
+        .query<{ sql: string }, []>(
+          "SELECT sql FROM sqlite_schema WHERE name = 'workspace_change_threads_update'",
+        )
+        .get()
+
+      external.exec(`
+        DROP TRIGGER workspace_change_threads_update;
+        ${renameTo('Untracked')};
+        ${trigger?.sql};
+        UPDATE threads SET title = title WHERE id = 'three'
+      `)
+
+      const after = readWorkspaceSnapshotWorker(external, cache, {
+        schema: before.schema,
+        checkpoint: before.snapshot.checkpoint,
+      })
+
+      expect(after?._tag === 'WorkspaceSnapshot' && after.snapshot.rows[0]?.title).toBe('Untracked')
     }),
   ))

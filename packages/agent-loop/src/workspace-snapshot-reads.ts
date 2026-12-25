@@ -1,5 +1,5 @@
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
-import { Effect } from 'effect'
+import { Clock, Effect, Order } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { lostWorkerError } from './database-protocol.ts'
@@ -9,27 +9,52 @@ import type {
   WorkspaceSnapshotData,
   WorkspaceSnapshotReply,
   WorkspaceStamps,
+  WorkspaceThreadRow,
 } from './database-protocol.ts'
 import { workspaceBudgetBytes, workspaceBytes } from './projection-budget.ts'
 
+const wholeReadInterval = 60_000
+
 type WorkspaceBase = WorkspaceBaseCursor & {
   readonly bytes: number
+  readonly readAt: number
   readonly snapshot: WorkspaceSnapshotData
+}
+
+const byUtf8: Order.Order<string> = Order.make((left, right) =>
+  Buffer.compare(Buffer.from(left), Buffer.from(right)),
+)
+
+const isListedBefore = Order.isLessThan(Order.Struct({ project: byUtf8, id: byUtf8 }))
+
+const insertRow = (rows: Array<WorkspaceThreadRow>, row: WorkspaceThreadRow) => {
+  let start = 0
+  let end = rows.length
+
+  while (start < end) {
+    const middle = (start + end) >>> 1
+    const candidate = rows[middle]
+
+    if (candidate && isListedBefore(candidate, row)) {
+      start = middle + 1
+    } else {
+      end = middle
+    }
+  }
+
+  rows.splice(start, 0, row)
 }
 
 const mergeWorkspaceChanges = (
   { snapshot, schema, bytes }: WorkspaceBase,
   { changed, rows: found, starts, checkpoint }: WorkspaceChangesReply,
-): (Pick<WorkspaceSnapshotReply, 'size'> & { readonly snapshot: WorkspaceSnapshotData }) | null => {
+): Pick<WorkspaceSnapshotReply, 'size'> & { readonly snapshot: WorkspaceSnapshotData } => {
   const affected = new Set(changed)
-  const current = new Map(found.map((row) => [row.id, row]))
   const previous = snapshot.rows.filter((row) => affected.has(row.id))
+  const rows = snapshot.rows.filter((row) => !affected.has(row.id))
 
-  if (
-    previous.length !== current.size ||
-    previous.some(({ id, project }) => current.get(id)?.project !== project)
-  ) {
-    return null
+  for (const row of found) {
+    insertRow(rows, row)
   }
 
   const total =
@@ -38,11 +63,7 @@ const mergeWorkspaceChanges = (
     workspaceBytes({ rows: previous, starts: snapshot.starts })
 
   return {
-    snapshot: {
-      starts,
-      rows: snapshot.rows.map((row) => current.get(row.id) ?? row),
-      checkpoint,
-    },
+    snapshot: { starts, rows, checkpoint },
     size: total <= workspaceBudgetBytes ? { schema, bytes: total } : null,
   }
 }
@@ -54,6 +75,9 @@ const reusableStamp = (
 
 const isEarlier = (checkpoint: WorkspaceCheckpoint, base: WorkspaceBase | undefined) =>
   checkpoint.epoch === base?.checkpoint.epoch && checkpoint.sequence < base.checkpoint.sequence
+
+const recentBase = (base: WorkspaceBase | undefined, now: number) =>
+  base && now - base.readAt < wholeReadInterval ? base : undefined
 
 export const makeWorkspaceSnapshotReads = () => {
   let base: WorkspaceBase | undefined
@@ -77,8 +101,8 @@ export const makeWorkspaceSnapshotReads = () => {
 
     const retain = (
       found: WorkspaceSnapshotData,
-      stamps: WorkspaceStamps,
-      size: WorkspaceSnapshotReply['size'],
+      { stamps, size }: Pick<WorkspaceSnapshotReply, 'stamps' | 'size'>,
+      readAt: number,
       requested: WorkspaceBase | undefined,
     ) => {
       const { checkpoint } = found
@@ -89,47 +113,44 @@ export const makeWorkspaceSnapshotReads = () => {
 
       retained = stamp ? { stamp, snapshot } : undefined
 
-      publish(requested, size && checkpoint ? { ...size, checkpoint, snapshot } : undefined)
+      publish(requested, size && checkpoint ? { ...size, checkpoint, readAt, snapshot } : undefined)
 
       return snapshot
     }
 
-    const read = (
-      after: WorkspaceBase | undefined,
-    ): Effect.Effect<WorkspaceSnapshotData | null, SqlError> =>
-      Effect.gen(function* () {
-        const requested = base
+    return Effect.gen(function* () {
+      const requested = base
+      const now = yield* Clock.currentTimeMillis
+      const after = recentBase(requested, now)
 
-        const reply = yield* request(
-          retained?.stamp ?? null,
-          after ? { schema: after.schema, checkpoint: after.checkpoint } : null,
-        )
+      const reply = yield* request(
+        retained?.stamp ?? null,
+        after ? { schema: after.schema, checkpoint: after.checkpoint } : null,
+      )
 
-        if (reply._tag === 'Unchanged') {
-          return retained ? retained.snapshot : yield* Effect.fail(lostWorkerError())
+      if (reply._tag === 'Unchanged') {
+        return retained ? retained.snapshot : yield* Effect.fail(lostWorkerError())
+      }
+
+      if (reply._tag === 'WorkspaceSnapshot') {
+        if (reply.value === null) {
+          retained = undefined
+
+          publish(requested)
+
+          return null
         }
 
-        if (reply._tag === 'WorkspaceSnapshot') {
-          if (reply.value === null) {
-            retained = undefined
+        return retain(reply.value, reply, now, requested)
+      }
 
-            publish(requested)
+      if (!after) {
+        return yield* Effect.fail(lostWorkerError())
+      }
 
-            return null
-          }
+      const { snapshot, size } = mergeWorkspaceChanges(after, reply)
 
-          return retain(reply.value, reply.stamps, reply.size, requested)
-        }
-
-        const merged = after && mergeWorkspaceChanges(after, reply)
-
-        if (!merged) {
-          return yield* read(undefined)
-        }
-
-        return retain(merged.snapshot, reply.stamps, merged.size, requested)
-      })
-
-    return Effect.suspend(() => read(base))
+      return retain(snapshot, { stamps: reply.stamps, size }, after.readAt, requested)
+    })
   }
 }
