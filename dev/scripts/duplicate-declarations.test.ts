@@ -91,6 +91,31 @@ test('allows one nested selector under two parent selectors', () => {
   expect(duplicateDeclarations([{ path: 'apps/web/src/styles.css', text }])).toEqual([])
 })
 
+test('compares a selector that the formatter wraps with all of its lines', () => {
+  const text = [
+    '.thread:has(> .row-actions)',
+    '  > .title {',
+    '  flex: 1;',
+    '}',
+    '.project:has(> .row-actions)',
+    '  > .title {',
+    '  flex: none;',
+    '}',
+    '.thread:has(> .row-actions)',
+    '  > .title {',
+    '  margin: 0;',
+    '}',
+    '',
+  ].join('\n')
+
+  expect(duplicateDeclarations([{ path: 'apps/web/src/styles.css', text }])).toEqual([
+    {
+      declaration: '.thread:has(> .row-actions) > .title {',
+      paths: ['apps/web/src/styles.css', 'apps/web/src/styles.css'],
+    },
+  ])
+})
+
 test('reports an async function declaration that two files of one package repeat', () => {
   const text =
     'export async function readManifest(path: string) {\n  return Bun.file(path).json()\n}\n'
