@@ -5,6 +5,7 @@ import { TestClock } from 'effect/testing'
 
 import { silentWorker, tokenizingWorker } from './code-highlight.fixture.ts'
 import { makeCodeHighlighter } from './code-highlight.ts'
+import { codeRuns } from './code-tokenizer.ts'
 
 const json = (source: string) => ({ language: 'json', sources: [source] })
 
@@ -112,4 +113,29 @@ test('drops queued code when its block leaves before the worker is free', async 
 
   expect(colored?.map(({ source }) => source)).toEqual(['[5]'])
   expect(received).toEqual(['[3]', '[5]'])
+})
+
+test('keeps the order of a batch that mixes cached, repeated and new code', async () => {
+  const received: Array<ReadonlyArray<string>> = []
+
+  const highlight = makeCodeHighlighter(() =>
+    tokenizingWorker(({ input, reply }) => {
+      received.push(input.sources)
+
+      reply()
+    }),
+  )
+
+  const colored = await run(
+    Effect.andThen(
+      highlight(json('[6]')),
+      highlight({ language: 'json', sources: ['{"a": 7}', '[6]', '{"a": 7}', '[8, 8]'] }),
+    ),
+  )
+
+  expect(received).toEqual([['[6]'], ['{"a": 7}', '[8, 8]']])
+
+  expect(colored?.map(({ source, runs }) => [source, runs])).toEqual(
+    ['{"a": 7}', '[6]', '{"a": 7}', '[8, 8]'].map((source) => [source, codeRuns('json', source)]),
+  )
 })

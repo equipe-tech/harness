@@ -123,3 +123,30 @@ test('keeps a text selection and the layout when colors arrive or the fence grow
 
   expect(await shows(page, `${code}\nlet last`, 5)).toBe(true)
 })
+
+test('sends only the newest text of a fence that waited behind another block', async () => {
+  const page = await openPage()
+
+  await mountCodeBlock(page, 400, 'let a', 'const earlier = 1')
+
+  expect(await posted(page, 1)).toBe(true)
+
+  await type(page, 'let a = 1')
+
+  await type(page, 'let a = 12')
+
+  await reply(page)
+
+  expect(await posted(page, 2)).toBe(true)
+
+  await reply(page)
+
+  expect(await waitFor(page, "document.querySelectorAll('.syntax-keyword').length === 4")).toBe(
+    true,
+  )
+
+  expect(await page.evaluate('JSON.parse(document.body.dataset.posted)')).toEqual([
+    'const earlier = 1',
+    'let a = 12',
+  ])
+})

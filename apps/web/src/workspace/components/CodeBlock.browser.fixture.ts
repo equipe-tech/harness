@@ -8,6 +8,7 @@ import { CodeBlock } from './CodeBlock.ts'
 
 const { body } = document
 const held = body.hasAttribute('data-hold')
+const earlier = body.dataset['earlier']
 const posted: Array<string> = []
 const replies: Array<() => void> = []
 
@@ -37,6 +38,8 @@ const Draft = Html.component({
   update: { ChangedCode: ($, { value }) => $.evolve({ code: value }) },
   view: (h, { code }) =>
     h.div.children(
+      earlier !== undefined &&
+        CodeBlock(h, { key: 'earlier', props: { language: 'js', code: earlier } }),
       CodeBlock(h, { key: 'code', props: { language: 'js', code } }),
       h.textarea.on('input', ({ value }) => DraftMessage.ChangedCode({ value })),
     ),

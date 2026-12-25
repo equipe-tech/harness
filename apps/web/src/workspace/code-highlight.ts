@@ -1,4 +1,4 @@
-import { Clock, Context, Effect, Fiber, Schema, Semaphore, Stream } from 'effect'
+import { Clock, Context, Effect, Fiber, Option, Schema, Semaphore, Stream } from 'effect'
 import { Mount } from 'effect/ui'
 
 import { makeWorkerConnection } from '../worker-connection.ts'
@@ -57,7 +57,13 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       }),
     )
 
-  return (input: HighlightInput) =>
+  const colors = (input: HighlightInput) => {
+    const finished = finishedSources(input)
+
+    return finished === undefined ? tokenize(input) : Effect.succeed(finished)
+  }
+
+  return (input: HighlightInput, newest = Effect.succeedSome(input)) =>
     Effect.suspend(() => {
       const finished = finishedSources(input)
 
@@ -68,11 +74,11 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       return Effect.uninterruptibleMask((restore) =>
         restore(Semaphore.take(turn, 1)).pipe(
           Effect.andThen(
-            Effect.suspend(() => {
-              const known = finishedSources(input)
-
-              return known === undefined ? tokenize(input) : Effect.succeed(known)
-            }).pipe(Effect.ensuring(Semaphore.release(turn, 1)), Effect.forkDetach),
+            newest.pipe(
+              Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: colors })),
+              Effect.ensuring(Semaphore.release(turn, 1)),
+              Effect.forkDetach,
+            ),
           ),
           Effect.flatMap((job) => restore(Fiber.join(job))),
         ),
@@ -130,9 +136,17 @@ export const HighlightCode = Mount.makeStream(
       Effect.map(CodeHighlighter, (highlight) => {
         let previous: ReadonlyArray<ColoredCode> = []
 
+        const newest = Stream.runHead(changes).pipe(
+          Effect.map(
+            Option.flatMap(({ language, sources }) =>
+              language === null ? Option.none() : Option.some({ language, sources }),
+            ),
+          ),
+        )
+
         return changes.pipe(
           Stream.mapEffect(({ language, sources }) =>
-            language === null ? Effect.undefined : highlight({ language, sources }),
+            language === null ? Effect.undefined : highlight({ language, sources }, newest),
           ),
           Stream.filter((colored) => colored !== undefined),
           Stream.tap((colored) => {

@@ -199,10 +199,32 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
+const pageScripts = async () => {
+  const transpiler = new Bun.Transpiler({ loader: 'js' })
+  const scripts = new Map<string, string>()
+  const waiting = [new URL('/main.js', url).href]
+
+  for (let href = waiting.pop(); href !== undefined; href = waiting.pop()) {
+    if (!scripts.has(href)) {
+      const script = await fetch(href)
+
+      const text = await script.text()
+
+      scripts.set(href, text)
+
+      waiting.push(
+        ...transpiler.scanImports(text).map(({ path }) => new URL(path, script.url).href),
+      )
+    }
+  }
+
+  return scripts
+}
+
 test('serves the code highlighter only as a worker that the page policy allows', async () => {
-  const [page, main, worker] = await Promise.all([
+  const [page, scripts, worker] = await Promise.all([
     fetch(url),
-    fetch(new URL('/main.js', url)),
+    pageScripts(),
     fetch(new URL('/highlight-worker.js', url)),
   ])
 
@@ -215,7 +237,11 @@ test('serves the code highlighter only as a worker that the page policy allows',
 
   expect(await worker.text()).toContain(grammar)
 
-  expect(await main.text()).not.toContain(grammar)
+  expect(scripts.size).toBeGreaterThan(1)
+
+  for (const text of scripts.values()) {
+    expect(text.includes(grammar)).toBe(false)
+  }
 })
 
 test('serves bundled notification audio and limits playback to the app origin', async () => {
