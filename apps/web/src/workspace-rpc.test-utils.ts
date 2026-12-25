@@ -1,14 +1,14 @@
 import { WatchBackgroundLog } from '@harness/contracts/background-command'
 import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceAccess, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
 import type { Queue } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
-import type { Rpc, RpcGroup } from 'effect/rpc'
-import { RpcClient, RpcSerialization, RpcServer } from 'effect/rpc'
+import type { Rpc } from 'effect/rpc'
+import { RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 
 const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
 
@@ -117,3 +117,19 @@ export const workspaceHttp = <R extends Rpc.Any>(
   ).pipe(
     Layer.provide([Layer.succeed(WorkspaceAccess, (next) => next), RpcSerialization.layerJson]),
   )
+
+const allRequests = Array.from(WorkspaceRpc.requests.values())
+
+type WorkspaceRequest = (typeof allRequests)[number]
+
+export const workspaceRequests = <const Tag extends WorkspaceRequest['_tag']>(
+  ...tags: ReadonlyArray<Tag>
+) => {
+  const named = new Set<string>(tags)
+
+  return RpcGroup.make(
+    ...allRequests.filter((rpc): rpc is Extract<WorkspaceRequest, { readonly _tag: Tag }> =>
+      named.has(rpc._tag),
+    ),
+  )
+}

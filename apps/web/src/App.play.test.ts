@@ -5,7 +5,7 @@ import type { InputId } from '@harness/contracts/ids'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   ArchiveResult,
   CreateThread,
@@ -19,7 +19,6 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, TestGlobalEvents, TestMediaQueries } from 'effect/ui/html/testing'
@@ -31,7 +30,12 @@ import {
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
-import { interruptibleWatch, workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
+import {
+  interruptibleWatch,
+  workspaceHttp,
+  workspaceProtocol,
+  workspaceRequests,
+} from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -56,31 +60,21 @@ const snapshot: ThreadDetail = {
   timeline: [{ _tag: 'Message', sequence: 11, role: 'Assistant', text: answer, sentAt: null }],
 }
 
-const requests = Array.from(WorkspaceRpc.requests.values())
-
-const workspaceRequests = RpcGroup.make(
-  ...requests.filter(
-    (rpc) =>
-      rpc._tag === 'GetThreadAlertPreviews' ||
-      rpc._tag === 'GetCompletionPolicy' ||
-      rpc._tag === 'GetThread' ||
-      rpc._tag === 'GetProviderUsage' ||
-      rpc._tag === 'GetThreadLocation' ||
-      rpc._tag === 'GetNewChat' ||
-      rpc._tag === 'GetProjectCheckout',
-  ),
-  ...requests.filter(
-    (rpc) =>
-      rpc._tag === 'MarkThreadRead' ||
-      rpc._tag === 'MarkThreadUnread' ||
-      rpc._tag === 'PinThread' ||
-      rpc._tag === 'UploadAttachment' ||
-      rpc._tag === 'SubmitThreadInput' ||
-      rpc._tag === 'DeleteBackgroundCommand' ||
-      rpc._tag === 'ArchiveThread' ||
-      rpc._tag === 'CreateThread' ||
-      rpc._tag === 'CreateThreadInGroup',
-  ),
+const requests = workspaceRequests(
+  'GetThreadAlertPreviews',
+  'GetCompletionPolicy',
+  'GetThread',
+  'GetProviderUsage',
+  'GetNewChat',
+  'GetProjectCheckout',
+  'MarkThreadRead',
+  'MarkThreadUnread',
+  'UploadAttachment',
+  'SubmitThreadInput',
+  'DeleteBackgroundCommand',
+  'ArchiveThread',
+  'CreateThread',
+  'CreateThreadInGroup',
 )
 
 const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
@@ -91,8 +85,8 @@ const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stre
 
 const requestHttp = (groupStarts: 'Known' | 'Unknown' | undefined, before?: Effect.Effect<void>) =>
   groupStarts === 'Unknown'
-    ? workspaceHttp(workspaceRequests.omit('CreateThreadInGroup'), before)
-    : workspaceHttp(workspaceRequests, before)
+    ? workspaceHttp(requests.omit('CreateThreadInGroup'), before)
+    : workspaceHttp(requests, before)
 
 const app = (
   markRead: (request: {
@@ -142,7 +136,7 @@ const app = (
 ) => {
   const client = requestHttp(groupStarts, beforeRequest).pipe(
     Layer.provide(
-      workspaceRequests.toLayer({
+      requests.toLayer({
         GetThreadAlertPreviews: ({ keys }) => previews?.(keys) ?? unavailable(),
         GetCompletionPolicy: () => {
           const policy = { inactivityDays: null, merged: false, suggestClosed: false }
@@ -153,8 +147,6 @@ const app = (
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
         MarkThreadUnread: () => Effect.void,
-        PinThread: () => Effect.void,
-        GetThreadLocation: unavailable,
         GetNewChat: () =>
           Effect.succeed({
             ...settings,

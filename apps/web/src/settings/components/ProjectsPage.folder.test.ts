@@ -1,23 +1,14 @@
 import { test } from 'bun:test'
 
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
-import { RpcGroup } from 'effect/rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
-import { workspaceHttp } from '../../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { ProjectsPage } from './ProjectsPage.ts'
 
-const projects = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'GetProjectDefaults' ||
-      rpc._tag === 'SetDefaultFolder' ||
-      rpc._tag === 'ListProjects',
-  ),
-)
+const projects = workspaceRequests('GetProjectDefaults', 'SetDefaultFolder', 'ListProjects')
 
 test('shows the canonical default folder after saving instead of restoring the old folder', async () => {
   let folder = '~/Workspaces'
