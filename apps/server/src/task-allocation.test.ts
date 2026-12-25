@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
@@ -11,7 +11,7 @@ import { run, runShell, threadProject } from './scenario.test-utils.ts'
 import { createAllocation, discardAllocation, inspectAllocation } from './task-allocation.ts'
 import { commit } from './worktree-placement.fixture.ts'
 
-const traces = mkdtempSync(join(tmpdir(), 'harness-git-trace-'))
+const traces = mkdtempSync(join(resolve(tmpdir()), 'harness-git-trace-'))
 const trace = join(traces, 'events.json')
 const target = process.env['GIT_TRACE2_EVENT']
 
@@ -223,6 +223,50 @@ test('reports the failed add when a file appears at its path', () =>
 
       expect(starts('add', allocation.path)).toHaveLength(1)
       expect(yield* fs.readFileString(path)).toBe('notes\n')
+    }),
+  ))
+
+test('tries an add of an unknown commit once', () =>
+  run(
+    Effect.gen(function* () {
+      const { allocation } = yield* repository
+      const unknown = 'refs/heads/unknown'
+
+      expect(yield* Effect.flip(createAllocation(allocation, unknown))).toMatchObject({
+        _tag: 'GitFailure',
+        args: expect.arrayContaining(['worktree', 'add', unknown]),
+      })
+
+      expect(starts('add', allocation.path)).toHaveLength(1)
+      expect(yield* inspectAllocation(allocation)).toBe('Absent')
+    }),
+  ))
+
+test('runs a checkout filter once when it fails on a worktree of another repository', () =>
+  run(
+    Effect.gen(function* () {
+      const { fs, base, root, allocation } = yield* repository
+      const failure = `fatal: Invalid path '${base}/another/.git/worktrees/gone'`
+
+      yield* fs.writeFileString(join(root, 'notes.txt'), 'notes\n')
+
+      yield* git(root, ['add', 'notes.txt'])
+
+      yield* git(root, [...commit, '--quiet', '-m', 'notes'])
+
+      yield* fs.writeFileString(join(root, '.git/info/attributes'), '*.txt filter=broken\n')
+
+      yield* git(root, ['config', 'filter.broken.required', 'true'])
+
+      yield* git(root, ['config', 'filter.broken.smudge', `echo ${quoted(failure)} >&2; exit 1`])
+
+      expect(yield* Effect.flip(createAllocation(allocation, 'HEAD'))).toMatchObject({
+        _tag: 'GitFailure',
+        output: expect.stringContaining(failure),
+      })
+
+      expect(starts('add', allocation.path)).toHaveLength(1)
+      expect(yield* inspectAllocation(allocation)).toBe('Absent')
     }),
   ))
 

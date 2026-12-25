@@ -71,12 +71,15 @@ export const inspectAllocation = Effect.fnUntraced(function* (allocation: Alloca
 
 const registrationReads = 5
 
-const changingRegistration =
-  /worktrees\/[^/\n]+\/commondir\b|Invalid path '.+\/worktrees\/[^/\n]+'/su
+const changingRegistration = (repository: string, output: string) =>
+  /worktrees\/[^/\n]+\/commondir\b/u.test(output) ||
+  output.includes(`Invalid path '${join(repository, 'worktrees')}/`)
 
 export const createAllocation = Effect.fnUntraced(function* (allocation: Allocation, head: string) {
   const { worker, repository, path } = allocation
   const fs = yield* FileSystem.FileSystem
+
+  const saved = yield* fs.realPath(repository).pipe(Effect.orElseSucceed(() => repository))
 
   const verified = inspectAllocation(allocation).pipe(
     Effect.orElseSucceed(() => 'Foreign' as const),
@@ -96,7 +99,7 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
     Effect.retry({
       times: registrationReads - 1,
       while: ({ output }) =>
-        changingRegistration.test(output)
+        changingRegistration(saved, output)
           ? Effect.map(verified, (state) => state === 'Absent')
           : Effect.succeed(false),
     }),
