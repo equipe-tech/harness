@@ -120,164 +120,135 @@ test('ranked search resumes after restart, indexes a late acceptance once and is
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
 test('keeps arguments and consumes delayed receipts across the search page boundary', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'pages.sqlite')
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      const toolCallId = ToolCallId.make('booking')
+      const pending: ThreadEventData = { _tag: 'ToolCallStarted', runId, toolCallId }
 
-    yield* open(
-      filename,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-        const toolCallId = ToolCallId.make('booking')
-        const pending: ThreadEventData = { _tag: 'ToolCallStarted', runId, toolCallId }
-
-        yield* store.appendBatch(id, [
-          input,
-          {
-            _tag: 'ItemCompleted',
-            runId,
-            responseId: ResponseId.make('r'),
-            item: {
-              _tag: 'ToolCall',
-              toolCallId,
-              name: 'read',
-              arguments: { path: 'Seaside.txt' },
-            },
+      yield* store.appendBatch(id, [
+        input,
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('r'),
+          item: {
+            _tag: 'ToolCall',
+            toolCallId,
+            name: 'read',
+            arguments: { path: 'Seaside.txt' },
           },
-          ...Array.from({ length: 511 }, () => pending),
-          { _tag: 'InputAccepted', inputId, runId },
+        },
+        ...Array.from({ length: 511 }, () => pending),
+        { _tag: 'InputAccepted', inputId, runId },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId,
+          outcome: { _tag: 'Completed', content: 'Confirmed' },
+        },
+      ])
+
+      const found = yield* lookup(store, 'seaside')
+
+      expect(found.counts).toEqual({ user: 1, assistant: 0, tool: 1 })
+      expect(found.events).toMatchObject([{ sequence: 515, label: 'tool result of read' }])
+      expect((yield* lookup(store, 'windward')).events).toMatchObject([{ sequence: 1 }])
+
+      expect(db.query('SELECT through,records FROM thread_search_state').get()).toEqual({
+        through: 515,
+        records: 2,
+      })
+    }),
+  ))
+
+test('broad local searches reuse the same ranking corpus until a new event or revision changes it', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      yield* store.appendBatch(
+        id,
+        Array.from({ length: 300 }, () => answer('Forecast today')),
+      )
+
+      expect((yield* lookup(store, 'forecast')).events.map((entry) => entry.sequence)).toEqual([
+        300, 299, 298, 297, 296,
+      ])
+
+      let reads = 0
+
+      const search = lookup(store, 'today').pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          if (statement.compile()[0].includes('e.payload')) {
+            reads++
+          }
+
+          return Effect.succeed(statement)
+        }),
+      )
+
+      expect((yield* search).counts).toEqual({ assistant: 300, user: 0, tool: 0 })
+      expect(reads).toBe(0)
+
+      yield* store.append(id, answer('Forecast today'))
+
+      expect((yield* search).events[0]?.sequence).toBe(301)
+
+      db.run('UPDATE thread_events SET payload=? WHERE sequence=301', [
+        JSON.stringify(answer('Earlier news')),
+      ])
+
+      expect((yield* search).events[0]?.sequence).toBe(300)
+
+      expect(
+        (yield* store.searchLog(id, { search: 'today', through: 2 }, () => [])).events.map(
+          ({ sequence }) => sequence,
+        ),
+      ).toEqual([2, 1])
+    }),
+  ))
+
+test('matches above the text budget keep the index and leave listings and narrower searches available', () =>
+  isolated((store, db) =>
+    Effect.gen(function* () {
+      for (const call of ['first', 'second', 'third']) {
+        yield* store.append(
+          id,
           {
             _tag: 'ToolCallFinished',
             runId,
-            toolCallId,
-            outcome: { _tag: 'Completed', content: 'Confirmed' },
-          },
-        ])
-
-        const found = yield* lookup(store, 'seaside')
-
-        expect(found.counts).toEqual({ user: 1, assistant: 0, tool: 1 })
-        expect(found.events).toMatchObject([{ sequence: 515, label: 'tool result of read' }])
-        expect((yield* lookup(store, 'windward')).events).toMatchObject([{ sequence: 1 }])
-
-        using db = new Database(filename)
-
-        expect(db.query('SELECT through,records FROM thread_search_state').get()).toEqual({
-          through: 515,
-          records: 2,
-        })
-      }),
-    )
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
-
-test('broad local searches reuse the same ranking corpus until a new event or revision changes it', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'broad.sqlite')
-
-    yield* open(
-      filename,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-
-        yield* store.appendBatch(
-          id,
-          Array.from({ length: 300 }, () => answer('Forecast today')),
-        )
-
-        expect((yield* lookup(store, 'forecast')).events.map((entry) => entry.sequence)).toEqual([
-          300, 299, 298, 297, 296,
-        ])
-
-        let reads = 0
-
-        const search = lookup(store, 'today').pipe(
-          Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            if (statement.compile()[0].includes('e.payload')) {
-              reads++
-            }
-
-            return Effect.succeed(statement)
-          }),
-        )
-
-        expect((yield* search).counts).toEqual({ assistant: 300, user: 0, tool: 0 })
-        expect(reads).toBe(0)
-
-        yield* store.append(id, answer('Forecast today'))
-
-        expect((yield* search).events[0]?.sequence).toBe(301)
-
-        using db = new Database(filename)
-
-        db.run('UPDATE thread_events SET payload=? WHERE sequence=301', [
-          JSON.stringify(answer('Earlier news')),
-        ])
-
-        expect((yield* search).events[0]?.sequence).toBe(300)
-
-        expect(
-          (yield* store.searchLog(id, { search: 'today', through: 2 }, () => [])).events.map(
-            ({ sequence }) => sequence,
-          ),
-        ).toEqual([2, 1])
-      }),
-    )
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
-
-test('matches above the text budget keep the index and leave listings and narrower searches available', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'oversized.sqlite')
-
-    yield* open(
-      filename,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-
-        for (const call of ['first', 'second', 'third']) {
-          yield* store.append(
-            id,
-            {
-              _tag: 'ToolCallFinished',
-              runId,
-              toolCallId: ToolCallId.make(call),
-              outcome: {
-                _tag: 'Completed',
-                content: '[Output truncated. Could not save the full output.]',
-              },
+            toolCallId: ToolCallId.make(call),
+            outcome: {
+              _tag: 'Completed',
+              content: '[Output truncated. Could not save the full output.]',
             },
-            { bytes: Buffer.from(`${call} quartz ${'a '.repeat(1_500_000)}`), partial: false },
-          )
-        }
+          },
+          { bytes: Buffer.from(`${call} quartz ${'a '.repeat(1_500_000)}`), partial: false },
+        )
+      }
 
-        using db = new Database(filename)
+      db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
 
-        db.run('CREATE TABLE discarded_indexes (thread_id TEXT)')
-
-        db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
+      db.run(`CREATE TRIGGER discard AFTER DELETE ON thread_search_state
           BEGIN INSERT INTO discarded_indexes VALUES (OLD.thread_id); END`)
 
-        expect((yield* Effect.flip(lookup(store, 'quartz'))).message).toBe(
-          'Log exceeds the index budget. Narrow from, through or source.',
-        )
+      expect((yield* Effect.flip(lookup(store, 'quartz'))).message).toBe(
+        'Log exceeds the index budget. Narrow from, through or source.',
+      )
 
-        expect(db.query('SELECT * FROM discarded_indexes').all()).toEqual([])
+      expect(db.query('SELECT * FROM discarded_indexes').all()).toEqual([])
 
-        expect((yield* store.searchLog(id, {}, () => [])).counts).toEqual({
-          user: 0,
-          assistant: 0,
-          tool: 3,
-        })
+      expect((yield* store.searchLog(id, {}, () => [])).counts).toEqual({
+        user: 0,
+        assistant: 0,
+        tool: 3,
+      })
 
-        expect(
-          (yield* store.searchLog(id, { search: 'quartz', from: 3 }, () => [])).events.map(
-            ({ sequence }) => sequence,
-          ),
-        ).toEqual([3])
-      }),
-    )
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+      expect(
+        (yield* store.searchLog(id, { search: 'quartz', from: 3 }, () => [])).events.map(
+          ({ sequence }) => sequence,
+        ),
+      ).toEqual([3])
+    }),
+  ))
 
 const storage = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
