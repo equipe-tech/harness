@@ -24,6 +24,7 @@ import {
   commentSlot,
   entryOpen,
   lineSlot,
+  replySlot,
   viewedSlot,
 } from './workspace/pull-request-page.ts'
 import {
@@ -358,6 +359,35 @@ test('keeps an open run of commits open when a push drops its oldest commit from
     .click(run)
     .expect(run)
     .toHaveAttribute('aria-expanded', 'false')
+})
+
+test('keeps a newer reply open when a folded one finishes posting', () => {
+  const view = page()
+    .send(AppMessage.OpenedReply({ conversation: 'PRRT_1' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(AppMessage.EditedPageText({ slot: replySlot('PRRT_1'), text: 'First' }))
+    .send(
+      AppMessage.RequestedPullRequestChange({
+        id,
+        target,
+        slot: replySlot('PRRT_1'),
+        change: { _tag: 'Reply', conversation: 'PRRT_1', body: 'First' },
+      }),
+    )
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.ToggledActivityEntry({ entries: ['PRRT_1'], open: false }))
+    .send(AppMessage.OpenedReply({ conversation: 'PRRT_2' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(AppMessage.EditedPageText({ slot: replySlot('PRRT_2'), text: 'Second' }))
+    .resolve(SendPullRequestChange, Component.noop)
+
+  const shown = view.model.pullRequests.page
+
+  expect(shown.reply).toBe('PRRT_2')
+
+  expect(shown.texts).toEqual({ [replySlot('PRRT_2')]: 'Second' })
+
+  expect(entryOpen(shown, ['PRRT_1'])).toBe(false)
 })
 
 test('keeps a comment that GitHub refused and clears it once it is posted', () => {
