@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtempDisposable, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -55,7 +55,9 @@ const execCommand = (cmd: string, toolCallId: string) =>
   })
 
 test('records ended spans with the parent span id of the enclosing span', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
   await Effect.gen(function* () {
     const { tracer } = yield* makeServerTrace(file)
@@ -85,9 +87,9 @@ test('records ended spans with the parent span id of the enclosing span', async 
 })
 
 test('only authenticated bounded recovery reports become fast server spans', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-recovery-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-recovery-'))
 
-  const file = join(directory, 'trace.ndjson')
+  const file = join(directory.path, 'trace.ndjson')
 
   const report = {
     cause: 'PingTimeout',
@@ -96,96 +98,88 @@ test('only authenticated bounded recovery reports become fast server spans', asy
     recoveryMs: 3210,
   }
 
-  try {
-    await Effect.gen(function* () {
-      const { tracer } = yield* makeServerTrace(file)
+  await Effect.gen(function* () {
+    const { tracer } = yield* makeServerTrace(file)
 
-      const { url } = yield* serveWorkspace({
-        port: 0,
-        token: Redacted.make('private-token'),
-        workspace: previewWorkspace,
-        folders: previewProjectFolders,
-      }).pipe(Effect.withTracer(tracer))
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      token: Redacted.make('private-token'),
+      workspace: previewWorkspace,
+      folders: previewProjectFolders,
+    }).pipe(Effect.withTracer(tracer))
 
-      const post = (payload: unknown, token = 'private-token') =>
-        Effect.promise(async () => {
-          const response = await fetch(new URL('/rpc/', url), {
-            method: 'POST',
-            headers: {
-              Origin: url.origin,
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              _tag: 'Request',
-              tag: 'ReportWorkspaceRecovery',
-              id: '1',
-              headers: [],
-              payload,
-            }),
-          })
-
-          return response.ok ? response.json() : response.status
+    const post = (payload: unknown, token = 'private-token') =>
+      Effect.promise(async () => {
+        const response = await fetch(new URL('/rpc/', url), {
+          method: 'POST',
+          headers: {
+            Origin: url.origin,
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            _tag: 'Request',
+            tag: 'ReportWorkspaceRecovery',
+            id: '1',
+            headers: [],
+            payload,
+          }),
         })
 
-      expect(yield* post(report, 'wrong')).toBe(401)
+        return response.ok ? response.json() : response.status
+      })
 
-      for (const invalid of [
-        { cause: 'private reason' },
-        { outcome: 'private outcome' },
-        { threadId: 'private-id' },
-        { connectedMs: 604_800_001 },
-        { recoveryMs: -1 },
-        { recoveryMs: 0.5 },
-        { recoveryMs: '10' },
-        { recoveryMs: null },
-        { recoveryMs: 604_800_001 },
-      ]) {
-        expect(yield* post({ ...report, ...invalid })).toMatchObject([
-          { exit: { _tag: 'Failure' } },
-        ])
-      }
+    expect(yield* post(report, 'wrong')).toBe(401)
 
-      for (let i = 0; i < 18; i++) {
-        expect(yield* post({ ...report, recoveryMs: i })).toMatchObject([
-          { exit: { _tag: 'Success' } },
-        ])
-      }
+    for (const invalid of [
+      { cause: 'private reason' },
+      { outcome: 'private outcome' },
+      { threadId: 'private-id' },
+      { connectedMs: 604_800_001 },
+      { recoveryMs: -1 },
+      { recoveryMs: 0.5 },
+      { recoveryMs: '10' },
+      { recoveryMs: null },
+      { recoveryMs: 604_800_001 },
+    ]) {
+      expect(yield* post({ ...report, ...invalid })).toMatchObject([{ exit: { _tag: 'Failure' } }])
+    }
 
-      yield* TestClock.adjust('1 minute')
+    for (let i = 0; i < 18; i++) {
+      expect(yield* post({ ...report, recoveryMs: i })).toMatchObject([
+        { exit: { _tag: 'Success' } },
+      ])
+    }
 
-      expect(yield* post(report)).toMatchObject([{ exit: { _tag: 'Success' } }])
-    }).pipe(
-      Effect.scoped,
-      Effect.provide([BunServices.layer, TestClock.layer()]),
-      Effect.runPromise,
-    )
+    yield* TestClock.adjust('1 minute')
 
-    const recoveries = `${file}.recoveries`
+    expect(yield* post(report)).toMatchObject([{ exit: { _tag: 'Success' } }])
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
 
-    const spans = (await readTrace(recoveries)).filter((record) => record._tag === 'Span')
+  const recoveries = `${file}.recoveries`
 
-    expect(spans.map((span) => span.attributes['recoveryMs'])).toEqual([
-      0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3210,
-    ])
+  const spans = (await readTrace(recoveries)).filter((record) => record._tag === 'Span')
 
-    expect(spans.at(-1)).toMatchObject({
-      name: 'Browser.workspaceRecovery',
-      durationMs: 0,
-      status: 'Ok',
-      attributes: report,
-    })
+  expect(spans.map((span) => span.attributes['recoveryMs'])).toEqual([
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 3210,
+  ])
 
-    expect(await readFile(recoveries, 'utf8')).not.toContain('private')
+  expect(spans.at(-1)).toMatchObject({
+    name: 'Browser.workspaceRecovery',
+    durationMs: 0,
+    status: 'Ok',
+    attributes: report,
+  })
 
-    expect(existsSync(file)).toBe(false)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  expect(await readFile(recoveries, 'utf8')).not.toContain('private')
+
+  expect(existsSync(file)).toBe(false)
 })
 
 test('records every command process, and fails one that exits nonzero', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
   await Effect.gen(function* () {
     const { tracer } = yield* makeServerTrace(file)
@@ -213,55 +207,49 @@ test('records every command process, and fails one that exits nonzero', async ()
 })
 
 test('records fast history commits and a batch that rolls back as one span each', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-history-trace-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-history-trace-'))
 
-  const database = join(directory, 'threads.sqlite')
+  const database = join(directory.path, 'threads.sqlite')
   const file = `${database}.trace.ndjson`
   const id = ThreadId.make('traced')
   const event = { _tag: 'RunEnded', runId: RunId.make('finished') } as const
 
-  try {
-    await Effect.gen(function* () {
-      const { tracer } = yield* makeServerTrace(file)
+  await Effect.gen(function* () {
+    const { tracer } = yield* makeServerTrace(file)
 
-      yield* ThreadStore.use((store) =>
-        Effect.gen(function* () {
-          yield* store.append(id, event)
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        yield* store.append(id, event)
 
-          yield* store.appendBatch(id, [event, event])
+        yield* store.appendBatch(id, [event, event])
 
-          using db = new Database(database)
+        using db = new Database(database)
 
-          db.run(`CREATE TRIGGER reject_fifth BEFORE INSERT ON thread_events WHEN NEW.sequence = 5
+        db.run(`CREATE TRIGGER reject_fifth BEFORE INSERT ON thread_events WHEN NEW.sequence = 5
             BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
 
-          yield* Effect.flip(store.appendBatch(id, [event, event]))
+        yield* Effect.flip(store.appendBatch(id, [event, event]))
 
-          expect(yield* store.read(id)).toHaveLength(3)
-        }),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.withTracer(tracer))
-    }).pipe(
-      Effect.scoped,
-      Effect.provide([BunServices.layer, TestClock.layer()]),
-      Effect.runPromise,
-    )
+        expect(yield* store.read(id)).toHaveLength(3)
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.withTracer(tracer))
+  }).pipe(Effect.scoped, Effect.provide([BunServices.layer, TestClock.layer()]), Effect.runPromise)
 
-    const writes = (await readTrace(file)).filter(
-      (record) => record._tag === 'Span' && record.name === 'ThreadStore.write',
-    )
+  const writes = (await readTrace(file)).filter(
+    (record) => record._tag === 'Span' && record.name === 'ThreadStore.write',
+  )
 
-    expect(writes).toMatchObject([
-      { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 1 } },
-      { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 2 } },
-      { durationMs: 0, status: 'Failed', attributes: { threadId: 'traced', eventCount: 2 } },
-    ])
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  expect(writes).toMatchObject([
+    { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 1 } },
+    { durationMs: 0, status: 'Ok', attributes: { threadId: 'traced', eventCount: 2 } },
+    { durationMs: 0, status: 'Failed', attributes: { threadId: 'traced', eventCount: 2 } },
+  ])
 })
 
 test('rotates to one previous file when the trace passes its size limit', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
   const writeOne = (at: number) =>
     Effect.gen(function* () {
@@ -284,7 +272,9 @@ test('rotates to one previous file when the trace passes its size limit', async 
 })
 
 test('keeps a command process span open until the process exits after its call yields', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
   const context = {
     threadId: ThreadId.make('waiting'),
@@ -336,11 +326,11 @@ test('keeps a command process span open until the process exits after its call y
 })
 
 test('refuses to append through a link or to a trace file that other users can read', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
 
-  const linked = join(directory, 'linked.trace.ndjson')
-  const shared = join(directory, 'shared.trace.ndjson')
-  const target = join(directory, 'target')
+  const linked = join(directory.path, 'linked.trace.ndjson')
+  const shared = join(directory.path, 'shared.trace.ndjson')
+  const target = join(directory.path, 'target')
 
   await writeFile(target, 'kept\n', { mode: 0o600 })
 
@@ -375,7 +365,9 @@ const call = (threadId: string, startedAt: number): TraceRecord => ({
 })
 
 test('removes the records of forgotten threads from both trace files and drops their later records', async () => {
-  const file = join(await mkdtemp(join(tmpdir(), 'harness-trace-')), 'threads.sqlite.trace.ndjson')
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
+
+  const file = join(directory.path, 'threads.sqlite.trace.ndjson')
 
   const writeOne = (record: TraceRecord) =>
     Effect.gen(function* () {
@@ -407,37 +399,33 @@ test('removes the records of forgotten threads from both trace files and drops t
 })
 
 test('a full diagnostic queue cannot drop a deletion or retain later command text', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-trace-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-trace-'))
 
-  const file = join(directory, 'trace.ndjson')
+  const file = join(directory.path, 'trace.ndjson')
 
-  try {
-    await writeFile(file, `${JSON.stringify(call('deleted', 1))}\n`, { mode: 0o600 })
+  await writeFile(file, `${JSON.stringify(call('deleted', 1))}\n`, { mode: 0o600 })
 
-    await Effect.gen(function* () {
-      const { write, forgetThreads } = yield* makeServerTrace(file)
-      const sample = vitals(2)
+  await Effect.gen(function* () {
+    const { write, forgetThreads } = yield* makeServerTrace(file)
+    const sample = vitals(2)
 
-      for (let i = 0; i < 10_000; i++) {
-        write(sample)
-      }
+    for (let i = 0; i < 10_000; i++) {
+      write(sample)
+    }
 
-      yield* forgetThreads(['deleted'])
+    yield* forgetThreads(['deleted'])
 
-      const purged = yield* Effect.promise(() => readFile(file, 'utf8'))
+    const purged = yield* Effect.promise(() => readFile(file, 'utf8'))
 
-      expect(purged.includes('echo deleted')).toBe(false)
+    expect(purged.includes('echo deleted')).toBe(false)
 
-      write(call('deleted', 3))
+    write(call('deleted', 3))
 
-      write(call('kept', 4))
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+    write(call('kept', 4))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
 
-    const text = await readFile(file, 'utf8')
+  const text = await readFile(file, 'utf8')
 
-    expect(text.includes('echo deleted')).toBe(false)
-    expect(text.includes('echo kept')).toBe(true)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  expect(text.includes('echo deleted')).toBe(false)
+  expect(text.includes('echo kept')).toBe(true)
 })
