@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
@@ -11,7 +11,9 @@ import type { Suite } from './select-tests.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
 
-type Fingerprints = ReadonlyMap<string, string>
+type Inputs = { readonly fingerprint: string; readonly changes: string }
+
+type InputsByTest = ReadonlyMap<string, Inputs>
 
 const root = resolve(import.meta.dirname, '../..')
 
@@ -62,7 +64,7 @@ const testEnvironment = () =>
     )
     .toSorted(([left], [right]) => (left < right ? -1 : 1))
 
-const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
+const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
   const paths = repositoryFiles()
   const contents = new Map<string, string>()
 
@@ -75,6 +77,12 @@ const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
     return [path, content]
   }
 
+  const changedAt = (path: string) => {
+    const { ino, ctimeMs } = lstatSync(join(root, path))
+
+    return [path, ino, ctimeMs]
+  }
+
   const machine = [
     Bun.version,
     process.platform,
@@ -85,23 +93,36 @@ const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
 
   return new Map(
     suites.flatMap(({ suite, files }) => {
-      const shared = hashOf(JSON.stringify([machine, suiteInputs(suite, paths).map(describe)]))
+      const shared = suiteInputs(suite, paths)
+      const sharedFingerprint = hashOf(JSON.stringify([machine, shared.map(describe)]))
+      const sharedChanges = hashOf(JSON.stringify(shared.map(changedAt)))
 
-      return files.map((file) => [
-        file,
-        hashOf(JSON.stringify([shared, [...reachableFrom([file])].toSorted().map(describe)])),
-      ])
+      return files.map((file): [string, Inputs] => {
+        const reached = [...reachableFrom([file])].toSorted()
+
+        return [
+          file,
+          {
+            fingerprint: hashOf(JSON.stringify([sharedFingerprint, reached.map(describe)])),
+            changes: hashOf(JSON.stringify([sharedChanges, reached.map(changedAt)])),
+          },
+        ]
+      })
     }),
   )
 }
 
-const recordPasses = async (before: Fingerprints, suites: ReadonlyArray<SuiteTests>) => {
-  const after = fingerprintTests(suites)
+const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
+  const after = readInputs(suites)
   const passedAt = Date.now()
 
-  const added = [...before].flatMap(([file, fingerprint]) =>
-    after.get(file) === fingerprint ? [[file, { fingerprint, passedAt }]] : [],
-  )
+  const added = [...after].flatMap(([file, { fingerprint, changes }]) => {
+    const started = before.get(file)
+
+    return started?.fingerprint === fingerprint && started.changes === changes
+      ? [[file, { fingerprint, passedAt }]]
+      : []
+  })
 
   const draft = `${passesPath}.${String(process.pid)}`
 
@@ -126,7 +147,7 @@ export const runUnpassedTests = async (
     return await run(files)
   }
 
-  const before = fingerprintTests(suites)
+  const before = readInputs(suites)
   const passes = readPasses()
 
   const pending = files.filter((file) => {
@@ -134,7 +155,7 @@ export const runUnpassedTests = async (
 
     return (
       pass === undefined ||
-      pass.fingerprint !== before.get(file) ||
+      pass.fingerprint !== before.get(file)?.fingerprint ||
       Date.now() - pass.passedAt > lifetimeMs
     )
   })
@@ -157,11 +178,9 @@ export const runUnpassedTests = async (
       files: all.filter((file) => pending.includes(file)),
     }))
 
-    await recordPasses(new Map(pending.map((file) => [file, before.get(file) ?? ''])), ran).catch(
-      (error: unknown) => {
-        console.warn(`Could not record the passing test files: ${String(error)}`)
-      },
-    )
+    await recordPasses(before, ran).catch((error: unknown) => {
+      console.warn(`Could not record the passing test files: ${String(error)}`)
+    })
   }
 
   return exitCode

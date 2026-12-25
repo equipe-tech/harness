@@ -11,6 +11,8 @@ const alpha = 'packages/demo/src/alpha.test.ts'
 const beta = 'packages/demo/src/beta.test.ts'
 
 const driver = `
+import { readFile, writeFile } from 'node:fs/promises'
+
 import { runUnpassedTests } from './test-passes.ts'
 
 let ran: ReadonlyArray<string> = []
@@ -19,6 +21,16 @@ const exitCode = await runUnpassedTests(
   [{ suite: 'core', files: ['${alpha}', '${beta}'] }],
   async (files) => {
     ran = files
+
+    const swapped = process.argv[3]
+
+    if (swapped !== undefined) {
+      const original = await readFile(swapped)
+
+      await writeFile(swapped, '')
+
+      await writeFile(swapped, original)
+    }
 
     return Number(process.argv[2])
   },
@@ -48,13 +60,19 @@ type Step =
   | 'importEdited'
   | 'stylesheetEdited'
   | 'configEdited'
+  | 'swapped'
+  | 'afterSwap'
   | 'unrecorded'
 
 let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
 
-const runTests = async (testExitCode: number, env: Readonly<Record<string, string>> = {}) => {
+const runTests = async (
+  testExitCode: number,
+  env: Readonly<Record<string, string>> = {},
+  swapped: ReadonlyArray<string> = [],
+) => {
   const child = Bun.spawn(
-    [process.execPath, 'scripts/ci/test-passes-driver.ts', String(testExitCode)],
+    [process.execPath, 'scripts/ci/test-passes-driver.ts', String(testExitCode), ...swapped],
     { cwd: directory, env: { ...inherited, ...env }, stdout: 'ignore', stderr: 'inherit' },
   )
 
@@ -106,6 +124,12 @@ beforeAll(async () => {
 
   const configEdited = await runTests(0)
 
+  await appendFile(join(directory, 'packages/demo/src/value.ts'), 'export const third = 3\n')
+
+  const swapped = await runTests(0, {}, ['packages/demo/src/value.ts'])
+
+  const afterSwap = await runTests(0)
+
   await rm(join(directory, '.cache'), { recursive: true })
 
   await writeFile(join(directory, '.cache'), '')
@@ -121,19 +145,23 @@ beforeAll(async () => {
     importEdited,
     stylesheetEdited,
     configEdited,
+    swapped,
+    afterSwap,
     unrecorded,
   }
 })
 
 afterAll(() => rm(directory, { recursive: true, force: true }))
 
-test('skips a passing test file until its imports or the suite configuration change', () => {
+test('skips a passing test file until its inputs change, even during the run', () => {
   expect(outcomes).toMatchObject({
     passed: { exitCode: 0, ran: [alpha, beta] },
     repeated: { exitCode: 0, ran: [] },
     importEdited: { exitCode: 0, ran: [alpha] },
     stylesheetEdited: { exitCode: 0, ran: [alpha, beta] },
     configEdited: { exitCode: 0, ran: [alpha, beta] },
+    swapped: { exitCode: 0, ran: [alpha] },
+    afterSwap: { exitCode: 0, ran: [alpha] },
   })
 })
 
