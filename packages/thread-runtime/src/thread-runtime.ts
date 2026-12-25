@@ -2,10 +2,10 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
+import { canonicalDatabase } from '@harness/agent-loop/database-path'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
   batchThreadLookup,
-  canonicalDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
