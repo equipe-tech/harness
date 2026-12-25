@@ -104,3 +104,5 @@ Workers cannot send messages to each other or to their coordinator before they f
 2026-12-22: [ADR-0103](0103-isolate-a-worker-in-its-own-worktree.md) adopts a worktree for a worker that its coordinator delegates with `isolate`. It supersedes the rejected alternative on worktrees for that case. Without `isolate`, a worker still shares the working directory of its coordinator.
 
 2026-12-24: [ADR-0109](0109-tell-agents-how-to-wait-and-report.md) amends item 5. The server appends a worker brief to the system prompt that a worker takes from its coordinator.
+
+2026-12-25: Amends item 10. One reconciliation still starts or stops workers at a time, but it no longer waits for the worktree of an isolated worker. The worktree setup starts under the lock of its coordinator, so none starts for a call that a cancel already closed, and it then runs beside the reconciliation. A cancel can commit during the setup. The worker then receives no input, and its cleanup waits for the setup to end. At most eight setups run at once for all coordinators.

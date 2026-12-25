@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 
 import { git } from './git-checkout.ts'
 import { run, runShell, threadProject } from './scenario.test-utils.ts'
-import { createAllocation, inspectAllocation } from './task-allocation.ts'
+import { createAllocation, discardAllocation, inspectAllocation } from './task-allocation.ts'
 import { commit } from './worktree-placement.fixture.ts'
 
 const repository = Effect.gen(function* () {
@@ -269,3 +269,33 @@ test('claims no worktree that another program put at its path', () =>
       expect(yield* inspectAllocation(allocation)).toBe('Foreign')
     }),
   ))
+
+test.each(['Owned', 'Unfinished'] as const)(
+  'does not repeat the failed removal of an %s worktree by its path',
+  (state) =>
+    run(
+      Effect.gen(function* () {
+        const { head, allocation, changeRegistration } = yield* repository
+
+        yield* createAllocation(allocation, head)
+
+        if (state === 'Unfinished') {
+          yield* git(allocation.repository, [
+            'worktree',
+            'lock',
+            '--reason',
+            'harness task worktree of worker',
+            allocation.path,
+          ])
+        }
+
+        yield* changeRegistration('')
+
+        expect(yield* Effect.flip(discardAllocation(allocation, state))).toMatchObject({
+          _tag: 'GitFailure',
+        })
+
+        expect(yield* inspectAllocation(allocation)).toBe(state)
+      }),
+    ),
+)

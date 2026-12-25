@@ -2530,3 +2530,516 @@ test('an outstanding request on the monitor reader cannot stall an external dele
       )
     }).pipe(Effect.provide(TestClock.layer())),
   ))
+
+const otherWorker = ThreadId.make('other-worker')
+const plainWorker = ThreadId.make('plain-worker')
+
+const heldSetupOf = Effect.fnUntraced(function* (delegations: ReadonlyArray<ThreadEventData>) {
+  const { database, cwd, id } = yield* savedTask(
+    [],
+    [
+      ...delegations,
+      {
+        _tag: 'TaskDelegated',
+        runId,
+        toolCallId: ToolCallId.make('plain'),
+        worker: plainWorker,
+        task,
+      },
+    ],
+  )
+
+  const other = yield* createCoordinator(database, cwd)
+
+  yield* save(database, other, [
+    ...parked.slice(0, -1),
+    { _tag: 'TaskDelegated', runId, toolCallId, worker: otherWorker, task },
+  ])
+
+  const steps = yield* Queue.unbounded<string>()
+  const entered = yield* Deferred.make<void>()
+  const release = yield* Deferred.make<void>()
+
+  const execution = {
+    ...noCancellation,
+    checkouts: {
+      ...noCheckouts,
+      place: () => Effect.succeed({ cwd, systemPrompt: '', project: cwd }),
+      begin: () =>
+        signal(entered).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.onInterrupt(() => Queue.offer(steps, 'setup interrupted')),
+          Effect.as(true),
+        ),
+    },
+    submit: ({ id: thread, inputId }: { readonly id: ThreadId; readonly inputId: InputId }) =>
+      save(database, thread, acceptedTask(inputId, workerRun, task)).pipe(
+        Effect.orDie,
+        Effect.andThen(Queue.offer(steps, `submit ${thread}`)),
+        Effect.as(inputId),
+      ),
+    resume: (thread: ThreadId) => Effect.asVoid(Queue.offer(steps, `resume ${thread}`)),
+    isRunning: (thread: ThreadId) => thread !== id && thread !== other,
+  }
+
+  return {
+    database,
+    cwd,
+    id,
+    other,
+    steps,
+    entered,
+    release,
+    execution,
+    start: (server: Parameters<typeof makeDelegatedTasks>[2]) =>
+      Effect.tap(makeDelegatedTasks(database, threadCatalogLayer(database), server), ({ watch }) =>
+        Effect.forkScoped(watch),
+      ),
+  }
+})
+
+const heldSetup = heldSetupOf(isolatedParked)
+
+test('resumes a coordinator while the worktree of another coordinator is still being set up', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, other, steps, entered, release, execution, start } = yield* heldSetup
+      const tasks = yield* start(execution)
+
+      yield* Deferred.await(entered)
+
+      expect((yield* Queue.takeN(steps, 2)).toSorted()).toEqual([
+        'submit other-worker',
+        'submit plain-worker',
+      ])
+
+      tasks.taskFinished(id, runId)
+
+      yield* save(database, plainWorker, summarized)
+
+      yield* tasks.wake
+
+      yield* save(database, otherWorker, summarized)
+
+      yield* tasks.wake
+
+      expect(yield* Queue.take(steps)).toBe(`resume ${other}`)
+
+      yield* nextMaintenance
+
+      yield* tasks.wake
+
+      yield* nextMaintenance
+
+      expect(yield* Queue.clear(steps)).toEqual([])
+
+      yield* signal(release)
+
+      expect(yield* Queue.takeN(steps, 2)).toEqual(['submit saved-worker', `resume ${id}`])
+
+      yield* tasks.cancel(id, runId)
+
+      expect((yield* Queue.clear(steps)).filter((step) => step.startsWith('submit'))).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+const cancelledSetup: ReadonlyArray<ThreadEventData> = [
+  ...[toolCallId, ToolCallId.make('plain')].flatMap((call): ReadonlyArray<ThreadEventData> => [
+    { _tag: 'TaskFinished', runId, toolCallId: call },
+    { _tag: 'ToolCallFinished', runId, toolCallId: call, outcome: { _tag: 'Cancelled' } },
+  ]),
+  { _tag: 'RunCancelled', runId },
+]
+
+const closings: ReadonlyArray<
+  readonly [
+    name: string,
+    close: (
+      server: Pick<Effect.Success<ReturnType<typeof makeDelegatedTasks>>, 'cancel'>,
+      database: string,
+      id: ThreadId,
+    ) => Effect.Effect<unknown, unknown>,
+  ]
+> = [
+  ['the user cancels', ({ cancel }, _database, id) => cancel(id, runId)],
+  ['another process cancels', (_server, database, id) => save(database, id, cancelledSetup)],
+]
+
+test.each(closings)(
+  'continues other coordinators and starts no worker when %s during its worktree setup',
+  (_name, close) =>
+    run(
+      Effect.gen(function* () {
+        const { database, id, other, steps, entered, release, execution, start } = yield* heldSetup
+        const settled = yield* Queue.unbounded<ThreadId>()
+
+        const tasks = yield* start({
+          ...execution,
+          cancel: (thread: ThreadId) =>
+            Effect.gen(function* () {
+              if (thread !== id) {
+                return Option.none()
+              }
+
+              yield* save(database, id, cancelledSetup).pipe(Effect.orDie)
+
+              return Option.some({
+                runId,
+                events: yield* savedEvents(database, id).pipe(Effect.orDie),
+              })
+            }),
+          checkouts: {
+            ...execution.checkouts,
+            settle: (_coordinator: ThreadId, thread: ThreadId) =>
+              (thread === worker ? Deferred.await(release) : Effect.void).pipe(
+                Effect.andThen(Queue.offer(settled, thread)),
+              ),
+          },
+        })
+
+        yield* Deferred.await(entered)
+
+        yield* Queue.takeN(steps, 2)
+
+        yield* close(tasks, database, id)
+
+        yield* tasks.wake
+
+        expect(yield* Queue.take(settled)).toBe(plainWorker)
+
+        yield* save(database, otherWorker, summarized)
+
+        yield* tasks.wake
+
+        expect(yield* Queue.take(steps)).toBe(`resume ${other}`)
+
+        yield* signal(release)
+
+        expect(yield* Queue.take(settled)).toBe(worker)
+        expect(yield* Queue.clear(steps)).toEqual([])
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
+
+const isolatedTask = (name: string): ThreadEventData => ({
+  _tag: 'TaskDelegated',
+  runId,
+  toolCallId: ToolCallId.make(name),
+  worker: ThreadId.make(name),
+  task,
+  isolation: { base: 'base' },
+})
+
+test.each([
+  ['keep running', true, ['submit first', 'submit second']],
+  ['cannot start', false, ['resume coordinator']],
+])('sets up each worktree once for two workers that %s', (_name, usable, expected) =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, steps, execution, start } = yield* heldSetupOf(parked)
+      const begun = yield* Queue.unbounded<string>()
+      const coordinator = yield* createCoordinator(database, cwd)
+      const first = yield* Deferred.make<void>()
+      const second = yield* Deferred.make<void>()
+
+      yield* save(database, coordinator, [
+        ...parked.slice(0, -1),
+        ...['first', 'second'].map(isolatedTask),
+      ])
+
+      yield* start({
+        ...execution,
+        checkouts: {
+          ...execution.checkouts,
+          begin: (_coordinator, { worker: thread }) =>
+            Queue.offer(begun, thread).pipe(
+              Effect.andThen(Deferred.await(thread === 'first' ? first : second)),
+              Effect.as(usable),
+            ),
+        },
+        resume: (thread) =>
+          Effect.asVoid(
+            Queue.offer(steps, `resume ${thread === coordinator ? 'coordinator' : thread}`),
+          ),
+        isRunning: (thread) => thread !== coordinator && execution.isRunning(thread),
+      })
+
+      expect((yield* Queue.takeN(begun, 2)).toSorted()).toEqual(['first', 'second'])
+
+      yield* Queue.takeN(steps, 3)
+
+      yield* signal(first)
+
+      yield* TestClock.adjust('1 second')
+
+      yield* nextMaintenance
+
+      yield* signal(second)
+
+      expect((yield* Queue.takeN(steps, expected.length)).toSorted()).toEqual(expected)
+
+      for (let tick = 0; tick < 3; tick += 1) {
+        yield* nextMaintenance
+
+        yield* TestClock.adjust('1 second')
+      }
+
+      yield* nextMaintenance
+
+      expect(yield* Queue.clear(begun)).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ),
+)
+
+test('sets up at most eight worktrees at once for all coordinators', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, other, steps, release, execution, start } = yield* heldSetup
+      const begun = yield* Queue.unbounded<ThreadId>()
+
+      const isolated = Array.from({ length: 12 }, (_, index) => ThreadId.make(`isolated-${index}`))
+
+      yield* Effect.forEach([0, 4, 8], (first) =>
+        Effect.gen(function* () {
+          const coordinator = yield* createCoordinator(database, cwd)
+
+          yield* save(database, coordinator, [
+            ...parked.slice(0, -1),
+            ...isolated.slice(first, first + 4).map(isolatedTask),
+          ])
+        }),
+      )
+
+      const tasks = yield* start({
+        ...execution,
+        checkouts: {
+          ...execution.checkouts,
+          begin: (_coordinator: ThreadId, { worker: thread }: { readonly worker: ThreadId }) =>
+            Queue.offer(begun, thread).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(true),
+            ),
+        },
+      })
+
+      const first = yield* Queue.takeN(begun, 8)
+
+      yield* Queue.takeN(steps, 2)
+
+      yield* save(database, otherWorker, summarized)
+
+      yield* tasks.wake
+
+      expect(yield* Queue.take(steps)).toBe(`resume ${other}`)
+
+      expect(yield* Queue.clear(begun)).toEqual([])
+
+      yield* signal(release)
+
+      expect([...first, ...(yield* Queue.takeN(begun, 5))].toSorted()).toEqual(
+        [...isolated, worker].toSorted(),
+      )
+
+      expect((yield* Queue.takeN(steps, 13)).toSorted()).toEqual(
+        [...isolated, worker].map((thread) => `submit ${thread}`).toSorted(),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('resumes a coordinator for each reply while eight worktree setups are held', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, id, steps, execution, start } = yield* heldSetup
+      const begun = yield* Queue.unbounded<ThreadId>()
+      const replying = yield* createCoordinator(database, cwd)
+      const shared = ThreadId.make('shared')
+      const isolated = ThreadId.make('isolated')
+
+      yield* save(
+        database,
+        id,
+        Array.from({ length: 7 }, (_, index) => isolatedTask(`held-${index}`)),
+      )
+
+      yield* save(database, replying, [
+        ...parked.slice(0, -1),
+        { _tag: 'TaskDelegated', runId, toolCallId: ToolCallId.make(shared), worker: shared, task },
+        isolatedTask(isolated),
+      ])
+
+      yield* Effect.forEach([shared, isolated], (thread) =>
+        Effect.flatMap(ThreadCatalog, ({ prepareWorker }) => prepareWorker(thread, replying)).pipe(
+          Effect.provide(threadCatalogLayer(database)),
+          Effect.andThen(
+            save(database, thread, acceptedTask(InputId.make(`task:${thread}`), workerRun, task)),
+          ),
+        ),
+      )
+
+      const tasks = yield* start({
+        ...execution,
+        checkouts: {
+          ...execution.checkouts,
+          begin: (_coordinator, { worker: thread }) =>
+            Effect.andThen(Queue.offer(begun, thread), Effect.never),
+        },
+        isRunning: (thread) => thread !== replying && execution.isRunning(thread),
+      })
+
+      yield* Queue.takeN(begun, 8)
+
+      yield* Queue.takeN(steps, 2)
+
+      for (const thread of [shared, isolated]) {
+        yield* save(database, thread, summarized)
+
+        yield* tasks.wake
+
+        expect(yield* Queue.take(steps)).toBe(`resume ${replying}`)
+      }
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('continues other coordinators while a failed worker stop waits for a worktree setup', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, other, steps, entered, release, execution, start } = yield* heldSetup
+      const settled = yield* Queue.unbounded<ThreadId>()
+      let refused = false
+
+      yield* save(database, worker, acceptedTask(InputId.make('earlier'), workerRun, task))
+
+      const tasks = yield* start({
+        ...execution,
+        cancel: (thread) =>
+          Effect.suspend(() => {
+            if (thread !== worker || refused) {
+              return Effect.succeedNone
+            }
+
+            refused = true
+
+            return Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+          }),
+        checkouts: {
+          ...execution.checkouts,
+          settle: (_coordinator: ThreadId, thread: ThreadId) =>
+            (thread === worker ? Deferred.await(release) : Effect.void).pipe(
+              Effect.andThen(Queue.offer(settled, thread)),
+            ),
+        },
+      })
+
+      yield* Deferred.await(entered)
+
+      yield* Queue.takeN(steps, 2)
+
+      yield* save(database, id, cancelledSetup)
+
+      yield* tasks.wake
+
+      expect(yield* Queue.take(settled)).toBe(plainWorker)
+
+      yield* nextMaintenance
+
+      yield* TestClock.adjust('1 second')
+
+      yield* save(database, otherWorker, summarized)
+
+      yield* tasks.wake
+
+      expect(yield* Queue.take(steps)).toBe(`resume ${other}`)
+      expect(refused).toBe(true)
+
+      yield* signal(release)
+
+      yield* nextMaintenance
+
+      yield* TestClock.adjust('1 second')
+
+      expect(yield* Queue.take(settled)).toBe(worker)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('forgets a refused worktree setup when its call is no longer pending', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, execution, start } = yield* heldSetup
+      const begun = yield* Queue.unbounded<string>()
+
+      yield* save(database, id, [isolatedTask('refused')])
+
+      const pass = Effect.andThen(TestClock.adjust('1 second'), nextMaintenance)
+
+      yield* start({
+        ...execution,
+        checkouts: {
+          ...execution.checkouts,
+          begin: (_coordinator, { worker: thread }) =>
+            thread === worker ? Effect.never : Effect.as(Queue.offer(begun, thread), false),
+        },
+      })
+
+      expect(yield* Queue.take(begun)).toBe('refused')
+
+      yield* nextMaintenance
+
+      yield* pass
+
+      expect(yield* Queue.clear(begun)).toEqual([])
+
+      yield* save(database, id, [
+        { _tag: 'RunPaused', runId, reason: 'ProviderFailed', message: 'The provider failed.' },
+      ])
+
+      yield* pass
+
+      yield* save(database, id, [
+        followUp,
+        { _tag: 'InputAccepted', runId, inputId: followUp.inputId },
+      ])
+
+      yield* pass
+
+      expect(yield* Queue.clear(begun)).toEqual(['refused'])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('stops a worktree setup with the server and delivers each call once after a restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, steps, entered, release, execution, start } = yield* heldSetup
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* start(execution)
+
+          yield* Deferred.await(entered)
+
+          yield* Queue.takeN(steps, 2)
+        }),
+      )
+
+      expect(yield* Queue.clear(steps)).toEqual(['setup interrupted'])
+
+      yield* signal(release)
+
+      const restarted = yield* start(execution)
+
+      expect(yield* Queue.take(steps)).toBe('submit saved-worker')
+
+      yield* save(database, worker, summarized)
+
+      yield* restarted.wake
+
+      expect(yield* Queue.take(steps)).toStartWith('resume ')
+
+      const submitted = yield* Effect.forEach([worker, plainWorker, otherWorker], (thread) =>
+        savedEvents(database, thread),
+      )
+
+      expect(
+        submitted.map((events) => events.filter(({ _tag }) => _tag === 'InputQueued').length),
+      ).toEqual([1, 1, 1])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
