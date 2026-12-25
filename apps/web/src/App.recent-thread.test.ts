@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
@@ -13,7 +13,12 @@ import { TestHost } from 'effect/ui/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { button } from './projects/components/project-dialog-play.test-utils.ts'
-import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
+import {
+  interruptibleWatch,
+  workspaceHttp,
+  workspaceProtocol,
+  workspaceRequests,
+} from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -52,6 +57,7 @@ const host = Layer.effect(
 
 const mount = Effect.gen(function* () {
   const frames = yield* Queue.unbounded<ThreadDetail>()
+  const parts = yield* Queue.unbounded<ThreadFrame | null>()
   const rows = yield* Queue.unbounded<typeof WatchedWorkspace.Type, WorkspaceError>()
   const released = yield* Deferred.make<void>()
   const read: Array<{ readonly id: ThreadId; readonly sequence: number }> = []
@@ -79,7 +85,7 @@ const mount = Effect.gen(function* () {
 
       return id === second.id
         ? Stream.succeed(second).pipe(Stream.concat(Stream.never))
-        : Stream.never
+        : interruptibleWatch(parts)
     }),
     { token: () => undefined, lock: () => undefined },
   )
@@ -104,7 +110,7 @@ const mount = Effect.gen(function* () {
 
   yield* play.expect(transcript).toHaveText('First answer')
 
-  return { play, frames, rows, released, read, preview }
+  return { play, frames, parts, rows, released, read, preview }
 })
 
 test('reopens only the selected transcript after its watch closes and preserves the offline edit', async () => {
@@ -248,5 +254,74 @@ test('removes a retained transcript when the workspace refuses access', async ()
     yield* play.expect(transcript).toHaveCount(0)
 
     yield* play.expect(draft).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+const longThread = {
+  ...cold,
+  timeline: [
+    { _tag: 'Message', sequence: 1, role: 'User', text: 'Oldest question', sentAt: null },
+    { _tag: 'Message', sequence: 2, role: 'Assistant', text: 'Oldest answer', sentAt: null },
+    { _tag: 'Message', sequence: 3, role: 'Assistant', text: 'Latest answer', sentAt: null },
+  ],
+} satisfies ThreadDetail
+
+const { timeline: _, ...longThreadHeader } = longThread
+
+const latestPart: ThreadFrame = {
+  _tag: 'Detail',
+  thread: { ...longThread, timeline: longThread.timeline.slice(2) },
+  incomplete: true,
+}
+
+const earlierPart = (from: number, end: number): ThreadFrame => ({
+  _tag: 'Patch',
+  from: 3,
+  thread: longThreadHeader,
+  timeline: [{ _tag: 'Entries', at: 0, remove: 0, insert: longThread.timeline.slice(from, end) }],
+  ...(from > 0 && { incomplete: true }),
+})
+
+test('a slow opening shows the latest entries read only until the whole conversation arrives', async () => {
+  await Effect.gen(function* () {
+    const { play, parts, read } = yield* mount
+
+    yield* play.click(button(cold.title))
+
+    yield* Queue.offer(parts, latestPart)
+
+    yield* play.expect(transcript).toHaveCount(0)
+
+    yield* TestClock.adjust('300 millis')
+
+    yield* play.expect(transcript).toHaveText('Latest answer')
+
+    yield* play.expect(send).toBeDisabled()
+
+    yield* Queue.offer(parts, earlierPart(1, 2))
+
+    yield* Queue.offer(parts, null)
+
+    yield* play.expect(transcript).toHaveText('Latest answer')
+
+    yield* TestClock.adjust('400 millis')
+
+    yield* Queue.offer(parts, latestPart)
+
+    yield* Queue.offer(parts, earlierPart(1, 2))
+
+    yield* play.expect(transcript).toHaveText('Latest answer')
+
+    expect(read.some(({ id }) => id === cold.id)).toBe(false)
+
+    yield* Queue.offer(parts, earlierPart(0, 1))
+
+    yield* play.expect(transcript).toHaveText(/Oldest question/)
+
+    yield* play.expect(transcript).toHaveText(/Oldest answer/)
+
+    yield* play.expect(transcript).toHaveText(/Latest answer/)
+
+    expect(read.at(-1)).toEqual({ id: cold.id, sequence: 3 })
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })

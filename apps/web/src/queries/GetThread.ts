@@ -3,7 +3,7 @@ import { threadRequestsHeader, WorkspaceError } from '@harness/contracts/workspa
 import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WatchedThread } from '../workspace/services/thread-frames.ts'
+import { OpeningThread, WatchedThread } from '../workspace/services/thread-frames.ts'
 import {
   ThreadWatch,
   WorkspaceClient,
@@ -34,7 +34,7 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
                 ),
               ),
             )
-          : watchThread(id)
+          : watchThread(id).pipe(Stream.provideService(OpeningThread, recent.open))
 
         return source.pipe(
           Stream.tapError(({ reason }) => {

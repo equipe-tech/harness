@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
-import { Equal, Schema } from 'effect'
+import { Context, Effect, Equal, Schema, Stream } from 'effect'
 
 export const reconnectGeneration = Schema.optionalKey(Schema.Natural)
 
@@ -103,6 +103,40 @@ export const applyThreadFrame = (
 
   return updated === '' ? detail : { ...detail, streaming: updated }
 }
+
+const joinPart = (
+  opening: ThreadDetail | undefined,
+  frame: ThreadFrame,
+): readonly [ThreadDetail | undefined, ReadonlyArray<ThreadFrame>] => {
+  const last = !('incomplete' in frame)
+
+  if (opening === undefined && last) {
+    return [undefined, [frame]]
+  }
+
+  const thread = applyThreadFrame(opening, frame)
+
+  if (thread === undefined) {
+    return [undefined, [frame]]
+  }
+
+  return last ? [undefined, [{ _tag: 'Detail', thread }]] : [thread, []]
+}
+
+export const OpeningThread = Context.Reference<(latest: ThreadDetail) => Effect.Effect<void>>(
+  'web/OpeningThread',
+  { defaultValue: () => () => Effect.void },
+)
+
+export const joinThreadParts = <E, R>(frames: Stream.Stream<ThreadFrame, E, R>) =>
+  frames.pipe(
+    Stream.tap((frame) =>
+      frame._tag === 'Detail' && frame.incomplete
+        ? Effect.flatMap(OpeningThread, (opened) => opened(frame.thread))
+        : Effect.void,
+    ),
+    Stream.mapAccum(() => undefined, joinPart),
+  )
 
 type Followed = {
   readonly latest: Watched | undefined

@@ -145,13 +145,18 @@ export const threadPatchHeader = 'x-harness-thread-patch'
 
 export const threadRequestsHeader = 'x-harness-thread-requests'
 
+export const threadPartsHeader = 'x-harness-thread-parts'
+
+const incomplete = Schema.optionalKey(Schema.Literal(true))
+
 export const ThreadFrame = Schema.TaggedUnion({
-  Detail: { thread: ThreadDetail },
+  Detail: { thread: ThreadDetail, incomplete },
   Patch: {
     from: Schema.Natural,
     thread: ThreadDetail.mapFields(Struct.omit(['timeline', 'workerProfiles'])),
     timeline: TimelinePatch,
     workerProfiles: ThreadDetail.fields.workerProfiles,
+    incomplete,
   },
   Metadata: { id: ThreadId, sequence: ThreadSequence, status: Schema.Literals(['Done', 'Idle']) },
   FailureRead: { id: ThreadId, sequence: ThreadSequence, unseenFailure: Schema.Boolean },
