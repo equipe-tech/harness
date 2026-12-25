@@ -52,7 +52,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               '--refmap=',
               '--',
               alias,
-              'refs/heads/' + branch + ':refs/remotes/' + remote + '/' + branch,
+              '+refs/heads/' + branch + ':refs/remotes/' + remote + '/' + branch,
             ],
             {
               cwd: project,

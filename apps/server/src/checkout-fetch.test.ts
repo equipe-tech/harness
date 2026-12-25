@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { Effect, FileSystem } from 'effect'
+import { Effect, FileSystem, Redacted } from 'effect'
 
 import { fetchCheckoutBranch, fetchSource } from './checkout-fetch.ts'
 import { git } from './git-checkout.ts'
@@ -42,6 +42,34 @@ test('fetch uses the reviewed endpoint after the remote and URL rewrites change'
       yield* fetchCheckoutBranch(project, 'main', source)
 
       expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/main'])).toBe(head)
+    }),
+  )
+})
+
+test('fetch follows a branch that was force-pushed after the last fetch', async () => {
+  await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const project = yield* fs.makeTempDirectoryScoped()
+      const upstream = join(project, 'upstream')
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+
+      yield* git(upstream, [...commit, '--allow-empty', '-m', 'Original'])
+
+      const source = { remote: 'origin', url: Redacted.make(upstream) }
+
+      yield* fetchCheckoutBranch(project, 'main', source)
+
+      yield* git(upstream, [...commit, '--amend', '--allow-empty', '-m', 'Rewritten'])
+
+      const rewritten = yield* git(upstream, ['rev-parse', 'HEAD'])
+
+      yield* fetchCheckoutBranch(project, 'main', source)
+
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/main'])).toBe(rewritten)
     }),
   )
 })
