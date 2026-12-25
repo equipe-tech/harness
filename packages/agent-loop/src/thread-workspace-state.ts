@@ -120,16 +120,20 @@ export const workspaceStateReady = (sql: SqlClient.SqlClient) =>
     }),
   )
 
-const firstAcceptedTitleLookup = (sql: SqlClient.SqlClient, threadId: Statement.Fragment) => sql`
-  (SELECT json_extract(q.payload, '$.text')
-    FROM thread_events a, thread_events q INDEXED BY thread_events_input_receipt
-    WHERE a.thread_id = ${threadId}
-      AND a.sequence = (
+const firstAcceptedTitleLookup = (
+  sql: SqlClient.SqlClient,
+  threadId: Statement.Fragment,
+  acceptedSequence: Statement.Fragment = sql`(
         SELECT sequence FROM thread_events INDEXED BY thread_events_lifecycle
         WHERE thread_id = ${threadId} AND ${isLifecycle(sql, sql`payload`)}
           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END
         ORDER BY sequence LIMIT 1
-      )
+      )`,
+) => sql`
+  (SELECT json_extract(q.payload, '$.text')
+    FROM thread_events a, thread_events q INDEXED BY thread_events_input_receipt
+    WHERE a.thread_id = ${threadId}
+      AND a.sequence = ${acceptedSequence}
       AND q.thread_id = ${threadId} AND ${isReceipt(sql, sql`q.payload`)}
       AND json_extract(q.payload, '$.inputId') = CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.inputId') END
       AND q.sequence < a.sequence
@@ -178,7 +182,7 @@ const backfillSql = (sql: SqlClient.SqlClient) => sql`
           WHERE thread_id = le.thread_id AND sequence = le.last_lifecycle_seq) AS last_payload,
         (SELECT recorded_at FROM thread_events
           WHERE thread_id = le.thread_id AND sequence = le.last_lifecycle_seq) AS last_recorded_at,
-        ${firstAcceptedTitleLookup(sql, sql`le.thread_id`)} AS derived_title
+        ${firstAcceptedTitleLookup(sql, sql`le.thread_id`, sql`le.first_accepted_seq`)} AS derived_title
       FROM latest_event le
     ),
     run_checked AS (
