@@ -94,7 +94,11 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
         : unreachable()
     }
 
-    yield* git(project, ['update-ref', '--no-deref', tracking, fetched, previous])
+    const commit = yield* git(project, ['rev-parse', '--verify', `${fetched}^{commit}`])
+
+    yield* git(project, ['update-ref', '--no-deref', tracking, commit, previous])
+
+    return commit
   },
   Effect.scoped,
   Effect.retry({ times: 2, while: ({ _tag }) => _tag === 'GitFailure' }),

@@ -375,7 +375,9 @@ export const makeCheckoutRepair = (
         return yield* new WorkspaceError({ reason: 'InvalidInput' })
       }
 
-      return yield* fetchCheckoutBranch(recovery.project, recovery.branch, recovery.source)
+      yield* fetchCheckoutBranch(recovery.project, recovery.branch, recovery.source)
+
+      return
     }
 
     yield* recreate(fs, state, request.action._tag)

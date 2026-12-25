@@ -69,7 +69,7 @@ test('fetch follows a branch that was force-pushed after the last fetch', async 
 
       const rewritten = yield* git(upstream, ['rev-parse', 'HEAD'])
 
-      yield* fetchCheckoutBranch(project, 'main', source)
+      expect(yield* fetchCheckoutBranch(project, 'main', source)).toBe(rewritten)
 
       expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/main'])).toBe(rewritten)
     }),
