@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 
-import { Deferred, Effect, Fiber, Option } from 'effect'
+import { Deferred, Effect, Fiber, Option, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import type { HighlightInput } from './code-colors.ts'
 import { silentWorker, tokenizingWorker } from './code-highlight.fixture.ts'
-import { makeCodeHighlighter } from './code-highlight.ts'
+import { CodeHighlighter, makeCodeHighlighter } from './code-highlight.ts'
 import { codeRuns } from './code-tokenizer.ts'
 
 const json = (source: string) => ({ language: 'json', sources: [source] })
@@ -213,26 +213,40 @@ test.each([0, 15])(
 )
 
 const refusals = [
-  { failure: 'refuses', refuse: ([port]: [MessagePort]) => port.postMessage(null) },
-  { failure: 'never answers', refuse: () => undefined },
+  {
+    failure: 'refuses',
+    refuse: ([port]: [MessagePort]) => port.postMessage(null),
+    steps: ['worker 1 gets {"refuses": 1}', 'worker 1 gets ["refuses"]'],
+  },
+  {
+    failure: 'never answers',
+    refuse: () => undefined,
+    steps: [
+      'worker 1 gets {"never answers": 1}',
+      'worker 1 stops',
+      'worker 2 gets ["never answers"]',
+    ],
+  },
 ]
 
 test.each(refusals)(
   'colors the next code at once after a loaded worker $failure',
-  async ({ failure, refuse }) => {
+  async ({ failure, refuse, steps }) => {
     const posted = Deferred.makeUnsafe<void>()
-    let refused = 0
+    const seen: Array<string> = []
+    let starts = 0
 
     const highlight = makeCodeHighlighter(() => {
       const healthy = tokenizingWorker()
+      const name = `worker ${(starts += 1)}`
 
       const worker = Object.assign(new EventTarget(), {
         postMessage: (input: HighlightInput, ports: [MessagePort]) => {
           worker.dispatchEvent(new Event('message'))
 
-          if (input.sources.some((source) => source.startsWith('{'))) {
-            refused += 1
+          seen.push(`${name} gets ${input.sources.join()}`)
 
+          if (input.sources.some((source) => source.startsWith('{'))) {
             refuse(ports)
 
             Deferred.doneUnsafe(posted, Effect.void)
@@ -240,7 +254,9 @@ test.each(refusals)(
             healthy.postMessage(input, ports)
           }
         },
-        terminate: () => undefined,
+        terminate: () => {
+          seen.push(`${name} stops`)
+        },
       })
 
       return worker
@@ -260,9 +276,41 @@ test.each(refusals)(
     )
 
     expect(colored).toEqual([undefined, [`["${failure}"]`]])
-    expect(refused).toBe(1)
+    expect(seen).toEqual(steps)
   },
 )
+
+test('requests the worker script under a new address when it tries again', async () => {
+  const failures = Effect.runSync(Queue.unbounded<string>())
+  let starts = 0
+
+  const observe = (worker: Worker) => {
+    starts += 1
+
+    worker.addEventListener('error', ({ message }) => Queue.offerUnsafe(failures, message))
+  }
+
+  process.on('worker', observe)
+
+  const [first, second] = await run(
+    Effect.gen(function* () {
+      const block = yield* ask(CodeHighlighter.defaultValue(), '[19]')
+
+      const before = yield* Queue.take(failures)
+
+      yield* Effect.repeat(TestClock.adjust('5 seconds'), { until: () => starts === 2 })
+
+      const after = yield* Queue.take(failures)
+
+      yield* Fiber.interrupt(block)
+
+      return [before, after]
+    }),
+  ).finally(() => process.off('worker', observe))
+
+  expect(first).toContain('/highlight-worker.js?start=1"')
+  expect(second).toContain('/highlight-worker.js?start=2"')
+})
 
 test('keeps one request at a time and drops queued code when blocks leave', async () => {
   const sentEarly: Array<string> = []
