@@ -11,6 +11,7 @@ const setup = () => {
     connect: async () => {
       events.push('pair')
     },
+    connected: () => events.push('connected'),
     quit: async () => {
       events.push('quit')
     },
@@ -37,7 +38,7 @@ test('a managed startup waits for the next reply without requesting a restart', 
 
   await reply(JSON.stringify({ link: '/pair', socket: '/next', owned: false, upgrade: false }))
 
-  expect(events).toEqual(['waiting', 'pair'])
+  expect(events).toEqual(['waiting', 'pair', 'connected'])
 })
 
 test('declining a pending upgrade quits without restarting or opening the old pairing link', async () => {
@@ -73,4 +74,8 @@ test('retrying an inspection requests a fresh connection without authorizing a r
   await reply(JSON.stringify({ inspectionFailed: true }))
 
   expect(events).toEqual(['confirm connect', 'connect'])
+
+  await reply(JSON.stringify({ link: '/pair', socket: '/open', owned: false, upgrade: false }))
+
+  expect(events).toEqual(['confirm connect', 'connect', 'pair', 'connected'])
 })
