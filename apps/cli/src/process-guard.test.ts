@@ -9,11 +9,12 @@ const fixture = join(import.meta.dirname, 'process-guard.fixture.ts')
 const runner = `
 const { guardProcesses } = await import(${JSON.stringify(fixture)})
 const guard = guardProcesses(process.argv[1])
-const child = Bun.spawn(['/bin/sh', '-c', 'sleep 600 & echo ready; wait'], {
-  detached: true,
-  stdio: ['ignore', 'inherit', 'ignore'],
+const child = guard.start({
+  cmd: ['/bin/sh', '-c', 'sleep 600 & echo ready; wait'],
+  cwd: process.cwd(),
+  env: process.env,
+  stdout: 'inherit',
 })
-guard.watch(child)
 await Bun.write(Bun.stderr, String(child.pid))
 await child.exited
 `

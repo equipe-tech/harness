@@ -73,10 +73,9 @@ const start = (
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
 ) => {
-  const child = Bun.spawn({
+  const child = guard.start({
     cmd: [...command, ...args],
     cwd: directory,
-    detached: true,
     env: {
       ...process.env,
       HOME: stateDirectory,
@@ -85,10 +84,7 @@ const start = (
       ...env,
     },
     stdout: 'pipe',
-    stderr: 'pipe',
   })
-
-  guard.watch(child)
 
   return child
 }
