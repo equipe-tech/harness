@@ -61,18 +61,20 @@ export const sharedBrowserPage = () => {
   return async (width?: number, height?: number): Promise<Bun.WebView> => {
     const key = `${width ?? ''}x${height ?? ''}`
 
+    const existing = pages.get(key)
+
     const page =
-      pages.get(key) ??
+      existing ??
       new Bun.WebView({
         backend: 'chrome',
         ...(width !== undefined && { width }),
         ...(height !== undefined && { height }),
       })
 
-    if (!pages.has(key)) {
-      pages.set(key, page)
-
+    if (!existing) {
       await page.navigate('about:blank')
+
+      pages.set(key, page)
     }
 
     await page.cdp('Emulation.clearDeviceMetricsOverride')
