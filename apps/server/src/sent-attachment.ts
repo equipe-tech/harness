@@ -12,7 +12,15 @@ import { attachmentRejection } from './thread-attachments.ts'
 
 const SentAttachment = Schema.Struct({ id: ThreadId, attachmentId: AttachmentId })
 
-export const readSentAttachment = (sql: SqlClient.SqlClient, filename: string) => {
+export const readSentAttachment = (
+  sql: SqlClient.SqlClient,
+  filename: string,
+  receiptIndex: boolean,
+) => {
+  const events = receiptIndex
+    ? sql`thread_events INDEXED BY thread_events_input_receipt`
+    : sql`thread_events`
+
   const payload = sql`CASE WHEN json_valid(payload) THEN payload END`
 
   const reference = SqlSchema.findOneOption({
@@ -20,7 +28,7 @@ export const readSentAttachment = (sql: SqlClient.SqlClient, filename: string) =
     Result: Schema.Struct({ event: Schema.fromJsonString(StoredThreadEventData) }),
     execute: ({ id, attachmentId }) => sql`
       SELECT payload AS event
-      FROM thread_events
+      FROM ${events}
       WHERE thread_id = ${id} AND ${receiptEvent(sql)} AND json_extract(${payload}, '$._tag') = 'InputQueued'
         AND EXISTS (
           SELECT 1 FROM json_each(${payload}, '$.attachments') a
