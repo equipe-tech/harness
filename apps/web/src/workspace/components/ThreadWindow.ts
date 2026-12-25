@@ -154,15 +154,15 @@ const TrackThreadWindow = Mount.makeStream(
           report()
         }
 
-        const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized)
+        const sizes = new ResizeObserver(resized)
 
         scroller.addEventListener('scroll', report, { passive: true, signal })
 
         list.ownerDocument.addEventListener('focusin', focus, { signal })
 
-        sizes?.observe(scroller)
+        sizes.observe(scroller)
 
-        sizes?.observe(list)
+        sizes.observe(list)
 
         if (list.contains(list.ownerDocument.activeElement)) {
           focus()
@@ -174,7 +174,7 @@ const TrackThreadWindow = Mount.makeStream(
           Effect.sync(() => {
             listening.abort()
 
-            sizes?.disconnect()
+            sizes.disconnect()
           }),
         )
       }),

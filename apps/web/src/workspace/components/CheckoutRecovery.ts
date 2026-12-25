@@ -326,7 +326,7 @@ export const CheckoutRecoveryNoDeps = Html.component({
 
       const { report } = $.model
 
-      return report.id === $.props.id && report.revision === revision && available(report, source)
+      return report.revision === revision && available(report, source)
         ? CheckoutRecoveryModel.Reviewing({ report, source, path: report.alternate ?? '' })
         : $.model
     },
@@ -344,8 +344,7 @@ export const CheckoutRecoveryNoDeps = Html.component({
       if (
         model._tag !== 'Reviewing' ||
         source !== model.source ||
-        revision !== model.report.revision ||
-        model.report.id !== $.props.id
+        revision !== model.report.revision
       ) {
         return model
       }

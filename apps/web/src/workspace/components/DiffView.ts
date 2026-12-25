@@ -43,11 +43,8 @@ const revealed = (node: HTMLElement, { block }: typeof DiffReveal.Type) =>
 const RevealDiffFile = Mount.make(
   'RevealDiffFile',
   { args: DiffReveal.fields },
-  (node: HTMLElement, reveal, changes) =>
-    Effect.andThen(
-      revealed(node, reveal),
-      Stream.runForEach(changes, (next) => revealed(node, next)),
-    ).pipe(Effect.as(Component.noop)),
+  (node: HTMLElement, _initial, changes) =>
+    Stream.runForEach(changes, (reveal) => revealed(node, reveal)).pipe(Effect.as(Component.noop)),
 )
 
 const viewedFile = <M>({ github, page }: DiffView<M>, file: DiffFile) =>

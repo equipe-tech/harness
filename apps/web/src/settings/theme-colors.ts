@@ -1,4 +1,4 @@
-import { Number as Num, Record, Schema, Struct } from 'effect'
+import { Record, Schema, Struct } from 'effect'
 import { Hex } from 'effect/encoding'
 
 import { byte, contrastRatio, luminance, mix, readable, strongestInk } from './rgb-color.ts'
@@ -57,8 +57,6 @@ export const ColorRole = Schema.Literals([
 export type ColorRole = typeof ColorRole.Type
 
 const HexColor = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))
-
-const isHexColor = Schema.is(HexColor)
 
 export const Palette = Schema.Struct(Struct.Record(ColorRole.literals, HexColor))
 
@@ -139,10 +137,8 @@ export const hasLowContrast = (palette: Palette) =>
 const paletteBorder = (mode: ColorMode, canvas: string, text: string) =>
   mix(canvas, text, mode === 'light' ? 0.065 : 0.05)
 
-export const generatePalette = (mode: ColorMode, canvas: string, accent: string): Palette => {
+export const generatePalette = (mode: ColorMode, base: string, primary: string): Palette => {
   const defaults = harness[mode]
-  const base = isHexColor(canvas) ? canvas : defaults.canvas
-  const primary = isHexColor(accent) ? accent : defaults.accent
   const ink = strongestInk(base)
   const paper = ink === '#000000' ? '#ffffff' : '#000000'
   const highlight = contrastRatio(primary, base) < 1.5 ? mix(primary, ink, 0.6) : primary
@@ -271,13 +267,6 @@ export const builtInThemes: readonly [ColorTheme, ...Array<ColorTheme>] = [
     }),
   ),
 ]
-
-const safePalette = (palette: Palette, defaults: Palette): Palette =>
-  Record.map(defaults, (fallback, role) => {
-    const color = palette[role]
-
-    return isHexColor(color) ? color.toLowerCase() : fallback
-  })
 
 const edgeShare = ({ border, canvas, text }: Palette) => {
   const shares = [1, 3, 5].flatMap((offset) => {
@@ -441,12 +430,11 @@ export const themeVariables = (
   dark: Palette,
   contrast = 100,
 ): Record<string, string> => {
-  const level = Number.isFinite(contrast) ? Num.clamp(contrast, { minimum: 75, maximum: 125 }) : 100
-  const day = safePalette(light, harness.light)
-  const night = safePalette(dark, harness.dark)
+  const day = Record.map(light, (color) => color.toLowerCase())
+  const night = Record.map(dark, (color) => color.toLowerCase())
 
   if (
-    level === 100 &&
+    contrast === 100 &&
     ColorRole.literals.every(
       (role) => day[role] === harness.light[role] && night[role] === harness.dark[role],
     )
@@ -454,8 +442,8 @@ export const themeVariables = (
     return {}
   }
 
-  const lightTokens = modeTokens('light', day, level)
-  const darkTokens = modeTokens('dark', night, level)
+  const lightTokens = modeTokens('light', day, contrast)
+  const darkTokens = modeTokens('dark', night, contrast)
 
   return Record.map(lightTokens, (value, token) => `light-dark(${value}, ${darkTokens[token]})`)
 }
