@@ -172,19 +172,22 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      let reads = 0
 
-      yield* ThreadStore.use((store) => store.append(id, accepted)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      )
+      yield* store.append(id, accepted)
 
-      yield* trackThreadRun(
-        database,
+      yield* makeThreadLifecycle(database).change({
         id,
-        makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze }),
-      )
+        sequence: 1,
+        revision: null,
+        change: snooze,
+      })
+
+      yield* trackThreadRun(database, id, store.append(id, progress))
 
       const reschedule: Statement.Transformer = (statement) => {
-        if (statement.compile()[0].includes('wake_thread_lifecycle')) {
+        if (statement.compile()[0].includes('SELECT 1 FROM thread_events') && ++reads === 2) {
           using db = new Database(database)
 
           db.run(`UPDATE threads SET lifecycle = json_set(lifecycle, '$.revision', 'later')`)
@@ -199,6 +202,7 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
 
       const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
 
+      expect(reads).toBeGreaterThanOrEqual(2)
       expect(changed).toEqual([])
 
       expect((yield* reader.GetThread({ id })).lifecycle).toMatchObject({
