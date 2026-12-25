@@ -301,63 +301,56 @@ test('delivers input queued before restart exactly once', async () => {
   ])
 })
 
-test.each([
-  { reason: 'Stop', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
-] as const)(
-  'recovers a committed $reason response without another model request',
-  async ({ reason, boundary, outcome }) => {
-    const before = scriptedProvider([
-      () => Stream.make(assistantText('saved'), responseEnded(reason)),
-    ])
+test('recovers a committed Stop response without another model request', async () => {
+  const before = scriptedProvider([() => Stream.make(assistantText('saved'), responseEnded())])
 
-    const after = scriptedProvider([stop])
+  const after = scriptedProvider([stop])
 
-    const { events, result } = await withDatabase(function* (database) {
-      yield* loopScenario(
-        before.layer,
-        [],
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
+  const { events, result } = await withDatabase(function* (database) {
+    yield* loopScenario(
+      before.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
 
-          yield* loop.submit(thread, 'answer', 'Interrupt')
+        yield* loop.submit(thread, 'answer', 'Interrupt')
 
-          yield* Effect.result(loop.run(thread))
-        }),
-        database,
+        yield* Effect.result(loop.run(thread))
+      }),
+      database,
+    )
+
+    using sqlite = new Database(database)
+
+    sqlite.run(`
+      DELETE FROM thread_events WHERE sequence > (
+        SELECT MAX(sequence) FROM thread_events WHERE json_extract(payload, '$._tag') = 'ResponseEnded'
       )
+    `)
 
-      using sqlite = new Database(database)
+    return yield* loopScenario(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
 
-      sqlite.run(`
-        DELETE FROM thread_events WHERE sequence > (
-          SELECT MAX(sequence) FROM thread_events WHERE json_extract(payload, '$._tag') = 'ResponseEnded'
-        )
-      `)
+        const result = yield* Effect.result(loop.run(thread))
 
-      return yield* loopScenario(
-        after.layer,
-        [],
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
-          const store = yield* ThreadStore
+        return { result, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+  })
 
-          const result = yield* Effect.result(loop.run(thread))
+  expect(after.requests).toHaveLength(0)
+  expect(result).toMatchObject({ _tag: 'Success' })
 
-          return { result, events: yield* store.read(thread) }
-        }),
-        database,
-      )
-    })
-
-    expect(after.requests).toHaveLength(0)
-    expect(result).toMatchObject(outcome)
-
-    expect(events.slice(-2)).toMatchObject([
-      { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
-      { ...boundary, runId: before.requestAt(0).runId },
-    ])
-  },
-)
+  expect(events.slice(-2)).toMatchObject([
+    { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
+    { _tag: 'RunEnded', runId: before.requestAt(0).runId },
+  ])
+})
 
 test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(function* (database) {

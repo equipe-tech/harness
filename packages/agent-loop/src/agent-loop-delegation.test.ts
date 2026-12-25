@@ -22,6 +22,7 @@ import { retiredModel } from './model-provider.ts'
 import { cancelSavedRun } from './run-cancellation.ts'
 import { projectStoppedTasks, projectWorkerReply, TaskDelegation } from './task-delegation.ts'
 import type { WorkerReply } from './task-delegation.ts'
+import { sequenced } from './thread-events.test-utils.ts'
 import { pendingInput } from './thread-projections.ts'
 import { projectOpenTasks, projectPendingCalls, projectThreadStatus } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
@@ -349,19 +350,7 @@ test('keeps a withdrawn input out of every later run, whatever a client repeats 
 })
 
 test('cancels the run that accepted a task input and no later run of the worker', async () => {
-  const provider = scriptedProvider([
-    answer('Seven files.'),
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-  ])
+  const provider = scriptedProvider([answer('Seven files.'), askFolder, askFolder])
 
   await withDelegation(
     provider,
@@ -402,14 +391,7 @@ test('cancels the run that accepted a task input and no later run of the worker'
 })
 
 test('cancels the run that an answer resumed when the input of the answer is cancelled', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
+  const provider = scriptedProvider([askFolder, stop])
 
   await withDelegation(
     provider,
@@ -439,14 +421,7 @@ test('cancels the run that an answer resumed when the input of the answer is can
 })
 
 test('cancels the waiting run that a queued input would join, so the input never runs', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('delegate', 'task-files', { task: 'Count the files.' }),
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
+  const provider = scriptedProvider([delegateFiles, stop])
 
   await withDelegation(
     provider,
@@ -1215,9 +1190,7 @@ const said = (text: string): ThreadEventData => ({
 })
 
 const history = (...data: ReadonlyArray<ThreadEventData>) =>
-  [{ _tag: 'InputAccepted', runId, inputId: task } as const, ...data].map(
-    (event, index): ThreadEvent => ({ ...event, sequence: index + 1, recordedAt: null }),
-  )
+  sequenced([{ _tag: 'InputAccepted', runId, inputId: task }, ...data])
 
 const question: WorkerReply = {
   _tag: 'Asked',
