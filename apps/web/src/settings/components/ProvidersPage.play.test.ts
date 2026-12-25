@@ -79,11 +79,12 @@ test('a refused sign-out restores only the targeted provider and blocks changes 
 test('a background poll leaves the open menu usable, but the refresh after a change blocks changes', async () => {
   const team = { provider: 'Codex', id: 'team', label: 'Team', windows: [] } as const
   const ops = { provider: 'Codex', id: 'ops', label: 'Ops', windows: [] } as const
+  const late = { provider: 'Codex', id: 'late', label: 'Late', windows: [] } as const
+  const added = { provider: 'Codex', id: 'new', label: 'New', windows: [] } as const
 
   await Effect.gen(function* () {
     const reads = yield* Queue.unbounded<Deferred.Deferred<void>>()
     const signedIn = yield* Deferred.make<void>()
-    const ended = yield* Deferred.make<void>()
     const signedOut = yield* Queue.unbounded<string>()
     const listed = yield* Ref.make<ProviderUsage>({ accounts: [...usage.accounts, team] })
 
@@ -112,7 +113,7 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
                     account: { provider: 'Codex', id: 'new', label: 'New' },
                   }),
                 ),
-              ).pipe(Stream.concat(Stream.drain(Stream.fromEffect(Deferred.await(ended))))),
+              ).pipe(Stream.concat(Stream.never)),
             ),
           ),
           MakeDefaultAccount.toLayer(Effect.succeed(() => Effect.never)),
@@ -155,9 +156,11 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
 
     yield* play.expect(HtmlLocator.role('status')).toHaveCount(0)
 
+    yield* play.click(work)
+
     yield* play.click(signOut)
 
-    expect(yield* Queue.take(signedOut)).toBe('team')
+    expect(yield* Queue.take(signedOut)).toBe('same')
 
     const afterSignOut = yield* Queue.take(reads)
 
@@ -181,21 +184,23 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
 
     yield* play.expect(HtmlLocator.role('dialog')).toHaveCount(0)
 
+    yield* Ref.set(listed, { accounts: [ops, team, late] })
+
+    const refresh = yield* Queue.take(reads)
+
     yield* Deferred.succeed(pollDuringSignIn, undefined)
 
     yield* play.expect(add).toBeDisabled()
 
-    yield* Deferred.succeed(ended, undefined)
-
-    yield* play.expect(add).toBeDisabled()
-
-    const refresh = yield* Queue.take(reads)
-
-    yield* play.expect(add).toBeDisabled()
+    yield* play.expect(HtmlLocator.role('button', { name: 'Options for Late' })).toHaveCount(0)
 
     yield* TestClock.adjust('1 second')
 
+    yield* Ref.set(listed, { accounts: [ops, team, late, added] })
+
     yield* Deferred.succeed(refresh, undefined)
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Options for New' })).toExist()
 
     yield* play.expect(add).toBeDisabled(false)
 
