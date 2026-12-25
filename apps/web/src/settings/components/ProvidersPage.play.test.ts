@@ -1,8 +1,9 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { AccountSignIn } from '@harness/contracts/provider-account'
+import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
+import { Deferred, Effect, Layer, Queue, Ref, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -75,10 +76,15 @@ test('a refused sign-out restores only the targeted provider and blocks changes 
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
-test('a background poll keeps the open menu, but the refresh after a sign-in blocks changes', async () => {
+test('a background poll leaves the open menu usable, but the refresh after a change blocks changes', async () => {
+  const team = { provider: 'Codex', id: 'team', label: 'Team', windows: [] } as const
+  const ops = { provider: 'Codex', id: 'ops', label: 'Ops', windows: [] } as const
+
   await Effect.gen(function* () {
     const reads = yield* Queue.unbounded<Deferred.Deferred<void>>()
     const signedIn = yield* Deferred.make<void>()
+    const signedOut = yield* Queue.unbounded<string>()
+    const listed = yield* Ref.make<ProviderUsage>({ accounts: [...usage.accounts, team] })
 
     const page = ProvidersPageNoDeps.pipe(
       Component.provide(
@@ -92,7 +98,7 @@ test('a background poll keeps the open menu, but the refresh after a sign-in blo
 
                 yield* Deferred.await(read)
 
-                return usage
+                return yield* Ref.get(listed)
               }),
             ),
           ),
@@ -109,7 +115,9 @@ test('a background poll keeps the open menu, but the refresh after a sign-in blo
             ),
           ),
           MakeDefaultAccount.toLayer(Effect.succeed(() => Effect.never)),
-          SignOutAccount.toLayer(Effect.succeed(() => Effect.never)),
+          SignOutAccount.toLayer(
+            Effect.succeed(({ account }) => Effect.asVoid(Queue.offer(signedOut, account))),
+          ),
         ),
       ),
     )
@@ -120,21 +128,47 @@ test('a background poll keeps the open menu, but the refresh after a sign-in blo
 
     yield* Deferred.succeed(first, undefined)
 
-    yield* play.click(work)
+    yield* play.click(HtmlLocator.role('button', { name: 'Options for Team' }))
+
+    yield* play.keydown(HtmlLocator.role('menu'), 'End')
+
+    yield* play.expect(signOut).toHaveAttribute('data-highlighted')
+
+    yield* TestClock.adjust('61 seconds')
+
+    const reorder = yield* Queue.take(reads)
+
+    yield* Ref.set(listed, { accounts: [ops, ...usage.accounts, team] })
+
+    yield* Deferred.succeed(reorder, undefined)
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Options for Ops' })).toExist()
+
+    yield* play.expect(signOut).toHaveAttribute('data-highlighted')
 
     yield* TestClock.adjust('61 seconds')
 
     const poll = yield* Queue.take(reads)
 
-    yield* play.expect(signOut).toExist()
-
     yield* play.expect(add).toBeDisabled(false)
 
     yield* play.expect(HtmlLocator.role('status')).toHaveCount(0)
 
+    yield* play.click(signOut)
+
+    expect(yield* Queue.take(signedOut)).toBe('team')
+
+    const afterSignOut = yield* Queue.take(reads)
+
+    yield* play.expect(add).toBeDisabled()
+
     yield* Deferred.succeed(poll, undefined)
 
-    yield* play.keydown(signOut, 'Escape')
+    yield* play.expect(add).toBeDisabled()
+
+    yield* Deferred.succeed(afterSignOut, undefined)
+
+    yield* play.expect(add).toBeDisabled(false)
 
     yield* play.click(add)
 
@@ -146,7 +180,15 @@ test('a background poll keeps the open menu, but the refresh after a sign-in blo
 
     yield* play.expect(add).toBeDisabled()
 
+    yield* TestClock.adjust('1 second')
+
     yield* Deferred.succeed(refresh, undefined)
+
+    yield* play.expect(add).toBeDisabled(false)
+
+    yield* TestClock.adjust('61 seconds')
+
+    yield* Queue.take(reads)
 
     yield* play.expect(add).toBeDisabled(false)
   }).pipe(
