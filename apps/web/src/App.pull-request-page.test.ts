@@ -488,6 +488,21 @@ test('turns off the auto-merge that GitHub accepted before the page is read agai
     .expectExact(autoMergeWrite(null))
 })
 
+test('turns auto-merge on again right after GitHub accepted turning it off', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), autoMerge })
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+    .resolve(SendPullRequestChange, Component.noop)
+    .keepPending('pullRequestDetail')
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'false')
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite('Squash'))
+})
+
 test('takes a newer read over the auto-merge that GitHub accepted before it', () => {
   pageScene()
     .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), canAutoMerge: true })
