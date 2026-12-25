@@ -2,25 +2,29 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
-import type { PullRequest, PullRequestBadge } from '@harness/contracts/pull-request'
-import type { DiffFiles, PullRequestDetail } from '@harness/contracts/pull-request-detail'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { PullRequest } from '@harness/contracts/pull-request'
+import type { DiffFiles } from '@harness/contracts/pull-request-detail'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
-import { ChipEditor } from './workspace/components/ChipEditor.ts'
-import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
+import { AppNoDeps } from './App.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { openFiles } from './workspace/diff-files.ts'
-import { emptyMessage } from './workspace/message-draft.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
 import { commentSlot, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
-import { commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
+import {
+  badge,
+  commit,
+  environment,
+  layer,
+  linked,
+  pullRequestDetail,
+} from './workspace/pull-request.test-utils.ts'
 
 const id = ThreadId.make('alpha')
 const target = { owner: 'acme', name: 'app', number: 236 }
@@ -39,16 +43,7 @@ const summary: ThreadSummary = {
 
 const workspace = { threads: [summary], preview: false }
 
-const thread: ThreadDetail = {
-  ...summary,
-  status: 'Running',
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+const thread = threadDetail({ ...summary, status: 'Running' })
 
 const stack = {
   source: 'Native' as const,
@@ -57,24 +52,8 @@ const stack = {
   layers: [layer(227, { checks: 'Failing' }), layer(236)] as const,
 }
 
-const detailOf = (change: Partial<PullRequest> = {}): PullRequestDetail => ({
-  pullRequest: linked(change).pullRequest,
-  author: 'nothingrotf',
-  createdAt: 0,
-  body: `Body of ${change.number ?? 236}`,
-  ended: null,
-  behindBy: 0,
-  reviewers: [],
-  suggested: [],
-  comments: 0,
-  openConversations: 0,
-  activity: [],
-  omitted: false,
-  autoMerge: null,
-  canAutoMerge: false,
-  canReopen: false,
-  canDeleteBranch: false,
-})
+const detailOf = (change: Partial<PullRequest> = {}) =>
+  pullRequestDetail(linked(change), { body: `Body of ${change.number ?? 236}` })
 
 const files: DiffFiles = {
   base: 'main',
@@ -89,22 +68,6 @@ const files: DiffFiles = {
       patch: '@@ -14,1 +14,1 @@\n-return round(a)\n+return round(b)',
     },
   ],
-}
-
-const badgeOf: PullRequestBadge = {
-  id,
-  number: 236,
-  state: 'Open',
-  checks: 'Passing',
-  attention: null,
-  review: 'Approved',
-  merge: 'Clean',
-  failing: 0,
-  running: 0,
-  passed: 3,
-  blocker: null,
-  stale: false,
-  others: 0,
 }
 
 const received = (value = environment({ pullRequests: [linked({ stack })] })) =>
@@ -149,24 +112,12 @@ const changes = (value = environment()) => {
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 
 const pageScene = () =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', thread)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(
-      ChipEditor({
-        value: emptyMessage,
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
+  threadScene(workspace)(thread)
+    .expectMount(blankEditor)
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badgeOf],
+        badges: [badge({ review: 'Approved', passed: 3 })],
       }),
     )
     .click(HtmlLocator.role('button', { name: 'Open pull request #236: 3 checks passed' }))

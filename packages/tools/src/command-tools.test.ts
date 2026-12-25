@@ -1113,7 +1113,7 @@ test('prunes an eligible exited session before the oldest live session at capaci
     ]),
   )
 
-  expect(sessionToPrune(sessions)?.id).toBe(2)
+  expect(sessionToPrune(sessions, () => true)?.id).toBe(2)
 })
 
 test('reads output that straddles the head and tail without truncating it', () => {

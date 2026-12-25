@@ -56,10 +56,35 @@ On a machine with a graphical session, run `bun run --cwd apps/desktop smoke` to
 | Types | `bun check` |
 | Lint | `bun lint <files>` |
 
-For code fixes, run `bun lint --fix <files>` before `bun fmt <files>`.
+For code fixes, run `bun fmt <files>` before `bun lint --fix <files>`. Formatting can split a statement over several lines, and the lint rule for blank lines then applies to it. `bun run fix` does both for the whole repository.
 To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
+
+## Agent evals
+
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
+
+```bash
+bun dev/evals/run.ts --case slow-suite --trials 5
+bun dev/evals/run.ts --ref HEAD --ref worktree --trials 4 --concurrency 6
+```
+
+Each `--ref` is a commit, or `worktree` for the files as they are now, including uncommitted changes. To test an idea, edit one of these files and compare `worktree` with `HEAD`:
+
+| What | File |
+| --- | --- |
+| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
+| `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
+| Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
+| Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
+
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+
+The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
+
+The driver keeps the transcript of each trial in the temporary directory that it prints. It stops when a quota window reaches `--max-quota` percent. The agent runs commands with your permissions, without a sandbox. It gets a temporary home directory and an invalid GitHub token.
 
 ## Offline code mode comparison
 
@@ -129,7 +154,7 @@ Use an external checkout of [DolphinBench](https://github.com/mem0ai/dolphinbenc
 bun dev/scripts/dolphin-retrieval.ts "$checkout"
 ```
 
-The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and any local ranking projection. A separate no-match lookup checks that saved postings can answer without loading payloads.
+The driver stores only session messages as accepted input in a temporary SQLite thread per persona. It preserves session IDs for scoring. It builds the search index, validates the covered sequences, closes the workers and opens the database again. It rotates three methods for each of the 600 prompts. Each uses the same longest 16 distinct words and returns up to five events. `scan` and `memory` start with decoded history. `persisted` uses the store, including the read transaction and the ranking. A separate no-match lookup checks that saved postings can answer without loading payloads.
 
 - `any` counts tasks with at least one required fact linked to a returned session. `all` counts tasks where every required fact has such a link. `found` and `total` count required facts across tasks. Multiple events from the same session cannot increase the score for a fact.
 - `buildMs` measures the first store search after seeding. `indexBytes` measures the increase in SQLite page count times page size. It excludes temporary files and WAL traffic. `lookupMs` covers only the individual retrieval operation.
@@ -226,7 +251,7 @@ The [setup action](../../.github/actions/setup/action.yml) installs the Bun rele
 
 - `pre-commit` lints and formats the staged files, fixes what it can, and stages the fixes.
 - `commit-msg` checks Conventional Commits through [`commitlint.config.cjs`](../../commitlint.config.cjs).
-- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`.
+- `pre-push` runs [`pre-push.ts`](../../scripts/hooks/pre-push.ts): the secret scan of the pushed commits, `bun run verify` unless the same files already passed, and the `core` and `browser` tests reached by changes since `origin/next`. It stops after the first stage that fails: scan and verify, then `core`, then `browser`. It checks only the checked-out commit, so push one ref at a time. Deleting remote branches runs no checks.
 
 Never bypass hooks or commit with a red gate.
 The local secret scan skips with a hint when `gitleaks` is not installed.

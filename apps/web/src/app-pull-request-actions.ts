@@ -5,7 +5,7 @@ import type {
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 import { AsyncResult } from 'effect/reactivity'
-import { Command } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { pullRequestLinkUpdates, writable } from './app-pull-request-link.ts'
@@ -182,6 +182,7 @@ const openedMergeDialog = AppDef.update(
         ...landingOf(linked),
         method: methodFor(linked.pullRequest, method ?? panel.method),
         changed: false,
+        reload: null,
         sending: false,
         error: null,
       },
@@ -271,8 +272,10 @@ const failedMerge = AppDef.update(
     }
 
     const prompt = promptFor(panel, id, key)
+    const reload = panel.submissions + 1
 
     const failed = changed($, {
+      submissions: reload,
       requests: settled(panel, { id, pullRequest: key, kind: 'Merge', status: 'Failed' }, detail),
       merge:
         prompt === null
@@ -281,15 +284,36 @@ const failedMerge = AppDef.update(
               ...prompt,
               sending: false,
               changed: stale,
+              reload: stale ? reload : null,
               error: stale ? staleText : detail,
             },
     })
 
     return stale
       ? failed.run(
-          RefreshEnvironment.make({ id }).pipe(Command.match(answered(id, key, 'Refresh'))),
+          RefreshEnvironment.make({ id }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) =>
+                AppMessage.FailedMergeReload({
+                  id,
+                  pullRequest: key,
+                  reload,
+                  detail: requestFailure(error),
+                }),
+            }),
+          ),
         )
       : failed
+  },
+)
+
+const failedMergeReload = AppDef.update(
+  'FailedMergeReload',
+  ($, { id, pullRequest: key, reload, detail }) => {
+    const prompt = promptFor($.model.pullRequests, id, key)
+
+    return prompt?.reload === reload ? changed($, { merge: { ...prompt, error: detail } }) : $.model
   },
 )
 
@@ -339,10 +363,11 @@ export const pullRequestActionUpdates = {
 
     return merge === null
       ? $.model
-      : changed($, { merge: { ...merge, changed: false, error: null } })
+      : changed($, { merge: { ...merge, changed: false, reload: null, error: null } })
   }),
   ConfirmedMerge: confirmedMerge,
   ClosedMergeDialog: closedMerge,
   MergedPullRequest: mergedPullRequest,
   FailedMerge: failedMerge,
+  FailedMergeReload: failedMergeReload,
 }

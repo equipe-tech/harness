@@ -17,7 +17,6 @@ import type {
   WorkerRequest,
   WorkerResponse,
   WorkerSuccess,
-  WorkspaceSnapshotData,
 } from './database-protocol.ts'
 import { makeLookupBorrower, statementConnection } from './database-statements.ts'
 import { makeProjectionMonitor } from './projection-monitor.ts'
@@ -25,6 +24,7 @@ import { makeQueuedAppend } from './queued-database-append.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 import { trackReaderVersions } from './reader-versions.ts'
+import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
 
 const entry = new URL('./database-worker.ts', import.meta.url)
 
@@ -42,7 +42,7 @@ const cachedRead = <A>(
   request: (stamp: string | null) => Effect.Effect<
     | { readonly _tag: 'Unchanged' }
     | {
-        readonly _tag: 'TaskProgress' | 'WorkspaceSnapshot'
+        readonly _tag: 'TaskProgress'
         readonly stamp: string | null
         readonly value: A | null
       },
@@ -71,6 +71,7 @@ const acquire = Effect.fnUntraced(function* (
   readonly: boolean,
   startWorker: StartDatabaseWorker,
   monitor: ReturnType<typeof makeProjectionMonitor> | undefined,
+  workspaceReads: ReturnType<typeof makeWorkspaceSnapshotReads>,
 ) {
   const worker = startWorker(entry, readonly)
   const pending = new Map<number, PendingRequest>()
@@ -222,11 +223,13 @@ const acquire = Effect.fnUntraced(function* (
     ),
   )
 
-  const snapshot = cachedRead<WorkspaceSnapshotData>((stamp) =>
+  const snapshot = workspaceReads((stamp, after) =>
     Effect.flatMap(
-      send((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp })),
+      send((id) => ({ _tag: 'WorkspaceSnapshot', id, stamp, after })),
       (response) =>
-        response._tag === 'WorkspaceSnapshot' || response._tag === 'Unchanged'
+        response._tag === 'WorkspaceSnapshot' ||
+        response._tag === 'WorkspaceChanges' ||
+        response._tag === 'Unchanged'
           ? Effect.succeed(response)
           : Effect.fail(lostWorkerError()),
     ),
@@ -297,11 +300,18 @@ export const databasePool = Effect.fnUntraced(function* (
   projectionIntervalMs?: number,
 ) {
   const monitor = makeProjectionMonitor(projectionIntervalMs)
+  const workspaceReads = makeWorkspaceSnapshotReads()
   const size = readonly ? 2 : 1
 
   const pool = yield* Pool.make({
     size,
-    acquire: acquire(filename, readonly, startWorker, readonly ? monitor : undefined),
+    acquire: acquire(
+      filename,
+      readonly,
+      startWorker,
+      readonly ? monitor : undefined,
+      workspaceReads,
+    ),
   })
 
   const lease = readonly

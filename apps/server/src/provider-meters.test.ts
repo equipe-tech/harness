@@ -8,7 +8,6 @@ import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provi
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId } from '@harness/contracts/ids'
-import { WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
@@ -18,9 +17,7 @@ import {
   threadCatalogLayer,
   workToolServices,
 } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Fiber, FileSystem, Layer, Redacted, Stream } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { stubLayer } from '../../../packages/provider-claude/src/provider-claude.fixture.ts'
@@ -29,6 +26,7 @@ import {
   frame,
   message,
 } from '../../../packages/provider-codex/src/provider-codex.fixture.ts'
+import { access, workspaceClient } from './attachments.fixture.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { makeThreadChanges } from './thread-changes.ts'
@@ -122,31 +120,6 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
     { sequence: 1, quota: { window: 'five_hour', usedPercent: 48, resetsAt: 1000, observedAt: 0 } },
   ])
 })
-
-const access = Redacted.make('quota-fixture')
-
-const workspaceClient = (url: URL) => {
-  const http = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(
-      HttpClient.HttpClient,
-      HttpClient.mapRequest(
-        HttpClientRequest.setHeaders({
-          Origin: url.origin,
-          Authorization: `Bearer ${Redacted.value(access)}`,
-        }),
-      ),
-    ),
-  ).pipe(Layer.provide(FetchHttpClient.layer))
-
-  return RpcClient.make(WorkspaceRpc).pipe(
-    Effect.provide(
-      RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
-        Layer.provide([http, RpcSerialization.layerJson]),
-      ),
-    ),
-  )
-}
 
 const codexHeaders = {
   'X-Codex-Primary-Used-Percent': '29.4',

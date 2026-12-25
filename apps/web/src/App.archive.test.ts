@@ -3,13 +3,12 @@ import { test } from 'bun:test'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { blankEditor, issued, threadDetail } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
@@ -42,13 +41,9 @@ const archivedSummary: ThreadSummary = {
 }
 
 const scene = (selected: ThreadId) =>
-  HtmlScene.start(AppNoDeps, { selected })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [summary, archivedSummary], preview: false })
-    .loaded('thread', threadDetail(selected === id ? summary : archivedSummary))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
+  threadScene({ threads: [summary, archivedSummary], preview: false })(
+    threadDetail(selected === id ? summary : archivedSummary),
+  ).expectMount(blankEditor)
 
 const sidebarRow = (title: string) =>
   Locator.inside(
@@ -110,12 +105,7 @@ test('offers the same archive action in both menus while the watches catch up to
 test('archives a sidebar row in place and opens the thread when the server refuses', () => {
   const other = { ...summary, id: ThreadId.make('thread-other'), title: 'Draft release notes' }
 
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [summary, other], preview: false })
-    .loaded('thread', threadDetail(summary))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  threadScene({ threads: [summary, other], preview: false })(threadDetail(summary))
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
     .expectExact(ArchiveThread)
@@ -250,12 +240,7 @@ test('replaces a failed archive notice with the result of a later Stop', () => {
   const runId = RunId.make('failed-run')
   const failed = { ...threadDetail(summary), status: 'Failed' as const, runId }
 
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [summary], preview: false })
-    .loaded('thread', failed)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  threadScene({ threads: [summary], preview: false })(failed)
     .expectMount(blankEditor)
     .childEmit(Menu, 'thread-options', openOptions)
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'archive' }))
@@ -277,12 +262,10 @@ test('replaces a failed archive notice with the rejection of an image pasted int
   const note = new File(['note'], 'note.txt', { type: 'text/plain' })
   const pasted = ChipTarget.Image({ key: ImageKey.make('note'), file: note })
 
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [summary], preview: false })
-    .loaded('thread', { ...threadDetail(summary), imageInput: true })
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  threadScene({ threads: [summary], preview: false })({
+    ...threadDetail(summary),
+    imageInput: true,
+  })
     .expectMount(
       ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: true, autofocus: true }),
     )
@@ -305,12 +288,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
   const other = { ...summary, id: ThreadId.make('thread-other'), title: 'Draft release notes' }
   const fresh = { ...summary, id: ThreadId.make('thread-fresh'), title: 'Start the release' }
 
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [summary, other], preview: false })
-    .loaded('thread', threadDetail(summary))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
+  threadScene({ threads: [summary, other], preview: false })(threadDetail(summary))
     .expectMount(blankEditor)
     .click(sidebarRow('Draft release notes'))
     .expectExact(RememberThread)

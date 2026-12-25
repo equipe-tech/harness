@@ -5,6 +5,7 @@ import { Menu } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
+import { projectAvatar } from '#components/ProjectAvatar'
 
 import { inlineRenameField } from '../../workspace/components/InlineRenameField.ts'
 import type { InlineRename } from '../../workspace/inline-rename.ts'
@@ -35,11 +36,6 @@ type Option<M> = {
   readonly icon: IconName
   readonly message: M
 }
-
-const initial = (name: string) => name.slice(0, 1).toUpperCase()
-
-const avatar = <M>(h: Html.H<M>, name: string) =>
-  h.span.class('avatar').attr('aria-hidden', 'true').children(initial(name))
 
 const optionsMenu = <M>(
   h: Html.H<M>,
@@ -122,7 +118,7 @@ export const projectHeading = <M>(
       {
         label: `Rename ${heading.name}`,
         limit: projectNameLimit,
-        leading: [avatar(h, heading.rename.draft || heading.name)],
+        leading: [projectAvatar(h, heading.rename.draft || heading.name)],
         rename: heading.rename,
       },
       {
@@ -143,7 +139,9 @@ export const projectHeading = <M>(
         .attrs({ type: 'button', 'aria-expanded': `${!heading.collapsed}`, title: heading.name })
         .on('click', actions.toggled)
         .children(
-          h.span.class('project-glyph').children(avatar(h, heading.name), icon(h, 'chevronDown')),
+          h.span
+            .class('project-glyph')
+            .children(projectAvatar(h, heading.name), icon(h, 'chevronDown')),
           h.span.class('thread-title').children(heading.name),
           heading.collapsed && h.span.class('sidebar-count').children(String(heading.count)),
         ),

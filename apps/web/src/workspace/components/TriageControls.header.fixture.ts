@@ -4,6 +4,7 @@ import { Effect, Layer, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
+import { badge } from '../pull-request.test-utils.ts'
 import { threadTitleBar } from './ThreadTitleBar.ts'
 import { triageControls } from './TriageControls.ts'
 
@@ -25,21 +26,7 @@ const thread: ThreadDetail = {
   meters: { context: 38, quota: { window: 300, observedAt: 1, resetsAt: 2, usedPercent: 62 } },
 }
 
-const badge = {
-  id: thread.id,
-  number: 305,
-  state: 'Open',
-  checks: 'Passing',
-  attention: null,
-  review: 'None',
-  merge: 'Clean',
-  failing: 0,
-  running: 0,
-  passed: 4,
-  blocker: null,
-  stale: false,
-  others: 0,
-} as const
+const threadBadge = badge({ id: thread.id, number: 305, passed: 4 })
 
 const Message = UiSchema.TaggedEnum({ Pressed: {} })
 
@@ -59,7 +46,7 @@ const Fixture = Html.component({
           title: thread.title,
           summary: thread,
           detail: thread,
-          pullRequest: { badge, opened: pressed },
+          pullRequest: { badge: threadBadge, opened: pressed },
         }),
         triageControls(
           h,

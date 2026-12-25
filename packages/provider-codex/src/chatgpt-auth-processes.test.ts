@@ -90,7 +90,7 @@ const signOutDuringRefresh = () =>
         pendingWhileRefreshing,
         savedWhileRefreshing,
         signOutResult: yield* Fiber.join(signOut),
-        status: yield* auth.status,
+        accounts: yield* auth.accounts,
         refreshExit: yield* refresh.exitCode,
       }
     }).pipe(
@@ -169,7 +169,7 @@ const signOutDuringSignIn = () =>
 
       return {
         signInResult: yield* Fiber.join(signIn),
-        status: yield* auth.status,
+        accounts: yield* auth.accounts,
         signOutExit: yield* signOut.exitCode,
       }
     }).pipe(
@@ -199,7 +199,7 @@ describe('after another process signs out during a sign-in', () => {
       failure: { _tag: 'SignInFailed', reason: 'Superseded' },
     })
 
-    expect(observed.status).toEqual({ _tag: 'SignedOut' })
+    expect(observed.accounts).toEqual([])
   })
 })
 
@@ -222,7 +222,7 @@ describe('while another process refreshes the ChatGPT credential', () => {
     expect(signedOut.pendingWhileRefreshing).toBe(true)
     expect(signedOut.savedWhileRefreshing).toBe(true)
     expect(signedOut.signOutResult).toMatchObject({ _tag: 'Success' })
-    expect(signedOut.status).toEqual({ _tag: 'SignedOut' })
+    expect(signedOut.accounts).toEqual([])
   })
 
   test('refuses to save a new sign-in while the delayed refresh holds the lock', () => {

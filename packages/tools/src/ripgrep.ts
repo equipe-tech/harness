@@ -45,17 +45,10 @@ const resolveRipgrepTarget = Effect.fnUntraced(function* (
 ) {
   const absolute = resolve(workingDirectory, path)
 
-  const pathFailure = (error: PlatformError) => {
-    const { reason } = error
-    const detail = fileErrorMessage(reason.cause ?? error)
-
-    const message =
-      reason.method === 'realPath' && 'syscall' in reason && reason.syscall === 'lstat'
-        ? detail.replace(", lstat '", ", realpath '")
-        : detail
-
-    return new ToolFailure({ message: `Cannot search ${path}: ${message}` })
-  }
+  const pathFailure = (error: PlatformError) =>
+    new ToolFailure({
+      message: `Cannot search ${path}: ${fileErrorMessage(error.reason.cause ?? error)}`,
+    })
 
   if (isGitMetadata(absolute)) {
     return yield* gitMetadataFailure
@@ -101,11 +94,21 @@ export const formatRipgrepPath = (path: string) =>
 
 export type RipgrepTarget = Effect.Success<ReturnType<typeof resolveRipgrepTarget>>
 
-type RunRipgrep = <A>(
+type RunRipgrep = <A extends { readonly scanned: boolean }>(
   target: RipgrepTarget,
   flags: ReadonlyArray<string>,
   consume: (stdout: Stream.Stream<string, ToolFailure>) => Effect.Effect<A, ToolFailure>,
-) => Effect.Effect<A, ToolFailure>
+) => Effect.Effect<A & { readonly notes: ReadonlyArray<string> }, ToolFailure>
+
+const skippedPath =
+  /^rg: (?<path>.+?)(?:: IO error for operation on \k<path>)?: (?<reason>[^:]+ \(os error \d+\))$/m
+
+const skippedPathsNote = (stderr: string, display: RipgrepTarget['display']) => {
+  const { path, reason } = skippedPath.exec(stderr)?.groups ?? {}
+  const example = path ? `, for example ${formatRipgrepPath(display(path))}: ${reason}` : '.'
+
+  return `[Incomplete results. Could not read some paths${example}]`
+}
 
 export const makeRipgrep = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -151,13 +154,17 @@ export const makeRipgrep = Effect.gen(function* () {
 
       const code = yield* child.exitCode
 
+      if (code === 2 && output.scanned) {
+        return { ...output, notes: [skippedPathsNote(stderr, target.display)] }
+      }
+
       if (code !== 0 && code !== 1) {
         return yield* new ToolFailure({
           message: `ripgrep: ${stderr.trim() || `exit code ${code}`}`,
         })
       }
 
-      return output
+      return { ...output, notes: [] }
     },
     Effect.scoped,
     Effect.catchTag('PlatformError', (error) =>

@@ -3,12 +3,8 @@ const protectedSessions = 8
 
 export const sessionToPrune = <S extends { readonly state: { readonly _tag: string } }>(
   sessionsInOrder: ReadonlyMap<number, S>,
-  include: (session: S) => boolean = () => true,
+  include: (session: S) => boolean,
 ): S | undefined => {
-  if (sessionsInOrder.size <= maxSessions) {
-    return undefined
-  }
-
   const candidates = Array.from(sessionsInOrder.values()).filter(include)
 
   if (candidates.length <= maxSessions) {

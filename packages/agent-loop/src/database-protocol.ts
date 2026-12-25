@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
+import { Predicate } from 'effect'
 import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
 
 import type { CellCommit, CellEnd } from './cell-commit.ts'
@@ -87,6 +88,33 @@ export type WorkspaceSnapshotData = {
   readonly rows: ReadonlyArray<WorkspaceThreadRow>
 }
 
+export type WorkspaceBaseCursor = {
+  readonly schema: number
+  readonly checkpoint: WorkspaceCheckpoint
+}
+
+export type WorkspaceStamps = {
+  readonly stamp: string | null
+  readonly activeStamp: string | null
+  readonly revision?: string | undefined
+}
+
+export type WorkspaceSnapshotReply = {
+  readonly _tag: 'WorkspaceSnapshot'
+  readonly stamps: WorkspaceStamps
+  readonly value: WorkspaceSnapshotData | null
+  readonly size: { readonly schema: number; readonly bytes: number } | null
+}
+
+export type WorkspaceChangesReply = {
+  readonly _tag: 'WorkspaceChanges'
+  readonly stamps: WorkspaceStamps
+  readonly checkpoint: WorkspaceCheckpoint
+  readonly changed: ReadonlyArray<string>
+  readonly starts: ReadonlyArray<WorkspaceStartRow>
+  readonly rows: ReadonlyArray<WorkspaceThreadRow>
+}
+
 export type WorkerInit = {
   readonly _tag: 'Init'
   readonly filename: string
@@ -134,6 +162,7 @@ export type WorkerRequest =
   | {
       readonly _tag: 'WorkspaceSnapshot'
       readonly stamp: string | null
+      readonly after: WorkspaceBaseCursor | null
       readonly id: number
     }
 
@@ -182,44 +211,30 @@ export type WorkerSuccess =
       readonly _tag: 'Append'
       readonly value: ReadonlyArray<AppendResult>
     }
-  | {
-      readonly id: number
-      readonly _tag: 'WorkspaceSnapshot'
-      readonly stamp: string | null
-      readonly value: WorkspaceSnapshotData | null
-    }
+  | (WorkspaceSnapshotReply & { readonly id: number })
+  | (WorkspaceChangesReply & { readonly id: number })
 
 export type WorkerResponse =
   | WorkerSuccess
   | { readonly id: number; readonly _tag: 'Error'; readonly error: SerializedSqlError }
 
-const readStringField = (cause: unknown, key: string): string | undefined => {
+const readField = <A>(cause: unknown, key: string, guard: Predicate.Refinement<unknown, A>) => {
   if (typeof cause !== 'object' || cause === null || !(key in cause)) {
     return undefined
   }
 
   const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
 
-  return typeof value === 'string' ? value : undefined
-}
-
-const readNumberField = (cause: unknown, key: string): number | undefined => {
-  if (typeof cause !== 'object' || cause === null || !(key in cause)) {
-    return undefined
-  }
-
-  const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
-
-  return typeof value === 'number' ? value : undefined
+  return guard(value) ? value : undefined
 }
 
 export const serializeSqlError = (
   cause: unknown,
   operation: 'connect' | 'execute',
 ): SerializedSqlError => ({
-  code: readStringField(cause, 'code'),
-  errno: readNumberField(cause, 'errno'),
-  message: readStringField(cause, 'message') ?? String(cause),
+  code: readField(cause, 'code', Predicate.isString),
+  errno: readField(cause, 'errno', Predicate.isNumber),
+  message: readField(cause, 'message', Predicate.isString) ?? String(cause),
   operation,
 })
 

@@ -255,13 +255,15 @@ export const inputHash = (inputId: string) =>
 
 export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`
 
+export const withoutMonitor = ['-c', 'core.fsmonitor=false']
+
 export const cleanCheckout = (directory: string) =>
-  git(directory, ['status', '--porcelain', '--untracked-files=no']).pipe(
+  git(directory, [...withoutMonitor, 'status', '--porcelain', '--untracked-files=no']).pipe(
     Effect.map((output) => output.length === 0),
   )
 
 export const switchBranch = (directory: string, branch: string) =>
-  git(directory, ['switch', '--no-guess', branch]).pipe(Effect.asVoid)
+  git(directory, [...withoutMonitor, 'switch', '--no-guess', branch]).pipe(Effect.asVoid)
 
 type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 
@@ -342,6 +344,8 @@ export const inspectWorktree = (project: string, path: string) =>
     const index = new Bun.CryptoHasher('sha256').update(entries).digest('hex')
 
     const status = yield* git(path, [
+      '--no-optional-locks',
+      ...withoutMonitor,
       'status',
       '--porcelain=v1',
       '-z',
@@ -363,7 +367,9 @@ export const inspectWorktree = (project: string, path: string) =>
   }).pipe(Effect.orElseSucceed((): WorktreeInspection => ({ _tag: 'Unavailable' })))
 
 export const removeWorktree = (project: string, path: string, force: boolean) =>
-  git(project, ['worktree', 'remove', ...(force ? ['--force'] : []), path]).pipe(Effect.asVoid)
+  git(project, [...withoutMonitor, 'worktree', 'remove', ...(force ? ['--force'] : []), path]).pipe(
+    Effect.asVoid,
+  )
 
 export const restoreWorktree = (options: {
   readonly project: string

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture } from '../../browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./CodeBlock.browser.fixture.ts'), {
   stylesheets: ['tokens', 'styles'],
@@ -8,6 +8,8 @@ const openPage = serveBrowserFixture(import.meta.resolve('./CodeBlock.browser.fi
 
 test('wraps an overflowing highlighted token without horizontal scrolling', async () => {
   const page = await openPage({ body: '<body class="markdown" style="width:160px">' })
+
+  expect(await waitFor(page, "document.querySelector('.syntax-string')")).toBe(true)
 
   const layout = () =>
     page.evaluate(`(() => {
