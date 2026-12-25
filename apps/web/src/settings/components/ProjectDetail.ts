@@ -11,6 +11,7 @@ import { Html } from 'effect/ui/html'
 import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { fieldKeys } from '#components/Input'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { projectFailureText } from '../../projects/project-failure.ts'
@@ -106,19 +107,10 @@ const nameRow = (
         .on('input', ({ value }) => ProjectDetailMessage.EditedName({ name: value }))
         .on(
           'keydown',
-          ({ key, composing }) => {
-            if (composing) {
-              return undefined
-            }
-
-            if (key === 'Enter') {
-              return ProjectDetailMessage.RequestedSave()
-            }
-
-            return key === 'Escape' && model.draft !== null
-              ? ProjectDetailMessage.ResetName()
-              : undefined
-          },
+          fieldKeys(
+            ProjectDetailMessage.RequestedSave(),
+            model.draft === null ? undefined : ProjectDetailMessage.ResetName(),
+          ),
           { preventDefault: true },
         ),
       nextName(model, project) !== null &&
