@@ -104,6 +104,29 @@ test('an unfiltered log counts the uncompressed bytes up to exactly 32 MiB', () 
     ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
+test('adds the time and frame columns to a table that has neither', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'first.sqlite')
+    using db = new Database(filename)
+
+    db.run(
+      'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY(thread_id, sequence)) WITHOUT ROWID',
+    )
+
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        const saved = yield* store.append(thread, reply(text))
+
+        expect(yield* store.read(thread)).toEqual([saved])
+      }),
+    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+    expect(
+      db.query('SELECT typeof(recorded_at), typeof(output_zstd) FROM thread_events').values(),
+    ).toEqual([['integer', 'blob']])
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
 const history = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const filename = join(yield* fs.makeTempDirectoryScoped(), 'history.sqlite')
