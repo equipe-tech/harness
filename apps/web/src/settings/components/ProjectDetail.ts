@@ -8,9 +8,9 @@ import type { ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
@@ -177,67 +177,56 @@ const removalDialog = (
   project: ProjectSummary,
   editable: boolean,
 ) =>
-  AlertDialog(h, {
+  dialogFrame(h, {
     key: 'project-removal',
-    props: { open: removal !== null },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () =>
-        removal?.removing === true ? undefined : ProjectDetailMessage.ClosedRemoval(),
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div.class('dialog-host').children(
-        dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class('dialog-backdrop')),
-          dialog.viewport(h.div.class('dialog-viewport')).children(
-            dialog.popup(h.div.class('dialog')).children(
-              h.div
-                .class('dialog-header')
-                .children(
-                  dialog.title(h.h2.class('dialog-title')).children(`Remove ${project.name}?`),
-                  dialog
-                    .description(h.p.class('dialog-description'))
-                    .children(
-                      'Its threads leave the sidebar. The folder stays on disk, and adding it again brings the threads back.',
-                    ),
-                ),
-              h.div
-                .class('dialog-body')
-                .children(
-                  h.dl
-                    .class('dialog-facts')
-                    .children(
-                      h.div
-                        .class('dialog-fact')
-                        .children(
-                          h.dt('Folder'),
-                          h.dd.class('dialog-mono truncate').children(project.shown),
-                        ),
-                    ),
-                ),
-              h.div.class('dialog-footer').children(
-                h.div
-                  .class('dialog-status')
-                  .children(
-                    removal !== null &&
-                      removal.error !== null &&
-                      h.p.attr('role', 'alert').children(removalFailureText(removal.error)),
-                  ),
-                h.div.class('dialog-actions').children(
-                  dialog
-                    .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-                    .disabled(removal?.removing === true)
-                    .children('Cancel'),
-                  h.button
-                    .class(buttonClass({ variant: 'destructive' }))
-                    .attrs({ type: 'button', 'aria-busy': `${removal?.removing === true}` })
-                    .disabled(!editable || removal?.removing === true)
-                    .on('click', ProjectDetailMessage.ConfirmedRemoval())
-                    .children('Remove project'),
-                ),
+    role: 'alertdialog',
+    open: removal !== null,
+    closed: removal?.removing === true ? undefined : ProjectDetailMessage.ClosedRemoval(),
+    popup: (dialog) =>
+      dialog.popup(h.div.class('dialog')).children(
+        h.div
+          .class('dialog-header')
+          .children(
+            dialog.title(h.h2.class('dialog-title')).children(`Remove ${project.name}?`),
+            dialog
+              .description(h.p.class('dialog-description'))
+              .children(
+                'Its threads leave the sidebar. The folder stays on disk, and adding it again brings the threads back.',
               ),
+          ),
+        h.div
+          .class('dialog-body')
+          .children(
+            h.dl
+              .class('dialog-facts')
+              .children(
+                h.div
+                  .class('dialog-fact')
+                  .children(
+                    h.dt('Folder'),
+                    h.dd.class('dialog-mono truncate').children(project.shown),
+                  ),
+              ),
+          ),
+        h.div.class('dialog-footer').children(
+          h.div
+            .class('dialog-status')
+            .children(
+              removal !== null &&
+                removal.error !== null &&
+                h.p.attr('role', 'alert').children(removalFailureText(removal.error)),
             ),
+          h.div.class('dialog-actions').children(
+            dialog
+              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
+              .disabled(removal?.removing === true)
+              .children('Cancel'),
+            h.button
+              .class(buttonClass({ variant: 'destructive' }))
+              .attrs({ type: 'button', 'aria-busy': `${removal?.removing === true}` })
+              .disabled(!editable || removal?.removing === true)
+              .on('click', ProjectDetailMessage.ConfirmedRemoval())
+              .children('Remove project'),
           ),
         ),
       ),
