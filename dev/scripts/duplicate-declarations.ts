@@ -44,7 +44,7 @@ const declarations = (text: string) => {
   )
 }
 
-export const selectors = (text: string) => {
+const selectors = (text: string) => {
   const context: Array<string> = []
   const found: Array<string> = []
   let pending = ''
@@ -62,7 +62,7 @@ export const selectors = (text: string) => {
       context.pop()
     }
 
-    pending = /(?:[;{}]|\*\/)$/u.test(line) ? '' : head
+    pending = line.endsWith(',') ? head : ''
   }
 
   return found

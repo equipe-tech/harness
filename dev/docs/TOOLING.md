@@ -31,10 +31,9 @@ bun run test
 - Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
 - Import checks with [`unimported.ts`](../scripts/unimported.ts). It reports an export, a package entrypoint, or a dependency that nothing imports.
 - Duplicate checks with [`duplicate-declarations.ts`](../scripts/duplicate-declarations.ts). It reports a function that two files of one package declare with the same text, and a selector that a stylesheet opens twice.
-- Selector checks with [`unscoped-has.ts`](../scripts/unscoped-has.ts). It reports a `:has()` selector whose styled element has no class, tag, attribute, or ID. One such rule can make the browser restyle the whole app when an element is added or removed anywhere in it.
 
 `unimported.ts` also reports an export that only tests use and its own module never calls.
-These checks read source text, so they follow the formatter's layout. The first two compare production files and test files separately.
+Both checks read source text, so they follow the formatter's layout and compare production files and test files separately.
 
 [`verified-tree.ts`](../../scripts/ci/verified-tree.ts) runs those steps and records a pass in `.cache/verified-trees`. The record covers the bytes on disk of every file that Git does not ignore, the ignored sources in the workspace, the commands, the Bun version, and the installed packages. Verifying the same content again, including after a commit, prints that the files already passed. The pre-push hook uses the same record and prints the same `ok` line for a recorded pass and a new one. A failure, or a file that changes during the run, records nothing, even when the file gets its old content back. A record that cannot be read or saved prints a warning and never changes the result. CI ignores the records. Set `HARNESS_FRESH_CHECKS=1` to run the steps again, and drop the pass if they fail.
 
