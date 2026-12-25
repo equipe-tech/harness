@@ -107,6 +107,7 @@ const hasGroupChoices = (model: NewChatDraft) =>
     model.base !== null ||
     model.branchName !== null ||
     model.worktree !== null ||
+    model.fromRemote ||
     !model.newWorktree)
 
 const hasDraft = (model: NewChatDraft) =>
