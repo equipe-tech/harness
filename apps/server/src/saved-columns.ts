@@ -6,7 +6,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota')
-    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', ${workspaceWaitIndex})
+    UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
     UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
     UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
@@ -21,6 +21,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         starts: names.has('thread_starts'),
         events: names.has('thread_events'),
         lifecycleIndex: names.has('thread_events_lifecycle'),
+        receiptIndex: names.has('thread_events_input_receipt'),
         waitIndex: names.has(workspaceWaitIndex),
         readOnly: names.has('threads.read_only'),
         recordedAt: names.has('thread_events.recorded_at'),

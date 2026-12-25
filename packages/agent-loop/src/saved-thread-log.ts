@@ -10,11 +10,18 @@ import { callKey, waitedCell, waitToolName } from './cell-collection.ts'
 import type { CachedHistory } from './history-retention.ts'
 import { permittedBounds, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
+import {
+  cellStart,
+  queuedInputs,
+  runStart,
+  sourceEvents,
+  sourceFilter,
+} from './log-event-selection.ts'
 import { recallToolName } from './recall-records.ts'
 import { loadRetainedOutputs } from './retained-output.ts'
 import { readHistoryRows } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
-import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
 import type { LogQuery, SavedLogQuery } from './thread-log.ts'
 import { ToolFailure, toolFailureOr } from './tool-registry.ts'
@@ -42,16 +49,6 @@ export const referencesInRun = (
     AND instr(json_extract(q.payload, '$.text'), ${threadReference(source)}) > 0
   LIMIT 1
 `
-
-const candidates = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
-  const filters = {
-    user: sql`(${receiptEvent(sql)} AND json_type(payload, '$.origin') IS NULL)`,
-    assistant: assistantText(sql),
-    tool: sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ToolCallFinished' END`,
-  }
-
-  return source ? filters[source] : sql.or(Object.values(filters))
-}
 
 const logByteLimit = 32 * 1024 * 1024
 
@@ -100,10 +97,13 @@ type Finished = Extract<ThreadEvent, { _tag: 'ToolCallFinished' }>
 
 const toolMetadata = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
+  id: ThreadId,
   read: ReturnType<typeof readBatches>,
   results: ReadonlyArray<Finished>,
   through: number,
 ) {
+  const runs = new Set(results.map(({ runId }) => runId))
+
   const calls = results.map(({ runId, toolCallId, nested }) => [
     runId,
     toolCallId,
@@ -111,7 +111,7 @@ const toolMetadata = Effect.fnUntraced(function* (
   ])
 
   const metadata = yield* read(sql`
-    sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+    sequence >= ${runStart(sql, id, runs)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
       (json_extract(payload, '$._tag') = 'CellStarted'
         OR (json_extract(payload, '$._tag') = 'ItemCompleted' AND json_extract(payload, '$.item._tag') = 'ToolCall')
         OR (json_extract(payload, '$._tag') = 'ToolCallStarted' AND json_type(payload, '$.nested') = 'object'))
@@ -123,25 +123,27 @@ const toolMetadata = Effect.fnUntraced(function* (
         FROM json_each(${JSON.stringify(calls)})) END
   `)
 
-  const cells = metadata.flatMap((event) => {
-    if (event._tag === 'CellStarted') {
-      return [event.cellId]
-    }
+  const cells = new Set(
+    metadata.flatMap((event) => {
+      if (event._tag === 'CellStarted') {
+        return [event.cellId]
+      }
 
-    return event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall'
-      ? Option.toArray(waitedCell(event.item))
-      : []
-  })
+      return event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall'
+        ? Option.toArray(waitedCell(event.item))
+        : []
+    }),
+  )
 
-  if (cells.length === 0) {
+  if (cells.size === 0) {
     return metadata
   }
 
   const nested = yield* read(sql`
-    sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+    sequence >= ${cellStart(sql, id, runs, cells)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
       json_extract(payload, '$._tag') = 'ToolCallStarted'
       AND json_extract(payload, '$.nested.name') = ${recallToolName}
-      AND json_extract(payload, '$.nested.cellId') IN (SELECT value FROM json_each(${JSON.stringify(cells)}))
+      AND json_extract(payload, '$.nested.cellId') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
       AND sequence NOT IN (SELECT value FROM json_each(${JSON.stringify(metadata.map((event) => event.sequence))})) END
   `)
 
@@ -166,7 +168,7 @@ export const readLogPositions = Effect.fnUntraced(function* (
   if (withImages.length > 0) {
     const known = new Set(events.map((event) => event.sequence))
     const last = withImages.reduce((max, { sequence }) => Math.max(max, sequence), 0)
-    const metadata = yield* toolMetadata(sql, read, withImages, last)
+    const metadata = yield* toolMetadata(sql, id, read, withImages, last)
 
     events.push(...metadata.filter((event) => !known.has(event.sequence)))
   }
@@ -236,14 +238,9 @@ export const readIndexEvents = Effect.fnUntraced(function* (
     return page
   }
 
-  const inputs = delayed.length
-    ? yield* read(sql`
-    sequence <= ${after} AND ${receiptEvent(sql)}
-    AND json_extract(payload,'$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(delayed)}))
-    AND json_extract(payload,'$._tag')='InputQueued'`)
-    : []
+  const inputs = delayed.length ? yield* read(queuedInputs(sql, id, delayed, after)) : []
 
-  const calls = missing.length ? yield* toolMetadata(sql, read, missing, through + 1) : []
+  const calls = missing.length ? yield* toolMetadata(sql, id, read, missing, through + 1) : []
 
   return page
     .concat(
@@ -268,10 +265,12 @@ export const readSavedLog = Effect.fnUntraced(function* (
 
   const selected = sql`sequence BETWEEN ${from} AND ${through}`
 
-  let events = yield* read(sql`${selected} AND ${candidates(sql, source)}`, logRecordLimit)
+  let events = yield* read(sourceEvents(sql, id, source, selected), logRecordLimit)
 
   if (relatedTo !== undefined && !events.some((event) => event.sequence === relatedTo)) {
-    events = events.concat(yield* read(sql`sequence = ${relatedTo} AND ${candidates(sql, anchor)}`))
+    events = events.concat(
+      yield* read(sql`sequence = ${relatedTo} AND ${sourceFilter(sql, anchor)}`),
+    )
   }
 
   const inputs = events.flatMap((event) => (event._tag === 'InputQueued' ? [event.inputId] : []))
@@ -290,7 +289,7 @@ export const readSavedLog = Effect.fnUntraced(function* (
   if (results.length > 0) {
     const last = results.reduce((max, result) => Math.max(max, result.sequence), 0)
 
-    events = events.concat(yield* toolMetadata(sql, read, results, last))
+    events = events.concat(yield* toolMetadata(sql, id, read, results, last))
   }
 
   return events.sort((left, right) => left.sequence - right.sequence)

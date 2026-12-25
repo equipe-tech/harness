@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
@@ -10,8 +11,9 @@ import {
   trackThreadRun,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
-import { Statement } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 
+import { recordPlans, threadScans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
@@ -221,7 +223,11 @@ test('reports only caller request progress, never questions, notifications or la
         queued('next'),
       ])
 
-      const status = call('thread_status', { threads: [target] })
+      const { transformer, plans } = recordPlans()
+
+      const status = call('thread_status', { threads: [target] }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, transformer),
+      )
 
       const expected = (state: string, progress: string) => ({
         threads: [
@@ -290,6 +296,13 @@ test('reports only caller request progress, never questions, notifications or la
           },
         ],
       })
+
+      const plan = yield* Effect.flatMap(SqlClient.SqlClient, plans).pipe(
+        Effect.provide(threadDatabaseReader(database)),
+      )
+
+      expect(plan.join('\n')).toContain('thread_events_requests')
+      expect(threadScans(plan)).toEqual([])
     }),
   ))
 

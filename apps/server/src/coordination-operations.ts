@@ -10,7 +10,12 @@ import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { requestOutcome } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { lifecycleEvent, workspaceWaitSequences } from '@harness/agent-loop/thread-store'
+import {
+  deliverySettlement,
+  lifecycleEvent,
+  receiptEvent,
+  workspaceWaitSequences,
+} from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -105,11 +110,17 @@ const progressEvents = Effect.fnUntraced(function* (
 
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events WHERE thread_id = ${target} AND (
-      ${lifecycleEvent(sql)} OR ${tag} = 'InputWithdrawn'
-      OR (${tag} = 'InputQueued' AND json_extract(payload, '$.origin.kind') = 'Request'
-        AND json_extract(payload, '$.origin.thread') = ${source})
-    )
+    FROM thread_events WHERE thread_id = ${target} AND ${lifecycleEvent(sql)}
+    UNION ALL
+    SELECT sequence, recorded_at AS recordedAt, payload AS data
+    FROM thread_events INDEXED BY thread_events_delivery_settled
+    WHERE thread_id = ${target} AND ${deliverySettlement(sql)} AND ${tag} = 'InputWithdrawn'
+    UNION ALL
+    SELECT sequence, recorded_at AS recordedAt, payload AS data
+    FROM thread_events INDEXED BY thread_events_input_receipt
+    WHERE thread_id = ${target} AND ${receiptEvent(sql)} AND ${tag} = 'InputQueued'
+      AND json_extract(payload, '$.origin.kind') = 'Request'
+      AND json_extract(payload, '$.origin.thread') = ${source}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, payload AS data
     FROM thread_events WHERE thread_id = ${target} AND sequence IN (${waits})
@@ -135,12 +146,14 @@ const sentRequests = Effect.fnUntraced(function* (
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt,
       json_set(json_remove(payload, '$.create', '$.title'), '$.text', '') AS data
-    FROM thread_events WHERE thread_id = ${source}
+    FROM thread_events INDEXED BY thread_events_requests WHERE thread_id = ${source}
       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
       AND json_extract(payload, '$.target') IN ${sql.in(targets.map(({ id }) => id))}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, json_remove(payload, '$.answer') AS data
-    FROM thread_events WHERE thread_id = ${source} AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
+    FROM thread_events INDEXED BY thread_events_delivery_settled
+    WHERE thread_id = ${source} AND ${deliverySettlement(sql)}
+      AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
     ORDER BY sequence
   `
 

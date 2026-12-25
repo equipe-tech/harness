@@ -341,7 +341,7 @@ const makeReader = Effect.fnUntraced(function* (
           return yield* notFound()
         }
 
-        return yield* readSentAttachment(sql, filename)(request)
+        return yield* readSentAttachment(sql, filename, tables.receiptIndex)(request)
       }),
   } satisfies LocalReader
 })
