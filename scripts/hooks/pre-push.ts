@@ -170,6 +170,10 @@ const results: Array<Awaited<ReturnType<typeof runCheck>>> = []
 
 for (const stage of stages) {
   results.push(...(await Promise.all(stage.map(runCheck))))
+
+  if (results.some((result) => result.exitCode !== 0)) {
+    break
+  }
 }
 
 for (const result of results) {

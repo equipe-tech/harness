@@ -4,11 +4,12 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 export type Suite = 'core' | 'browser'
 
-export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
+const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 
 type FileRule = {
   readonly pattern: RegExp
   readonly suites: ReadonlyArray<Suite>
+  readonly coreReader?: string
   readonly why: string
 }
 
@@ -34,7 +35,7 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|plan|run-tests|select-tests|shards|within)\.ts$/u,
+    pattern: /^scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -55,7 +56,8 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern: /^apps\/web\/src\/.+\.css$/u,
-    suites: allSuites,
+    suites: ['browser'],
+    coreReader: 'apps/server/src/web-assets.ts',
     why: 'web stylesheets used by browser tests and server assets',
   },
   {
@@ -335,7 +337,7 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
   return seen
 }
 
-export type Selection = {
+type Selection = {
   readonly mode: 'all' | 'selected'
   readonly reason: string
   readonly files: ReadonlyArray<string>
@@ -362,6 +364,8 @@ export const selectTests = (
     if (rule !== undefined) {
       if (rule.suites.includes(suite)) {
         suiteTriggers.push(`${path} (${rule.why})`)
+      } else if (suite === 'core' && rule.coreReader !== undefined) {
+        moduleChanges.push(rule.coreReader)
       } else {
         ignored.push(path)
       }
