@@ -98,14 +98,16 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
 
-  await mkdir(output, { recursive: true })
+  const prepareOutput = async () => {
+    await mkdir(output, { recursive: true })
 
-  await rm(report, { force: true })
+    await rm(report, { force: true })
 
-  await writeFile(
-    join(output, 'selection.txt'),
-    selection.files.map((file) => `${file}\n`).join(''),
-  )
+    await writeFile(
+      join(output, 'selection.txt'),
+      selection.files.map((file) => `${file}\n`).join(''),
+    )
+  }
 
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
@@ -114,6 +116,8 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
   )
 
   if (files.length === 0) {
+    await prepareOutput()
+
     return 0
   }
 
@@ -139,9 +143,13 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
     return await child.exited
   }
 
-  return withSlotForFiles(files, () =>
-    suite === 'browser' ? withTemporaryFiles(runCommand) : withBundledWorkers(runCommand),
-  )
+  return withSlotForFiles(files, async () => {
+    await prepareOutput()
+
+    return await (suite === 'browser'
+      ? withTemporaryFiles(runCommand)
+      : withBundledWorkers(runCommand))
+  })
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>

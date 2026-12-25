@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,14 +23,26 @@ const holder = (file: string) =>
     { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
   )
 
-const held = async (child: ReturnType<typeof holder>) => {
+const nextOutput = async (child: ReturnType<typeof holder>) => {
   const reader = child.stdout.getReader()
 
   const { value } = await reader.read()
 
   reader.releaseLock()
 
-  expect(new TextDecoder().decode(value)).toContain('held')
+  return new TextDecoder().decode(value)
+}
+
+const isBusy = (file: string) => {
+  using slot = new Database(file)
+
+  try {
+    slot.run('BEGIN EXCLUSIVE')
+
+    return false
+  } catch {
+    return true
+  }
 }
 
 const queued = join(directory, 'queued')
@@ -37,13 +50,22 @@ const killed = join(directory, 'killed')
 
 let active: ReturnType<typeof holder>
 let abandoned: ReturnType<typeof holder>
+let waiter: ReturnType<typeof holder>
+let waiterOutput = ''
 
 beforeAll(async () => {
   active = holder(queued)
 
   abandoned = holder(killed)
 
-  await Promise.all([held(active), held(abandoned)])
+  expect(await Promise.all([nextOutput(active), nextOutput(abandoned)])).toEqual([
+    'held\n',
+    'held\n',
+  ])
+
+  waiter = holder(queued)
+
+  waiterOutput = await nextOutput(waiter)
 })
 
 afterAll(async () => {
@@ -51,33 +73,33 @@ afterAll(async () => {
 
   abandoned.kill('SIGKILL')
 
+  waiter.kill('SIGKILL')
+
   await rm(directory, { recursive: true, force: true })
 })
 
 test('a full run starts anyway when its longest wait ends', async () => {
-  expect(await withTestSlot(async () => 'started', queued, 0)).toBe('started')
+  const slotWasBusy = await withTestSlot(async () => isBusy(queued), queued, 0)
+
+  expect(slotWasBusy).toBe(true)
 })
 
 test('a full run starts only after the run of another process releases the slot', async () => {
-  const order: Array<string> = []
-
-  const waiting = withTestSlot(async () => {
-    order.push('second run')
-  }, queued)
-
-  order.push('first run ends')
+  expect(waiterOutput).toBe('Waiting for a full test run in another checkout to finish.\n')
 
   void active.stdin.end()
 
-  await waiting
+  expect(await nextOutput(active)).toBe('released\n')
 
-  expect(order).toEqual(['first run ends', 'second run'])
+  expect(await nextOutput(waiter)).toBe('held\n')
 })
 
 test('a killed run leaves the slot free', async () => {
+  expect(isBusy(killed)).toBe(true)
+
   abandoned.kill('SIGKILL')
 
   await abandoned.exited
 
-  expect(await withTestSlot(async () => 'started', killed)).toBe('started')
+  expect(isBusy(killed)).toBe(false)
 })
