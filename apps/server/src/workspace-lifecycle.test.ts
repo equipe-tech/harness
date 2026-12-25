@@ -35,9 +35,9 @@ const catalog = Effect.gen(function* () {
 const addHistory = (db: Database) => {
   db.exec(`
     ALTER TABLE threads ADD COLUMN lifecycle TEXT;
-    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, PRIMARY KEY (thread_id, sequence));
-    INSERT INTO thread_events VALUES ('one', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}');
-    INSERT INTO thread_events VALUES ('one', 7, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}');
+    CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence));
+    INSERT INTO thread_events (thread_id, sequence, payload) VALUES ('one', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}');
+    INSERT INTO thread_events (thread_id, sequence, payload) VALUES ('one', 7, '{"_tag":"ItemCompleted","runId":"run","responseId":"reply","item":{"_tag":"AssistantText","text":"ok"}}');
   `)
 
   db.run('UPDATE threads SET lifecycle = ?', [JSON.stringify(snoozed)])
