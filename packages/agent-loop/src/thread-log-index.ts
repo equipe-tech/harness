@@ -6,11 +6,9 @@ import { Effect, Semaphore } from 'effect'
 import { denseExcerpt } from './dense-excerpt.ts'
 import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
+import { recordUses, maximumUsesOf, wordUses } from './word-uses.ts'
 
 type Hit = { readonly position: number; readonly excerpt: string }
-
-const denseUses = 512
-const denseWork = 200_000_000
 
 export const logCharacterLimit = 8 * 1024 * 1024
 
@@ -23,19 +21,33 @@ const open = () => {
 
   db.run('PRAGMA max_page_count = 4096')
 
-  db.run("CREATE VIRTUAL TABLE words USING fts5(body, tokenize='unicode61 remove_diacritics 2')")
+  db.run(
+    "CREATE VIRTUAL TABLE words USING fts5(body, content='', tokenize='unicode61 remove_diacritics 2')",
+  )
 
   db.run("CREATE VIRTUAL TABLE word_terms USING fts5vocab(words, 'instance')")
 
   return db
 }
 
+const firstTerms = (db: Database, words: ReadonlyArray<string>) => {
+  db.run("INSERT INTO words(words) VALUES ('delete-all')")
+
+  for (const word of words) {
+    db.run('INSERT INTO words(body) VALUES (?)', [word])
+  }
+
+  const terms = db
+    .query<{ readonly term: string }, []>('SELECT term FROM word_terms WHERE offset = 0')
+    .all()
+
+  return JSON.stringify(terms.map(({ term }) => term))
+}
+
 const createIndex = (db: Database, slot: number) => {
   const table = `entries_${slot}`
 
   db.run(`CREATE VIRTUAL TABLE ${table} USING fts5(body, tokenize='unicode61 remove_diacritics 2')`)
-
-  db.run(`CREATE VIRTUAL TABLE uses_${slot} USING fts5vocab(${table}, 'instance')`)
 
   const insert = db.prepare(`INSERT INTO ${table}(rowid, body) VALUES (?, ?)`)
 
@@ -49,11 +61,7 @@ const createIndex = (db: Database, slot: number) => {
     FROM ${table} WHERE ${table} MATCH ? AND rowid = ?`,
   )
 
-  const counted = db.prepare<{ readonly position: number; readonly uses: number }, [string]>(
-    `SELECT u.doc - 1 AS position, COUNT(*) AS uses FROM word_terms w
-    CROSS JOIN uses_${slot} u ON u.term = w.term
-    WHERE w.offset = 0 AND u.doc IN (SELECT value + 1 FROM json_each(?)) GROUP BY u.doc`,
-  )
+  const uses = wordUses(db, table)
 
   const texts: Array<string> = []
 
@@ -79,41 +87,25 @@ const createIndex = (db: Database, slot: number) => {
     }
   })
 
-  const denseRecords = (positions: ReadonlyArray<number>, words: ReadonlyArray<string>) => {
-    const long = positions.filter((position) => (texts[position]?.length ?? 0) > denseUses)
-
-    if (!long.length) {
-      return new Set<number>()
-    }
-
-    db.run('DELETE FROM words')
-
-    for (const word of words) {
-      db.run('INSERT INTO words(body) VALUES (?)', [word])
-    }
-
-    return new Set(
-      counted
-        .all(JSON.stringify(long))
-        .filter(
-          ({ position, uses }) =>
-            uses > denseUses || uses * (texts[position]?.length ?? 0) > denseWork,
-        )
-        .map(({ position }) => position),
-    )
-  }
-
   const find = (query: string, limit: number) => {
     const words = query.slice(1, -1).split('" OR "')
     const positions = ranked.all(query, limit).map(({ position }) => position)
-    const dense = denseRecords(positions, words)
+
+    const long = positions
+      .map((position) => texts[position] ?? '')
+      .filter((text) => text.length * words.length > 1024)
+
+    const terms = long.length ? firstTerms(db, words) : '[]'
+    const mayBeDense = long.length > 0 && uses.exceed(terms, Math.min(...long.map(maximumUsesOf)))
+
+    using record = mayBeDense ? recordUses(terms) : undefined
 
     return positions.map((position): Hit => {
       const text = texts[position] ?? ''
 
       return {
         position,
-        excerpt: dense.has(position)
+        excerpt: record?.isDense(text)
           ? denseExcerpt(text, words)
           : (snippet.get(query, position + 1)?.excerpt ?? text),
       }
@@ -121,11 +113,11 @@ const createIndex = (db: Database, slot: number) => {
   }
 
   const drop = () => {
-    for (const statement of [insert, ranked, snippet, counted]) {
+    for (const statement of [insert, ranked, snippet]) {
       statement.finalize()
     }
 
-    db.run(`DROP TABLE uses_${slot}`)
+    uses.drop()
 
     db.run(`DROP TABLE ${table}`)
   }
