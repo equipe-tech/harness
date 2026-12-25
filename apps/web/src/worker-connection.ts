@@ -2,7 +2,7 @@ import { Data, Deferred, Effect } from 'effect'
 
 const replyLimit = '10 seconds'
 
-class WorkerUnavailable extends Data.TaggedError('WorkerUnavailable') {}
+export class WorkerUnavailable extends Data.TaggedError('WorkerUnavailable') {}
 
 export type RequestWorker<Request> = EventTarget & {
   readonly postMessage: (request: Request, transfer: [MessagePort]) => void

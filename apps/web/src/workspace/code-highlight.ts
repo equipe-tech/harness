@@ -1,14 +1,28 @@
-import { Clock, Context, Effect, Fiber, Option, Schema, Semaphore, Stream } from 'effect'
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Equal,
+  Fiber,
+  Option,
+  Schedule,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
 import { Mount } from 'effect/ui'
 
-import { makeWorkerConnection } from '../worker-connection.ts'
+import { makeWorkerConnection, WorkerUnavailable } from '../worker-connection.ts'
 import type { RequestWorker } from '../worker-connection.ts'
 import type { ColoredCode, HighlightInput } from './code-colors.ts'
 import { finishedCode, finishedSources, forgetOutgrown, rememberCode } from './colored-code.ts'
 
 const workerPath = '/highlight-worker.js'
 
-const restAfterFailure = 30_000_000_000n
+const pauseAfterFailure = Duration.seconds(30)
+
+const nextAttempts = Schedule.exponential(pauseAfterFailure).pipe(Schedule.upTo({ times: 4 }))
 
 const isRuns = Schema.is(Schema.Array(Schema.instanceOf(Uint32Array)))
 
@@ -25,7 +39,7 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
   const tokenize = ({ language, sources }: HighlightInput, owner: symbol) =>
     Effect.gen(function* () {
       if ((yield* Clock.monotonicTimeNanos) < retryAt) {
-        return undefined
+        return yield* new WorkerUnavailable()
       }
 
       const codes = new Map(
@@ -33,7 +47,14 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       )
 
       const missing = [...codes].flatMap(([source, code]) => (code === undefined ? [source] : []))
-      const replies = yield* request({ language, sources: missing })
+
+      const replies = yield* request({ language, sources: missing }).pipe(
+        Effect.tapErrorTag('WorkerUnavailable', () =>
+          Effect.map(Clock.monotonicTimeNanos, (now) => {
+            retryAt = now + Duration.toNanosUnsafe(pauseAfterFailure)
+          }),
+        ),
+      )
 
       for (const [index, source] of missing.entries()) {
         const runs = replies[index]
@@ -50,17 +71,7 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       }
 
       return sources.flatMap((source) => codes.get(source) ?? [])
-    }).pipe(
-      Effect.catchTags({
-        WorkerUnavailable: () =>
-          Effect.map(Clock.monotonicTimeNanos, (now) => {
-            retryAt = now + restAfterFailure
-
-            return undefined
-          }),
-        TimeoutError: () => Effect.undefined,
-      }),
-    )
+    })
 
   return (
     input: HighlightInput,
@@ -99,7 +110,13 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
 }
 
 export const CodeHighlighter = Context.Reference('web/CodeHighlighter', {
-  defaultValue: () => makeCodeHighlighter(() => new Worker(workerPath, { type: 'module' })),
+  defaultValue: () => {
+    let starts = 0
+
+    return makeCodeHighlighter(
+      () => new Worker(`${workerPath}?start=${(starts += 1)}`, { type: 'module' }),
+    )
+  },
 })
 
 const isHeld = (node: Node) => {
@@ -140,36 +157,73 @@ export const ColoredSources = Schema.Array(
   }),
 )
 
+const CodeArgs = Schema.Struct({
+  language: Schema.NullOr(Schema.String),
+  sources: Schema.Array(Schema.String),
+})
+
+type CodeArgs = typeof CodeArgs.Type
+
+export const blockColors = (
+  highlight: ReturnType<typeof makeCodeHighlighter>,
+  owner: symbol,
+  changes: Stream.Stream<CodeArgs>,
+) => {
+  const newest = Stream.runHead(changes).pipe(
+    Effect.map(
+      Option.flatMap(({ language, sources }) =>
+        language === null ? Option.none() : Option.some({ language, sources }),
+      ),
+    ),
+  )
+
+  return changes.pipe(
+    Stream.mapEffect(({ language, sources }) => {
+      if (language === null) {
+        return Effect.undefined
+      }
+
+      const input = { language, sources }
+      const colors = highlight(input, { owner, newest })
+
+      const edited = changes.pipe(
+        Stream.filter((current) => !Equal.equals(current, input)),
+        Stream.runHead,
+        Effect.as(undefined),
+      )
+
+      return colors.pipe(
+        Effect.catch(() =>
+          colors.pipe(
+            Effect.retry(nextAttempts),
+            Effect.delay(pauseAfterFailure),
+            Effect.orElseSucceed(() => undefined),
+            Effect.raceFirst(edited),
+          ),
+        ),
+      )
+    }),
+    Stream.filter((colored) => colored !== undefined),
+  )
+}
+
 export const HighlightCode = Mount.makeStream(
   'HighlightCode',
-  { args: { language: Schema.NullOr(Schema.String), sources: Schema.Array(Schema.String) } },
+  { args: CodeArgs.fields },
   (node: Node, _initial, changes) =>
     Stream.unwrap(
       Effect.map(CodeHighlighter, (highlight) => {
         let previous: ReadonlyArray<ColoredCode> = []
 
-        const block = {
-          owner: Symbol('block'),
-          newest: Stream.runHead(changes).pipe(
-            Effect.map(
-              Option.flatMap(({ language, sources }) =>
-                language === null ? Option.none() : Option.some({ language, sources }),
-              ),
-            ),
-          ),
-        }
+        const owner = Symbol('block')
 
-        return changes.pipe(
-          Stream.mapEffect(({ language, sources }) =>
-            language === null ? Effect.undefined : highlight({ language, sources }, block),
-          ),
-          Stream.filter((colored) => colored !== undefined),
+        return blockColors(highlight, owner, changes).pipe(
           Stream.tap((colored) => {
             for (const [index, code] of previous.entries()) {
               const current = colored[index]
 
               if (current !== undefined) {
-                forgetOutgrown(code, current, block.owner)
+                forgetOutgrown(code, current, owner)
               }
             }
 
