@@ -1,130 +1,209 @@
-import type { HighlighterCore, ThemedToken } from 'shiki/core'
-import { createHighlighterCoreSync } from 'shiki/core'
-import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
-import css from 'shiki/langs/css.mjs'
-import diff from 'shiki/langs/diff.mjs'
-import go from 'shiki/langs/go.mjs'
-import json from 'shiki/langs/json.mjs'
-import python from 'shiki/langs/python.mjs'
-import rust from 'shiki/langs/rust.mjs'
-import shellscript from 'shiki/langs/shellscript.mjs'
-import sql from 'shiki/langs/sql.mjs'
-import toml from 'shiki/langs/toml.mjs'
-import tsx from 'shiki/langs/tsx.mjs'
-import typescript from 'shiki/langs/typescript.mjs'
-import yaml from 'shiki/langs/yaml.mjs'
-import githubDark from 'shiki/themes/github-dark.mjs'
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Schedule,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
+import { Mount } from 'effect/ui'
 
-import { boundedMemo } from './bounded-memo.ts'
+import { makeWorkerConnection } from '../worker-connection.ts'
+import type { RequestWorker } from '../worker-connection.ts'
+import type { ColoredCode, HighlightInput } from './code-colors.ts'
+import { finishedCode, finishedSources, forgetOutgrown, rememberCode } from './colored-code.ts'
 
-type CodeToken = { readonly text: string; readonly syntax: string | undefined }
+const workerPath = '/highlight-worker.js'
 
-const theme = 'github-dark'
+const restAfterFailure = Duration.seconds(30)
 
-const tokenizeMaxLineLength = 1000
+const nextAttempts = Schedule.spaced(restAfterFailure).pipe(Schedule.upTo({ times: 10 }))
 
-const languageAliases = new Map<string, string>([
-  ['js', 'typescript'],
-  ['javascript', 'typescript'],
-  ['mjs', 'typescript'],
-  ['cjs', 'typescript'],
-  ['jsx', 'tsx'],
-  ['jsonc', 'json'],
-  ['json5', 'json'],
-  ['console', 'shellscript'],
-  ['terminal', 'shellscript'],
-  ['patch', 'diff'],
-])
+const isRuns = Schema.is(Schema.Array(Schema.instanceOf(Uint32Array)))
 
-const syntaxColors = new Map<string, string>([
-  ['#6a737d', 'syntax-comment'],
-  ['#79b8ff', 'syntax-constant'],
-  ['#b392f0', 'syntax-entity'],
-  ['#85e89d', 'syntax-tag'],
-  ['#f97583', 'syntax-keyword'],
-  ['#9ecbff', 'syntax-string'],
-  ['#ffab70', 'syntax-variable'],
-  ['#fdaeb7', 'syntax-invalid'],
-  ['#dbedff', 'syntax-regexp'],
-  ['#d1d5da', 'syntax-bracket'],
-])
-
-const fontStyles = [
-  [1, 'syntax-italic'],
-  [2, 'syntax-bold'],
-  [4, 'syntax-underline'],
-  [8, 'syntax-strike'],
-] as const
-
-let highlighter: HighlighterCore | undefined
-
-const loadHighlighter = () => {
-  highlighter ??= createHighlighterCoreSync({
-    themes: [githubDark],
-    langs: [css, diff, go, json, python, rust, shellscript, sql, toml, tsx, typescript, yaml],
-    engine: createJavaScriptRegexEngine(),
-  })
-
-  return highlighter
+type CodeRequester = {
+  readonly owner: symbol
+  readonly newest: Effect.Effect<Option.Option<HighlightInput>>
 }
 
-const tokenSyntax = ({ color, fontStyle = 0 }: ThemedToken) => {
-  const classes = [
-    color === undefined ? undefined : syntaxColors.get(color.toLowerCase()),
-    ...fontStyles.map(([bit, name]) => ((fontStyle & bit) === 0 ? undefined : name)),
-  ].filter((name) => name !== undefined)
+export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) => {
+  const request = makeWorkerConnection(start, isRuns)
+  const turn = Semaphore.makeUnsafe(1)
+  let retryAt = 0n
 
-  return classes.length === 0 ? undefined : classes.join(' ')
-}
+  const tokenize = ({ language, sources }: HighlightInput, owner: symbol) =>
+    Effect.gen(function* () {
+      if ((yield* Clock.monotonicTimeNanos) < retryAt) {
+        return undefined
+      }
 
-const plainLines = (code: string): ReadonlyArray<ReadonlyArray<CodeToken>> =>
-  code.split('\n').map((text) => (text === '' ? [] : [{ text, syntax: undefined }]))
+      const codes = new Map(
+        sources.map((source) => [source, finishedCode(language, source, owner)] as const),
+      )
 
-const loadedLanguage = (language: string) => {
-  const name = language.toLowerCase()
-  const resolved = languageAliases.get(name) ?? name
-  const loaded = loadHighlighter()
+      const missing = [...codes].flatMap(([source, code]) => (code === undefined ? [source] : []))
+      const replies = yield* request({ language, sources: missing })
 
-  return loaded.getLoadedLanguages().includes(resolved) ? resolved : undefined
-}
+      for (const [index, source] of missing.entries()) {
+        const runs = replies[index]
 
-const separator = '\u0000'
+        if (runs === undefined) {
+          return undefined
+        }
 
-const tokenizeChunk = (
-  language: string | undefined,
-  code: string,
-  tokenizeTimeLimit: number,
-): ReadonlyArray<ReadonlyArray<CodeToken>> => {
-  const lang = language === undefined || language === '' ? undefined : loadedLanguage(language)
+        const code = { language, source, runs }
 
-  if (lang === undefined) {
-    return plainLines(code)
+        codes.set(source, code)
+
+        rememberCode(code, owner)
+      }
+
+      return sources.flatMap((source) => codes.get(source) ?? [])
+    })
+
+  return (
+    input: HighlightInput,
+    { owner, newest }: CodeRequester = {
+      owner: Symbol('block'),
+      newest: Effect.succeedSome(input),
+    },
+  ) => {
+    const colors = (current: HighlightInput) => {
+      const finished = finishedSources(current, owner)
+
+      return finished === undefined ? tokenize(current, owner) : Effect.succeed(finished)
+    }
+
+    return Effect.suspend(() => {
+      const finished = finishedSources(input, owner)
+
+      if (finished !== undefined) {
+        return Effect.succeed(finished)
+      }
+
+      return Effect.uninterruptibleMask((restore) =>
+        restore(Semaphore.take(turn, 1)).pipe(
+          Effect.andThen(
+            newest.pipe(
+              Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: colors })),
+              Effect.catchTag('WorkerRequestFailed', () => Effect.undefined),
+              Effect.forkDetach,
+              Effect.flatMap(Fiber.join),
+              Effect.uninterruptible,
+              Effect.retry(nextAttempts),
+              Effect.interruptible,
+              Effect.catch(() =>
+                Effect.map(Clock.monotonicTimeNanos, (now) => {
+                  retryAt = now + Duration.toNanosUnsafe(restAfterFailure)
+
+                  return undefined
+                }),
+              ),
+              Effect.ensuring(Semaphore.release(turn, 1)),
+              Effect.forkDetach({ uninterruptible: true }),
+            ),
+          ),
+          Effect.flatMap((job) =>
+            Effect.onInterrupt(restore(Fiber.join(job)), () =>
+              Effect.sync(() => job.interruptUnsafe()),
+            ),
+          ),
+        ),
+      )
+    })
   }
-
-  try {
-    return loadHighlighter()
-      .codeToTokensBase(code, { lang, theme, tokenizeMaxLineLength, tokenizeTimeLimit })
-      .map((line) => line.map((token) => ({ text: token.content, syntax: tokenSyntax(token) })))
-  } catch {
-    return plainLines(code)
-  }
 }
 
-const highlighted = boundedMemo(200_000, (key) => {
-  const split = key.indexOf(separator)
+export const CodeHighlighter = Context.Reference('web/CodeHighlighter', {
+  defaultValue: () => {
+    let starts = 0
 
-  return tokenizeChunk(key.slice(0, split), key.slice(split + 1), 0)
+    return makeCodeHighlighter(
+      () => new Worker(`${workerPath}?start=${(starts += 1)}`, { type: 'module' }),
+    )
+  },
 })
 
-const streamingTokenizeLimitMs = 12
+const isHeld = (node: Node) => {
+  const selection = node.ownerDocument?.getSelection()
 
-export const highlightCode = (
-  language: string | undefined,
-  code: string,
-  streaming = false,
-): ReadonlyArray<ReadonlyArray<CodeToken>> =>
-  streaming
-    ? tokenizeChunk(language, code, streamingTokenizeLimitMs)
-    : highlighted(`${language ?? ''}${separator}${code}`)
+  return (
+    selection?.isCollapsed === false &&
+    (node.contains(selection.anchorNode) || node.contains(selection.focusNode))
+  )
+}
 
-export const highlightOnce = (language: string, code: string) => tokenizeChunk(language, code, 0)
+const selectionReleased = (node: Node) =>
+  Effect.callback<void>((resume) => {
+    if (!isHeld(node)) {
+      return resume(Effect.void)
+    }
+
+    const stop = () => document.removeEventListener('selectionchange', changed)
+
+    const changed = () => {
+      if (!isHeld(node)) {
+        stop()
+
+        resume(Effect.void)
+      }
+    }
+
+    document.addEventListener('selectionchange', changed)
+
+    return Effect.sync(stop)
+  })
+
+export const ColoredSources = Schema.Array(
+  Schema.Struct({
+    language: Schema.String,
+    source: Schema.String,
+    runs: Schema.instanceOf(Uint32Array),
+  }),
+)
+
+export const HighlightCode = Mount.makeStream(
+  'HighlightCode',
+  { args: { language: Schema.NullOr(Schema.String), sources: Schema.Array(Schema.String) } },
+  (node: Node, _initial, changes) =>
+    Stream.unwrap(
+      Effect.map(CodeHighlighter, (highlight) => {
+        let previous: ReadonlyArray<ColoredCode> = []
+
+        const block = {
+          owner: Symbol('block'),
+          newest: Stream.runHead(changes).pipe(
+            Effect.map(
+              Option.flatMap(({ language, sources }) =>
+                language === null ? Option.none() : Option.some({ language, sources }),
+              ),
+            ),
+          ),
+        }
+
+        return changes.pipe(
+          Stream.mapEffect(({ language, sources }) =>
+            language === null ? Effect.undefined : highlight({ language, sources }, block),
+          ),
+          Stream.filter((colored) => colored !== undefined),
+          Stream.tap((colored) => {
+            for (const [index, code] of previous.entries()) {
+              const current = colored[index]
+
+              if (current !== undefined) {
+                forgetOutgrown(code, current, block.owner)
+              }
+            }
+
+            previous = colored
+
+            return selectionReleased(node)
+          }),
+        )
+      }),
+    ),
+)

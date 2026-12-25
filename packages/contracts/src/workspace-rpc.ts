@@ -3,7 +3,6 @@ import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc'
 
 import {
   DeleteBackgroundCommand,
-  StopBackgroundCommands,
   WatchBackgroundCommands,
   WatchBackgroundLog,
 } from './background-command.ts'
@@ -106,7 +105,6 @@ export const ThreadDetail = Schema.Struct({
   account: Schema.optionalKey(Schema.NonEmptyString),
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
-  draft: Schema.optionalKey(Schema.String),
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,
@@ -147,6 +145,8 @@ export const threadPatchHeader = 'x-harness-thread-patch'
 
 export const threadRequestsHeader = 'x-harness-thread-requests'
 
+export const threadPartsHeader = 'x-harness-thread-parts'
+
 export const ThreadFrame = Schema.TaggedUnion({
   Detail: { thread: ThreadDetail },
   Patch: {
@@ -162,11 +162,18 @@ export const ThreadFrame = Schema.TaggedUnion({
 
 export type ThreadFrame = typeof ThreadFrame.Type
 
+export const ThreadPart = Schema.TaggedUnion({
+  Latest: { thread: ThreadDetail },
+  Part: { text: Schema.String, last: Schema.Boolean },
+})
+
+export type ThreadPart = typeof ThreadPart.Type
+
 export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
 export { WorkspaceError } from './workspace-error.ts'
 
-export { ArchiveResult, UnarchiveResult } from './thread-archive.ts'
+export { ArchiveReceipt } from './thread-archive.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 
@@ -295,7 +302,6 @@ export const WorkspaceRpc = RpcGroup.make(
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,
   GetThreadAlertPreviews,
-  StopBackgroundCommands,
   Rpc.make('ReportWorkspaceRecovery', {
     payload: WorkspaceRecovery,
     error: WorkspaceError,
@@ -459,7 +465,7 @@ export const WorkspaceLiveRpc = RpcGroup.make(
   Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),
   Rpc.make('WatchThread', {
     payload: { id: ThreadId },
-    success: ThreadFrame,
+    success: Schema.Union([ThreadFrame, ThreadPart]),
     error: WorkspaceError,
     stream: true,
   }),

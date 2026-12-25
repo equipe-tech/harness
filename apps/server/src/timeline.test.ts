@@ -172,12 +172,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
       call('read-invoices', 'read', { path: 'src/invoices.ts', limit: 40 }),
       started('read-invoices'),
       finished('read-invoices', completed),
-      {
-        _tag: 'ItemCompleted',
-        runId,
-        responseId,
-        item: { _tag: 'AssistantText', text: 'It rounds once now.' },
-      },
+      assistantText(responseId, 'It rounds once now.'),
       { _tag: 'RunEnded', runId },
     ]),
   ).timeline
@@ -235,11 +230,15 @@ const nested = (
   },
 ]
 
-const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
+const openedCell: ReadonlyArray<ThreadEventData> = [
   ...input,
   call('script', 'exec', 'await tools.search({ pattern: "round" })'),
   started('script'),
   { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+]
+
+const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
+  ...openedCell,
   ...nested('search-round', 'search', { pattern: 'round' }),
   { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
   finished('script', outcome),
@@ -264,20 +263,10 @@ test('finishes a nested tool call above the message that interrupted its cell', 
 
   const timeline = projectWork(
     history([
-      ...input,
-      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-      started('script'),
-      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+      ...openedCell,
       searchStarted,
       finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
-      {
-        _tag: 'InputQueued',
-        attachments: [],
-        mentions: [],
-        inputId: InputId.make('timeline-interrupt'),
-        text: 'Also check the tax.',
-        delivery: 'Interrupt',
-      },
+      interrupt(InputId.make('timeline-interrupt')),
       { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-interrupt') },
       searchFinished,
     ]),
@@ -294,13 +283,7 @@ test('finishes a nested tool call above the message that interrupted its cell', 
 
 test('reports a cell as running between its nested tool calls, without a row for its exec call', () => {
   const { timeline, runningTools } = projectWork(
-    history([
-      ...input,
-      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-      started('script'),
-      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
-      ...nested('search-round', 'search', { pattern: 'round' }),
-    ]),
+    history([...openedCell, ...nested('search-round', 'search', { pattern: 'round' })]),
   )
 
   expect([
@@ -315,10 +298,7 @@ test('reports a cell as running between its nested tool calls, without a row for
 
 test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {
   const yielded: ReadonlyArray<ThreadEventData> = [
-    ...input,
-    call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-    started('script'),
-    { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+    ...openedCell,
     finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
   ]
 
@@ -372,32 +352,24 @@ test('distinguishes lost output from an interrupted execution and shows a failed
   ])
 })
 
-const directExit = (code: number) =>
-  [
-    'Chunk ID: 0a1b2c',
-    'Wall time: 0.4200 seconds',
-    `Process exited with code ${code}`,
-    'Original token count: 12',
-    'Output:',
-    'Process exited with code 1',
-  ].join('\n')
+const exit = (exit_code: number) => ({ exit_code, output: 'Process exited with code 1' })
 
-test('marks a command that exits with an error code as failed in each result format', () => {
+test('marks a command that exits with an error code as failed', () => {
   expect(
     steps([
       ...input,
       call('run-tests', 'exec_command', { cmd: 'bun test' }),
       started('run-tests'),
-      finished('run-tests', { _tag: 'Completed', content: { exit_code: 1, output: '1 fail' } }),
+      finished('run-tests', { _tag: 'Completed', content: exit(1) }),
       call('run-lint', 'exec_command', { cmd: 'bun lint' }),
       started('run-lint'),
-      finished('run-lint', { _tag: 'Completed', content: directExit(2) }),
+      finished('run-lint', { _tag: 'Completed', content: exit(2) }),
       call('poll', 'write_stdin', { session_id: 1 }),
       started('poll'),
-      finished('poll', { _tag: 'Completed', content: directExit(1) }),
+      finished('poll', { _tag: 'Completed', content: exit(1) }),
       call('run-echo', 'exec_command', { cmd: 'echo "Process exited with code 1"' }),
       started('run-echo'),
-      finished('run-echo', { _tag: 'Completed', content: directExit(0) }),
+      finished('run-echo', { _tag: 'Completed', content: exit(0) }),
     ]),
   ).toEqual([
     ['Command', 'Failed'],
@@ -627,29 +599,6 @@ test('shows a continuation as a marker instead of an empty user message', () => 
 
   expect(timeline[2]).toEqual({ _tag: 'RunContinued', sequence: 5, at: 500 })
   expect(timeline[3]).toMatchObject({ startedAt: 500 })
-})
-
-test('keeps the question of a saved single-question ask call that recorded no QuestionAsked', () => {
-  const { timeline } = projectWork(
-    history([
-      ...input,
-      call('ask-rounding', 'ask', { question: 'Round each line or the total?' }),
-      started('ask-rounding'),
-      finished('ask-rounding', { _tag: 'Failed', message: 'The run stopped.' }),
-    ]),
-  )
-
-  expect(timeline.at(-1)).toMatchObject({
-    _tag: 'Work',
-    steps: [
-      {
-        _tag: 'Tool',
-        kind: 'Question',
-        target: 'Round each line or the total?',
-        status: 'Failed',
-      },
-    ],
-  })
 })
 
 test('sends a stop_worker call as a named Other step that older clients can read', () => {

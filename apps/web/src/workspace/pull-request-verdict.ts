@@ -233,7 +233,14 @@ const openConversation = (detail: PullRequestDetail | null) =>
 const quoted = (body: string) => {
   const text = body.replaceAll(/\s+/gu, ' ').trim()
 
-  return `“${text.length > quoteLength ? `${text.slice(0, quoteLength).trimEnd()}…` : text}”`
+  return `“${
+    text.length > quoteLength
+      ? `${text
+          .slice(0, quoteLength)
+          .replace(/\p{Cs}$/u, '')
+          .trimEnd()}…`
+      : text
+  }”`
 }
 
 const reviewed = (scope: VerdictScope): Verdict => {

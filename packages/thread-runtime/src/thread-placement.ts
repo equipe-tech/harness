@@ -138,10 +138,6 @@ export const storedThreadPlacement = (
         ? save(null)
         : sql.withTransaction(
             Effect.gen(function* () {
-              if (agent && group !== undefined) {
-                return yield* invalidCoordination()
-              }
-
               const current =
                 group === undefined
                   ? null

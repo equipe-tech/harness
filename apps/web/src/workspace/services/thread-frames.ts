@@ -1,8 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import type { ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
-import { Equal, Schema } from 'effect'
+import type { ThreadFrame, ThreadPart, Workspace } from '@harness/contracts/workspace-rpc'
+import { Context, Effect, Equal, Schema, Stream } from 'effect'
+
+import { withoutCutRun } from '../run-folds.ts'
 
 export const reconnectGeneration = Schema.optionalKey(Schema.Natural)
 
@@ -103,6 +105,51 @@ export const applyThreadFrame = (
 
   return updated === '' ? detail : { ...detail, streaming: updated }
 }
+
+export const PartialThread = Schema.Struct({
+  ...ThreadDetail.fields,
+  incomplete: Schema.optionalKey(Schema.Literal(true)),
+})
+
+export const OpeningThread = Context.Reference<
+  (latest: typeof PartialThread.Type | undefined) => Effect.Effect<void>
+>('web/OpeningThread', { defaultValue: () => () => Effect.void })
+
+type Joined = Effect.Effect<
+  readonly [held: string | undefined, frames: ReadonlyArray<ThreadFrame>],
+  Schema.SchemaError
+>
+
+const decodeThread = Schema.decodeEffect(Schema.fromJsonString(ThreadDetail))
+
+export const joinThreadParts = <E, R>(frames: Stream.Stream<ThreadFrame | ThreadPart, E, R>) =>
+  Stream.mapAccumEffect(
+    frames,
+    (): string | undefined => undefined,
+    (held, frame): Joined => {
+      switch (frame._tag) {
+        case 'Latest': {
+          const timeline = withoutCutRun(frame.thread.timeline)
+
+          return OpeningThread.use((open) =>
+            open({ ...frame.thread, timeline, incomplete: true }),
+          ).pipe(Effect.as(['', []]))
+        }
+        case 'Part': {
+          const text = (held ?? '') + frame.text
+          const retire = OpeningThread.use((open) => open(undefined))
+
+          const joined: Joined = frame.last
+            ? Effect.map(decodeThread(text), (thread) => [undefined, [{ _tag: 'Detail', thread }]])
+            : Effect.succeed([text, []])
+
+          return held === undefined ? Effect.andThen(retire, joined) : joined
+        }
+        default:
+          return Effect.succeed([held, [frame]])
+      }
+    },
+  )
 
 type Followed = {
   readonly latest: Watched | undefined

@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser, currentTurn, pickTurn } from './Conversation.window.test-utils.ts'
+import {
+  alignedTurn,
+  conversationBrowser,
+  currentTurn,
+  pickTurn,
+} from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -16,10 +21,7 @@ const interruptGlide = async (interrupt: string) => {
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
-    window.aligned = node => node && Math.abs(
-      node.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-      parseFloat(getComputedStyle(node).scrollMarginBlockStart)
-    ) < 1
+    window.aligned = node => ${alignedTurn('node')}
     window.current = () => ${currentTurn}
   })()`)
 
@@ -135,14 +137,7 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
   })()`)
 
   expect(
-    await waitFor(
-      page,
-      `fold() && Math.abs(
-        timeline.querySelector('[data-turn="5"]').getBoundingClientRect().top -
-        timeline.getBoundingClientRect().top -
-        parseFloat(getComputedStyle(timeline.querySelector('[data-turn="5"]')).scrollMarginBlockStart)
-      ) < 1`,
-    ),
+    await waitFor(page, `fold() && ${alignedTurn(`timeline.querySelector('[data-turn="5"]')`)}`),
   ).toBe(true)
 
   expect(await page.evaluate("timeline.querySelector('[data-history-window]')")).toBeNull()
@@ -256,15 +251,7 @@ test('previews the turn under the pointer, then jumps to it on click', async () 
 
   await page.click('.turn-rail')
 
-  expect(
-    await waitFor(
-      page,
-      `Math.abs(
-        box(13).top - timeline.getBoundingClientRect().top -
-        parseFloat(getComputedStyle(timeline.querySelector('[data-turn="13"]')).scrollMarginBlockStart)
-      ) < 1`,
-    ),
-  ).toBe(true)
+  expect(await waitFor(page, alignedTurn(`timeline.querySelector('[data-turn="13"]')`))).toBe(true)
 })
 
 test('jumps with Enter pressed right after the arrow keys', async () => {
@@ -295,13 +282,7 @@ test('jumps with Enter pressed right after the arrow keys', async () => {
   expect(
     await waitFor(
       page,
-      `(() => {
-        const turn = timeline.querySelector('[data-turn="5"]')
-        return turn && Math.abs(
-          turn.getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-          parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
-        ) < 1
-      })() && !document.querySelector('.turn-rail').matches('[data-selecting]')`,
+      `${alignedTurn(`timeline.querySelector('[data-turn="5"]')`)} && !document.querySelector('.turn-rail').matches('[data-selecting]')`,
     ),
   ).toBe(true)
 })

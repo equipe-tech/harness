@@ -51,7 +51,7 @@
   inset-block: auto var(--space-4);
 }
 
-.lifecycle-line > .archive-notice-text {
+.lifecycle-line > .truncate {
   color: var(--ink-text);
 }
 

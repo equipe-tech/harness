@@ -9,9 +9,11 @@ import {
   exec,
   loopScenario,
   responseEnded,
+  runAndRead,
   scriptedProvider,
   stop,
   stubModel,
+  submitAndRead,
   thread,
   toolCall,
 } from './agent-loop.fixture.ts'
@@ -20,21 +22,22 @@ import { codeModeCatalog, loopCatalog } from './code-mode-tools.ts'
 import { TaskDelegation } from './task-delegation.ts'
 import { pendingThreadWaits, ThreadCoordination } from './thread-coordination.ts'
 import { projectThreadStatus, runIsObserved } from './thread-status.ts'
-import { ThreadStore } from './thread-store.ts'
 import { ToolRegistry } from './tool-registry.ts'
-
-const run = Effect.gen(function* () {
-  const loop = yield* AgentLoop
-  const store = yield* ThreadStore
-
-  yield* loop.run(thread)
-
-  return yield* store.read(thread)
-})
 
 const submit = Effect.flatMap(AgentLoop, (loop) =>
   loop.submit(thread, 'Ask the client.', 'Interrupt'),
 )
+
+const coordinate = (executed: Array<string>, reply: string, allowed = () => true) =>
+  Effect.provideService(ThreadCoordination, {
+    allowed: () => Effect.sync(allowed),
+    execute: (identity, name) =>
+      Effect.sync(() => {
+        executed.push(identity.nested ? `cell:${name}` : name)
+
+        return reply
+      }),
+  })
 
 const wait = toolCall('wait_thread', 'collect', { request: 'review' })
 
@@ -70,7 +73,7 @@ test('reopens only pending waits after restart without resubmitting work or waki
     const parked = yield* loopScenario(
       provider.layer,
       [],
-      submit.pipe(Effect.andThen(run)),
+      submitAndRead('Ask the client.'),
       database,
     )
 
@@ -82,7 +85,7 @@ test('reopens only pending waits after restart without resubmitting work or waki
     expect(runIsObserved(parked, false)).toBe(true)
     expect(runIsObserved(parked, false, { runId: RunId.make('replacement') })).toBe(false)
 
-    const resume = loopScenario(provider.layer, [], run, database)
+    const resume = loopScenario(provider.layer, [], runAndRead, database)
     const stillWaiting = yield* resume
 
     expect(pendingThreadWaits([...stillWaiting])).toEqual(open)
@@ -145,20 +148,12 @@ test('keeps discovery inside cells and prevents an agent input from inheriting u
       },
     )
 
-    return yield* run
+    return yield* runAndRead
   })
 
   const events = await loopScenario(provider.layer, [], program).pipe(
     Effect.provide(TaskDelegation.layer()),
-    Effect.provideService(ThreadCoordination, {
-      allowed: () => Effect.succeed(true),
-      execute: (identity, name) =>
-        Effect.sync(() => {
-          executed.push(identity.nested ? 'cell:' + name : name)
-
-          return '[]'
-        }),
-    }),
+    coordinate(executed, '[]'),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -190,16 +185,8 @@ test('refuses direct and cell calls for workers even with coordination in contex
 
   const calls: Array<string> = []
 
-  const events = await loopScenario(provider.layer, [], submit.pipe(Effect.andThen(run))).pipe(
-    Effect.provideService(ThreadCoordination, {
-      allowed: () => Effect.succeed(true),
-      execute: (_, name) =>
-        Effect.sync(() => {
-          calls.push(name)
-
-          return '[]'
-        }),
-    }),
+  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
+    coordinate(calls, '[]'),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -225,24 +212,16 @@ test('cancelling the sender closes the parked call without cancelling the recipi
 
     yield* submit
 
-    yield* run
+    yield* runAndRead
 
     yield* loop.cancel(thread)
 
-    return yield* run
+    return yield* runAndRead
   })
 
   const events = await loopScenario(provider.layer, [], program).pipe(
     Effect.provide(TaskDelegation.layer()),
-    Effect.provideService(ThreadCoordination, {
-      allowed: () => Effect.succeed(true),
-      execute: (_, name) =>
-        Effect.sync(() => {
-          calls.push(name)
-
-          return 'pending'
-        }),
-    }),
+    coordinate(calls, 'pending'),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -274,17 +253,9 @@ test('rechecks permission for direct calls, cell calls and waits after tools wer
     stop,
   ])
 
-  const events = await loopScenario(provider.layer, [], submit.pipe(Effect.andThen(run))).pipe(
+  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
     Effect.provide(TaskDelegation.layer()),
-    Effect.provideService(ThreadCoordination, {
-      allowed: () => Effect.succeed(allowed),
-      execute: (_, name) =>
-        Effect.sync(() => {
-          calls.push(name)
-
-          return 'pending'
-        }),
-    }),
+    coordinate(calls, 'pending', () => allowed),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )

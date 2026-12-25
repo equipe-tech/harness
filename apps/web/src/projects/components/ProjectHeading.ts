@@ -1,11 +1,12 @@
 import { projectNameLimit } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
-import { Menu } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
+import { projectAvatar } from '#components/ProjectAvatar'
 
+import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
+import type { Choice } from '../../workspace/components/ChoiceMenu.ts'
 import { inlineRenameField } from '../../workspace/components/InlineRenameField.ts'
 import type { InlineRename } from '../../workspace/inline-rename.ts'
 
@@ -29,24 +30,12 @@ type ProjectHeadingActions<M> = {
   readonly cancelledRename: M
 }
 
-type Option<M> = {
-  readonly value: string
-  readonly label: string
-  readonly icon: IconName
-  readonly message: M
-}
-
-const initial = (name: string) => name.slice(0, 1).toUpperCase()
-
-const avatar = <M>(h: Html.H<M>, name: string) =>
-  h.span.class('avatar').attr('aria-hidden', 'true').children(initial(name))
-
 const optionsMenu = <M>(
   h: Html.H<M>,
   heading: ProjectHeading,
   actions: ProjectHeadingActions<M>,
 ) => {
-  const options: ReadonlyArray<Option<M>> = [
+  const choices: ReadonlyArray<Choice<M>> = [
     ...(actions.startedRename === false
       ? []
       : [
@@ -65,49 +54,17 @@ const optionsMenu = <M>(
     },
   ]
 
-  const byValue = new Map(options.map((option) => [option.value, option.message]))
-
-  return Menu(h, {
+  return choiceMenu(h, {
     key: `project-options-${heading.project}`,
-    props: {
-      open: heading.menuOpen,
-      items: options.map(({ value, label }) => ({ value, label })),
-      side: 'bottom',
-      align: 'end',
-      sideOffset: 4,
-    },
-    onEmit: {
-      RequestedOpen: () => actions.changedMenu(true),
-      RequestedClose: () => actions.changedMenu(false),
-      Picked: ({ value }) => byValue.get(value),
-      Highlighted: () => undefined,
-      RequestedQuery: () => undefined,
-      Settled: () => undefined,
-    },
-    view: (menu) =>
-      h.div.class('project-options').children(
-        menu
-          .trigger({
-            element: h.button
-              .class(
-                `project-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
-              )
-              .attrs({ 'aria-label': `${heading.name} options`, title: 'Project options' }),
-          })
-          .children(icon(h, 'more')),
-        menu.positioner(h.div.class('menu-positioner')).children(
-          menu.popup(h.div.class('menu project-options-menu')).children(
-            options.map((option) =>
-              menu
-                .item({
-                  element: h.div.key(option.value).class('menu-item'),
-                  value: option.value,
-                })
-                .children(icon(h, option.icon), h.span.class('truncate').children(option.label)),
-            ),
-          ),
-        ),
-      ),
+    open: heading.menuOpen,
+    label: `${heading.name} options`,
+    title: 'Project options',
+    look: `project-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
+    wrapperClass: 'project-options',
+    menuClass: 'project-options-menu',
+    content: icon(h, 'more'),
+    choices,
+    changed: actions.changedMenu,
   })
 }
 
@@ -122,7 +79,7 @@ export const projectHeading = <M>(
       {
         label: `Rename ${heading.name}`,
         limit: projectNameLimit,
-        leading: [avatar(h, heading.rename.draft || heading.name)],
+        leading: [projectAvatar(h, heading.rename.draft || heading.name)],
         rename: heading.rename,
       },
       {
@@ -143,7 +100,9 @@ export const projectHeading = <M>(
         .attrs({ type: 'button', 'aria-expanded': `${!heading.collapsed}`, title: heading.name })
         .on('click', actions.toggled)
         .children(
-          h.span.class('project-glyph').children(avatar(h, heading.name), icon(h, 'chevronDown')),
+          h.span
+            .class('project-glyph')
+            .children(projectAvatar(h, heading.name), icon(h, 'chevronDown')),
           h.span.class('thread-title').children(heading.name),
           heading.collapsed && h.span.class('sidebar-count').children(String(heading.count)),
         ),

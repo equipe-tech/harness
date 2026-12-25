@@ -6,6 +6,7 @@ import { Effect, Option, Schema } from 'effect'
 import type { FileSystem, PlatformError } from 'effect'
 
 import { git } from './git-checkout.ts'
+import { optionalInfo } from './optional-path.ts'
 
 export const conflict = () => new WorkspaceError({ reason: 'WorktreeConflict' })
 
@@ -42,13 +43,7 @@ export const localGit = (
   ]).pipe(Effect.mapError(({ output }) => ioError(output, fallback)))
 
 export const pathInfo = (fs: FileSystem.FileSystem, path: string) =>
-  fs.lstat(path).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === 'NotFound',
-      () => Effect.succeed(undefined),
-    ),
-    Effect.mapError(fileError),
-  )
+  Effect.mapError(optionalInfo(fs, path), fileError)
 
 export const isOid = Schema.is(
   Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
@@ -192,6 +187,23 @@ export const repository = Effect.fnUntraced(function* (fs: FileSystem.FileSystem
   return yield* fs.realPath(common).pipe(Effect.mapError(fileError))
 })
 
+export const adminDirectory = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  common: string,
+  admin: string,
+) {
+  if (
+    dirname(admin) !== join(common, 'worktrees') ||
+    (yield* fs.realPath(admin).pipe(Effect.mapError(fileError))) !== admin ||
+    resolve(admin, yield* metadata(fs, join(admin, 'commondir'))) !== common ||
+    (yield* pathInfo(fs, join(admin, 'index')))?.type !== 'File'
+  ) {
+    return yield* conflict()
+  }
+
+  return admin
+})
+
 export const linkedDirectory = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   common: string,
@@ -204,25 +216,9 @@ export const linkedDirectory = Effect.fnUntraced(function* (
     return yield* conflict()
   }
 
-  const admin = resolve(path, pointer.slice(8))
+  const admin = yield* adminDirectory(fs, common, resolve(path, pointer.slice(8)))
 
-  if (
-    dirname(admin) !== join(common, 'worktrees') ||
-    (yield* fs.realPath(admin).pipe(Effect.mapError(fileError))) !== admin
-  ) {
-    return yield* conflict()
-  }
-
-  const [back, shared] = yield* Effect.all(
-    [metadata(fs, join(admin, 'gitdir')), metadata(fs, join(admin, 'commondir'))],
-    { concurrency: 2 },
-  )
-
-  if (
-    resolve(admin, back) !== dot ||
-    resolve(admin, shared) !== common ||
-    (yield* pathInfo(fs, join(admin, 'index')))?.type !== 'File'
-  ) {
+  if (resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot) {
     return yield* conflict()
   }
 

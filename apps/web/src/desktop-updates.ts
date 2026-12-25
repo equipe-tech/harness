@@ -73,17 +73,13 @@ const serverActiveRuns = Effect.gen(function* () {
 
 export class CheckDesktopUpdate extends Command.Service<CheckDesktopUpdate>()(
   'desktop/CheckDesktopUpdate',
-  { success: Schema.Boolean },
 ) {
   static readonly layer = this.toLayer(() => {
     const bridge = desktopUpdateBridge()
 
     return bridge === undefined
-      ? Effect.succeed(false)
-      : Effect.tryPromise(() => bridge.check()).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        )
+      ? Effect.void
+      : Effect.tryPromise(() => bridge.check()).pipe(Effect.ignore)
   })
 }
 

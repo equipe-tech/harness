@@ -1,7 +1,9 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Cache, Context, Effect, Layer, Option, Schema } from 'effect'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Cache, Context, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect'
 import { Query } from 'effect/ui'
+
+import { OpeningThread, PartialThread } from '../workspace/services/thread-frames.ts'
 
 export const BrowserAccessSignal = Context.Reference<AbortSignal | undefined>(
   'workspace/BrowserAccessSignal',
@@ -15,9 +17,13 @@ const snapshots = (capacity: number) =>
     lookup: () => Effect.succeed(null),
   })
 
+type Opening = typeof PartialThread.Type
+
 const makeRecentThreads = Effect.gen(function* () {
   const signal = yield* BrowserAccessSignal
   const stores = Effect.all({ visited: snapshots(12), prepared: snapshots(1) })
+
+  const openings = yield* SubscriptionRef.make<ReadonlyMap<ThreadId, Opening>>(new Map())
 
   let cache: Effect.Success<typeof stores> | undefined = yield* stores
 
@@ -69,9 +75,50 @@ const makeRecentThreads = Effect.gen(function* () {
     return cache === active ? Option.getOrNull(visited) : null
   })
 
+  const opening = (id: ThreadId) =>
+    SubscriptionRef.changes(openings).pipe(
+      Stream.map((current) => (cache && current.get(id)) ?? null),
+      Stream.changesWith((previous, next) => previous === next),
+      Stream.debounce('300 millis'),
+    )
+
+  const trackOpening = <A, E, R>(id: ThreadId, watch: Stream.Stream<A, E, R>) =>
+    Stream.suspend(() => {
+      let shown: Opening | undefined
+
+      const show = (next: Opening | undefined) =>
+        SubscriptionRef.update(openings, (current) => {
+          if (next === undefined && current.get(id) !== shown) {
+            return current
+          }
+
+          const kept = new Map(current)
+
+          if (next) {
+            kept.set(id, next)
+          } else {
+            kept.delete(id)
+          }
+
+          shown = next
+
+          return kept
+        })
+
+      const hide = Effect.suspend(() => (shown ? show(undefined) : Effect.void))
+
+      return watch.pipe(
+        Stream.tap(() => hide),
+        Stream.provideService(OpeningThread, show),
+        Stream.ensuring(hide),
+      )
+    })
+
   return {
     retain,
     get,
+    opening,
+    trackOpening,
     prepare: (detail: ThreadDetail) =>
       Effect.suspend(() => (cache ? Cache.set(cache.prepared, detail.id, detail) : Effect.void)),
     forget: (id: ThreadId) =>
@@ -99,18 +146,26 @@ export class RecentThreads extends Context.Service<
   static readonly layer = Layer.effect(this, makeRecentThreads)
 }
 
-export class GetRecentThread extends Query.Service<GetRecentThread>()('workspace/GetRecentThread', {
-  args: { id: ThreadId, navigation: Schema.Natural },
-  success: Schema.NullOr(ThreadDetail),
-  staleTime: 'Infinity',
-  idleTimeToLive: 0,
-}) {
+export class GetRecentThread extends Query.StreamService<GetRecentThread>()(
+  'workspace/GetRecentThread',
+  {
+    args: { id: ThreadId, navigation: Schema.Natural },
+    success: Schema.NullOr(PartialThread),
+    idleTimeToLive: 0,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.map(
       RecentThreads,
       (recent) =>
         ({ id }) =>
-          recent.get(id),
+          Stream.fromEffect(recent.get(id)).pipe(
+            Stream.flatMap((detail) =>
+              detail
+                ? Stream.succeed(detail)
+                : Stream.concat(Stream.succeed(null), recent.opening(id)),
+            ),
+          ),
     ),
   )
 }

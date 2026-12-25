@@ -4,6 +4,8 @@ import { delimiter, isAbsolute, join } from 'node:path'
 
 import { Schema, Stream } from 'effect'
 
+import { schedule } from './startup-deadline.ts'
+
 export async function* desktopMessages(input: AsyncIterable<Uint8Array>, prefix = '') {
   yield* Stream.fromAsyncIterable(input, () => new Error('Desktop pipe closed')).pipe(
     Stream.decodeText(),
@@ -38,19 +40,23 @@ export const desktopPath = (
   return [...directories.add('/usr/local/bin')].join(delimiter)
 }
 
-export const launchRuntime = (failed: () => void) => {
-  const resources = process.resourcesPath
+type Exit = { readonly code: number | null; readonly signal: NodeJS.Signals | null }
 
+export const launchRuntime = (
+  failed: () => void,
+  resources = process.resourcesPath,
+  scheduled = schedule,
+) => {
   const child = spawn(join(resources, 'harness-server'), [process.cwd()], {
     cwd: resources,
     env: { ...process.env, PATH: desktopPath(process.env.PATH, homedir(), process.platform) },
     stdio: ['pipe', 'pipe', 'ignore'],
   })
 
-  const exited = new Promise<boolean>((resolve) => {
-    child.once('error', () => resolve(false))
+  const exited = new Promise<Exit>((resolve) => {
+    child.once('error', () => resolve({ code: null, signal: null }))
 
-    child.once('exit', (code) => resolve(code === 0))
+    child.once('exit', (code, signal) => resolve({ code, signal }))
   })
 
   let stopping = false
@@ -90,21 +96,32 @@ export const launchRuntime = (failed: () => void) => {
       child.stdin.write(`${action}\n`)
     },
     messages,
-    async stop() {
+    async stop(updating: boolean) {
       stopping = true
 
       child.stdin.end()
 
       if (changing) {
-        return exited
+        return (await exited).code === 0
       }
 
-      const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000)
+      let abandoned = false
+
+      const cancel = scheduled(
+        () => {
+          abandoned = updating
+
+          child.kill('SIGKILL')
+        },
+        updating ? 1000 : 10_000,
+      )
 
       try {
-        return await exited
+        const { code, signal } = await exited
+
+        return code === 0 || (abandoned && signal === 'SIGKILL')
       } finally {
-        clearTimeout(deadline)
+        cancel()
       }
     },
   }

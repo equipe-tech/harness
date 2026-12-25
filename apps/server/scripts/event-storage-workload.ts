@@ -64,7 +64,6 @@ const positionBatches = (groups: ReadonlyArray<Pick<StorageBatch, 'turn' | 'even
   return groups.map(({ turn, events }, index) => {
     const batch = {
       first,
-      sequence: index + 1,
       recordedAt: 1_800_000_000_000 + index,
       turn,
       events,

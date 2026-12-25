@@ -1,26 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
-import type { PullRequestBadge } from '@harness/contracts/pull-request'
-
 import { badgeAttention, badgeDot, badgeLabel, holdText } from './pull-request-label.ts'
-
-const badge = (change: Partial<PullRequestBadge> = {}): PullRequestBadge => ({
-  id: ThreadId.make('alpha'),
-  number: 236,
-  state: 'Open',
-  checks: 'Passing',
-  attention: null,
-  review: 'None',
-  merge: 'Clean',
-  failing: 0,
-  running: 0,
-  passed: 0,
-  blocker: null,
-  stale: false,
-  others: 0,
-  ...change,
-})
+import { badge } from './pull-request.test-utils.ts'
 
 test.each([
   [badge(), 'PR #236, open', null],

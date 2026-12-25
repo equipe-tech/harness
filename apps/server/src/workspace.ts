@@ -21,7 +21,7 @@ import {
   threadCatalogLayer,
   threadRunIsLive,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Function, Layer, Option, Order, Semaphore } from 'effect'
+import { Context, Effect, Function, Layer, Option, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -44,12 +44,7 @@ import { metersFor, modelProvider, noMeterSources } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { makeWorkspaceProofs } from './workspace-proofs.ts'
-import {
-  decodeLifecycle,
-  projectWorkspaceSnapshot,
-  resolveActiveRows,
-  toEvent,
-} from './workspace-snapshot.ts'
+import { decodeLifecycle, resolveActiveRows, threadOrder, toEvent } from './workspace-snapshot.ts'
 import type { ActiveThreadActivity, ActiveThreadTarget } from './workspace-snapshot.ts'
 import { readThreadHistory } from './workspace-thread-history.ts'
 import type { CachedHistory } from './workspace-thread-history.ts'
@@ -133,8 +128,6 @@ const emptyWorkspace: LocalReader = {
   GetThreadAlertPreviews: () => Effect.succeed([]),
   GetThreadAttachment: () => Effect.fail(notFound()),
 }
-
-const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
 type ThreadSettings = Pick<CreateThread, 'model' | 'thinking' | 'speed'> & {
   readonly account?: string | null
@@ -220,14 +213,6 @@ const makeReader = Effect.fnUntraced(function* (
   return {
     readWorkspace: () =>
       Effect.gen(function* () {
-        const projected = yield* threads.listProjected
-
-        if (projected !== null) {
-          const { workspace } = yield* projectWorkspaceSnapshot(sources, projected, summarizeIds)
-
-          return workspace
-        }
-
         const { starts, rows, findActivity } = yield* threads.list
         const saved = yield* Effect.forEach(rows, summarize(findActivity), { concurrency: 8 })
         const pending = starts.map((start) => startingSummary(sources, start))
@@ -356,7 +341,7 @@ const makeReader = Effect.fnUntraced(function* (
           return yield* notFound()
         }
 
-        return yield* readSentAttachment(sql, filename)(request)
+        return yield* readSentAttachment(sql, filename, tables.receiptIndex)(request)
       }),
   } satisfies LocalReader
 })

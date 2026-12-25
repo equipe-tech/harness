@@ -3,8 +3,10 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, Semaphore } from 'effect'
 
+import { denseExcerpt } from './dense-excerpt.ts'
 import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
+import { recordUses, maximumUsesOf, wordUses } from './word-uses.ts'
 
 type Hit = { readonly position: number; readonly excerpt: string }
 
@@ -13,19 +15,13 @@ export const logCharacterLimit = 8 * 1024 * 1024
 const open = () => {
   const db = new Database(':memory:')
 
-  try {
-    db.run('PRAGMA page_size = 4096')
+  db.run('PRAGMA page_size = 4096')
 
-    db.run('PRAGMA temp_store = MEMORY')
+  db.run('PRAGMA temp_store = MEMORY')
 
-    db.run('PRAGMA max_page_count = 4096')
+  db.run('PRAGMA max_page_count = 4096')
 
-    return db
-  } catch (error) {
-    db.close(true)
-
-    throw error
-  }
+  return db
 }
 
 const createIndex = (db: Database, slot: number) => {
@@ -35,10 +31,17 @@ const createIndex = (db: Database, slot: number) => {
 
   const insert = db.prepare(`INSERT INTO ${table}(rowid, body) VALUES (?, ?)`)
 
-  const find = db.prepare<Hit, [string, number]>(`
-    SELECT rowid - 1 AS position, snippet(${table}, 0, '', '', '…', 24) AS excerpt
-    FROM ${table} WHERE ${table} MATCH ? ORDER BY rank, rowid DESC LIMIT ?
-  `)
+  const ranked = db.prepare<{ readonly position: number }, [string, number]>(
+    `SELECT rowid - 1 AS position FROM ${table}
+    WHERE ${table} MATCH ? ORDER BY rank, rowid DESC LIMIT ?`,
+  )
+
+  const snippet = db.prepare<{ readonly excerpt: string }, [string, number]>(
+    `SELECT snippet(${table}, 0, '', '', '…', 24) AS excerpt
+    FROM ${table} WHERE ${table} MATCH ? AND rowid = ?`,
+  )
+
+  const uses = wordUses(db, table)
 
   const texts: Array<string> = []
 
@@ -64,10 +67,38 @@ const createIndex = (db: Database, slot: number) => {
     }
   })
 
-  const drop = () => {
-    insert.finalize()
+  const find = (query: string, limit: number) => {
+    const words = query.slice(1, -1).split('" OR "')
+    const positions = ranked.all(query, limit).map(({ position }) => position)
 
-    find.finalize()
+    const long = positions
+      .map((position) => texts[position] ?? '')
+      .filter((text) => (text.length + 1) * words.length > 1024)
+
+    using record = long.length ? recordUses(words) : undefined
+
+    const mayBeDense =
+      record !== undefined && uses.exceed(record.terms, Math.min(...long.map(maximumUsesOf)))
+
+    return positions.map((position): Hit => {
+      const text = texts[position] ?? ''
+
+      return {
+        position,
+        excerpt:
+          mayBeDense && record.isDense(text)
+            ? denseExcerpt(text, words)
+            : (snippet.get(query, position + 1)?.excerpt ?? text),
+      }
+    })
+  }
+
+  const drop = () => {
+    for (const statement of [insert, ranked, snippet]) {
+      statement.finalize()
+    }
+
+    uses.drop()
 
     db.run(`DROP TABLE ${table}`)
   }
@@ -81,94 +112,63 @@ export type LogProjection = {
   readonly records: ReadonlyArray<RecallableEvent & { readonly recordedAt: number | null }>
 }
 
-type SavedRanking = { readonly token: string; readonly projection: LogProjection }
-
 type Entry = {
-  readonly ranking?: SavedRanking
+  readonly thread: ThreadId
   readonly index: ReturnType<typeof createIndex>
   readonly characters: number
 }
 
-const wholeThread = (id: ThreadId) => `whole:${id}`
-
 const makeIndex = () => {
-  const indexes = new Map<string, Entry>()
+  const indexes = new Set<Entry>()
   const lock = Semaphore.makeUnsafe(1)
   let db: Database | undefined
   let slot = 0
   let retained = 0
-  let projected = 0
 
   const clear = () => {
     indexes.clear()
 
     retained = 0
 
-    projected = 0
-
     db?.close(true)
 
     db = undefined
   }
 
-  const take = (key: string) => {
-    const saved = indexes.get(key)
-
-    if (saved) {
-      indexes.delete(key)
-
-      retained -= saved.characters
-
-      projected -= saved.ranking?.projection.records.length ?? 0
-    }
-
-    return saved?.index
-  }
-
-  const evict = (characters: number, records: number) => {
-    while (
-      indexes.size >= 64 ||
-      retained + characters > logCharacterLimit ||
-      projected + records > 65_536
-    ) {
-      const oldest = indexes.keys().next()
-
-      if (oldest.done) {
+  const evict = (characters: number) => {
+    for (const oldest of indexes) {
+      if (indexes.size < 64 && retained + characters <= logCharacterLimit) {
         break
       }
 
-      take(oldest.value)?.drop()
+      indexes.delete(oldest)
+
+      retained -= oldest.characters
+
+      oldest.index.drop()
     }
   }
 
-  const reserve = (
-    thread: ThreadId,
-    rows: ReadonlyArray<string>,
-    characters: number,
-    ranking?: SavedRanking,
-  ) => {
-    const key = ranking ? wholeThread(thread) : thread
-    let index = take(key)
+  const reserve = (thread: ThreadId, rows: ReadonlyArray<string>, characters: number) => {
+    const saved = indexes
+      .values()
+      .find((entry) => entry.thread === thread && entry.index.texts.every((t, i) => t === rows[i]))
 
-    if (index && !index.texts.every((text, i) => text === rows[i])) {
-      index.drop()
+    if (saved) {
+      indexes.delete(saved)
 
-      index = undefined
+      retained -= saved.characters
     }
 
-    const records = ranking?.projection.records.length ?? 0
-
-    evict(characters, records)
+    evict(characters)
 
     db ??= open()
 
-    index ??= createIndex(db, ++slot)
+    const index = saved?.index ?? createIndex(db, ++slot)
 
-    indexes.set(key, { index, characters, ...(ranking && { ranking }) })
+    indexes.add({ thread, index, characters })
 
     retained += characters
-
-    projected += records
 
     return index
   }
@@ -194,9 +194,8 @@ const makeIndex = () => {
       characters: number,
       query: string,
       limit: number,
-      ranking?: SavedRanking,
     ) {
-      const index = yield* attempt(() => reserve(thread, rows, characters, ranking))
+      const index = yield* attempt(() => reserve(thread, rows, characters))
 
       while (index.texts.length < rows.length) {
         yield* attempt(() => index.extend(rows))
@@ -204,7 +203,7 @@ const makeIndex = () => {
         yield* Effect.yieldNow
       }
 
-      return yield* attempt(() => index.find.all(query, limit))
+      return yield* attempt(() => index.find(query, limit))
     },
     (effect) =>
       effect.pipe(
@@ -217,13 +216,7 @@ const makeIndex = () => {
       ),
   )
 
-  const cached = (id: ThreadId, token: string) => {
-    const ranking = indexes.get(wholeThread(id))?.ranking
-
-    return ranking?.token === token ? ranking.projection : undefined
-  }
-
-  return { clear, search, cached }
+  return { clear, search }
 }
 
 export const makeThreadLogIndex = Effect.acquireRelease(Effect.sync(makeIndex), (index) =>

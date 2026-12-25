@@ -157,25 +157,23 @@ const trackReading = (
     reading = null
   }
 
-  if (typeof ResizeObserver !== 'undefined') {
-    const resizes = new ResizeObserver(() => {
-      if (whenVisible) {
-        whenVisible()
-      } else {
-        capture()
-      }
-    })
-
-    const content = timeline.querySelector(':scope > .timeline-content')
-
-    resizes.observe(timeline)
-
-    if (content) {
-      resizes.observe(content)
+  const resizes = new ResizeObserver(() => {
+    if (whenVisible) {
+      whenVisible()
+    } else {
+      capture()
     }
+  })
 
-    signal.addEventListener('abort', () => resizes.disconnect(), { once: true })
+  const content = timeline.querySelector(':scope > .timeline-content')
+
+  resizes.observe(timeline)
+
+  if (content) {
+    resizes.observe(content)
   }
+
+  signal.addEventListener('abort', () => resizes.disconnect(), { once: true })
 
   const reconcile = () => {
     if (!isTimelineNavigating(timeline)) {
@@ -200,13 +198,10 @@ export const trackTimelinePosition = Effect.fnUntraced(function* (
   const controller = new AbortController()
   const reader = trackReading(timeline, saved, controller.signal)
 
-  const keepPlace =
-    typeof ResizeObserver === 'undefined'
-      ? undefined
-      : keepReadingPlace(timeline, controller.signal, {
-          reveal: revealTurnEvent,
-          rendered: renderedTurnsEvent,
-        })
+  const keepPlace = keepReadingPlace(timeline, controller.signal, {
+    reveal: revealTurnEvent,
+    rendered: renderedTurnsEvent,
+  })
 
   yield* Effect.addFinalizer(() => {
     controller.abort()
@@ -259,7 +254,7 @@ export const trackTimelinePosition = Effect.fnUntraced(function* (
 
       previous = current
 
-      keepPlace?.(
+      keepPlace(
         current.folds ?? [],
         last?.turn === current.turn &&
           last.retained === current.retained &&

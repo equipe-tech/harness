@@ -6,10 +6,9 @@ import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
-import { threadPatchHeader, WorkspaceRpc, workspaceRpcPath } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
+import { threadPatchHeader } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadFrame, ThreadPart } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -28,8 +27,6 @@ import {
   Scope,
   Stream,
 } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import {
   assistantText,
@@ -37,50 +34,23 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { access, watch, workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders } from './preview-workspace.ts'
-import { failure } from './scenario.test-utils.ts'
+import { createThread, failure } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace } from './workspace.ts'
 
 const scope = Scope.makeUnsafe()
-const access = Redacted.make('thread-execution-fixture')
 const authorization = `Bearer ${Redacted.value(access)}`
 const finalText = 'Saved the requested answer.'
 const originalInput = InputId.make('browser-attempt')
 
-const httpClient = (url: URL) => {
-  const http = Layer.effect(
-    HttpClient.HttpClient,
-    Effect.map(
-      HttpClient.HttpClient,
-      HttpClient.mapRequest(
-        HttpClientRequest.setHeaders({ Origin: url.origin, Authorization: authorization }),
-      ),
-    ),
-  ).pipe(Layer.provide(FetchHttpClient.layer))
-
-  return RpcClient.make(WorkspaceRpc).pipe(
-    Effect.provide(
-      RpcClient.layerProtocolHttp({ url: new URL(workspaceRpcPath, url).href }).pipe(
-        Layer.provide([http, RpcSerialization.layerJson]),
-      ),
-    ),
-  )
-}
-
 const noTimeline = (): Pick<ThreadDetail, 'timeline'> & Partial<Pick<ThreadDetail, 'status'>> => ({
   timeline: [],
 })
-
-const watch = (url: URL, id: ThreadId, credential: string) =>
-  workspaceStream(url, (client) =>
-    client.WatchThread({ id }, { headers: { authorization: credential } }),
-  ).pipe(
-    Stream.filter((frame) => frame._tag === 'Detail'),
-    Stream.map(({ thread }) => thread),
-  )
 
 const history = (request: ModelRequest) => JSON.stringify(request.messages)
 
@@ -171,19 +141,8 @@ const start = Effect.gen(function* () {
 
   yield* fs.makeDirectory(commandDirectory)
 
-  const create = (cwd: string) =>
-    Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: 'Fixture system prompt.',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-  const id = yield* create(directory)
-  const commandThread = yield* create(commandDirectory)
+  const id = yield* createThread(database, directory)
+  const commandThread = yield* createThread(database, commandDirectory)
 
   yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(database)))
 
@@ -220,9 +179,9 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const { url, directory, database, id, release, atAnswer, atLater, failLater } = fixture
     const { commandThread, polled, provider } = fixture
     const fs = yield* FileSystem.FileSystem
-    const rpc = yield* httpClient(url)
+    const rpc = yield* workspaceClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
-    const stream = watch(url, id, authorization)
+    const stream = watch(url, id)
 
     const blocked = yield* withThreadLock(
       database,
@@ -329,7 +288,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     )
 
     const patching = yield* Deferred.make<void>()
-    const frameTags = new Set<ThreadFrame['_tag']>()
+    const frameTags = new Set<(ThreadFrame | ThreadPart)['_tag']>()
 
     const patchedFailure = yield* workspaceStream(url, (client) =>
       client.WatchThread({ id }, { headers: { authorization, [threadPatchHeader]: '1' } }),
@@ -363,7 +322,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const pausedSettings = yield* rpc.GetThread({ id })
 
     const settled = (text: string) =>
-      watch(url, commandThread, authorization).pipe(
+      watch(url, commandThread).pipe(
         Stream.filter(
           (snapshot) =>
             snapshot.status === 'Done' &&
@@ -390,9 +349,7 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     yield* settled('Collected the output.')
 
-    const events = yield* Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+    const events = yield* savedEvents(database, id)
 
     const receipts = events.filter(
       (event) => event._tag === 'InputQueued' && event.inputId === request.inputId,
@@ -535,7 +492,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
 
   const before = yield* Effect.gen(function* () {
     const { url } = yield* serve()
-    const rpc = yield* httpClient(url)
+    const rpc = yield* workspaceClient(url)
 
     const invalid = yield* Effect.forEach(
       [{ model: 'unknown' }, { thinking: 'high' }, { speed: 'ultrafast' }],
@@ -555,7 +512,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
 
   const restarted = yield* Effect.gen(function* () {
     const { url } = yield* serve()
-    const rpc = yield* httpClient(url)
+    const rpc = yield* workspaceClient(url)
     const saved = yield* rpc.GetThread({ id })
 
     yield* rpc.SubmitThreadInput({
@@ -564,7 +521,7 @@ const settingsAcrossRestarts = Effect.gen(function* () {
       text: 'Ask me for a color.',
     })
 
-    yield* watch(url, id, authorization).pipe(
+    yield* watch(url, id).pipe(
       Stream.filter(({ status }) => status === 'Waiting'),
       Stream.runHead,
     )
@@ -573,13 +530,11 @@ const settingsAcrossRestarts = Effect.gen(function* () {
   }).pipe(Effect.scoped)
 
   const { url } = yield* serve()
-  const rpc = yield* httpClient(url)
+  const rpc = yield* workspaceClient(url)
   const waitingUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
   const waiting = yield* rpc.GetThread({ id })
 
-  const retry = Effect.all({
-    unchanged: rpc.UpdateThreadSettings({ id, ...replacementSettings }).pipe(Effect.result),
-  })
+  const retry = rpc.UpdateThreadSettings({ id, ...replacementSettings }).pipe(Effect.result)
 
   const unlocked = yield* retry
   const locked = yield* withThreadLock(database, id, retry)
@@ -595,8 +550,8 @@ describe('thread settings across server restarts', () => {
   })
 
   test('accepts unchanged settings on an open run with or without a lock holder', () => {
-    expect(observed.unlocked.unchanged).toEqual(Result.succeed(undefined))
-    expect(observed.locked.unchanged).toEqual(Result.succeed(undefined))
+    expect(observed.unlocked).toEqual(Result.succeed(undefined))
+    expect(observed.locked).toEqual(Result.succeed(undefined))
   })
 
   test('rejects unsupported model, thinking, and speed without saving', () => {

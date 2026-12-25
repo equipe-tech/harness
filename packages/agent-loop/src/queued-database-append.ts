@@ -29,10 +29,6 @@ export const makeQueuedAppend = (
     const replies = new Map<Member, Exit.Exit<ReadonlyArray<AppendReceipt>, SqlError>>()
     const results = yield* writer.append(writes)
 
-    if (results.length !== writes.length) {
-      return yield* Effect.fail(lostWorkerError())
-    }
-
     for (const [index, member] of members.entries()) {
       const write = member.input
       const result = results[index]

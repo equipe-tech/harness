@@ -27,17 +27,17 @@ export const requirePrivateDirectory = Effect.fnUntraced(function* (path: string
   }
 })
 
+const openPrivate = (path: string, options: { readonly flag: 'r' | 'a'; readonly mode?: number }) =>
+  FileSystem.FileSystem.use((fs) => fs.open(path, { ...options, noFollow: true })).pipe(
+    Effect.catchIf(
+      ({ reason }) => reason._tag === 'BadResource' || reason._tag === 'PermissionDenied',
+      () => Effect.fail(new UntrustedServerFile({ path })),
+    ),
+  )
+
 export const readPrivateFile = (path: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    const file = yield* fs.open(path, { flag: 'r', noFollow: true }).pipe(
-      Effect.catchIf(
-        ({ reason }) => reason._tag === 'BadResource' || reason._tag === 'PermissionDenied',
-        () => Effect.fail(new UntrustedServerFile({ path })),
-      ),
-    )
-
+    const file = yield* openPrivate(path, { flag: 'r' })
     const info = yield* file.stat
 
     if (info.type !== 'File' || Number(info.size) > privateFileSize || !isPrivate(info)) {
@@ -51,15 +51,7 @@ export const readPrivateFile = (path: string) =>
 
 export const appendPrivateFile = (path: string, text: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    const file = yield* fs.open(path, { flag: 'a', mode: 0o600, noFollow: true }).pipe(
-      Effect.catchIf(
-        ({ reason }) => reason._tag === 'BadResource' || reason._tag === 'PermissionDenied',
-        () => Effect.fail(new UntrustedServerFile({ path })),
-      ),
-    )
-
+    const file = yield* openPrivate(path, { flag: 'a', mode: 0o600 })
     const info = yield* file.stat
 
     if (info.type !== 'File' || !isPrivate(info)) {

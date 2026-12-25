@@ -10,7 +10,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema } from 'effect'
+import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -26,7 +26,7 @@ import { quotaMoment, quotaTimestamp } from '../../settings/quota-window.ts'
 import { accountGuidance, checkoutFailureText } from '../checkout-failure.ts'
 import { inputRetry } from '../input-retry.ts'
 import { otherProviderModel, quotaPaused, usageLimitOwner } from '../quota-pause.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { quotaWindows } from './QuotaWindows.ts'
 
@@ -34,26 +34,14 @@ export class ChangeQuotaResume extends Command.Service<ChangeQuotaResume>()(
   'workspace/ChangeQuotaResume',
   { args: SetQuotaResume.fields, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.SetQuotaResume(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SetQuotaResume))
 }
 
 export class ContinueOnModel extends Command.Service<ContinueOnModel>()(
   'workspace/ContinueOnModel',
   { args: ContinueWithModel.fields, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.ContinueWithModel(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.ContinueWithModel))
 }
 
 const QuotaResumeProps = Schema.Struct({

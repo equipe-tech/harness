@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,13 +12,14 @@ import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 import {
   assistantText,
   hold,
-  responseEnded,
   loopScenario,
+  responseEnded,
+  runAndRead,
   scriptedProvider,
   signal,
   stop,
-  thread,
   testTool,
+  thread,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -32,17 +33,14 @@ const withDatabase = async <A>(
     marker: string,
   ) => Generator<Effect.Effect<unknown, unknown>, A, never>,
 ): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'agent-loop-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'agent-loop-'))
 
-  try {
-    return await Effect.runPromise(
-      Effect.fnUntraced(scenario)(join(directory, 'thread.sqlite'), join(directory, 'marker')).pipe(
-        Effect.timeout('30 seconds'),
-      ),
-    )
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  return await Effect.runPromise(
+    Effect.fnUntraced(scenario)(
+      join(directory.path, 'thread.sqlite'),
+      join(directory.path, 'marker'),
+    ).pipe(Effect.timeout('30 seconds')),
+  )
 }
 
 test('commits cancellation before tool results and keeps the run closed', async () => {
@@ -86,19 +84,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
 
     const after = scriptedProvider([stop])
 
-    const reopened = yield* loopScenario(
-      after.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const reopened = yield* loopScenario(after.layer, [], runAndRead, database)
 
     const cellId = events.find((event) => event._tag === 'CellStarted')?.cellId
 
@@ -312,63 +298,56 @@ test('delivers input queued before restart exactly once', async () => {
   ])
 })
 
-test.each([
-  { reason: 'Stop', boundary: { _tag: 'RunEnded' }, outcome: { _tag: 'Success' } },
-] as const)(
-  'recovers a committed $reason response without another model request',
-  async ({ reason, boundary, outcome }) => {
-    const before = scriptedProvider([
-      () => Stream.make(assistantText('saved'), responseEnded(reason)),
-    ])
+test('recovers a committed Stop response without another model request', async () => {
+  const before = scriptedProvider([() => Stream.make(assistantText('saved'), responseEnded())])
 
-    const after = scriptedProvider([stop])
+  const after = scriptedProvider([stop])
 
-    const { events, result } = await withDatabase(function* (database) {
-      yield* loopScenario(
-        before.layer,
-        [],
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
+  const { events, result } = await withDatabase(function* (database) {
+    yield* loopScenario(
+      before.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
 
-          yield* loop.submit(thread, 'answer', 'Interrupt')
+        yield* loop.submit(thread, 'answer', 'Interrupt')
 
-          yield* Effect.result(loop.run(thread))
-        }),
-        database,
+        yield* Effect.result(loop.run(thread))
+      }),
+      database,
+    )
+
+    using sqlite = new Database(database)
+
+    sqlite.run(`
+      DELETE FROM thread_events WHERE sequence > (
+        SELECT MAX(sequence) FROM thread_events WHERE json_extract(payload, '$._tag') = 'ResponseEnded'
       )
+    `)
 
-      using sqlite = new Database(database)
+    return yield* loopScenario(
+      after.layer,
+      [],
+      Effect.gen(function* () {
+        const loop = yield* AgentLoop
+        const store = yield* ThreadStore
 
-      sqlite.run(`
-        DELETE FROM thread_events WHERE sequence > (
-          SELECT MAX(sequence) FROM thread_events WHERE json_extract(payload, '$._tag') = 'ResponseEnded'
-        )
-      `)
+        const result = yield* Effect.result(loop.run(thread))
 
-      return yield* loopScenario(
-        after.layer,
-        [],
-        Effect.gen(function* () {
-          const loop = yield* AgentLoop
-          const store = yield* ThreadStore
+        return { result, events: yield* store.read(thread) }
+      }),
+      database,
+    )
+  })
 
-          const result = yield* Effect.result(loop.run(thread))
+  expect(after.requests).toHaveLength(0)
+  expect(result).toMatchObject({ _tag: 'Success' })
 
-          return { result, events: yield* store.read(thread) }
-        }),
-        database,
-      )
-    })
-
-    expect(after.requests).toHaveLength(0)
-    expect(result).toMatchObject(outcome)
-
-    expect(events.slice(-2)).toMatchObject([
-      { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
-      { ...boundary, runId: before.requestAt(0).runId },
-    ])
-  },
-)
+  expect(events.slice(-2)).toMatchObject([
+    { _tag: 'ResponseEnded', responseId: before.requestAt(0).responseId },
+    { _tag: 'RunEnded', runId: before.requestAt(0).runId },
+  ])
+})
 
 test('keeps queued follow-up input out of a resumed run', async () => {
   const observed = await withDatabase(function* (database) {
@@ -397,19 +376,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
     const after = scriptedProvider([stop, stop])
 
-    const events = yield* loopScenario(
-      after.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const events = yield* loopScenario(after.layer, [], runAndRead, database)
 
     return { queued, events, initialRun: before.requestAt(0).runId, after }
   })
@@ -592,19 +559,7 @@ const recoverAfterCrash = () =>
       }),
     ]
 
-    const recovered = yield* loopScenario(
-      provider.layer,
-      tools,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const recovered = yield* loopScenario(provider.layer, tools, runAndRead, database)
 
     const markerAfterRecovery = yield* Effect.promise(() => readFile(marker, 'utf8'))
 

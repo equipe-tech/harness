@@ -28,25 +28,28 @@ import {
 import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { makeLogSearch } from './thread-log.ts'
 import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error.ts'
-import { ToolFailure } from './tool-registry.ts'
+import { toolFailureOr } from './tool-registry.ts'
+import type { ToolFailure } from './tool-registry.ts'
 
-export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
+export {
+  threadWaitSequences,
+  workspaceWaitIndex,
+  workspaceWaitSequences,
+} from './workspace-thread-waits.ts'
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 
-export { deliverySettlement } from './thread-event-filters.ts'
-
-export { workspaceStateTriggers } from './thread-workspace-state.ts'
+export { deliverySettlement, receiptEvent } from './thread-event-filters.ts'
 
 export { latestThreadAccount } from './event-schema.ts'
 
 export { isReaderAdmissionFailure, ThreadStoreError }
 
-export { lifecycleEvent, readSavedHistory }
+export { lifecycleEvent, readHistoryRows, readSavedHistory }
+
+export type { SavedRow }
 
 export { collectLog } from './thread-log.ts'
-
-export { clipExcerpt, outcomeStatus } from './event-text.ts'
 
 export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
 
@@ -226,7 +229,7 @@ export const archiveHistory = (sql: SqlClient.SqlClient) => {
       WHERE thread_id IN ${sql.in(ids)} AND ${receiptEvent(sql)}
         AND json_extract(payload, '$._tag') = 'InputQueued'
         AND json_extract(payload, '$.delivery') = 'FollowUp'
-        AND json_type(payload, '$.background') IN ('true', 'array')
+        AND json_type(payload, '$.background') = 'array'
         AND NOT EXISTS (
           SELECT 1 FROM thread_events settled
           WHERE settled.thread_id = queued.thread_id AND settled.sequence > queued.sequence
@@ -340,11 +343,7 @@ const makeStore = (
   return ThreadStore.of({
     evidence: (id, events, from, through) =>
       loadEvidence(sql, id, events, from, through, filename).pipe(
-        Effect.mapError((error) =>
-          error._tag === 'ToolFailure'
-            ? error
-            : new ToolFailure({ message: 'Could not read retained output.' }),
-        ),
+        Effect.mapError(toolFailureOr('Could not read retained output.')),
       ),
     searchLog: makeLogLookup(sql, database?.writer.sql ?? sql, filename, search),
     readLog: makeLogReader(sql, filename),

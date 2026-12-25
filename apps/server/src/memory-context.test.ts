@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ContextExperiments } from '@harness/agent-loop/context-memory'
 import { ProviderError } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
@@ -53,8 +52,7 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
       ),
     )
 
-    const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
-    const { memory } = catalog
+    const { memory } = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
     const loop = Context.get(services, AgentLoop)
     const store = Context.get(services, ThreadStore)
 
@@ -70,7 +68,7 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
           ),
         )
 
-    return { store, id, memory, catalog, cwd, save, send, database }
+    return { store, id, memory, cwd, save, send, database }
   })
 
 const compactOrders = (store: ThreadStore['Service'], id: ThreadId) =>
@@ -138,7 +136,7 @@ test('the default request includes approved notes but never restores old message
 
       const request = provider.requestAt(0)
 
-      expect(request.memory).toMatchObject({ preferences: 1, decisions: 1, sources: 0 })
+      expect(request.memory).toMatchObject({ preferences: 1, decisions: 1 })
 
       expect(request.messages[0]).toMatchObject({
         _tag: 'RunNote',
@@ -217,18 +215,6 @@ test('the context meter includes approved notes only while enabled and keeps the
     }).pipe(Effect.timeout('10 seconds')),
   ))
 
-const historyExperiment = (provider: ReturnType<typeof scriptedProvider>) =>
-  Effect.map(runtime(provider), (services) => ({
-    ...services,
-    send: (text: string) =>
-      services.send(text).pipe(
-        Effect.provideService(ContextExperiments, {
-          adaptiveCompaction: false,
-          reinsertHistory: true,
-        }),
-      ),
-  }))
-
 test('saved context only reaches model requests, with stable prefixes and no replay of forgotten records', () =>
   run(
     Effect.gen(function* () {
@@ -242,7 +228,7 @@ test('saved context only reaches model requests, with stable prefixes and no rep
       const initial = provider.requestAt(0)
 
       expect(initial.systemPrompt).toBe('Stable prompt')
-      expect(initial.memory).toMatchObject({ preferences: 1, decisions: 0, sources: 0 })
+      expect(initial.memory).toMatchObject({ preferences: 1, decisions: 0 })
       expect(JSON.stringify(initial.messages)).toContain('Prefer metric units')
 
       const decision = yield* save({
@@ -256,7 +242,7 @@ test('saved context only reaches model requests, with stable prefixes and no rep
 
       const second = provider.requestAt(1)
 
-      expect(second.memory).toMatchObject({ preferences: 1, decisions: 1, sources: 0 })
+      expect(second.memory).toMatchObject({ preferences: 1, decisions: 1 })
       expect(second.messages.slice(1, initial.messages.length)).toEqual(initial.messages.slice(1))
       expect(JSON.stringify(second.messages[0])).toContain('Limit blocks to 50 cm.')
 
@@ -264,7 +250,7 @@ test('saved context only reaches model requests, with stable prefixes and no rep
 
       const third = provider.requestAt(2)
 
-      expect(third.memory).toMatchObject({ preferences: 1, decisions: 1, sources: 0 })
+      expect(third.memory).toMatchObject({ preferences: 1, decisions: 1 })
       expect(third.messages.slice(0, second.messages.length)).toEqual([...second.messages])
 
       expect(
@@ -299,7 +285,6 @@ test('saved context only reaches model requests, with stable prefixes and no rep
       expect(provider.requestAt(4).memory).toMatchObject({
         preferences: 1,
         decisions: 1,
-        sources: 0,
       })
 
       yield* memory.update({ project: cwd, version: on.version, change: { _tag: 'Clear' } })
@@ -332,38 +317,11 @@ test('the request carries complete approved notes within its budget and points t
       const request = provider.requestAt(0)
       const note = request.messages[0]
 
-      expect(request.memory).toMatchObject({ preferences: 4, decisions: 0, sources: 0 })
+      expect(request.memory).toMatchObject({ preferences: 4, decisions: 0 })
       expect(request.memory?.characters).toBeLessThanOrEqual(6000)
       expect(request.memory?.characters).toBe(JSON.stringify(note).length + 1)
       expect(note?._tag === 'RunNote' && note.text).toContain('tools.recall({memory:{}})')
       expect(note?._tag === 'RunNote' && note.text.split(JSON.stringify(text))).toHaveLength(5)
-    }),
-  ))
-
-test('an explicit look back after a cut reads the exact accepted correction and keeps the original text out of the summary', () =>
-  run(
-    Effect.gen(function* () {
-      const provider = scriptedProvider([stop, stop], models)
-      const { store, id, send } = yield* historyExperiment(provider)
-
-      yield* compactOrders(store, id)
-
-      yield* send('Check the saffron color.')
-
-      expect(provider.requestAt(0).memory).toBeUndefined()
-
-      yield* send('What did we decide about saffron before?')
-
-      const request = provider.requestAt(1)
-
-      expect(request.memory).toMatchObject({ sources: 1 })
-      expect(request.messages[0]).toEqual({ _tag: 'RunNote', text: 'Prior orders omitted.' })
-      expect(JSON.stringify(request.messages.at(-2))).toContain('51 crates')
-
-      expect(request.messages.at(-1)).toMatchObject({
-        _tag: 'UserMessage',
-        text: 'What did we decide about saffron before?',
-      })
     }),
   ))
 

@@ -1,3 +1,5 @@
+import { Equal } from 'effect'
+
 import {
   arrows,
   characterDeletions,
@@ -56,14 +58,6 @@ const filesOf = (transfer: DataTransfer | null) => [...(transfer?.files ?? [])]
 
 const collapsed = (range: TextRange) => range.start === range.end
 
-const sameCaret = (first: FieldCaret | undefined, second: FieldCaret) =>
-  first === second ||
-  (first !== undefined &&
-    first !== null &&
-    second !== null &&
-    first.start === second.start &&
-    first.end === second.end)
-
 export const attachChipField = <T, R>(
   node: HTMLElement,
   initial: ChipText<T>,
@@ -109,7 +103,7 @@ export const attachChipField = <T, R>(
     document.activeElement === node ? { start: selection.start, end: selection.end } : null
 
   const tell = (caret: FieldCaret) => {
-    if (!sameCaret(reported, caret)) {
+    if (!Equal.equals(reported, caret)) {
       reported = caret
 
       options.moved(caret)

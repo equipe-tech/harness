@@ -110,11 +110,8 @@ export interface WorkspaceState {
   readonly cursor: WorkspaceCursor | undefined
 }
 
-const isCursor = Schema.is(WorkspaceCursor)
-const isFrame = Schema.is(WireWorkspace)
 const sameCursor = Schema.toEquivalence(WorkspaceCursor)
 const sameThread = Schema.toEquivalence(ThreadSummary)
-const sameThreads = Schema.toEquivalence(Workspace.fields.threads)
 const diffThreads = TextDiff.diffWith(sameThread)
 
 const follows = (from: WorkspaceCursor, cursor: WorkspaceCursor) =>
@@ -167,38 +164,6 @@ export const threadDelta = (before: Workspace['threads'], after: Workspace['thre
   }
 
   return { threads, indices, removals: [...removed] }
-}
-
-export const makeWorkspaceFrame = (
-  previous: WorkspaceState | undefined,
-  workspace: Workspace,
-  cursor: WorkspaceCursor,
-): WireWorkspace => {
-  const snapshot: WireWorkspace = { ...workspace, sync: { _tag: 'Snapshot', cursor } }
-
-  if (previous === undefined || !isCursor(previous.cursor)) {
-    return snapshot
-  }
-
-  const from = previous.cursor
-
-  if (sameCursor(from, cursor) && sameThreads(previous.workspace.threads, workspace.threads)) {
-    return { ...workspace, threads: [], sync: { _tag: 'Synchronized', cursor } }
-  }
-
-  if (!follows(from, cursor)) {
-    return snapshot
-  }
-
-  const delta = threadDelta(previous.workspace.threads, workspace.threads)
-
-  if (delta === undefined) {
-    return snapshot
-  }
-
-  const { threads, indices, removals } = delta
-
-  return { ...workspace, threads, sync: { _tag: 'Delta', from, cursor, indices, removals } }
 }
 
 const insertThreads = (
@@ -267,10 +232,6 @@ const reconcileThreads = (
 ): Workspace['threads'] | undefined => {
   const retained = new Map(before.map((row) => [row.id, row]))
 
-  if (retained.size !== before.length) {
-    return
-  }
-
   const removals = delta === undefined ? [] : delta.removals
   const seen = removeThreads(retained, removals, allowAbsentRemovals)
 
@@ -307,7 +268,7 @@ const acceptsSync = (held: WorkspaceCursor | undefined, sync: typeof WorkspaceSy
     )
   }
 
-  if (!isCursor(held)) {
+  if (held === undefined) {
     return false
   }
 
@@ -338,10 +299,6 @@ const reconstructWorkspace = (
   frame: WireWorkspace,
   allowAbsentRemovals: boolean,
 ): WorkspaceState | undefined => {
-  if (!isFrame(frame)) {
-    return
-  }
-
   const { sync, ...workspace } = frame
 
   if (sync !== undefined && !acceptsSync(previous?.cursor, sync)) {

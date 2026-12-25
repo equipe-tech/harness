@@ -5,6 +5,8 @@ import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { ReturnFocus } from '#components/ReturnFocus'
+
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { KeepWorkFocus, WorkBlock } from './WorkBlock.ts'
@@ -20,6 +22,7 @@ const scene = (work: Work, display: WorkDisplay = 'Recent') =>
     display,
   }).expectMount(KeepWorkFocus())
 
+const rangeFocus = ReturnFocus({ container: '.work', target: '.work-summary' })
 const list = HtmlLocator.role('list', { name: 'Steps' })
 const row = Locator.inside(list, HtmlLocator.role('listitem'))
 const summary = HtmlLocator.role('button', { name: /^\d+ calls? ·/u })
@@ -73,6 +76,7 @@ test('previews the latest six steps and keeps every step visible after a manual 
   expect(rows()).toEqual(recent)
 
   view
+    .expectMount(rangeFocus)
     .expect(HtmlLocator.role('button', { name: /1 failed/u }))
     .toExist()
     .click(HtmlLocator.role('button', { name: /show all/iu }))
@@ -138,7 +142,10 @@ test('a manual expansion does not override a different display setting', () => {
 
   expect(view.all(row)).toHaveLength(7)
 
-  view.expectMount(FollowWorkSteps()).props((props) => ({ ...props, display: 'Recent' }))
+  view
+    .expectMount(FollowWorkSteps())
+    .expectMount(rangeFocus)
+    .props((props) => ({ ...props, display: 'Recent' }))
 
   expect(view.all(row)).toHaveLength(6)
 
@@ -159,7 +166,11 @@ test('full display follows all steps and lets the reader switch to the latest si
 
   const view = scene({ ...live, steps }, 'Full')
 
-  view.expectMount(FollowWorkSteps()).expect(list).toHaveAttribute('tabindex', '0')
+  view
+    .expectMount(FollowWorkSteps())
+    .expectMount(rangeFocus)
+    .expect(list)
+    .toHaveAttribute('tabindex', '0')
 
   expect(view.all(row)).toHaveLength(8)
 

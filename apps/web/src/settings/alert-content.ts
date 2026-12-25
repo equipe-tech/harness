@@ -56,7 +56,7 @@ export const alertDetail = (
   return excerpt
 }
 
-export const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
+const labelText = (value: string) => value.replaceAll(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim()
 
 export const alertText = (content: AlertContent, excerpt: string | null) => {
   const { alert, status, level, projectName, title } = content

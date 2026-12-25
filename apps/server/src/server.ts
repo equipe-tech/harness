@@ -1,3 +1,5 @@
+import { basename } from 'node:path'
+
 import { BunHttpServer } from '@effect/platform-bun'
 import { GitHubStatus } from '@harness/contracts/github-connection'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
@@ -43,7 +45,8 @@ import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
-import { browserAssets } from './web-assets.ts'
+import { webAssetResponse } from './web-asset.ts'
+import { browserAssets, staticAssets } from './web-assets.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -64,27 +67,12 @@ const headers = {
 const revalidatedAssets = new Set([
   '/main.js',
   '/dither-worker.js',
-  '/tokens.css',
-  '/styles.css',
-  '/sidebar-drag.css',
-  '/sidebar-selection.css',
-  '/bulk-threads.css',
-  '/inbox.css',
-  '/lifecycle-views.css',
-  '/lifecycle-actions.css',
-  '/completion-policy.css',
-  '/mermaid.css',
-  '/math.css',
-  '/pull-request.css',
-  '/message-file.css',
-  '/geist.woff2',
-  '/geist-mono.woff2',
-  '/grain.svg',
-  '/favicon.svg',
+  '/highlight-worker.js',
+  ...staticAssets.map((path) => `/${basename(path)}`),
 ])
 
 const responseHeaders = (method: string, path: string, status: number) => {
-  if (method !== 'GET' || status !== 200) {
+  if ((method !== 'GET' && method !== 'HEAD') || (status !== 200 && status !== 304)) {
     return headers
   }
 
@@ -147,7 +135,7 @@ type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
 const scriptRoute = (
   client: BrowserAssets['scripts'],
-  name: '/main.js' | '/dither-worker.js' | '/chunks/:name',
+  name: '/main.js' | '/dither-worker.js' | '/highlight-worker.js' | '/chunks/:name',
 ) =>
   HttpRouter.add(
     'GET',
@@ -159,18 +147,19 @@ const scriptRoute = (
 
       return script === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(script))
+        : webAssetResponse(script, request)
     }),
   )
 
 const pages = (sessions: BrowserSessions | undefined, { scripts, file }: BrowserAssets) => {
   const fileResponse = (path: string) =>
-    Effect.sync(() => {
-      const asset = file(path)
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const asset = yield* file(path)
 
       return asset === undefined
         ? HttpServerResponse.empty({ status: 404 })
-        : HttpServerResponse.fromWeb(new Response(asset))
+        : webAssetResponse(asset, request)
     })
 
   return Layer.mergeAll(
@@ -185,24 +174,9 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
         ),
     scriptRoute(scripts, '/main.js'),
     scriptRoute(scripts, '/dither-worker.js'),
+    scriptRoute(scripts, '/highlight-worker.js'),
     scriptRoute(scripts, '/chunks/:name'),
-    HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
-    HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
-    HttpRouter.add('GET', '/sidebar-drag.css', fileResponse('src/sidebar-drag.css')),
-    HttpRouter.add('GET', '/sidebar-selection.css', fileResponse('src/sidebar-selection.css')),
-    HttpRouter.add('GET', '/bulk-threads.css', fileResponse('src/bulk-threads.css')),
-    HttpRouter.add('GET', '/inbox.css', fileResponse('src/inbox.css')),
-    HttpRouter.add('GET', '/lifecycle-views.css', fileResponse('src/lifecycle-views.css')),
-    HttpRouter.add('GET', '/lifecycle-actions.css', fileResponse('src/lifecycle-actions.css')),
-    HttpRouter.add('GET', '/completion-policy.css', fileResponse('src/completion-policy.css')),
-    HttpRouter.add('GET', '/mermaid.css', fileResponse('src/mermaid.css')),
-    HttpRouter.add('GET', '/math.css', fileResponse('src/math.css')),
-    HttpRouter.add('GET', '/pull-request.css', fileResponse('src/pull-request.css')),
-    HttpRouter.add('GET', '/message-file.css', fileResponse('src/message-file.css')),
-    HttpRouter.add('GET', '/geist.woff2', fileResponse('assets/geist.woff2')),
-    HttpRouter.add('GET', '/geist-mono.woff2', fileResponse('assets/geist-mono.woff2')),
-    HttpRouter.add('GET', '/grain.svg', fileResponse('assets/grain.svg')),
-    HttpRouter.add('GET', '/favicon.svg', fileResponse('assets/favicon.svg')),
+    ...staticAssets.map((path) => HttpRouter.add('GET', `/${basename(path)}`, fileResponse(path))),
   )
 }
 
@@ -307,7 +281,12 @@ export const serveWorkspace = (options: ServeOptions) =>
   Effect.gen(function* () {
     const limits = {
       maxRequestBodySize: Math.ceil((attachmentSizeLimit * 4) / 3) + 64 * 1024,
-      websocket: { maxPayloadLength: 64 * 1024, highWaterMark: 128 * 1024 },
+      websocket: {
+        maxPayloadLength: 64 * 1024,
+        highWaterMark: 128 * 1024,
+        perMessageDeflate: true,
+        compressionThreshold: 16 * 1024,
+      },
       gracefulShutdownTimeout: '1 second',
     } as const
 

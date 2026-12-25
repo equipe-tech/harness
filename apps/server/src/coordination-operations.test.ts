@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
@@ -10,7 +11,9 @@ import {
   trackThreadRun,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import { SqlClient, Statement } from 'effect/sql'
 
+import { recordPlans, threadScans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
@@ -200,6 +203,18 @@ test('reports only caller request progress, never questions, notifications or la
         origin: { thread, request: InputId.make('request-' + id), kind },
       })
 
+      const asked = (id: string) => ({
+        _tag: 'ThreadRequested' as const,
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('send-' + id),
+        request: InputId.make('request-' + id),
+        target,
+        text: 'Private prompt',
+        notify: false,
+      })
+
+      yield* store.appendBatch(source, [asked('job'), asked('next')])
+
       yield* store.appendBatch(target, [
         queued('other', peer),
         queued('notice', source, 'Outcome'),
@@ -208,7 +223,11 @@ test('reports only caller request progress, never questions, notifications or la
         queued('next'),
       ])
 
-      const status = call('thread_status', { threads: [target] })
+      const { transformer, plans } = recordPlans()
+
+      const status = call('thread_status', { threads: [target] }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, transformer),
+      )
 
       const expected = (state: string, progress: string) => ({
         threads: [
@@ -255,6 +274,8 @@ test('reports only caller request progress, never questions, notifications or la
 
       const next = RunId.make('next-run')
 
+      yield* store.append(source, asked('withdrawn'))
+
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: InputId.make('next'), runId: next },
         { _tag: 'RunPaused', runId: next, reason: 'StreamFailed', message: 'Private failure' },
@@ -275,6 +296,66 @@ test('reports only caller request progress, never questions, notifications or la
           },
         ],
       })
+
+      const plan = yield* Effect.flatMap(SqlClient.SqlClient, plans).pipe(
+        Effect.provide(threadDatabaseReader(database)),
+      )
+
+      expect(plan.join('\n')).toContain('thread_events_requests')
+      expect(threadScans(plan)).toEqual([])
+    }),
+  ))
+
+test('reports a request that is sent and delivered while its target is being read', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, call, store } = yield* fixture
+      const request = InputId.make('late')
+      let sent = false
+
+      const deliver = Effect.gen(function* () {
+        yield* store.append(source, {
+          _tag: 'ThreadRequested',
+          runId: RunId.make('sender'),
+          toolCallId: ToolCallId.make('send'),
+          request,
+          target,
+          text: 'Private task',
+          notify: false,
+        })
+
+        yield* store.append(target, {
+          _tag: 'InputQueued',
+          inputId: request,
+          text: 'Private task',
+          delivery: 'FollowUp',
+          attachments: [],
+          mentions: [],
+          origin: { thread: source, request, kind: 'Request' },
+        })
+      })
+
+      const deliverDuringRead: Statement.Transformer = (statement) => {
+        if (sent || !statement.compile()[0].includes("'InputWithdrawn'")) {
+          return Effect.succeed(statement)
+        }
+
+        sent = true
+
+        return deliver.pipe(
+          Effect.provideService(Statement.CurrentTransformer, undefined),
+          Effect.orDie,
+          Effect.as(statement),
+        )
+      }
+
+      expect(
+        yield* call('thread_status', { threads: [target] }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, deliverDuringRead),
+        ),
+      ).toMatchObject({ threads: [{ requests: [{ request: 'late', status: 'queued' }] }] })
+
+      expect(sent).toBe(true)
     }),
   ))
 

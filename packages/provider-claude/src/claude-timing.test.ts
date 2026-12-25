@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
-import { Deferred, Effect, Layer, Stream } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -11,36 +9,27 @@ import {
   outcome,
   readEvents,
   request,
+  streamPlatform,
   stubLayer,
   toolResponse,
   user,
 } from './provider-claude.fixture.ts'
 
-const timedStub = (frame: (line: string) => Stream.Stream<string>) => {
-  const platform = Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-      ChildProcessSpawner.make((command) =>
-        spawner.spawn(command).pipe(
-          Effect.map((child) =>
-            ChildProcessSpawner.makeHandle({
-              ...child,
-              stdout: child.stdout.pipe(
-                Stream.decodeText(),
-                Stream.splitLines,
-                Stream.flatMap(frame),
-                Stream.map((line) => `${line}\n`),
-                Stream.encodeText,
-              ),
-            }),
-          ),
+const timedStub = (frame: (line: string) => Stream.Stream<string>) =>
+  stubLayer(
+    {},
+    streamPlatform((child) =>
+      Effect.succeed(
+        child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.flatMap(frame),
+          Stream.map((line) => `${line}\n`),
+          Stream.encodeText,
         ),
       ),
     ),
-  ).pipe(Layer.provideMerge(BunServices.layer))
-
-  return stubLayer({}, platform)
-}
+  )
 
 const serialHandoff = Effect.gen(function* () {
   const first = request([user('serial')])

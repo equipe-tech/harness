@@ -64,7 +64,6 @@ export type ProviderAccount = {
 
 export type AccountSignInPrompt = {
   readonly url: string
-  readonly code?: string | undefined
 }
 
 export interface ProviderAccountControl {
@@ -114,7 +113,6 @@ export type ModelRequest = ModelConfiguration & {
     readonly characters: number
     readonly preferences: number
     readonly decisions: number
-    readonly sources: number
   }
   readonly messages: ReadonlyArray<ModelMessage>
   readonly readAttachment?: ReadAttachment | undefined

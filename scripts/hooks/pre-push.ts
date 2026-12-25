@@ -1,26 +1,8 @@
 import { $ } from 'bun'
 
+import { passed, reportChecks, runCheck } from '../captured-checks.ts'
+
 const zeroOid = '0000000000000000000000000000000000000000'
-
-type RefUpdate = {
-  readonly localRef: string
-  readonly localOid: string
-  readonly remoteRef: string
-  readonly remoteOid: string
-}
-
-const parseRefUpdates = (text: string): ReadonlyArray<RefUpdate> =>
-  text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .flatMap((line) => {
-      const [localRef, localOid, remoteRef, remoteOid] = line.split(/\s+/u)
-
-      return localRef && localOid && remoteRef && remoteOid
-        ? [{ localRef, localOid, remoteRef, remoteOid }]
-        : []
-    })
 
 const readOption = (prefix: string): string => {
   const match = process.argv.slice(2).find((arg) => arg.startsWith(prefix))
@@ -31,54 +13,8 @@ const readOption = (prefix: string): string => {
 const fromRefArg = readOption('--from-ref=') || (process.env.HK_FROM_REF ?? '').trim()
 const toRefArg = readOption('--to-ref=') || (process.env.HK_TO_REF ?? '').trim()
 
-const readStdin = (): Promise<string> =>
-  new Promise((resolve) => {
-    const chunks: Array<Buffer> = []
-    let settled = false
-
-    const finish = (text: string) => {
-      if (settled) {
-        return
-      }
-
-      settled = true
-
-      clearTimeout(timer)
-
-      process.stdin.removeListener('data', onData)
-
-      process.stdin.removeListener('end', onEnd)
-
-      process.stdin.pause()
-
-      resolve(text)
-    }
-
-    const onData = (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
-    }
-
-    const onEnd = () => {
-      finish(Buffer.concat(chunks).toString('utf8'))
-    }
-
-    const timer = setTimeout(() => {
-      finish(Buffer.concat(chunks).toString('utf8'))
-    }, 100)
-
-    process.stdin.on('data', onData)
-
-    process.stdin.on('end', onEnd)
-
-    process.stdin.resume()
-  })
-
-const readPushedRefs = async (): Promise<ReadonlyArray<RefUpdate>> => {
-  if (toRefArg !== '' || process.stdin.isTTY) {
-    return []
-  }
-
-  return parseRefUpdates(await readStdin())
+if (toRefArg === zeroOid) {
+  process.exit(0)
 }
 
 const resolveCommit = async (ref: string): Promise<string> => {
@@ -105,28 +41,13 @@ if (toRefArg !== '') {
   }
 }
 
-const pushedRefs = (await readPushedRefs()).filter((ref) => ref.localOid !== zeroOid)
-
-const mismatchedRef = pushedRefs.find((ref) => ref.localOid !== head)
-
-if (mismatchedRef !== undefined) {
-  console.error(
-    `Refusing to validate pre-push: pushing ${mismatchedRef.localRef} (${mismatchedRef.localOid.slice(0, 8)}) while HEAD is ${head.slice(0, 8)}. Check out the branch being pushed first.`,
-  )
-
-  process.exit(1)
-}
-
 const mergeBase = await $`git merge-base HEAD origin/next`.quiet().nothrow()
 
 const mergeBaseSha = mergeBase.exitCode === 0 ? mergeBase.text().trim() : ''
 
 const fromOid = await resolveCommit(fromRefArg)
 
-const singleRemoteBase =
-  pushedRefs.length === 1 && pushedRefs[0]?.remoteOid !== zeroOid ? pushedRefs[0]?.remoteOid : ''
-
-const candidateBase = fromOid || singleRemoteBase || mergeBaseSha
+const candidateBase = fromOid || mergeBaseSha
 const selectBase = candidateBase !== '' && candidateBase !== head ? candidateBase : ''
 const range = mergeBaseSha !== '' ? `${mergeBaseSha}..HEAD` : 'HEAD'
 
@@ -150,32 +71,18 @@ const environment = {
   ...(selectBase !== '' && { SELECT_BASE_SHA: selectBase }),
 }
 
-const runCheck = async (command: ReadonlyArray<string>) => {
-  const child = Bun.spawn([...command], { env: environment, stdout: 'pipe', stderr: 'pipe' })
-
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-
-  return { command: command.join(' '), output: `${stdout}${stderr}`, exitCode }
-}
-
 const results: Array<Awaited<ReturnType<typeof runCheck>>> = []
 
 for (const stage of stages) {
-  results.push(...(await Promise.all(stage.map(runCheck))))
-}
+  results.push(
+    ...(await Promise.all(
+      stage.map((command) => runCheck(command.join(' '), command, { env: environment })),
+    )),
+  )
 
-for (const result of results) {
-  console.log(`${result.exitCode === 0 ? 'ok  ' : 'FAIL'} ${result.command}`)
-
-  if (result.exitCode !== 0) {
-    console.log(result.output)
+  if (!passed(results)) {
+    break
   }
 }
 
-if (results.some((result) => result.exitCode !== 0)) {
-  process.exit(1)
-}
+reportChecks(results)

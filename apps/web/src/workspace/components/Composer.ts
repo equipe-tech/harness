@@ -6,13 +6,13 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
@@ -22,7 +22,7 @@ import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
-import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
@@ -43,29 +43,15 @@ export class SendThreadInput extends Command.Service<SendThreadInput>()(
     error: WorkspaceError,
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.SubmitThreadInput(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.SubmitThreadInput))
 }
 
 export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
   'workspace/CancelThreadRun',
   { args: { id: ThreadId, runId: RunId }, error: WorkspaceError },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) => client.CancelThreadRun(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.CancelThreadRun))
 }
-
-type IconName = Parameters<typeof icon>[1]
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),
@@ -84,10 +70,8 @@ export type ImageControls<M> = {
   readonly draggedOut: M
 }
 
-export const fieldDrop = <M>(controls: ImageControls<M>) =>
-  controls.accepting
-    ? { draggedIn: controls.draggedIn, draggedOut: controls.draggedOut, images: controls.images }
-    : undefined
+export const acceptedImages = <M>(controls: ImageControls<M>) =>
+  controls.accepting ? controls.images : undefined
 
 const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
   controls === undefined
@@ -195,16 +179,35 @@ type Send = {
   readonly disabled: boolean
 }
 
-export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+type SubmitLook = {
+  readonly look: string
+  readonly label: string
+  readonly busyLabel: string
+  readonly name: IconName
+}
+
+const submitButton = <M>(
+  h: Html.H<M>,
+  { sending, disabled }: Send,
+  { look, label, busyLabel, name }: SubmitLook,
+) =>
   h.button
-    .class(buttonClass({ iconOnly: true }), 'send')
+    .class(buttonClass({ iconOnly: true }), look)
     .attrs({
       type: 'submit',
-      'aria-label': send.sending ? 'Sending message' : 'Send message',
-      'aria-busy': `${send.sending}`,
+      'aria-label': sending ? busyLabel : label,
+      'aria-busy': `${sending}`,
     })
-    .disabled(send.disabled)
-    .children(icon(h, 'send'))
+    .disabled(disabled)
+    .children(icon(h, name))
+
+export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+  submitButton(h, send, {
+    look: 'send',
+    label: 'Send message',
+    busyLabel: 'Sending message',
+    name: 'send',
+  })
 
 type Stop<M> = {
   readonly stopping: boolean
@@ -228,15 +231,12 @@ const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
     .children(icon(h, 'stop'))
 
 const continueButton = <M>(h: Html.H<M>, send: Send) =>
-  h.button
-    .class(buttonClass({ iconOnly: true }), 'send continue')
-    .attrs({
-      type: 'submit',
-      'aria-label': send.sending ? 'Continuing run' : 'Continue run',
-      'aria-busy': `${send.sending}`,
-    })
-    .disabled(send.disabled)
-    .children(icon(h, 'play'))
+  submitButton(h, send, {
+    look: 'send continue',
+    label: 'Continue run',
+    busyLabel: 'Continuing run',
+    name: 'play',
+  })
 
 type Frame<M, R, S> = {
   readonly recovery?: View.Content<M, R> | undefined
@@ -363,13 +363,13 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
     submit: undefined,
     raised: [
       chipEditor(h, {
-        message: { text: thread.draft ?? '', mentions: [] },
+        message: { text: '', mentions: [] },
         placeholder: '',
         readOnly: true,
         edit: undefined,
         moved: undefined,
         submit: undefined,
-        drop: undefined,
+        images: undefined,
         drawer: undefined,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [
@@ -407,7 +407,7 @@ const liveComposer = <M, R>(
         edit: controls.edit,
         moved: controls.moved,
         submit: controls.submit,
-        drop: fieldDrop(controls.images),
+        images: acceptedImages(controls.images),
         drawer: fieldDrawer(h, controls.drawer),
         keys: controls.keys,
         autofocusKey: thread.id,

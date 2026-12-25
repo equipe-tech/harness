@@ -29,7 +29,7 @@ const Fixture = Html.component({
         edit: undefined,
         moved: undefined,
         submit: undefined,
-        drop: undefined,
+        images: undefined,
         drawer: undefined,
       }),
       h.button

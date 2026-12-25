@@ -3,12 +3,19 @@ import { dirname, join } from 'node:path'
 import { Data, Effect, FileSystem } from 'effect'
 
 import { within } from './checkout-access.ts'
+import { optionalInfo } from './optional-path.ts'
 import { requirePrivateDirectory } from './private-file.ts'
 
 export class UnverifiedBackup extends Data.TaggedError('UnverifiedBackup') {}
 
 export const requireMatch = (matches: boolean) =>
   matches ? Effect.void : Effect.fail(new UnverifiedBackup())
+
+const stagePrefix = '.harness-stage-'
+const transferPrefix = '.harness-transfer-'
+
+export const isBackupDirectory = (name: string) =>
+  /^\.harness-(?:stage-[a-zA-Z0-9]{6}|transfer-[0-9a-f]{64})$/u.test(name)
 
 const maxBytes = 128n * 1024n * 1024n
 
@@ -82,13 +89,7 @@ export const backupChanges = Effect.fnUntraced(function* (
 })
 
 const present = (fs: FileSystem.FileSystem, file: string) =>
-  fs.lstat(file).pipe(
-    Effect.as(true),
-    Effect.catchIf(
-      (error) => error.reason._tag === 'NotFound',
-      () => Effect.succeed(false),
-    ),
-  )
+  Effect.map(optionalInfo(fs, file), (info) => info !== undefined)
 
 type FileStep = {
   readonly name: string
@@ -136,7 +137,7 @@ export const backupFiles = (
   ) {
     const directory = yield* fs.makeTempDirectoryScoped({
       directory: dirname(real),
-      prefix: '.harness-stage-',
+      prefix: stagePrefix,
     })
 
     const names = files.flatMap(({ name, to }) => (to === 'deleted' ? [] : [name]))
@@ -153,7 +154,7 @@ export const backupFiles = (
   })
 
   const holdingArea = (name: string, ref: string) =>
-    join(dirname(real), '.harness-transfer-' + digest(JSON.stringify([real, ref, name])))
+    join(dirname(real), transferPrefix + digest(JSON.stringify([real, ref, name])))
 
   const retain = Effect.fnUntraced(function* (name: string, ref: string, hold: string) {
     const original = join(hold, 'original')

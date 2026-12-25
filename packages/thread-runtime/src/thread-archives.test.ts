@@ -79,7 +79,9 @@ test('archive closes a paused worker with its failure only after the coordinator
 
     yield* catalog.archives.unarchive(id)
 
-    return { refused, before, archived, events: yield* store.read(worker) }
+    const restored = [yield* catalog.find(id), yield* catalog.find(worker)]
+
+    return { refused, before, archived, restored, events: yield* store.read(worker) }
   }).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
@@ -93,6 +95,11 @@ test('archive closes a paused worker with its failure only after the coordinator
   expect(result.archived).toMatchObject([
     { _tag: 'Some', value: { archivedAt: 2 } },
     { _tag: 'Some', value: { archivedAt: 2 } },
+  ])
+
+  expect(result.restored).toMatchObject([
+    { _tag: 'Some', value: { archivedAt: null } },
+    { _tag: 'Some', value: { archivedAt: null } },
   ])
 
   expect(result.events).toMatchObject([
@@ -179,7 +186,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
       { ...background, inputId: withdrawn },
       { _tag: 'InputWithdrawn', inputId: withdrawn },
       background,
-      { ...background, inputId: InputId.make('legacy'), background: true },
+      { ...background, inputId: InputId.make('second') },
       { ...followUp, inputId: InputId.make('continue'), continuation: true },
       { ...followUp, inputId: InputId.make('message'), text: 'Next task' },
     ])
@@ -201,7 +208,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
   expect(events.filter((event) => event._tag === 'InputWithdrawn')).toMatchObject([
     { inputId: 'withdrawn' },
     { inputId: 'background' },
-    { inputId: 'legacy' },
+    { inputId: 'second' },
   ])
 })
 

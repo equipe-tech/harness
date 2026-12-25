@@ -12,7 +12,7 @@ import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
+import { readStoredThread, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
@@ -144,15 +144,9 @@ export const rejection = (cause: Cause.Cause<unknown>) => {
     return error
   }
 
-  const busy =
-    typeof error === 'object' &&
-    error !== null &&
-    '_tag' in error &&
-    error._tag === 'ThreadLockError' &&
-    'reason' in error &&
-    error.reason === 'Busy'
-
-  return new WorkspaceError({ reason: busy ? 'Busy' : 'Unavailable' })
+  return new WorkspaceError({
+    reason: error instanceof ThreadLockError ? error.reason : 'Unavailable',
+  })
 }
 
 export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {

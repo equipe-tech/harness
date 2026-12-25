@@ -2,18 +2,17 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
-import { blankEditor } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
+import { AppNoDeps } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 
 const id = ThreadId.make('coordinator')
@@ -42,13 +41,7 @@ const done = summary('worker-cli', 'Audit src/cli', 'Done', id)
 const workspace: Workspace = { threads: [coordinator, waiting, running, done], preview: false }
 
 const detail = (thread: ThreadSummary, workers?: ReadonlyArray<ThreadSummary>): ThreadDetail => ({
-  ...thread,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
+  ...threadDetail(thread),
   ...(workers && { workers: workers.map((worker) => worker.id) }),
 })
 
@@ -58,23 +51,19 @@ const said = (thread: ThreadDetail, text: string): ThreadDetail => ({
   timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text, sentAt: null }],
 })
 
-const scene = () =>
-  HtmlScene.start(AppNoDeps, { selected: id })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', detail(coordinator, [done, running, waiting]))
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
+const scene = (
+  thread = detail(coordinator, [done, running, waiting]),
+  preferences = defaultPreferences,
+) => threadScene(workspace, preferences)(thread).expectMount(blankEditor)
 
 const badge = HtmlLocator.role('button', { name: 'Workers: 1 running, 1 waiting' })
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const separator = HtmlLocator.role('separator', { name: 'Resize the environment panel' })
 
-const openWorker = (title: string) =>
-  scene()
+const openWorker = (...opening: Parameters<typeof scene>) =>
+  scene(...opening)
     .click(badge)
-    .click(HtmlLocator.role('button', { name: title }))
+    .click(HtmlLocator.role('button', { name: 'Audit src/api' }))
     .expectMount(PanelWidth({ width: 420 }))
     .mounted(ReturnFocus)
     .expect(separator)
@@ -114,7 +103,7 @@ test('shows a running worker beside its running coordinator', () => {
   const chat = HtmlLocator.role('region', { name: 'Conversation timeline' })
   const workerChat = HtmlLocator.role('region', { name: 'Worker conversation' })
 
-  openWorker('Audit src/api')
+  openWorker()
     .loaded('thread', said(detail(coordinator, [done, running, waiting]), 'Split the audit.'))
     .loaded('worker', said(detail(running), 'Reading src/api.'))
     .expect(Locator.inside(chat, Locator.text('Split the audit.')))
@@ -131,20 +120,10 @@ test('ignores Escape while the maximized workers panel covers the running coordi
   const runId = RunId.make('run-coordinator')
   const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
-  const view = HtmlScene.start(AppNoDeps, {
-    selected: id,
-    initialPreferences: { ...defaultPreferences, escapeStopsRun: true },
-  })
-    .mounted(RailWidth)
-    .loaded('workspace', workspace)
-    .loaded('thread', { ...detail(coordinator, [done, running, waiting]), runId })
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
-    .click(badge)
-    .click(HtmlLocator.role('button', { name: 'Audit src/api' }))
-    .expectMount(PanelWidth({ width: 420 }))
-    .mounted(ReturnFocus)
+  const view = openWorker(
+    { ...detail(coordinator, [done, running, waiting]), runId },
+    { ...defaultPreferences, escapeStopsRun: true },
+  )
     .loaded('worker', detail(running))
     .mounted(HtmlLocator.role('region', { name: 'Worker conversation' }), FollowLatestTurn)
     .click(maximize)
@@ -158,7 +137,7 @@ test('ignores Escape while the maximized workers panel covers the running coordi
 })
 
 test('lists every worker in delegation order on the Overview tab', () => {
-  const view = openWorker('Audit src/api')
+  const view = openWorker()
     .keepPending('worker')
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Overview' })))
 
@@ -181,7 +160,7 @@ test('folds the finished workers of a long list and keeps the active ones in vie
 
   const overview = HtmlLocator.role('region', { name: 'All workers' })
 
-  const view = openWorker('Audit src/api')
+  const view = openWorker()
     .keepPending('worker')
     .loaded('workspace', { ...workspace, threads: [coordinator, ...finished, running, waiting] })
     .loaded('thread', detail(coordinator, [...finished, running, waiting]))
@@ -211,7 +190,7 @@ test('names the role and settings of a worker in Overview and above its conversa
   const row = (name: RegExp) => Locator.inside(overview, HtmlLocator.role('button', { name }))
   const identity = Locator.text('reviewer \u00b7 gpt-6.2-sol \u00b7 high \u00b7 fast')
 
-  openWorker('Audit src/api')
+  openWorker()
     .keepPending('worker')
     .loaded('thread', {
       ...detail(coordinator, [done, running, waiting]),
@@ -246,7 +225,7 @@ test('stops counting run time above the conversation of a finished worker', () =
     lastActivityAt: 20_000,
   }
 
-  openWorker('Audit src/api')
+  openWorker()
     .keepPending('worker')
     .loaded('workspace', { ...workspace, threads: [coordinator, waiting, finished, done] })
     .subscription('sidebar-clock', AppMessage.UpdatedSidebarTime({ now: 80_000 }))
@@ -260,7 +239,7 @@ test('closes only the worker tab and lets the user reopen it from Overview', () 
   const overview = HtmlLocator.role('region', { name: 'All workers' })
   const maximize = HtmlLocator.role('button', { name: 'Maximize the environment panel' })
 
-  openWorker('Audit src/api')
+  openWorker()
     .keepPending('worker')
     .click(maximize)
     .click(HtmlLocator.role('button', { name: 'Close worker tab' }))
@@ -274,7 +253,7 @@ test('closes only the worker tab and lets the user reopen it from Overview', () 
 })
 
 test('ends a drag only when its own pointer is released, wherever it is released', () => {
-  openWorker('Audit src/api')
+  openWorker()
     .keepPending('worker')
     .fire(separator, 'pointerdown', { button: 0, x: 1000, pointerId: 1 })
     .expect(separator)
@@ -343,7 +322,7 @@ const conversationWithSharedSequences = (thread: ThreadDetail, text: string): Th
 })
 
 test('opens a worker when links, thoughts, and code share sequences with its coordinator', () => {
-  openWorker('Audit src/api')
+  openWorker()
     .loaded(
       'thread',
       conversationWithSharedSequences(

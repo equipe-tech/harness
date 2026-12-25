@@ -5,15 +5,14 @@ import { exitedWithError } from '@harness/tools/command-exit'
 import { outlinePatch } from '@harness/tools/patch-outline'
 import { Option, Schema } from 'effect'
 
+import { clippedText } from './clipped-text.ts'
+
 type ToolStep = Extract<WorkStep, { _tag: 'Tool' }>
 
 const targetLimit = 160
 
-export const clipTarget = (text: string) => {
-  const line = text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim()
-
-  return line.length > targetLimit ? `${line.slice(0, targetLimit - 1)}…` : line
-}
+export const clipTarget = (text: string) =>
+  clippedText(text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim(), targetLimit)
 
 export const questionTarget = ({
   questions,
@@ -72,8 +71,6 @@ const recallDescription = (args: Schema.Json): ToolDescription => {
   return search ? { kind: 'Recall', target: clipTarget(search) } : recallTarget.describe(args)
 }
 
-const savedSingleQuestion = described('Question', 'question').describe
-
 export const toolTargets = new Map<string, ToolTarget>([
   ['exec_command', described('Command')],
   ['background_command', described('Command')],
@@ -86,7 +83,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],
   ['wait', described('Script')],
-  ['ask', { keys: [], describe: savedSingleQuestion }],
+  ['ask', described('Question')],
   ['delegate', described('Task', 'task')],
   ['message_worker', described('WorkerMessage', 'text')],
   ['stop_worker', described('Other')],

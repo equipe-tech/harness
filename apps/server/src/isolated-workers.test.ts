@@ -18,10 +18,10 @@ import {
 import { git } from './git-checkout.ts'
 import {
   capture,
+  createThread,
   pollUntil,
   resultOf,
   run,
-  savedThreadEvents,
   serve,
   submitWhenParked,
   teamProvider,
@@ -29,11 +29,11 @@ import {
 } from './scenario.test-utils.ts'
 import { TraceRetention } from './server-trace.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { commit } from './worktree-placement.fixture.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const project = Effect.gen(function* () {
   const fixture = yield* threadProject
@@ -130,7 +130,7 @@ test('gives each isolated worker its own worktree and returns each result with i
       const last = yield* Deferred.await(continued)
 
       const first = provider.worker('Write first.')
-      const events = yield* savedThreadEvents(database, id)
+      const events = yield* savedEvents(database, id)
 
       const saved = yield* Effect.flatMap(ThreadCatalog, (catalog) => catalog.find(first)).pipe(
         Effect.provide(threadCatalogLayer(database)),
@@ -162,6 +162,73 @@ test('gives each isolated worker its own worktree and returns each result with i
       expect(yield* fs.readFileString(join(worktree(first), 'shared.txt'))).toBe('first\n')
       expect(yield* fs.readFileString(join(worktree(second), 'shared.txt'))).toBe('second\n')
       expect(results(yield* harnessRefs(root))).toHaveLength(2)
+    }),
+  )
+})
+
+test('replies to a coordinator and cancels another while eight checkout hooks are stuck', async () => {
+  const continued = Deferred.makeUnsafe<ModelRequest>()
+  const stuck = Array.from({ length: 8 }, (_, index) => `Wait ${index}.`)
+
+  const provider = teamProvider(
+    [
+      () => isolated(...stuck),
+      () => Stream.make(toolCall('delegate', 'read', { task: 'Read.' }), responseEnded('ToolUse')),
+      untilSettled(continued),
+      untilSettled(continued),
+    ],
+    { 'Read.': [says('Read it.')] },
+  )
+
+  await run(
+    Effect.gen(function* () {
+      const { database, id, cwd, root, home, fs } = yield* project
+      const held = join(root, '.git/held')
+      const log = join(root, '.git/hooks.log')
+      const hook = join(root, '.git/hooks/post-checkout')
+
+      yield* fs.writeFileString(held, '')
+
+      yield* fs.writeFileString(log, '')
+
+      yield* fs.writeFileString(
+        hook,
+        `#!/bin/sh\necho started >> '${log}'\nwhile [ -e '${held}' ]; do sleep 0.05; done\necho finished >> '${log}'\n`,
+      )
+
+      yield* fs.chmod(hook, 0o755)
+
+      const steps = fs.readFileString(log).pipe(Effect.map((text) => text.split('\n').slice(0, -1)))
+      const other = yield* createThread(database, cwd)
+      const execution = yield* serve(database, provider, home)
+
+      yield* execution.submit({ id, inputId: InputId.make('isolate'), text: 'Isolate.' })
+
+      yield* pollUntil(steps, (lines) => lines.length === 8)
+
+      yield* execution.submit({ id: other, inputId: InputId.make('share'), text: 'Share.' })
+
+      expect(report(yield* Deferred.await(continued), 'read')).toContain('Read it.')
+
+      yield* execution.cancel(id, provider.requestAt(0).runId)
+
+      expect(yield* steps).toEqual(Array.from({ length: 8 }, () => 'started'))
+
+      yield* fs.remove(held)
+
+      yield* pollUntil(steps, (lines) => lines.length === 16)
+
+      yield* pollUntil(harnessRefs(root), (refs) => results(refs).length === 8)
+
+      const cancelled = (yield* savedEvents(database, id)).flatMap((event) =>
+        event._tag === 'TaskDelegated' ? [event.worker] : [],
+      )
+
+      expect(cancelled).toHaveLength(8)
+
+      expect(yield* Effect.forEach(cancelled, (worker) => savedEvents(database, worker))).toEqual(
+        cancelled.map(() => []),
+      )
     }),
   )
 })
@@ -344,7 +411,7 @@ test('saves cancelled work, removes the worktree on archive, and recreates it fo
 
       expect(report(last, 'again')).toContain('Changed files (2):\nA more.txt\nA partial.txt\n')
       expect(yield* fs.readFileString(join(worktree(worker), 'more.txt'))).toBe('partial\n')
-      expect((yield* savedThreadEvents(database, worker)).at(-1)?._tag).toBe('RunEnded')
+      expect((yield* savedEvents(database, worker)).at(-1)?._tag).toBe('RunEnded')
 
       yield* pollUntil(execution.activeRuns, (count) => count === 0)
 
@@ -382,7 +449,7 @@ test('refuses isolation outside Git with a tool error and delegates the sibling'
 
       const last = yield* Deferred.await(continued)
 
-      const events = yield* savedThreadEvents(database, id)
+      const events = yield* savedEvents(database, id)
 
       expect(content(last, 'task-0')).toContain(
         'isolate needs a Git repository with a working tree.',

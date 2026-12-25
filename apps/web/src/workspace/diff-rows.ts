@@ -1,11 +1,10 @@
 import type { DiffFile } from '@harness/contracts/pull-request-detail'
 
-import { highlightOnce } from './code-highlight.ts'
+import { codeLanguage, codeLines, codeSource } from './code-colors.ts'
+import type { CodeLine, ColoredCode } from './code-colors.ts'
 import { diffBlocks, firstRows } from './diff-lines.ts'
 import type { DiffBlock, DiffLine, DiffSide } from './diff-lines.ts'
 import { changedWords } from './diff-words.ts'
-
-type CodeTokens = ReturnType<typeof highlightOnce>[number]
 
 export type CodePiece = {
   readonly text: string
@@ -13,13 +12,7 @@ export type CodePiece = {
   readonly changed: boolean
 }
 
-type CodeLines = Readonly<Record<DiffSide, ReadonlyMap<number, ReadonlyArray<CodePiece>>>>
-
-export type DiffRows = {
-  readonly blocks: ReadonlyArray<DiffBlock>
-  readonly omitted: number
-  readonly code: CodeLines
-}
+export type DiffCode = Readonly<Record<DiffSide, ReadonlyMap<number, ReadonlyArray<CodePiece>>>>
 
 type ChangedRanges = ReturnType<typeof changedWords>['before']
 
@@ -29,7 +22,7 @@ const extensionOf = (path: string) => {
   return name.slice(name.lastIndexOf('.') + 1)
 }
 
-const codePieces = (tokens: CodeTokens, ranges: ChangedRanges) => {
+const codePieces = (tokens: CodeLine, ranges: ChangedRanges) => {
   const pieces: Array<CodePiece> = []
   let offset = 0
 
@@ -96,40 +89,81 @@ const markedLines = (blocks: ReadonlyArray<DiffBlock>) => {
   return { before, after }
 }
 
-const sideLines = (
-  language: string,
-  hunks: ReadonlyArray<ReadonlyArray<DiffLine>>,
-  marked: ReadonlyMap<number, ChangedRanges>,
-) => {
-  const lines = new Map<number, ReadonlyArray<CodePiece>>()
+type HunkSide = {
+  readonly side: DiffSide
+  readonly numbers: ReadonlyArray<number>
+  readonly source: string
+}
 
-  for (const hunk of hunks) {
-    const tokens = highlightOnce(language, hunk.map(({ text }) => text).join('\n'))
+type DiffRows = {
+  readonly blocks: ReadonlyArray<DiffBlock>
+  readonly omitted: number
+  readonly language: string | null
+  readonly sources: ReadonlyArray<string>
+  readonly code: (colored: ReadonlyArray<ColoredCode>) => DiffCode
+}
 
-    for (const [index, { number }] of hunk.entries()) {
-      lines.set(number, codePieces(tokens[index] ?? [], marked.get(number) ?? []))
+const preparedRows = (
+  path: string,
+  blocks: ReadonlyArray<DiffBlock>,
+  omitted: number,
+): DiffRows => {
+  const language = codeLanguage(extensionOf(path)) ?? null
+  const marked = markedLines(blocks)
+
+  const hunkSide = (side: DiffSide, lines: ReadonlyArray<DiffLine>): HunkSide => {
+    const source = lines.map(({ text }) => text).join('\n')
+
+    return {
+      side,
+      numbers: lines.map(({ number }) => number),
+      source: language === null ? source : codeSource(source),
     }
   }
 
-  return lines
-}
+  const sides = hunksOf(blocks).flatMap((hunk) => [
+    hunkSide(
+      'Before',
+      hunk.flatMap(({ before }) => before),
+    ),
+    hunkSide(
+      'After',
+      hunk.flatMap(({ after }) => after),
+    ),
+  ])
 
-const codeLines = (path: string, blocks: ReadonlyArray<DiffBlock>): CodeLines => {
-  const language = extensionOf(path)
-  const hunks = hunksOf(blocks)
-  const marked = markedLines(blocks)
+  const painted = new WeakMap<ReadonlyArray<ColoredCode>, DiffCode>()
 
   return {
-    Before: sideLines(
-      language,
-      hunks.map((hunk) => hunk.flatMap(({ before }) => before)),
-      marked.before,
-    ),
-    After: sideLines(
-      language,
-      hunks.map((hunk) => hunk.flatMap(({ after }) => after)),
-      marked.after,
-    ),
+    blocks,
+    omitted,
+    language,
+    sources: sides.map(({ source }) => source),
+    code: (colored) => {
+      const known = painted.get(colored)
+
+      if (known !== undefined) {
+        return known
+      }
+
+      const code = {
+        Before: new Map<number, ReadonlyArray<CodePiece>>(),
+        After: new Map<number, ReadonlyArray<CodePiece>>(),
+      }
+
+      for (const [index, { side, numbers, source }] of sides.entries()) {
+        const ranges = side === 'Before' ? marked.before : marked.after
+        const lines = codeLines(source, colored[index])
+
+        for (const [line, number] of numbers.entries()) {
+          code[side].set(number, codePieces(lines[line] ?? [], ranges.get(number) ?? []))
+        }
+      }
+
+      painted.set(colored, code)
+
+      return code
+    },
   }
 }
 
@@ -149,7 +183,7 @@ export const diffRows = (file: DiffFile, limit: number, split: boolean): DiffRow
   const rows =
     omitted === 0 && cached?.rows.omitted === 0
       ? cached.rows
-      : { blocks: shown, omitted, code: codeLines(file.path, shown) }
+      : preparedRows(file.path, shown, omitted)
 
   prepared.set(file, { limit, split, rows })
 

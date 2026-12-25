@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ReportSchemaUpdate } from '@harness/agent-loop/schema-update'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import {
   accessTokenFile,
@@ -45,7 +46,7 @@ import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
@@ -215,11 +216,11 @@ const serve = Effect.fnUntraced(function* (
 
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
+  const namingStore = Context.get(namingContext, ProjectNamingStore)
   const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
   const suggest: ProjectNameSuggestion = (project, request) =>
-    getProjectNamingSettings(project).pipe(
-      Effect.provideContext(namingContext),
+    namingStore.get(project).pipe(
       Effect.flatMap(({ automaticTitles, namingModel }) =>
         request.kind === 'branch' || automaticTitles
           ? suggestWorkspaceName({ ...request, namingModel })
@@ -348,6 +349,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
     socket: string,
   ) => Effect.Effect<A, PlatformError.PlatformError, R>,
   mode: LaunchMode = 'Foreground',
+  reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -368,6 +370,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const server = yield* serve(database, trace, mode, key).pipe(
             Effect.provideContext(workers),
+            Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),
           )
 

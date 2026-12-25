@@ -15,9 +15,6 @@ const decodeInstall = Schema.decodeUnknownOption(DesktopUpdateInstall)
 const configure = () => {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
-  autoUpdater.allowPrerelease = false
-
-  autoUpdater.allowDowngrade = false
 
   const supported = autoUpdater.isUpdateSupported
 

@@ -31,11 +31,11 @@ export const MeasureLines = Mount.makeStream(
           }
         }
 
-        const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report)
+        const resizes = new ResizeObserver(report)
 
-        resizes?.observe(node)
+        resizes.observe(node)
 
-        yield* Effect.addFinalizer(() => Effect.sync(() => resizes?.disconnect()))
+        yield* Effect.addFinalizer(() => Effect.sync(() => resizes.disconnect()))
 
         yield* Stream.runForEach(changes, () => Effect.sync(report)).pipe(Effect.forkScoped)
       }),

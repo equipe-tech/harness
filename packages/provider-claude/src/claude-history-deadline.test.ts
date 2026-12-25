@@ -1,14 +1,20 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import { BunServices } from '@effect/platform-bun'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
-import { Effect, Fiber, Layer, Queue, Result, Stream } from 'effect'
+import { Effect, Fiber, Queue, Result, Stream } from 'effect'
 import type { Duration } from 'effect'
-import { ChildProcessSpawner } from 'effect/process'
+import type { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
-import { assistant, readEvents, request, stubLayer, user } from './provider-claude.fixture.ts'
+import {
+  assistant,
+  readEvents,
+  request,
+  streamPlatform,
+  stubLayer,
+  user,
+} from './provider-claude.fixture.ts'
 
 type HeldReply = {
   child: ChildProcessSpawner.ChildProcessHandle
@@ -48,44 +54,32 @@ const replay = Effect.fnUntraced(function* (
       ? '"type":"result","subtype":"success","result":""'
       : '"resolvedModel":"stub-model"'
 
-  const platform = Layer.effect(
-    ChildProcessSpawner.ChildProcessSpawner,
-    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-      ChildProcessSpawner.make((command) =>
-        spawner.spawn(command).pipe(
-          Effect.flatMap((child) =>
-            Effect.gen(function* () {
-              const released = yield* Queue.unbounded<string>()
+  const platform = streamPlatform((child) =>
+    Effect.gen(function* () {
+      const released = yield* Queue.unbounded<string>()
 
-              const pass = Effect.fnUntraced(function* (line: string) {
-                if (remaining === 0 || !line.includes(match)) {
-                  return true
-                }
+      const pass = Effect.fnUntraced(function* (line: string) {
+        if (remaining === 0 || !line.includes(match)) {
+          return true
+        }
 
-                remaining--
+        remaining--
 
-                yield* Queue.offer(waiting, { child, release: Queue.offer(released, line) })
+        yield* Queue.offer(waiting, { child, release: Queue.offer(released, line) })
 
-                return false
-              })
+        return false
+      })
 
-              return ChildProcessSpawner.makeHandle({
-                ...child,
-                stdout: child.stdout.pipe(
-                  Stream.decodeText(),
-                  Stream.splitLines,
-                  Stream.filterEffect(pass),
-                  Stream.merge(Stream.fromQueue(released), { haltStrategy: 'left' }),
-                  Stream.map((line) => `${line}\n`),
-                  Stream.encodeText,
-                ),
-              })
-            }),
-          ),
-        ),
-      ),
-    ),
-  ).pipe(Layer.provideMerge(BunServices.layer))
+      return child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.filterEffect(pass),
+        Stream.merge(Stream.fromQueue(released), { haltStrategy: 'left' }),
+        Stream.map((line) => `${line}\n`),
+        Stream.encodeText,
+      )
+    }),
+  )
 
   const followUp = request([user('follow-up')])
 

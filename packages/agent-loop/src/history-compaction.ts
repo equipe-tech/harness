@@ -4,9 +4,9 @@ import { Function, Option } from 'effect'
 
 import { contextProjection } from './context-prefix.ts'
 import { historyPrefix, operationalState } from './history-lineage.ts'
-import { windowStart } from './history-scan.ts'
+import { latestCompaction, windowStart } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
-import { heldBeforeCut, latestCompaction, measuredContext, modelContext } from './model-context.ts'
+import { heldBeforeCut, measuredContext, modelContext } from './model-context.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
@@ -107,9 +107,6 @@ const contextSize = contextProjection(
   (context) => requestSize(contextMessages(context)),
   combinedSize,
 )
-
-export const contextLength = (context: ModelContext, hasRecall: boolean) =>
-  contextSize(context).characters + recallInstructions(context, hasRecall).length
 
 const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
   const end = windowStart(events, sequence)

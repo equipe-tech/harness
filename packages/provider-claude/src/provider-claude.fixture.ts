@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,9 @@ import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ConfigProvider, Effect, Layer, Option, Stream } from 'effect'
+import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
+import type { ClaudeProcess } from './claude-process.ts'
 import { makeClaudeLayers } from './provider-claude.ts'
 import type { ClaudeOptions } from './provider-claude.ts'
 
@@ -26,7 +28,7 @@ export const definition = {
 
 export const stubLayer = (options: ClaudeOptions = {}, platform = BunServices.layer) =>
   Layer.unwrap(
-    Effect.map(makeClaudeLayers({ ...options, ...stubCommand }), (layers) => layers()),
+    Effect.map(makeClaudeLayers({ ...stubCommand, ...options }), (layers) => layers()),
   ).pipe(Layer.provide([platform, ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))]))
 
 export const readEvents = (request: ModelRequest) =>
@@ -79,15 +81,41 @@ export const request = (
 })
 
 export const withStubLog = async <A>(run: (path: string) => Promise<A>) => {
-  const dir = await mkdtemp(join(tmpdir(), 'harness-claude-test-'))
+  await using dir = await mkdtempDisposable(join(tmpdir(), 'harness-claude-test-'))
 
-  const path = join(dir, 'cli.jsonl')
+  const path = join(dir.path, 'cli.jsonl')
 
-  try {
-    const output = await run(path)
+  const output = await run(path)
 
-    return { output, log: await readFile(path, 'utf8') }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+  return { output, log: await readFile(path, 'utf8') }
 }
+
+export const idleProcess: ClaudeProcess = {
+  read: Effect.never,
+  write: () => Effect.void,
+  isRunning: Effect.succeed(true),
+  close: Effect.void,
+  retire: Effect.void,
+}
+
+type Child = ChildProcessSpawner.ChildProcessHandle
+
+export const streamPlatform = (stdout: (child: Child) => Effect.Effect<Child['stdout']>) =>
+  Layer.effect(
+    ChildProcessSpawner.ChildProcessSpawner,
+    Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+      ChildProcessSpawner.make((command) =>
+        spawner
+          .spawn(command)
+          .pipe(
+            Effect.flatMap((child) =>
+              ChildProcess.isStandardCommand(command) && command.args.includes('stream-json')
+                ? Effect.map(stdout(child), (replaced) =>
+                    ChildProcessSpawner.makeHandle({ ...child, stdout: replaced }),
+                  )
+                : Effect.succeed(child),
+            ),
+          ),
+      ),
+    ),
+  ).pipe(Layer.provideMerge(BunServices.layer))

@@ -167,29 +167,14 @@ test('fails the run when an overflow leaves nothing to compact', async () => {
   expect(provider.requests).toHaveLength(1)
 })
 
-test('fails without a retry when the overflowing response already produced output', async () => {
+test.each([
+  ['produced output', assistantText('partial answer')],
+  ['streamed text', partialText],
+] as const)('fails without a retry when the overflowing response already %s', async (_, event) => {
   const provider = scriptedProvider([
     answerLong,
     () => Stream.make(assistantText('short answer'), responseEnded()),
-    () => Stream.make(assistantText('partial answer')).pipe(Stream.concat(overflow())),
-  ])
-
-  const { result, events } = await converse(provider, [
-    'first request',
-    'second request',
-    'third request',
-  ])
-
-  expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'ContextOverflow' } })
-  expect(compactions(events)).toEqual([])
-  expect(provider.requests).toHaveLength(3)
-})
-
-test('fails without a retry when the overflowing response already streamed text', async () => {
-  const provider = scriptedProvider([
-    answerLong,
-    () => Stream.make(assistantText('short answer'), responseEnded()),
-    () => Stream.make(partialText).pipe(Stream.concat(overflow())),
+    () => Stream.make(event).pipe(Stream.concat(overflow())),
   ])
 
   const { result, events } = await converse(provider, [

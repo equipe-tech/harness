@@ -32,14 +32,14 @@ const addAccount = (signIn: ProviderAccountControl['signIn']) =>
 
 test('streams the sign-in page and then the new account', async () => {
   const observed = await addAccount((onPrompt) =>
-    onPrompt({ url: 'https://auth.example/authorize', code: 'ABCD-1234' }).pipe(
+    onPrompt({ url: 'https://auth.example/authorize' }).pipe(
       Effect.as({ provider: 'Codex' as const, id: 'work', label: 'work@example.com' }),
     ),
   )
 
   expect(observed).toEqual({
     signedIn: [
-      { _tag: 'Prompted', url: 'https://auth.example/authorize', code: 'ABCD-1234' },
+      { _tag: 'Prompted', url: 'https://auth.example/authorize' },
       { _tag: 'SignedIn', account: { provider: 'Codex', id: 'work', label: 'work@example.com' } },
     ],
     missing: 'NotFound',

@@ -1,5 +1,7 @@
 import { Option } from 'effect'
 
+import { clippedText } from './clipped-text.ts'
+
 const progressLine = /^(?:remote: )?([A-Z][a-z]+(?: [a-z]+)*):\s+(\d{1,3})% \((\d+)\/(\d+)\)/u
 
 const failureLine = /^(?:fatal|error|ERROR): (.+)$/u
@@ -11,12 +13,6 @@ type CloneStep = {
   readonly percent: number
   readonly done: number
   readonly total: number
-}
-
-export const splitOutput = (pending: string, chunk: string) => {
-  const parts = `${pending}${chunk}`.split(/\r\n|\r|\n/u)
-
-  return { lines: parts.slice(0, -1), pending: parts.at(-1) ?? '' }
 }
 
 export const cloneStep = (line: string): Option.Option<CloneStep> => {
@@ -44,5 +40,5 @@ export const cloneFailure = (lines: ReadonlyArray<string>) => {
 
   const message = reported ?? trimmed.findLast(explained) ?? 'The clone stopped before it finished.'
 
-  return message.length > messageLimit ? `${message.slice(0, messageLimit - 1)}…` : message
+  return clippedText(message, messageLimit)
 }

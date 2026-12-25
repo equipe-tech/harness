@@ -27,7 +27,7 @@ const project = await mkdtemp(join(tmpdir(), 'harness-command-sessions-'))
 const startCommand = () =>
   Stream.make(
     toolCall('exec', 'start-command', {
-      code: 'text((await tools.exec_command({ shell: "/bin/sh", login: false, stream_stdin: true, cmd: "read text", yield_time_ms: 250 })).session_id)',
+      code: '// @exec: {"yield_time_ms":30000}\ntext((await tools.exec_command({ shell: "/bin/sh", login: false, stream_stdin: true, cmd: "read text", yield_time_ms: 250 })).session_id)',
     }),
     responseEnded('ToolUse'),
   )
@@ -123,7 +123,8 @@ const collectBeforeRestart = () => {
     () =>
       Stream.make(
         toolCall('exec', 'finish-command', {
-          code: `text((await tools.write_stdin({ session_id: ${sessionId}, chars: "done\\n", yield_time_ms: 5000 })).exit_code)`,
+          code: `// @exec: {"yield_time_ms":30000}
+text((await tools.write_stdin({ session_id: ${sessionId}, chars: "done\\n", yield_time_ms: 5000 })).exit_code)`,
         }),
         responseEnded('ToolUse'),
       ),

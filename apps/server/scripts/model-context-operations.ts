@@ -12,6 +12,7 @@ import type {
 } from '@harness/agent-loop/task-delegation'
 import type {
   isQueuedInput,
+  openCommandSessions,
   pendingInput,
   recoverCells,
   recoveryEvents,
@@ -32,7 +33,6 @@ import type {
 } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
-import type { openCommandSessions } from '@harness/tools/command-session-closure'
 import type { Effect, Layer } from 'effect'
 
 import type { cellInventory } from '../../../packages/agent-loop/src/cell-collection.ts'
@@ -79,6 +79,7 @@ const operationModules: ReadonlyArray<readonly [string, ReadonlyArray<OperationN
   [
     `${source}/thread-projections.ts`,
     [
+      'openCommandSessions',
       'pendingInput',
       'isQueuedInput',
       'submittedInput',
@@ -110,7 +111,6 @@ const operationModules: ReadonlyArray<readonly [string, ReadonlyArray<OperationN
   [`${source}/tool-history.ts`, ['toolProgress']],
   [`${source}/run-notes.ts`, ['retainedSessions']],
   [`${source}/request-attachments.ts`, ['withheldThrough']],
-  ['packages/tools/src/command-session-closure.ts', ['openCommandSessions']],
   [`${source}/directory-instructions.ts`, ['instructionLoader']],
 ]
 

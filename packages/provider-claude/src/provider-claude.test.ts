@@ -1,16 +1,14 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Layer, Option, Result, Stream } from 'effect'
+import { Deferred, Effect, Option, Result, Stream } from 'effect'
 import type { Schema } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -24,6 +22,7 @@ import {
   outcome,
   readEvents,
   request,
+  streamPlatform,
   stubLayer,
   toolResponse,
   user,
@@ -222,35 +221,18 @@ const parkedHandoffFrame = (rateLimitInfo: Schema.Json) =>
 
     const overage = Stream.fromEffect(Effect.as(Deferred.await(releaseOverage), frame))
 
-    const platform = Layer.effect(
-      ChildProcessSpawner.ChildProcessSpawner,
-      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-        ChildProcessSpawner.make((command) =>
-          spawner.spawn(command).pipe(
-            Effect.map((child) => {
-              if (
-                !ChildProcess.isStandardCommand(command) ||
-                !command.args.includes('stream-json')
-              ) {
-                return child
-              }
-
-              return ChildProcessSpawner.makeHandle({
-                ...child,
-                stdout: child.stdout.pipe(
-                  Stream.decodeText(),
-                  Stream.splitLines,
-                  Stream.map((entry) => Stream.succeed(`${entry}\n`)),
-                  Stream.merge(overage, { haltStrategy: 'left' }),
-                  Stream.flatten,
-                  Stream.encodeText,
-                ),
-              })
-            }),
-          ),
+    const platform = streamPlatform((child) =>
+      Effect.succeed(
+        child.stdout.pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.map((entry) => Stream.succeed(`${entry}\n`)),
+          Stream.merge(overage, { haltStrategy: 'left' }),
+          Stream.flatten,
+          Stream.encodeText,
         ),
       ),
-    ).pipe(Layer.provideMerge(BunServices.layer))
+    )
 
     return run(
       Effect.gen(function* () {
@@ -742,24 +724,20 @@ describe('history with tool results without structured import', () => {
   let outdated: ProviderError
 
   beforeAll(async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'claude-version-'))
+    await using directory = await mkdtempDisposable(join(tmpdir(), 'claude-version-'))
 
-    const versionFile = join(directory, 'version')
+    const versionFile = join(directory.path, 'version')
 
     await Bun.write(versionFile, '2.1.265')
 
-    try {
-      const results = await Promise.all([
-        run(toolHistory, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
-        run(toolHistory, stubLayer({ env: { STUB_VERSION_FILE: versionFile } })),
-      ])
+    const results = await Promise.all([
+      run(toolHistory, stubLayer({ env: { STUB_REFUSE_IMPORT: '1' } })),
+      run(toolHistory, stubLayer({ env: { STUB_VERSION_FILE: versionFile } })),
+    ])
 
-      refused = results[0]
+    refused = results[0]
 
-      outdated = results[1]
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
+    outdated = results[1]
   })
 
   test('fails instead of replaying tool results as user text when the CLI refuses the import', () => {
@@ -779,79 +757,75 @@ describe('history with tool results without structured import', () => {
 })
 
 test('lists Claude accounts per configuration directory and launches a bound request in its directory', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-claude-accounts-'))
+  await using root = await mkdtempDisposable(join(tmpdir(), 'harness-claude-accounts-'))
 
-  const second = join(root, '0002-second')
+  const second = join(root.path, '0002-second')
 
-  try {
-    await Bun.write(join(second, 'stub-email'), 'second@example.com')
+  await Bun.write(join(second, 'stub-email'), 'second@example.com')
 
-    await Bun.write(join(root, '0003-duplicate', 'stub-email'), 'FIRST@example.com')
+  await Bun.write(join(root.path, '0003-duplicate', 'stub-email'), 'FIRST@example.com')
 
-    const observed = await withStubLog((log) =>
-      run(
-        Effect.gen(function* () {
-          const provider = yield* ModelProvider
-          const accounts = yield* provider.accounts?.() ?? Effect.succeed([])
-          const bound = accounts.find(({ label }) => label === 'second@example.com')
+  const observed = await withStubLog((log) =>
+    run(
+      Effect.gen(function* () {
+        const provider = yield* ModelProvider
+        const accounts = yield* provider.accounts?.() ?? Effect.succeed([])
+        const bound = accounts.find(({ label }) => label === 'second@example.com')
 
-          const events = yield* readEvents(
-            request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
-          )
+        const events = yield* readEvents(
+          request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
+        )
 
-          const missing = yield* readEvents(
-            request([user('follow-up')], { account: Option.some('removed-account') }),
-          ).pipe(Effect.flip)
+        const missing = yield* readEvents(
+          request([user('follow-up')], { account: Option.some('removed-account') }),
+        ).pipe(Effect.flip)
 
-          const unbound = yield* readEvents(
-            request([user('follow-up')], { threadId: ThreadId.make('unbound-thread') }),
-          )
+        const unbound = yield* readEvents(
+          request([user('follow-up')], { threadId: ThreadId.make('unbound-thread') }),
+        )
 
-          yield* Effect.promise(() => Bun.write(join(second, 'stub-email'), 'third@example.com'))
+        yield* Effect.promise(() => Bun.write(join(second, 'stub-email'), 'third@example.com'))
 
-          const replaced = yield* readEvents(
-            request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
-          ).pipe(Effect.flip)
+        const replaced = yield* readEvents(
+          request([user('follow-up')], { account: Option.some(bound?.id ?? '') }),
+        ).pipe(Effect.flip)
 
-          return { accounts, bound, events, missing, unbound, replaced }
-        }).pipe(Effect.provide(TestClock.layer())),
-        stubLayer({
-          accountsDirectory: root,
-          env: { STUB_LOG: log, STUB_QUOTA: 'limits', STUB_DEFAULT_EMAIL: 'first@example.com' },
-        }),
-      ),
-    )
+        return { accounts, bound, events, missing, unbound, replaced }
+      }).pipe(Effect.provide(TestClock.layer())),
+      stubLayer({
+        accountsDirectory: root.path,
+        env: { STUB_LOG: log, STUB_QUOTA: 'limits', STUB_DEFAULT_EMAIL: 'first@example.com' },
+      }),
+    ),
+  )
 
-    expect(observed.output.accounts.map(({ label }) => label)).toEqual([
-      'first@example.com',
-      'second@example.com',
-    ])
+  expect(observed.output.accounts.map(({ label }) => label)).toEqual([
+    'first@example.com',
+    'second@example.com',
+  ])
 
-    expect(observed.log).toContain(`"configDirectory":"${second}"`)
+  expect(observed.log).toContain(`"configDirectory":"${second}"`)
 
-    expect(
-      observed.output.events.flatMap((event) =>
-        event._tag === 'QuotaObserved' ? [event.observation.account] : [],
-      ),
-    ).toEqual([observed.output.bound?.id, observed.output.bound?.id, observed.output.bound?.id])
+  expect(
+    observed.output.events.flatMap((event) =>
+      event._tag === 'QuotaObserved' ? [event.observation.account] : [],
+    ),
+  ).toEqual([observed.output.bound?.id, observed.output.bound?.id, observed.output.bound?.id])
 
-    const defaultAccount = observed.output.accounts[0]?.id
+  const defaultAccount = observed.output.accounts[0]?.id
 
-    expect(
-      observed.output.unbound.flatMap((event) =>
-        event._tag === 'AccountBound'
-          ? [event.account]
-          : event._tag === 'QuotaObserved'
-            ? [event.observation.account]
-            : [],
-      ),
-    ).toEqual([defaultAccount, defaultAccount, defaultAccount, defaultAccount])
+  expect(
+    observed.output.unbound.flatMap((event) =>
+      event._tag === 'AccountBound'
+        ? [event.account]
+        : event._tag === 'QuotaObserved'
+          ? [event.observation.account]
+          : [],
+    ),
+  ).toEqual([defaultAccount, defaultAccount, defaultAccount, defaultAccount])
 
-    expect(observed.output.unbound[0]?._tag).toBe('AccountBound')
-    expect(observed.output.missing).toMatchObject({ reason: 'AccountChanged' })
-    expect(observed.output.replaced).toMatchObject({ reason: 'AccountChanged' })
-    expect(observed.log.match(/"launch":/g)).toHaveLength(2)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  expect(observed.output.unbound[0]?._tag).toBe('AccountBound')
+  expect(observed.output.missing).toMatchObject({ reason: 'AccountChanged' })
+  expect(observed.output.replaced).toMatchObject({ reason: 'AccountChanged' })
+  expect(observed.log.match(/"launch":/g)).toHaveLength(2)
 })

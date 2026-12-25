@@ -35,7 +35,7 @@ export const namingModelRow = <M>(
   const missing = value !== null && !models.some(({ id }) => id === value)
   const disabled = options.disabled || (value === null && (choices.waiting || models.length === 0))
 
-  return h.li.class('settings-row naming-model-row').children(
+  return h.div.class('settings-row naming-model-row').children(
     h.div
       .class('settings-row-text')
       .children(

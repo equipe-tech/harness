@@ -44,10 +44,6 @@ export const statementConnection = (
 const dispatch = Effect.fnUntraced(function* (reader: Reader, group: ReadonlyArray<Lookup>) {
   const results = yield* reader.lookup(group)
 
-  if (results.length !== group.length) {
-    return yield* Effect.fail(lostWorkerError())
-  }
-
   const replies = new Map<Lookup, Exit.Exit<Rows, SqlError>>()
 
   for (const [index, request] of group.entries()) {

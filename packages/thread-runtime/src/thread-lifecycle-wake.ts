@@ -1,36 +1,7 @@
-import { activateLifecycle, ThreadStore } from '@harness/agent-loop/thread-store'
+import { activateLifecycle } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
-import { Clock, Effect, Layer } from 'effect'
+import { Clock, Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
-
-import { migrateThreadCatalog } from './thread-catalog-schema.ts'
-
-export const ensureLifecycleSchema = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  database: string,
-  changing: boolean,
-) {
-  const ready = yield* sql`
-    SELECT 1 FROM sqlite_schema
-    WHERE (type = 'trigger' AND name IN ('wake_thread_lifecycle', 'touch_thread_lifecycle'))
-      OR (type = 'index' AND name = 'thread_events_delivery_settled')
-  `
-
-  if (ready.length === 3) {
-    return
-  }
-
-  yield* migrateThreadCatalog(sql)
-
-  if (
-    !changing &&
-    !(yield* sql`SELECT 1 FROM threads WHERE lifecycle IS NOT NULL LIMIT 1`).length
-  ) {
-    return
-  }
-
-  yield* Layer.build(ThreadStore.sqlite(database)).pipe(Effect.scoped)
-})
 
 export const wakeDue = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const now = yield* Clock.currentTimeMillis

@@ -7,7 +7,7 @@ import { makeToggleGroup, Switch } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { ownerSelect } from '../clone-views.ts'
+import { failurePanel, ownerSelect } from '../clone-views.ts'
 import {
   NewProjectMessage,
   creationJob,
@@ -376,20 +376,6 @@ const refusalText = (model: NewProjectModel, job: NewProjectJob, login: string |
   }
 }
 
-const failedBody = (h: H, heading: string, detail: string) =>
-  h.div
-    .class('clone-failed creation-failed')
-    .attr('role', 'alert')
-    .children(
-      icon(h, 'alert'),
-      h.div
-        .class('clone-step-text')
-        .children(
-          h.span.class('clone-step-title').children(heading),
-          h.span.class('clone-step-detail').children(detail),
-        ),
-    )
-
 const refusedHeading = (model: NewProjectModel, job: NewProjectJob) =>
   model.refusal?.reason === 'Unanswered'
     ? 'GitHub didn’t answer'
@@ -404,7 +390,7 @@ const recoveryDialog = (
     key: 'new-project',
     title,
     closed: model.adding ? undefined : NewProjectMessage.RequestedClose(),
-    body: [failedBody(h, body.heading, body.detail)],
+    body: [failurePanel(h, body.heading, body.detail, 'creation-failed')],
     status: model.failure === null ? undefined : { text: model.failure, alert: true },
     actions: [
       model.stage === 'Refused' &&

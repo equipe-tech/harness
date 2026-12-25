@@ -9,11 +9,7 @@ import { Command } from 'effect/ui'
 
 import { ConnectionsTag } from '../settings/github-connection.ts'
 import { ProjectsTag } from '../workspace/projects-tag.ts'
-import {
-  CloneRepositoryStream,
-  WorkspaceClient,
-  workspaceFailure,
-} from '../workspace/services/WorkspaceClient.ts'
+import { CloneRepositoryStream, workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class CheckProjectOrigin extends Command.Service<CheckProjectOrigin>()(
   'projects/CheckProjectOrigin',
@@ -24,14 +20,7 @@ export class CheckProjectOrigin extends Command.Service<CheckProjectOrigin>()(
     mode: 'switch',
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return (request) =>
-        client.CheckGitHubProjectOrigin(request).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.CheckGitHubProjectOrigin))
 }
 
 export class StartClone extends Command.Service<StartClone>()('projects/StartClone', {
@@ -42,7 +31,7 @@ export class StartClone extends Command.Service<StartClone>()('projects/StartClo
   mode: 'switch',
   invalidates: () => [ProjectsTag],
 }) {
-  static readonly layer = this.toLayer(Effect.map(CloneRepositoryStream, (clone) => clone))
+  static readonly layer = this.toLayer(CloneRepositoryStream)
 }
 
 export class RefreshGitHub extends Command.Service<RefreshGitHub>()('projects/RefreshGitHub', {

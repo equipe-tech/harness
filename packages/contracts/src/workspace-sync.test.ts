@@ -6,7 +6,7 @@ import { ThreadId } from './ids.ts'
 import {
   applyWorkspaceFrame,
   confirmWorkspaceFrame,
-  makeWorkspaceFrame,
+  threadDelta,
   WireWorkspace,
 } from './workspace-sync.ts'
 import type { ThreadSummary } from './workspace-sync.ts'
@@ -33,11 +33,10 @@ const held = { workspace, cursor: from }
 const decode = Schema.decodeUnknownSync(WireWorkspace)
 
 test('starts with a full snapshot and clears the cursor when a legacy server replaces it', () => {
-  const first = makeWorkspaceFrame(undefined, workspace, from)
-
-  expect(first).toEqual({ ...workspace, sync: { _tag: 'Snapshot', cursor: from } })
-
-  const state = applyWorkspaceFrame(undefined, decode(first))
+  const state = applyWorkspaceFrame(
+    undefined,
+    decode({ ...workspace, sync: { _tag: 'Snapshot', cursor: from } }),
+  )
 
   expect(state).toEqual(held)
 
@@ -59,15 +58,21 @@ test('starts with a full snapshot and clears the cursor when a legacy server rep
 test('sends only complete upserts and their final positions across a move, insert and removal', () => {
   const unpinned = thread('d')
   const next = { threads: [unpinned, { ...a }, e, { ...c }], preview: true }
-  const frame = makeWorkspaceFrame(held, next, cursor)
 
-  expect(frame).toEqual({
-    preview: true,
+  expect(threadDelta(workspace.threads, next.threads)).toEqual({
     threads: [unpinned, e],
-    sync: { _tag: 'Delta', from, cursor, removals: [b.id], indices: [0, 2] },
+    removals: [b.id],
+    indices: [0, 2],
   })
 
-  const applied = applyWorkspaceFrame(held, decode(frame))
+  const applied = applyWorkspaceFrame(
+    held,
+    decode({
+      preview: true,
+      threads: [unpinned, e],
+      sync: { _tag: 'Delta', from, cursor, removals: [b.id], indices: [0, 2] },
+    }),
+  )
 
   expect(applied).toEqual({ workspace: next, cursor })
   expect(applied?.workspace.threads[1]).toBe(a)
@@ -77,22 +82,23 @@ test('sends only complete upserts and their final positions across a move, inser
 
 test('metadata-only deltas and exact resume acknowledgments use the current frame metadata', () => {
   const next = { ...workspace, archiveRevision: 5 }
-  const frame = makeWorkspaceFrame(held, next, cursor)
 
-  expect(frame).toEqual({
+  expect(threadDelta(workspace.threads, next.threads)).toEqual({
+    threads: [],
+    removals: [],
+    indices: [],
+  })
+
+  const applied = applyWorkspaceFrame(held, {
     preview: false,
     archiveRevision: 5,
     threads: [],
     sync: { _tag: 'Delta', from, cursor, removals: [], indices: [] },
   })
 
-  const applied = applyWorkspaceFrame(held, frame)
-
   expect(applied).toEqual({ workspace: next, cursor })
 
-  const resume = makeWorkspaceFrame(applied, { threads: workspace.threads, preview: true }, cursor)
-
-  expect(resume).toEqual({ preview: true, threads: [], sync: { _tag: 'Synchronized', cursor } })
+  const resume = { preview: true, threads: [], sync: { _tag: 'Synchronized', cursor } } as const
 
   const confirmed = applyWorkspaceFrame(applied, resume)
 
@@ -103,13 +109,12 @@ test('metadata-only deltas and exact resume acknowledgments use the current fram
   expect(applyWorkspaceFrame(applied, { ...resume, threads: [a] })).toBeUndefined()
 })
 
-test('a large replacement falls back to a snapshot and reuses equal rows by id', () => {
+test('a large replacement has no delta, and its snapshot reuses equal rows by id', () => {
   const next = { ...workspace, threads: [e, thread('f'), thread('g'), { ...a }] }
-  const frame = makeWorkspaceFrame(held, next, cursor)
 
-  expect(frame).toEqual({ ...next, sync: { _tag: 'Snapshot', cursor } })
+  expect(threadDelta(workspace.threads, next.threads)).toBeUndefined()
 
-  const state = applyWorkspaceFrame(held, decode(frame))
+  const state = applyWorkspaceFrame(held, decode({ ...next, sync: { _tag: 'Snapshot', cursor } }))
 
   expect(state?.workspace.threads[3]).toBe(a)
 
@@ -121,11 +126,10 @@ test('a large replacement falls back to a snapshot and reuses equal rows by id',
 test.each([
   { ...cursor, sequence: 9 },
   { ...cursor, epoch: 'restart' },
-])('only a snapshot crosses a cursor discontinuity %j', (changed) => {
-  const frame = makeWorkspaceFrame(held, workspace, changed)
-
-  expect(frame.sync).toEqual({ _tag: 'Snapshot', cursor: changed })
-  expect(applyWorkspaceFrame(held, frame)).toEqual({ workspace, cursor: changed })
+])('a snapshot crosses a cursor discontinuity %j', (changed) => {
+  expect(
+    applyWorkspaceFrame(held, { ...workspace, sync: { _tag: 'Snapshot', cursor: changed } }),
+  ).toEqual({ workspace, cursor: changed })
 })
 
 const delta = { _tag: 'Delta', from, cursor, removals: [b.id], indices: [0, 2] } as const
@@ -178,7 +182,6 @@ test.each([
   { ...cursor, sequence: 9 },
   { ...cursor, sequence: 7 },
   { ...cursor, sequence: -1 },
-  { ...cursor, fingerprint: '' },
 ])('rejects an invalid delta target %j', (target) => {
   expect(
     applyWorkspaceFrame(held, { ...update, sync: { ...delta, cursor: target } }),
@@ -192,7 +195,6 @@ test.each([
   { indices: [2, 1] },
   { indices: [0, 4] },
   { indices: [-1, 0] },
-  { indices: [0, 1.5] },
   { removals: [b.id, b.id] },
   { removals: [ThreadId.make('unknown')] },
   { removals: [d.id] },

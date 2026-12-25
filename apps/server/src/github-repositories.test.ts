@@ -1,16 +1,5 @@
 import { expect, test } from 'bun:test'
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  stat,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -19,6 +8,7 @@ import { Effect, Layer, Stream } from 'effect'
 
 import { running } from './child-processes.test-utils.ts'
 import { GitHubRepositories } from './github-repositories.ts'
+import { withGitHubStub } from './github-stub.test-utils.ts'
 import { ProjectFolders, localProjectFolders } from './project-folders.ts'
 
 const stub = `#!/bin/sh
@@ -93,23 +83,11 @@ const exists = (path: string) =>
     () => false,
   )
 
-const withRepositories = async <A>(
+const withRepositories = <A>(
   files: Readonly<Record<string, string>>,
   run: (directory: string) => Effect.Effect<A, unknown, GitHubRepositories | ProjectFolders>,
-) => {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'harness-repos-')))
-
-  const command = join(directory, 'gh')
-
-  try {
-    await writeFile(command, stub)
-
-    await chmod(command, 0o755)
-
-    await Promise.all(
-      Object.entries(files).map(([name, content]) => writeFile(join(directory, name), content)),
-    )
-
+) =>
+  withGitHubStub(stub, files, ({ directory, command }) => {
     const catalog = threadCatalogLayer(join(directory, 'threads.sqlite'))
 
     const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
@@ -121,11 +99,8 @@ const withRepositories = async <A>(
       folders,
     )
 
-    return await run(directory).pipe(Effect.provide(layer), Effect.runPromise)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+    return run(directory).pipe(Effect.provide(layer), Effect.runPromise)
+  })
 
 const row = (owner: string, name: string, pushed: string | null) => ({
   name,

@@ -1,12 +1,12 @@
 import { open } from 'node:fs/promises'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
 
 import { makeApplyPatchWithCommit } from './apply-patch.ts'
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { commitPatch } from './patch-files/patch-commit.ts'
+import { invokePatch } from './patch-invocation.test-utils.ts'
 
 const [cwd, lockDirectory] = Bun.argv.slice(2)
 
@@ -42,17 +42,7 @@ const patch = [
 ].join('\n')
 
 await Effect.runPromise(
-  failsAtSecondFile.pipe(
-    Effect.flatMap((tool) => tool.prepare({ input: patch })),
-    Effect.flatMap((invoke) =>
-      invoke.run({
-        workingDirectory: cwd,
-        threadId: ThreadId.make('holder'),
-        runId: RunId.make('run'),
-        toolCallId: ToolCallId.make('patch'),
-      }),
-    ),
-    Effect.result,
+  invokePatch(patch, cwd, failsAtSecondFile).pipe(
     Effect.provide(
       FileMutationLocks.layerDirectory(lockDirectory).pipe(Layer.provide(BunFileSystem.layer)),
     ),

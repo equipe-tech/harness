@@ -1,16 +1,12 @@
 import { dirname } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelSettings } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { InputId } from '@harness/contracts/ids'
-import { Effect, Layer, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
+import { agentLoopLayer } from '../../agent-loop/src/agent-loop.fixture.ts'
 import {
   backendLayer,
   execute,
@@ -46,17 +42,12 @@ const provider = backendLayer((input) =>
   }),
 )
 
-const services = AgentLoop.layer.pipe(
-  Layer.provide(QuotaLedger.discard),
-  Layer.provideMerge([
-    provider,
-    ThreadStore.sqlite(database),
-    ToolRegistry.layer([]),
-    ToolWorkingDirectory.layer(dirname(database)),
-    ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-    Layer.succeed(ModelSettings, request),
-  ]),
-)
+const services = agentLoopLayer({
+  provider,
+  settings: request,
+  store: database,
+  directories: dirname(database),
+})
 
 const report = await execute(
   Effect.gen(function* () {

@@ -73,10 +73,7 @@ test('prints the seconds that remain before a scheduled retry', () => {
   ])
 })
 
-const retriedResponse = (streamDeltas: boolean) => {
-  const runId = RunId.make('run')
-  const failed = ResponseId.make('failed')
-  const retried = ResponseId.make('retried')
+const recordTimeline = (streamDeltas = true) => {
   const output: Array<readonly ['stdout' | 'stderr', string]> = []
 
   const render = makeTimeline(
@@ -87,6 +84,15 @@ const retriedResponse = (streamDeltas: boolean) => {
     () => 0,
     { streamDeltas },
   )
+
+  return { output, render }
+}
+
+const retriedResponse = (streamDeltas: boolean) => {
+  const runId = RunId.make('run')
+  const failed = ResponseId.make('failed')
+  const retried = ResponseId.make('retried')
+  const { output, render } = recordTimeline(streamDeltas)
 
   render({ _tag: 'TextDelta', runId, responseId: failed, text: 'Committed.\n' })
 
@@ -148,16 +154,7 @@ test('writes only committed text when deltas are not streamed', () => {
 test('states no discard when a retry follows the commit of all streamed text', () => {
   const runId = RunId.make('run')
   const responseId = ResponseId.make('failed')
-  const output: Array<readonly ['stdout' | 'stderr', string]> = []
-
-  const render = makeTimeline(
-    {
-      text: (text) => output.push(['stdout', text]),
-      line: (line) => output.push(['stderr', line]),
-    },
-    () => 0,
-    { streamDeltas: true },
-  )
+  const { output, render } = recordTimeline()
 
   render({ _tag: 'TextDelta', runId, responseId, text: 'Committed.\n' })
 
@@ -207,16 +204,7 @@ test('marks the streamed text of a response discarded for a retry', () => {
 test('does not attribute text from an ended response to a later cancellation', () => {
   const runId = RunId.make('run')
   const responseId = ResponseId.make('ended')
-  const output: Array<readonly ['stdout' | 'stderr', string]> = []
-
-  const render = makeTimeline(
-    {
-      text: (text) => output.push(['stdout', text]),
-      line: (line) => output.push(['stderr', line]),
-    },
-    () => 0,
-    { streamDeltas: true },
-  )
+  const { output, render } = recordTimeline()
 
   render({ _tag: 'TextDelta', runId, responseId, text: 'Truncated fragment' })
 
@@ -261,16 +249,7 @@ test('does not attribute text from an ended response to a later cancellation', (
 test('marks streamed text discarded and ignores late deltas for the cancelled run', () => {
   const runId = RunId.make('run')
   const responseId = ResponseId.make('response')
-  const output: Array<readonly ['stdout' | 'stderr', string]> = []
-
-  const render = makeTimeline(
-    {
-      text: (text) => output.push(['stdout', text]),
-      line: (line) => output.push(['stderr', line]),
-    },
-    () => 0,
-    { streamDeltas: true },
-  )
+  const { output, render } = recordTimeline()
 
   render({ _tag: 'TextDelta', runId, responseId, text: 'A database is' })
 

@@ -173,25 +173,30 @@ test('keeps the directory identity through the last archived worktree user, then
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-test('upgrades directory identities without dropping a saved main checkout', async () => {
+test('reopening a catalog restores the trigger that forgets a directory with its last thread', async () => {
   await Effect.gen(function* () {
     const { catalog, filename, thread } = yield* startProject
+    const { origin: _, ...settings } = thread
     const id = yield* catalog.create({ ...thread, project: undefined })
+    const other = yield* catalog.create({ ...settings, project: undefined })
 
     yield* catalog.storage.bindDirectory('/project', 'original')
 
     using db = new Database(filename)
 
-    db.run('DROP TRIGGER IF EXISTS forget_project_directory')
+    db.run('DROP TRIGGER forget_project_directory')
 
     db.run("INSERT INTO project_directories VALUES ('/unused', 'stale')")
 
     yield* ThreadCatalog.use(({ storage, deletions }) =>
       Effect.gen(function* () {
         expect(yield* storage.directory('/unused')).toEqual(Option.none())
-        expect(yield* storage.directory('/project')).toEqual(Option.some('original'))
 
         yield* deletions.remove(id, [{ id, sequence: 0 }], null)
+
+        expect(yield* storage.directory('/project')).toEqual(Option.some('original'))
+
+        yield* deletions.remove(other, [{ id: other, sequence: 0 }], null)
 
         expect(yield* storage.directory('/project')).toEqual(Option.none())
       }),

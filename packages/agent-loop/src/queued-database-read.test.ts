@@ -13,6 +13,7 @@ import type { WorkerResponse } from './database-protocol.ts'
 import { coalesceQueuedRead } from './queued-database-read.ts'
 import { makeReaderAdmission, ReaderPriority } from './reader-admission.ts'
 import { ThreadStore } from './thread-store.ts'
+import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 
 const start = Effect.forkChild({ startImmediately: true })
 
@@ -36,8 +37,8 @@ const scenario = Effect.gen(function* () {
   using external = new Database(filename)
 
   external.exec(`
-    CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER);
-    INSERT INTO threads VALUES ('parent', '/repo', 'gpt-6.2-sol', 'medium', 0);
+    ${workspaceCatalogTables}
+    INSERT INTO threads (id, cwd, model, thinking) VALUES ('parent', '/repo', 'gpt-6.2-sol', 'medium');
   `)
 
   const replies = yield* Queue.unbounded<() => void>()

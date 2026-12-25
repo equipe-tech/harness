@@ -8,6 +8,7 @@ import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pul
 import {
   threadFailureReadHeader,
   threadMetadataHeader,
+  threadPartsHeader,
   threadPatchHeader,
   threadRequestsHeader,
   Workspace,
@@ -26,7 +27,12 @@ import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, St
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
-import { followThreadFrame, reconnectGeneration, watchedSnapshot } from './thread-frames.ts'
+import {
+  followThreadFrame,
+  joinThreadParts,
+  reconnectGeneration,
+  watchedSnapshot,
+} from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
@@ -232,6 +238,14 @@ const workspaceSnapshots = (open: OpenWatch) =>
 export const workspaceFailure = (error: { readonly _tag: string }) =>
   error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' })
 
+export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R>(
+  call: (client: WorkspaceClient['Service']) => (request: Request) => Effect.Effect<A, E, R>,
+) =>
+  Effect.map(
+    WorkspaceClient,
+    (client) => (request: Request) => call(client)(request).pipe(Effect.mapError(workspaceFailure)),
+  )
+
 const unknownRequest = (defect: unknown) =>
   typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
 
@@ -288,11 +302,7 @@ const followed = <A, B>(
 ): Stream.Stream<A | B, WorkspaceError> =>
   watch.pipe(
     Stream.concat(interrupted),
-    Stream.catchDefect((defect) =>
-      typeof defect === 'string' && defect.startsWith('Unknown request tag')
-        ? unsupported
-        : interrupted,
-    ),
+    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
     Stream.retry(watchRetry),
   )
 
@@ -334,17 +344,20 @@ const threadSnapshots = (
     let latest: typeof WatchedThread.Type | undefined
 
     return open((client, headers) =>
-      client.WatchThread(
-        { id },
-        {
-          streamBufferSize: 0,
-          headers: Headers.setAll(Headers.fromInput(headers), {
-            [threadMetadataHeader]: '1',
-            [threadFailureReadHeader]: '1',
-            [threadPatchHeader]: '1',
-            [threadRequestsHeader]: '1',
-          }),
-        },
+      joinThreadParts(
+        client.WatchThread(
+          { id },
+          {
+            streamBufferSize: 0,
+            headers: Headers.setAll(Headers.fromInput(headers), {
+              [threadMetadataHeader]: '1',
+              [threadFailureReadHeader]: '1',
+              [threadPatchHeader]: '1',
+              [threadPartsHeader]: '1',
+              [threadRequestsHeader]: '1',
+            }),
+          },
+        ),
       ),
     ).pipe(
       Stream.mapEffect((frame) => {

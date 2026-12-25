@@ -10,34 +10,26 @@ import { Console, Effect, Fiber, FileSystem, Latch, Stream } from 'effect'
 import { isSqlError } from 'effect/sql/SqlError'
 import { TestClock } from 'effect/testing'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { makeThreadChanges } from '../src/thread-changes.ts'
 import { makeWorkspaceWatch } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
 
-const longRuns = Bun.argv.includes('--long-runs')
 const reconnect = Bun.argv.includes('--reconnect')
 const reactive = Bun.argv.includes('--reactive')
 
-if ([longRuns, reconnect, reactive].filter(Boolean).length > 1) {
-  throw new Error('Choose one workspace fixture')
+if (reconnect === reactive) {
+  throw new Error('Choose --reconnect or --reactive')
 }
 
-const reconnectFixture = reconnect || reactive
-
-const { threadCount, eventsPerThread, eventsPerRun, responseText } = reconnectFixture
-  ? { threadCount: 500, eventsPerThread: 200, eventsPerRun: 20, responseText: 'a'.repeat(1900) }
-  : longRuns
-    ? { threadCount: 60, eventsPerThread: 600, eventsPerRun: 600, responseText: 'a'.repeat(1600) }
-    : {
-        threadCount: 200,
-        eventsPerThread: 2000,
-        eventsPerRun: 10,
-        responseText: 'I found one change worth checking.',
-      }
+const threadCount = 500
+const eventsPerThread = 200
+const eventsPerRun = 20
+const responseText = 'a'.repeat(1900)
 
 const runItem = (thread: number, offset: number, runId: string) => {
-  if (reconnectFixture && thread % 3 === 0) {
+  if (thread % 3 === 0) {
     const toolCallId = `call-${runId}`
 
     if (offset === 2) {
@@ -62,16 +54,14 @@ const seed = (filename: string) => {
 
   database.exec(`
     PRAGMA journal_mode = WAL;
-    CREATE TABLE threads (
-      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER NOT NULL DEFAULT 0
-    ) WITHOUT ROWID;
+    ${workspaceCatalogTables}
     CREATE TABLE thread_events (
       thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
     ) WITHOUT ROWID;
   `)
 
   const insertThread = database.prepare(
-    "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 0)",
+    "INSERT INTO threads (id, cwd, model, thinking) VALUES (?, '/project', 'gpt-6.2-sol', 'medium')",
   )
 
   const insertEvent = database.prepare('INSERT INTO thread_events VALUES (?, ?, ?, ?)')
@@ -126,30 +116,22 @@ const latency = (values: Array<number>) => {
   }
 }
 
-const measure = Effect.fnUntraced(function* (filename: string, indexed: boolean) {
+const measure = Effect.fnUntraced(function* (filename: string) {
   const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
   const samples: Array<number> = []
-  const cpu: Array<number> = []
   const taskScans: Array<number> = []
   const warmups = 2
-  const reads = reconnect ? 40 : 5
+  const reads = 40
 
   for (let index = 0; index < warmups + reads; index += 1) {
-    if (reconnect) {
-      const before = performance.now()
-      const open = yield* readOpenTaskRuns(filename)
-      const elapsed = performance.now() - before
+    const before = performance.now()
+    const open = yield* readOpenTaskRuns(filename)
+    const elapsed = performance.now() - before
 
-      if (open.length !== 0) {
-        return yield* Effect.die('Found an open task in a completed run')
-      }
-
-      if (index >= warmups) {
-        taskScans.push(elapsed)
-      }
+    if (open.length !== 0) {
+      return yield* Effect.die('Found an open task in a completed run')
     }
 
-    const usage = process.cpuUsage()
     const start = performance.now()
     const { threads } = yield* reader.readWorkspace()
     const sample = performance.now() - start
@@ -159,11 +141,9 @@ const measure = Effect.fnUntraced(function* (filename: string, indexed: boolean)
     }
 
     if (index >= warmups) {
-      const { user, system } = process.cpuUsage(usage)
+      taskScans.push(elapsed)
 
       samples.push(sample)
-
-      cpu.push((user + system) / 1000)
     }
   }
 
@@ -172,11 +152,9 @@ const measure = Effect.fnUntraced(function* (filename: string, indexed: boolean)
       threads: threadCount,
       eventsPerThread,
       eventsPerRun,
-      indexed,
       reads: samples.length,
-      ...(reconnect
-        ? { openTaskRunsMs: latency(taskScans), workspaceMs: latency(samples) }
-        : { cpuMilliseconds: cpu, milliseconds: samples }),
+      openTaskRunsMs: latency(taskScans),
+      workspaceMs: latency(samples),
     }),
   )
 })
@@ -469,18 +447,10 @@ const benchmark = Effect.gen(function* () {
     return yield* reactiveBenchmark(filename)
   }
 
-  if (reconnect) {
-    return yield* Effect.andThen(measure(filename, true), measureWriterTurn(filename)).pipe(
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(threadDatabaseWorkers(filename)),
-    )
-  }
-
-  yield* measure(filename, false)
-
-  yield* Effect.asVoid(ThreadStore).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-  yield* measure(filename, true)
+  yield* Effect.andThen(measure(filename), measureWriterTurn(filename)).pipe(
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadDatabaseWorkers(filename)),
+  )
 })
 
 await Effect.runPromise(benchmark.pipe(Effect.scoped, Effect.provide(BunServices.layer)))

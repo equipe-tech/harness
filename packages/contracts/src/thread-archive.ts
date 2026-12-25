@@ -11,15 +11,11 @@ const ArchiveRequest = Schema.Struct({
   withRevision: Schema.optionalKey(Schema.Boolean),
 })
 
-const ArchiveReceipt = Schema.Struct({ revision: Schema.Natural, worktree: WorktreeOutcome })
-
-export const ArchiveResult = Schema.Union([WorktreeOutcome, ArchiveReceipt])
-
-export const UnarchiveResult = Schema.Union([Schema.Natural, Schema.Void])
+export const ArchiveReceipt = Schema.Struct({ revision: Schema.Natural, worktree: WorktreeOutcome })
 
 export const ArchiveThread = Rpc.make('ArchiveThread', {
   payload: ArchiveRequest,
-  success: ArchiveResult,
+  success: ArchiveReceipt,
   error: WorkspaceError,
 })
 
@@ -31,6 +27,6 @@ export const ArchiveCompletedThread = Rpc.make('ArchiveCompletedThread', {
 
 export const UnarchiveThread = Rpc.make('UnarchiveThread', {
   payload: ArchiveRequest,
-  success: UnarchiveResult,
+  success: Schema.Natural,
   error: WorkspaceError,
 })

@@ -2,52 +2,24 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
+import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import type { ThreadRevision } from './workspace.ts'
 
 const thread = ThreadId.make('thread')
 const other = ThreadId.make('other')
 
-const revision = (sequence: number): ThreadRevision => ({
-  sequence,
-  readSequence: 0,
-  branch: null,
-  model: null,
-  thinking: null,
-  speed: null,
-  account: null,
-  archivedAt: null,
-  savedTitle: null,
-  projectName: null,
-  pinnedAt: null,
+const revision = (sequence: number): ThreadRevision => ({ ...threadRevision, sequence })
+
+const snapshot = (id: ThreadId, title: string) => ({
+  detail: { ...threadDetail, id, title },
+  events: [],
   live: true,
-  quota: undefined,
 })
-
-const snapshot = (id: ThreadId, title: string) => {
-  const detail: ThreadDetail = {
-    id,
-    title,
-    project: '/work',
-    projectName: 'work',
-    provider: 'Codex',
-    status: 'Idle',
-    runStartedAt: null,
-    lastActivityAt: null,
-    timeline: [],
-    model: 'fixture',
-    thinking: 'low',
-    speed: 'standard',
-    sequence: 0,
-  }
-
-  return { detail, events: [], live: true }
-}
 
 const readThread = (id: ThreadId) => Effect.succeed(snapshot(id, 'Imported'))
 

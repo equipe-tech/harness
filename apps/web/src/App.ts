@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { Equal, Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
@@ -113,6 +114,14 @@ import {
   toggledFinished,
   openedWorker,
 } from './workspace/worker-panel.ts'
+
+const loadDeletion = (id: ThreadId) =>
+  GetThreadDeletion.make({ id }).pipe(
+    Command.match({
+      onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
+      onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
+    }),
+  )
 
 export const AppNoDeps = AppDef.make({
   init: ($) => ({
@@ -261,12 +270,7 @@ export const AppNoDeps = AppDef.make({
       $.model.deletion !== null || deletingThread($.model.threadChanges, id)
         ? $.evolve({ threadOptions: false, threadMenu: null })
         : $.evolve({ threadOptions: false, threadMenu: null, deletion: openedDeletion(id) }).run(
-            GetThreadDeletion.make({ id }).pipe(
-              Command.match({
-                onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
-                onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
-              }),
-            ),
+            loadDeletion(id),
           ),
     LoadedDeletion: ($, { id, impact }) =>
       $.model.deletion?.id === id
@@ -313,16 +317,7 @@ export const AppNoDeps = AppDef.make({
         },
       })
 
-      return changed
-        ? failed.run(
-            GetThreadDeletion.make({ id }).pipe(
-              Command.match({
-                onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
-                onFailure: (error) => AppMessage.FailedDelete({ id, reason: error.reason }),
-              }),
-            ),
-          )
-        : failed
+      return changed ? failed.run(loadDeletion(id)) : failed
     },
     ClosedDeletion: ($) =>
       $.model.deletion?.sending === true ? $.model : $.evolve({ deletion: null }),

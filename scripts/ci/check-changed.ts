@@ -6,8 +6,10 @@ import { join, resolve } from 'node:path'
 
 import { Option, Schema } from 'effect'
 
-import { withBundledWorkers } from './run-tests.ts'
-import { selectTests } from './select-tests.ts'
+import { reportChecks, runCheck } from '../captured-checks.ts'
+import { testCommand, withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
+import { allSuites, selectTests } from './select-tests.ts'
+import { withSlotForFiles } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 
@@ -25,12 +27,6 @@ const decodeCachedPass = Schema.decodeUnknownOption(CachedPassSchema)
 type CheckChangedOptions = {
   readonly base: string | undefined
   readonly useCache: boolean
-}
-
-type StepResult = {
-  readonly label: string
-  readonly exitCode: number
-  readonly output: string
 }
 
 const parseCheckChangedArgs = (args: ReadonlyArray<string>): CheckChangedOptions => {
@@ -56,8 +52,8 @@ const parseCheckChangedArgs = (args: ReadonlyArray<string>): CheckChangedOptions
   return { base: base === '' ? undefined : base, useCache }
 }
 
-const git = (args: ReadonlyArray<string>, cwd = root): string => {
-  const result = Bun.spawnSync(['git', ...args], { cwd })
+const git = (args: ReadonlyArray<string>): string => {
+  const result = Bun.spawnSync(['git', ...args], { cwd: root })
 
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString().trim()}`)
@@ -66,12 +62,12 @@ const git = (args: ReadonlyArray<string>, cwd = root): string => {
   return result.stdout.toString()
 }
 
-const resolveBaseRef = (requested: string | undefined, cwd = root): string | undefined => {
+const resolveBaseRef = (requested: string | undefined): string | undefined => {
   if (requested !== undefined) {
     return requested
   }
 
-  const mergeBase = Bun.spawnSync(['git', 'merge-base', 'HEAD', 'origin/next'], { cwd })
+  const mergeBase = Bun.spawnSync(['git', 'merge-base', 'HEAD', 'origin/next'], { cwd: root })
 
   if (mergeBase.exitCode === 0) {
     const sha = mergeBase.stdout.toString().trim()
@@ -84,37 +80,33 @@ const resolveBaseRef = (requested: string | undefined, cwd = root): string | und
   return undefined
 }
 
-const collectChangedFiles = (base: string, cwd = root): ReadonlyArray<string> => {
-  const tracked = git(['diff', '--name-only', '--no-renames', '-z', base], cwd)
+const collectChangedFiles = (base: string): ReadonlyArray<string> => {
+  const tracked = git(['diff', '--name-only', '--no-renames', '-z', base])
     .split('\0')
     .filter((line) => line !== '')
 
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd)
+  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'])
     .split('\0')
     .filter((line) => line !== '')
 
   return [...new Set([...tracked, ...untracked])].toSorted()
 }
 
-const computeTreeFingerprint = (
-  base: string | undefined,
-  files: ReadonlyArray<string>,
-  cwd = root,
-): string => {
+const computeTreeFingerprint = (base: string | undefined, files: ReadonlyArray<string>): string => {
   const hash = createHash('sha256')
 
   hash.update(`bun:${Bun.version}\n`)
 
-  hash.update(`base:${base === undefined ? 'none' : git(['rev-parse', base], cwd).trim()}\n`)
+  hash.update(`base:${base === undefined ? 'none' : git(['rev-parse', base]).trim()}\n`)
 
-  hash.update(`head:${git(['rev-parse', 'HEAD'], cwd).trim()}\n`)
+  hash.update(`head:${git(['rev-parse', 'HEAD']).trim()}\n`)
 
-  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall', '-z'], cwd)}\n`)
+  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall', '-z'])}\n`)
 
   for (const file of files) {
     hash.update(`file:${file}\0`)
 
-    const absolute = join(cwd, file)
+    const absolute = join(root, file)
 
     if (existsSync(absolute)) {
       hash.update(readFileSync(absolute))
@@ -126,27 +118,6 @@ const computeTreeFingerprint = (
   }
 
   return hash.digest('hex')
-}
-
-const runStep = async (
-  label: string,
-  command: ReadonlyArray<string>,
-  extraEnv: Readonly<Record<string, string>> = {},
-): Promise<StepResult> => {
-  const child = Bun.spawn([...command], {
-    cwd: root,
-    env: { ...process.env, ...extraEnv },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-
-  return { label, exitCode, output: `${stdout}${stderr}` }
 }
 
 const main = async () => {
@@ -171,59 +142,40 @@ const main = async () => {
     }
   }
 
-  const coreSelection = selectTests('core', changed)
-  const browserSelection = selectTests('browser', changed)
-  const results: Array<StepResult> = []
+  const selections = allSuites.map((suite) => ({
+    suite,
+    files: selectTests(suite, changed).files,
+  }))
 
-  results.push(await runStep('verify', ['bash', 'scripts/verify.sh']))
+  const results = [
+    await runCheck('verify', ['bash', 'scripts/verify.sh'], {
+      cwd: root,
+      env: { ...process.env, ...(!options.useCache && { HARNESS_FRESH_CHECKS: '1' }) },
+    }),
+  ]
 
-  if (coreSelection.files.length > 0) {
+  for (const { suite, files } of selections) {
+    if (files.length === 0) {
+      results.push({ label: `${suite} (skipped - 0 files)`, exitCode: 0, output: '' })
+
+      continue
+    }
+
+    const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+      runCheck(
+        `${suite} (${String(files.length)} file(s))`,
+        testCommand(files.map((file) => `./${file}`)),
+        { cwd: root, env: { ...process.env, ...extraEnv } },
+      )
+
     results.push(
-      await withBundledWorkers((workerEnv) =>
-        runStep(
-          `core (${String(coreSelection.files.length)} file(s))`,
-          [
-            process.execPath,
-            'test',
-            '--parallel',
-            '--isolate=modules',
-            '--randomize',
-            ...coreSelection.files.map((file) => `./${file}`),
-          ],
-          workerEnv,
-        ),
+      await withSlotForFiles(files, () =>
+        suite === 'core' ? withBundledWorkers(runFiles) : withTemporaryFiles(runFiles),
       ),
     )
-  } else {
-    results.push({ label: 'core (skipped - 0 files)', exitCode: 0, output: '' })
   }
 
-  if (browserSelection.files.length > 0) {
-    results.push(
-      await runStep(`browser (${String(browserSelection.files.length)} file(s))`, [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        ...browserSelection.files.map((file) => `./${file}`),
-      ]),
-    )
-  } else {
-    results.push({ label: 'browser (skipped - 0 files)', exitCode: 0, output: '' })
-  }
-
-  for (const result of results) {
-    console.log(`${result.exitCode === 0 ? 'ok  ' : 'FAIL'} ${result.label}`)
-
-    if (result.exitCode !== 0 && result.output.length > 0) {
-      console.log(result.output.trimEnd())
-    }
-  }
-
-  if (results.some((result) => result.exitCode !== 0)) {
-    process.exit(1)
-  }
+  reportChecks(results)
 
   const summary = results.map((result) => result.label).join(', ')
 

@@ -1,9 +1,10 @@
-import { Layer, Schema } from 'effect'
+import { Layer, Schema, Struct } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Dialog, makeSelect } from 'effect/ui/kit'
+import { makeSelect } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { styleVariables } from '#components/StyleVariables'
@@ -16,14 +17,11 @@ import {
 import {
   BackgroundEffect,
   backgroundFraming,
-  backgroundFramingOrder,
-  backgroundLevelOrder,
   backgroundLevels,
   defaultBackground,
-  ditherLevelOrder,
   ditherLevels,
 } from '../background.ts'
-import type { Background, BackgroundFraming, BackgroundLevel, DitherLevel } from '../background.ts'
+import type { Background } from '../background.ts'
 import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { ThemeLibrary } from '../theme-library.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
@@ -52,19 +50,15 @@ const Framing = Schema.Struct({
 
 type Framing = typeof Framing.Type
 
-const Level = Schema.Literals([
-  'brightness',
-  'blur',
-  'imageOpacity',
-  'bottomFade',
-  'overlayOpacity',
-  'inputOpacity',
-  'ditherSize',
-  'ditherStrength',
-  'ditherContrast',
-])
+const levelKeys = Struct.keys(backgroundLevels)
 
-const FramingKey = Schema.Literals(['zoom', 'focusX', 'focusY'])
+const ditherKeys = Struct.keys(ditherLevels)
+
+const framingKeys = Struct.keys(backgroundFraming)
+
+const Level = Schema.Literals([...levelKeys, ...ditherKeys])
+
+const FramingKey = Schema.Literals(framingKeys)
 
 const Files = Schema.Array(Schema.instanceOf(File))
 
@@ -198,60 +192,49 @@ const previewRow = (h: H, background: Background, image: Blob) =>
 const cropped = (crop: Framing): Background => ({ ...defaultBackground, bottomFade: 0, ...crop })
 
 const cropDialog = (h: H, image: Blob | null, crop: Framing | null, ratio: number) =>
-  Dialog(h, {
+  dialogFrame(h, {
     key: 'background-crop',
-    props: { open: crop !== null && image !== null },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => AppearancePageMessage.ClosedCrop(),
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div.class('dialog-host').children(
-        dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class('dialog-backdrop')),
-          dialog.viewport(h.div.class('dialog-viewport')).children(
-            dialog.popup(h.div.class('dialog crop-dialog')).children(
-              h.div
-                .class('dialog-header')
-                .children(dialog.title(h.h2.class('dialog-title')).children('Crop background')),
-              crop !== null &&
-                image !== null &&
-                h.div.class('dialog-body crop-body').children(
-                  h.div
-                    .class('crop-stage')
-                    .onMount(CropRatio({ variables: { '--crop-ratio': `${ratio}` } }))
-                    .children(
-                      h.div
-                        .class('crop-frame')
-                        .attr('data-backdrop', '')
-                        .onMount(paintBackdrop(cropped(crop), image))
-                        .children(backdrop(h, cropped(crop), image)),
-                    ),
-                  h.div
-                    .class('settings-rows')
-                    .children(
-                      ...backgroundFramingOrder.map((key: BackgroundFraming) =>
-                        rangeRow(h, `crop-${key}`, backgroundFraming[key], crop[key], (value) =>
-                          AppearancePageMessage.MovedFraming({ key, value }),
-                        ),
-                      ),
-                    ),
-                ),
-              h.div.class('dialog-footer').children(
-                h.div.class('dialog-status'),
-                h.div.class('dialog-actions').children(
-                  dialog
-                    .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-                    .children('Cancel'),
-                  h.button
-                    .class(buttonClass({ variant: 'primary' }))
-                    .attr('type', 'button')
-                    .on('click', AppearancePageMessage.AppliedCrop())
-                    .children('Apply'),
+    open: crop !== null && image !== null,
+    closed: AppearancePageMessage.ClosedCrop(),
+    popup: (dialog) =>
+      dialog.popup(h.div.class('dialog crop-dialog')).children(
+        h.div
+          .class('dialog-header')
+          .children(dialog.title(h.h2.class('dialog-title')).children('Crop background')),
+        crop !== null &&
+          image !== null &&
+          h.div.class('dialog-body crop-body').children(
+            h.div
+              .class('crop-stage')
+              .onMount(CropRatio({ variables: { '--crop-ratio': `${ratio}` } }))
+              .children(
+                h.div
+                  .class('crop-frame')
+                  .attr('data-backdrop', '')
+                  .onMount(paintBackdrop(cropped(crop), image))
+                  .children(backdrop(h, cropped(crop), image)),
+              ),
+            h.div
+              .class('settings-rows')
+              .children(
+                ...framingKeys.map((key) =>
+                  rangeRow(h, `crop-${key}`, backgroundFraming[key], crop[key], (value) =>
+                    AppearancePageMessage.MovedFraming({ key, value }),
+                  ),
                 ),
               ),
-            ),
+          ),
+        h.div.class('dialog-footer').children(
+          h.div.class('dialog-status'),
+          h.div.class('dialog-actions').children(
+            dialog
+              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
+              .children('Cancel'),
+            h.button
+              .class(buttonClass({ variant: 'primary' }))
+              .attr('type', 'button')
+              .on('click', AppearancePageMessage.AppliedCrop())
+              .children('Apply'),
           ),
         ),
       ),
@@ -416,7 +399,7 @@ export const AppearancePageNoDeps = Html.component({
               }),
               image !== null && previewRow(h, background, image),
               ...(background.effect === 'Dither'
-                ? ditherLevelOrder.map((level: DitherLevel) =>
+                ? ditherKeys.map((level) =>
                     rangeRow(
                       h,
                       `background-${level}`,
@@ -426,7 +409,7 @@ export const AppearancePageNoDeps = Html.component({
                     ),
                   )
                 : []),
-              ...backgroundLevelOrder.map((level: BackgroundLevel) =>
+              ...levelKeys.map((level) =>
                 rangeRow(
                   h,
                   `background-${level}`,

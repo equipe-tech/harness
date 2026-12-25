@@ -102,9 +102,6 @@ export const movedResize = (panel: WorkerPanel, x: number, pointer: number): Wor
     ? panel
     : { ...panel, width: clampWidth(panelWidthLimits, panel.resize.width + panel.resize.x - x) }
 
-export const endedResize = (panel: WorkerPanel): WorkerPanel =>
-  panel.resize === null ? panel : { ...panel, resize: null }
-
 export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
   panel.resize === null ? panel : { ...panel, width: panel.resize.width, resize: null }
 

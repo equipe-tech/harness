@@ -79,7 +79,7 @@ export const AccountTarget = Schema.Struct({
 export type AccountTarget = typeof AccountTarget.Type
 
 export const AccountSignIn = Schema.TaggedUnion({
-  Prompted: { url: Schema.String, code: Schema.optionalKey(Schema.String) },
+  Prompted: { url: Schema.String },
   SignedIn: { account: AccountChoice },
 })
 

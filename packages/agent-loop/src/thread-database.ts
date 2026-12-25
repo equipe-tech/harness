@@ -19,19 +19,11 @@ import type { JournalCoverage } from './workspace-change-journal.ts'
 
 export { batchThreadLookup }
 
-export { canonicalDatabase } from './database-path.ts'
-
-export { workspaceListRow } from './database-protocol.ts'
-
 export { ReaderPriority } from './reader-admission.ts'
 
 export { ThreadReadPolicy }
 
-export type {
-  WorkspaceSnapshotData,
-  WorkspaceStartRow,
-  WorkspaceThreadRow,
-} from './database-protocol.ts'
+export type { WorkspaceSnapshotData, WorkspaceThreadRow } from './database-protocol.ts'
 
 const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
   result === null ? Effect.succeed(null) : decodeTaskProgress(result)

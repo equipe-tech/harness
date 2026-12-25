@@ -4,6 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type {
   ThreadDetail,
   ThreadFrame,
+  ThreadPart,
   ThreadSummary,
   Workspace,
 } from '@harness/contracts/workspace-rpc'
@@ -17,11 +18,15 @@ import {
   HttpServerRequest,
 } from 'effect/http'
 import type { HttpClientError } from 'effect/http'
-import { RpcClient, RpcSerialization } from 'effect/rpc'
+import { RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { TestClock } from 'effect/testing'
 
-import { interruptibleWatch, workspaceProtocol } from '../../workspace-rpc.test-utils.ts'
+import {
+  interruptibleWatch,
+  requestProtocol,
+  workspaceProtocol,
+} from '../../workspace-rpc.test-utils.ts'
 import { applyThreadFrame } from './thread-frames.ts'
 import { workspaceRecovered, workspaceRecoveryReports } from './workspace-recovery.ts'
 import {
@@ -80,39 +85,30 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
     timeline: [{ _tag: 'Message', sequence: 1, role: 'Assistant', text: 'Saved', sentAt: null }],
   }
 
-  const protocol = Layer.effect(
-    RpcClient.Protocol,
-    RpcClient.Protocol.make((write) =>
-      Effect.succeed({
-        codecFor: RpcSerialization.json.codecFor,
-        supportsAck: false,
-        supportsTransferables: false,
-        send: (clientId, request) => {
-          if (request._tag !== 'Request' || request.tag !== 'WatchThread') {
-            return Effect.void
-          }
+  const protocol = requestProtocol((request, write) => {
+    if (request.tag !== 'WatchThread') {
+      return Effect.void
+    }
 
-          const headers = Object.fromEntries(request.headers)
+    const headers = Object.fromEntries(request.headers)
 
-          expect(headers.authorization).toBe('Bearer fixture')
-          expect(headers['x-harness-thread-metadata']).toBe('1')
-          expect(headers['x-harness-thread-failure-read']).toBe('1')
-          expect(headers['x-harness-thread-patch']).toBe('1')
-          expect(headers['x-harness-thread-requests']).toBe('1')
+    expect(headers.authorization).toBe('Bearer fixture')
+    expect(headers['x-harness-thread-metadata']).toBe('1')
+    expect(headers['x-harness-thread-failure-read']).toBe('1')
+    expect(headers['x-harness-thread-patch']).toBe('1')
+    expect(headers['x-harness-thread-parts']).toBe('1')
+    expect(headers['x-harness-thread-requests']).toBe('1')
 
-          return write(clientId, {
-            _tag: 'Chunk',
-            requestId: request.id,
-            values: [
-              { _tag: 'Detail', thread: done },
-              { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' },
-              { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Done' },
-            ],
-          })
-        },
-      }),
-    ),
-  )
+    return write({
+      _tag: 'Chunk',
+      requestId: request.id,
+      values: [
+        { _tag: 'Detail', thread: done },
+        { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Idle' },
+        { _tag: 'Metadata', id: thread.id, sequence: 1, status: 'Done' },
+      ],
+    })
+  })
 
   const received = await ThreadWatch.use((watch) =>
     watch(thread.id).pipe(Stream.take(3), Stream.runCollect),
@@ -275,6 +271,73 @@ test('a patch from another base reconnects and shows the fresh detail instead of
       const [restored] = yield* afterWatchRetry(detail, Queue.offer(frames, fresh))
 
       expect(restored).toMatchObject(fresh)
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('a replacement in parts publishes only the joined thread and a cut part reconnects', async () => {
+  const replacement = { ...thread, sequence: 4, title: 'Résumé 🧪' }
+  const text = JSON.stringify(replacement)
+  const middle = text.indexOf('🧪') + 1
+  const latest = { _tag: 'Latest', thread: { ...replacement, timeline: [] } } as const
+  const start = { _tag: 'Part', text: text.slice(0, middle), last: false } as const
+  const end = { _tag: 'Part', text: text.slice(middle), last: true } as const
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadDetail | ThreadFrame | ThreadPart | null>()
+    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+
+      yield* Queue.offer(frames, thread)
+
+      expect(yield* detail).toMatchObject([thread])
+
+      yield* Queue.offerAll(frames, [latest, start, end])
+
+      expect(yield* detail).toMatchObject([replacement])
+
+      yield* Queue.offer(frames, end)
+
+      const next = { ...thread, sequence: 5 }
+
+      expect(yield* afterWatchRetry(detail, Queue.offer(frames, next))).toMatchObject([next])
+    }).pipe(Effect.provide(watches))
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('a retry that starts with a part discards the unfinished text of the earlier attempt', async () => {
+  const replacement = { ...thread, sequence: 4, title: 'Resent' }
+  const text = JSON.stringify(replacement)
+  const abandoned = { _tag: 'Part', text: '{"title":"abandoned', last: false } as const
+  const start = { _tag: 'Part', text: text.slice(0, 20), last: false } as const
+  const end = { _tag: 'Part', text: text.slice(20), last: true } as const
+
+  await Effect.gen(function* () {
+    const frames = yield* Queue.unbounded<ThreadPart | null>()
+    const protocol = workspaceProtocol(Stream.never, () => interruptibleWatch(frames))
+    const watches = workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })
+
+    yield* Effect.gen(function* () {
+      const detail = yield* Stream.toPull((yield* ThreadWatch)(thread.id))
+
+      yield* Queue.offerAll(frames, [abandoned, null])
+
+      const resend = Effect.as(Queue.offerAll(frames, [start, end]), true)
+
+      expect(yield* afterWatchRetry(detail, resend)).toMatchObject([replacement])
     }).pipe(Effect.provide(watches))
   }).pipe(
     Effect.scoped,
@@ -723,59 +786,24 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
   }
 
   const received = await Effect.gen(function* () {
-    const disconnect = yield* Deferred.make<void>()
-    let connected = false
+    const rows = yield* Queue.unbounded<Workspace | null>()
 
-    const protocol = Layer.effect(
-      RpcClient.Protocol,
-      RpcClient.Protocol.make((write) => {
-        const first = !connected
-
-        connected = true
-
-        return Effect.succeed({
-          codecFor: RpcSerialization.json.codecFor,
-          supportsAck: false,
-          supportsTransferables: false,
-          send: (clientId, request) =>
-            Effect.gen(function* () {
-              if (request._tag !== 'Request' || request.tag !== 'WatchWorkspace') {
-                return
-              }
-
-              yield* write(clientId, {
-                _tag: 'Chunk',
-                requestId: request.id,
-                values: [first ? initial : replacement],
-              })
-
-              if (first) {
-                yield* Deferred.await(disconnect)
-
-                yield* write(clientId, {
-                  _tag: 'Exit',
-                  requestId: request.id,
-                  exit: {
-                    _tag: 'Failure',
-                    cause: [
-                      { _tag: 'Fail', error: { _tag: 'WorkspaceError', reason: 'Unavailable' } },
-                    ],
-                  },
-                })
-              }
-            }),
-        })
-      }),
-    )
+    const protocol = workspaceProtocol(interruptibleWatch(rows), () => Stream.never)
 
     return yield* Effect.gen(function* () {
       const watch = yield* WorkspaceWatch
       const pull = yield* Stream.toPull(watch)
+
+      yield* Queue.offer(rows, initial)
+
       const first = yield* pull
 
-      yield* Deferred.succeed(disconnect, undefined)
+      yield* Queue.offer(rows, null)
 
       const reconnecting = yield* pull
+
+      yield* Queue.offer(rows, replacement)
+
       const next = yield* Effect.forkChild(pull, { startImmediately: true })
 
       yield* TestClock.adjust('1 second')

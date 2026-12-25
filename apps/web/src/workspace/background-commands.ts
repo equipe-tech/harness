@@ -5,8 +5,6 @@ import { Schema, String } from 'effect'
 
 import { elapsedText } from './work-summary.ts'
 
-export { CommandSummary }
-
 export const CommandTarget = Schema.Struct({
   id: CommandSummary.fields.id,
   startedAt: CommandSummary.fields.startedAt,

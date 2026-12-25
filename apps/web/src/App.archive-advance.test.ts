@@ -37,7 +37,11 @@ const second: ThreadSummary = {
 const third: ThreadSummary = { ...first, id: ThreadId.make('thread-third'), title: 'Ship it' }
 
 const archived = (thread: ThreadSummary) => ({ ...thread, archivedAt: 2000 })
-const removed = { _tag: 'Removed' as const, path: '/work/worktrees/release' }
+
+const removed = {
+  revision: 8,
+  worktree: { _tag: 'Removed', path: '/work/worktrees/release' },
+} as const
 
 const storyOf = (threads: ReadonlyArray<ThreadSummary>, selected: ThreadSummary) =>
   Story.start(AppNoDeps, { selected: selected.id })
@@ -52,7 +56,11 @@ test('opens the thread below immediately, then the one above, whether the list o
     .expectExact(ArchiveThread, RememberThread.make({ id: third.id, replace: true }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
-    .loaded('workspace', { threads: [first, archived(second), third], preview: false })
+    .loaded('workspace', {
+      threads: [first, archived(second), third],
+      preview: false,
+      archiveRevision: 8,
+    })
     .resolve(ArchiveThread, removed)
     .expectExact(RememberThread.make({ id: third.id, commitFrom: second.id }))
     .resolve(RememberThread, undefined)
@@ -64,13 +72,14 @@ test('opens the thread below immediately, then the one above, whether the list o
     .send(AppMessage.RequestedArchive({ id: third.id }))
     .expectExact(ArchiveThread, RememberThread.make({ id: first.id, replace: true }))
     .resolve(RememberThread, undefined)
-    .resolve(ArchiveThread, removed)
+    .resolve(ArchiveThread, { ...removed, revision: 9 })
     .expectExact(RememberThread.make({ id: first.id, commitFrom: third.id }))
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(first))
     .loaded('workspace', {
       threads: [first, archived(second), archived(third)],
       preview: false,
+      archiveRevision: 9,
     })
     .expectNone()
 
@@ -121,7 +130,11 @@ test('keeps the initial default selection during a sidebar archive while its det
     .loaded('recentThread', null)
     .keepPending('thread')
     .send(AppMessage.RequestedArchive({ id: second.id }))
-    .loaded('workspace', { threads: [third, first, archived(second)], preview: false })
+    .loaded('workspace', {
+      threads: [third, first, archived(second)],
+      preview: false,
+      archiveRevision: 8,
+    })
     .resolve(ArchiveThread, removed)
     .expectNone()
 
@@ -225,7 +238,11 @@ test('falls back to the archived project when another client archives the destin
     .resolve(RememberThread, undefined)
     .keepPending(ArchiveThread)
     .loaded('thread', threadDetail(other))
-    .loaded('workspace', { threads: [archived(first), archived(other)], preview: false })
+    .loaded('workspace', {
+      threads: [archived(first), archived(other)],
+      preview: false,
+      archiveRevision: 8,
+    })
     .resolve(ArchiveThread, removed)
     .expectExact(RememberThread.make({ id: first.id, replace: true }))
 
@@ -361,7 +378,7 @@ test('keeps the open thread when a sidebar row archives another one and undoes i
     .toBeAbsent()
     .resolve(ArchiveThread, removed)
     .expectNone()
-    .loaded('workspace', { threads: [third, first, second], preview: false })
+    .loaded('workspace', { threads: [third, first, second], preview: false, archiveRevision: 7 })
     .expect(row(second))
     .toBeAbsent()
     .expect(HtmlLocator.role('heading', { name: first.title }))
@@ -375,16 +392,23 @@ test('keeps the open thread when a sidebar row archives another one and undoes i
     .expect(row(second))
     .toExist()
     .keepPending(UnarchiveThread)
-    .loaded('workspace', { threads: [third, first, archived(second)], preview: false })
-    .subscription('reflected-archives', AppMessage.ReflectedArchives())
+    .loaded('workspace', {
+      threads: [third, first, archived(second)],
+      preview: false,
+      archiveRevision: 8,
+    })
     .expect(row(second))
     .toExist()
-    .resolve(UnarchiveThread, undefined)
+    .resolve(UnarchiveThread, 9)
     .expect(row(second))
     .toExist()
-    .loaded('workspace', { threads: [third, first, second], preview: false })
+    .loaded('workspace', { threads: [third, first, second], preview: false, archiveRevision: 9 })
     .subscription('reflected-archives', AppMessage.ReflectedArchives())
-    .loaded('workspace', { threads: [third, first, archived(second)], preview: false })
+    .loaded('workspace', {
+      threads: [third, first, archived(second)],
+      preview: false,
+      archiveRevision: 10,
+    })
     .expect(row(second))
     .toBeAbsent()
 })
@@ -409,7 +433,7 @@ test('keeps Undo visible through a delayed archive snapshot until its own revisi
     .expectMount(blankEditor)
     .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 7 })
     .click(HtmlLocator.role('button', { name: 'Archive Draft release notes' }))
-    .resolve(ArchiveThread, { revision: 8, worktree: removed })
+    .resolve(ArchiveThread, removed)
     .click(undo)
     .resolve(UnarchiveThread, 9)
     .loaded('workspace', { threads: [first, archived(second)], preview: false, archiveRevision: 8 })
@@ -508,31 +532,19 @@ test('undoes the archive with mod+z outside an editable field only', () => {
 })
 
 test('archiving the last active thread does not open one from an open shelf', () => {
-  const live: ThreadSummary = {
-    id: ThreadId.make('live'),
-    project: '/work/shelf',
-    projectName: 'shelf',
-    title: 'Live',
-    provider: 'Codex',
-    status: 'Idle',
-    lastActivityAt: null,
-  }
-
   const later: ThreadSummary = {
-    ...live,
-    id: ThreadId.make('later'),
-    title: 'Later',
+    ...second,
     lifecycle: { state: 'Snoozed', revision: 'later', at: 1 },
   }
 
   const advance = archiveAdvance(
     {
-      workspace: AsyncResult.success({ preview: false, threads: [live, later] }),
+      workspace: AsyncResult.success({ preview: false, threads: [first, later] }),
       thread: AsyncResult.initial(),
     },
-    { ...initialModel(defaultPreferences, null, {}), selected: live.id, openShelves: ['Snoozed'] },
+    { ...initialModel(defaultPreferences, null, {}), selected: first.id, openShelves: ['Snoozed'] },
     null,
-    live.id,
+    first.id,
   )
 
   expect(advance).toMatchObject({ next: null })

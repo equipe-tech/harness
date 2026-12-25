@@ -1,79 +1,25 @@
 .pull-request-badge .page-tone > .icon {
   color: inherit;
 }
-.page-tone,
-.page-dot,
-.page-verdict,
-.pull-request-facts > [data-tone],
-.reference-mark[data-tone],
-.github-card-state,
-.stack-summary {
+[data-tone] {
   --tone: var(--ink-text-muted);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Ready'] {
+[data-tone='Ready'] {
   --tone: var(--status-ready);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Failed'] {
+[data-tone='Failed'] {
   --tone: var(--status-failed);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Waiting'] {
+[data-tone='Waiting'] {
   --tone: var(--status-waiting);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Running'] {
+[data-tone='Running'] {
   --tone: var(--status-running);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Progress'] {
+[data-tone='Progress'] {
   --tone: var(--status-progress);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Merged'] {
+[data-tone='Merged'] {
   --tone: var(--status-merged);
 }
 .page-dot {
@@ -298,9 +244,6 @@ a.page-place:hover {
 .page-reviewers {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .page-reviewers > li {
   display: flex;
@@ -386,10 +329,7 @@ a.page-place:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  margin: 0;
   margin-inline: calc(-1 * var(--space-2));
-  padding: 0;
-  list-style: none;
 }
 .page-entry {
   min-width: 0;
@@ -703,9 +643,6 @@ a.page-place:hover {
 .diff-tree ul {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .diff-tree ul ul {
   margin-inline-start: 15px;
@@ -779,9 +716,6 @@ a.page-place:hover {
 .diff-stack {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .diff-section {
   border-block-end: var(--edge-hairline-width) solid var(--edge-default);
@@ -1017,9 +951,6 @@ a.pull-request-number:hover {
   min-width: 0;
   padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
-.pull-request-details > .pull-request-meta {
-  flex-wrap: nowrap;
-}
 .pull-request-facts > span:not(:last-child)::after {
   content: ' · ';
   color: var(--ink-text-faint);
@@ -1039,9 +970,6 @@ a.pull-request-number:hover {
 .stack-rail {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .rail-layer {
   position: relative;
@@ -1100,7 +1028,7 @@ a.pull-request-number:hover {
     align-items: start;
     padding: var(--space-4) var(--space-10) var(--space-6);
   }
-  .page-scroll:has(> .page-facts) > * {
+  .page-scroll:has(> .page-facts) > :where(.page-main, .page-facts) {
     padding: 0;
   }
   .page-scroll:has(> .page-facts) .page-heading > h2 {

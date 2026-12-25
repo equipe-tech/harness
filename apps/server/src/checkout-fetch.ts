@@ -1,8 +1,9 @@
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { spawnGit } from '@harness/thread-runtime/git-executable'
 import { Effect, Redacted } from 'effect'
 
 import { localGit } from './checkout-repair-path.ts'
-import { gitProcess } from './git-checkout.ts'
+import { git, gitProcess } from './git-checkout.ts'
 
 export const fetchSource = Effect.fnUntraced(
   function* (project: string) {
@@ -32,13 +33,22 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
     const alias = `harness-fetch-${crypto.randomUUID()}:`
     const env: NodeJS.ProcessEnv = gitProcess(project).env
     const index = Number(env.GIT_CONFIG_COUNT ?? 0)
+    const tracking = `refs/remotes/${remote}/${branch}`
+    const fetched = `refs/harness/fetches/${crypto.randomUUID()}`
+
+    const previous = yield* git(project, ['rev-parse', '--verify', '--quiet', tracking]).pipe(
+      Effect.orElseSucceed(() => ''),
+    )
+
+    yield* Effect.addFinalizer(() =>
+      git(project, ['update-ref', '-d', fetched]).pipe(Effect.ignore),
+    )
 
     const child = yield* Effect.acquireRelease(
       Effect.try({
         try: () =>
-          Bun.spawn(
+          spawnGit(
             [
-              'git',
               '-c',
               'core.hooksPath=/dev/null',
               '-c',
@@ -52,7 +62,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
               '--refmap=',
               '--',
               alias,
-              'refs/heads/' + branch + ':refs/remotes/' + remote + '/' + branch,
+              `refs/heads/${branch}:${fetched}`,
             ],
             {
               cwd: project,
@@ -83,7 +93,15 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
         ? new WorkspaceError({ reason: 'RemoteBranchMissing' })
         : unreachable()
     }
+
+    const commit = yield* git(project, ['rev-parse', '--verify', `${fetched}^{commit}`])
+
+    yield* git(project, ['update-ref', '--no-deref', tracking, commit, previous])
+
+    return commit
   },
   Effect.scoped,
+  Effect.retry({ times: 2, while: ({ _tag }) => _tag === 'GitFailure' }),
+  Effect.catchTag('GitFailure', () => Effect.fail(unreachable())),
   Effect.timeoutOrElse({ duration: '45 seconds', orElse: () => Effect.fail(unreachable()) }),
 )

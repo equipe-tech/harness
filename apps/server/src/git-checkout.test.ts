@@ -3,11 +3,17 @@ import { basename, join } from 'node:path'
 
 import { Effect, FileSystem } from 'effect'
 
-import { branchFiles, git, localBranches, readCheckout } from './git-checkout.ts'
+import {
+  branchFiles,
+  git,
+  inspectWorktree,
+  localBranches,
+  readCheckout,
+  removeWorktree,
+} from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit']
+import { breakFileMonitor, commit } from './worktree-placement.fixture.ts'
 
 const seedRepository = (project: string) =>
   git(project, ['init', '--quiet', '--initial-branch=main']).pipe(
@@ -132,4 +138,45 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
     conflicts: ['BranchNameConflict', 'BranchNameConflict', 'BranchNameConflict'],
     automatic: { path: expect.stringMatching(/^[a-f0-9-]{36}-3$/u), branch: 'harness/review-3' },
   })
+})
+
+test('sees an uncommitted edit that a stale file monitor does not report', async () => {
+  await run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+      const project = join(root, 'project')
+      const path = join(root, 'worktree')
+
+      yield* fs.makeDirectory(project)
+
+      yield* seedRepository(project)
+
+      yield* fs.writeFileString(join(project, 'notes.txt'), 'saved')
+
+      yield* git(project, ['add', 'notes.txt'])
+
+      yield* git(project, [...commit, '-m', 'Add notes'])
+
+      yield* git(project, ['worktree', 'add', '--detach', path])
+
+      yield* breakFileMonitor(project, path)
+
+      yield* fs.writeFileString(join(path, 'notes.txt'), 'only copy of this edit')
+
+      expect(yield* git(path, ['status', '--porcelain'])).toBe('')
+
+      const index = yield* git(path, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+      const before = yield* fs.readFile(index)
+
+      expect(yield* inspectWorktree(project, path)).toMatchObject({
+        losses: ['UncommittedChanges'],
+      })
+
+      expect(yield* fs.readFile(index)).toEqual(before)
+
+      expect((yield* Effect.flip(removeWorktree(project, path, false)))._tag).toBe('GitFailure')
+      expect(yield* fs.readFileString(join(path, 'notes.txt'))).toBe('only copy of this edit')
+    }),
+  )
 })

@@ -3,16 +3,12 @@ import { join } from 'node:path'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Effect, Fiber, Option } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
 import { pollUntil, run } from './scenario.test-utils.ts'
-import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
-import { ThreadExecution } from './thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { commit, placement } from './worktree-placement.fixture.ts'
-import { WorktreeReclaim } from './worktree-reclaim.ts'
+import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const target = ThreadId.make('recipient')
 
@@ -29,31 +25,6 @@ const agentPlacement = Effect.fnUntraced(function* (options?: Parameters<typeof 
     input: { ...request, checkout: { ...request.checkout, base: 'main' } },
   }
 })
-
-const restart = ({
-  database,
-  provider,
-  project,
-  root,
-  execution,
-  reclaim,
-}: Pick<
-  Effect.Success<ReturnType<typeof placement>>,
-  'database' | 'provider' | 'project' | 'root' | 'execution' | 'reclaim'
->) =>
-  Layer.build(
-    threadCreationLayer(
-      () => provider.layer,
-      () => root,
-      project,
-    ).pipe(
-      Layer.provide([
-        threadCatalogLayer(database),
-        Layer.succeed(WorktreeReclaim, reclaim),
-        Layer.succeed(ThreadExecution, execution),
-      ]),
-    ),
-  ).pipe(Effect.map(Context.get(ThreadCreation)))
 
 test('places one independent checkout without submitting and preserves a later rename and deletion', async () => {
   await run(
@@ -82,10 +53,6 @@ test('places one independent checkout without submitting and preserves a later r
       yield* git(project, [...commit, '-m', 'Instructions'])
 
       yield* fs.writeFileString(join(project, 'AGENTS.md'), 'Uncommitted.')
-
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
 
       const place = creation.placeAgent(target, input, 'Client review', source)
       const first = yield* Effect.forkChild(place)
@@ -130,10 +97,6 @@ test('places one independent checkout without submitting and preserves a later r
 
       const reopened = yield* restart(scenario)
 
-      if (!reopened.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const replay = reopened.placeAgent(target, input, 'Client review', source)
 
       yield* replay
@@ -158,27 +121,10 @@ test('places one independent checkout without submitting and preserves a later r
 test('recovers a reserved worktree after a crash before catalog placement without a public startup', async () => {
   await run(
     Effect.gen(function* () {
-      const scenario = yield* agentPlacement()
-      const { project, input, threads, root, fs, provider, source } = scenario
-      const reserved = yield* threads.starts.reserveAgent(target, input)
+      const scenario = yield* reservation('harness/f7a313785dd5')
 
-      if (reserved._tag !== 'Start') {
-        return yield* Effect.die('Expected a new reservation')
-      }
-
-      const path = join(root, reserved.allocation)
-      const token = 'harness-placement-' + reserved.allocation
-      const head = yield* git(project, ['rev-parse', 'HEAD'])
-
-      yield* git(project, [
-        'update-ref',
-        '--create-reflog',
-        '-m',
-        token,
-        'refs/heads/harness/f7a313785dd5',
-        head,
-        '',
-      ])
+      const { project, input, threads, root, fs, provider, source, allocation, path, token } =
+        scenario
 
       yield* git(project, [
         'worktree',
@@ -186,15 +132,11 @@ test('recovers a reserved worktree after a crash before catalog placement withou
         '--lock',
         '--reason',
         token,
-        join(yield* fs.realPath(root), reserved.allocation),
+        join(yield* fs.realPath(root), allocation),
         'harness/f7a313785dd5',
       ])
 
       const creation = yield* restart(scenario)
-
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
 
       expect(yield* threads.starts.unfinished).toEqual([])
       expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidInput')
@@ -219,7 +161,7 @@ test('recovers a reserved worktree after a crash before catalog placement withou
       yield* creation.placeAgent(target, input, 'Client review', source)
 
       expect(Option.getOrThrow(yield* threads.find(target)).cwd).toBe(path)
-      expect(yield* fs.readDirectory(root)).toEqual([reserved.allocation])
+      expect(yield* fs.readDirectory(root)).toEqual([allocation])
       expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain('locked')
       expect(provider.requests).toEqual([])
     }),
@@ -232,17 +174,7 @@ test('refuses to switch a branch or take over an existing startup identity', asy
       const { creation, request, threads, project, archive, source } = yield* agentPlacement()
       const input = { ...request, checkout: { _tag: 'Current' } as const }
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const place = creation.placeAgent
-
-      expect(
-        (yield* place(target, { ...input, group: 'user-group' }, 'Review', source).pipe(
-          Effect.flip,
-        )).reason,
-      ).toBe('InvalidInput')
 
       yield* git(project, ['branch', 'feature'])
 
@@ -295,10 +227,6 @@ test('rolls back the thread and releases the provisional checkout when starts ar
         },
       )
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const placing = yield* Effect.forkChild(creation.placeAgent(target, input, 'Review', source))
 
       yield* Deferred.await(inside)
@@ -325,10 +253,6 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
 
       yield* fs.makeDirectory(root)
 
-      if (!creation.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       yield* creation.placeAgent(target, input, 'Review', source)
 
       const saved = Option.getOrThrow(yield* threads.find(target))
@@ -345,10 +269,6 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
 
       const reopened = yield* restart(scenario)
 
-      if (!reopened.placeAgent) {
-        return yield* Effect.die('Expected internal placement')
-      }
-
       const retry = reopened.placeAgent(target, input, 'Review', source)
 
       expect((yield* Effect.flip(retry)).reason).toBe('Unauthorized')
@@ -357,10 +277,11 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
     }),
   ))
 
-const reservation = Effect.fnUntraced(function* () {
+const reservation = Effect.fnUntraced(function* (branch = 'client') {
   const scenario = yield* agentPlacement()
   const { input, project, threads, root } = scenario
-  const request = { ...input, checkout: { ...input.checkout, name: 'client' } }
+  const checkout = branch === 'client' ? { ...input.checkout, name: branch } : input.checkout
+  const request = { ...input, checkout }
   const reserved = yield* threads.starts.reserveAgent(target, request)
 
   if (reserved._tag !== 'Start') {
@@ -372,7 +293,15 @@ const reservation = Effect.fnUntraced(function* () {
   const token = 'harness-placement-' + allocation
   const head = yield* git(project, ['rev-parse', 'HEAD'])
 
-  yield* git(project, ['update-ref', '--create-reflog', '-m', token, 'refs/heads/client', head, ''])
+  yield* git(project, [
+    'update-ref',
+    '--create-reflog',
+    '-m',
+    token,
+    `refs/heads/${branch}`,
+    head,
+    '',
+  ])
 
   return { ...scenario, allocation, path, token, request }
 })
@@ -411,10 +340,6 @@ const locks = (project: string) =>
 const reservedBranch = Effect.fnUntraced(function* () {
   const scenario = yield* reservation()
   const creation = yield* restart(scenario)
-
-  if (!creation.placeAgent) {
-    return yield* Effect.die('Expected internal placement')
-  }
 
   const replay = creation.placeAgent(target, scenario.request, 'Review', scenario.source)
 

@@ -6,7 +6,7 @@ import { Effect, Equal, Option, Schema } from 'effect'
 import { pristineBranch, remoteNames } from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
 import { git, localBranches } from './git-checkout.ts'
-import { SuggestedBranch } from './workspace-name-generation.ts'
+import { SuggestedBranch, suggestedBranchLimit } from './workspace-name-generation.ts'
 import { branchCandidates } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -191,7 +191,7 @@ export const makeRenameBranch = (
 ) =>
   defineTool({
     name: 'rename_branch',
-    description: 'Rename this automatic branch before committing. Coordinator only.',
+    description: `Rename this automatic branch before the first commit or push. Use type/short-description with at most ${suggestedBranchLimit} characters. Coordinator only.`,
     inputSchema: Schema.Struct({ name: SuggestedBranch }),
     outputSchema: Schema.String,
     lockMode: 'exclusive',

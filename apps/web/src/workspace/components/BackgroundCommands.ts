@@ -1,3 +1,4 @@
+import type { CommandSummary } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Html } from 'effect/ui/html'
 
@@ -14,7 +15,7 @@ import {
   sameCommand,
   targetOf,
 } from '../background-commands.ts'
-import type { CommandList, CommandSummary } from '../background-commands.ts'
+import type { CommandList } from '../background-commands.ts'
 import { foldFinished } from '../finished-fold.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
