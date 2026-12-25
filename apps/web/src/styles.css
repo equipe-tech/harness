@@ -686,6 +686,7 @@ textarea:focus-visible {
   display: inline-grid;
   flex: none;
   place-items: center;
+  overflow: clip;
   width: var(--space-5);
   height: var(--space-5);
   border-radius: var(--rounded-sm);
