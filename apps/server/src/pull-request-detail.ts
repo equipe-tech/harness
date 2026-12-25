@@ -1,10 +1,11 @@
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
 import type { GitHubTransport } from './github-graphql.ts'
+import { decodedReply } from './github-graphql.ts'
 import type { PullRequestReader } from './pull-request-lookup.ts'
 
 const commentFields = 'id author { login } body createdAt'
@@ -263,20 +264,12 @@ export const pullRequestDetails =
         })
       }
 
-      const reply = yield* transport.graphql(detailQuery, {
-        owner,
-        name,
-        number,
-        head: pullRequest.head,
-      })
+      const { repository } = yield* decodedReply(
+        transport.graphql(detailQuery, { owner, name, number, head: pullRequest.head }),
+        decodeDetail,
+      )
 
-      const decoded = Option.getOrUndefined(decodeDetail(reply.data))
-
-      if (decoded === undefined) {
-        return yield* reply.failure
-      }
-
-      const { autoMergeAllowed, pullRequest: node } = decoded.repository
+      const { autoMergeAllowed, pullRequest: node } = repository
       const { comments, reviews, reviewThreads, commits } = node
 
       return {

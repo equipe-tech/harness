@@ -7,7 +7,7 @@ import { Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { listedThread, selectedId, startingThread } from './app-queries.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { coversThread } from './workspace/inbox.ts'
@@ -15,12 +15,6 @@ import { awaits, followedMerge, pullRequestKey } from './workspace/pull-request-
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
 import { showsPullRequest } from './workspace/worker-panel.ts'
-
-type Scope = {
-  readonly model: AppModel
-  readonly props: { readonly selected: AppModel['selected'] }
-  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
-}
 
 const sameBadge = Schema.toEquivalence(PullRequestBadge)
 
@@ -56,7 +50,7 @@ const showsEnvironment = ({
     showsPullRequest(workerPanel) ||
     pullRequests.merge !== null)
 
-const watchedThread = ({ model, props, queries }: Scope) => {
+const watchedThread = ({ model, props, queries }: AppScope) => {
   const id = showsEnvironment(model)
     ? selectedId(queries.workspace, model, props.selected)
     : undefined
@@ -68,7 +62,7 @@ const watchedThread = ({ model, props, queries }: Scope) => {
     : id
 }
 
-export const pullRequestSubscriptions = (scope: Scope) => {
+export const pullRequestSubscriptions = (scope: AppScope) => {
   const { workspace } = scope.queries
 
   if (!AsyncResult.isSuccess(workspace)) {

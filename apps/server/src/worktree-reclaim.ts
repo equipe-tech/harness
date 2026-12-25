@@ -35,10 +35,11 @@ class WorktreeRestoreError extends Data.TaggedError('WorktreeRestoreError')<{
 }> {}
 
 type ThreadCheckout = {
-  readonly id?: ThreadId
   readonly project: string | null
   readonly cwd: string
 }
+
+type ArchivedCheckout = ThreadCheckout & { readonly id: ThreadId }
 
 type DiscardPlan = {
   readonly worktree: ThreadDeletion['worktree']
@@ -55,7 +56,7 @@ export class WorktreeReclaim extends Context.Service<
     readonly reserved: (path: string) => Effect.Effect<boolean>
     readonly reclaim: (thread: ThreadCheckout) => Effect.Effect<WorktreeOutcome>
     readonly restore: <E>(
-      thread: ThreadCheckout,
+      thread: ArchivedCheckout,
       activate: Effect.Effect<void, E>,
     ) => Effect.Effect<void, WorktreeRestoreError | E>
     readonly storage: Effect.Effect<StorageReport, WorkspaceError>
@@ -166,12 +167,8 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           Effect.orElseSucceed(() => kept(thread.cwd, 'Unavailable')),
         )
 
-      const recoverArchived = Effect.fnUntraced(function* (thread: ThreadCheckout) {
+      const recoverArchived = Effect.fnUntraced(function* (thread: ArchivedCheckout) {
         const { id, cwd: path, project } = thread
-
-        if (!id) {
-          return yield* new WorktreeRestoreError({ path, cause: 'Missing reclaim record' })
-        }
 
         const stored = yield* Effect.fromOption(yield* catalog.find(id))
 
@@ -182,7 +179,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         yield* recovery.restoreMissing({ ...stored, id })
       })
 
-      const reopen = (project: string, thread: ThreadCheckout) => {
+      const reopen = (project: string, thread: ArchivedCheckout) => {
         const path = thread.cwd
 
         return Effect.gen(function* () {
@@ -216,7 +213,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
         )
       }
 
-      const restore = <E>(thread: ThreadCheckout, activate: Effect.Effect<void, E>) => {
+      const restore = <E>(thread: ArchivedCheckout, activate: Effect.Effect<void, E>) => {
         return exclusive(
           Effect.uninterruptibleMask((interruptible) =>
             Effect.gen(function* () {
@@ -350,7 +347,6 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
               releaseAutomaticBranch(branches, project, path, inspection, 'discard'),
             ),
             Effect.as<WorktreeOutcome>({ _tag: 'Removed', path }),
-            Effect.orElseSucceed(() => kept(path, 'Unavailable')),
           )
         }).pipe(
           Effect.orElseSucceed((): WorktreeOutcome => kept(path, 'Unavailable')),

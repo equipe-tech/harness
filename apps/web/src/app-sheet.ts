@@ -58,6 +58,12 @@ export type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Ty
 
 export type ThreadResult = AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>
 
+export type AppScope = {
+  readonly model: AppModel
+  readonly props: { readonly selected: AppModel['selected'] }
+  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
+}
+
 export const isComposing = (
   workspace: WorkspaceResult,
   composing: boolean,

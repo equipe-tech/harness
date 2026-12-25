@@ -9,7 +9,7 @@ import { gitHubMark, icon } from '#components/Icon'
 import { styleLength } from '#components/StyleLength'
 import { styleVariables } from '#components/StyleVariables'
 
-import type { CloneFailure } from './clone-state.ts'
+import type { CloneFailure, CloneJob } from './clone-state.ts'
 import { CloneRepositoryWindow } from './components/clone-repository-window.ts'
 import { progressDetail, pushedLabel, repositoryKey, sentence } from './repository-list.ts'
 
@@ -239,12 +239,6 @@ export const repositoryRows = <M>(
         space('after', plan.after),
       ),
   })
-}
-
-type CloneJob = {
-  readonly owner: string
-  readonly name: string
-  readonly shown: string
 }
 
 type CloneStep = Parameters<typeof progressDetail>[0]

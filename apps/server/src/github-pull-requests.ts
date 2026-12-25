@@ -20,16 +20,12 @@ import { pullRequestChanges } from './pull-request-changes.ts'
 import { pullRequestDetails } from './pull-request-detail.ts'
 import { pullRequestFiles } from './pull-request-files.ts'
 import { pullRequestReader } from './pull-request-lookup.ts'
+import type { ObserveQuery } from './pull-request-lookup.ts'
 import { pullRequestWrites } from './pull-request-merge.ts'
 
 export class PullRequestHostFailure extends Data.TaggedError('PullRequestHostFailure')<{
   readonly hold: PullRequestHold
 }> {}
-
-type PullRequestQuery = {
-  readonly branches: ReadonlyArray<string>
-  readonly numbers: ReadonlyArray<number>
-}
 
 export type PullRequestObservations = {
   readonly repository: GitHubRemote
@@ -56,7 +52,7 @@ export class GitHubPullRequests extends Context.Service<
   {
     readonly observe: (
       repository: GitHubRemote,
-      query: PullRequestQuery,
+      query: ObserveQuery,
     ) => Effect.Effect<PullRequestObservations, PullRequestHostFailure>
     readonly detail: (
       target: PullRequestTarget,

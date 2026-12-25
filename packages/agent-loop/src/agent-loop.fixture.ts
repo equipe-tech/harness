@@ -84,36 +84,59 @@ const sameProviderModel: ModelCapability = { ...stubModel, id: 'stub-mini', spee
 
 export const withOtherProvider = [stubModel, otherProviderModel, sameProviderModel]
 
-export const loopLayer = (
-  provider: Layer.Layer<ModelProvider>,
-  tools: ReadonlyArray<Tool>,
-  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
-  directories = ToolWorkingDirectory.layer(process.cwd()),
-  spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-  instructions: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> = Layer.empty,
-) => {
-  const settings = {
-    model: 'stub',
-    thinking: 'low',
-    speed: 'fast',
-    systemPrompt: 'Fixture prompt',
-  } as const
+type LoopParts<PE, PR, TE, TR> = {
+  readonly provider: Layer.Layer<ModelProvider, PE, PR>
+  readonly settings: ModelSettings['Service']
+  readonly registry?: Layer.Layer<ToolRegistry, TE, TR> | undefined
+  readonly store?: string | Layer.Layer<ThreadStore, ThreadStoreError> | undefined
+  readonly directories?: string | Layer.Layer<ToolWorkingDirectory> | undefined
+  readonly spill?: Layer.Layer<ToolOutputSpill> | undefined
+  readonly quota?: Layer.Layer<QuotaLedger> | undefined
+  readonly instructions?: Layer.Layer<DirectoryInstructions> | Layer.Layer<never> | undefined
+}
 
-  return AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
+export const agentLoopLayer = <PE = never, PR = never, TE = never, TR = never>({
+  provider,
+  settings,
+  registry,
+  store = ':memory:',
+  directories = process.cwd(),
+  spill = ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
+  quota = QuotaLedger.discard,
+  instructions = Layer.empty,
+}: LoopParts<PE, PR, TE, TR>) =>
+  AgentLoop.layer.pipe(
+    Layer.provide(quota),
     Layer.provideMerge(
       Layer.mergeAll(
         provider,
-        ToolRegistry.layer(tools),
-        directories,
+        registry ?? ToolRegistry.layer([]),
+        typeof directories === 'string' ? ToolWorkingDirectory.layer(directories) : directories,
         spill,
-        typeof store === 'string' ? ThreadStore.sqlite(store) : store,
         Layer.succeed(ModelSettings, settings),
         instructions,
       ),
     ),
+    Layer.provideMerge(typeof store === 'string' ? ThreadStore.sqlite(store) : store),
   )
-}
+
+export const loopLayer = (
+  provider: Layer.Layer<ModelProvider>,
+  tools: ReadonlyArray<Tool>,
+  store?: string | Layer.Layer<ThreadStore, ThreadStoreError>,
+  directories?: Layer.Layer<ToolWorkingDirectory>,
+  spill?: Layer.Layer<ToolOutputSpill>,
+  instructions?: Layer.Layer<DirectoryInstructions> | Layer.Layer<never>,
+) =>
+  agentLoopLayer({
+    provider,
+    registry: ToolRegistry.layer(tools),
+    settings: { model: 'stub', thinking: 'low', speed: 'fast', systemPrompt: 'Fixture prompt' },
+    store,
+    directories,
+    spill,
+    instructions,
+  })
 
 export const loopScenario = <A, E>(
   provider: Layer.Layer<ModelProvider>,

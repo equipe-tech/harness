@@ -10,7 +10,7 @@ import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.f
 import { access, workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -66,10 +66,9 @@ test('keeps concurrent field edits when reopening a project without changing oth
         ),
       ).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8), Effect.provide(reopen()))
 
-      const saved = yield* getProjectNamingSettings(cwd).pipe(Effect.provide(reopen()))
-      const other = yield* getProjectNamingSettings(`${cwd}-two`).pipe(Effect.provide(reopen()))
-
-      return { saved, other }
+      return yield* ProjectNamingStore.use((store) =>
+        Effect.all({ saved: store.get(cwd), other: store.get(`${cwd}-two`) }),
+      ).pipe(Effect.provide(reopen()))
     }),
   )
 

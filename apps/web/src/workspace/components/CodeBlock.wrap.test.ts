@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { waitFor } from '../../browser.test-utils.ts'
-import { mountCodeBlock } from './CodeBlock.browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+
+const openPage = serveBrowserFixture(import.meta.resolve('./CodeBlock.browser.fixture.ts'), {
+  stylesheets: ['tokens', 'styles'],
+})
 
 test('wraps an overflowing highlighted token without horizontal scrolling', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome' })
-
-  await mountCodeBlock(page, 160)
+  const page = await openPage({ body: '<body class="markdown" style="width:160px">' })
 
   expect(await waitFor(page, "document.querySelector('.syntax-string')")).toBe(true)
 

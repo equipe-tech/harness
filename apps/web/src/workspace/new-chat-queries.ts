@@ -1,5 +1,3 @@
-import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import { BrowseFolders } from '../queries/BrowseFolders.ts'
@@ -10,7 +8,7 @@ import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
 import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
 import { chosenProject, isPath, newChatFileSearch, newChatSkillList } from './new-chat-state.ts'
-import type { NewChatModel } from './new-chat-state.ts'
+import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
 
 export const newChatQueries = {
   newChat: { query: GetNewChat, args: () => ({}) },
@@ -44,9 +42,7 @@ export const newChatQueries = {
     }: {
       readonly model: NewChatModel
       readonly props: { readonly project: string | null }
-      readonly queries: {
-        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-      }
+      readonly queries: Pick<NewChatLoaded, 'newChat'>
     }) => {
       if (!AsyncResult.isSuccess(loaded.newChat)) {
         return undefined
@@ -68,10 +64,7 @@ export const newChatQueries = {
     }: {
       readonly model: NewChatModel
       readonly props: { readonly project: string | null }
-      readonly queries: {
-        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-        readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
-      }
+      readonly queries: NewChatLoaded
     }) => newChatFileSearch(model, loaded, props.project),
   },
   skills: {
@@ -84,10 +77,7 @@ export const newChatQueries = {
     }: {
       readonly model: NewChatModel
       readonly props: { readonly project: string | null; readonly skillsInSlashMenu: boolean }
-      readonly queries: {
-        readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
-        readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
-      }
+      readonly queries: NewChatLoaded
     }) => newChatSkillList(model, loaded, props),
   },
 }

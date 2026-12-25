@@ -2,11 +2,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
 import { runUnpassedTests } from './test-passes.ts'
+import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -74,18 +76,25 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
 
-  const writeSelection = (files: ReadonlyArray<string>) =>
-    writeFile(join(output, 'selection.txt'), files.map((file) => `${file}\n`).join(''))
+  const prepareOutput = async (reported: ReadonlyArray<string>) => {
+    await mkdir(output, { recursive: true })
 
-  await mkdir(output, { recursive: true })
+    await rm(report, { force: true })
 
-  await rm(report, { force: true })
+    await writeFile(join(output, 'selection.txt'), reported.map((file) => `${file}\n`).join(''))
+  }
 
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
   console.log(
     `Shard ${index}/${total} has ${String(assigned.length)} of ${String(selection.files.length)} file(s).`,
   )
+
+  if (assigned.length === 0) {
+    await prepareOutput(selection.files)
+
+    return 0
+  }
 
   const runFiles = async (
     files: ReadonlyArray<string>,
@@ -112,24 +121,18 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
     return await child.exited
   }
 
-  const runAssigned = (files: ReadonlyArray<string>) =>
-    suite === 'browser'
-      ? runFiles(files, {})
-      : withBundledWorkers((workerEnv) => runFiles(files, workerEnv))
+  const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) =>
+    withSlotForFiles(files, async () => {
+      await prepareOutput(reported)
 
-  if (shard !== undefined) {
-    await writeSelection(selection.files)
+      return await (suite === 'browser'
+        ? runFiles(files, {})
+        : withBundledWorkers((workerEnv) => runFiles(files, workerEnv)))
+    })
 
-    return await runAssigned(assigned)
-  }
-
-  await writeSelection([])
-
-  return await runUnpassedTests([{ suite, files: assigned }], async (files) => {
-    await writeSelection(files)
-
-    return await runAssigned(files)
-  })
+  return await (shard === undefined
+    ? runUnpassedTests([{ suite, files: assigned }], (files) => runAndReport(files, files))
+    : runAndReport(assigned, selection.files))
 }
 
 const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
@@ -160,19 +163,44 @@ const runAll = async (): Promise<number> => {
   const selected = new Set(suites.flatMap(({ files }) => files))
 
   if (hasUnselectedTests(selected)) {
-    return await runDirect([])
+    return await withTestSlot(() => runDirect([]))
   }
 
-  return await runUnpassedTests(suites, (files) => runDirect(files.map((file) => `./${file}`)))
+  return await runUnpassedTests(suites, (files) =>
+    withSlotForFiles(files, () => runDirect(files.map((file) => `./${file}`))),
+  )
 }
+
+const namesFiles = (args: ReadonlyArray<string>) =>
+  parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: false,
+    options: {
+      'coverage-dir': { type: 'string' },
+      'coverage-reporter': { type: 'string' },
+      'max-concurrency': { type: 'string' },
+      preload: { type: 'string', short: 'r' },
+      reporter: { type: 'string' },
+      'reporter-outfile': { type: 'string' },
+      'rerun-each': { type: 'string' },
+      seed: { type: 'string' },
+      'test-name-pattern': { type: 'string', short: 't' },
+      timeout: { type: 'string' },
+    },
+  }).positionals.length > 0
 
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const [first, index, total] = args
 
-  process.exitCode = isSuite(first)
-    ? await runSuite(first, index, total)
-    : args.length === 0
-      ? await runAll()
-      : await runDirect(args)
+  if (isSuite(first)) {
+    process.exitCode = await runSuite(first, index, total)
+  } else if (args.length === 0) {
+    process.exitCode = await runAll()
+  } else {
+    process.exitCode = await (namesFiles(args)
+      ? runDirect(args)
+      : withTestSlot(() => runDirect(args)))
+  }
 }

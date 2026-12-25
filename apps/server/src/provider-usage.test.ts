@@ -11,35 +11,52 @@ import { providerUsage } from './provider-usage.ts'
 
 const later = Date.now() + 60 * 60 * 1000
 
-test('lists every connected account with its unexpired quota windows', async () => {
-  const usage = await Effect.gen(function* () {
+type Observed = Partial<Parameters<QuotaLedger['Service']['observe']>[0]>
+
+const withLedger = <A, E>(
+  run: (
+    observe: (
+      provider: string,
+      account: string,
+      observed?: Observed,
+    ) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<A, E, SqlClient.SqlClient>,
+) =>
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
     const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const { observe } = yield* QuotaLedger.pipe(Effect.provide(Layer.succeedContext(ledger)))
+    const quota = yield* QuotaLedger.pipe(Effect.provide(Layer.succeedContext(ledger)))
 
-    const window = (provider: string, account: string, minutes: number, used: number) =>
-      observe({
+    return yield* run((provider, account, observed) =>
+      quota.observe({
         provider,
         account,
-        window: minutes,
-        usedPercent: used,
-        resetsAt: minutes === 1440 ? 1 : later,
+        window: 300,
+        usedPercent: 100,
+        resetsAt: later,
         observedAt: 1,
-      })
-
-    yield* Effect.all([
-      window('Codex', 'work', 10_080, 61),
-      window('Codex', 'work', 300, 42),
-      window('Codex', 'work', 1440, 99),
-      window('Claude', '', 300, 100),
-    ])
-
-    return yield* providerUsage([
-      { provider: 'Codex', id: 'work', label: 'work@example.com' },
-      { provider: 'Codex', id: 'personal', label: 'me@example.com' },
-    ]).pipe(Effect.provide(SqliteClient.layer({ filename })))
+        ...observed,
+      }),
+    ).pipe(Effect.provide(SqliteClient.layer({ filename })))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+test('lists every connected account with its unexpired quota windows', async () => {
+  const usage = await withLedger((observe) =>
+    Effect.all([
+      observe('Codex', 'work', { window: 10_080, usedPercent: 61 }),
+      observe('Codex', 'work', { usedPercent: 42 }),
+      observe('Codex', 'work', { window: 1440, usedPercent: 99, resetsAt: 1 }),
+      observe('Claude', ''),
+    ]).pipe(
+      Effect.andThen(
+        providerUsage([
+          { provider: 'Codex', id: 'work', label: 'work@example.com' },
+          { provider: 'Codex', id: 'personal', label: 'me@example.com' },
+        ]),
+      ),
+    ),
+  )
 
   expect(usage).toEqual({
     accounts: [
@@ -63,32 +80,8 @@ test('lists every connected account with its unexpired quota windows', async () 
   })
 })
 
-const withLedger = <A, E>(
-  run: (
-    filename: string,
-    observe: (provider: string, account: string) => Effect.Effect<void, unknown>,
-  ) => Effect.Effect<A, E, SqlClient.SqlClient>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const ledger = yield* Layer.build(QuotaLedger.sqlite(filename))
-    const quota = yield* QuotaLedger.pipe(Effect.provide(Layer.succeedContext(ledger)))
-
-    return yield* run(filename, (provider, account) =>
-      quota.observe({
-        provider,
-        account,
-        window: 300,
-        usedPercent: 100,
-        resetsAt: later,
-        observedAt: 1,
-      }),
-    ).pipe(Effect.provide(SqliteClient.layer({ filename })))
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
-
 test('lists only the connected Claude account when anonymous Claude usage exists', async () => {
-  const usage = await withLedger((_filename, observe) =>
+  const usage = await withLedger((observe) =>
     observe('Claude', '').pipe(
       Effect.andThen(providerUsage([{ provider: 'Claude', id: 'studio', label: 'Studio' }])),
     ),
@@ -100,7 +93,7 @@ test('lists only the connected Claude account when anonymous Claude usage exists
 })
 
 test('keeps connected accounts and marks their quota unavailable when the ledger cannot be read', async () => {
-  const usage = await withLedger((_filename, observe) =>
+  const usage = await withLedger((observe) =>
     Effect.gen(function* () {
       yield* observe('Codex', 'work')
 

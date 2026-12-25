@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 
 import { waitFor } from '../../browser.test-utils.ts'
-import { conversationBrowser, currentTurn, pickTurn } from './Conversation.window.test-utils.ts'
+import {
+  alignedTurn,
+  conversationBrowser,
+  currentTurn,
+  pickTurn,
+} from './Conversation.window.test-utils.ts'
 
 const openPage = conversationBrowser()
 
@@ -18,10 +23,7 @@ test('aligns the chosen turn after tall preceding replies are measured with redu
     window.timeline = document.querySelector('.timeline')
     window.previous = () => timeline.querySelector('[data-turn="41"]')
     window.target = () => timeline.querySelector('[data-turn="43"]')
-    window.aligned = () => target() && Math.abs(
-      target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-      parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
-    ) < 1
+    window.aligned = () => ${alignedTurn('target()')}
   })()`)
 
   expect(await waitFor(page, 'timeline.scrollTop > 0 && !target()')).toBe(true)
@@ -391,10 +393,7 @@ test('reaches an unmounted turn from the rail, then returns to live work without
     }
     window.atEnd = node => node.scrollHeight - node.clientHeight - node.scrollTop < 1
     window.target = () => timeline.querySelector('[data-turn="301"]')
-    window.atTarget = () => target() && Math.abs(
-      target().getBoundingClientRect().top - timeline.getBoundingClientRect().top -
-      parseFloat(getComputedStyle(target()).scrollMarginBlockStart)
-    ) < 1
+    window.atTarget = () => ${alignedTurn('target()')}
   })()`)
 
   expect(await waitFor(page, 'atEnd(timeline) && jump.inert')).toBe(true)

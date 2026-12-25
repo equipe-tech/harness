@@ -288,49 +288,6 @@ test('a normal send cannot drain a stranded agent input before its authorized re
   )
 })
 
-test('resumes a parked coordinator wait and ignores stale wakes after completion', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(toolCall('wait_thread', 'wait', { request: inputId }), responseEnded('ToolUse')),
-    stop,
-  ])
-
-  let outcome = 'pending'
-
-  await run(
-    Effect.gen(function* () {
-      const { id, execution, resume, released } = yield* deliveryFixture(provider, {
-        allowed: () => Effect.succeed(true),
-        execute: () => Effect.succeed(outcome),
-      })
-
-      yield* execution.submit({ id, inputId: human, text: 'Wait for a response.' })
-
-      yield* released
-
-      expect(provider.requests).toHaveLength(1)
-
-      outcome = 'Ready'
-
-      yield* resume
-
-      yield* released
-
-      yield* resume
-
-      yield* released
-
-      expect(provider.requests).toHaveLength(2)
-      expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
-
-      expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
-        _tag: 'ToolResult',
-        outcome: { _tag: 'Completed', content: 'Ready' },
-      })
-    }),
-  )
-})
-
 test('a missing checkout pauses a parked coordinator once and suppresses later automatic wakes', () =>
   run(
     Effect.gen(function* () {

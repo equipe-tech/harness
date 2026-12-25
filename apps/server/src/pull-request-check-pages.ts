@@ -1,7 +1,8 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import type { GitHubTransport } from './github-graphql.ts'
+import { decodedReply } from './github-graphql.ts'
 import type { PullRequestRecord } from './pull-request-node.ts'
 import { CheckPage, checkPageQuery } from './pull-request-query.ts'
 
@@ -11,14 +12,9 @@ const decodePage = Schema.decodeUnknownOption(CheckPage)
 
 export const checkPages = (transport: GitHubTransport) => {
   const pageAfter = ({ owner, name }: GitHubRemote, head: string, after: string) =>
-    Effect.gen(function* () {
-      const reply = yield* transport.graphql(checkPageQuery, { owner, name, head, after })
-      const page = decodePage(reply.data)
-
-      return Option.isSome(page)
-        ? page.value.repository.object?.statusCheckRollup?.contexts
-        : yield* reply.failure
-    })
+    decodedReply(transport.graphql(checkPageQuery, { owner, name, head, after }), decodePage).pipe(
+      Effect.map(({ repository }) => repository.object?.statusCheckRollup?.contexts),
+    )
 
   return (repository: GitHubRemote, record: PullRequestRecord) =>
     Effect.gen(function* () {

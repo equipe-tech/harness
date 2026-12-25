@@ -45,7 +45,7 @@ import { mentionSourcesLayer } from './mention-sources.ts'
 import { readPrivateFile, requirePrivateDirectory } from './private-file.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
@@ -215,11 +215,11 @@ const serve = Effect.fnUntraced(function* (
 
   const namingContext = yield* Layer.build(ProjectNamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
+  const namingStore = Context.get(namingContext, ProjectNamingStore)
   const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
   const suggest: ProjectNameSuggestion = (project, request) =>
-    getProjectNamingSettings(project).pipe(
-      Effect.provideContext(namingContext),
+    namingStore.get(project).pipe(
       Effect.flatMap(({ automaticTitles, namingModel }) =>
         request.kind === 'branch' || automaticTitles
           ? suggestWorkspaceName({ ...request, namingModel })

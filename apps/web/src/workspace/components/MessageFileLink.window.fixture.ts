@@ -87,8 +87,4 @@ const links = Html.component({
     ),
   )
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(links, {}, document.body)
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+BrowserHost.mount(links, {}, document.body).pipe(Layer.launch, Effect.runFork)

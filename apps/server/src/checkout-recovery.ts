@@ -1,13 +1,12 @@
 import { join } from 'node:path'
 
-import type { ThreadId } from '@harness/contracts/ids'
 import type {
   CheckoutReport,
   RepairCheckout,
   StorageEvent,
 } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Effect, FileSystem, Option, RcMap, Semaphore } from 'effect'
 
 import {
@@ -15,6 +14,7 @@ import {
   rememberWorktree,
   worktreeRegistration,
 } from './checkout-registration.ts'
+import type { PlacedThread } from './checkout-registration.ts'
 import {
   checkDestination,
   conflict,
@@ -30,14 +30,12 @@ import { makeCheckoutRepair } from './checkout-repair.ts'
 import { presentWorktree } from './task-allocation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
-type Thread = SavedThread & { readonly id: ThreadId }
-
 type Catalog = ThreadCatalog['Service']
 
 const checkTarget = Effect.fnUntraced(function* (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   project: string,
   path: string,
   alternate: string | null,
@@ -105,7 +103,7 @@ const checkTarget = Effect.fnUntraced(function* (
 const projectDestination = Effect.fnUntraced(function* (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   path: string,
 ) {
   const { project, cwd } = thread
@@ -129,7 +127,7 @@ const projectDestination = Effect.fnUntraced(function* (
 const reconnect = Effect.fnUntraced(function* (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   before: CheckoutReport,
   path: string,
 ) {
@@ -222,12 +220,12 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
     }
   })
 
-  const taskWorktree = (thread: Thread) =>
+  const taskWorktree = (thread: PlacedThread) =>
     thread.coordinator === null
       ? Effect.succeed(undefined)
       : catalog.taskWorktrees.find(thread.id).pipe(Effect.mapError(unavailable))
 
-  const prepare = Effect.fnUntraced(function* (thread: Thread) {
+  const prepare = Effect.fnUntraced(function* (thread: PlacedThread) {
     if (thread.archivedAt !== null) {
       return yield* new WorkspaceError({ reason: 'Archived' })
     }
@@ -276,7 +274,7 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
     }
   })
 
-  const locked = <A>(thread: Thread, work: Effect.Effect<A, WorkspaceError>) =>
+  const locked = <A>(thread: PlacedThread, work: Effect.Effect<A, WorkspaceError>) =>
     RcMap.get(paths, thread.cwd).pipe(
       Effect.flatMap((gate) => gate.withPermit(work)),
       Effect.scoped,
@@ -287,7 +285,7 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
     <A>(work: Effect.Effect<A, WorkspaceError>) =>
       Effect.tapError(work, (error) => log(path, 'Failed', error.reason))
 
-  const repair = (thread: Thread, request: RepairCheckout) =>
+  const repair = (thread: PlacedThread, request: RepairCheckout) =>
     locked(
       thread,
       Effect.gen(function* () {
@@ -315,7 +313,7 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
       }).pipe(audit(thread.cwd)),
     )
 
-  const observe = (thread: Thread) =>
+  const observe = (thread: PlacedThread) =>
     thread.project
       ? locked(
           thread,
@@ -327,8 +325,8 @@ export const makeCheckoutRecovery = Effect.fnUntraced(function* (
 
   return {
     inspect: engine.inspect,
-    ensure: (thread: Thread) => locked(thread, prepare(thread).pipe(audit(thread.cwd))),
-    restoreMissing: (thread: Thread) =>
+    ensure: (thread: PlacedThread) => locked(thread, prepare(thread).pipe(audit(thread.cwd))),
+    restoreMissing: (thread: PlacedThread) =>
       locked(
         thread,
         engine
