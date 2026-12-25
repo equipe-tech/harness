@@ -158,7 +158,7 @@ const views = <M>(
       ? MermaidBlock(h, { key, props: { code, block } })
       : CodeBlock(h, {
           key,
-          props: { language: name, code, block, ...(streaming && { streaming: true }) },
+          props: { language: name, code, block },
         })
   },
   ListItem: (h, { checked }, blocks) =>

@@ -209,7 +209,16 @@ export const server = Effect.fnUntraced(function* () {
       speed: 'standard',
     })
 
-  return { directory, database, project, catalog, thread }
+  const pushedThread = Effect.fnUntraced(function* (branch: string) {
+    const cwd = yield* worktree(project, branch)
+    const head = yield* commit(cwd, branch)
+
+    yield* push(cwd, branch)
+
+    return { cwd, head, id: yield* thread(cwd), github: fakeGitHub() }
+  })
+
+  return { directory, database, project, catalog, thread, pushedThread }
 })
 
 export const running = Effect.fnUntraced(function* (database: string) {

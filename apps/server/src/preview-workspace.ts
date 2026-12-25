@@ -205,7 +205,6 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
         sequence: dossierEvents.length,
         runStartedAt: previewTime - 2 * 60 * 1000,
         branch: dossierBranch,
-        draft: 'Also cover the case where the draft is newer than the saved progress',
         meters: {
           context: 38,
           contextSize: { tokens: 76_000, window: 200_000 },

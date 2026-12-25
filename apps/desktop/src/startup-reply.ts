@@ -24,6 +24,7 @@ const readReply = Schema.decodeUnknownSync(
 type Startup = {
   readonly waiting: () => void
   readonly connect: (connection: Connection) => Promise<void>
+  readonly connected: (error: string | undefined) => void
   readonly confirm: (action: 'restart' | 'connect') => Promise<boolean>
   readonly request: (action: 'restart' | 'connect') => void
   readonly quit: () => Promise<void>
@@ -44,7 +45,9 @@ export const startupReply = (startup: Startup) => async (line: string) => {
   }
 
   if ('link' in reply && !reply.upgrade) {
-    return startup.connect(reply)
+    await startup.connect(reply)
+
+    return startup.connected(reply.error)
   }
 
   const action = 'inspectionFailed' in reply ? 'connect' : 'restart'

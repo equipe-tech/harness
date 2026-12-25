@@ -7,10 +7,10 @@ import { Deferred, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Str
 import { TestClock } from 'effect/testing'
 
 import { imageAttachment, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
+import { jwt } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { ChatGptAccountId, CredentialStore } from './credential-store.ts'
 import {
-  accessToken,
   backendLayer,
   call,
   execute,
@@ -92,12 +92,9 @@ const wireRequestAtSpeed = async (speed: ModelRequest['speed']) => {
   return bodies
 }
 
-test.each([['ultrafast', 'ultrafast']] as const)(
-  'sends the %s speed as service tier %s',
-  async (speed, service_tier) => {
-    expect(await wireRequestAtSpeed(speed)).toMatchObject([{ service_tier }])
-  },
-)
+test('sends the ultrafast speed as service tier ultrafast', async () => {
+  expect(await wireRequestAtSpeed('ultrafast')).toMatchObject([{ service_tier: 'ultrafast' }])
+})
 
 const encoder = new TextEncoder()
 
@@ -206,18 +203,15 @@ test('completes a response without reported usage', async () => {
   })
 })
 
-test.each([
-  [
-    'after a different message closes',
-    frame('response.output_text.delta', { output_index: 1, delta: 'Keep me' }) +
-      frame('response.output_item.done', {
-        output_index: 1,
-        item: { type: 'message', content: [{ type: 'output_text', text: 'Keep me' }] },
-      }),
-  ],
-])('rejects completion with unclosed text %s', async (_name, closed) => {
+test('rejects completion with unclosed text after a different message closes', async () => {
   const data =
-    frame('response.output_text.delta', { output_index: 0, delta: 'Lost text' }) + closed + terminal
+    frame('response.output_text.delta', { output_index: 0, delta: 'Lost text' }) +
+    frame('response.output_text.delta', { output_index: 1, delta: 'Keep me' }) +
+    frame('response.output_item.done', {
+      output_index: 1,
+      item: { type: 'message', content: [{ type: 'output_text', text: 'Keep me' }] },
+    }) +
+    terminal
 
   expect(await invoke(() => Effect.succeed(sse(data)))).toMatchObject({
     _tag: 'Failure',
@@ -325,50 +319,49 @@ test('replays only the same model signature and preserves foreign call IDs on bo
   expect(sent[2]?.session).not.toBe(session)
 })
 
-test.each([
-  ['failed', { _tag: 'Failed', message: 'Lookup denied' }, 'Tool failed: Lookup denied'],
-] as const)(
-  'replays the %s tool outcome with its original call ID',
-  async (_name, outcome, output) => {
-    const toolCallId = ToolCallId.make('toolu_replay')
+test('replays the failed tool outcome with its original call ID', async () => {
+  const toolCallId = ToolCallId.make('toolu_replay')
 
-    const input: ModelRequest = {
-      ...request,
-      messages: [
-        {
-          _tag: 'ModelResponse',
-          responseId: request.responseId,
-          items: [{ _tag: 'ToolCall', name: 'lookup', toolCallId, arguments: {} }],
-        },
-        { _tag: 'ToolResult', toolCallId, outcome },
-      ],
-    }
-
-    const sent: Array<unknown> = []
-
-    await invoke(
-      (incoming) =>
-        requestJson(incoming).pipe(
-          Effect.map((body) => {
-            sent.push(body)
-
-            return sse(terminal)
-          }),
-        ),
-      input,
-    )
-
-    expect(sent).toMatchObject([
+  const input: ModelRequest = {
+    ...request,
+    messages: [
       {
-        input: [
-          { role: 'developer', content: 'Test prompt' },
-          { type: 'function_call', call_id: 'toolu_replay' },
-          { type: 'function_call_output', call_id: 'toolu_replay', output },
-        ],
+        _tag: 'ModelResponse',
+        responseId: request.responseId,
+        items: [{ _tag: 'ToolCall', name: 'lookup', toolCallId, arguments: {} }],
       },
-    ])
-  },
-)
+      { _tag: 'ToolResult', toolCallId, outcome: { _tag: 'Failed', message: 'Lookup denied' } },
+    ],
+  }
+
+  const sent: Array<unknown> = []
+
+  await invoke(
+    (incoming) =>
+      requestJson(incoming).pipe(
+        Effect.map((body) => {
+          sent.push(body)
+
+          return sse(terminal)
+        }),
+      ),
+    input,
+  )
+
+  expect(sent).toMatchObject([
+    {
+      input: [
+        { role: 'developer', content: 'Test prompt' },
+        { type: 'function_call', call_id: 'toolu_replay' },
+        {
+          type: 'function_call_output',
+          call_id: 'toolu_replay',
+          output: 'Tool failed: Lookup denied',
+        },
+      ],
+    },
+  ])
+})
 
 test('aborts the HTTP request when a pending stream is interrupted', async () => {
   const signal = await execute(
@@ -526,7 +519,7 @@ test('keeps the HTTP status classification when the error body stalls', async ()
   })
 })
 
-const renewedToken = accessToken('acct-fixture')
+const renewedToken = jwt('acct-fixture')
 
 const refreshScenario = (retry: Response, replacement = renewedToken) => {
   const requests: Array<{
@@ -773,7 +766,7 @@ test('reports SignedOut without replaying when 401 recovery rejects the refresh 
 })
 
 test('stops the run without a replay when 401 recovery finds another ChatGPT account', async () => {
-  const { respond, requests } = refreshScenario(sse(terminal), accessToken('acct-other'))
+  const { respond, requests } = refreshScenario(sse(terminal), jwt('acct-other'))
 
   expect(await invoke(respond)).toMatchObject({
     _tag: 'Failure',

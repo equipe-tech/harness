@@ -7,20 +7,11 @@ import type { SqlClient } from 'effect/sql'
 
 import { callKey } from './cell-collection.ts'
 import { recallResults } from './recall-records.ts'
-import { readLegacyOutput } from './tool-output.ts'
+import { bodyChecksum, compressBody, strictUtf8 } from './stored-tool-output.ts'
+import { readLegacyOutput, replaceText, textOf } from './tool-output.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 export type RetainedOutput = { readonly bytes: Uint8Array; readonly partial: boolean }
-
-const textOf = (outcome: ToolOutcome) => {
-  if (outcome._tag === 'Failed') {
-    return outcome.message
-  }
-
-  return outcome._tag === 'Completed' && typeof outcome.content === 'string'
-    ? outcome.content
-    : undefined
-}
 
 export const captureOutput = () => {
   let saved: { preview: string; output: RetainedOutput } | undefined
@@ -41,13 +32,6 @@ export const captureOutput = () => {
 
 const digest = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
 
-const compress = Option.liftThrowable((bytes: Uint8Array) =>
-  Bun.zstdCompressSync(bytes, { level: 1 }),
-)
-
-const checksum = (bytes: Uint8Array, key: string, size: number) =>
-  Bun.hash.xxHash32(bytes, Bun.hash.xxHash32(`${key}:${size}`))
-
 const receipt = (event: Extract<ThreadEventData, { _tag: 'ToolCallFinished' }>) =>
   Bun.hash
     .xxHash64(JSON.stringify([event.runId, event.toolCallId, textOf(event.outcome)]))
@@ -64,7 +48,7 @@ export const packOutput = (event: ThreadEventData | undefined, output?: Retained
 
   const { bytes, partial } = output
   const key = digest(bytes)
-  const compressed = Option.getOrUndefined(compress(bytes))
+  const compressed = Option.getOrUndefined(compressBody(bytes))
   const size = bytes.byteLength
   const body = compressed && compressed.byteLength < size ? compressed : bytes
 
@@ -72,7 +56,7 @@ export const packOutput = (event: ThreadEventData | undefined, output?: Retained
     key,
     size,
     body,
-    checksum: checksum(body, key, size),
+    checksum: bodyChecksum(body, key, size),
     receipt: receipt(event),
     partial: Number(partial),
   }
@@ -150,10 +134,8 @@ const Output = Schema.Struct({
   checksum: Schema.Natural,
 })
 
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
 const unpack = Option.liftThrowable((row: typeof Output.Type) => {
-  if (row.checksum !== checksum(row.body, row.digest, row.size)) {
+  if (row.checksum !== bodyChecksum(row.body, row.digest, row.size)) {
     throw new Error('Invalid output frame.')
   }
 
@@ -163,7 +145,7 @@ const unpack = Option.liftThrowable((row: typeof Output.Type) => {
     throw new Error('Invalid output digest.')
   }
 
-  const body = utf8.decode(bytes)
+  const body = strictUtf8.decode(bytes)
 
   return row.partial ? body + '\n[Output clipped before retention.]' : body
 })
@@ -178,12 +160,7 @@ const expand = (event: ThreadEvent, content: string | undefined) => {
     return event
   }
 
-  const outcome: ToolOutcome =
-    event.outcome._tag === 'Completed'
-      ? { _tag: 'Completed', content }
-      : { _tag: 'Failed', message: content }
-
-  return { ...event, outcome }
+  return { ...event, outcome: replaceText(event.outcome, content) }
 }
 
 const expandRetained = (

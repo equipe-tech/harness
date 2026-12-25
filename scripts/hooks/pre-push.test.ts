@@ -8,6 +8,7 @@ const hook = join(import.meta.dirname, 'pre-push.ts')
 let repository = ''
 let exitCode: number | null = null
 let startedSuites: ReadonlyArray<string> = []
+let deletion: ReturnType<typeof Bun.spawnSync>
 
 const git = async (...args: ReadonlyArray<string>) => {
   const child = Bun.spawn(
@@ -56,6 +57,13 @@ process.exitCode = suite === 'core' ? 7 : 0
 
   exitCode = await child.exited
 
+  deletion = Bun.spawnSync([
+    process.execPath,
+    hook,
+    '--from-ref=2b397d350000000000000000000000000000000a',
+    `--to-ref=${'0'.repeat(40)}`,
+  ])
+
   startedSuites = (await readFile(started, 'utf8')).split('\n').filter((suite) => suite !== '')
 })
 
@@ -65,4 +73,12 @@ test('a failed core suite rejects the push before the browser suite starts', () 
   expect(startedSuites).toEqual(['core'])
 
   expect(exitCode).toBe(1)
+})
+
+test('a push that only deletes a remote branch passes without running checks', () => {
+  expect({
+    exitCode: deletion.exitCode,
+    stdout: String(deletion.stdout),
+    stderr: String(deletion.stderr),
+  }).toEqual({ exitCode: 0, stdout: '', stderr: '' })
 })

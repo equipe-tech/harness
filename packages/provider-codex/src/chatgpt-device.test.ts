@@ -123,7 +123,6 @@ test('polls a device code at the requested pace and backs off before exchanging 
   )
 
   expect(device.signedIn).toEqual({
-    _tag: 'SignedIn',
     accountId,
     expiresAt: DateTime.makeUnsafe(611_000),
   })

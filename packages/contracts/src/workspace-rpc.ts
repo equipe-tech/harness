@@ -106,7 +106,6 @@ export const ThreadDetail = Schema.Struct({
   account: Schema.optionalKey(Schema.NonEmptyString),
   host: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
-  draft: Schema.optionalKey(Schema.String),
   sequence: Schema.Natural,
   runId: Schema.optionalKey(RunId),
   runStartedAt: RecordedAt,

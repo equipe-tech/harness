@@ -10,7 +10,7 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Effect, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { run, runShell, threadProject } from './scenario.test-utils.ts'
+import { createThread, run, runShell, threadProject } from './scenario.test-utils.ts'
 import { taskRefs } from './task-snapshot.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
@@ -73,16 +73,7 @@ const fixture = Effect.gen(function* () {
     Effect.andThen(git(root, [...commit, '--quiet', '-m', 'initial'])),
   )
 
-  const threadAt = (cwd: string) =>
-    Effect.flatMap(ThreadCatalog, (catalog) =>
-      catalog.create({
-        cwd,
-        systemPrompt: '',
-        model: 'stub',
-        thinking: 'low',
-        speed: 'standard',
-      }),
-    ).pipe(Effect.provide(threadCatalogLayer(project.database)))
+  const threadAt = (cwd: string) => createThread(project.database, cwd)
 
   const record = (task: IsolatedTask, isolation: { readonly base?: string }) =>
     Effect.gen(function* () {

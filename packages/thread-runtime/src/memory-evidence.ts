@@ -1,9 +1,5 @@
-import {
-  clipExcerpt,
-  collectLog,
-  readSavedLog,
-  outcomeStatus,
-} from '@harness/agent-loop/thread-store'
+import { clipExcerpt, outcomeStatus } from '@harness/agent-loop/event-text'
+import { collectLog, readSavedLog } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { MemoryError } from '@harness/contracts/memory'
 import type { MemoryEvidence, MemorySource, SourceQuery } from '@harness/contracts/memory'

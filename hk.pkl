@@ -37,21 +37,9 @@ hooks {
   ["pre-push"] {
     steps {
       ["ci"] {
+        requires_ref_range = true
         check = "bun scripts/hooks/pre-push.ts --from-ref={{from_ref}} --to-ref={{to_ref}}"
       }
-    }
-  }
-  ["check"] {
-    steps {
-      ["lint"] = lintStep
-      ["fmt"] = fmtStep
-    }
-  }
-  ["fix"] {
-    fix = true
-    steps {
-      ["lint"] = lintStep
-      ["fmt"] = fmtStep
     }
   }
 }

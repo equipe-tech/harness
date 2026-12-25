@@ -2,7 +2,7 @@ import type { StoredThreadEventData } from '@harness/contracts/thread-event'
 import { Option, Predicate, Schema } from 'effect'
 
 const minimumBytes = 1024
-const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+export const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 const isCompressed = Schema.is(
   Schema.TaggedStruct('ToolCallFinished', {
@@ -18,10 +18,12 @@ const isCompressed = Schema.is(
   }),
 )
 
-const compress = Option.liftThrowable((text: string) => Bun.zstdCompressSync(text, { level: 1 }))
+export const compressBody = Option.liftThrowable((body: string | Uint8Array) =>
+  Bun.zstdCompressSync(body, { level: 1 }),
+)
 
-const checksum = (frame: Uint8Array, bytes: number, characters: number) =>
-  Bun.hash.xxHash32(frame, Bun.hash.xxHash32(`${bytes}:${characters}`))
+export const bodyChecksum = (body: Uint8Array, key: string | number, size: number) =>
+  Bun.hash.xxHash32(body, Bun.hash.xxHash32(`${key}:${size}`))
 
 export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) => {
   const payload = JSON.stringify(event)
@@ -37,7 +39,7 @@ export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) =
     return inline
   }
 
-  const output = Option.getOrUndefined(compress(event.outcome.content))
+  const output = Option.getOrUndefined(compressBody(event.outcome.content))
 
   if (!output) {
     return inline
@@ -49,7 +51,7 @@ export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) =
     version: 1,
     bytes,
     characters: payload.length,
-    checksum: checksum(output, bytes, payload.length),
+    checksum: bodyChecksum(output, bytes, payload.length),
   }
 
   const metadata = JSON.stringify({ ...event, outcome: { _tag: 'Completed', zstd } })
@@ -88,7 +90,7 @@ export const eventCharacters = (row: StoredPayload | { readonly payload: null })
     : row.payload.length
 }
 
-export const decompressText = (body: Uint8Array) => utf8.decode(Bun.zstdDecompressSync(body))
+export const decompressText = (body: Uint8Array) => strictUtf8.decode(Bun.zstdDecompressSync(body))
 
 export const parseEventPayload = ({ payload, output_zstd: output }: StoredPayload) => {
   if (output === null || output === undefined) {
@@ -102,7 +104,7 @@ export const parseEventPayload = ({ payload, output_zstd: output }: StoredPayloa
 
   if (
     !Predicate.isUint8Array(output) ||
-    checksum(output, zstd.bytes, zstd.characters) !== zstd.checksum
+    bodyChecksum(output, zstd.bytes, zstd.characters) !== zstd.checksum
   ) {
     throw new Error('Damaged compressed tool outcome')
   }

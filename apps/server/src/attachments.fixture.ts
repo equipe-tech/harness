@@ -1,6 +1,6 @@
 import { basename, join } from 'node:path'
 
-import { BunServices, BunSocket } from '@effect/platform-bun'
+import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelCapability } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -8,18 +8,15 @@ import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { attachmentSizeLimit } from '@harness/contracts/input-attachment'
 import {
-  WorkspaceLiveRpc,
   WorkspaceRpc,
   WorkspaceUploadRpc,
   workspaceRpcPath,
-  workspaceSocketPath,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Redacted, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
-import { Socket } from 'effect/socket'
 
 import {
   assistantText,
@@ -30,8 +27,9 @@ import { mentionSourcesLayer } from './mention-sources.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
-import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { threadExecutionLayer } from './thread-execution.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
+import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace } from './workspace.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
 
@@ -91,32 +89,13 @@ export const workspaceClient = Effect.fnUntraced(function* (url: URL) {
   return { ...workspace, ...uploads }
 })
 
-export const watch = (url: URL, id: ThreadId) => {
-  const address = new URL(workspaceSocketPath, url)
-
-  address.protocol = 'ws:'
-
-  return Stream.unwrap(
-    RpcClient.make(WorkspaceLiveRpc).pipe(
-      Effect.map((rpc) =>
-        rpc.WatchThread({ id }, { headers: { authorization: `Bearer ${Redacted.value(access)}` } }),
-      ),
-    ),
+export const watch = (url: URL, id: ThreadId) =>
+  workspaceStream(url, (client) =>
+    client.WatchThread({ id }, { headers: { authorization: `Bearer ${Redacted.value(access)}` } }),
   ).pipe(
-    Stream.provide(
-      RpcClient.layerProtocolSocket().pipe(
-        Layer.provide([
-          RpcSerialization.layerJson,
-          Socket.layerWebSocket(address.href, { headers: { Origin: url.origin } }).pipe(
-            Layer.provide(BunSocket.layerWebSocketConstructor),
-          ),
-        ]),
-      ),
-    ),
     Stream.filter((frame) => frame._tag === 'Detail'),
     Stream.map(({ thread }) => thread),
   )
-}
 
 export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Service']['stream']) {
   const fs = yield* FileSystem.FileSystem
@@ -206,7 +185,6 @@ export const setup = Effect.fnUntraced(function* (stream?: ModelProvider['Servic
     images,
     threads,
     store,
-    changes: Context.get(execution, ThreadExecution).changes,
     id,
     other,
     waiting,

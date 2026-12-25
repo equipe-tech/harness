@@ -18,16 +18,12 @@ import type { ChatGptAccountId, ChatGptCredential, StoreUnavailable } from './cr
 
 export type ChatGptAccess = Pick<ChatGptCredential, 'accessToken' | 'accountId'>
 
-export type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt' | 'email'> & {
-  readonly _tag: 'SignedIn'
-}
+export type SignedIn = Pick<ChatGptCredential, 'accountId' | 'expiresAt' | 'email'>
 
 type Rotation = {
   readonly replaces: ChatGptCredential
   readonly credential: ChatGptCredential
 }
-
-type ChatGptSignInState = { readonly _tag: 'SignedOut' } | SignedIn
 
 export type ChatGptSignInPrompt =
   | { readonly _tag: 'Browser'; readonly url: string }
@@ -45,7 +41,6 @@ interface ChatGptAuthService {
     options: ChatGptSignIn,
   ) => Effect.Effect<SignedIn, SignInFailed | StoreUnavailable>
   readonly accounts: Effect.Effect<ReadonlyArray<SignedIn>, StoreUnavailable>
-  readonly status: Effect.Effect<ChatGptSignInState, StoreUnavailable>
   readonly credential: Effect.Effect<ChatGptAccess, AccessError>
   readonly accountCredential: (
     accountId: ChatGptAccountId,
@@ -66,7 +61,6 @@ const access = ({ accountId, accessToken }: ChatGptCredential): ChatGptAccess =>
 })
 
 const signedIn = ({ accountId, expiresAt, email }: ChatGptCredential): SignedIn => ({
-  _tag: 'SignedIn',
   accountId,
   expiresAt,
   ...(email !== undefined && { email }),
@@ -275,7 +269,6 @@ const makeAuth = Effect.fn(function* (port: number) {
   return ChatGptAuth.of({
     signIn,
     accounts,
-    status: Effect.map(accounts, (saved): ChatGptSignInState => saved[0] ?? { _tag: 'SignedOut' }),
     credential: Cache.get(inFlight, null),
     accountCredential: (accountId, mode) =>
       mode === 'ReadOnly'

@@ -19,8 +19,6 @@ import type { JournalCoverage } from './workspace-change-journal.ts'
 
 export { batchThreadLookup }
 
-export { canonicalDatabase } from './database-path.ts'
-
 export { workspaceListRow } from './database-protocol.ts'
 
 export { ReaderPriority } from './reader-admission.ts'

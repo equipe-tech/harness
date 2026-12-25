@@ -42,6 +42,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { capture, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { savedEvents } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { projectWork } from './timeline.ts'
@@ -67,10 +68,7 @@ const noCancellation = {
 const project = Effect.gen(function* () {
   const { database, cwd, id } = yield* threadProject
 
-  const events = (thread: ThreadId) =>
-    Effect.flatMap(ThreadStore, (store) => store.read(thread)).pipe(
-      Effect.provide(ThreadStore.sqlite(database)),
-    )
+  const events = (thread: ThreadId) => savedEvents(database, thread)
 
   const saved = (thread: ThreadId) =>
     Effect.flatMap(ThreadCatalog, (catalog) => catalog.find(thread)).pipe(

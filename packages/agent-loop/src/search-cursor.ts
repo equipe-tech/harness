@@ -5,13 +5,13 @@ import type { SqlClient } from 'effect/sql'
 import { historyRevisionCoverage } from './history-revisions.ts'
 import { authorizeIndex } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
-import { loadRetainedOutputs } from './retained-output.ts'
+import { isOutputPreview, loadRetainedOutputs } from './retained-output.ts'
 import { readIndexEvents } from './saved-thread-log.ts'
 import { collectLog, logSignals } from './thread-log.ts'
 import type { LogRecord } from './thread-log.ts'
 import type { FileOperations } from './tool-registry.ts'
 
-const format = 3
+const format = 4
 const batchSize = 512
 const batchBytes = 256 * 1024
 
@@ -22,6 +22,7 @@ const Stamp = Schema.Struct({
   after: Schema.Natural,
   records: Schema.Natural,
   token: Schema.NullOr(Schema.String),
+  previews: Schema.Literals([0, 1]),
   present: Schema.Natural,
 })
 
@@ -76,6 +77,7 @@ export const indexCursor = Effect.fnUntraced(function* (
         COALESCE((SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${id}),0) AS last
     )
     SELECT c.*, COALESCE(s.through,0) AS after, COALESCE(s.records,0) AS records, s.token,
+      COALESCE(s.previews,0) AS previews,
       ${present} AS present
     FROM current c LEFT JOIN thread_search_state s ON s.thread_id=${id} AND s.format=${format}
       AND s.revision=c.revision AND s.schema_version=c.schema AND s.through<=c.last`
@@ -85,7 +87,7 @@ export const indexCursor = Effect.fnUntraced(function* (
 
   return token === fingerprint(id, revision, schema, after, records) && records === stamp.present
     ? stamp
-    : { ...stamp, after: 0, records: 0, token: null }
+    : { ...stamp, after: 0, records: 0, token: null, previews: 0 as const }
 })
 
 const changed = (before: Cursor, after: Cursor) =>
@@ -105,16 +107,37 @@ export const recordLocator = (record: LogRecord) => [
   logSignals(record),
 ]
 
+const Sizes = Schema.Array(Schema.Struct({ id: Schema.Int, sz: Schema.Uint8Array }))
+
+const countWords = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  added: ReadonlyArray<{ readonly id: number }>,
+) {
+  const sizes = yield* Schema.decodeUnknownEffect(Sizes)(
+    yield* sql`SELECT id,sz FROM thread_search_terms_docsize
+      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(added.map(({ id }) => id))}))`,
+  )
+
+  const words = sizes.map(({ id, sz }) => [
+    id,
+    sz.subarray(1).reduce((total, byte) => total * 128 + (byte & 127), 0),
+  ])
+
+  yield* sql`UPDATE thread_search_records SET words=json_extract(e.value,'$[1]')
+    FROM json_each(${JSON.stringify(words)}) e WHERE thread_search_records.id=json_extract(e.value,'$[0]')`
+})
+
 const insertRecords = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   records: ReadonlyArray<LogRecord>,
 ) {
   const added = yield* sql<{ readonly id: number; readonly sequence: number }>`
-    INSERT INTO thread_search_records(thread_id,sequence,source,recorded_at,run_id,tool,files,reference,checksum,signals)
+    INSERT INTO thread_search_records(thread_id,sequence,source,recorded_at,run_id,tool,files,reference,checksum,signals,characters)
     SELECT ${id},json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),
       json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
-      json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]') FROM json_each(${JSON.stringify(records.map(recordLocator))})
+      json_extract(value,'$[6]'),json_extract(value,'$[7]'),json_extract(value,'$[8]'),json_extract(value,'$[9]')
+      FROM json_each(${JSON.stringify(records.map((record) => [...recordLocator(record), record.text.length]))})
       WHERE true ON CONFLICT(thread_id,sequence) DO NOTHING RETURNING id,sequence`
 
   const inputs = new Map(records.map((record) => [record.sequence, record.text]))
@@ -149,15 +172,22 @@ const insertRecords = Effect.fnUntraced(function* (
 
   yield* flush()
 
+  yield* countWords(sql, added)
+
   return added.length
 })
+
+type IndexPage = {
+  readonly through: number
+  readonly records: ReadonlyArray<LogRecord>
+  readonly previews: boolean
+}
 
 const save = Effect.fnUntraced(function* (
   writer: SqlClient.SqlClient,
   id: ThreadId,
   cursor: Cursor,
-  through: number,
-  records: ReadonlyArray<LogRecord>,
+  { through, records, previews }: IndexPage,
   verified: boolean,
 ) {
   if (changed(cursor, yield* indexCursor(writer, id, verified))) {
@@ -174,10 +204,11 @@ const save = Effect.fnUntraced(function* (
   const { schema, revision } = cursor
   const token = fingerprint(id, revision, schema, through, total)
 
-  yield* writer`INSERT INTO thread_search_state(thread_id,format,revision,schema_version,through,records,token)
-    VALUES(${id},${format},${revision},${schema},${through},${total},${token})
+  yield* writer`INSERT INTO thread_search_state(thread_id,format,revision,schema_version,through,records,token,previews)
+    VALUES(${id},${format},${revision},${schema},${through},${total},${token},${Number(previews || cursor.previews)})
     ON CONFLICT(thread_id) DO UPDATE SET format=excluded.format,revision=excluded.revision,
-      schema_version=excluded.schema_version,through=excluded.through,records=excluded.records,token=excluded.token`
+      schema_version=excluded.schema_version,through=excluded.through,records=excluded.records,token=excluded.token,
+      previews=excluded.previews`
 
   return true
 })
@@ -205,7 +236,13 @@ const window = Effect.fnUntraced(function* (
   const full = yield* loadRetainedOutputs(reader, id, events, 1, through, filename)
   const log = collectLog(full, {}, fileOperations)
 
-  return log && { through: events.at(-1)?.sequence ?? through, records: log.records }
+  return (
+    log && {
+      through: events.at(-1)?.sequence ?? through,
+      records: log.records,
+      previews: events.some(isOutputPreview),
+    }
+  )
 })
 
 const nextPage = Effect.fnUntraced(function* (
@@ -268,10 +305,7 @@ export const updateSearchIndex = Effect.fnUntraced(function* (
     }
 
     const saved = yield* writer.withTransaction(
-      Effect.andThen(
-        authorizeIndex(writer, id, access),
-        save(writer, id, cursor, page.through, page.records, verified),
-      ),
+      Effect.andThen(authorizeIndex(writer, id, access), save(writer, id, cursor, page, verified)),
     )
 
     verified = true
