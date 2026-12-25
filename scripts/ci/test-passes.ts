@@ -4,9 +4,8 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
-import { reachableFrom } from './select-tests.ts'
-import { suiteInputs } from './suite-rules.ts'
-import type { Suite } from './suite-rules.ts'
+import { reachableFrom, suiteInputs } from './select-tests.ts'
+import type { Suite } from './select-tests.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
 

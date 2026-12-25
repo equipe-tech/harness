@@ -3,10 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { changedSince, selectTests } from './select-tests.ts'
+import { allSuites, changedSince, selectTests } from './select-tests.ts'
+import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
-import { allSuites } from './suite-rules.ts'
-import type { Suite } from './suite-rules.ts'
 import { runUnpassedTests } from './test-passes.ts'
 
 const root = resolve(import.meta.dirname, '../..')

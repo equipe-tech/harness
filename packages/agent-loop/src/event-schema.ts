@@ -23,7 +23,7 @@ import {
   receiptEvent,
 } from './thread-event-filters.ts'
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
-import { installWorkspaceState, workspaceStateStatus } from './thread-workspace-state.ts'
+import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
 const hasColumn = (columns: ReadonlyArray<{ readonly name: string }>, column: string) =>
@@ -70,7 +70,7 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
 
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
-    (yield* workspaceStateStatus(reader)) !== 'Ready' ||
+    !(yield* workspaceStateReady(reader)) ||
     !(yield* cellStorageReady(reader)) ||
     !(yield* retainedOutputsReady(reader)) ||
     !(yield* searchStorageReady(reader)) ||
@@ -137,8 +137,6 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       CREATE INDEX IF NOT EXISTS thread_events_lifecycle
       ON thread_events (thread_id, sequence, recorded_at, payload) WHERE ${lifecycleEvent(sql)}
     `
-
-      yield* sql`DROP INDEX IF EXISTS thread_events_task_waits`
 
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_worker_progress

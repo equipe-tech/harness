@@ -118,6 +118,12 @@ beforeAll(async () => {
     Bun.write(join(directory, 'scripts/ci/test-passes-driver.ts'), driver),
     Bun.write(join(directory, '.gitignore'), '.cache\nnode_modules\n*.log\n'),
     Bun.write(join(directory, 'bunfig.toml'), '[test]\n'),
+    Bun.write(join(directory, 'package.json'), '{ "name": "fixture" }\n'),
+    Bun.write(
+      join(directory, 'packages/demo/package.json'),
+      '{ "name": "@harness/demo", "version": "0.0.0" }\n',
+    ),
+    mkdir(join(directory, 'dev/scripts'), { recursive: true }),
     Bun.write(join(directory, 'apps/web/src/base.css'), '.a {}\n'),
     Bun.write(join(directory, 'packages/demo/src/value.ts'), 'export const value = 1\n'),
     Bun.write(join(directory, alpha), "import './value.ts'\n"),
@@ -126,9 +132,12 @@ beforeAll(async () => {
   ])
 
   await Promise.all([
-    ...['test-passes.ts', 'installed-packages.ts', 'select-tests.ts', 'suite-rules.ts'].map(
-      (name) => copyFile(join(import.meta.dirname, name), join(directory, 'scripts/ci', name)),
-    ),
+    ...[
+      'scripts/ci/test-passes.ts',
+      'scripts/ci/installed-packages.ts',
+      'scripts/ci/select-tests.ts',
+      'dev/scripts/workspace-packages.ts',
+    ].map((path) => copyFile(join(repository, path), join(directory, path))),
     symlink(join(repository, 'node_modules'), join(directory, 'node_modules')),
   ])
 

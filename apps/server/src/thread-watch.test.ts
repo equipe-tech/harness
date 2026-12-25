@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Effect, Exit, Fiber, Stream } from 'effect'
@@ -9,12 +9,13 @@ import { TestClock } from 'effect/testing'
 
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
+import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { projectWork } from './timeline.ts'
 
-const id = ThreadId.make('thread')
+const { id } = threadDetail
 const runId = RunId.make('run')
 const responseId = ResponseId.make('response')
 
@@ -63,17 +64,9 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
     detailReads++
 
     const detail: ThreadDetail = {
-      id,
-      project: '/work',
-      projectName: 'work',
-      title: 'Thread',
-      provider: 'Codex',
+      ...threadDetail,
       ...projectThreadStatus(events, readSequence, true),
-      lastActivityAt: null,
       timeline: projectWork(events).timeline,
-      model: 'fixture',
-      thinking: 'low',
-      speed: 'standard',
       ...(branch && { branch }),
       sequence: events.at(-1)?.sequence ?? 0,
     }
@@ -88,19 +81,9 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
         revisionReads++
 
         return {
+          ...threadRevision,
           sequence: events.at(-1)?.sequence ?? 0,
           readSequence,
-          branch: null,
-          model: 'fixture',
-          thinking: 'low',
-          speed: 'standard',
-          account: null,
-          archivedAt: null,
-          savedTitle: null,
-          projectName: null,
-          pinnedAt: null,
-          live: true,
-          quota: undefined,
         }
       }),
   }

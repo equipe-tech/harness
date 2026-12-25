@@ -8,11 +8,8 @@ const personal = 'personal@example.test'
 const olderRun = (s: SyntheticScenario) => {
   const run = s.run()
   const first = s.queue({ account: work, delivery: 'Interrupt' })
-  const response = s.open(run, { accept: [first], account: work })
 
-  s.work(response)
-
-  s.end(response)
+  s.respond(run, { accept: [first], account: work })
 
   s.steps(run, 21)
 
@@ -35,31 +32,28 @@ const olderRun = (s: SyntheticScenario) => {
   s.finish(run)
 }
 
-const splitResponse = (
+export const splitResponse = (
   s: SyntheticScenario,
   run: RunId,
   ending: 'Completed' | 'Yielded',
   note: () => void,
+  [thought, answer, calls] = [400, 500, 2],
 ) => {
   const response = s.open(run)
 
-  s.think(response, 400)
+  s.think(response, thought)
 
-  const cell = s.exec(response, { calls: s.workCalls(2), ending })
+  const cell = s.exec(response, { calls: s.workCalls(calls), ending })
 
   note()
 
   const cut = s.sequence()
 
-  s.say(response, 500)
+  s.say(response, answer)
 
   s.end(response)
 
-  const next = s.open(run, { compaction: { firstKept: cut } })
-
-  s.work(next)
-
-  s.end(next)
+  s.respond(run, { compaction: { firstKept: cut } })
 
   s.mark()
 
@@ -199,11 +193,7 @@ const coordinatorRunContinued = (
 
   s.mark()
 
-  const overflow = s.open(run, { compaction: 'Overflow' })
-
-  s.work(overflow)
-
-  s.end(overflow)
+  s.respond(run, { compaction: 'Overflow' })
 
   s.mark()
 
@@ -267,11 +257,8 @@ const accountChange = (s: SyntheticScenario, later: InputId) => {
 
 const personalRun = (s: SyntheticScenario, accepted: ReadonlyArray<InputId>) => {
   const run = s.run()
-  const opening = s.open(run, { accept: accepted, account: personal })
 
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(run, { accept: accepted, account: personal })
 
   s.steps(run, 9)
 

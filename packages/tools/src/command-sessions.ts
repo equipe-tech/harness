@@ -107,7 +107,6 @@ export class CommandSessions extends Context.Service<
       work: Effect.Effect<A, E>,
     ) => Effect.Effect<Option.Option<A>, E>
     readonly closeThread: (thread: ThreadId) => Effect.Effect<void>
-    readonly killAll: () => void
   }
 >()('@harness/tools/CommandSessions') {
   static readonly layerWithEnvironment = (
@@ -170,20 +169,6 @@ export class CommandSessions extends Context.Service<
               Effect.map(Option.flatten),
             )
           }).pipe(Effect.scoped)
-
-        const killAll = () => {
-          for (const sessions of byThread.values()) {
-            for (const { state, output } of sessions.values()) {
-              if (state._tag === 'Running') {
-                if (output._tag === 'Background') {
-                  output.stop(state.process)
-                } else {
-                  state.process.kill()
-                }
-              }
-            }
-          }
-        }
 
         const sessionIds = (thread: ThreadId) =>
           Effect.sync(() => {
@@ -347,7 +332,7 @@ export class CommandSessions extends Context.Service<
             Effect.gen(function* () {
               const release = reserveDirectory && (yield* reserveDirectory(cwd))
 
-              const launched = yield* traceCommandProcess({ ...args, cwd }, context).pipe(
+              const launched = yield* traceCommandProcess(args.tty, context).pipe(
                 Effect.flatMap((record) => launch(record, release)),
                 Effect.onError(() => Effect.sync(() => release?.())),
               )
@@ -450,7 +435,6 @@ export class CommandSessions extends Context.Service<
           sessionIds,
           withIdleCheckout,
           closeThread,
-          killAll,
         })
       }),
     )

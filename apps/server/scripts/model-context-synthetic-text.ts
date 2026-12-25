@@ -149,7 +149,6 @@ export const makeSyntheticText = (seed: number) => {
 
   return {
     between,
-    pick,
     chance,
     hex,
     uuid,

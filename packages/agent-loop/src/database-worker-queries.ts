@@ -7,21 +7,23 @@ import { Schema } from 'effect'
 import { workspaceListRow } from './database-protocol.ts'
 import type {
   TaskProgressRow,
+  WorkspaceBaseCursor,
   WorkspaceSnapshotData,
   WorkspaceStartRow,
   WorkspaceThreadRow,
 } from './database-protocol.ts'
-import {
-  workerProgressIndex,
-  workerProgressPredicate,
-  workerTaskProjection,
-} from './open-task-runs.ts'
+import { openTaskRunsSql, threadTaskProgressSql, workerTaskMode } from './open-task-runs.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
-import { latestWorkspaceChange } from './workspace-change-journal.ts'
+import {
+  changedKeysSql,
+  completeChanges,
+  latestWorkspaceChange,
+  replayDistance,
+} from './workspace-change-journal.ts'
 
 type TaskCache = {
   schemaVersion: number
-  mode: 'Empty' | 'Ready' | 'Fallback'
+  mode: ReturnType<typeof workerTaskMode>
 }
 
 type WorkspaceTables = {
@@ -60,58 +62,10 @@ export const makeWorkerQueryCache = (): WorkerQueryCache => ({
   workspace: null,
 })
 
-const priorTaskIndexes = ['thread_events_task_waits', 'thread_events_task_progress']
-
-const openTaskRunsSql = `
-  SELECT open.thread_id AS threadId, (
-    SELECT sequence FROM thread_events WHERE thread_id = open.thread_id
-    ORDER BY sequence DESC LIMIT 1
-  ) AS sequence
-  FROM thread_open_task_runs open
-  ORDER BY open.thread_id
-`
-
-const threadTaskProgressSql = `
-  WITH progress AS MATERIALIZED (
-    SELECT worker.value AS threadId, (
-      SELECT sequence FROM thread_events
-      INDEXED BY thread_events_worker_progress
-      WHERE thread_id = worker.value AND ${workerProgressPredicate}
-      ORDER BY sequence DESC LIMIT 1
-    ) AS sequence
-    FROM json_each(?) worker GROUP BY worker.value
-  )
-  SELECT threadId, sequence FROM progress WHERE sequence IS NOT NULL ORDER BY threadId
-`
-
 const schemaVersion = (db: Database): number => {
   const row = db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()
 
   return row?.schema_version ?? 0
-}
-
-const inspectTaskMode = (db: Database): TaskCache['mode'] => {
-  const indexNames = [workerProgressIndex, ...priorTaskIndexes]
-  const indexList = indexNames.map((name) => `'${name}'`).join(', ')
-
-  const indexes = db
-    .query<{ readonly name: string; readonly outdated: number }, []>(
-      `SELECT i.name, i.name = '${workerProgressIndex}' AND NOT EXISTS (
-        SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'payload'
-      ) AS outdated
-      FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN (${indexList})`,
-    )
-    .all()
-
-  const projection = workerTaskProjection(db)
-
-  if (indexes.length === 0 && projection === 'Missing') {
-    return 'Empty'
-  }
-
-  const current = indexes.some(({ name, outdated }) => name === workerProgressIndex && !outdated)
-
-  return current && projection === 'Ready' ? 'Ready' : 'Fallback'
 }
 
 export const readTaskProgressWorker = (
@@ -122,7 +76,7 @@ export const readTaskProgressWorker = (
   const version = schemaVersion(db)
 
   if (cache.task === null || cache.task.schemaVersion !== version) {
-    cache.task = { schemaVersion: version, mode: inspectTaskMode(db) }
+    cache.task = { schemaVersion: version, mode: workerTaskMode(db) }
   }
 
   if (cache.task.mode === 'Empty') {
@@ -134,10 +88,12 @@ export const readTaskProgressWorker = (
   }
 
   if (threads === null) {
-    return db.query<TaskProgressRow, []>(openTaskRunsSql).all()
+    return db.query<TaskProgressRow, []>(openTaskRunsSql(true)).all()
   }
 
-  return db.query<TaskProgressRow, [string]>(threadTaskProgressSql).all(JSON.stringify(threads))
+  return db
+    .query<TaskProgressRow, [string]>(threadTaskProgressSql(true))
+    .all(JSON.stringify(threads))
 }
 
 const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
@@ -149,7 +105,6 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'
-      UNION ALL SELECT 'thread_workspace_state.' || name FROM pragma_table_info('thread_workspace_state') WHERE name IN ('last_terminal', 'last_sequence')
       UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
       UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
       UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -165,13 +120,6 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     .all()
 
   const names = new Set(rows.map(({ name }) => name))
-
-  const hasStateTable =
-    names.has('thread_workspace_state') &&
-    names.has('thread_workspace_state.last_terminal') &&
-    names.has('thread_workspace_state.last_sequence')
-
-  const hasAllTriggers = workspaceStateTriggers.every((trigger) => names.has(trigger))
 
   return {
     threads: names.has('threads'),
@@ -189,7 +137,9 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     lifecycle: names.has('threads.lifecycle'),
     removals: names.has('projects.removed_at'),
     journal: names.has('journal'),
-    workspaceState: hasStateTable && hasAllTriggers,
+    workspaceState:
+      names.has('thread_workspace_state') &&
+      workspaceStateTriggers.every((trigger) => names.has(trigger)),
   }
 }
 
@@ -306,6 +256,11 @@ const buildThreadsSql = (tables: WorkspaceTables): string | null => {
   `
 }
 
+const changedThreadsSql = (threadsSql: string) => `
+  WITH threads AS (SELECT * FROM main.threads WHERE id IN (SELECT value FROM json_each(?)))
+  SELECT * FROM (${threadsSql})
+`
+
 const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): WorkspaceCache => {
   const version = schemaVersion(db)
 
@@ -340,37 +295,73 @@ const readCheckpoint = (db: Database) => {
 export const readWorkspaceCheckpoint = (db: Database, cache: WorkerQueryCache) =>
   resolveWorkspaceCache(db, cache).tables.journal ? readCheckpoint(db) : undefined
 
+const readChangedThreads = (
+  db: Database,
+  { schemaVersion: schema, threadsSql }: WorkspaceCache,
+  checkpoint: WorkspaceCheckpoint | undefined,
+  after: WorkspaceBaseCursor | null,
+) => {
+  if (!checkpoint || threadsSql === null || after?.schema !== schema) {
+    return null
+  }
+
+  const distance = replayDistance(checkpoint, after.checkpoint)
+
+  if (!distance) {
+    return null
+  }
+
+  const changes = completeChanges(
+    db
+      .query<unknown, [number, number]>(changedKeysSql)
+      .all(checkpoint.sequence - distance, checkpoint.sequence),
+    distance,
+  )
+
+  if (!changes || changes.some(({ kind }) => kind !== 'Thread')) {
+    return null
+  }
+
+  const changed = changes.map(({ id }) => id)
+
+  const rows = db
+    .query<WorkspaceThreadRow, [string]>(changedThreadsSql(threadsSql))
+    .all(JSON.stringify(changed))
+
+  return { changed, rows: rows.map(workspaceListRow), checkpoint }
+}
+
 export const readWorkspaceSnapshotWorker = (
   db: Database,
   cache: WorkerQueryCache,
-): WorkspaceSnapshotData | null => {
-  db.run('BEGIN')
-
-  try {
+  after: WorkspaceBaseCursor | null,
+) =>
+  db.transaction(() => {
     const entry = resolveWorkspaceCache(db, cache)
 
     if (entry.tables.events && !entry.tables.workspaceState) {
-      db.run('COMMIT')
-
       return null
     }
+
+    const checkpoint = entry.tables.journal ? readCheckpoint(db) : undefined
 
     const starts =
       entry.startsSql === null ? [] : db.query<WorkspaceStartRow, []>(entry.startsSql).all()
 
+    const changes = readChangedThreads(db, entry, checkpoint, after)
+
+    if (changes) {
+      return { _tag: 'WorkspaceChanges', starts, ...changes } as const
+    }
+
     const rows =
       entry.threadsSql === null ? [] : db.query<WorkspaceThreadRow, []>(entry.threadsSql).all()
 
-    const checkpoint = entry.tables.journal ? readCheckpoint(db) : undefined
-
-    db.run('COMMIT')
-
-    return { starts, rows: rows.map(workspaceListRow), ...(checkpoint && { checkpoint }) }
-  } catch (error) {
-    if (db.inTransaction) {
-      db.run('ROLLBACK')
+    const snapshot: WorkspaceSnapshotData = {
+      starts,
+      rows: rows.map(workspaceListRow),
+      ...(checkpoint && { checkpoint }),
     }
 
-    throw error
-  }
-}
+    return { _tag: 'WorkspaceSnapshot', schema: entry.schemaVersion, snapshot } as const
+  })()

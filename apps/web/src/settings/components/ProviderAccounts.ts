@@ -198,7 +198,7 @@ const actions = <M>(h: Html.H<M>, row: Row, options: ProviderAccounts<M>) =>
     options.live &&
       row.index !== null &&
       accountMenu(h, {
-        id: `account-menu-${row.account.provider.toLowerCase()}-${row.index}`,
+        id: `account-menu-${encodeURIComponent(row.key)}`,
         label: row.account.label,
         open: !options.busy && options.menu === row.key,
         isDefault: row.index === 0,

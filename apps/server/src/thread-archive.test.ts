@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { expect, test } from 'bun:test'
+import { cp, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -34,53 +33,25 @@ import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { commit, templateRepository } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const answered = () => Stream.make(assistantText('Done.'), responseEnded())
 
-let templateDir: string | undefined
-let templateRepo: string | undefined
+const ignoringRepository = templateRepository('harness-repo-template-', (directory) =>
+  Effect.gen(function* () {
+    yield* Effect.promise(() => writeFile(join(directory, '.gitignore'), 'node_modules/\n'))
 
-beforeAll(async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-repo-template-'))
+    yield* git(directory, ['add', '.gitignore'])
 
-  templateDir = directory
-
-  await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* git(directory, ['init', '--quiet', '--initial-branch=main'])
-
-      yield* Effect.promise(() => writeFile(join(directory, '.gitignore'), 'node_modules/\n'))
-
-      yield* git(directory, ['add', '.gitignore'])
-
-      yield* git(directory, [...commit, '--quiet', '--message', 'Ignore dependencies'])
-    }).pipe(Effect.provide(BunServices.layer)),
-  )
-
-  templateRepo = directory
-})
-
-afterAll(async () => {
-  if (templateDir) {
-    await rm(templateDir, { recursive: true, force: true })
-
-    templateDir = undefined
-
-    templateRepo = undefined
-  }
-})
+    yield* git(directory, [...commit, '--quiet', '--message', 'Ignore dependencies'])
+  }),
+)
 
 const gitProject = (fs: FileSystem.FileSystem, prefix: string) =>
   Effect.gen(function* () {
     const project = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix }))
-    const template = templateRepo
-
-    if (!template) {
-      return yield* Effect.die('Missing template repository')
-    }
+    const template = yield* Effect.promise(ignoringRepository)
 
     yield* Effect.promise(() => cp(template, project, { recursive: true }))
 
@@ -185,13 +156,13 @@ const cwdOf = (id: ThreadId) =>
     Effect.map((thread) => Option.getOrThrow(thread).cwd),
   )
 
-const waitingCommand = (workdir?: string) => () =>
+const waitingCommand = () =>
   Stream.make(
     toolCall('exec', 'await-input', {
       code: `await tools.exec_command(${JSON.stringify({
         cmd: 'read reply',
         shell: '/bin/sh',
-        workdir,
+        workdir: 'target',
         login: false,
         tty: true,
         yield_time_ms: 250,
@@ -200,29 +171,22 @@ const waitingCommand = (workdir?: string) => () =>
     responseEnded('ToolUse'),
   )
 
-test.each([
-  {
-    title: 'a command in another project reserves its physical checkout until the process exits',
-    workdir: 'target',
-  },
-])('$title', async ({ workdir }) => {
+test('a command in another project reserves its physical checkout until the process exits', async () => {
   const observed = await Effect.runPromise(
-    archiveScenario([waitingCommand(workdir), answered, answered], ({ project, other, create }) =>
+    archiveScenario([waitingCommand, answered, answered], ({ project, other, create }) =>
       Effect.gen(function* () {
         const execution = yield* ThreadExecution
 
         yield* git(project, ['branch', 'feature'])
 
-        if (workdir) {
-          const fs = yield* FileSystem.FileSystem
-          const nested = join(project, 'client')
+        const fs = yield* FileSystem.FileSystem
+        const nested = join(project, 'client')
 
-          yield* fs.makeDirectory(nested)
+        yield* fs.makeDirectory(nested)
 
-          yield* fs.symlink(nested, join(other, workdir))
-        }
+        yield* fs.symlink(nested, join(other, 'target'))
 
-        const id = yield* create('Open command', { _tag: 'Current' }, workdir ? other : project)
+        const id = yield* create('Open command', { _tag: 'Current' }, other)
         const switchCheckout = create('Switch', { _tag: 'Branch', branch: 'feature' })
         const refused = yield* switchCheckout.pipe(Effect.flip)
         const before = yield* readCheckout(project)

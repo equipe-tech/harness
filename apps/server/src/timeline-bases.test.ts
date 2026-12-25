@@ -3,20 +3,11 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+import { threadDetail } from './thread-detail.fixture.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 
 const detail = (sequence: number, text = 'x'.repeat(100)): ThreadDetail => ({
-  id: ThreadId.make('bases'),
-  project: '/work',
-  projectName: 'work',
-  title: 'Thread',
-  provider: 'Codex',
-  status: 'Running',
-  lastActivityAt: null,
-  model: 'fixture',
-  thinking: 'low',
-  speed: 'standard',
-  runStartedAt: null,
+  ...threadDetail,
   sequence,
   timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text, sentAt: null }],
 })

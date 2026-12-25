@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { workspaceStateStatus } from './thread-workspace-state.ts'
+import { workspaceStateReady } from './thread-workspace-state.ts'
 
 const retention = 4096
 const trimInterval = 256
@@ -42,8 +42,8 @@ const tables = [
 ]
 
 const sources = [
-  { table: 'threads', key: 'id', kind: 'Thread' },
-  { table: 'thread_starts', key: 'id', kind: 'Thread' },
+  { table: 'threads', key: 'id', kind: 'Thread', unique: 'origin_input' },
+  { table: 'thread_starts', key: 'id', kind: 'Thread', unique: 'origin_input' },
   { table: 'thread_workspace_state', key: 'thread_id', kind: 'Thread' },
   { table: 'projects', key: 'path', kind: 'Project' },
 ]
@@ -108,6 +108,29 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
   }),
 )
 
+const replacements = sources.flatMap(({ table, key, kind, unique }) =>
+  unique === undefined
+    ? []
+    : [
+        { action: 'insert', event: 'INSERT' },
+        { action: 'update', event: `UPDATE OF ${unique}` },
+      ].map(({ action, event }) => {
+        const name = `workspace_change_${table}_replace_${action}`
+
+        return {
+          table,
+          unique,
+          name,
+          sql: `CREATE TRIGGER ${name} BEFORE ${event} ON ${table}
+            BEGIN
+              INSERT INTO workspace_changes (kind, id)
+              SELECT '${kind}', ${journalKey(key)} FROM ${table}
+              WHERE ${unique} = NEW.${unique} AND ${key} IS NOT NEW.${key};
+            END`,
+        }
+      }),
+)
+
 export type JournalCoverage = { readonly signature: string; readonly version: number }
 
 const schemaVersion = (sql: SqlClient.SqlClient) =>
@@ -148,7 +171,12 @@ export const journalSchemaSql = `
 export const journalDefinitions = (rows: ReadonlyArray<SchemaDefinition>) => {
   const definitions = new Map(rows.map(({ name, sql }) => [name, sql]))
   const present = sources.filter(({ table }) => definitions.has(table))
-  const required = [...maintenance, ...triggers.filter(({ table }) => definitions.has(table))]
+
+  const required = [
+    ...maintenance,
+    ...triggers.filter(({ table }) => definitions.has(table)),
+    ...replacements.filter(({ table, unique }) => definitions.get(table)?.includes(unique)),
+  ]
 
   return {
     definitions,
@@ -190,7 +218,7 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     return yield* coverage(sql, signature)
   }
 
-  for (const trigger of [...maintenance, ...triggers]) {
+  for (const trigger of [...maintenance, ...triggers, ...replacements]) {
     if (definitions.has(trigger.name)) {
       yield* sql`DROP TRIGGER ${sql(trigger.name)}`
     }
@@ -214,31 +242,26 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
   return yield* coverage(sql, signature)
 })
 
-const readChanges = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  cursor: WorkspaceCheckpoint,
-  after?: WorkspaceCheckpoint,
-): Effect.fn.Return<Batch['changes'], SqlError> {
+export const changedKeysSql = `
+  SELECT kind, id, count(*) AS occurrences FROM workspace_changes
+  WHERE sequence > ? AND sequence <= ?
+  GROUP BY kind, id ORDER BY min(sequence)
+`
+
+export const replayDistance = (cursor: WorkspaceCheckpoint, after?: WorkspaceCheckpoint) => {
   if (!isCursor(after) || after.epoch !== cursor.epoch) {
     return null
   }
 
   const distance = cursor.sequence - after.sequence
 
-  if (distance < 0 || distance > retention) {
-    return null
-  }
+  return distance < 0 || distance > retention ? null : distance
+}
 
-  if (distance === 0) {
-    return []
-  }
-
-  const rows = yield* sql`
-    SELECT kind, id, count(*) AS occurrences FROM workspace_changes
-    WHERE sequence > ${after.sequence} AND sequence <= ${cursor.sequence}
-    GROUP BY kind, id ORDER BY min(sequence)
-  `
-
+export const completeChanges = (
+  rows: ReadonlyArray<unknown>,
+  distance: number,
+): Batch['changes'] => {
   const changes: Array<typeof Change.Type> = []
   let count = 0
 
@@ -253,6 +276,26 @@ const readChanges = Effect.fnUntraced(function* (
   }
 
   return count === distance ? changes : null
+}
+
+const readChanges = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  cursor: WorkspaceCheckpoint,
+  after?: WorkspaceCheckpoint,
+): Effect.fn.Return<Batch['changes'], SqlError> {
+  const distance = replayDistance(cursor, after)
+
+  if (distance === null) {
+    return null
+  }
+
+  if (distance === 0) {
+    return []
+  }
+
+  const rows = yield* sql.unsafe(changedKeysSql, [cursor.sequence - distance, cursor.sequence])
+
+  return completeChanges(rows, distance)
 })
 
 export const workspaceChanges =
@@ -262,7 +305,7 @@ export const workspaceChanges =
       Effect.gen(function* () {
         const { cursor } = yield* inspect(sql)
 
-        if (cursor === null || (yield* workspaceStateStatus(sql)) !== 'Ready') {
+        if (cursor === null || !(yield* workspaceStateReady(sql))) {
           return null
         }
 
