@@ -589,6 +589,70 @@ test('returns the rotation on write failure and retries saving it before reusing
   ).toEqual(Option.some(nextRefresh))
 })
 
+test('keeps the rotated token when the store cannot be read right after the refresh', async () => {
+  const outcome = await run(
+    Effect.gen(function* () {
+      const saved = yield* CredentialStore
+      const attempted: Array<string | undefined> = []
+      let readable = true
+
+      const store = Layer.succeed(CredentialStore, {
+        ...saved,
+        get: (account) =>
+          Effect.suspend(() =>
+            readable ? saved.get(account) : Effect.fail(new StoreUnavailable({ reason: 'Read' })),
+          ),
+      })
+
+      const layer = authLayer(
+        (request) =>
+          Effect.sync(() => {
+            const token = form(request).refresh_token
+            const reused = attempted.includes(token)
+
+            attempted.push(token)
+
+            readable = false
+
+            return reused
+              ? Response.json({ error: { code: 'refresh_token_reused' } }, { status: 401 })
+              : tokenResponse()
+          }),
+        store,
+      )
+
+      return yield* Effect.gen(function* () {
+        const auth = yield* ChatGptAuth
+
+        yield* TestClock.setTime(120_000)
+
+        const failure = yield* Effect.flip(auth.credential)
+
+        readable = true
+
+        return {
+          failure,
+          recovered: yield* Effect.result(auth.credential),
+          saved: yield* saved.get(accountId),
+          attempted,
+        }
+      }).pipe(Effect.provide(layer))
+    }).pipe(Effect.provide(CredentialStore.layerMemory(entry))),
+  )
+
+  expect(outcome.failure).toMatchObject({ _tag: 'StoreUnavailable', reason: 'Read' })
+
+  expect(outcome.recovered).toEqual(
+    Result.succeed({ accountId, accessToken: Redacted.make(accessToken) }),
+  )
+
+  expect(outcome.attempted).toEqual([oldRefresh])
+
+  expect(
+    Option.map(outcome.saved, (credential) => Redacted.value(credential.refreshToken)),
+  ).toEqual(Option.some(nextRefresh))
+})
+
 test('drops an unsaved rotation when 401 recovery finds a newer same-account credential', async () => {
   const rotatedAccess = `${oldAccess}-rotated`
 
