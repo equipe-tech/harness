@@ -27,6 +27,7 @@ import { workspaceCall } from './workspace/services/WorkspaceClient.ts'
 import { adjacentThread } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { activeCoordinator } from './workspace/thread-summary.ts'
+import { currentWorkspace } from './workspace/workspace-connection.ts'
 
 export class ChangeThreadLifecycle extends Command.Service<ChangeThreadLifecycle>()(
   'workspace/ChangeThreadLifecycle',
@@ -57,16 +58,10 @@ const freshDetail = ({ workspace, thread }: Update['queries']) => {
   return thread
 }
 
-const currentWorkspace = ($: Update) => {
-  const { workspace } = $.queries
+const visibleWorkspace = ($: Update) => {
+  const workspace = currentWorkspace($.queries.workspace)
 
-  if (
-    !AsyncResult.isSuccess(workspace) ||
-    workspace.waiting ||
-    workspace.value.preview ||
-    workspace.value.reconnecting ||
-    $.model.settings !== null
-  ) {
+  if (workspace === undefined || $.model.settings !== null) {
     return
   }
 
@@ -160,7 +155,7 @@ const actsOnTriaged = ($: Update, ids: ReadonlyArray<ThreadId>) =>
   ids.length === 1 && triagedThread($) === ids[0]
 
 const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
-  const workspace = currentWorkspace($)
+  const workspace = visibleWorkspace($)
   const [first] = ids
 
   if (!workspace || !first || lifecycleHold($.queries.workspace, $.model, ids) !== null) {
@@ -213,7 +208,7 @@ const confirmed = AppDef.update('ConfirmedLifecycle', ($, { request }) => {
     return $.model
   }
 
-  const workspace = currentWorkspace($)
+  const workspace = visibleWorkspace($)
 
   if (
     !workspace ||
@@ -240,7 +235,7 @@ const editSnooze = (
 
 const undo = AppDef.update('RequestedLifecycleUndo', ($, { request }) => {
   const batch = visibleLifecycleBatch($.model)
-  const workspace = currentWorkspace($)
+  const workspace = visibleWorkspace($)
 
   if (
     !workspace ||
@@ -271,7 +266,7 @@ const completedSource = ($: Update, navigation: number, item: Item) => {
     return
   }
 
-  const workspace = currentWorkspace($)
+  const workspace = visibleWorkspace($)
 
   return workspace && validSource(workspace, $.model, item) ? workspace : undefined
 }

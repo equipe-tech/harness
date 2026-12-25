@@ -46,6 +46,7 @@ import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread } from './sidebar-selection.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
+import { currentWorkspace } from './workspace-connection.ts'
 
 const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
 
@@ -211,12 +212,7 @@ export const chosenProject = (
 type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 export const confirmedThreads = (workspace: WorkspaceResult) =>
-  AsyncResult.isSuccess(workspace) &&
-  !workspace.waiting &&
-  !workspace.value.preview &&
-  !workspace.value.reconnecting
-    ? workspace.value.threads
-    : undefined
+  currentWorkspace(workspace)?.value.threads
 
 export const currentGroup = (
   threads: ReadonlyArray<ThreadSummary>,
