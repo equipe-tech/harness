@@ -42,8 +42,8 @@ const tables = [
 ]
 
 const sources = [
-  { table: 'threads', key: 'id', kind: 'Thread' },
-  { table: 'thread_starts', key: 'id', kind: 'Thread' },
+  { table: 'threads', key: 'id', kind: 'Thread', unique: 'origin_input' },
+  { table: 'thread_starts', key: 'id', kind: 'Thread', unique: 'origin_input' },
   { table: 'thread_workspace_state', key: 'thread_id', kind: 'Thread' },
   { table: 'projects', key: 'path', kind: 'Project' },
 ]
@@ -108,6 +108,29 @@ const triggers = sources.flatMap(({ table, key, kind }) =>
   }),
 )
 
+const replacements = sources.flatMap(({ table, key, kind, unique }) =>
+  unique === undefined
+    ? []
+    : [
+        { action: 'insert', event: 'INSERT' },
+        { action: 'update', event: `UPDATE OF ${unique}` },
+      ].map(({ action, event }) => {
+        const name = `workspace_change_${table}_replace_${action}`
+
+        return {
+          table,
+          unique,
+          name,
+          sql: `CREATE TRIGGER ${name} BEFORE ${event} ON ${table}
+            BEGIN
+              INSERT INTO workspace_changes (kind, id)
+              SELECT '${kind}', ${journalKey(key)} FROM ${table}
+              WHERE ${unique} = NEW.${unique} AND ${key} IS NOT NEW.${key};
+            END`,
+        }
+      }),
+)
+
 export type JournalCoverage = { readonly signature: string; readonly version: number }
 
 const schemaVersion = (sql: SqlClient.SqlClient) =>
@@ -148,7 +171,12 @@ export const journalSchemaSql = `
 export const journalDefinitions = (rows: ReadonlyArray<SchemaDefinition>) => {
   const definitions = new Map(rows.map(({ name, sql }) => [name, sql]))
   const present = sources.filter(({ table }) => definitions.has(table))
-  const required = [...maintenance, ...triggers.filter(({ table }) => definitions.has(table))]
+
+  const required = [
+    ...maintenance,
+    ...triggers.filter(({ table }) => definitions.has(table)),
+    ...replacements.filter(({ table, unique }) => definitions.get(table)?.includes(unique)),
+  ]
 
   return {
     definitions,
@@ -190,7 +218,7 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     return yield* coverage(sql, signature)
   }
 
-  for (const trigger of [...maintenance, ...triggers]) {
+  for (const trigger of [...maintenance, ...triggers, ...replacements]) {
     if (definitions.has(trigger.name)) {
       yield* sql`DROP TRIGGER ${sql(trigger.name)}`
     }

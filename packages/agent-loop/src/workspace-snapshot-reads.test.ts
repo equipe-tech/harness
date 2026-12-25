@@ -19,6 +19,7 @@ type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
 
 const withCatalog = (
   use: (storage: Storage, external: Database) => Effect.Effect<void, SqlError, Scope.Scope>,
+  extraSchema = '',
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -40,6 +41,7 @@ const withCatalog = (
           ('one', '/a', '/a', 'stub', 'low', 'First'),
           ('three', '/b', '/b', 'stub', 'low', 'Third'),
           ('two', '/b', '/b', 'stub', 'low', 'Second');
+        ${extraSchema}
       `)
     }
 
@@ -144,7 +146,7 @@ const full = {
   _tag: 'WorkspaceSnapshot' as const,
   stamps,
   value: { rows: [row('one', 'First'), row('two', 'Second')], starts: [], checkpoint: at(10) },
-  size: { schema: 1, threads: 2, bytes: 100 },
+  size: { schema: 1, bytes: 100 },
 }
 
 const patch = (sequence: number, ...rows: Array<WorkspaceThreadRow>) => ({
@@ -280,21 +282,61 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
     }),
   ))
 
-test('a thread that conflict replacement deletes without a journal entry leaves the list', () =>
-  withCatalog((storage, external) =>
-    Effect.gen(function* () {
-      external.exec(`
-        ALTER TABLE threads ADD COLUMN origin_input TEXT;
-        UPDATE threads SET origin_input = id;
-        CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input);
-      `)
+const addHidden = (id: string, origin: string) =>
+  `INSERT OR REPLACE INTO threads VALUES ('${id}', '/gone', '/gone', 'stub', 'low', 'Hidden', '${origin}')`
 
-      yield* list(storage)
+test('rows that conflict replacement deletes without a delete trigger never leave a stale list', () =>
+  withCatalog(
+    (storage, external) =>
+      Effect.gen(function* () {
+        const one = '/a A one First'
+        const two = '/b B two Second'
+        const three = '/b B three Third'
 
-      external.exec("UPDATE OR REPLACE threads SET origin_input = 'two' WHERE id = 'one'")
+        expect(yield* list(storage)).toEqual([one, three, two])
 
-      expect(yield* list(storage)).toEqual(['/a A one First', '/b B three Third'])
-    }),
+        const steps: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+          [
+            `UPDATE OR REPLACE threads SET origin_input = 'two' WHERE id = 'one'; ${addHidden('hidden', 'hidden')}`,
+            [one, three],
+          ],
+          [addHidden('thief', 'three'), [one]],
+          [
+            "INSERT INTO threads VALUES ('two', '/b', '/b', 'stub', 'low', 'Second', 'again'), ('three', '/b', '/b', 'stub', 'low', 'Third', 'third')",
+            [one, three, two],
+          ],
+          [
+            "INSERT OR REPLACE INTO threads VALUES ('one', '/a', '/a', 'stub', 'low', 'First', 'third')",
+            [one, two],
+          ],
+          ["INSERT INTO thread_starts VALUES ('two', '{}', 1, NULL, 0, 'start')", [one]],
+          [
+            "INSERT OR REPLACE INTO thread_starts VALUES ('later', '{}', 1, NULL, 0, 'start')",
+            [one, two],
+          ],
+          ["INSERT INTO thread_starts VALUES ('two', '{}', 1, NULL, 0, 'next')", [one]],
+          [
+            "UPDATE OR REPLACE thread_starts SET origin_input = 'next' WHERE id = 'later'",
+            [one, two],
+          ],
+          ['DROP TRIGGER workspace_change_threads_replace_insert', [one, two]],
+          [addHidden('last', 'again'), [one]],
+        ]
+
+        for (const [change, expected] of steps) {
+          external.exec(change)
+
+          expect(yield* list(storage)).toEqual([...expected])
+        }
+      }),
+    `
+      ALTER TABLE threads ADD COLUMN origin_input TEXT;
+      ALTER TABLE thread_starts ADD COLUMN origin_input TEXT;
+      UPDATE threads SET origin_input = id;
+      CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input);
+      CREATE UNIQUE INDEX thread_starts_origin_input ON thread_starts (origin_input);
+      INSERT INTO projects VALUES ('/gone', NULL, 1);
+    `,
   ))
 
 test('a journal gap, a reset epoch, an expired base and an untracked write read every row again', () =>

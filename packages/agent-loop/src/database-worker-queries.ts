@@ -351,18 +351,13 @@ const readCheckpoint = (db: Database) => {
 export const readWorkspaceCheckpoint = (db: Database, cache: WorkerQueryCache) =>
   resolveWorkspaceCache(db, cache).tables.journal ? readCheckpoint(db) : undefined
 
-const countThreads = (db: Database) =>
-  db.query<{ readonly threads: number }, []>('SELECT count(*) AS threads FROM threads').get()
-    ?.threads ?? 0
-
 const readChangedThreads = (
   db: Database,
   { schemaVersion: schema, threadsSql }: WorkspaceCache,
   checkpoint: WorkspaceCheckpoint | undefined,
   after: WorkspaceBaseCursor | null,
-  threads: number,
 ) => {
-  if (!checkpoint || threadsSql === null || after?.schema !== schema || after.threads !== threads) {
+  if (!checkpoint || threadsSql === null || after?.schema !== schema) {
     return null
   }
 
@@ -409,8 +404,7 @@ export const readWorkspaceSnapshotWorker = (
     const starts =
       entry.startsSql === null ? [] : db.query<WorkspaceStartRow, []>(entry.startsSql).all()
 
-    const threads = entry.tables.threads ? countThreads(db) : 0
-    const changes = readChangedThreads(db, entry, checkpoint, after, threads)
+    const changes = readChangedThreads(db, entry, checkpoint, after)
 
     if (changes) {
       return { _tag: 'WorkspaceChanges', starts, ...changes } as const
@@ -425,5 +419,5 @@ export const readWorkspaceSnapshotWorker = (
       ...(checkpoint && { checkpoint }),
     }
 
-    return { _tag: 'WorkspaceSnapshot', schema: entry.schemaVersion, threads, snapshot } as const
+    return { _tag: 'WorkspaceSnapshot', schema: entry.schemaVersion, snapshot } as const
   })()

@@ -89,7 +89,6 @@ export type WorkspaceSnapshotData = {
 
 export type WorkspaceBaseCursor = {
   readonly schema: number
-  readonly threads: number
   readonly checkpoint: WorkspaceCheckpoint
 }
 
@@ -103,7 +102,7 @@ export type WorkspaceSnapshotReply = {
   readonly _tag: 'WorkspaceSnapshot'
   readonly stamps: WorkspaceStamps
   readonly value: WorkspaceSnapshotData | null
-  readonly size: (Omit<WorkspaceBaseCursor, 'checkpoint'> & { readonly bytes: number }) | null
+  readonly size: { readonly schema: number; readonly bytes: number } | null
 }
 
 export type WorkspaceChangesReply = {
