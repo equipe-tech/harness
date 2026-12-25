@@ -77,8 +77,7 @@ export const sidebarList = <M>(
         heading: group.heading,
         threads: group.threads,
         detailed: (thread) =>
-          (state.inboxTexts !== undefined || (tree && thread.status !== 'Idle')) &&
-          state.threadRename?.target !== thread.id,
+          tree || (state.inboxTexts !== undefined && state.threadRename?.target !== thread.id),
         row: row(tree),
       }
     }),

@@ -16,8 +16,9 @@ import {
   targetOf,
 } from '../background-commands.ts'
 import type { CommandList } from '../background-commands.ts'
+import { foldFinished } from '../finished-fold.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
-import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
+import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { BackgroundLogView } from './BackgroundLogView.ts'
 import type { WorkerActions } from './Workers.ts'
 
@@ -27,6 +28,8 @@ type ListView = {
   readonly panel: WorkerPanel
   readonly live: boolean
 }
+
+const rowKey = ({ id, startedAt }: CommandSummary) => `${id}-${startedAt}`
 
 const compactIcon = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
@@ -58,7 +61,7 @@ const commandRow = <M>(
   const { name, id } = command
   const { panel, list } = view
 
-  return h.li.key(`${id}-${command.startedAt}`).children(
+  return h.li.key(rowKey(command)).children(
     h.div.class('command-row').children(
       activityRow(h, {
         title: name,
@@ -85,7 +88,13 @@ const commandRows = <M>(
   rows: ReadonlyArray<CommandSummary>,
   actions: WorkerActions<M>,
 ) =>
-  h.ul.class('command-list').children(rows.map((command) => commandRow(h, view, command, actions)))
+  h.ul
+    .class('command-list')
+    .children(
+      rows.map((command) =>
+        commandRow(h, view, command, actions).on('focusin', actions.focusedRow(rowKey(command))),
+      ),
+    )
 
 export const commandTray = <M>(
   h: Html.H<M>,
@@ -105,7 +114,7 @@ export const commandTray = <M>(
     )
 
 export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: WorkerActions<M>) => {
-  const { list } = view
+  const { list, panel } = view
 
   if (list.failed) {
     return h.div
@@ -125,11 +134,24 @@ export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: Worker
     (a, b) => (b.finishedAt ?? Number.MAX_SAFE_INTEGER) - (a.finishedAt ?? Number.MAX_SAFE_INTEGER),
   )
 
+  const expanded = panel.unfolded.includes('Commands')
+
+  const { shown, folded } = foldFinished(
+    rows,
+    ({ finishedAt }) => finishedAt ?? undefined,
+    expanded,
+    (command) => rowKey(command) === panel.focusedRow,
+  )
+
   return (
     rows.length > 0 &&
     h.section
       .attr('aria-label', 'Background commands')
-      .children(overviewHeading(h, 'Commands', rows.length), commandRows(h, view, rows, actions))
+      .children(
+        overviewHeading(h, 'Commands', rows.length),
+        commandRows(h, view, shown, actions),
+        finishedToggle(h, folded, expanded, actions.toggledFinished('Commands')),
+      )
   )
 }
 

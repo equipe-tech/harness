@@ -11,7 +11,14 @@ import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { coversThread } from './workspace/inbox.ts'
-import { awaits, followedMerge, pullRequestKey } from './workspace/pull-request-state.ts'
+import { openedPage } from './workspace/pull-request-page.ts'
+import type { PullRequestPage } from './workspace/pull-request-page.ts'
+import {
+  awaits,
+  followedMerge,
+  pullRequestKey,
+  reachesPullRequest,
+} from './workspace/pull-request-state.ts'
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
 import { showsPullRequest } from './workspace/worker-panel.ts'
@@ -117,6 +124,15 @@ const released = (
   (request.status === 'Done' &&
     !(awaits(value, request) && (previous === null || awaits(previous, request))))
 
+const followedPage = (
+  page: PullRequestPage,
+  id: ThreadId,
+  { checked, pullRequests }: ThreadEnvironment,
+) =>
+  checked && page.shown?.id === id && !reachesPullRequest(pullRequests, page.shown.target)
+    ? openedPage(page, null)
+    : page
+
 const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value, failed }) => {
   if (selectedId($.queries.workspace, $.model, $.props.selected) !== id) {
     return $.model
@@ -138,6 +154,7 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
             ),
       merge: value === null ? panel.merge : followedMerge(panel.merge, id, value),
       menu: keptMenu(panel, id, failed ? previous : value),
+      page: value === null ? panel.page : followedPage(panel.page, id, value),
     }),
   })
 })

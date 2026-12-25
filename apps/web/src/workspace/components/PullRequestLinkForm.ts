@@ -3,6 +3,7 @@ import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
 import { fieldKeys, inputClass } from '#components/Input'
 
 import { LinkField } from '../pull-request-link-field.ts'
@@ -24,6 +25,25 @@ export const ReturnLinkFocus = Mount.make('ReturnLinkFocus', {}, (input: HTMLInp
   ),
 )
 
+export const linkOpener = <M>(
+  h: Html.H<M>,
+  { link }: PullRequestView,
+  actions: PullRequestActions<M>,
+) =>
+  h.button
+    .key('link-open')
+    .class(
+      `pull-request-link-open ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
+    )
+    .attrs({
+      type: 'button',
+      'aria-expanded': `${link !== null}`,
+      'aria-label': 'Link another pull request',
+      title: 'Link another pull request',
+    })
+    .on('click', actions.openedLink)
+    .children(icon(h, 'plus'))
+
 export const linkForm = <M>(
   h: Html.H<M>,
   view: PullRequestView,
@@ -33,18 +53,21 @@ export const linkForm = <M>(
   const form = view.link
   const sending = form !== null && form.submission !== null
 
+  if (linked && form === null) {
+    return undefined
+  }
+
   return h.div
     .key('link')
     .class('pull-request-link')
     .children(
-      h.button
-        .key('link-open')
-        .class(
-          `pull-request-link-open ${buttonClass(linked ? { variant: 'ghost', size: 'xs' } : { variant: 'secondary' })}`,
-        )
-        .attrs({ type: 'button', 'aria-expanded': `${form !== null}` })
-        .on('click', actions.openedLink)
-        .children(linked ? 'Link another pull request' : 'Link pull request'),
+      !linked &&
+        h.button
+          .key('link-open')
+          .class(`pull-request-link-open ${buttonClass({ variant: 'secondary' })}`)
+          .attrs({ type: 'button', 'aria-expanded': `${form !== null}` })
+          .on('click', actions.openedLink)
+          .children('Link pull request'),
       form !== null &&
         h.div
           .key('link-form')

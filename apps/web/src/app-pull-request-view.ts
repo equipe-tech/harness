@@ -2,6 +2,7 @@ import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -14,14 +15,18 @@ import type { AppModel } from './app-state.ts'
 import { diffView } from './workspace/components/DiffView.ts'
 import type { DiffActions } from './workspace/components/DiffView.ts'
 import { verdictControls } from './workspace/components/PullRequestControls.ts'
+import { pullRequestList } from './workspace/components/PullRequestList.ts'
 import { missingPullRequest, pullRequestPage } from './workspace/components/PullRequestPage.ts'
+import { loadFailure } from './workspace/components/PullRequestSection.ts'
 import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
 import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
 import { counted } from './workspace/count-label.ts'
 import { openConversationCounts } from './workspace/diff-files.ts'
+import { listsPullRequests, pullRequestCount } from './workspace/pull-request-list.ts'
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
-import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
+import type { ShownPullRequest } from './workspace/pull-request-page.ts'
+import { environmentOf, pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
 
@@ -35,10 +40,12 @@ const pageActions = (
   mergedWith: (pullRequest, method) => AppMessage.OpenedMergeDialog({ id, pullRequest, method }),
   changed: (target, slot, change) =>
     AppMessage.RequestedPullRequestChange({ id, target, slot, change }),
+  toggled: (entries, open) => AppMessage.ToggledActivityEntry({ entries, open }),
   replied: (conversation) => AppMessage.OpenedReply({ conversation }),
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
+  openedList: AppMessage.ReturnedToPullRequests(),
   openedChanges: AppMessage.OpenedPullRequestView({ view: 'Changes' }),
   openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
   refreshed: AppMessage.RefreshedPullRequestPage({ id }),
@@ -128,12 +135,16 @@ const missingNote = ({ changes }: ThreadEnvironment) =>
     ? ''
     : `${counted(changes.total, 'file')} with uncommitted changes`
 
-const missingBody = (h: H, { thread, workspace, state }: PageScope) => {
+const missingBody = (
+  h: H,
+  { thread, workspace, state }: PageScope,
+  { base }: PageActions<typeof AppMessage.Type>,
+) => {
   const view = pullRequestView(workspace, thread, state)
   const environment = view.snapshot?.value ?? null
 
   if (view.snapshot?.status === 'Failed' && environment === null) {
-    return warning(h, 'Could not load pull requests.')
+    return h.div.class('page-missing').children(loadFailure(h, view, base))
   }
 
   if (environment?.checked !== true) {
@@ -162,7 +173,7 @@ const pullRequestBody = (
   }
 
   if (!shown) {
-    return missingBody(h, scope)
+    return missingBody(h, scope, actions)
   }
 
   return failedQuery(scope.queries.detail)
@@ -170,13 +181,44 @@ const pullRequestBody = (
     : progress(h, 'Loading the pull request…')
 }
 
+const listBody = (
+  h: H,
+  scope: PageScope,
+  shown: ShownPullRequest | undefined,
+  actions: PageActions<typeof AppMessage.Type>,
+) => {
+  const { workspace, thread, state } = scope
+  const environment = environmentOf(state.pullRequests, thread.id)?.value
+
+  return environment
+    ? pullRequestList(
+        h,
+        pullRequestView(workspace, thread, state),
+        environment,
+        shown && pullRequestKey(shown.target),
+        actions.base,
+      )
+    : missingBody(h, scope, actions)
+}
+
 const noBadge = { number: undefined, state: undefined }
 
-const tabFacts = (view: PageView | undefined, { state, thread: { id } }: PageScope) => {
+const tabFacts = (
+  view: PageView | undefined,
+  shown: ShownPullRequest | undefined,
+  { state, thread: { id } }: PageScope,
+) => {
+  const count = pullRequestCount(state, id)
+
+  if (shown !== undefined && view === undefined) {
+    return { count, number: shown.target.number, state: undefined, changes: null }
+  }
+
   const pullRequest = view?.linked.pullRequest
   const { number, state: status } = pullRequest ?? state.pullRequestBadges[id] ?? noBadge
 
   return {
+    count,
     number,
     state: status,
     changes: pullRequest ?? environmentOf(state.pullRequests, id)?.value?.changes ?? null,
@@ -196,7 +238,7 @@ export const pullRequestTabs = (
   thread: ThreadDetail,
   state: AppModel,
   queries: PageQueries,
-): PullRequestTabs<typeof AppMessage.Type, HttpClient.HttpClient> | undefined => {
+): PullRequestTabs<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope> | undefined => {
   const { id, project, coordinator } = thread
   const supported = environmentOf(state.pullRequests, id)?.status !== 'Unsupported'
 
@@ -209,14 +251,20 @@ export const pullRequestTabs = (
   const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
   const view = shown && pageView(scope, shown)
   const actions = pageActions(id, project, workspace.value.preview)
+  const listing = listsPullRequests(state, id)
+
+  const pullsBody = () =>
+    listing
+      ? listBody(h, scope, shown, actions)
+      : pullRequestBody(h, scope, view, shown !== undefined, actions)
 
   return {
-    ...tabFacts(view, scope),
+    ...tabFacts(view, shown, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
-    bar: view && barOf(h, view, actions),
+    bar: view && !listing ? barOf(h, view, actions) : undefined,
     body: () =>
       state.workerPanel.view === 'Changes'
         ? diffBody(h, scope, view, shown !== undefined)
-        : pullRequestBody(h, scope, view, shown !== undefined, actions),
+        : pullsBody(),
   }
 }

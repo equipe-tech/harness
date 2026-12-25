@@ -6,6 +6,7 @@ import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
+import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts'
@@ -13,10 +14,22 @@ import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts
 const showsPullRequestMenu = ({ pullRequests, selected, workerPanel }: AppModel) =>
   pullRequests.menu?.id === selected && workerPanel.open && workerPanel.view === 'Overview'
 
-const editsPullRequest = ({ pullRequests: { page }, workerPanel }: AppModel) =>
-  showsPullRequest(workerPanel) &&
-  (page.popover !== null ||
-    (workerPanel.view === 'Changes' ? page.selection !== null : page.reply !== null))
+const listsPulls = (model: AppModel) =>
+  model.selected !== null && listsPullRequests(model, model.selected)
+
+const editsPullRequest = (model: AppModel) => {
+  const {
+    workerPanel,
+    pullRequests: { page },
+  } = model
+
+  return (
+    showsPullRequest(workerPanel) &&
+    !listsPulls(model) &&
+    (page.popover !== null ||
+      (workerPanel.view === 'Changes' ? page.selection !== null : page.reply !== null))
+  )
+}
 
 const openLayers = (model: AppModel) => [
   model.threadOptions,

@@ -24,6 +24,7 @@ export type PageView = {
   readonly detailFailed: boolean
   readonly verdict: Verdict
   readonly wide: boolean
+  readonly listed: boolean
   readonly live: boolean
   readonly now: number | null
   readonly page: PullRequestPage
@@ -39,9 +40,11 @@ export type PageActions<M> = {
   readonly popover: (popover: PagePopover | null) => M
   readonly mergedWith: (pullRequest: string, method: MergeMethod) => M
   readonly changed: (target: PullRequestTarget, slot: string, change: PullRequestChange) => M
+  readonly toggled: (entries: ReadonlyArray<string>, open: boolean) => M
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
+  readonly openedList: M
   readonly openedChanges: M
   readonly openedDiff: (path: string) => M
   readonly refreshed: M

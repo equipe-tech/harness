@@ -16,6 +16,8 @@ const LinePost = Schema.Struct({
 
 export const pullRequestPageMessages = {
   OpenedPullRequestView: { view: PullRequestView },
+  ReturnedToPullRequests: {},
+  MissedListedRow: {},
   ShownPullRequest: { id: ThreadId, target: PullRequestTarget },
   ChangedPagePopover: { popover: PagePopoverChoice },
   PickedDiffFile: { path: Schema.String },
@@ -34,6 +36,7 @@ export const pullRequestPageMessages = {
   },
   ClearedDiffSelection: {},
   ToggledGitHubPost: {},
+  ToggledActivityEntry: { entries: Schema.Array(Schema.String), open: Schema.Boolean },
   OpenedReply: { conversation: Schema.NullOr(Schema.String) },
   EditedPageText: { slot: Schema.String, text: Schema.String },
   RequestedPullRequestChange: {

@@ -71,6 +71,31 @@ export const previewDossierWorker = (now: number): PreviewCase => ({
     .end().events,
 })
 
+const finishedWorkers = [
+  'Map every caller that writes the saved progress',
+  'Check the draft store for a second write',
+  'Review the reopen path for stale props',
+  'Compare the saved progress in both quote versions',
+  'List the screens that read the progress bar',
+  'Measure the render count when a quote reopens',
+  'Look for tests that pin the old progress',
+  'Trace how the offline draft reaches the dossier',
+]
+
+export const previewDossierHistory = (now: number): ReadonlyArray<PreviewCase> =>
+  finishedWorkers.map((title, index) => ({
+    id: `dossier-history-${index}`,
+    title,
+    status: 'Done',
+    coordinator: 'dossier-progress',
+    project: 'serra-corretora',
+    events: record(`dossier-history-${index}`, now - (index + 2) * 60 * 60_000)
+      .input(title)
+      .after(40)
+      .say('Nothing else writes the saved progress.')
+      .end().events,
+  }))
+
 export const previewDossier = (now: number): ReadonlyArray<ThreadEvent> =>
   record('dossier', now - 2 * 60_000)
     .input(

@@ -1,18 +1,21 @@
-import type { ThreadId } from '@harness/contracts/ids'
 import { pullRequestTextLimit } from '@harness/contracts/pull-request-detail'
-import type { PullRequestActivity } from '@harness/contracts/pull-request-detail'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 
+import { counted, listed } from '../count-label.ts'
 import { fileName } from '../file-mentions.ts'
+import { groupedActivity } from '../pull-request-activity.ts'
+import type { ActivityGroup } from '../pull-request-activity.ts'
 import { ReplyField } from '../pull-request-page-fields.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import {
   changeOf,
   commentSlot,
+  entryOpen,
   replySlot,
   resolveSlot,
   sendingChange,
@@ -21,10 +24,10 @@ import type { PullRequestPage } from '../pull-request-page.ts'
 import { placeLabel } from '../pull-request-verdict.ts'
 import { activityAge } from '../thread-summary.ts'
 import { outbound } from './ExternalLink.ts'
-import { messageMarkdown } from './MessageMarkdown.ts'
+import { remarkBody } from './GitHubMarkdown.ts'
 import { initial } from './PullRequestFacts.ts'
 
-type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
+type Conversation = Extract<ActivityGroup, { _tag: 'Conversation' }>
 
 type Remark = Conversation['comments'][number]
 
@@ -37,27 +40,15 @@ const timeOf = <M>(h: Html.H<M>, at: number, now: number | null) =>
     .attr('datetime', new Date(at).toISOString())
     .children(activityAge(at, now))
 
-export const remarkBody = <M>(h: Html.H<M>, thread: ThreadId, scope: string, text: string) =>
-  h.div.class('page-markdown').children(h.lazy(messageMarkdown<M>, thread, scope, text, 0))
-
-const remark = <M>(
-  h: Html.H<M>,
-  view: PageView,
-  { id, author, body, at }: Remark,
-  place?: string,
-) =>
+const remark = <M>(h: Html.H<M>, view: PageView, { id, author, body, at }: Remark, index: number) =>
   h.div
     .key(id)
     .class('page-remark')
     .children(
-      h.div
-        .class('page-byline')
-        .children(
-          initial(h, authorOf(author)),
-          h.span.class('page-author').children(authorOf(author)),
-          place !== undefined && h.span.class('page-place truncate').children(place),
-          timeOf(h, at, view.now),
-        ),
+      index > 0 &&
+        h.div
+          .class('page-byline')
+          .children(initial(h, authorOf(author)), ...authored(h, author), timeOf(h, at, view.now)),
       remarkBody(h, view.id, `pull-request-${id}`, body),
     )
 
@@ -177,22 +168,54 @@ const remarks = <M>(
   view: PageView,
   conversation: Conversation,
   actions: PageActions<M>,
-  place?: string,
 ) => [
-  conversation.comments.map((entry, index) =>
-    remark(h, view, entry, index === 0 ? place : undefined),
-  ),
+  conversation.comments.map((entry, index) => remark(h, view, entry, index)),
   conversation.omitted > 0 &&
     h.p
       .class('environment-note')
-      .children(
-        `and ${conversation.omitted} more ${conversation.omitted === 1 ? 'reply' : 'replies'}`,
-      ),
+      .children(`and ${counted(conversation.omitted, 'more reply', 'more replies')}`),
   failure(h, view.page, resolveSlot(conversation.id)),
   view.page.reply === conversation.id
     ? replyForm(h, view, conversation.id, actions)
     : conversationActions(h, view, conversation, actions),
 ]
+
+type EntryRow<M> = {
+  readonly open: boolean
+  readonly toggled: M
+  readonly lead: View.Input<M>
+  readonly title: View.Input<M>
+  readonly note?: string | undefined
+  readonly aside: View.Input<M>
+}
+
+const entryRow = <M>(h: Html.H<M>, { open, toggled, lead, title, note, aside }: EntryRow<M>) =>
+  h.button
+    .key('toggle')
+    .class('page-entry-row')
+    .attrs({ type: 'button', 'aria-expanded': `${open}` })
+    .on('click', toggled)
+    .children(
+      lead,
+      h.span
+        .class('page-entry-text')
+        .children(
+          h.span.class('page-entry-title').children(title),
+          note !== undefined && h.span.class('page-entry-note truncate').children(note),
+        ),
+      aside,
+      icon(h, 'chevronRight'),
+    )
+
+const entryClass = (open: boolean) => (open ? 'page-entry page-conversation' : 'page-entry')
+
+const authored = <M>(h: Html.H<M>, author: string | null, verb?: string) => [
+  h.span.class('page-author').children(authorOf(author)),
+  verb !== undefined && h.span.class('page-verb').children(verb),
+]
+
+const previewed = <M>(h: Html.H<M>, preview: string, fallback: string) =>
+  h.span.class('truncate').children(preview || fallback)
 
 const conversationEntry = <M>(
   h: Html.H<M>,
@@ -200,32 +223,59 @@ const conversationEntry = <M>(
   conversation: Conversation,
   actions: PageActions<M>,
 ) => {
-  const { id, path, line, resolved, outdated, comments } = conversation
-  const place = placeLabel({ path: view.wide ? path : fileName(path), line })
+  const { id, path, line, resolved, outdated, comments, omitted, preview } = conversation
+  const [first] = comments
+  const open = entryOpen(view.page, [id])
+  const replies = comments.length - 1 + omitted
 
-  if (!resolved) {
-    return h.li
-      .key(id)
-      .class('page-conversation')
-      .children(
-        ...remarks(h, view, conversation, actions, outdated ? `${place} · Outdated` : place),
-      )
-  }
+  const place = [
+    placeLabel({ path: view.wide ? path : fileName(path), line }),
+    outdated && 'Outdated',
+    replies > 0 && counted(replies, 'reply', 'replies'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return h.li
     .key(id)
+    .class(entryClass(open))
+    .attr('data-resolved', resolved ? '' : undefined)
     .children(
-      h.details
-        .class('page-conversation page-resolved')
-        .children(
-          h.summary.children(
-            icon(h, 'circleCheck'),
-            h.span.class('page-author').children(authorOf(comments[0].author)),
-            h.span.class('page-place truncate').children(place),
-            h.span.class('page-time').children('Resolved'),
-          ),
-          ...remarks(h, view, conversation, actions),
-        ),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead: resolved ? icon(h, 'circleCheck') : initial(h, authorOf(first.author)),
+        title: open ? authored(h, first.author) : previewed(h, preview, place),
+        note: open ? place : `${authorOf(first.author)} · ${place}`,
+        aside: resolved
+          ? h.span.class('page-time').children('Resolved')
+          : timeOf(h, first.at, view.now),
+      }),
+      ...(open ? remarks(h, view, conversation, actions) : []),
+    )
+}
+
+const commentEntry = <M>(
+  h: Html.H<M>,
+  view: PageView,
+  { id, author, body, at, preview }: Extract<ActivityGroup, { _tag: 'Comment' }>,
+  actions: PageActions<M>,
+) => {
+  const open = entryOpen(view.page, [id])
+
+  return h.li
+    .key(id)
+    .class(entryClass(open))
+    .children(
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead: initial(h, authorOf(author)),
+        title: open ? authored(h, author) : previewed(h, preview, 'Comment'),
+        note: open ? undefined : authorOf(author),
+        aside: timeOf(h, at, view.now),
+      }),
+      open && remarkBody(h, view.id, `pull-request-${id}`, body),
     )
 }
 
@@ -235,51 +285,116 @@ const reviewVerbs = {
   Commented: 'reviewed',
 }
 
-const event = <M>(
+const reviewEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  entry: Extract<PullRequestActivity, { _tag: 'Commit' | 'Review' }>,
+  { id, author, state, body, at, preview, blank }: Extract<ActivityGroup, { _tag: 'Review' }>,
+  actions: PageActions<M>,
 ) => {
-  const { url } = view.linked.pullRequest
-  const commit = entry._tag === 'Commit'
+  const lead = icon(h, 'thought')
+  const time = timeOf(h, at, view.now)
+  const summary = authored(h, author, reviewVerbs[state])
+
+  if (blank) {
+    return h.li
+      .key(id)
+      .class('page-entry')
+      .children(h.div.class('page-entry-row').children(lead, ...summary, time))
+  }
+
+  const open = entryOpen(view.page, [id])
 
   return h.li
-    .key(entry.id)
-    .class('page-event')
+    .key(id)
+    .class(entryClass(open))
     .children(
-      h.div.class('page-byline').children(
-        icon(h, commit ? 'commit' : 'thought'),
-        h.span.class('page-author').children(authorOf(entry.author)),
-        h.span.children(commit ? 'committed' : reviewVerbs[entry.state]),
-        commit &&
-          h.a
-            .class('page-place truncate')
-            .attrs({ ...outbound, href: `${url}/commits/${entry.id}`, title: entry.headline })
-            .children(entry.id.slice(0, 7)),
-        timeOf(h, entry.at, view.now),
-      ),
-      entry._tag === 'Review' &&
-        entry.body.trim() !== '' &&
-        remarkBody(h, view.id, `pull-request-${entry.id}`, entry.body),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead,
+        title: [
+          ...summary,
+          !open && preview !== '' && h.span.class('page-entry-preview truncate').children(preview),
+        ],
+        aside: time,
+      }),
+      open && remarkBody(h, view.id, `pull-request-${id}`, body),
+    )
+}
+
+type Commits = Extract<ActivityGroup, { _tag: 'Commits' }>
+
+const commitRow = <M>(
+  h: Html.H<M>,
+  view: PageView,
+  { id, author, headline, at }: Commits['commits'][number],
+) =>
+  h.div
+    .key(id)
+    .class('page-entry-row')
+    .children(
+      icon(h, 'commit'),
+      h.span.class('page-entry-headline truncate').attr('title', headline).children(headline),
+      h.a
+        .class('page-place')
+        .attrs({
+          ...outbound,
+          href: `${view.linked.pullRequest.url}/commits/${id}`,
+          title: `Committed by ${authorOf(author)}`,
+        })
+        .children(id.slice(0, 7)),
+      timeOf(h, at, view.now),
+    )
+
+const commitsEntry = <M>(
+  h: Html.H<M>,
+  view: PageView,
+  { id, commits }: Commits,
+  actions: PageActions<M>,
+) => {
+  const rows = commits.map((commit) => commitRow(h, view, commit))
+
+  if (commits.length < 3) {
+    return h.li.key(id).class('page-entry').children(rows)
+  }
+
+  const ids = commits.map((commit) => commit.id)
+  const open = entryOpen(view.page, ids)
+  const authors = [...new Set(commits.map(({ author }) => authorOf(author)))]
+
+  return h.li
+    .key(id)
+    .class('page-entry')
+    .children(
+      entryRow(h, {
+        open,
+        toggled: actions.toggled(ids, !open),
+        lead: icon(h, 'commit'),
+        title: [
+          h.span.children(counted(commits.length, 'commit')),
+          h.span.class('page-entry-preview truncate').children(listed(authors)),
+        ],
+        aside: timeOf(h, commits[0]?.at ?? 0, view.now),
+      }),
+      open && h.div.key('commits').class('page-commits').children(rows),
     )
 }
 
 const activityEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  entry: PullRequestActivity,
+  entry: ActivityGroup,
   actions: PageActions<M>,
 ) => {
   switch (entry._tag) {
     case 'Conversation':
       return conversationEntry(h, view, entry, actions)
     case 'Comment':
-      return h.li
-        .key(entry.id)
-        .class('page-conversation')
-        .children(remark(h, view, entry))
+      return commentEntry(h, view, entry, actions)
+    case 'Review':
+      return reviewEntry(h, view, entry, actions)
     default:
-      return event(h, view, entry)
+      return commitsEntry(h, view, entry, actions)
   }
 }
 
@@ -298,7 +413,11 @@ export const pullRequestActivity = <M>(h: Html.H<M>, view: PageView, actions: Pa
           ? h.p.class('environment-note').children('No activity yet')
           : h.ol
               .class('page-activity')
-              .children(detail.activity.map((entry) => activityEntry(h, view, entry, actions))),
+              .children(
+                groupedActivity(detail.activity).map((entry) =>
+                  activityEntry(h, view, entry, actions),
+                ),
+              ),
         detail.omitted &&
           h.a
             .class('environment-note')
