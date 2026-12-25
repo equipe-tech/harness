@@ -6,15 +6,14 @@ import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadChanges } from './thread-changes.ts'
-import { threadDetail } from './thread-detail.fixture.ts'
+import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
-import { emptyRevision } from './workspace-thread-revision.ts'
 import type { ThreadRevision } from './workspace.ts'
 
 const thread = ThreadId.make('thread')
 const other = ThreadId.make('other')
 
-const revision = (sequence: number): ThreadRevision => ({ ...emptyRevision, sequence, live: true })
+const revision = (sequence: number): ThreadRevision => ({ ...threadRevision, sequence })
 
 const snapshot = (id: ThreadId, title: string) => ({
   detail: { ...threadDetail, id, title },

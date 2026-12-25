@@ -9,11 +9,10 @@ import { TestClock } from 'effect/testing'
 
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
-import { threadDetail } from './thread-detail.fixture.ts'
+import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
-import { emptyRevision } from './workspace-thread-revision.ts'
 
 const { id } = threadDetail
 const runId = RunId.make('run')
@@ -55,10 +54,9 @@ const observe = (patches: boolean) =>
         }),
       revision: () =>
         Effect.sync(() => ({
-          ...emptyRevision,
+          ...threadRevision,
           ...(lifecycle && { lifecycle }),
           sequence: 1,
-          live: true,
         })),
     }
 
