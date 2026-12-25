@@ -24,7 +24,7 @@ export const WorktreeRevision = Schema.Struct({
   head: Schema.NonEmptyString,
 })
 
-export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: boolean) =>
+export const migrateThreadArchives = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     yield* sql`
       CREATE TABLE IF NOT EXISTS reclaimed_worktrees (
@@ -43,17 +43,6 @@ export const migrateThreadArchives = (sql: SqlClient.SqlClient, archivedColumn: 
         revision TEXT
       ) WITHOUT ROWID
     `
-
-    const revision =
-      yield* sql`SELECT 1 FROM pragma_table_info('discarded_worktrees') WHERE name = 'revision'`
-
-    if (revision.length === 0) {
-      yield* sql`ALTER TABLE discarded_worktrees ADD COLUMN revision TEXT`
-    }
-
-    if (!archivedColumn) {
-      yield* sql`ALTER TABLE threads ADD COLUMN archived_at INTEGER`
-    }
   })
 
 export const storedThreadArchives = (sql: SqlClient.SqlClient) => {

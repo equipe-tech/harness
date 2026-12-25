@@ -132,7 +132,7 @@ export const record = (name: string, startedAt: number) => {
         attachments: [],
         mentions: [],
         continuation: true,
-        background: true,
+        background: [],
       })
 
       add({ _tag: 'InputAccepted', inputId, runId })

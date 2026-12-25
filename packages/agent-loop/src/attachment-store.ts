@@ -185,51 +185,16 @@ const storeLayer = (filename: string) =>
         }
       }
 
-      const columns = sql<{ name: string }>`PRAGMA table_info(attachment_uploads)`
-
-      const createTable = sql`
-        CREATE TABLE attachment_uploads (
-          id TEXT PRIMARY KEY NOT NULL,
-          sha256 TEXT NOT NULL,
-          name TEXT NOT NULL,
-          media_type TEXT NOT NULL,
-          size INTEGER NOT NULL
-        ) WITHOUT ROWID
-      `
-
       const initializeUploads = yield* Effect.cachedWithTTL(
-        Effect.gen(function* () {
-          if ((yield* columns).some(({ name }) => name === 'id')) {
-            return
-          }
-
-          yield* sql.withTransaction(
-            Effect.gen(function* () {
-              const current = yield* columns
-
-              if (current.some(({ name }) => name === 'id')) {
-                return
-              }
-
-              if (current.length === 0) {
-                yield* createTable
-
-                return
-              }
-
-              yield* sql`ALTER TABLE attachment_uploads RENAME TO attachment_uploads_legacy`
-
-              yield* createTable
-
-              yield* sql`
-              INSERT INTO attachment_uploads (id, sha256, name, media_type, size)
-              SELECT sha256, sha256, name, media_type, size FROM attachment_uploads_legacy
-            `
-
-              yield* sql`DROP TABLE attachment_uploads_legacy`
-            }),
-          )
-        }).pipe(Effect.mapError(unavailable)),
+        sql`
+          CREATE TABLE IF NOT EXISTS attachment_uploads (
+            id TEXT PRIMARY KEY NOT NULL,
+            sha256 TEXT NOT NULL,
+            name TEXT NOT NULL,
+            media_type TEXT NOT NULL,
+            size INTEGER NOT NULL
+          ) WITHOUT ROWID
+        `.pipe(Effect.mapError(unavailable)),
         (exit) => (exit._tag === 'Success' ? Duration.infinity : 0),
       )
 

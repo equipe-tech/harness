@@ -65,17 +65,13 @@ export const makeModelRequest = (
     const planned = withAcceptedInput(history, input, runId)
     const current = modelContext(planned)
 
-    const experiments = yield* ContextExperiments
+    const { adaptiveCompaction } = yield* ContextExperiments
 
     const memory = yield* requestMemory(
-      store,
       threadId,
       model,
-      current,
-      planned,
       compactedForOverflow ? undefined : readMemory,
       hasRecall,
-      experiments.reinsertHistory,
     )
 
     const accept = Effect.gen(function* () {
@@ -108,7 +104,7 @@ export const makeModelRequest = (
           fileOperations,
           hasRecall,
           memoryCharacters: memory.characters,
-          adaptiveCompaction: experiments.adaptiveCompaction,
+          adaptiveCompaction,
           reason: overflow ? 'Overflow' : 'Trigger',
         },
         current,
@@ -157,11 +153,13 @@ export const makeModelRequest = (
       tools,
     } satisfies ModelRequest
 
-    const cut = Option.getOrUndefined(compaction)
-    const request: ModelRequest = { ...base, ...(yield* memory.include(messages, context, cut)) }
+    const request: ModelRequest = {
+      ...base,
+      ...(yield* memory.include(messages, Option.isSome(compaction))),
+    }
 
     const refresh = memory
-      .refresh(messages, context, cut)
+      .refresh(messages)
       .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
 
     return { request, refresh, pipeline: selected.pipeline, coordination: selected.coordination }

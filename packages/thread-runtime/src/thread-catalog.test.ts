@@ -154,17 +154,24 @@ test('clamps acknowledgments to saved events and never lowers the read sequence'
         model TEXT NOT NULL,
         thinking TEXT NOT NULL,
         speed TEXT NOT NULL,
-        tool_mode TEXT NOT NULL,
         project TEXT,
-        origin_input TEXT
+        origin_input TEXT,
+        read_sequence INTEGER NOT NULL DEFAULT 0,
+        account TEXT,
+        coordinator TEXT,
+        archived_at INTEGER,
+        title TEXT,
+        pinned_at INTEGER
       ) WITHOUT ROWID`)
 
-      db.run('CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID')
+      db.run(
+        'CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL, name TEXT, removed_at INTEGER) WITHOUT ROWID',
+      )
 
       db.run('CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input)')
 
       db.run(
-        "INSERT INTO threads VALUES (?, '/project', '', 'test', 'low', 'standard', 'code', NULL, NULL)",
+        "INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed) VALUES (?, '/project', '', 'test', 'low', 'standard')",
         [id],
       )
 
@@ -221,13 +228,20 @@ test('rolls back the catalog migration and releases the write lock on failure', 
         model TEXT NOT NULL,
         thinking TEXT NOT NULL,
         speed TEXT NOT NULL,
-        tool_mode TEXT NOT NULL,
-        origin_input TEXT
+        project TEXT,
+        origin_input TEXT,
+        read_sequence INTEGER NOT NULL DEFAULT 0,
+        account TEXT,
+        coordinator TEXT,
+        archived_at INTEGER,
+        title TEXT,
+        pinned_at INTEGER
       ) WITHOUT ROWID`)
 
-      db.run(`INSERT INTO threads VALUES
-        ('one', '/project', '', 'test', 'low', 'standard', 'code', 'duplicate'),
-        ('two', '/project', '', 'test', 'low', 'standard', 'code', 'duplicate')`)
+      db.run(`INSERT INTO threads
+        (id, cwd, system_prompt, model, thinking, speed, origin_input) VALUES
+        ('one', '/project', '', 'test', 'low', 'standard', 'duplicate'),
+        ('two', '/project', '', 'test', 'low', 'standard', 'duplicate')`)
 
       const result = yield* Effect.result(Layer.build(threadCatalogLayer(filename)))
 
@@ -240,7 +254,7 @@ test('rolls back the catalog migration and releases the write lock on failure', 
       const projects = db.query("SELECT name FROM sqlite_schema WHERE name = 'projects'").values()
 
       const columns = db
-        .query("SELECT name FROM pragma_table_info('threads') WHERE name = 'project'")
+        .query("SELECT name FROM pragma_table_info('threads') WHERE name = 'read_only'")
         .values()
 
       return { result, projects, columns }
@@ -254,81 +268,6 @@ test('rolls back the catalog migration and releases the write lock on failure', 
 
   expect(projects).toEqual([])
   expect(columns).toEqual([])
-})
-
-test('drops the saved tool mode and creates threads in a catalog saved before code mode only', async () => {
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
-      const filename = join(directory, 'threads.sqlite')
-      const id = ThreadId.make('saved-in-direct-mode')
-
-      {
-        using db = new Database(filename)
-
-        db.run(`CREATE TABLE threads (
-          id TEXT PRIMARY KEY NOT NULL,
-          cwd TEXT NOT NULL,
-          system_prompt TEXT NOT NULL,
-          model TEXT NOT NULL,
-          thinking TEXT NOT NULL,
-          speed TEXT NOT NULL,
-          tool_mode TEXT NOT NULL,
-          project TEXT,
-          origin_input TEXT,
-          read_sequence INTEGER NOT NULL DEFAULT 0,
-          coordinator TEXT
-        ) WITHOUT ROWID`)
-
-        db.run('CREATE TABLE projects (path TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID')
-
-        db.run('CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input)')
-
-        db.run(`INSERT INTO threads VALUES
-          ('${id}', '/project', 'Prompt.', 'test', 'low', 'standard', 'direct', NULL, NULL, 0, NULL)`)
-      }
-
-      return yield* Effect.gen(function* () {
-        const catalog = yield* ThreadCatalog
-
-        const created = yield* catalog.create({
-          cwd: '/project',
-          systemPrompt: 'Prompt.',
-          model: 'test',
-          thinking: 'medium',
-          speed: 'standard',
-        })
-
-        using db = new Database(filename, { readonly: true })
-
-        return {
-          saved: yield* catalog.find(id),
-          created: yield* catalog.find(created),
-          columns: db
-            .query("SELECT name FROM pragma_table_info('threads') WHERE name = 'tool_mode'")
-            .values(),
-        }
-      }).pipe(Effect.provide(threadCatalogLayer(filename)))
-    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
-  )
-
-  expect(result.columns).toEqual([])
-
-  expect(Option.getOrThrow(result.saved)).toEqual({
-    cwd: '/project',
-    systemPrompt: 'Prompt.',
-    model: 'test',
-    thinking: 'low',
-    speed: 'standard',
-    account: null,
-    coordinator: null,
-    project: null,
-    archivedAt: null,
-    readOnly: false,
-  })
-
-  expect(Option.getOrThrow(result.created)).toMatchObject({ thinking: 'medium', coordinator: null })
 })
 
 test('gives a new worker the requested settings and keeps them for a known worker', async () => {
@@ -472,45 +411,3 @@ test('adds workspace settings to a current catalog and keeps its saved projects'
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   ))
-
-test('upgrades a catalog saved before project names and keeps its saved projects', async () => {
-  const result = await Effect.runPromise(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-catalog-' })
-      const filename = join(directory, 'threads.sqlite')
-      const catalog = threadCatalogLayer(filename)
-
-      yield* Effect.flatMap(ThreadCatalog, (threads) => threads.projects).pipe(
-        Effect.provide(catalog),
-      )
-
-      {
-        using db = new Database(filename)
-
-        for (const statement of [
-          'ALTER TABLE projects DROP COLUMN name',
-          'ALTER TABLE projects DROP COLUMN removed_at',
-          'ALTER TABLE threads DROP COLUMN title',
-          'ALTER TABLE threads DROP COLUMN pinned_at',
-          "INSERT INTO projects (path) VALUES ('/kept'), ('/removed')",
-        ]) {
-          db.run(statement)
-        }
-      }
-
-      yield* Effect.flatMap(ThreadCatalog, (threads) =>
-        Effect.andThen(
-          threads.renameProject('/kept', 'Kept'),
-          threads.removeProject('/removed', 1),
-        ),
-      ).pipe(Effect.provide(catalog))
-
-      return yield* Effect.flatMap(ThreadCatalog, (threads) => threads.savedProjects).pipe(
-        Effect.provide(catalog),
-      )
-    }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.timeout('30 seconds')),
-  )
-
-  expect(result).toEqual([{ path: '/kept', name: 'Kept' }])
-})

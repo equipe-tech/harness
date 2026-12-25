@@ -235,13 +235,9 @@ const prepareHistory = Effect.fnUntraced(function* (events: ReadonlyArray<Thread
     PRIMARY KEY(thread_id, sequence)
   ) WITHOUT ROWID`
 
-  yield* sql`CREATE TABLE thread_history_revisions (
-    thread_id TEXT PRIMARY KEY, revision INTEGER NOT NULL
-  ) WITHOUT ROWID`
-
-  yield* sql`INSERT INTO thread_history_revisions VALUES (${thread}, 7)`
-
   yield* installHistoryRevisions(sql)
+
+  yield* sql`INSERT INTO thread_history_revisions (thread_id, revision) VALUES (${thread}, 7)`
 
   const insert = (sequence: number, event: ThreadEventData) =>
     sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES (${thread}, ${sequence}, ${JSON.stringify(event)}, 1)`
@@ -535,4 +531,18 @@ test('an unavailable checkpoint never blocks a read or changes the revision of s
     yield* sql`ALTER TABLE thread_history_revisions RENAME COLUMN checkpoint TO legacy_checkpoint`
 
     expect(sequences(yield* reader.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
+
+test('a cold run reads every saved event when the revision table is missing', () =>
+  Effect.gen(function* () {
+    const { sql, open } = yield* prepare
+    const reader = yield* open
+
+    yield* reader.read(ThreadId.make('empty'))
+
+    yield* sql`DROP TABLE thread_history_revisions`
+
+    for (const cold of [reader, yield* open]) {
+      expect(sequences(yield* cold.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))

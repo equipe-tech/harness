@@ -13,6 +13,7 @@ import type {
 } from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
+import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
 
 type Storage = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
@@ -29,14 +30,7 @@ const withCatalog = (
       using seed = new Database(filename)
 
       seed.exec(`
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, title TEXT,
-          read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, archived_at INTEGER, pinned_at INTEGER
-        ) WITHOUT ROWID;
-        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-        CREATE TABLE thread_starts (
-          id TEXT PRIMARY KEY, request TEXT, started_at INTEGER, failure TEXT, revision INTEGER
-        ) WITHOUT ROWID;
+        ${workspaceCatalogTables}
         INSERT INTO projects VALUES ('/a', 'A', NULL), ('/b', 'B', NULL);
         INSERT INTO threads (id, cwd, project, model, thinking, title) VALUES
           ('one', '/a', '/a', 'stub', 'low', 'First'),

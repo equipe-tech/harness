@@ -9,6 +9,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem } from 'effect'
 
+import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
 import { noMeterSources } from './workspace-meters.ts'
 import { makeWorkspaceProjectionCache } from './workspace-projection-cache.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -25,18 +26,14 @@ test('worker-backed workspace list refreshes the derived title when queued input
 
       seed.exec(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
-          project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
-        ) WITHOUT ROWID;
+        ${workspaceCatalogTables}
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID;
       `)
 
       seed.run(
-        "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt, tool_mode) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
         [threadId],
       )
 
@@ -139,11 +136,7 @@ test('renaming a project during active resolution keeps one consistent snapshot 
 
       seed.exec(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-        CREATE TABLE threads (
-          id TEXT PRIMARY KEY, cwd TEXT, project TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
-          read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
-        ) WITHOUT ROWID;
+        ${workspaceCatalogTables}
         CREATE TABLE thread_events (
           thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID;
@@ -152,11 +145,11 @@ test('renaming a project during active resolution keeps one consistent snapshot 
       seed.run("INSERT INTO projects (path, name) VALUES ('/project', 'Alpha')")
 
       seed.run(
-        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt, tool_mode) VALUES ('settled-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt) VALUES ('settled-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
       )
 
       seed.run(
-        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt, tool_mode) VALUES ('active-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+        "INSERT INTO threads (id, cwd, project, model, thinking, speed, system_prompt) VALUES ('active-1', '/project', '/project', 'gpt-6.2-sol', 'medium', 'standard', '')",
       )
 
       seed.run('INSERT INTO thread_events VALUES (?, ?, ?, ?)', [
@@ -282,10 +275,7 @@ test('readers share settled summaries but reject reused revision and checkpoint 
     using external = new Database(filename)
 
     external.exec(`
-      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
-      CREATE TABLE threads (
-        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
-      );
+      ${workspaceCatalogTables}
       INSERT INTO threads (id, cwd, model, thinking, title) VALUES ('one', '/repo', 'stub', 'medium', 'Original');
     `)
 

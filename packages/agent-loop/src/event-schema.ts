@@ -28,10 +28,9 @@ import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
 import { installWorkspaceJournal, workspaceJournalCoverage } from './workspace-change-journal.ts'
 
-const migrationPolicy = { limitMs: 3_600_000, interrupt: 'Retire' } as const
+const isOutputColumn = ({ name }: { readonly name: string }) => name === 'output_zstd'
 
-const hasColumn = (columns: ReadonlyArray<{ readonly name: string }>, column: string) =>
-  columns.some(({ name }) => name === column)
+const migrationPolicy = { limitMs: 3_600_000, interrupt: 'Retire' } as const
 
 const accountBinding = (sql: SqlClient.SqlClient) => sql`
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ProviderAccountBound'
@@ -62,7 +61,7 @@ const eventColumns = (db: SqlClient.SqlClient) =>
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
   const columns = yield* eventColumns(reader)
 
-  if (!hasColumn(columns, 'recorded_at') || !hasColumn(columns, 'output_zstd')) {
+  if (!columns.some(isOutputColumn)) {
     return true
   }
 
@@ -98,14 +97,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
           PRIMARY KEY (thread_id, sequence)
         ) WITHOUT ROWID
       `
-      } else {
-        if (!hasColumn(current, 'recorded_at')) {
-          yield* sql`ALTER TABLE thread_events ADD COLUMN recorded_at INTEGER`
-        }
-
-        if (!hasColumn(current, 'output_zstd')) {
-          yield* sql`ALTER TABLE thread_events ADD COLUMN output_zstd BLOB`
-        }
+      } else if (!current.some(isOutputColumn)) {
+        yield* sql`ALTER TABLE thread_events ADD COLUMN output_zstd BLOB`
       }
 
       yield* sql`

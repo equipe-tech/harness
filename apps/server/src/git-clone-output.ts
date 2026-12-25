@@ -1,5 +1,7 @@
 import { Option } from 'effect'
 
+import { clippedText } from './clipped-text.ts'
+
 const progressLine = /^(?:remote: )?([A-Z][a-z]+(?: [a-z]+)*):\s+(\d{1,3})% \((\d+)\/(\d+)\)/u
 
 const failureLine = /^(?:fatal|error|ERROR): (.+)$/u
@@ -38,5 +40,5 @@ export const cloneFailure = (lines: ReadonlyArray<string>) => {
 
   const message = reported ?? trimmed.findLast(explained) ?? 'The clone stopped before it finished.'
 
-  return message.length > messageLimit ? `${message.slice(0, messageLimit - 1)}…` : message
+  return clippedText(message, messageLimit)
 }
