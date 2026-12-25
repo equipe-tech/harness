@@ -255,13 +255,15 @@ export const inputHash = (inputId: string) =>
 
 export const provisionalBranch = (inputId: string) => `harness/${inputHash(inputId)}`
 
+const withoutMonitor = ['-c', 'core.fsmonitor=false']
+
 export const cleanCheckout = (directory: string) =>
-  git(directory, ['status', '--porcelain', '--untracked-files=no']).pipe(
+  git(directory, [...withoutMonitor, 'status', '--porcelain', '--untracked-files=no']).pipe(
     Effect.map((output) => output.length === 0),
   )
 
 export const switchBranch = (directory: string, branch: string) =>
-  git(directory, ['switch', '--no-guess', branch]).pipe(Effect.asVoid)
+  git(directory, [...withoutMonitor, 'switch', '--no-guess', branch]).pipe(Effect.asVoid)
 
 type WorktreeLoss = 'UncommittedChanges' | 'UnreachableCommits'
 
@@ -326,8 +328,6 @@ const unreachable = (project: string, head: string) =>
     'refs/remotes',
     'refs/tags',
   ]).pipe(Effect.map((holders) => holders.length === 0))
-
-const withoutMonitor = ['-c', 'core.fsmonitor=false']
 
 export const inspectWorktree = (project: string, path: string) =>
   Effect.gen(function* () {

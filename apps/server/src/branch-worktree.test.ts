@@ -6,7 +6,7 @@ import type { GitHubRemote } from '@harness/contracts/github-links'
 import { InputId } from '@harness/contracts/ids'
 import { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Fiber, FileSystem, Layer, Option, Schema, Stream } from 'effect'
+import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option, Schema, Stream } from 'effect'
 
 import {
   assistantText,
@@ -17,7 +17,7 @@ import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
 import { baseSources } from './remote-base.ts'
 import { run } from './scenario.test-utils.ts'
-import { commit, placement } from './worktree-placement.fixture.ts'
+import { breakFileMonitor, commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
 const reply = () => Stream.make(assistantText('Done.'), responseEnded())
@@ -710,4 +710,36 @@ test('accepts only branch names that are safe to pass to Git', () => {
       'a\nb',
     ].filter(accepted),
   ).toEqual([])
+})
+
+test('refuses to switch the project branch over an edit that a stale file monitor does not report', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, fs } = yield* scenario
+      const notes = join(project, 'notes.txt')
+
+      yield* commitFile('main', 'notes.txt', 'saved')
+
+      yield* commitFile('release', 'notes.txt', 'release')
+
+      yield* breakFileMonitor(project)
+
+      yield* git(project, ['status'])
+
+      yield* fs.writeFileString(notes, 'only copy of this edit')
+
+      expect(yield* git(project, ['status', '--porcelain'])).toBe('')
+
+      const refused = yield* Effect.exit(
+        creation.create({
+          ...request,
+          inputId: InputId.make('stale-monitor'),
+          checkout: { _tag: 'Branch', branch: 'release' },
+        }),
+      )
+
+      expect(yield* fs.readFileString(notes)).toBe('only copy of this edit')
+      expect(refused).toMatchObject(Exit.fail({ reason: 'UncommittedChanges' }))
+    }),
+  )
 })

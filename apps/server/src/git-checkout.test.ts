@@ -13,6 +13,7 @@ import {
 } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
+import { breakFileMonitor } from './worktree-placement.fixture.ts'
 
 const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit']
 
@@ -148,7 +149,6 @@ test('sees an uncommitted edit that a stale file monitor does not report', async
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
       const project = join(root, 'project')
       const path = join(root, 'worktree')
-      const monitor = join(root, 'monitor')
 
       yield* fs.makeDirectory(project)
 
@@ -162,13 +162,7 @@ test('sees an uncommitted edit that a stale file monitor does not report', async
 
       yield* git(project, ['worktree', 'add', '--detach', path])
 
-      yield* fs.writeFileString(monitor, "#!/bin/sh\nprintf 'token\\0'\n")
-
-      yield* fs.chmod(monitor, 0o755)
-
-      yield* git(project, ['config', 'core.fsmonitor', monitor])
-
-      yield* git(project, ['config', 'core.fsmonitorHookVersion', '2'])
+      yield* breakFileMonitor(project)
 
       yield* git(path, ['status'])
 

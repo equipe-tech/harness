@@ -25,6 +25,19 @@ import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 export const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
+export const breakFileMonitor = Effect.fnUntraced(function* (project: string) {
+  const fs = yield* FileSystem.FileSystem
+  const monitor = join(yield* fs.makeTempDirectoryScoped(), 'monitor')
+
+  yield* fs.writeFileString(monitor, "#!/bin/sh\nprintf 'token\\0'\n")
+
+  yield* fs.chmod(monitor, 0o755)
+
+  yield* git(project, ['config', 'core.fsmonitor', monitor])
+
+  yield* git(project, ['config', 'core.fsmonitorHookVersion', '2'])
+})
+
 let templateRepo: Promise<string> | undefined
 
 const seedTemplateRepo = () => {
