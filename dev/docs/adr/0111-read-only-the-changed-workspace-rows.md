@@ -22,7 +22,7 @@ Reuse the previous rows and read only the threads that the journal names. Read t
    - the journal expired or has a gap
    - a project changed
    - the journal did not advance since the base, for example after a write to a table outside the journal
-4. The pool replaces rows in place. A late reply never replaces a newer base of the same epoch. If a changed thread entered, left or moved in the list, the pool asks for the full list instead of sorting it again.
+4. The pool replaces rows in place. A late reply never clears a newer base or replaces one of the same epoch. If a changed thread entered, left or moved in the list, the pool asks for the full list instead of sorting it again.
 5. An unchanged row is the same object in the next snapshot. The server keeps one summary for each row object, together with the evidence for its status:
    - `History`: no run owner can change the status. The summary lasts as long as the row.
    - `LocalOwner`: this server owned the run while it read the history. The summary lasts until any local run starts or stops. If that happens while the server reads other rows, it projects these rows once more before it returns the list.

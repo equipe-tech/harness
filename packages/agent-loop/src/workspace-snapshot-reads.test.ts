@@ -6,7 +6,11 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { Deferred, Effect, Exit, Fiber, FileSystem, Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { WorkspaceBaseCursor, WorkspaceThreadRow } from './database-protocol.ts'
+import type {
+  WorkspaceBaseCursor,
+  WorkspaceSnapshotReply,
+  WorkspaceThreadRow,
+} from './database-protocol.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 import { makeWorkspaceSnapshotReads } from './workspace-snapshot-reads.ts'
@@ -134,26 +138,27 @@ const row = (id: string, title: string): WorkspaceThreadRow => ({
   runStartedAt: null,
 })
 
+const stamps = { stamp: null, activeStamp: null }
+
+const full = {
+  _tag: 'WorkspaceSnapshot' as const,
+  stamps,
+  value: { rows: [row('one', 'First'), row('two', 'Second')], starts: [], checkpoint: at(10) },
+  size: { schema: 1, bytes: 100 },
+}
+
+const patch = (sequence: number, ...rows: Array<WorkspaceThreadRow>) => ({
+  _tag: 'WorkspaceChanges' as const,
+  stamps,
+  checkpoint: at(sequence),
+  changed: rows.map(({ id }) => id),
+  starts: [],
+  rows,
+})
+
 test('a delayed older reply keeps its own rows and the newer base, and a reset journal replaces it', () =>
   Effect.gen(function* () {
-    const stamps = { stamp: null, activeStamp: null }
     const requested: Array<number | undefined> = []
-
-    const patch = (sequence: number, ...rows: Array<WorkspaceThreadRow>) => ({
-      _tag: 'WorkspaceChanges' as const,
-      stamps,
-      checkpoint: at(sequence),
-      changed: rows.map(({ id }) => id),
-      starts: [],
-      rows,
-    })
-
-    const full = {
-      _tag: 'WorkspaceSnapshot' as const,
-      stamps,
-      value: { rows: [row('one', 'First'), row('two', 'Second')], starts: [], checkpoint: at(10) },
-      size: { schema: 1, bytes: 100 },
-    }
 
     const reads = makeWorkspaceSnapshotReads()
 
@@ -193,6 +198,38 @@ test('a delayed older reply keeps its own rows and the newer base, and a reset j
     expect(yield* fast).toEqual([10, 'First', 'Second'])
     expect(yield* fast).toEqual([11, 'First', 'B4'])
     expect(requested).toEqual([undefined, 10, 10, 12, 13, 10])
+  }).pipe(Effect.runPromise))
+
+test('a late reply without a list does not clear the newer base', () =>
+  Effect.gen(function* () {
+    const requested: Array<number | undefined> = []
+    const reads = makeWorkspaceSnapshotReads()
+    const held = yield* Deferred.make<WorkspaceSnapshotReply>()
+
+    const reader = (replies: Array<Effect.Effect<WorkspaceSnapshotReply>>) =>
+      reads((_stamp, after) => {
+        requested.push(after?.checkpoint.sequence)
+
+        return replies.shift() ?? Effect.die('Unexpected request')
+      })
+
+    const missing = { ...full, value: null, size: null }
+
+    const slow = reader([Deferred.await(held)])
+
+    const fast = reader([Effect.succeed(full), Effect.succeed(missing), Effect.succeed(full)])
+    const delayed = yield* Effect.forkChild(slow, { startImmediately: true })
+
+    yield* fast
+
+    yield* Deferred.succeed(held, missing)
+
+    expect(yield* Fiber.join(delayed)).toBeNull()
+    expect(yield* fast).toBeNull()
+
+    yield* fast
+
+    expect(requested).toEqual([undefined, undefined, 10, undefined])
   }).pipe(Effect.runPromise))
 
 test('created, moved, hidden, restored, submitted and deleted threads keep the saved list and its order', () =>

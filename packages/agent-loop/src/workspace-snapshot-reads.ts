@@ -52,13 +52,17 @@ const reusableStamp = (
   { stamp, activeStamp }: WorkspaceStamps,
 ): string | null => (rows.some((row) => row.settledKind === 'Active') ? activeStamp : stamp)
 
-const isEarlier = (checkpoint: WorkspaceCheckpoint | undefined, base: WorkspaceBase | undefined) =>
-  checkpoint !== undefined &&
-  checkpoint.epoch === base?.checkpoint.epoch &&
-  checkpoint.sequence < base.checkpoint.sequence
+const isEarlier = (checkpoint: WorkspaceCheckpoint, base: WorkspaceBase | undefined) =>
+  checkpoint.epoch === base?.checkpoint.epoch && checkpoint.sequence < base.checkpoint.sequence
 
 export const makeWorkspaceSnapshotReads = () => {
   let base: WorkspaceBase | undefined
+
+  const publish = (requested: WorkspaceBase | undefined, next?: WorkspaceBase) => {
+    if (base === requested || (next && !isEarlier(next.checkpoint, base))) {
+      base = next
+    }
+  }
 
   return (
     request: (
@@ -85,9 +89,7 @@ export const makeWorkspaceSnapshotReads = () => {
 
       retained = stamp ? { stamp, snapshot } : undefined
 
-      if (base === requested || !isEarlier(checkpoint, base)) {
-        base = size && checkpoint ? { ...size, checkpoint, snapshot } : undefined
-      }
+      publish(requested, size && checkpoint ? { ...size, checkpoint, snapshot } : undefined)
 
       return snapshot
     }
@@ -111,7 +113,7 @@ export const makeWorkspaceSnapshotReads = () => {
           if (reply.value === null) {
             retained = undefined
 
-            base = undefined
+            publish(requested)
 
             return null
           }
