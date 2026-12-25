@@ -1,4 +1,4 @@
-import { Layer, Schema } from 'effect'
+import { Layer, Schema, Struct } from 'effect'
 import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
@@ -17,14 +17,11 @@ import {
 import {
   BackgroundEffect,
   backgroundFraming,
-  backgroundFramingOrder,
-  backgroundLevelOrder,
   backgroundLevels,
   defaultBackground,
-  ditherLevelOrder,
   ditherLevels,
 } from '../background.ts'
-import type { Background, BackgroundFraming, BackgroundLevel, DitherLevel } from '../background.ts'
+import type { Background } from '../background.ts'
 import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
 import { ThemeLibrary } from '../theme-library.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
@@ -53,19 +50,15 @@ const Framing = Schema.Struct({
 
 type Framing = typeof Framing.Type
 
-const Level = Schema.Literals([
-  'brightness',
-  'blur',
-  'imageOpacity',
-  'bottomFade',
-  'overlayOpacity',
-  'inputOpacity',
-  'ditherSize',
-  'ditherStrength',
-  'ditherContrast',
-])
+const levelKeys = Struct.keys(backgroundLevels)
 
-const FramingKey = Schema.Literals(['zoom', 'focusX', 'focusY'])
+const ditherKeys = Struct.keys(ditherLevels)
+
+const framingKeys = Struct.keys(backgroundFraming)
+
+const Level = Schema.Literals([...levelKeys, ...ditherKeys])
+
+const FramingKey = Schema.Literals(framingKeys)
 
 const Files = Schema.Array(Schema.instanceOf(File))
 
@@ -224,7 +217,7 @@ const cropDialog = (h: H, image: Blob | null, crop: Framing | null, ratio: numbe
             h.div
               .class('settings-rows')
               .children(
-                ...backgroundFramingOrder.map((key: BackgroundFraming) =>
+                ...framingKeys.map((key) =>
                   rangeRow(h, `crop-${key}`, backgroundFraming[key], crop[key], (value) =>
                     AppearancePageMessage.MovedFraming({ key, value }),
                   ),
@@ -406,7 +399,7 @@ export const AppearancePageNoDeps = Html.component({
               }),
               image !== null && previewRow(h, background, image),
               ...(background.effect === 'Dither'
-                ? ditherLevelOrder.map((level: DitherLevel) =>
+                ? ditherKeys.map((level) =>
                     rangeRow(
                       h,
                       `background-${level}`,
@@ -416,7 +409,7 @@ export const AppearancePageNoDeps = Html.component({
                     ),
                   )
                 : []),
-              ...backgroundLevelOrder.map((level: BackgroundLevel) =>
+              ...levelKeys.map((level) =>
                 rangeRow(
                   h,
                   `background-${level}`,

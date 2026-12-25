@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 
 export const withStorageLock =
   (key: string) =>
-  (write: Effect.Effect<void, 'Unsaved'>): Effect.Effect<void, 'Unsaved'> =>
+  <E>(write: Effect.Effect<void, E>): Effect.Effect<void, E | 'Unsaved'> =>
     typeof navigator === 'undefined' || !navigator.locks
       ? write
       : Effect.tryPromise({

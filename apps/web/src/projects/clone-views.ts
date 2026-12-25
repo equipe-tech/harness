@@ -293,22 +293,23 @@ const leftovers = (failure: CloneFailure, shown: string) => {
   }
 }
 
-export const failedStep = <M>(h: Html.H<M>, job: CloneJob, failure: CloneFailure | null) =>
+export const failurePanel = <M>(h: Html.H<M>, title: string, detail: string, look?: string) =>
   h.div
-    .class('clone-failed')
+    .class('clone-failed', look)
     .attr('role', 'alert')
     .children(
       icon(h, 'alert'),
       h.div
         .class('clone-step-text')
         .children(
-          h.span.class('clone-step-title').children(`Couldn’t clone ${job.owner}/${job.name}`),
-          h.span
-            .class('clone-step-detail')
-            .children(
-              failure === null
-                ? ''
-                : `${sentence(failure.message)}${leftovers(failure, job.shown)}`,
-            ),
+          h.span.class('clone-step-title').children(title),
+          h.span.class('clone-step-detail').children(detail),
         ),
     )
+
+export const failedStep = <M>(h: Html.H<M>, job: CloneJob, failure: CloneFailure | null) =>
+  failurePanel(
+    h,
+    `Couldn’t clone ${job.owner}/${job.name}`,
+    failure === null ? '' : `${sentence(failure.message)}${leftovers(failure, job.shown)}`,
+  )
