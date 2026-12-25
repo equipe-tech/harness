@@ -7,11 +7,10 @@ import { Console, Effect, FileSystem, Schema } from 'effect'
 import { Command, Flag } from 'effect/cli'
 
 import { memoryBytes, memoryMetric } from './benchmark-memory.ts'
-import { formats } from './event-encoding.ts'
-import type { StorageFormat } from './event-encoding.ts'
 import { expectedRows, measureStorage } from './event-storage-measures.ts'
 import { fixtureWorkload, histories, storageWorkload } from './event-storage-workload.ts'
-import { checkpoint, openStorage, replay, thread } from './event-storage.ts'
+import { checkpoint, formats, openStorage, replay, thread } from './event-storage.ts'
+import type { StorageFormat } from './event-storage.ts'
 import { distribution, megabytes } from './thread-history-measures.ts'
 
 const positive = Flag.withSchema(Schema.Int.check(Schema.isGreaterThan(0)))
@@ -135,7 +134,6 @@ const summarize = (format: StorageFormat, samples: ReadonlyArray<Sample>) => {
     databaseBytes: first.databaseBytes,
     walBytes: first.walBytes,
     payloadBytes: first.payloads,
-    blockBytes: first.blocks,
     appendMs: distribution(samples.map((sample) => sample.wallMs)),
     appendCpuMs: distribution(samples.map((sample) => sample.cpuMs)),
     commitUs: distribution(samples.flatMap((sample) => sample.commitsUs)),
