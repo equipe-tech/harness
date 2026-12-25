@@ -45,6 +45,7 @@ const ProvidersPageModel = Schema.Struct({
   changing: Schema.NullOr(Schema.Literals(['MakeDefault', 'SignOut'])),
   failure: Schema.NullOr(WorkspaceError.fields.reason),
   signIn: Schema.NullOr(Schema.Struct({ provider: ProviderName, ...SignInPrompt.fields })),
+  outdated: Schema.NullOr(Schema.Number),
 })
 
 type ProvidersPageModel = typeof ProvidersPageModel.Type
@@ -156,8 +157,14 @@ const opened = (provider: ProviderName) => ({
   failed: false,
 })
 
-const changingAccounts = (model: ProvidersPageModel, waiting: boolean) =>
-  model.changing !== null || model.signIn !== null || waiting
+type Usage = AsyncResult.AsyncResult<ProviderUsage, WorkspaceError>
+
+const readAt = (usage: Usage) => (AsyncResult.isSuccess(usage) ? usage.timestamp : null)
+
+const changingAccounts = (model: ProvidersPageModel, usage: Usage) =>
+  model.changing !== null ||
+  model.signIn !== null ||
+  (usage.waiting && model.outdated !== null && model.outdated === readAt(usage))
 
 const pendingChange = (action: ProvidersPageModel['changing']) => {
   switch (action) {
@@ -170,11 +177,7 @@ const pendingChange = (action: ProvidersPageModel['changing']) => {
   }
 }
 
-const providerList = (
-  h: Html.H<Message>,
-  usage: AsyncResult.AsyncResult<ProviderUsage, WorkspaceError>,
-  view: View,
-) => {
+const providerList = (h: Html.H<Message>, usage: Usage, view: View) => {
   if (!AsyncResult.isSuccess(usage)) {
     return h.p
       .class('settings-status')
@@ -205,17 +208,24 @@ export const ProvidersPageNoDeps = Html.component({
   message: ProvidersPageMessage,
   queries: providerUsageQueries,
 }).make({
-  init: () => ({ menu: null, expanded: [], changing: null, failure: null, signIn: null }),
+  init: () => ({
+    menu: null,
+    expanded: [],
+    changing: null,
+    failure: null,
+    signIn: null,
+    outdated: null,
+  }),
   update: {
     ClickedAddAccount: ($, { provider }) =>
-      !$.props.live || changingAccounts($.model, $.queries.usage.waiting)
+      !$.props.live || changingAccounts($.model, $.queries.usage)
         ? $.model
         : $.evolve({ signIn: opened(provider), menu: null, failure: null }).run(
             startSignIn(provider),
           ),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
-        ? $.evolve({ signIn: null })
+        ? $.evolve({ signIn: null, outdated: readAt($.queries.usage) })
         : $.evolve({
             signIn: (prompt) =>
               prompt === null ? prompt : { ...prompt, url: event.url, code: event.code ?? null },
@@ -230,26 +240,26 @@ export const ProvidersPageNoDeps = Html.component({
           ),
     ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(AddAccount)),
     ChangedMenu: ($, { key }) =>
-      $.evolve({ menu: changingAccounts($.model, $.queries.usage.waiting) ? null : key }),
+      $.evolve({ menu: changingAccounts($.model, $.queries.usage) ? null : key }),
     ToggledAccount: ($, { key }) =>
       $.evolve({
         expanded: (keys) =>
           keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key],
       }),
     PickedAccountAction: ($, { provider, account, action }) =>
-      !$.props.live || changingAccounts($.model, $.queries.usage.waiting)
+      !$.props.live || changingAccounts($.model, $.queries.usage)
         ? $.model
         : $.evolve({ menu: null, changing: action, failure: null }).run(
             accountChange(provider, account, action),
           ),
-    ChangedAccount: ($) => $.evolve({ changing: null }),
-    FailedAccountChange: ($, { reason }) => $.evolve({ changing: null, failure: reason }),
+    ChangedAccount: ($) => $.evolve({ changing: null, outdated: readAt($.queries.usage) }),
+    FailedAccountChange: ($, { reason }) =>
+      $.evolve({ changing: null, failure: reason, outdated: readAt($.queries.usage) }),
   },
   view: (h, model) => {
     const { usage } = h.queries
 
-    const busy =
-      changingAccounts(model, usage.waiting) || h.patched.usage || h.isRunning(AddAccount)
+    const busy = changingAccounts(model, usage) || h.patched.usage || h.isRunning(AddAccount)
 
     const view = { model, now: h.props.now, live: h.props.live, busy }
 
