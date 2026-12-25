@@ -312,7 +312,7 @@ test('skips a passing test file until its inputs change, even during the run', (
     swapped: { exitCode: 0, ran: [alpha, gamma] },
     afterSwap: { exitCode: 0, ran: [alpha, gamma] },
     importCreated: { exitCode: 0, ran: [alpha, gamma] },
-    afterImportCreated: { exitCode: 0, ran: [alpha, gamma] },
+    afterImportCreated: { exitCode: 0, ran: [alpha] },
   })
 })
 

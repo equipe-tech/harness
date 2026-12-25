@@ -67,11 +67,12 @@ const runRunner = async (
 beforeAll(async () => {
   checkout = await mkdtemp(join(tmpdir(), 'harness-run-tests-'))
 
+  await cp(import.meta.dirname, join(checkout, 'scripts/ci'), {
+    recursive: true,
+    filter: (path) => !path.endsWith('.test.ts'),
+  })
+
   await Promise.all([
-    cp(import.meta.dirname, join(checkout, 'scripts/ci'), {
-      recursive: true,
-      filter: (path) => !path.endsWith('.test.ts'),
-    }),
     cp(
       join(repository, 'dev/scripts/workspace-packages.ts'),
       join(checkout, 'dev/scripts/workspace-packages.ts'),
