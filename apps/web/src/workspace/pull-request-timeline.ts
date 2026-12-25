@@ -52,19 +52,29 @@ const happenedAt = (entry: TimelineEntry) =>
 export const entryIds = (entry: TimelineEntry) =>
   entry._tag === 'Commits' ? entry.commits.map(({ id }) => id) : [entry.id]
 
+const held = ({ focused, reply }: PullRequestPage, entry: TimelineEntry) =>
+  entryIds(entry).some((id) => id === focused || id === reply)
+
 export const pullRequestTimeline = (detail: PullRequestDetail, page: PullRequestPage) => {
   const entries = [...milestones(detail), ...groupedActivity(detail.activity).toReversed()]
-    .filter(matches[page.activity])
+    .filter((entry) => matches[page.activity](entry) || held(page, entry))
     .toSorted((left, right) => happenedAt(left) - happenedAt(right))
 
   const recent = entries.length - recentCount
 
-  const shown = entries.filter(
+  const kept = entries.filter(
     (entry, index) =>
-      index >= recent || openConversation(entry) || entryOpen(page, entryIds(entry)),
+      index >= recent ||
+      openConversation(entry) ||
+      entryOpen(page, entryIds(entry)) ||
+      held(page, entry),
   )
 
-  const hidden = entries.length - shown.length
+  const older = entries.length - kept.length
 
-  return page.older || hidden < smallestFold ? { shown: entries, hidden: 0 } : { shown, hidden }
+  if (older < smallestFold) {
+    return { shown: entries, older: 0 }
+  }
+
+  return { shown: page.older ? entries : kept, older }
 }

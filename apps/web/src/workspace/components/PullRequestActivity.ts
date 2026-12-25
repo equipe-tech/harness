@@ -232,7 +232,7 @@ export const pullRequestActivity = <M>(h: Html.H<M>, view: PageView, actions: Pa
     return undefined
   }
 
-  const { shown, hidden } = pullRequestTimeline(detail, page)
+  const { shown, older } = pullRequestTimeline(detail, page)
 
   return h.section
     .key('activity')
@@ -252,17 +252,25 @@ export const pullRequestActivity = <M>(h: Html.H<M>, view: PageView, actions: Pa
           .class('page-older environment-note')
           .attrs({ ...outbound, href: view.linked.pullRequest.url })
           .children('Older activity is on GitHub'),
-      hidden > 0 &&
+      older > 0 &&
         h.button
+          .key('older')
           .class(`page-more ${buttonClass({ variant: 'ghost', size: 'xs' })}`)
-          .attr('type', 'button')
-          .on('click', actions.shownOlder)
-          .children(`Show ${hidden} older`),
+          .attrs({ type: 'button', 'aria-expanded': `${page.older}` })
+          .on('click', actions.toggledOlder(!page.older))
+          .children(page.older ? 'Show fewer' : `Show ${older} older`),
       shown.length === 0
         ? h.p.class('environment-note').children('No activity yet')
         : h.ol
             .class('page-activity')
-            .children(shown.map((entry) => activityEntry(h, view, entry, actions))),
+            .children(
+              shown.map((entry) =>
+                activityEntry(h, view, entry, actions).on(
+                  'focusin',
+                  actions.focused(entryIds(entry)[0] ?? null),
+                ),
+              ),
+            ),
     )
 }
 

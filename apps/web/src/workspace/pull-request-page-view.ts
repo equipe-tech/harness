@@ -49,7 +49,8 @@ export type PageActions<M> = {
   readonly fixed: (pullRequest: string, check: string) => M
   readonly toggledChecks: (open: boolean) => M
   readonly filtered: (filter: ActivityFilter) => M
-  readonly shownOlder: M
+  readonly toggledOlder: (open: boolean) => M
+  readonly focused: (entry: string | null) => M
   readonly openedList: M
   readonly openedChanges: M
   readonly openedDiff: (path: string) => M

@@ -22,7 +22,8 @@ export const pullRequestPageMessages = {
   ChangedPagePopover: { popover: PagePopoverChoice },
   ToggledPageChecks: { open: Schema.Boolean },
   PickedActivityFilter: { filter: ActivityFilter },
-  ShownOlderActivity: {},
+  ToggledOlderActivity: { open: Schema.Boolean },
+  FocusedActivityEntry: { entry: Schema.NullOr(Schema.String) },
   RequestedCheckFix: {
     id: ThreadId,
     pullRequest: Schema.String,

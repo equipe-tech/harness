@@ -49,10 +49,10 @@ const recent = [
   'ended',
 ]
 
-const ids = (page: Partial<PullRequestPage> = {}) => {
-  const { shown, hidden } = pullRequestTimeline(detail, { ...emptyPullRequestPage, ...page })
+const ids = (page: Partial<PullRequestPage> = {}, value = detail) => {
+  const { shown, older } = pullRequestTimeline(value, { ...emptyPullRequestPage, ...page })
 
-  return [shown.map(({ id }) => id), hidden]
+  return [shown.map(({ id }) => id), older]
 }
 
 test('hides older activity but never an unresolved conversation', () => {
@@ -77,10 +77,51 @@ test('starts with the opening and ends with the merge when older activity is sho
       'comment-12',
       ...recent,
     ],
-    0,
+    5,
   ])
 })
 
 test('lists only open conversations as unresolved', () => {
   expect(ids({ activity: 'Unresolved' })).toEqual([['conversation-4'], 0])
+})
+
+test('keeps the focused entry when newer activity moves it past the limit', () => {
+  expect(ids({ focused: 'comment-12' })).toEqual([['conversation-4', 'comment-12', ...recent], 4])
+})
+
+test('keeps a conversation with an open reply after someone resolves it', () => {
+  expect(ids({ activity: 'Unresolved', reply: 'conversation-3' })).toEqual([
+    ['conversation-3', 'conversation-4'],
+    0,
+  ])
+})
+
+test('keeps an open run of commits when newer activity moves it past the limit', () => {
+  const commits = [7, 6, 5].map((at) => ({
+    _tag: 'Commit' as const,
+    id: `sha-${at}`,
+    author: 'ayla',
+    headline: 'fix',
+    at,
+  }))
+
+  const value = pullRequestDetail(linked(), {
+    createdAt: 0,
+    activity: [
+      ...Array.from({ length: 8 }, (_, index) => comment(19 - index)),
+      ...commits,
+      ...[4, 3, 2, 1].map(comment),
+    ],
+  })
+
+  const { shown, older } = pullRequestTimeline(value, {
+    ...emptyPullRequestPage,
+    entries: { 'sha-6': true },
+  })
+
+  expect(
+    shown.flatMap((entry) => (entry._tag === 'Commits' ? entry.commits.map(({ id }) => id) : [])),
+  ).toEqual(['sha-7', 'sha-6', 'sha-5'])
+
+  expect([shown.length, older]).toEqual([9, 5])
 })

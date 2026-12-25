@@ -278,10 +278,21 @@ export const pullRequestPageUpdates = {
     paged($, (page) => ({ ...page, checks: open })),
   ),
   PickedActivityFilter: AppDef.update('PickedActivityFilter', ($, { filter }) =>
-    paged($, (page) => ({ ...page, activity: filter, older: false, popover: null })),
+    paged($, (page) => ({
+      ...page,
+      activity: filter,
+      older: false,
+      focused: null,
+      popover: null,
+    })),
   ),
-  ShownOlderActivity: AppDef.update('ShownOlderActivity', ($) =>
-    paged($, (page) => ({ ...page, older: true })),
+  ToggledOlderActivity: AppDef.update('ToggledOlderActivity', ($, { open }) =>
+    paged($, (page) => ({ ...page, older: open })),
+  ),
+  FocusedActivityEntry: AppDef.update('FocusedActivityEntry', ($, { entry }) =>
+    $.model.pullRequests.page.focused === entry
+      ? $.model
+      : paged($, (page) => ({ ...page, focused: entry })),
   ),
   PickedDiffFile: AppDef.update('PickedDiffFile', ($, { path }) => pickedFile($, path)),
   OpenedConversationDiff: AppDef.update('OpenedConversationDiff', ($, { path }) =>

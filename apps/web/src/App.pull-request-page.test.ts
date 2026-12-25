@@ -9,6 +9,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
+import { Menu } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -310,15 +311,6 @@ test('opens a folded conversation to reply and drops the reply when it folds aga
   expect(view.model.pullRequests.page.texts['reply:PRRT_1']).toBe('Done')
 })
 
-test('leaves the commits filter to show the conversation that a reply opens', () => {
-  const view = page()
-    .send(AppMessage.PickedActivityFilter({ filter: 'Commits' }))
-    .send(AppMessage.OpenedReply({ conversation: 'PRRT_1' }))
-    .resolve(HtmlCommand.Focus, { found: true })
-
-  expect(view.model.pullRequests.page.activity).toBe('All')
-})
-
 const conversation = (thread: string, author: string, body: string, omitted = 0) => ({
   _tag: 'Conversation' as const,
   id: thread,
@@ -470,6 +462,71 @@ test('posts a comment once while its first request is pending', () => {
   const view = page().send(post).keepPending(SendPullRequestChange).send(post)
 
   expect(view.pending).toHaveLength(1)
+})
+
+const activityRegion = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
+
+const inActivity = (role: 'button' | 'textbox', name: string | RegExp) =>
+  Locator.inside(activityRegion, HtmlLocator.role(role, { name }))
+
+test('replies from the merge panel to a conversation that the commits filter hides', () => {
+  const reviewed = linked({ review: 'ChangesRequested', unresolved: 1 })
+  const entry = inActivity('button', /ayla/u)
+
+  pageScene(environment({ pullRequests: [reviewed] }))
+    .loaded(
+      'pullRequestDetail',
+      pullRequestDetail(reviewed, {
+        activity: [...commitRun(9, 1), conversation('PRRT_1', 'ayla', 'round before?')],
+      }),
+    )
+    .childEmit(Menu, 'activity-filter', { _tag: 'Picked', value: 'Commits' })
+    .expect(entry)
+    .toBeAbsent()
+    .click(
+      Locator.inside(
+        Locator.inside(panel, HtmlLocator.role('region', { name: 'Merge' })),
+        HtmlLocator.role('button', { name: 'Reply' }),
+      ),
+    )
+    .resolve(HtmlCommand.Focus, { found: true })
+    .expect(entry)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(inActivity('textbox', 'Reply'))
+    .toExist()
+})
+
+const remarks = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    _tag: 'Comment' as const,
+    id: `IC_${from - index}`,
+    author: 'ayla',
+    body: `Remark ${from - index}`,
+    at: from - index,
+  }))
+
+test('keeps the control that shows older activity after it is used', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(12, 12) })
+    .click(inActivity('button', 'Show 5 older'))
+    .expect(inActivity('button', /Remark 1\D/u))
+    .toExist()
+    .expect(inActivity('button', 'Show fewer'))
+    .toHaveAttribute('aria-expanded', 'true')
+})
+
+test('keeps the focused entry on the page when a newer one arrives', () => {
+  const oldest = inActivity('button', /Remark 5\D/u)
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(12, 12) })
+    .fire(oldest, 'focusin')
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(13, 13) })
+    .expect(oldest)
+    .toExist()
+    .fire(inActivity('button', /Remark 13\D/u), 'focusin')
+    .expect(oldest)
+    .toBeAbsent()
 })
 
 test('turns off auto-merge from its switch', () => {

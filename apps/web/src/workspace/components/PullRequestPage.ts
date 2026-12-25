@@ -139,6 +139,7 @@ export const pullRequestPage = <M>(h: Html.H<M>, view: PageView, actions: PageAc
   h.div
     .key(view.key)
     .class('pull-request-page')
+    .on('focusin', actions.focused(null))
     .children(
       h.div.class('page-scroll').children(
         h.div
