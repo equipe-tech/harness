@@ -26,7 +26,7 @@ import {
   repository,
 } from './checkout-repair-path.ts'
 import { confirmedCheckout } from './checkout-repair-refs.ts'
-import { makeCheckoutRepair } from './checkout-repair.ts'
+import { makeCheckoutRepair, records } from './checkout-repair.ts'
 import { presentWorktree } from './task-allocation.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
@@ -40,26 +40,11 @@ const checkTarget = Effect.fnUntraced(function* (
   path: string,
   alternate: string | null,
 ) {
-  const { cwd } = thread
   const common = yield* repository(fs, project)
+  const { ownership, latest } = yield* records(catalog, thread)
+  const expected = latest ?? ownership
 
-  const original = Option.getOrUndefined(
-    yield* catalog.branches.find(cwd).pipe(Effect.mapError(unavailable)),
-  )
-
-  const observed = Option.getOrUndefined(
-    yield* catalog.storage.latest(cwd).pipe(Effect.mapError(unavailable)),
-  )
-
-  const expected = observed ?? original
-
-  if (
-    !expected ||
-    expected.project !== project ||
-    alternate !== path ||
-    !expected.branch ||
-    !isOid(expected.head)
-  ) {
+  if (!expected || alternate !== path || !expected.branch || !isOid(expected.head)) {
     return yield* conflict()
   }
 
@@ -77,7 +62,7 @@ const checkTarget = Effect.fnUntraced(function* (
 
   const checkout = { admin, path, head, branch: expected.branch }
 
-  if (!(yield* confirmedCheckout(fs, common, checkout, expected, original))) {
+  if (!(yield* confirmedCheckout(fs, common, checkout, expected, ownership))) {
     return yield* conflict()
   }
 
