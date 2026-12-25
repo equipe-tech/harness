@@ -22,8 +22,6 @@ export const ownedCheckout = Effect.gen(function* () {
 
   yield* git(project, ['config', 'core.hooksPath', '/dev/null'])
 
-  yield* git(project, ['config', 'commit.gpgSign', 'false'])
-
   yield* fs.writeFileString(join(project, 'file'), 'initial')
 
   yield* git(project, ['add', '--force', 'file'])
