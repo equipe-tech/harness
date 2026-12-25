@@ -12,7 +12,7 @@ import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
 import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-request-commands.ts'
 import { requestFailure } from './workspace/pull-request-failure.ts'
-import { LineField, ReplyField } from './workspace/pull-request-page-fields.ts'
+import { LineField, ListedRow, PullsTab, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
   lineSlot,
   markedViewed,
@@ -251,6 +251,16 @@ const pickedFile = ($: Update, path: string) =>
 
 export const pullRequestPageUpdates = {
   OpenedPullRequestView: openedView,
+  ReturnedToPullRequests: AppDef.update('ReturnedToPullRequests', ($) =>
+    $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Pulls') }).run(
+      HtmlCommand.focus(ListedRow, ({ found }) =>
+        found ? Component.noop : AppMessage.MissedListedRow(),
+      ),
+    ),
+  ),
+  MissedListedRow: AppDef.update('MissedListedRow', ($) =>
+    $.evolve({}).run(HtmlCommand.focus(PullsTab, () => Component.noop)),
+  ),
   ShownPullRequest: AppDef.update('ShownPullRequest', ($, { id, target }) =>
     $.evolve({
       workerPanel: (panel) =>

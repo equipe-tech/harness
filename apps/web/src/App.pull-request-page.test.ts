@@ -146,6 +146,7 @@ test('groups a stack in the pull request list and opens an entry from it', () =>
     .expect(Locator.inside(panel, Locator.text('Body of 90')))
     .toExist()
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'All pull requests' })))
+    .resolve(HtmlCommand.Focus, { found: true })
     .expect(list)
     .toExist()
 })
@@ -257,6 +258,7 @@ test('opens the remaining pull request when the selected one is unlinked', () =>
     .click(Locator.inside(panel, Locator.text('Layer 90')))
     .loaded('pullRequestDetail', detailOf({ number: 90 }))
     .click(Locator.inside(panel, back))
+    .resolve(HtmlCommand.Focus, { found: true })
     .subscription(
       'thread-environment:"alpha",0,0',
       received(environment({ pullRequests: [linked()] })),

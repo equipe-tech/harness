@@ -14,22 +14,27 @@ import { holdLine, loadFailure, offersLink } from './PullRequestSection.ts'
 import { layerRow, stackList } from './PullRequestStackList.ts'
 
 const listedLook =
-  (pullRequests: ReadonlyArray<LinkedPullRequest>) =>
+  (pullRequests: ReadonlyArray<LinkedPullRequest>, opened: string | undefined) =>
   ({ pullRequest: { owner, name, stack } }: LinkedPullRequest, layer: PullRequestLayer) => {
     const key = pullRequestKey({ owner, name, number: layer.number })
     const own = pullRequests.find(({ pullRequest }) => pullRequestKey(pullRequest) === key)
 
-    return { current: own?.current === true, status: listedStatus(own, layer, stack) }
+    return {
+      current: own?.current === true,
+      status: listedStatus(own, layer, stack),
+      opened: key === opened,
+    }
   }
 
 export const pullRequestList = <M>(
   h: Html.H<M>,
   view: PullRequestView,
   environment: ThreadEnvironment,
+  opened: string | undefined,
   actions: PullRequestActions<M>,
 ) => {
   const { stacks, single } = groupedPullRequests(environment.pullRequests)
-  const look = listedLook(environment.pullRequests)
+  const look = listedLook(environment.pullRequests, opened)
 
   return h.section
     .key('pulls')

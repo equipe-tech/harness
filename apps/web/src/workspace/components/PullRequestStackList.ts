@@ -10,6 +10,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { ListedRow } from '../pull-request-page-fields.ts'
 import { layerStatus } from '../pull-request-stack-view.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import { titleParts } from '../pull-request-title.ts'
@@ -50,23 +51,25 @@ const threadControl = <M>(
 type LayerLook = {
   readonly current: boolean
   readonly status: ReturnType<typeof layerStatus>
+  readonly opened?: boolean
 }
 
 export const layerRow = <M>(
   h: Html.H<M>,
   linked: LinkedPullRequest,
   layer: PullRequestLayer,
-  { current, status }: LayerLook,
+  { current, status, opened }: LayerLook,
   actions: PullRequestActions<M>,
 ) => {
   const { owner, name } = linked.pullRequest
+  const button = opened === true ? h.button.ref(ListedRow) : h.button
 
   return h.li
     .key(pullRequestKey({ owner, name, number: layer.number }))
     .class('stack-layer')
     .attr('aria-current', current ? 'true' : undefined)
     .children(
-      h.button
+      button
         .class('stack-open')
         .attrs({ type: 'button', title: layer.title })
         .on('click', actions.opened({ owner, name, number: layer.number }))

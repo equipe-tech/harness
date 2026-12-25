@@ -26,7 +26,7 @@ import { listsPullRequests, pullRequestCount } from './workspace/pull-request-li
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
-import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
+import { environmentOf, pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
 
@@ -45,7 +45,7 @@ const pageActions = (
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
-  openedList: AppMessage.OpenedPullRequestView({ view: 'Pulls' }),
+  openedList: AppMessage.ReturnedToPullRequests(),
   openedChanges: AppMessage.OpenedPullRequestView({ view: 'Changes' }),
   openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
   refreshed: AppMessage.RefreshedPullRequestPage({ id }),
@@ -181,12 +181,23 @@ const pullRequestBody = (
     : progress(h, 'Loading the pull request…')
 }
 
-const listBody = (h: H, scope: PageScope, actions: PageActions<typeof AppMessage.Type>) => {
+const listBody = (
+  h: H,
+  scope: PageScope,
+  shown: ShownPullRequest | undefined,
+  actions: PageActions<typeof AppMessage.Type>,
+) => {
   const { workspace, thread, state } = scope
   const environment = environmentOf(state.pullRequests, thread.id)?.value
 
   return environment
-    ? pullRequestList(h, pullRequestView(workspace, thread, state), environment, actions.base)
+    ? pullRequestList(
+        h,
+        pullRequestView(workspace, thread, state),
+        environment,
+        shown && pullRequestKey(shown.target),
+        actions.base,
+      )
     : missingBody(h, scope, actions)
 }
 
@@ -244,7 +255,7 @@ export const pullRequestTabs = (
 
   const pullsBody = () =>
     listing
-      ? listBody(h, scope, actions)
+      ? listBody(h, scope, shown, actions)
       : pullRequestBody(h, scope, view, shown !== undefined, actions)
 
   return {

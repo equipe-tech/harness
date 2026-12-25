@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 
+import { PullsTab } from '../pull-request-page-fields.ts'
 import type { PullRequestView, WorkerPanel } from '../worker-panel.ts'
 import { showsPullRequest } from '../worker-panel.ts'
 import { outbound } from './ExternalLink.ts'
@@ -57,6 +58,7 @@ export const pullRequestTabList = <M, R>(
       .class('worker-tab pull-request-tab')
       .children(
         panelTab(h, view === 'Pulls' || view === 'PullRequest', opened('Pulls'))
+          .ref(PullsTab)
           .attr('aria-label', count > 1 ? `Pulls, ${count}` : undefined)
           .children(pullsLabel(h, tabs)),
       ),

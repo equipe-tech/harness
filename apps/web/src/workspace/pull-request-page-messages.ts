@@ -16,6 +16,8 @@ const LinePost = Schema.Struct({
 
 export const pullRequestPageMessages = {
   OpenedPullRequestView: { view: PullRequestView },
+  ReturnedToPullRequests: {},
+  MissedListedRow: {},
   ShownPullRequest: { id: ThreadId, target: PullRequestTarget },
   ChangedPagePopover: { popover: PagePopoverChoice },
   PickedDiffFile: { path: Schema.String },
