@@ -2199,6 +2199,13 @@ textarea:focus-visible {
 :is(.markdown, .message-user) a.reference-chip:is(:hover, [data-popup-open]) {
   background: color-mix(in oklch, var(--ink-text) 18%, transparent);
 }
+.markdown a.thread-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  vertical-align: bottom;
+}
 :is(.markdown, .message-user) a.reference-text {
   text-decoration: none;
 }
@@ -3753,13 +3760,100 @@ textarea:focus-visible {
   font-weight: var(--type-weight-medium);
   line-height: var(--type-small-leading);
 }
-.agent-heading {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
+.thread-request {
+  border-radius: var(--rounded-lg);
+  background: var(--surface-tray);
 }
-.agent-heading > a {
-  color: var(--ink-text);
-  text-decoration: underline;
+.thread-request-heading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height-lg);
+  padding-inline: var(--space-3);
+  border-radius: var(--rounded-lg);
+  line-height: var(--type-regular-leading);
+}
+.thread-request-heading .icon {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: var(--ink-text-muted);
+}
+.thread-request-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  text-align: start;
+}
+.thread-request-toggle::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--rounded-lg);
+  content: '';
+}
+.thread-request-toggle:focus-visible {
+  outline: 0;
+}
+.thread-request-toggle:focus-visible::after {
+  outline: var(--control-focus-width) solid var(--control-focus-ring);
+}
+.thread-request-title {
+  flex: 0 1 auto;
+  font-weight: var(--type-weight-medium);
+}
+.thread-request-excerpt {
+  flex: 1 1 0;
+  color: var(--ink-text-muted);
+}
+.thread-request-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+}
+.thread-request-body {
+  padding: var(--space-1) var(--space-4) var(--space-2) 36px;
+}
+.thread-request-body > .markdown {
+  max-height: min(60dvh, 480px);
+  overflow-y: auto;
+}
+.thread-request-body p {
+  white-space: pre-line;
+}
+.thread-request-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+  margin-inline-start: -10px;
+}
+.thread-request-actions > time {
+  margin-inline-start: auto;
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  font-variant-numeric: tabular-nums;
+}
+.thread-request-actions > a {
+  text-decoration: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .thread-request-heading:hover {
+    background: var(--state-hover);
+  }
+}
+@container sheet (max-width: 480px) {
+  .thread-request-excerpt {
+    display: none;
+  }
+  .thread-request-body {
+    padding-inline-start: var(--space-4);
+  }
 }
 .answer-pairs {
   display: flex;

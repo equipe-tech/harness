@@ -14,6 +14,21 @@ const listedCoordinator = (workspace: WorkspaceResult, id: ThreadId) => {
   return thread && !isWorker(thread) && !thread.starting ? thread : undefined
 }
 
+const projectThread = (
+  workspace: WorkspaceResult,
+  state: AppModel,
+  from: ThreadId,
+  id: ThreadId,
+) => {
+  const target = listedCoordinator(workspace, id)
+
+  return target &&
+    !deletingThread(state.threadChanges, id) &&
+    listedCoordinator(workspace, from)?.project === target.project
+    ? target
+    : undefined
+}
+
 export const linkedThread = (
   workspace: WorkspaceResult,
   state: AppModel,
@@ -29,28 +44,27 @@ export const linkedThread = (
     return
   }
 
-  const target = listedCoordinator(workspace, id)
+  const target = projectThread(workspace, state, from, id)
 
-  if (
-    !target ||
-    deletingThread(state.threadChanges, id) ||
-    listedCoordinator(workspace, from)?.project !== target.project
-  ) {
-    return
-  }
-
-  return { title: target.title, archived: isArchived(target, state.archives[id]) }
+  return target && { archived: isArchived(target, state.archives[id]) }
 }
 
 export const threadLinks =
   (workspace: WorkspaceResult, state: AppModel, from: ThreadId) => (id: ThreadId) => {
-    const target = linkedThread(workspace, state, from, id)
+    const target = projectThread(workspace, state, from, id)
 
     if (!target) {
       return undefined
     }
 
-    return target.archived
-      ? { title: target.title }
-      : { title: target.title, picked: AppMessage.PickedThread({ id, from }) }
+    const { title, status } = target
+    const archived = isArchived(target, state.archives[id])
+    const reachable = !archived && linkedThread(workspace, state, from, id) !== undefined
+
+    return {
+      title,
+      status,
+      archived,
+      ...(reachable && { picked: AppMessage.PickedThread({ id, from }) }),
+    }
   }
