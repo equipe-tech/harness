@@ -14,6 +14,8 @@ export type GitHubSegment =
 
 const memoBudget = 400_000
 
+const tableCellLimit = 5000
+
 const fencedCode =
   /^[ \t>]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?)??(?:\n[ \t>]*\1[`~]*[ \t]*$|(?![\s\S]))/gmu
 
@@ -87,12 +89,12 @@ const inlineMarkdown = (text: string) =>
       linkMarkdown(tag, label),
     )
     .replaceAll(
-      /[ \t]*<h([1-6])(?:\s[^<>]*)?>([\s\S]*?)<\/h\1>/giu,
+      /(?<![ \t])[ \t]*<h([1-6])(?:\s[^<>]*)?>([\s\S]*?)<\/h\1>/giu,
       (_, level: string, title: string) =>
         `\n\n${'#'.repeat(Number(level))} ${title.trim().replaceAll(/\s+/gu, ' ')}\n\n`,
     )
 
-const lineBreak = /[ \t]*<br\s*\/?>[ \t]*/giu
+const lineBreak = /(?<![ \t])[ \t]*<br\s*\/?>[ \t]*/giu
 
 const cellMarkdown = (cell: string, { restore }: Held) =>
   restore(
@@ -125,6 +127,13 @@ const tableMarkdown = (table: string, held: Held) => {
   }
 
   const width = Math.max(1, ...rows.map(({ cells }) => cells.length))
+
+  if (width * rows.length > tableCellLimit) {
+    return rows
+      .map(({ cells }) => cells.map((cell) => cellMarkdown(cell, held)).join(' · '))
+      .join('\n\n')
+  }
+
   const empty = Array.from({ length: width }, () => '')
 
   const lines = rows.map(({ cells }) =>
@@ -139,13 +148,13 @@ const tableMarkdown = (table: string, held: Held) => {
 const blockMarkdown = (text: string, held: Held) =>
   text
     .replaceAll(
-      /[ \t]*<table\b[^<>]*>([\s\S]*?)<\/table>/giu,
+      /(?<![ \t])[ \t]*<table\b[^<>]*>([\s\S]*?)<\/table>/giu,
       (_, table: string) => `\n\n${tableMarkdown(table, held)}\n\n`,
     )
-    .replaceAll(/[ \t]*<li(?:\s[^<>]*)?>\s*/giu, '\n- ')
+    .replaceAll(/(?<![ \t])[ \t]*<li(?:\s[^<>]*)?>\s*/giu, '\n- ')
     .replaceAll(/<\/li>/giu, '')
     .replaceAll(/<\/p>/giu, '\n\n')
-    .replaceAll(/[ \t]*<hr\s*\/?>/giu, '\n\n---\n\n')
+    .replaceAll(/(?<![ \t])[ \t]*<hr\s*\/?>/giu, '\n\n---\n\n')
     .replaceAll(layoutTags, '')
     .replaceAll(lineBreak, '  \n')
 

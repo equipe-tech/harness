@@ -60,6 +60,23 @@ test('turns an HTML table into a Markdown table with its links and line breaks',
   ])
 })
 
+test('keeps the size of an uneven HTML table in proportion to its source', () => {
+  const source =
+    '<table><tr>' + '<td>wide'.repeat(1000) + '</tr>' + '<tr><td>tail'.repeat(1000) + '</table>'
+
+  const [segment, ...rest] = githubMarkdown(source)
+
+  expect(rest).toEqual([])
+
+  const text = segment?._tag === 'Markdown' ? segment.text : ''
+
+  expect(text.match(/wide/gu)).toHaveLength(1000)
+
+  expect(text.match(/tail/gu)).toHaveLength(1000)
+
+  expect(text.length).toBeLessThan(2 * source.length)
+})
+
 test.each([
   [finding, 'P1 · Recheck the input'],
   ['> [!NOTE]\n> Track this run.\n\n`tests` Two findings.', 'tests Two findings.'],
