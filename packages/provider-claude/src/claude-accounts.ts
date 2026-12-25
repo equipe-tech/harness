@@ -292,7 +292,10 @@ export const makeClaudeAccounts = Effect.fnUntraced(function* (
         return
       }
 
-      const used = (yield* fs.readDirectory(pending)).length > 0
+      const used = yield* fs.readDirectory(pending).pipe(
+        Effect.map((entries) => entries.length > 0),
+        Effect.orElseSucceed(() => true),
+      )
 
       const signedIn =
         used &&

@@ -47,7 +47,10 @@ const runClaude = (args: ReadonlyArray<string>, directory: string) =>
         ),
         stdio: ['inherit', 'inherit', 'inherit'],
       }).exited,
-    catch: () => unavailable('Could not start claude. Check that the CLI is installed.'),
+    catch: (cause) =>
+      unavailable(
+        `Could not start claude. ${cause instanceof Error ? cause.message : 'Check that the CLI is installed.'}`,
+      ),
   })
 
 const list = (accounts: ClaudeAccounts) =>

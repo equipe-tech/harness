@@ -63,7 +63,7 @@ test('add exits with an error when the Claude sign-in is cancelled', () => {
 test('add names the missing CLI and leaves no directory behind', () => {
   expect(missing).toEqual({
     exitCode: 1,
-    stderr: 'Could not start claude. Check that the CLI is installed.\n',
+    stderr: 'Could not start claude. Executable not found in $PATH: "claude"\n',
     directories: [],
   })
 })
