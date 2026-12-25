@@ -37,7 +37,7 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern:
-      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)|dev\/scripts\/(?:source-files|workspace-packages))\.ts$/u,
+      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)|dev\/scripts\/workspace-packages)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -152,7 +152,13 @@ const workspaceModuleLiteral =
 
 const siblingModuleLiteral = /['"`]([^'"`\s/]+\.[cm]?[jt]sx?)['"`]/gu
 
-const resolveImport = workspaceResolver(await readWorkspacePackages(root))
+let resolver: ReturnType<typeof workspaceResolver> | undefined
+
+const resolveImport = (path: string, specifier: string) => {
+  resolver ??= workspaceResolver(readWorkspacePackages(root))
+
+  return resolver(path, specifier)
+}
 
 const explicitDependencies = new Map<string, ReadonlyArray<string>>([
   ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],

@@ -190,7 +190,7 @@ if (import.meta.main) {
     '{dev,scripts}/**/*.ts',
   ])
 
-  const packages = await readWorkspacePackages(root)
+  const packages = readWorkspacePackages(root)
 
   const findings = unimported({ files, packages })
 

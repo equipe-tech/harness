@@ -1,17 +1,19 @@
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { Schema } from 'effect'
+import { Glob } from 'bun'
+import { Effect, Schema } from 'effect'
 
-import { readSourceFiles } from './source-files.ts'
+const Entries = Schema.Record(Schema.String, Schema.String)
 
-const Versions = Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+const PlainPaths = Entries.pipe(Schema.catchDecoding(() => Effect.succeedSome({})))
 
 const PackageManifest = Schema.Struct({
   name: Schema.String,
-  exports: Versions,
-  imports: Versions,
-  dependencies: Versions,
-  devDependencies: Versions,
+  exports: Schema.optionalKey(PlainPaths),
+  imports: Schema.optionalKey(PlainPaths),
+  dependencies: Schema.optionalKey(Entries),
+  devDependencies: Schema.optionalKey(Entries),
 })
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest))
@@ -21,12 +23,10 @@ export type WorkspacePackage = {
   readonly manifest: typeof PackageManifest.Type
 }
 
-export const readWorkspacePackages = async (
-  root: string,
-): Promise<ReadonlyArray<WorkspacePackage>> =>
-  (await readSourceFiles(root, ['{apps,packages}/*/package.json'])).map(({ path, text }) => ({
+export const readWorkspacePackages = (root: string): ReadonlyArray<WorkspacePackage> =>
+  [...new Glob('{apps,packages}/*/package.json').scanSync({ cwd: root })].sort().map((path) => ({
     directory: dirname(path),
-    manifest: decodeManifest(text),
+    manifest: decodeManifest(readFileSync(join(root, path), 'utf8')),
   }))
 
 const pattern = (entries: Record<string, string> | undefined, key: string) => {
@@ -56,7 +56,9 @@ export const workspaceResolver =
       return home === undefined || target === undefined ? undefined : join(home.directory, target)
     }
 
-    const home = packages.find(({ manifest }) => specifier.startsWith(`${manifest.name}/`))
+    const home = packages.find(
+      ({ manifest }) => specifier === manifest.name || specifier.startsWith(`${manifest.name}/`),
+    )
 
     const target = pattern(
       home?.manifest.exports,
