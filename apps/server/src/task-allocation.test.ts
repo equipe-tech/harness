@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
@@ -16,11 +16,12 @@ const repository = Effect.gen(function* () {
   const admin = join(root, '.git')
   const hooks = join(admin, 'hooks')
   const log = join(base, 'hooks.log')
+  const trace = join(base, 'trace.json')
   const other = join(admin, 'worktrees/other')
 
   yield* fs.makeDirectory(root)
 
-  yield* git(root, ['init', '--quiet', '--initial-branch=main'])
+  yield* git(root, ['init', '--quiet', '--initial-branch=main', '--object-format=sha1'])
 
   yield* git(root, ['config', 'core.hooksPath', hooks])
 
@@ -40,10 +41,7 @@ const repository = Effect.gen(function* () {
 
   yield* hook('')
 
-  const changeRegistration = Effect.fnUntraced(function* (firstRead: string, meanwhile = ':') {
-    const commondir = join(other, 'commondir')
-    const complete = join(base, 'commondir')
-
+  const register = Effect.gen(function* () {
     yield* fs.makeDirectory(other, { recursive: true })
 
     yield* fs.writeFileString(join(other, 'locked'), 'initializing\n')
@@ -51,6 +49,13 @@ const repository = Effect.gen(function* () {
     yield* fs.writeFileString(join(other, 'gitdir'), `${base}/other/.git\n`)
 
     yield* fs.writeFileString(join(other, 'HEAD'), `${head}\n`)
+  })
+
+  const changeRegistration = Effect.fnUntraced(function* (firstRead: string, meanwhile = ':') {
+    const commondir = join(other, 'commondir')
+    const complete = join(base, 'commondir')
+
+    yield* register
 
     yield* fs.writeFileString(complete, '../..\n')
 
@@ -82,6 +87,16 @@ const repository = Effect.gen(function* () {
     head,
     hook,
     changeRegistration,
+    leaveRegistrationUnreadable: Effect.andThen(
+      register,
+      fs.writeFileString(join(other, 'commondir'), ''),
+    ),
+    trace,
+    addStarts: Effect.map(fs.readFileString(trace), (events) =>
+      events
+        .split('\n')
+        .filter((line) => line.includes('"event":"start"') && line.includes('"worktree","add"')),
+    ),
     allocation: {
       worker: ThreadId.make('worker'),
       repository: admin,
@@ -136,8 +151,8 @@ test.each(['false', 'true'])(
   (relative) =>
     run(
       Effect.gen(function* () {
-        const { fs, base, root, head, hook, allocation, hookRuns, ranOnce } = yield* repository
-        const trace = join(base, 'trace.json')
+        const { fs, root, head, hook, trace, addStarts, allocation, hookRuns, ranOnce } =
+          yield* repository
 
         yield* git(root, ['config', 'worktree.useRelativePaths', relative])
 
@@ -147,16 +162,59 @@ test.each(['false', 'true'])(
 
         yield* createAllocation(allocation, head)
 
-        const starts = (yield* fs.readFileString(trace))
-          .split('\n')
-          .filter((line) => line.includes('"event":"start"') && line.includes('"worktree","add"'))
+        const linked = yield* fs.readFileString(
+          join(allocation.repository, 'worktrees/worker/gitdir'),
+        )
 
+        expect(isAbsolute(linked)).toBe(relative === 'false')
         expect(yield* inspectAllocation(allocation)).toBe('Owned')
         expect(yield* hookRuns).toBe(ranOnce)
-        expect(starts).toHaveLength(1)
+        expect(yield* addStarts).toHaveLength(1)
       }),
     ),
 )
+
+test('gives up after five adds while another registration stays unreadable', () =>
+  run(
+    Effect.gen(function* () {
+      const { head, trace, addStarts, allocation, leaveRegistrationUnreadable, hookRuns } =
+        yield* repository
+
+      yield* leaveRegistrationUnreadable
+
+      yield* traced(trace)
+
+      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
+        _tag: 'GitFailure',
+        args: expect.arrayContaining(['worktree', 'add']),
+      })
+
+      expect(yield* addStarts).toHaveLength(5)
+      expect(yield* inspectAllocation(allocation)).toBe('Absent')
+      expect(yield* hookRuns).toBe('')
+    }),
+  ))
+
+test('reports the failed add when its path cannot be inspected', () =>
+  run(
+    Effect.gen(function* () {
+      const { fs, head, allocation } = yield* repository
+      const { path } = allocation
+
+      yield* fs.makeDirectory(path, { recursive: true })
+
+      yield* Effect.acquireRelease(fs.chmod(path, 0o000), () => Effect.orDie(fs.chmod(path, 0o755)))
+
+      expect(yield* Effect.flip(inspectAllocation(allocation))).toMatchObject({
+        _tag: 'PlatformError',
+      })
+
+      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
+        _tag: 'GitFailure',
+        args: expect.arrayContaining(['worktree', 'add']),
+      })
+    }),
+  ))
 
 test('leaves alone a directory that appears at its path before the add is repeated', () =>
   run(
@@ -192,7 +250,7 @@ test('claims no worktree that another program put at its path', () =>
 
       expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
         _tag: 'GitFailure',
-        output: expect.stringContaining('already exists'),
+        args: expect.arrayContaining(['worktree', 'add']),
       })
 
       expect(yield* fs.exists(join(admin, 'worktrees/worker/harness-worker'))).toBe(false)

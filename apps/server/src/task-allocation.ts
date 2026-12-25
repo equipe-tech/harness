@@ -78,6 +78,10 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
   const { worker, repository, path } = allocation
   const fs = yield* FileSystem.FileSystem
 
+  const verified = inspectAllocation(allocation).pipe(
+    Effect.orElseSucceed(() => 'Foreign' as const),
+  )
+
   yield* git(repository, [
     'worktree',
     'add',
@@ -93,11 +97,11 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
       times: registrationReads - 1,
       while: ({ output }) =>
         changingRegistration.test(output)
-          ? Effect.map(inspectAllocation(allocation), (state) => state === 'Absent')
+          ? Effect.map(verified, (state) => state === 'Absent')
           : Effect.succeed(false),
     }),
     Effect.catch((error) =>
-      Effect.flatMap(inspectAllocation(allocation), (state) =>
+      Effect.flatMap(verified, (state) =>
         state === 'Unfinished'
           ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
           : Effect.fail(error),
