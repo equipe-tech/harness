@@ -1,15 +1,13 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { AttachmentId } from '@harness/contracts/input-attachment'
-import { WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { BrowserHost } from 'effect/ui/html'
 
 import { App } from './App.ts'
-import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
@@ -30,20 +28,11 @@ const thread: ThreadDetail = {
   imageInput: true,
 }
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'GetThread' ||
-      rpc._tag === 'GetProviderUsage' ||
-      rpc._tag === 'MarkThreadRead' ||
-      rpc._tag === 'UploadAttachment',
-  ),
-)
+const requests = workspaceRequests('GetProviderUsage', 'MarkThreadRead', 'UploadAttachment')
 
 const client = workspaceHttp(requests).pipe(
   Layer.provide(
     requests.toLayer({
-      GetThread: () => Effect.succeed(thread),
       GetProviderUsage: () => Effect.succeed({ accounts: [] }),
       MarkThreadRead: () => Effect.void,
       UploadAttachment: ({ name, bytes }) =>

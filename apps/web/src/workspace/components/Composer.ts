@@ -363,7 +363,7 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
     submit: undefined,
     raised: [
       chipEditor(h, {
-        message: { text: thread.draft ?? '', mentions: [] },
+        message: { text: '', mentions: [] },
         placeholder: '',
         readOnly: true,
         edit: undefined,

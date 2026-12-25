@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { RpcGroup } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
@@ -14,7 +13,7 @@ import { TestHost } from 'effect/ui/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { button } from './projects/components/project-dialog-play.test-utils.ts'
-import { workspaceHttp, workspaceProtocol } from './workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { WorkspaceWatch, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -41,15 +40,7 @@ const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const send = button('Send message')
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
-const requests = RpcGroup.make(
-  ...Array.from(WorkspaceRpc.requests.values()).filter(
-    (rpc) =>
-      rpc._tag === 'MarkThreadRead' ||
-      rpc._tag === 'GetThread' ||
-      rpc._tag === 'GetProviderUsage' ||
-      rpc._tag === 'GetNewChat',
-  ),
-)
+const requests = workspaceRequests('MarkThreadRead', 'GetThread', 'GetProviderUsage', 'GetNewChat')
 
 const host = Layer.effect(
   TestHost.TestHost,

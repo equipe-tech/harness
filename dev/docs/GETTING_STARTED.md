@@ -32,7 +32,7 @@ bun link --cwd apps/cli
 Make sure Bun's global bin directory is on `PATH`. To use the default Codex model, sign in from the Harness checkout:
 
 ```bash
-bun run packages/provider-codex/scripts/sign-in.ts
+bun run packages/provider-codex/scripts/sign-in.ts sign-in
 ```
 
 Start the local server and leave it running:

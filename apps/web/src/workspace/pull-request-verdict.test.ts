@@ -9,33 +9,10 @@ import type {
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 import { pullRequestVerdict } from './pull-request-verdict.ts'
-import { layer, linked } from './pull-request.test-utils.ts'
+import { layer, linked, pullRequestDetail } from './pull-request.test-utils.ts'
 
 const now = 10_000_000
 const minute = 60_000
-
-const detailOf = (
-  { pullRequest }: LinkedPullRequest,
-  change: Partial<PullRequestDetail>,
-): PullRequestDetail => ({
-  pullRequest,
-  author: 'nothingrotf',
-  createdAt: 0,
-  body: '',
-  ended: null,
-  behindBy: 0,
-  reviewers: [],
-  suggested: [],
-  comments: 0,
-  openConversations: 0,
-  activity: [],
-  omitted: false,
-  autoMerge: null,
-  canAutoMerge: false,
-  canReopen: false,
-  canDeleteBranch: false,
-  ...change,
-})
 
 const seen = (
   change: Partial<PullRequest>,
@@ -56,7 +33,7 @@ const seen = (
   const { title, note, steps } = pullRequestVerdict({
     linked: subject,
     owned,
-    detail: detailOf(subject, detail),
+    detail: pullRequestDetail(subject, detail),
     hold,
     repository: { owner: 'acme', name: 'app' },
     merging: false,

@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { ByteSize, Context, Data, Effect, FileSystem, Layer, Option, Result } from 'effect'
 import type { PlatformError } from 'effect'
 
@@ -14,6 +15,21 @@ export const RetainToolOutput = Context.Reference<
 >('@harness/agent-loop/RetainToolOutput', { defaultValue: () => undefined })
 
 export const toolOutputLimit = 50 * 1024
+
+export const textOf = (outcome: ToolOutcome) => {
+  if (outcome._tag === 'Failed') {
+    return outcome.message
+  }
+
+  return outcome._tag === 'Completed' && typeof outcome.content === 'string'
+    ? outcome.content
+    : undefined
+}
+
+export const replaceText = (outcome: ToolOutcome, text: string): ToolOutcome =>
+  outcome._tag === 'Completed'
+    ? { _tag: 'Completed', content: text }
+    : { _tag: 'Failed', message: text }
 
 const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
@@ -244,9 +260,13 @@ export class ToolOutputSpill extends Context.Service<
             ),
           )
 
-          yield* fs.open(path, { mode: 0o600, flag: 'wx', noFollow: true }).pipe(
+          const pending = join(directory, `${crypto.randomUUID()}.tmp`)
+
+          yield* fs.open(pending, { mode: 0o600, flag: 'wx', noFollow: true }).pipe(
             Effect.flatMap((file) => file.writeAll(bytes)),
             Effect.scoped,
+            Effect.andThen(fs.rename(pending, path)),
+            Effect.onError(() => Effect.ignore(fs.remove(pending))),
           )
 
           return path
@@ -282,14 +302,9 @@ export class ToolOutputSpill extends Context.Service<
         })
 
         const project: ToolOutcomeProjection = Effect.fnUntraced(function* (outcome, identity) {
-          const value =
-            outcome._tag === 'Completed'
-              ? outcome.content
-              : outcome._tag === 'Failed'
-                ? outcome.message
-                : undefined
+          const value = textOf(outcome)
 
-          if (typeof value !== 'string' || Buffer.byteLength(value) <= toolOutputLimit) {
+          if (value === undefined || Buffer.byteLength(value) <= toolOutputLimit) {
             return outcome
           }
 
@@ -300,9 +315,7 @@ export class ToolOutputSpill extends Context.Service<
             truncated: false,
           })
 
-          return outcome._tag === 'Completed'
-            ? { _tag: 'Completed', content: preview }
-            : { _tag: 'Failed', message: preview }
+          return replaceText(outcome, preview)
         })
 
         return { project, render, purge }

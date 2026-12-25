@@ -31,8 +31,6 @@ const defaultYieldMs = 10_000
 const defaultMaxTokens = 10_000
 const observationLimitMs = 300_000
 
-const SafeNatural = Schema.Natural.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
-
 const grammar = String.raw`
 start: pragma_source | SOURCE
 pragma_source: PRAGMA_LINE NEWLINE SOURCE
@@ -42,7 +40,7 @@ NEWLINE: /\r?\n/
 SOURCE: /[\s\S]+/
 `
 
-const maxTokens = Schema.optionalKey(Schema.NullOr(SafeNatural))
+const maxTokens = Schema.optionalKey(Schema.NullOr(Schema.Natural))
 
 const observationTime = (yieldMs: number | null | undefined) =>
   Math.min(yieldMs ?? defaultYieldMs, observationLimitMs)
@@ -52,8 +50,8 @@ const ExecInput = Schema.Struct({
 })
 
 const WaitInput = Schema.Struct({
-  cell_id: CellId,
-  yield_time_ms: Schema.optionalKey(SafeNatural),
+  cell_id: CellId.annotate({ description: 'Cell ID copied from a previous exec or wait result.' }),
+  yield_time_ms: Schema.optionalKey(Schema.Natural),
   max_tokens: maxTokens,
   resume: Schema.optionalKey(Schema.Boolean),
   replay_code: Schema.optionalKey(ExecInput.fields.code),
@@ -63,7 +61,7 @@ const WaitInput = Schema.Struct({
 const decodeOptions = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
-      yield_time_ms: Schema.optionalKey(Schema.NullOr(SafeNatural)),
+      yield_time_ms: Schema.optionalKey(Schema.NullOr(Schema.Natural)),
       max_output_tokens: maxTokens,
       durable: Schema.optionalKey(Schema.Boolean),
     }),
@@ -182,7 +180,7 @@ const present = (
 const wait = compileTool({
   name: waitToolName,
   description:
-    'New output or same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
+    'Continue a script that a previous exec result reported as still running or suspended, using the cell ID in that result. Never call it in the same response as its exec: a script that finishes without suspending has no cell. Returns new output, or the same ID on yield (default 10s, 10000 tokens). terminate stops the cell and pending calls, returning remaining output. Offline: resume suspension or replay_code over saved reads after restart. Check outcomes before retrying.',
   inputSchema: WaitInput,
   lockMode: 'none',
   yieldOnStop: true,
@@ -237,7 +235,7 @@ export const codeModeCatalog = (
   const operations = catalogFileOperations(names)
 
   const workTools = (registry: ToolRegistry['Service']) =>
-    ToolRegistry.of({
+    ({
       definitions: work,
       fileOperations: operations(registry),
       get: (name) => {
@@ -247,7 +245,7 @@ export const codeModeCatalog = (
 
         return coordinationNames.has(name) ? nested.get(name) : registry.get(name)
       },
-    })
+    }) satisfies ToolRegistry['Service']
 
   const directCallError = (name: string) =>
     names.has(name)

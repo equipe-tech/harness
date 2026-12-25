@@ -1,6 +1,8 @@
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 
 import { Config, Data, Effect, FileSystem, Option } from 'effect'
+
+import { spawnGit } from './git-executable.ts'
 
 class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
   readonly file: string
@@ -32,31 +34,17 @@ const mayHaveRepository = (fs: FileSystem.FileSystem, cwd: string) =>
     }
   }).pipe(Effect.orElseSucceed(() => true))
 
-const gitCommandOutput = (command: Array<string>, cwd: string) =>
+const gitRoot = (cwd: string) =>
   Effect.tryPromise(async () => {
-    const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'ignore' })
+    const child = spawnGit(['rev-parse', '--show-toplevel'], {
+      cwd,
+      stdout: 'pipe',
+      stderr: 'ignore',
+    })
 
     const [code, output] = await Promise.all([child.exited, child.stdout.text()])
 
-    return code === 0 ? output.replace(/\n$/u, '') : undefined
-  })
-
-const appleGit = gitCommandOutput(['/usr/bin/xcrun', '--find', 'git'], '/').pipe(
-  Effect.map((path) => (path !== undefined && isAbsolute(path) ? path : 'git')),
-  Effect.orElseSucceed(() => 'git'),
-)
-
-const gitRoot = (cwd: string, systemGit: Effect.Effect<string>) =>
-  Effect.gen(function* () {
-    const shim = process.platform === 'darwin' && Bun.which('git', { cwd }) === '/usr/bin/git'
-    const binary = shim ? yield* systemGit : 'git'
-    const root = (path: string) => gitCommandOutput([path, 'rev-parse', '--show-toplevel'], cwd)
-
-    const output = yield* root(binary).pipe(
-      Effect.catch((error) => (binary === 'git' ? Effect.fail(error) : root('git'))),
-    )
-
-    return output ?? cwd
+    return code === 0 ? output.replace(/\n$/u, '') : cwd
   }).pipe(Effect.orElseSucceed(() => cwd))
 
 const instructionsFile = (fs: FileSystem.FileSystem, file: string, heading: string) =>
@@ -76,7 +64,6 @@ export const personalInstructions = (home: string) =>
 
 export const makeProjectPrompt = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
-  const systemGit = yield* Effect.cached(appleGit)
 
   const configured = yield* Config.all([
     Config.option(Config.String('GIT_DIR')),
@@ -90,7 +77,7 @@ export const makeProjectPrompt = Effect.gen(function* () {
     const physical = yield* Effect.option(fs.realPath(cwd))
     const real = Option.getOrElse(physical, () => cwd)
     const checkGit = configured || Option.isNone(physical) || (yield* mayHaveRepository(fs, real))
-    const root = checkGit ? yield* gitRoot(real, systemGit) : real
+    const root = checkGit ? yield* gitRoot(real) : real
     const directories = relative(root, real).split(sep).filter(Boolean)
 
     const paths = [

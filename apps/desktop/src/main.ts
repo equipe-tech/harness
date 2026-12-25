@@ -124,14 +124,6 @@ const openWindow = () => {
     contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
   }
 
-  const connected = () => {
-    connecting = false
-
-    if (!smoke && !closing && !window.isDestroyed()) {
-      deadline.end()
-    }
-  }
-
   contents.once('render-process-gone', fail)
 
   if (smoke) {
@@ -351,18 +343,21 @@ const openWindow = () => {
         request(action)
       }
     },
-    connect: async (connection) => {
-      await connect(connection)
-
-      connected()
+    connect,
+    connected: (error) => {
+      connecting = false
 
       pending = false
+
+      if (!smoke) {
+        deadline.end()
+      }
 
       if (!window.isDestroyed()) {
         window.setProgressBar(-1)
 
-        if (connection.error) {
-          dialog.showErrorBox('Could not change the Harness service', connection.error)
+        if (error) {
+          dialog.showErrorBox('Could not change the Harness service', error)
         }
       }
     },

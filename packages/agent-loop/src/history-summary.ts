@@ -11,6 +11,7 @@ import {
 } from './event-text.ts'
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
+import { definedCall } from './instruction-paths.ts'
 import { recallResults } from './recall-records.ts'
 import { retainedSessions, runNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
@@ -81,38 +82,22 @@ const responseEntries = (events: ReadonlyArray<ThreadEvent>) => {
   const calls = new Map<string, ToolCall>()
 
   for (const event of events) {
-    if (event._tag === 'ToolCallStarted' && event.nested) {
-      const { name, arguments: input, cellId } = event.nested
+    let entry = event.sequence
 
-      calls.set(callKey(event.runId, event.toolCallId, cellId), {
-        name,
-        arguments: input,
-        nested: true,
-        entry: event.sequence,
-      })
+    if (
+      event._tag === 'ItemCompleted' &&
+      event.item._tag !== 'UserMessage' &&
+      event.item._tag !== 'ToolResult'
+    ) {
+      entry = responses.get(event.responseId) ?? entry
+
+      responses.set(event.responseId, entry)
     }
 
-    if (event._tag !== 'ItemCompleted') {
-      continue
-    }
+    const defined = definedCall(event)
 
-    const { item, responseId, runId, sequence } = event
-
-    if (item._tag === 'UserMessage' || item._tag === 'ToolResult') {
-      continue
-    }
-
-    const entry = responses.get(responseId) ?? sequence
-
-    responses.set(responseId, entry)
-
-    if (item._tag === 'ToolCall') {
-      calls.set(callKey(runId, item.toolCallId), {
-        name: item.name,
-        arguments: item.arguments,
-        nested: false,
-        entry,
-      })
+    if (defined) {
+      calls.set(defined[0], { ...defined[1], entry })
     }
   }
 

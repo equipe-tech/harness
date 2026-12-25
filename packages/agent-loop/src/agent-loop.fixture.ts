@@ -16,6 +16,7 @@ import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { defineTool, ToolFailure, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 import type { Tool, ToolLockMode } from './tool-registry.ts'
+import { taskInputId } from './worker-input-id.ts'
 
 export const thread = ThreadId.make('thread')
 
@@ -131,6 +132,41 @@ export const loopScenario = <A, E>(
 export const runWithLoop = <A, E>(...args: Parameters<typeof loopScenario<A, E>>) =>
   Effect.runPromise(loopScenario(...args).pipe(Effect.timeout('30 seconds')))
 
+export const runAndRead = Effect.gen(function* () {
+  const loop = yield* AgentLoop
+  const store = yield* ThreadStore
+
+  yield* loop.run(thread)
+
+  return yield* store.read(thread)
+})
+
+export const submitAndRead = (text: string) =>
+  Effect.flatMap(AgentLoop, (loop) => loop.submit(thread, text, 'Interrupt')).pipe(
+    Effect.andThen(runAndRead),
+  )
+
+export const runTask = Effect.fnUntraced(function* (worker: ThreadId, call: string, text: string) {
+  const loop = yield* AgentLoop
+
+  yield* loop.submit(worker, text, 'Interrupt', taskInputId(ToolCallId.make(call)))
+
+  yield* loop.run(worker)
+})
+
+export const runWithDelegation = <A, E, R>(
+  provider: ReturnType<typeof scriptedProvider>,
+  delegation: Layer.Layer<R>,
+  program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
+  tools: ReadonlyArray<Tool> = [],
+  store?: Parameters<typeof loopLayer>[2],
+) =>
+  program.pipe(
+    Effect.provide(loopLayer(provider.layer, tools, store).pipe(Layer.provide(delegation))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
 export const testTool = (
   name: string,
   options: {
@@ -167,6 +203,16 @@ export const responseEnded = (
   unfinished,
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 })
+
+export const answer =
+  (...texts: ReadonlyArray<string>) =>
+  () =>
+    Stream.make(...texts.map(assistantText), responseEnded())
+
+export const calls =
+  (...events: ReadonlyArray<() => ProviderEvent>) =>
+  () =>
+    Stream.make(...events.map((event) => event()), responseEnded('ToolUse'))
 
 export const stop = () => Stream.make(responseEnded())
 

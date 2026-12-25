@@ -27,7 +27,7 @@ export const storedThreadDeletions = (
   sql: SqlClient.SqlClient,
   purge: ToolOutputSpill['Service']['purge'],
 ) => {
-  const { ensureEditable } = storedThreadSettings(sql)
+  const { ensureEditable, hasEvents } = storedThreadSettings(sql)
 
   const pendingDiscards = SqlSchema.findAll({
     Request: Schema.Void,
@@ -36,16 +36,12 @@ export const storedThreadDeletions = (
       sql`SELECT path, project, losses, revision FROM discarded_worktrees ORDER BY path`,
   })
 
-  const eventTable = sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`.pipe(
-    Effect.map((rows) => rows.length > 0),
-  )
-
   const snapshot = SqlSchema.findAll({
     Request: ThreadId,
     Result: Member,
     execute: (id) =>
       Effect.gen(function* () {
-        const latest = (yield* eventTable)
+        const latest = (yield* hasEvents)
           ? sql`(SELECT MAX(sequence) FROM thread_events WHERE thread_id = threads.id)`
           : sql`0`
 

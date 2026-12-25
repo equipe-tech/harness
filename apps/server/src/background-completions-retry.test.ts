@@ -4,11 +4,7 @@ import { expect, test } from 'bun:test'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import {
-  ThreadCatalog,
-  threadCatalogLayer,
-  withThreadLock,
-} from '@harness/thread-runtime/thread-runtime'
+import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Array as Arr, Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -19,7 +15,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
-import { pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
 const nextRetry = TestClock.testClockWith((clock) =>
@@ -43,15 +39,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const { database, cwd, id } = yield* threadProject
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
 
-      const other = yield* ThreadCatalog.use((catalog) =>
-        catalog.create({
-          cwd,
-          systemPrompt: 'Fixture',
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        }),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
+      const other = yield* createThread(database, cwd)
 
       const sessions = yield* CommandSessions
       const resumed = yield* Queue.unbounded<ThreadId>()

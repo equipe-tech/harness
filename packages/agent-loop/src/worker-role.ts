@@ -136,9 +136,7 @@ export const workerPrompt = (role?: WorkerRole) =>
     '# Worker',
     workerBrief,
     role?.readOnly ? undefined : workerWaitRule,
-    role && (role.readOnly || role.instructions !== undefined)
-      ? `# Worker role: ${role.name}`
-      : undefined,
+    role && `# Worker role: ${role.name}`,
     role?.instructions,
     role?.readOnly ? readOnlyNotice : undefined,
   ]

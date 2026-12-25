@@ -17,7 +17,10 @@ test('only a newer stable release can be downloaded', () => {
 
 const offer = { version: '1.3.0', releaseNotes: '- Faster', releaseUrl: 'https://example.test' }
 
-const recorder = (overrides: Partial<Parameters<typeof stableUpdates>[0]> = {}) => {
+const recorder = (
+  overrides: Partial<Parameters<typeof stableUpdates>[0]> = {},
+  answer = () => Promise.resolve(true),
+) => {
   const events: Array<string> = []
   const workspace = { owned: true }
 
@@ -28,7 +31,7 @@ const recorder = (overrides: Partial<Parameters<typeof stableUpdates>[0]> = {}) 
     confirm: (version: string, runs: number | null) => {
       events.push(`confirm ${version} ${runs}`)
 
-      return Promise.resolve(true)
+      return answer()
     },
     install: (version: string) => events.push(`install ${version}`),
     report: (status: string) => events.push(status),
@@ -92,13 +95,7 @@ test('a background download reports progress and a joined menu check offers it o
 test('Later keeps the download ready and a second request can install it', async () => {
   let accept = false
 
-  const { events, host } = recorder({
-    confirm: (version, runs) => {
-      events.push(`confirm ${version} ${runs}`)
-
-      return Promise.resolve(accept)
-    },
-  })
+  const { events, host } = recorder({}, () => Promise.resolve(accept))
 
   const updates = stableUpdates(host, '1.2.3', null)
 
@@ -123,14 +120,7 @@ test('a replacement workspace with the same ownership requires fresh restart con
   let active = { owned: true }
   let choice = Promise.withResolvers<boolean>()
 
-  const { events, host } = recorder({
-    workspace: () => active,
-    confirm: (version, runs) => {
-      events.push(`confirm ${version} ${runs}`)
-
-      return choice.promise
-    },
-  })
+  const { events, host } = recorder({ workspace: () => active }, () => choice.promise)
 
   const updates = stableUpdates(host, '1.2.3', null)
 
@@ -162,13 +152,7 @@ test('a replacement workspace with the same ownership requires fresh restart con
 test('a second install request does not open another confirmation', async () => {
   const choice = Promise.withResolvers<boolean>()
 
-  const { events, host } = recorder({
-    confirm: (version, runs) => {
-      events.push(`confirm ${version} ${runs}`)
-
-      return choice.promise
-    },
-  })
+  const { events, host } = recorder({}, () => choice.promise)
 
   const updates = stableUpdates(host, '1.2.3', null)
 

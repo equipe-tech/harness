@@ -1,83 +1,17 @@
-import { Cache, Data, Deferred, Duration, Effect, Exit, Option, Schema } from 'effect'
+import { Cache, Duration, Effect, Exit, Option, Schema } from 'effect'
 
+import { makeWorkerConnection } from '../worker-connection.ts'
+import type { RequestWorker } from '../worker-connection.ts'
 import type { DitherRequest, DitherSettings } from './background-dither.ts'
 
 const workerPath = '/dither-worker.js'
 
-const renderLimit = '10 seconds'
-
-class DitherUnavailable extends Data.TaggedError('DitherUnavailable') {}
-
-type RenderWorker = EventTarget & {
-  readonly postMessage: (request: typeof DitherRequest.Type, transfer: [MessagePort]) => void
-  readonly terminate: () => void
-}
-
 const isBlob = Schema.is(Schema.instanceOf(Blob))
 
-const render = (worker: RenderWorker, request: typeof DitherRequest.Type) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => new MessageChannel()),
-    ({ port1, port2 }) =>
-      Effect.callback<Blob, DitherUnavailable>((resume) => {
-        const failed = () => resume(Effect.fail(new DitherUnavailable()))
+const isPng = (data: unknown): data is Blob => isBlob(data) && data.type === 'image/png'
 
-        port1.onmessage = ({ data }: MessageEvent<unknown>) =>
-          isBlob(data) && data.type === 'image/png' ? resume(Effect.succeed(data)) : failed()
-
-        port1.onmessageerror = failed
-
-        try {
-          worker.postMessage(request, [port2])
-        } catch {
-          failed()
-        }
-      }),
-    ({ port1, port2 }) =>
-      Effect.sync(() => {
-        port1.close()
-
-        port2.close()
-      }),
-  )
-
-export const makeDitheredImage = (start: () => RenderWorker) => {
-  const connect = () => {
-    const worker = start()
-    const failed = Deferred.makeUnsafe<never, DitherUnavailable>()
-
-    const discard = () => {
-      if (current?.worker !== worker) {
-        return
-      }
-
-      current = undefined
-
-      worker.terminate()
-
-      Deferred.doneUnsafe(failed, Effect.fail(new DitherUnavailable()))
-    }
-
-    worker.addEventListener('error', discard, { once: true })
-
-    return { worker, failed, discard }
-  }
-
-  let current: ReturnType<typeof connect> | undefined
-
-  const lookup = (request: typeof DitherRequest.Type) =>
-    Effect.gen(function* () {
-      const target = yield* Effect.try({
-        try: () => (current ??= connect()),
-        catch: () => new DitherUnavailable(),
-      })
-
-      return yield* render(target.worker, request).pipe(
-        Effect.raceFirst(Deferred.await(target.failed)),
-        Effect.timeout(renderLimit),
-        Effect.tapErrorTag('TimeoutError', () => Effect.sync(target.discard)),
-      )
-    })
+export const makeDitheredImage = (start: () => RequestWorker<typeof DitherRequest.Type>) => {
+  const lookup = makeWorkerConnection(start, isPng)
 
   const images = Effect.runSync(
     Cache.makeWith(lookup, {

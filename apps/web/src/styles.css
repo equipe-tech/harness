@@ -686,6 +686,7 @@ textarea:focus-visible {
   display: inline-grid;
   flex: none;
   place-items: center;
+  overflow: clip;
   width: var(--space-5);
   height: var(--space-5);
   border-radius: var(--rounded-sm);
@@ -3001,7 +3002,7 @@ textarea:focus-visible {
       0 0 / 200% 100%;
     background-clip: text;
     color: transparent;
-    animation: text-shimmer 2s linear infinite;
+    animation: text-shimmer 2s steps(24) infinite;
   }
   .timeline-loading span {
     animation: loading-pulse 1.6s ease-in-out infinite;

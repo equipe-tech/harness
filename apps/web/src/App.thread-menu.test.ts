@@ -2,15 +2,14 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
-import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
-import { blankEditor, issued } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
-import { AppNoDeps, RailWidth } from './App.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
@@ -40,24 +39,10 @@ const other: ThreadSummary = {
   title: 'Release notes',
 }
 
-const detail: ThreadDetail = {
-  ...active,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+const detail = threadDetail(active)
 
 const scene = () =>
-  HtmlScene.start(AppNoDeps, { selected: active.id })
-    .mounted(RailWidth)
-    .loaded('workspace', { threads: [active, other], preview: false })
-    .loaded('thread', detail)
-    .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .expectMount(blankEditor)
+  threadScene({ threads: [active, other], preview: false })(detail).expectMount(blankEditor)
 
 const menu = `thread-menu-${other.id}`
 const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })

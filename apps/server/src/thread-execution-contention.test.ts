@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Scheduler, Stream, Tracer } from 'effect'
 import { Statement } from 'effect/sql'
 
@@ -12,22 +11,14 @@ import {
   scriptedProvider,
   signal,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { createThread, run, serve, threadProject } from './scenario.test-utils.ts'
 
 test('both threads finish on their original inputs when their history writes overlap', async () => {
   const histories = await run(
     Effect.gen(function* () {
       const { database, cwd, id: first } = yield* threadProject
 
-      const second = yield* ThreadCatalog.use((catalog) =>
-        catalog.create({
-          cwd,
-          systemPrompt: 'Fixture',
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        }),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
+      const second = yield* createThread(database, cwd)
 
       const streaming = yield* Deferred.make<void>()
       const holding = yield* Deferred.make<void>()

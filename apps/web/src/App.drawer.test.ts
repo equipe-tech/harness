@@ -7,7 +7,7 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 import type { Steps } from 'effect/ui/testing'
 
-import { threadScene, workspaceOf } from './app-scene.test-utils.ts'
+import { blankEditor, threadDetail, threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { SavePreferences } from './settings/preferences.ts'
@@ -16,13 +16,13 @@ import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { Trigger } from './workspace/composer-trigger.ts'
-import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
+import { ChipTarget } from './workspace/message-draft.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('thread-drawer')
 const runId = RunId.make('run-drawer')
 
-const thread: ThreadDetail = {
+const thread = threadDetail({
   id,
   project: '/work/harness',
   projectName: 'harness',
@@ -30,13 +30,7 @@ const thread: ThreadDetail = {
   provider: 'Codex',
   status: 'Idle',
   lastActivityAt: null,
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
+})
 
 const workspace = workspaceOf(thread)
 
@@ -59,13 +53,6 @@ const commands = HtmlLocator.role('listbox', { name: 'Commands' })
 const rows = HtmlLocator.role('option')
 const active = Locator.and(rows, Locator.attr('aria-selected', 'true'))
 const row = (name: string) => Locator.inside(rows, Locator.text(name, { exact: true }))
-
-const emptied = ChipEditor({
-  value: emptyMessage,
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
 
 test('opens Commands on a slash, moves with the arrows, and runs the active row on Enter', () => {
   const view = scene({ ...thread, status: 'Running', runId })
@@ -96,7 +83,7 @@ test('opens Commands on a slash, moves with the arrows, and runs the active row 
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 
-  view.expectMount(emptied).expect(commands).toBeAbsent()
+  view.expectMount(blankEditor).expect(commands).toBeAbsent()
 })
 
 test('filters the rows, shows one line when nothing matches, and sends that text on Enter', () => {
@@ -515,7 +502,7 @@ test('lists the skills of the thread after Commands, filters both, and picks the
 
 test('lists only Commands on / once the Composer switch takes skills off the slash menu', () => {
   const view = scene({ ...thread, status: 'Running', runId })
-    .expectMount(emptied)
+    .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Settings' }))
     .click(HtmlLocator.role('button', { name: 'Composer' }))
     .click(HtmlLocator.role('switch', { name: 'Show skills in slash menu' }))

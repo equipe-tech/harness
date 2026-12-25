@@ -2,7 +2,6 @@ import { RunId } from '@harness/contracts/ids'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ResponseDecision, ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Deferred, Effect, Layer, Option, RcMap } from 'effect'
-import type { Stream } from 'effect'
 
 import { AttachmentStore } from './attachment-store.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
@@ -25,8 +24,6 @@ import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
 import { recordRunEnd } from './task-delegation.ts'
-import { makeTextDeltas } from './text-deltas.ts'
-import type { TextDelta } from './text-deltas.ts'
 import {
   closeInterruptedRun,
   idle,
@@ -77,7 +74,6 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       admission?: RunAdmission,
     ) => Effect.Effect<void, AgentLoopError>
-    readonly deltas: Stream.Stream<TextDelta>
   }
 >()('@harness/agent-loop/AgentLoop') {
   static readonly make = (provided?: LoopCatalog) =>
@@ -92,7 +88,6 @@ export class AgentLoop extends Context.Service<
       const settings = yield* ModelSettings
       const memory = yield* replayableMemory(provider, settings.model)
       const cells = yield* CodeModeCells.make
-      const deltas = yield* makeTextDeltas
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
@@ -131,7 +126,6 @@ export class AgentLoop extends Context.Service<
         store,
         provider,
         output.project,
-        deltas.publish,
         quota.observe,
         delegation,
         tools.coordination,
@@ -234,7 +228,11 @@ export class AgentLoop extends Context.Service<
           }
 
           if (pending.length > 0) {
-            return yield* startRun(yield* store.readForRun(threadId))
+            const next = yield* startRun(yield* store.readForRun(threadId))
+
+            if (next._tag === 'Streaming') {
+              return next
+            }
           }
 
           return deferredOutputLimit ? yield* deferredOutputLimit : idle
@@ -424,12 +422,8 @@ export class AgentLoop extends Context.Service<
               control.runner.withPermit(runThread(threadId, control, admission)),
             ),
           ),
-        deltas: deltas.stream,
       })
     })
 
-  static readonly layerWithCatalog = (catalog?: LoopCatalog) =>
-    Layer.effect(AgentLoop, AgentLoop.make(catalog))
-
-  static readonly layer = AgentLoop.layerWithCatalog()
+  static readonly layer = Layer.effect(AgentLoop, AgentLoop.make())
 }

@@ -1,45 +1,23 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
-const choices: NewChat = {
-  quotas: {},
-  host: 'studio',
-  projects: [
-    { name: 'app', path: '/app' },
-    { name: 'atlas', path: '/atlas' },
-  ],
-  models: [],
-  accounts: [],
-  model: 'sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
-
-const checkout: ProjectCheckout = {
-  project: '/atlas',
-  current: 'main',
-  branches: ['main', 'release'],
+const checkout = {
+  ...atlasCheckout,
   worktrees: [{ path: '/trees/review', name: 'review', branch: 'audit' }],
 }
 
-const props = {
-  project: '/app',
-  live: true,
-  skillsInSlashMenu: true,
-  models: noModelPreferences,
-}
+const props = { ...newChatProps, project: '/app' }
 
 const draft: NewChatDraft = {
   ...blankNewChatDraft,
@@ -51,7 +29,7 @@ const draft: NewChatDraft = {
 
 test('submits a restored draft to its saved project and named worktree', () => {
   const story = Story.start(NewChatNoDeps, { ...props, draft })
-    .loaded('newChat', choices)
+    .loaded('newChat', atlasChoices)
     .loaded('checkout', checkout)
     .send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('restored') }))
     .expectExact(CreateThread)
@@ -69,7 +47,7 @@ const checkoutPicked = (value: string) => ComboboxEvents.Picked({ value, reason:
 
 const missingCheckout = (saved: NewChatDraft, missing: RegExp, loaded = checkout) =>
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
-    .loaded('newChat', choices)
+    .loaded('newChat', atlasChoices)
     .loaded('checkout', loaded)
     .expectMount(
       ChipEditor({ value: saved.message, readOnly: false, acceptsImages: false, autofocus: true }),
@@ -121,7 +99,7 @@ test('blocks a missing worktree until a listed branch replaces it', () => {
 
 const openedBranches = (saved: NewChatDraft, remoteBases: ReadonlyArray<string>) =>
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
-    .loaded('newChat', choices)
+    .loaded('newChat', atlasChoices)
     .loaded('checkout', { ...checkout, remoteBases })
     .expectMount(
       ChipEditor({
@@ -216,7 +194,7 @@ test('a group draft stays bound to its project and submits the group ID, not the
   const inputId = InputId.make('group-input')
 
   Story.start(NewChatNoDeps, grouped)
-    .loaded('newChat', choices)
+    .loaded('newChat', atlasChoices)
     .loaded('workspace', { preview: false, threads: [member] })
     .loaded('checkout', checkout)
     .send(NewChatMessage.PickedProject({ value: 'project:/app' }))
@@ -240,7 +218,7 @@ test('a group draft stays bound to its project and submits the group ID, not the
 
 test('shows the live target and blocks Enter when only a different project has that group', () => {
   HtmlScene.start(NewChatNoDeps, grouped)
-    .loaded('newChat', choices)
+    .loaded('newChat', atlasChoices)
     .loaded('checkout', checkout)
     .loaded('workspace', { preview: false, threads: [member] })
     .expectMount(
@@ -259,4 +237,18 @@ test('shows the live target and blocks Enter when only a different project has t
     .expectNone()
     .expect(editor)
     .toExist()
+})
+
+test('keeps Start from remote for a group when it is the only choice', () => {
+  const blank = { ...blankNewChatDraft, project: '/atlas', group: 'reviews' }
+  const remoteStart = { ...blank, fromRemote: true }
+
+  Story.start(NewChatNoDeps, { ...grouped, draft: blank })
+    .loaded('newChat', atlasChoices)
+    .loaded('workspace', { preview: false, threads: [member] })
+    .loaded('checkout', { ...checkout, remoteBases: ['main'] })
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: remoteStart }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: null }))
 })

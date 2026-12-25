@@ -251,15 +251,8 @@ test('a draft of a group with only completed and snoozed threads reopens from Ne
 })
 
 test('a discard that finds a newer copy keeps the editor open and explains why', () => {
-  const scene = HtmlScene.start(AppNoDeps, {
-    selected: null,
-    initialGroupDrafts: [draft('Original', alpha)],
-  })
-    .mounted(RailWidth)
-    .loaded('workspace', { preview: false, threads: [] })
+  draftScene([])
     .keepPending('projects')
-
-  scene
     .click(HtmlLocator.role('button', { name: /Original/ }))
     .click(HtmlLocator.role('button', { name: 'Discard draft' }))
     .fail(SaveNewChatDraft, 'NewerKept')
