@@ -12,7 +12,7 @@ import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 export const ownedCheckout = Effect.gen(function* () {
   const { directory, fs, database, cwd: project } = yield* threadProject
   const root = join(yield* fs.realPath(directory), 'worktrees')
-  const cwd = join(root, 'owned')
+  const cwd = join(root, 'owned path')
   const branch = 'fix/answer'
   const token = 'harness-placement-recovery'
   const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(database)))
@@ -20,7 +20,11 @@ export const ownedCheckout = Effect.gen(function* () {
 
   yield* git(project, ['init', '--quiet', '--initial-branch=main'])
 
-  yield* git(project, [...commit, '--allow-empty', '-m', 'Seed'])
+  yield* fs.writeFileString(join(project, 'file'), 'initial')
+
+  yield* git(project, ['add', 'file'])
+
+  yield* git(project, [...commit, '-m', 'Seed'])
 
   const head = yield* git(project, ['rev-parse', 'HEAD'])
 
@@ -45,5 +49,18 @@ export const ownedCheckout = Effect.gen(function* () {
   const reclaim = Layer.succeedContext(services)
   const { recovery } = Context.get(services, WorktreeReclaim)
 
-  return { directory, fs, database, project, cwd, root, catalog, threads, id, reclaim, recovery }
+  return {
+    directory,
+    fs,
+    database,
+    project,
+    cwd,
+    root,
+    catalog,
+    threads,
+    id,
+    head,
+    reclaim,
+    recovery,
+  }
 })
