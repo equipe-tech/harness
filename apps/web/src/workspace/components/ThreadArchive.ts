@@ -123,7 +123,7 @@ export const archiveNotice = <M>(h: Html.H<M>, notice: ArchiveNotice | null, und
     .attr('role', 'status')
     .children(
       notice !== null && [
-        h.span.class('archive-notice-text').children(`Archived ${notice.title}`),
+        h.span.class('truncate').children(`Archived ${notice.title}`),
         h.span.attr('aria-hidden', 'true').children('·'),
         h.button
           .class(buttonClass({ variant: 'link', size: 'xs' }))

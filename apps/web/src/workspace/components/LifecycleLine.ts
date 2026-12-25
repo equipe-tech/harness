@@ -41,7 +41,7 @@ const settledLine = (
   const { request, undo } = batch
 
   return [
-    h.span.class('archive-notice-text').attr('title', item.title).children(item.title),
+    h.span.class('truncate').attr('title', item.title).children(item.title),
     h.span.class('lifecycle-line-outcome').children(` ${outcome(batch, item)}`),
     !undo &&
       item.receipt !== null &&
@@ -70,7 +70,7 @@ const line = (h: H, workspace: WorkspaceResult, model: AppModel) => {
   if (batch.phase === 'Pending') {
     const { pending } = batch.undo ? restoration : wording[batch.action]
 
-    return h.span.class('archive-notice-text').children(`${pending} ${item.title}…`)
+    return h.span.class('truncate').children(`${pending} ${item.title}…`)
   }
 
   return settledLine(h, batch, item, lifecycleHold(workspace, model, []))

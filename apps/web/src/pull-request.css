@@ -263,9 +263,6 @@ a.page-place:hover {
 .page-reviewers {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .page-reviewers > li {
   display: flex;
@@ -299,9 +296,6 @@ a.page-place:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .page-conversation {
   display: flex;
@@ -542,9 +536,6 @@ a.page-place:hover {
 .diff-tree ul {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .diff-tree ul ul {
   margin-inline-start: 15px;
@@ -618,9 +609,6 @@ a.page-place:hover {
 .diff-stack {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .diff-section {
   border-block-end: var(--edge-hairline-width) solid var(--edge-default);
@@ -878,9 +866,6 @@ a.pull-request-number:hover {
 .stack-rail {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .rail-layer {
   position: relative;

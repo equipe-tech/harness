@@ -51,10 +51,12 @@ body,
 h1,
 h2,
 p,
-ul {
+ul,
+ol {
   margin: 0;
 }
-ul {
+ul,
+ol {
   padding: 0;
   list-style: none;
 }
@@ -937,15 +939,19 @@ textarea:focus-visible {
 .usage-trigger:is(:hover, [data-popup-open]) .metric {
   color: var(--ink-text);
 }
-.menu.usage-details {
-  width: min(256px, calc(100vw - 2 * var(--space-2)));
+.menu.usage-details,
+.menu.update-notes {
   gap: var(--space-2);
   padding: var(--space-4);
   overflow-y: auto;
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
-.usage-details :is(h2, h3) {
+.menu.usage-details {
+  width: min(256px, calc(100vw - 2 * var(--space-2)));
+}
+.usage-details :is(h2, h3),
+.update-notes-title {
   margin: 0;
   font-size: inherit;
   font-weight: var(--type-weight-medium);
@@ -996,10 +1002,9 @@ textarea:focus-visible {
 .dialog-host {
   display: contents;
 }
-.dialog-host > [data-dialog-portal] {
-  position: fixed;
-  inset: 0;
-  width: auto;
+.dialog-host > [data-dialog-portal],
+.usage-portal,
+.github-card-portal {
   height: 0;
   max-width: none;
   max-height: none;
@@ -1009,6 +1014,11 @@ textarea:focus-visible {
   overflow: visible;
   background: transparent;
   color: inherit;
+}
+.dialog-host > [data-dialog-portal] {
+  position: fixed;
+  inset: 0;
+  width: auto;
 }
 .dialog-backdrop {
   position: fixed;
@@ -1152,7 +1162,8 @@ textarea:focus-visible {
 .project-dialog .dialog-footer {
   padding-block: var(--space-3);
 }
-.path-field {
+.path-field,
+.clone-field {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1164,7 +1175,9 @@ textarea:focus-visible {
   transition: box-shadow 150ms var(--ease-out);
 }
 .path-field:hover,
-.path-field:focus-within {
+.path-field:focus-within,
+.clone-field:hover,
+.clone-field:focus-within {
   box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--control-field-ring);
 }
 .path-field[aria-invalid='true'] {
@@ -1187,15 +1200,18 @@ textarea:focus-visible {
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
 }
-.folder-list {
+.folder-list,
+.repository-list {
   display: flex;
   flex-direction: column;
-  max-height: 248px;
   padding: var(--space-1);
   overflow-y: auto;
   border-radius: var(--rounded-lg);
   box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
   scrollbar-width: thin;
+}
+.folder-list {
+  max-height: 248px;
 }
 .folder-list-empty {
   display: grid;
@@ -1205,7 +1221,8 @@ textarea:focus-visible {
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
-.folder-row {
+.folder-row,
+.repository-row {
   display: flex;
   flex: none;
   align-items: center;
@@ -1218,16 +1235,19 @@ textarea:focus-visible {
   cursor: pointer;
   user-select: none;
 }
-.folder-row > .icon:first-child {
+.folder-row > .icon:first-child,
+.repository-row > .icon {
   color: var(--ink-text-muted);
 }
 .folder-row > .truncate {
   flex: 1;
 }
-.folder-row:hover {
+.folder-row:hover,
+.repository-row:hover {
   background: var(--state-hover);
 }
-.folder-row[aria-selected='true'] {
+.folder-row[aria-selected='true'],
+.repository-row[aria-selected='true'] {
   background: var(--state-selected);
 }
 .folder-row .menu-meta {
@@ -1239,23 +1259,11 @@ textarea:focus-visible {
   gap: var(--space-2);
 }
 .clone-field {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--control-height-sm);
-  padding-inline: 10px;
-  border-radius: var(--rounded-md);
-  background: var(--control-field);
-  color: var(--ink-text-faint);
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
-  transition: box-shadow 150ms var(--ease-out);
 }
-.clone-field:hover,
-.clone-field:focus-within,
 .clone-field:focus-visible {
   outline: 0;
-  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--control-field-ring);
 }
 .clone-owner {
   flex: none;
@@ -1292,38 +1300,13 @@ textarea:focus-visible {
   color: var(--control-placeholder);
 }
 .repository-list {
-  display: flex;
-  flex-direction: column;
   height: 248px;
-  padding: var(--space-1);
-  overflow-y: auto;
   overflow-anchor: none;
   scroll-padding-block: var(--space-1);
-  border-radius: var(--rounded-lg);
-  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
-  scrollbar-width: thin;
 }
 .repository-row {
-  display: flex;
-  flex: none;
-  align-items: center;
   gap: 10px;
   height: var(--space-10);
-  padding-inline: 10px;
-  border-radius: var(--rounded-md);
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-leading);
-  cursor: pointer;
-  user-select: none;
-}
-.repository-row:hover {
-  background: var(--state-hover);
-}
-.repository-row[aria-selected='true'] {
-  background: var(--state-selected);
-}
-.repository-row > .icon {
-  color: var(--ink-text-muted);
 }
 .repository-name {
   display: flex;
@@ -1491,9 +1474,6 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .clone-step {
   display: flex;
@@ -1637,11 +1617,9 @@ textarea:focus-visible {
 .creation-steps {
   display: flex;
   flex-direction: column;
-  margin: 0;
   padding: var(--space-1);
   border-radius: var(--rounded-lg);
   box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--edge-default);
-  list-style: none;
 }
 .creation-step {
   display: flex;
@@ -2235,15 +2213,6 @@ textarea:focus-visible {
   position: absolute;
   inset: 0 auto auto 0;
   width: 0;
-  height: 0;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow: visible;
-  background: transparent;
-  color: inherit;
 }
 .usage-positioner,
 .github-card-positioner {
@@ -2634,9 +2603,6 @@ textarea:focus-visible {
 .work-steps {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .work-steps-full {
   max-block-size: min(40dvh, calc(8 * var(--control-height-xs)));
@@ -4563,12 +4529,6 @@ textarea:focus-visible {
   color: var(--ink-text-muted);
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
-}
-.archive-notice-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings-menu {
@@ -6676,12 +6636,6 @@ textarea:focus-visible {
   min-width: 0;
   font-weight: var(--type-weight-medium);
 }
-.sidebar-update-pill > .shortcut-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .sidebar-update-pill[aria-disabled='true'] {
   color: var(--ink-text-muted);
   cursor: default;
@@ -6702,16 +6656,7 @@ textarea:focus-visible {
   mask: radial-gradient(circle, transparent calc(50% - 2px), var(--ink-text) calc(50% - 1.5px));
 }
 .menu.update-notes {
-  gap: var(--space-2);
   width: min(320px, calc(100vw - 2 * var(--space-2)));
-  padding: var(--space-4);
-  overflow-y: auto;
-  font-size: var(--type-small-size);
-  line-height: var(--type-small-leading);
-}
-.update-notes-title {
-  font-size: inherit;
-  font-weight: var(--type-weight-medium);
 }
 .release-notes {
   display: flex;
@@ -7101,9 +7046,6 @@ textarea:focus-visible {
 .stack-list {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .stack-layer {
   display: flex;
