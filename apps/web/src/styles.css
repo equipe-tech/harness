@@ -5662,43 +5662,13 @@ textarea:focus-visible {
 .settings-select-menu {
   width: 144px;
 }
-.naming-model-row .settings-select-trigger,
-.naming-model-row .settings-select-menu {
-  width: min(208px, 50vw);
-}
-.naming-model-row .settings-select-menu {
-  overflow-y: auto;
-}
 
-:is(.memory-page, .coordination) .settings-select-trigger,
-:is(.memory-page, .coordination) .settings-select-menu {
+.memory-page .settings-select-trigger,
+.memory-page .settings-select-menu {
   width: min(230px, 49vw);
 }
-:is(.memory-page, .coordination) .settings-select-menu {
+.memory-page .settings-select-menu {
   overflow-y: auto;
-}
-.coordination {
-  overflow-wrap: anywhere;
-}
-.coordination .settings-section-header,
-.coordination-actions {
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.coordination-actions > .input {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-.coordination-actions > .settings-row-control {
-  margin-inline-start: auto;
-}
-.coordination-threads > div + div {
-  border-block-start: var(--edge-hairline-width) solid var(--edge-soft);
-}
-.coordination-threads .settings-row-text > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .memory-page .settings-section-header,
 .memory-page .settings-row-control,
@@ -5783,16 +5753,16 @@ textarea:focus-visible {
   background: var(--state-press);
 }
 @media (max-width: 480px) {
-  :is(.memory-page, .coordination) .settings-row:has(> .settings-select) {
+  .memory-page .settings-row:has(> .settings-select) {
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-2);
     padding-block: var(--space-3);
   }
-  :is(.memory-page, .coordination) .settings-select-trigger {
+  .memory-page .settings-select-trigger {
     width: 100%;
   }
-  :is(.memory-page, .coordination) .settings-select-menu {
+  .memory-page .settings-select-menu {
     width: min(300px, 80vw);
   }
 }
@@ -6270,7 +6240,7 @@ textarea:focus-visible {
   flex: auto;
   padding-inline: var(--space-3);
 }
-:is(.theme-editor, .usage-options, .merge-method, .coordination) .segmented-item[data-checked] {
+:is(.theme-editor, .usage-options, .merge-method) .segmented-item[data-checked] {
   background: var(--surface-raised);
   color: var(--ink-text);
   box-shadow:

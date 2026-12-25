@@ -12,9 +12,8 @@ import { maintenanceJob } from './lifecycle-maintenance.ts'
 import { PullRequests } from './pull-requests.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { defaultRules } from './thread-rules.ts'
 import { readOnly } from './workspace-unavailable.ts'
-
-const disabled = { inactivityDays: null, merged: false, suggestClosed: false }
 
 const nextDeadline = (database: string) =>
   Effect.gen(function* () {
@@ -69,21 +68,14 @@ const watchDeadlines = (database: string, changes: ThreadChanges, signal: Latch.
 
 export class ThreadLifecycleStore extends Context.Service<
   ThreadLifecycleStore,
-  Pick<ReturnType<typeof makeCompletionPolicies>, 'get' | 'set' | 'preview'> & {
+  Pick<ReturnType<typeof makeCompletionPolicies>, 'get' | 'update'> & {
     readonly change: (request: LifecycleRequest) => Effect.Effect<ThreadLifecycle, WorkspaceError>
   }
 >()('@harness/server/ThreadLifecycleStore') {
   static readonly readOnly = Layer.succeed(ThreadLifecycleStore, {
-    get: (project) =>
-      Effect.succeed({
-        project,
-        policy: project === null ? disabled : null,
-        inherited: disabled,
-        revision: '0',
-      }),
+    get: Effect.succeed(defaultRules),
     change: readOnly,
-    set: readOnly,
-    preview: readOnly,
+    update: readOnly,
   })
 
   static readonly layer = (database: string) =>
@@ -117,8 +109,7 @@ export class ThreadLifecycleStore extends Context.Service<
 
         return ThreadLifecycleStore.of({
           get: policies.get,
-          set: policies.set,
-          preview: policies.preview,
+          update: policies.update,
           change: (request) =>
             store.change(request).pipe(
               Effect.tap(() =>

@@ -25,7 +25,7 @@ import { run, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { threadExecutionLayer, ThreadExecution } from './thread-execution.ts'
 import { automaticThreadTitle, makeTitleObserver } from './thread-naming.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const answer = () => Stream.make(assistantText('Done.'), responseEnded())
@@ -44,7 +44,7 @@ test.each([
         const entered = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
         const finished = yield* Queue.unbounded<boolean>()
-        const prompts: Array<Pick<Parameters<ProjectNameSuggestion>[1], 'text' | 'account'>> = []
+        const prompts: Array<Pick<Parameters<NameSuggestion>[0], 'text' | 'account'>> = []
 
         yield* QuotaLedger.use((ledger) =>
           ledger.observe({
@@ -57,7 +57,7 @@ test.each([
           }),
         ).pipe(Effect.provide(QuotaLedger.sqlite(database)))
 
-        const title = automaticThreadTitle(threads.organization, (_project, { text, account }) => {
+        const title = automaticThreadTitle(threads.organization, ({ text, account }) => {
           prompts.push({ text, account })
 
           if (prompts.length > 1) {

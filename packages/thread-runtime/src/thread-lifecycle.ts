@@ -14,8 +14,6 @@ import { checkCompletion, checkSnooze } from './thread-completion.ts'
 import { wakeDue } from './thread-lifecycle-wake.ts'
 import { threadRunIsLive } from './thread-runtime.ts'
 
-export { checkCompletion } from './thread-completion.ts'
-
 type Options = {
   readonly source?: ThreadId
   readonly reason?: 'Inactivity' | 'Merged'

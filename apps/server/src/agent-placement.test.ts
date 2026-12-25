@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -7,6 +8,7 @@ import { Deferred, Effect, Fiber, Option } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
 import { pollUntil, run } from './scenario.test-utils.ts'
+import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
@@ -15,13 +17,20 @@ const target = ThreadId.make('recipient')
 const agentPlacement = Effect.fnUntraced(function* (options?: Parameters<typeof placement>[0]) {
   const scenario = yield* placement(options)
   const { database, request, project } = scenario
-  const policy = makeCoordination(database)
+  const allow = (value: boolean) => setCollaboration(database, value)
 
-  yield* policy.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: true } })
+  const starts = Effect.sync(() => {
+    using db = new Database(database, { readonly: true })
+
+    return db
+      .query('SELECT started_by AS source, target FROM coordination_starts WHERE project = ?')
+      .all(project)
+  })
 
   return {
     ...scenario,
-    policy,
+    allow,
+    starts,
     input: { ...request, checkout: { ...request.checkout, base: 'main' } },
   }
 })
@@ -64,7 +73,7 @@ test('places one independent checkout without submitting and preserves a later r
       expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidInput')
       expect(yield* threads.starts.unfinished).toEqual([])
 
-      yield* scenario.policy.group({
+      yield* makeCoordination(scenario.database).group({
         action: 'create',
         project,
         threads: [source],
@@ -220,34 +229,35 @@ test('rolls back the thread and releases the provisional checkout when starts ar
       const inside = yield* Deferred.make<void>()
       const proceed = yield* Deferred.make<void>()
 
-      const { project, policy, creation, source, input, fs, threads, root } = yield* agentPlacement(
-        {
+      const { project, allow, starts, creation, source, input, fs, threads, root } =
+        yield* agentPlacement({
           beforeInstructions: () =>
             Deferred.succeed(inside, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
-        },
-      )
+        })
 
       const placing = yield* Effect.forkChild(creation.placeAgent(target, input, 'Review', source))
 
       yield* Deferred.await(inside)
 
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: false } })
+      yield* allow(false)
 
       yield* Deferred.succeed(proceed, undefined)
 
       expect((yield* Effect.flip(Fiber.join(placing))).reason).toBe('Unauthorized')
       expect(yield* threads.find(target)).toEqual(Option.none())
-      expect((yield* policy.get(project)).starts).toEqual([])
+      expect(yield* starts).toEqual([])
       expect(yield* fs.readDirectory(root)).toEqual([])
       expect(yield* localBranches(project)).toEqual(['main'])
     }),
   ))
 
-test('rejects a revoked start before repairing a missing saved checkout', () =>
+test('rejects a start after collaboration is turned off before repairing a missing saved checkout', () =>
   run(
     Effect.gen(function* () {
       const scenario = yield* agentPlacement()
-      const { creation, project, policy, threads, source, input, fs, root, reclaim } = scenario
+
+      const { creation, project, allow, starts, threads, source, input, fs, root, reclaim } =
+        scenario
 
       yield* fs.remove(root)
 
@@ -257,7 +267,7 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
 
       const saved = Option.getOrThrow(yield* threads.find(target))
 
-      expect((yield* policy.get(project)).starts).toEqual([{ source, target }])
+      expect(yield* starts).toEqual([{ source, target }])
 
       yield* git(project, ['worktree', 'remove', saved.cwd])
 
@@ -265,7 +275,7 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
         'WorktreeMissing',
       )
 
-      yield* policy.set({ project, change: { _tag: 'RevokeStart', source, target } })
+      yield* allow(false)
 
       const reopened = yield* restart(scenario)
 
@@ -273,7 +283,6 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
 
       expect((yield* Effect.flip(retry)).reason).toBe('Unauthorized')
       expect(yield* fs.exists(saved.cwd)).toBe(false)
-      expect((yield* policy.get(project)).starts).toEqual([])
     }),
   ))
 
@@ -399,36 +408,38 @@ test.each([
 )
 
 test.each([
-  { closed: 'revoked', owner: 'placement', expected: [] },
+  { closed: 'turned off', owner: 'placement', expected: [] },
   { closed: 'archived', owner: 'placement', expected: [] },
-  { closed: 'revoked', owner: 'user', expected: ['locked user'] },
-])('startup settles the $owner lock when the recipient is $closed without placing it', (scene) =>
-  run(
-    Effect.gen(function* () {
-      const scenario = yield* reservation()
-      const { threads, project, policy, request, token, source, path } = scenario
+  { closed: 'turned off', owner: 'user', expected: ['locked user'] },
+])(
+  'startup settles the $owner lock when collaboration or the recipient is $closed without placing it',
+  (scene) =>
+    run(
+      Effect.gen(function* () {
+        const scenario = yield* reservation()
+        const { threads, project, allow, request, token, path } = scenario
 
-      yield* commitPlacement(scenario, scene.owner === 'placement' ? token : 'user')
+        yield* commitPlacement(scenario, scene.owner === 'placement' ? token : 'user')
 
-      yield* git(path, ['switch', '-c', 'moved'])
+        yield* git(path, ['switch', '-c', 'moved'])
 
-      if (scene.closed === 'archived') {
-        yield* threads.archives.archive(target, 1)
-      } else {
-        yield* policy.set({ project, change: { _tag: 'RevokeStart', source, target } })
-      }
+        if (scene.closed === 'archived') {
+          yield* threads.archives.archive(target, 1)
+        } else {
+          yield* allow(false)
+        }
 
-      expect(yield* locks(project)).toHaveLength(1)
+        expect(yield* locks(project)).toHaveLength(1)
 
-      yield* restart(scenario)
+        yield* restart(scenario)
 
-      yield* pollUntil(
-        threads.starts.reserveAgent(target, request),
-        (start) => start._tag === 'Saved' && start.allocation === null,
-      )
+        yield* pollUntil(
+          threads.starts.reserveAgent(target, request),
+          (start) => start._tag === 'Saved' && start.allocation === null,
+        )
 
-      expect(yield* locks(project)).toEqual([...scene.expected])
-      expect(yield* git(path, ['branch', '--show-current'])).toBe('moved')
-    }),
-  ),
+        expect(yield* locks(project)).toEqual([...scene.expected])
+        expect(yield* git(path, ['branch', '--show-current'])).toBe('moved')
+      }),
+    ),
 )

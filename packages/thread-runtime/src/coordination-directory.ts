@@ -19,26 +19,24 @@ const decodeDirectory = Schema.decodeUnknownEffect(
   ),
 )
 
-const directorySequence = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, manage: boolean) {
-  if (!manage || !(yield* sql`SELECT 1 FROM pragma_table_info('thread_events') LIMIT 1`).length) {
+const directorySequence = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  if (!(yield* sql`SELECT 1 FROM pragma_table_info('thread_workspace_state') LIMIT 1`).length) {
     return sql`0`
   }
 
-  return sql`(SELECT COALESCE(MAX(sequence), 0) FROM thread_events WHERE thread_id = threads.id)`
+  return sql`COALESCE((SELECT last_sequence FROM thread_workspace_state WHERE thread_id = threads.id), 0)`
 })
 
 export const directoryRows = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   ids: Statement.Fragment,
-  { shared, manage }: { readonly shared: boolean; readonly manage: boolean },
 ) {
-  const sequence = yield* directorySequence(sql, manage)
+  const sequence = yield* directorySequence(sql)
 
   return yield* sql`
     SELECT id, cwd AS location, read_sequence AS readSequence, read_only AS readOnly,
-      pinned_at AS pinnedAt,
-      ${manage ? sql`lifecycle` : sql`NULL`} AS lifecycle, ${sequence} AS sequence,
-      ${shared ? sql`title` : sql`NULL`} AS title, json_extract(thread_group, '$.id') AS groupId
+      pinned_at AS pinnedAt, lifecycle, ${sequence} AS sequence, title,
+      json_extract(thread_group, '$.id') AS groupId
     FROM threads WHERE id IN (${ids}) ORDER BY id
   `.pipe(Effect.flatMap(decodeDirectory))
 })

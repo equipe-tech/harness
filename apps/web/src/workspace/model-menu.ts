@@ -1,11 +1,12 @@
 import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
-import { Combobox, RadioGroup, Switch } from 'effect/ui/kit'
+import { RadioGroup, Switch } from 'effect/ui/kit'
 
 import { icon, providerIcon } from '#components/Icon'
 
 import { accountSummary, availabilitySummary } from './model-accounts.ts'
 import type { PickerAccount } from './model-accounts.ts'
+import { modelPicker } from './model-picker.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
 
 const speedNames = new Map([
@@ -259,93 +260,20 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
   const { models, chosen } = menu
   const pick = changed(chosen, menu.picked)
 
-  const runs = models.filter((model, index) => models[index - 1]?.provider !== model.provider)
-  const grouped = new Set(runs.map(({ provider }) => provider)).size === runs.length
-
-  const items = models.map(({ id, name, provider }) => ({
-    value: `model:${id}`,
-    label: name,
-    ...(grouped && { group: provider }),
-  }))
-
-  const modelOf = (value: string) => models.find(({ id }) => `model:${id}` === value)
-
-  return Combobox(h, {
+  return modelPicker(h, {
     key: menu.key,
-    props: {
-      side: menu.side ?? 'top',
-      align: menu.align ?? 'start',
-      sideOffset: 8,
-      open: menu.open,
-      inputValue: menu.search,
-      value: chosen.choice === undefined ? null : `model:${chosen.model}`,
-      items,
-      inputInPopup: true,
-      autoHighlight: true,
-      disabled: menu.disabled,
-      placeholder: 'Search models',
-    },
-    onEmit: {
-      RequestedOpen: () => menu.requestedOpen(),
-      RequestedClose: ({ reason }) => (reason === 'item-press' ? undefined : menu.requestedClose()),
-      Picked: ({ value }) =>
-        typeof value === 'string' && value.startsWith('model:')
-          ? pick({ model: value.slice('model:'.length) })
-          : undefined,
-      RequestedInputValue: ({ inputValue }) => menu.editedSearch(inputValue),
-      Highlighted: () => undefined,
-      Settled: () => undefined,
-    },
-    view: (combobox) =>
-      h.div.class('selector-menu').children(
-        combobox
-          .trigger(h.button.class('selector model-selector').attr('type', 'button'))
-          .children(...modelChip(h, menu.summary)),
-        combobox.positioner(h.div.class('menu-positioner')).children(
-          combobox.popup(h.div.class('model-menu')).children(
-            h.div.class('menu menu-model').children(
-              h.div
-                .class('menu-search')
-                .children(
-                  icon(h, 'search'),
-                  combobox.input(
-                    h.input.attrs({ spellcheck: 'false', placeholder: 'Search models' }),
-                  ),
-                ),
-              h.div.class('menu-divider'),
-              combobox.empty(h.div.class('menu-empty')).children('No models match.'),
-              combobox.list(h.div.class('menu-list')).children(
-                ...combobox.groups.map((group) =>
-                  combobox
-                    .group({ element: h.div.class('menu-group'), group: group.key ?? '' })
-                    .children(
-                      group.key !== undefined &&
-                        combobox
-                          .groupLabel({
-                            element: h.div.class('menu-group-label'),
-                            group: group.key,
-                          })
-                          .children(group.key),
-                      ...group.items.map(({ value, label }) => {
-                        const model = modelOf(value)
-
-                        return combobox
-                          .item({ element: h.div.class('menu-item'), value })
-                          .children(
-                            model && providerIcon(h, model.provider),
-                            h.span.class('truncate').children(label),
-                            combobox
-                              .itemIndicator({ element: h.span.class('menu-check'), value })
-                              ?.children(icon(h, 'check')),
-                          )
-                      }),
-                    ),
-                ),
-              ),
-            ),
-            chosen.choice && modelDetails(h, chosen, chosen.choice, menu.accounts, pick),
-          ),
-        ),
-      ),
+    models,
+    value: chosen.choice === undefined ? null : chosen.model,
+    trigger: modelChip(h, menu.summary),
+    details: chosen.choice && modelDetails(h, chosen, chosen.choice, menu.accounts, pick),
+    open: menu.open,
+    search: menu.search,
+    disabled: menu.disabled,
+    side: menu.side ?? 'top',
+    align: menu.align ?? 'start',
+    picked: (model) => pick(model === null ? {} : { model }),
+    requestedOpen: menu.requestedOpen,
+    requestedClose: menu.requestedClose,
+    editedSearch: menu.editedSearch,
   })
 }

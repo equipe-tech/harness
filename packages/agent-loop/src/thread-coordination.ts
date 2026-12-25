@@ -23,7 +23,7 @@ export class ThreadCoordination extends Context.Service<
     readonly wait?: (
       source: ThreadId,
       request: string,
-    ) => Effect.Effect<ReadonlyArray<WaitReply>, ToolFailure>
+    ) => Effect.Effect<WaitReply | undefined, ToolFailure>
     readonly execute: (
       identity: ToolCallIdentity,
       name: string,
@@ -69,7 +69,7 @@ export const threadWaitReplies = Effect.fnUntraced(function* (
 
   const content = yield* authorized.execute(identity, waitThreadName, { request })
 
-  return content === 'pending' ? [] : [{ content, guard: undefined }]
+  return content === 'pending' ? undefined : { content, guard: undefined }
 })
 
 export const decodeThreadWait = Schema.decodeUnknownOption(WaitThread, {

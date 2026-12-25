@@ -18,6 +18,7 @@ import { movedItems } from '../item-order.ts'
 import { addedModel, missingModels, preferredNewChat, removedModel } from '../model-preferences.ts'
 import type { ModelPreferences } from '../model-preferences.ts'
 import { Preferences } from '../preferences.ts'
+import { NamingSection } from './NamingSection.ts'
 import { reorderStatus } from './ReorderStatus.ts'
 
 export const DefaultModelsPageEvents = UiSchema.TaggedEnum({
@@ -171,7 +172,7 @@ const queries = { newChat: { query: GetNewChat, args: () => ({}) } }
 
 export const DefaultModelsPageNoDeps = Html.component({
   name: 'DefaultModelsPage',
-  props: Schema.Struct({ preferences: Preferences }),
+  props: Schema.Struct({ live: Schema.Boolean, preferences: Preferences }),
   model: Schema.Struct({ open: Schema.Boolean, search: Schema.String }),
   message: DefaultModelsPageMessage,
   events: DefaultModelsPageEvents,
@@ -207,14 +208,13 @@ export const DefaultModelsPageNoDeps = Html.component({
   },
   view: (h, model) => {
     const { newChat } = h.queries
+    const { live, preferences } = h.props
+    const current = AsyncResult.isSuccess(newChat) && !newChat.waiting ? newChat.value : undefined
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Default models'),
-      AsyncResult.isSuccess(newChat) && !newChat.waiting
-        ? [
-            defaultSection(h, newChat.value, h.props.preferences, model),
-            pickerSection(h, newChat.value, h.props.preferences),
-          ]
+      current
+        ? defaultSection(h, current, preferences, model)
         : h.p
             .class('settings-status')
             .attr('role', AsyncResult.isFailure(newChat) ? 'alert' : 'status')
@@ -223,6 +223,8 @@ export const DefaultModelsPageNoDeps = Html.component({
                 ? 'Could not load models. Refresh to try again.'
                 : 'Loading models…',
             ),
+      NamingSection(h, { props: { live, picker: preferences.models.picker } }),
+      current && pickerSection(h, current, preferences),
     )
   },
 })

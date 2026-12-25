@@ -20,28 +20,12 @@ export const ThreadGroup = Schema.Struct({
   icon: Schema.optionalKey(ThreadGroupIcon),
 })
 
-const StartContact = Schema.Struct({ source: ThreadId, target: ThreadId })
-
-export const SetCoordination = Schema.Struct({
+export const ProjectGroups = Schema.Struct({
   project: Schema.NonEmptyString,
-  change: Schema.TaggedUnion({
-    Grant: { field: Schema.Literals(['enabled', 'results', 'manage']), checked: Schema.Boolean },
-    Recipient: { thread: ThreadId, checked: Schema.Boolean },
-    RevokeStart: StartContact.fields,
-  }),
-})
-
-export const CoordinationSettings = Schema.Struct({
-  project: Schema.NonEmptyString,
-  enabled: Schema.Boolean,
-  results: Schema.Boolean,
-  manage: Schema.Boolean,
-  recipients: Schema.Array(ThreadId),
-  starts: Schema.Array(StartContact),
   groups: Schema.Array(Schema.Struct({ ...ThreadGroup.fields, threads: Schema.Array(ThreadId) })),
 })
 
-export type CoordinationSettings = typeof CoordinationSettings.Type
+export type ProjectGroups = typeof ProjectGroups.Type
 
 export const GroupThreads = Schema.Struct({
   project: Schema.NonEmptyString,

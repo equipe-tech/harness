@@ -81,3 +81,7 @@ An older build ignores the lifecycle. Completed and snoozed threads reappear amo
 - [Completion candidates and decision rules](../../../apps/server/src/completion-policy-facts.ts)
 - [Coordination operations](../../../apps/server/src/coordination-operations.ts)
 - [Browser review and reversal](../../../apps/web/src/workspace/lifecycle-actions.ts)
+
+## Notes
+
+- 2026-12-25: [ADR-0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) replaces project overrides, preview and suggestions with one set of global completion rules, and the management grant with the global collaboration switch.
