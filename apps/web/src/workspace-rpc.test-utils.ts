@@ -7,7 +7,7 @@ import { Effect, Layer, Scheduler, Schema, Stream } from 'effect'
 import type { Queue } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
-import type { Rpc } from 'effect/rpc'
+import type { Rpc, RpcMessage } from 'effect/rpc'
 import { RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 
 const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
@@ -28,10 +28,11 @@ export const interruptibleWatch = <A>(queue: Queue.Dequeue<A | null>) =>
     ),
   )
 
-export const workspaceProtocol = (
-  workspace: Stream.Stream<Workspace, WorkspaceError>,
-  thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame, WorkspaceError>,
-  background?: BackgroundStreams,
+export const requestProtocol = (
+  answer: (
+    request: RpcMessage.RequestEncoded,
+    write: (frame: RpcMessage.FromServerEncoded) => Effect.Effect<void>,
+  ) => Effect.Effect<void>,
 ) =>
   Layer.effect(
     RpcClient.Protocol,
@@ -40,51 +41,55 @@ export const workspaceProtocol = (
         codecFor: RpcSerialization.json.codecFor,
         supportsAck: false,
         supportsTransferables: false,
-        send: (clientId, request) => {
-          if (request._tag !== 'Request') {
-            return Effect.void
-          }
-
-          const send = <A>(frames: Stream.Stream<A, WorkspaceError>) =>
-            Stream.runForEach(frames, (frame) =>
-              write(clientId, { _tag: 'Chunk', requestId: request.id, values: [frame] }),
-            ).pipe(
-              Effect.catch((error) =>
-                write(clientId, {
-                  _tag: 'Exit',
-                  requestId: request.id,
-                  exit: { _tag: 'Failure', cause: [{ _tag: 'Fail', error }] },
-                }),
-              ),
-            )
-
-          switch (request.tag) {
-            case 'WatchWorkspace':
-              return send(workspace)
-            case 'WatchThread':
-              return send(
-                thread(watchedThread(request.payload).id).pipe(
-                  Stream.map((frame): ThreadFrame =>
-                    '_tag' in frame ? frame : { _tag: 'Detail', thread: frame },
-                  ),
-                ),
-              )
-            case 'WatchBackgroundCommands':
-              return send(
-                background?.commands(watchedThread(request.payload).id) ?? Stream.succeed([]),
-              )
-            case 'WatchBackgroundLog': {
-              const { id, commandId } = watchedLog(request.payload)
-
-              return send(background?.log(id, commandId) ?? Stream.empty)
-            }
-            default:
-              return Effect.void
-          }
-        },
+        send: (clientId, request) =>
+          request._tag === 'Request'
+            ? answer(request, (frame) => write(clientId, frame))
+            : Effect.void,
       }),
     ),
   )
+
+export const workspaceProtocol = (
+  workspace: Stream.Stream<Workspace, WorkspaceError>,
+  thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame, WorkspaceError>,
+  background?: BackgroundStreams,
+) =>
+  requestProtocol((request, write) => {
+    const send = <A>(frames: Stream.Stream<A, WorkspaceError>) =>
+      Stream.runForEach(frames, (frame) =>
+        write({ _tag: 'Chunk', requestId: request.id, values: [frame] }),
+      ).pipe(
+        Effect.catch((error) =>
+          write({
+            _tag: 'Exit',
+            requestId: request.id,
+            exit: { _tag: 'Failure', cause: [{ _tag: 'Fail', error }] },
+          }),
+        ),
+      )
+
+    switch (request.tag) {
+      case 'WatchWorkspace':
+        return send(workspace)
+      case 'WatchThread':
+        return send(
+          thread(watchedThread(request.payload).id).pipe(
+            Stream.map((frame): ThreadFrame =>
+              '_tag' in frame ? frame : { _tag: 'Detail', thread: frame },
+            ),
+          ),
+        )
+      case 'WatchBackgroundCommands':
+        return send(background?.commands(watchedThread(request.payload).id) ?? Stream.succeed([]))
+      case 'WatchBackgroundLog': {
+        const { id, commandId } = watchedLog(request.payload)
+
+        return send(background?.log(id, commandId) ?? Stream.empty)
+      }
+      default:
+        return Effect.void
+    }
+  })
 
 export const workspaceHttp = <R extends Rpc.Any>(
   group: RpcGroup.RpcGroup<R>,
