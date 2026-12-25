@@ -9,7 +9,7 @@ import type {
   ProviderAccountControl,
   ProviderEvent,
 } from '@harness/agent-loop/model-provider'
-import { Clock, Data, Duration, Effect, Layer, Option, Redacted, Schema, Stream } from 'effect'
+import { Clock, Data, Duration, Effect, Layer, Option, Schema, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import type { HttpClientResponse } from 'effect/http'
 
@@ -188,12 +188,7 @@ const makeProvider = Effect.gen(function* () {
       auth
         .signIn({
           method: 'Browser',
-          onPrompt: (prompt) =>
-            onPrompt(
-              prompt._tag === 'Browser'
-                ? { url: prompt.url }
-                : { url: prompt.url, code: Redacted.value(prompt.userCode) },
-            ),
+          onPrompt: ({ url }) => onPrompt({ url }),
         })
         .pipe(Effect.map(providerAccount), Effect.mapError(accountError)),
     setDefault: (account) =>

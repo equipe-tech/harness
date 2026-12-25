@@ -46,13 +46,9 @@ export class ProviderAccounts extends Context.Service<
           control(provider).pipe(
             Effect.flatMap(({ signIn }) =>
               signIn((prompt) =>
-                Queue.offer(
-                  queue,
-                  AccountSignIn.cases.Prompted.make({
-                    url: prompt.url,
-                    ...(prompt.code !== undefined && { code: prompt.code }),
-                  }),
-                ).pipe(Effect.asVoid),
+                Queue.offer(queue, AccountSignIn.cases.Prompted.make({ url: prompt.url })).pipe(
+                  Effect.asVoid,
+                ),
               ).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' }))),
             ),
             Effect.tap(({ id }) => invalidate({ provider, account: id })),

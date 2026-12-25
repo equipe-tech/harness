@@ -229,8 +229,7 @@ export const ProvidersPageNoDeps = Html.component({
             Command.interrupt(AddAccount),
           )
         : $.evolve({
-            signIn: (prompt) =>
-              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code ?? null },
+            signIn: (prompt) => (prompt === null ? prompt : { ...prompt, url: event.url }),
           }),
     FailedSignIn: ($) =>
       $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
