@@ -131,6 +131,7 @@ const app = (
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
       readonly id: ThreadId
+      readonly withRevision?: boolean
     }) => Effect.Effect<typeof ArchiveReceipt.Type, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
@@ -618,8 +619,13 @@ test('releases confirmed and superseded archive overlays from the live list', as
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
         workspace: Stream.fromQueue(frames),
-        archive: ({ id: target }) =>
-          Effect.succeed({ revision: target === confirmed.id ? 8 : 9, worktree: { _tag: 'None' } }),
+        archive: ({ id: target, withRevision }) =>
+          withRevision
+            ? Effect.succeed({
+                revision: target === confirmed.id ? 8 : 9,
+                worktree: { _tag: 'None' },
+              })
+            : Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
       }),
       { selected: id },
     )
