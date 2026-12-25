@@ -1,6 +1,5 @@
 import { MessageThread, StartThread } from '@harness/agent-loop/coordination-tools'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -12,7 +11,7 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import type { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
-import { SqlClient } from 'effect/sql'
+import type { SqlClient } from 'effect/sql'
 
 import { jsonDigest } from './json-digest.ts'
 import { storedThread } from './thread-attempt.ts'
@@ -132,15 +131,16 @@ export const recordedOutcome = (events: ReadonlyArray<ThreadEvent>, request: str
       event._tag === 'ThreadRequestClosed' && event.request === request,
   )
 
-export const requestSources = (database: string) =>
-  Effect.flatMap(
-    SqlClient.SqlClient,
-    (sql) => sql<{ readonly source: ThreadId; readonly project: string }>`
+export const requestedEvent = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
+`
+
+export const requestSources = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly source: ThreadId; readonly project: string }>`
   SELECT DISTINCT e.thread_id AS source, COALESCE(t.project,t.cwd) AS project
   FROM thread_events AS e INDEXED BY thread_events_requests JOIN threads t ON e.thread_id=t.id
-  WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
-`,
-  ).pipe(Effect.provide(threadDatabaseReader(database)))
+  WHERE ${requestedEvent(sql)}
+`
 
 export const checkWaitCycle = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],

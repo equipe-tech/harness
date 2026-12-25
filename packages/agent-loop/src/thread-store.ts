@@ -31,7 +31,11 @@ import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error
 import { toolFailureOr } from './tool-registry.ts'
 import type { ToolFailure } from './tool-registry.ts'
 
-export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
+export {
+  threadWaitSequences,
+  workspaceWaitIndex,
+  workspaceWaitSequences,
+} from './workspace-thread-waits.ts'
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 
@@ -41,7 +45,9 @@ export { latestThreadAccount } from './event-schema.ts'
 
 export { isReaderAdmissionFailure, ThreadStoreError }
 
-export { lifecycleEvent, readSavedHistory }
+export { lifecycleEvent, readHistoryRows, readSavedHistory }
+
+export type { SavedRow }
 
 export { collectLog } from './thread-log.ts'
 
