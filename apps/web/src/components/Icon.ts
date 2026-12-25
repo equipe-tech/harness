@@ -24,6 +24,8 @@ const paths = {
   foldAll: 'm7 20 5-5 5 5M7 4l5 5 5-5',
   unfoldAll: 'm7 15 5 5 5-5M7 9l5-5 5 5',
   arrowRight: 'M5 12h14m-6-6 6 6-6 6',
+  outgoing: 'M7 17 17 7M8 7h9v9',
+  incoming: 'M17 7 7 17m9 0H7V8',
   lock: 'M7 11h10v9H7v-9Zm2 0V8a3 3 0 0 1 6 0v3',
   repository:
     'M5 18.5v-14A1.5 1.5 0 0 1 6.5 3H19v14H6.5A1.5 1.5 0 0 0 5 18.5Zm0 0A1.5 1.5 0 0 0 6.5 20H9m4 0h6v-3M9 17v5l2-1.5 2 1.5v-5',

@@ -1,22 +1,43 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
 import { listedThread } from './app-queries.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import type { ThreadLinks } from './workspace/components/ThreadLink.ts'
 import { deletingThread } from './workspace/thread-changes.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
+
+type LinkState = Pick<AppModel, 'threadChanges' | 'archives'>
+
+const isCoordinator = (thread: ThreadSummary) => !isWorker(thread) && !thread.starting
 
 const listedCoordinator = (workspace: WorkspaceResult, id: ThreadId) => {
   const thread = listedThread(workspace, id)
 
-  return thread && !isWorker(thread) && !thread.starting ? thread : undefined
+  return thread && isCoordinator(thread) ? thread : undefined
+}
+
+const projectThread = (
+  workspace: WorkspaceResult,
+  state: LinkState,
+  from: ThreadId,
+  id: ThreadId,
+) => {
+  const target = listedCoordinator(workspace, id)
+
+  return target &&
+    !deletingThread(state.threadChanges, id) &&
+    listedCoordinator(workspace, from)?.project === target.project
+    ? target
+    : undefined
 }
 
 export const linkedThread = (
   workspace: WorkspaceResult,
-  state: AppModel,
+  state: LinkState,
   from: ThreadId,
   id: ThreadId,
 ) => {
@@ -29,28 +50,60 @@ export const linkedThread = (
     return
   }
 
-  const target = listedCoordinator(workspace, id)
+  const target = projectThread(workspace, state, from, id)
 
-  if (
-    !target ||
-    deletingThread(state.threadChanges, id) ||
-    listedCoordinator(workspace, from)?.project !== target.project
-  ) {
-    return
-  }
-
-  return { title: target.title, archived: isArchived(target, state.archives[id]) }
+  return target && { archived: isArchived(target, state.archives[id]) }
 }
 
-export const threadLinks =
-  (workspace: WorkspaceResult, state: AppModel, from: ThreadId) => (id: ThreadId) => {
-    const target = linkedThread(workspace, state, from, id)
+const linkedThreads = (workspace: WorkspaceResult, state: LinkState, from: ThreadId) => {
+  const project = listedCoordinator(workspace, from)?.project
 
-    if (!target) {
-      return undefined
-    }
-
-    return target.archived
-      ? { title: target.title }
-      : { title: target.title, picked: AppMessage.PickedThread({ id, from }) }
+  if (!AsyncResult.isSuccess(workspace) || project === undefined) {
+    return {}
   }
+
+  const live = !workspace.value.reconnecting && !workspace.waiting
+
+  return Object.fromEntries(
+    workspace.value.threads
+      .filter(
+        (thread) =>
+          thread.project === project &&
+          isCoordinator(thread) &&
+          !deletingThread(state.threadChanges, thread.id),
+      )
+      .map((thread) => {
+        const { id, title, status } = thread
+        const archived = isArchived(thread, state.archives[id])
+
+        return [id, { title, status, archived, reachable: live && !archived && id !== from }]
+      }),
+  )
+}
+
+type Links = ThreadLinks<typeof AppMessage.Type>
+
+const resolved = new WeakMap<WorkspaceResult, LinkState & { readonly links: Links }>()
+
+export const threadLinks = (
+  workspace: WorkspaceResult,
+  { threadChanges, archives }: LinkState,
+  from: ThreadId,
+): Links => {
+  const last = resolved.get(workspace)
+
+  if (
+    last?.links.from === from &&
+    last.threadChanges === threadChanges &&
+    last.archives === archives
+  ) {
+    return last.links
+  }
+
+  const threads = linkedThreads(workspace, { threadChanges, archives }, from)
+  const links = { from, threads, pick: AppMessage.PickedThread }
+
+  resolved.set(workspace, { threadChanges, archives, links })
+
+  return links
+}

@@ -1,98 +1,208 @@
-import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { threadReferenceId } from '@harness/contracts/mention'
-import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
+import { buttonClass } from '#components/Button'
+import { icon } from '#components/Icon'
+import { threadStatus } from '#components/ThreadStatus'
+
+import { requestOutcome } from '../request-outcome.ts'
+import { CopyButton } from './CopyButton.ts'
+import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
+import { threadAnchor } from './ThreadLink.ts'
+import type { ThreadLinks } from './ThreadLink.ts'
+import { PromptFold } from './UserMessage.ts'
 
 type Request = Extract<TimelineEntry, { _tag: 'ThreadRequest' }>
 
-export type ThreadLinks<M> = (
-  id: ThreadId,
-) => { readonly title: string; readonly picked?: M } | undefined
+type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
-const statuses: Record<Request['status'], string> = {
-  queued: 'Queued',
-  running: 'Running',
-  waiting: 'Waiting',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-  paused: 'Paused',
-  taken_over: 'Taken over',
-  unavailable: 'Unavailable',
+type AgentEntry = Request | Message
+
+type State = { readonly label: string; readonly glyph: ThreadSummary['status'] }
+
+const states: Record<Request['status'], State> = {
+  queued: { label: 'Queued', glyph: 'Idle' },
+  running: { label: 'Running', glyph: 'Running' },
+  waiting: { label: 'Waiting', glyph: 'Waiting' },
+  completed: { label: 'Completed', glyph: 'Done' },
+  failed: { label: 'Failed', glyph: 'Failed' },
+  cancelled: { label: 'Cancelled', glyph: 'Idle' },
+  paused: { label: 'Paused', glyph: 'Idle' },
+  taken_over: { label: 'Taken over', glyph: 'Idle' },
+  unavailable: { label: 'Unavailable', glyph: 'Idle' },
 }
 
-const direction = <M>(
-  h: Html.H<M>,
-  links: ThreadLinks<M> | undefined,
-  prefix: string,
-  id: ThreadId,
-  request: InputId,
+type Exchange = {
+  readonly kind: string
+  readonly outbound: boolean
+  readonly thread: ThreadId | undefined
+  readonly states: ReadonlyArray<State>
+  readonly text: string
+}
+
+const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
+  const received = { outbound: false, thread: origin?.thread }
+  const delivery = queued ? [states.queued] : []
+
+  if (origin?.kind !== 'Outcome') {
+    return { ...received, kind: 'Request from', states: delivery, text }
+  }
+
+  const outcome = requestOutcome(text)
+
+  return {
+    ...received,
+    kind: 'Result from',
+    states: outcome ? [states[outcome.status], ...delivery] : delivery,
+    text: outcome ? (outcome.answer ?? '') : text,
+  }
+}
+
+const exchangeOf = (entry: AgentEntry): Exchange =>
+  entry._tag === 'ThreadRequest'
+    ? {
+        kind: 'Request to',
+        outbound: true,
+        thread: entry.target,
+        states: [states[entry.status]],
+        text: entry.text,
+      }
+    : receivedExchange(entry)
+
+const foldOf = (entry: AgentEntry) =>
+  entry._tag === 'Message' && entry.inputId !== undefined
+    ? `input:${entry.inputId}`
+    : String(entry.sequence)
+
+const excerptLength = 200
+
+const excerpt = (text: string) =>
+  (/\S[^\n]*/u.exec(text)?.[0] ?? '')
+    .slice(0, excerptLength)
+    .replace(/^(?:#{1,6}|[>*-])\s+/u, '')
+    .replaceAll(/\*\*|`/gu, '')
+
+const threadTitle = (
+  target: ThreadLinks<unknown>['threads'][string] | undefined,
+  thread: ThreadId | undefined,
 ) => {
-  const target = links?.(id)
+  if (thread === undefined) {
+    return 'Agent'
+  }
 
   if (!target) {
-    return h.span.attr('title', request).children(`${prefix} unavailable thread`)
+    return 'Unavailable thread'
   }
 
-  const { title, picked } = target
-
-  if (picked === undefined) {
-    return h.span.attr('title', request).children(`${prefix} ${title} (archived)`)
-  }
-
-  return h.a
-    .attrs({ href: `?thread=${threadReferenceId(id)}`, title: request })
-    .on(
-      'click',
-      ({ button, ctrl, meta, shift, alt }) =>
-        button === 0 && !ctrl && !meta && !shift && !alt ? picked : undefined,
-      { preventDefault: true },
-    )
-    .children(`${prefix} ${title}`)
+  return target.archived ? `${target.title} (archived)` : target.title
 }
 
-const heading = <M>(
+const threadAction = <M>(
   h: Html.H<M>,
-  entry: Request | Extract<TimelineEntry, { _tag: 'Message' }>,
+  thread: ThreadId | undefined,
   links: ThreadLinks<M> | undefined,
 ) => {
-  if (entry._tag === 'ThreadRequest') {
-    return direction(h, links, 'Request to', entry.target, entry.request)
-  }
+  const target = thread === undefined ? undefined : links?.threads[thread]
 
-  const { origin } = entry
+  return (
+    thread !== undefined &&
+    links !== undefined &&
+    target?.reachable === true &&
+    threadAnchor(h, thread, links.pick({ id: thread, from: links.from }))
+      .class(buttonClass({ variant: 'ghost', size: 'xs' }))
+      .children(icon(h, 'arrowRight'), 'Open thread')
+  )
+}
 
-  return origin
-    ? direction(h, links, `${origin.kind} from`, origin.thread, origin.request)
-    : 'Agent'
+const requestText = <M>(
+  h: Html.H<M>,
+  sequence: number,
+  { outbound, thread, text }: Exchange,
+  owner: ThreadId,
+  links: ThreadLinks<M> | undefined,
+) => {
+  const listed = thread !== undefined && links?.threads[thread] !== undefined
+  const author = outbound ? owner : listed ? thread : undefined
+  const origin = author === undefined ? 'UnlistedAgent' : 'Agent'
+
+  return messageMarkdown(h, author ?? owner, String(sequence), text, -sequence, origin, links?.pick)
+}
+
+const requestDetail = <M>(
+  h: Html.H<M>,
+  { sequence }: AgentEntry,
+  exchange: Exchange,
+  owner: ThreadId,
+  sentAt: number | null,
+  links: ThreadLinks<M> | undefined,
+) => {
+  const { thread, text } = exchange
+
+  return [
+    text !== '' && requestText(h, sequence, exchange, owner, links),
+    h.div.class('thread-request-actions').children(
+      threadAction(h, thread, links),
+      text !== '' &&
+        CopyButton(h, {
+          key: `copy-${owner}-${sequence}`,
+          props: { text, label: 'Copy message' },
+        }),
+      sentAt !== null && messageTime(h, sentAt),
+    ),
+  ]
 }
 
 export const agentMessage = <M>(
   h: Html.H<M>,
-  entry: Request | Extract<TimelineEntry, { _tag: 'Message' }>,
+  entry: AgentEntry,
+  owner: ThreadId,
   sentAt: number | null,
   links: ThreadLinks<M> | undefined,
+  open: boolean,
 ) => {
-  const outbound = entry._tag === 'ThreadRequest'
-  const status = outbound ? statuses[entry.status] : entry.queued ? 'Queued' : undefined
+  const { sequence } = entry
+  const exchange = exchangeOf(entry)
+  const { kind, outbound, thread, text } = exchange
+  const fold = foldOf(entry)
+  const title = threadTitle(thread === undefined ? undefined : links?.threads[thread], thread)
 
-  return h.section
-    .key(String(entry.sequence))
-    .class('answer-card message')
-    .attrs({
-      'aria-label': outbound ? 'Outgoing request' : 'Agent message',
-      'data-entry': String(entry.sequence),
-    })
-    .children(
-      h.p
-        .class('answer-heading agent-heading')
+  return PromptFold(h, {
+    key: `request-${owner}-${fold}`,
+    props: { fold, open },
+    view: ({ expanded, id, toggle }) =>
+      h.section
+        .key(String(sequence))
+        .class('thread-request message')
+        .attrs({
+          'aria-label': outbound ? 'Outgoing request' : 'Agent message',
+          'data-entry': String(sequence),
+        })
         .children(
-          heading(h, entry, links),
-          status && h.span.class('message-queued').attr('role', 'status').children(status),
-          sentAt !== null && messageTime(h, sentAt),
+          h.div.class('thread-request-heading').children(
+            toggle(h.button)
+              .class('thread-request-toggle')
+              .attrs({ 'aria-label': `${kind} ${title}`, title })
+              .children(
+                icon(h, outbound ? 'outgoing' : 'incoming'),
+                h.span.class('thread-request-title truncate').children(title),
+                !expanded &&
+                  h.span.class('thread-request-excerpt truncate').children(excerpt(text)),
+              ),
+            exchange.states.map(({ glyph, label }) =>
+              h.span
+                .key(label)
+                .class('thread-request-state')
+                .attr('role', 'status')
+                .children(threadStatus(h, glyph), label),
+            ),
+            icon(h, expanded ? 'chevronUp' : 'chevronDown'),
+          ),
+          h.div
+            .class('thread-request-body')
+            .attrs({ id, hidden: expanded ? undefined : '' })
+            .children(expanded && requestDetail(h, entry, exchange, owner, sentAt, links)),
         ),
-      h.p.class('answer-text').children(entry.text),
-    )
+  })
 }
