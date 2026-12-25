@@ -1,5 +1,11 @@
 import { afterAll, beforeAll } from 'bun:test'
 
+const stylesheetText = async (names: ReadonlyArray<string>) => {
+  const sheets = names.map((name) => Bun.file(new URL(`./${name}.css`, import.meta.url)).text())
+
+  return (await Promise.all(sheets)).join('\n')
+}
+
 export const browserFixture = async (
   entrypoint: string,
   stylesheets: ReadonlyArray<string> = [],
@@ -22,13 +28,9 @@ export const browserFixture = async (
     return code
   }
 
-  const css = await Promise.all(
-    stylesheets.map((name) => Bun.file(new URL(`./${name}.css`, import.meta.url)).text()),
-  )
-
   return `(() => {
     const sheet = new CSSStyleSheet()
-    sheet.replaceSync(${JSON.stringify(css.join('\n'))})
+    sheet.replaceSync(${JSON.stringify(await stylesheetText(stylesheets))})
     document.adoptedStyleSheets = [sheet];
     ${code}
   })()`
@@ -45,31 +47,6 @@ export const waitFor = (page: Bun.WebView, condition: string, timeoutMs = 3000) 
     check()
   })`)
 
-const openSizedPage = async (
-  pages: Map<string, Bun.WebView>,
-  width: number | undefined,
-  height: number | undefined,
-) => {
-  const key = `${width ?? ''}x${height ?? ''}`
-  const existing = pages.get(key)
-
-  if (existing) {
-    return existing
-  }
-
-  const created = new Bun.WebView({
-    backend: 'chrome',
-    ...(width !== undefined && { width }),
-    ...(height !== undefined && { height }),
-  })
-
-  await created.navigate('about:blank')
-
-  pages.set(key, created)
-
-  return created
-}
-
 export const sharedBrowserPage = () => {
   const pages = new Map<string, Bun.WebView>()
 
@@ -82,7 +59,21 @@ export const sharedBrowserPage = () => {
   })
 
   return async (width?: number, height?: number): Promise<Bun.WebView> => {
-    const page = await openSizedPage(pages, width, height)
+    const key = `${width ?? ''}x${height ?? ''}`
+
+    const page =
+      pages.get(key) ??
+      new Bun.WebView({
+        backend: 'chrome',
+        ...(width !== undefined && { width }),
+        ...(height !== undefined && { height }),
+      })
+
+    if (!pages.has(key)) {
+      pages.set(key, page)
+
+      await page.navigate('about:blank')
+    }
 
     await page.cdp('Emulation.clearDeviceMetricsOverride')
 
@@ -107,18 +98,16 @@ export const serveBrowserFixture = (
     readonly extraCss?: string
   } = {},
 ) => {
-  const pages = new Map<string, Bun.WebView>()
+  const openPage = sharedBrowserPage()
   let server: Bun.Server<undefined> | undefined
 
   beforeAll(async () => {
-    const [js, ...cssParts] = await Promise.all([
+    const [js, sheets] = await Promise.all([
       browserFixture(entrypoint),
-      ...(options.stylesheets ?? []).map((name) =>
-        Bun.file(new URL(`./${name}.css`, import.meta.url)).text(),
-      ),
+      stylesheetText(options.stylesheets ?? []),
     ])
 
-    const css = [...cssParts, options.extraCss ?? ''].filter(Boolean).join('\n')
+    const css = [sheets, options.extraCss ?? ''].filter(Boolean).join('\n')
 
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -157,12 +146,6 @@ export const serveBrowserFixture = (
   })
 
   afterAll(async () => {
-    for (const page of pages.values()) {
-      page.close()
-    }
-
-    pages.clear()
-
     await server?.stop(true)
 
     server = undefined
@@ -175,13 +158,13 @@ export const serveBrowserFixture = (
       throw new Error('Browser fixture not initialized')
     }
 
-    const page = await openSizedPage(pages, mount.width, mount.height)
+    const page = await openPage(mount.width, mount.height)
 
-    await page.cdp('Emulation.setEmulatedMedia', {
-      features: mount.reducedMotion
-        ? [{ name: 'prefers-reduced-motion', value: mount.reducedMotion }]
-        : [],
-    })
+    if (mount.reducedMotion) {
+      await page.cdp('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: mount.reducedMotion }],
+      })
+    }
 
     const url = new URL('/', active.url)
 
