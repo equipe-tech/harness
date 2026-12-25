@@ -139,7 +139,7 @@ Select New chat to start a thread. Choose the project, branch, and machine below
 
 The browser and the CLI show the same threads. Either one can cancel a run that the other started. The preview never runs an agent.
 
-Under **Settings > Projects**, select the project and open **Naming**:
+Under **Settings > Default models**, **Naming** applies to every project:
 
 - **Automatic thread titles** is on by default. Harness shows the first accepted message immediately, then asks for a short title in the message's language. Turning this off keeps the first line as the title. Renaming a thread yourself always takes precedence and never renames its branch.
 - **Naming model** defaults to **Use conversation model**. Choose a model here for automatic thread titles and branch names without changing the model that runs the conversation. Choosing another provider sends naming requests to that provider using one of its connected accounts. If the chosen model is no longer available, select a replacement or return to **Use conversation model**.

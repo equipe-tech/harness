@@ -36,41 +36,23 @@ export const LifecycleRequest = Schema.Struct({
 
 export type LifecycleRequest = typeof LifecycleRequest.Type
 
-export const CompletionPolicy = Schema.Struct({
+export const ThreadRules = Schema.Struct({
   inactivityDays: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 }))),
   merged: Schema.Boolean,
-  suggestClosed: Schema.Boolean,
+  coordination: Schema.Boolean,
 })
 
-export type CompletionPolicy = typeof CompletionPolicy.Type
+export type ThreadRules = typeof ThreadRules.Type
 
-const scope = { project: Schema.NullOr(Schema.NonEmptyString) }
+const { inactivityDays, merged, coordination } = ThreadRules.fields
 
-export const CompletionSettings = Schema.Struct({
-  ...scope,
-  policy: Schema.NullOr(CompletionPolicy),
-  inherited: CompletionPolicy,
-  revision: Schema.NonEmptyString,
-})
+export const ThreadRuleChange = Schema.Union([
+  Schema.Struct({ field: Schema.Literal('inactivityDays'), value: inactivityDays }),
+  Schema.Struct({ field: Schema.Literal('merged'), value: merged }),
+  Schema.Struct({ field: Schema.Literal('coordination'), value: coordination }),
+])
 
-export type CompletionSettings = typeof CompletionSettings.Type
-
-export const CompletionDraft = Schema.Struct({
-  ...scope,
-  policy: CompletionSettings.fields.policy,
-  revision: CompletionSettings.fields.revision,
-})
-
-export type CompletionDraft = typeof CompletionDraft.Type
-
-export const CompletionMatch = Schema.Struct({
-  id: ThreadId,
-  title: Schema.String,
-  outcome: Schema.Literals(['Complete', 'Suggest', 'Hold']),
-  reason: Schema.String,
-})
-
-export type CompletionMatch = typeof CompletionMatch.Type
+export type ThreadRuleChange = typeof ThreadRuleChange.Type
 
 export const lifecycleRpcs = [
   Rpc.make('ChangeThreadLifecycle', {
@@ -78,19 +60,10 @@ export const lifecycleRpcs = [
     success: ThreadLifecycle,
     error: WorkspaceError,
   }),
-  Rpc.make('GetCompletionPolicy', {
-    payload: scope,
-    success: CompletionSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('SetCompletionPolicy', {
-    payload: CompletionDraft,
-    success: CompletionSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('PreviewCompletion', {
-    payload: CompletionDraft,
-    success: Schema.Array(CompletionMatch),
+  Rpc.make('GetThreadRules', { success: ThreadRules, error: WorkspaceError }),
+  Rpc.make('UpdateThreadRule', {
+    payload: { change: ThreadRuleChange },
+    success: ThreadRules,
     error: WorkspaceError,
   }),
 ] as const

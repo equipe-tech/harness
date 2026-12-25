@@ -144,7 +144,7 @@ A coordinator set aside until a deadline, a wake event, or an explicit Wake. Its
 _Avoid_: Paused run
 
 **Automatic completion**:
-A server rule that marks an eligible coordinator completed after inactivity or the merge of a manually linked pull request. A project can override the global rules, and a thread can opt out.
+A server rule that marks an eligible coordinator completed after inactivity or the merge of a manually linked pull request. The rules apply to every project, and a thread can opt out.
 
 **Archived thread**:
 A thread that does not run and appears only in Archived in the sidebar. Its history and lifecycle stay intact. A new user message unarchives it.
@@ -321,7 +321,7 @@ _Avoid_: Orchestrator, parent, lead
 Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It does not transfer control of either thread.
 
 **Thread group**:
-A collection of independent threads in one project. Group membership grants no access to a thread and does not change its lifecycle.
+A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.
 
 **Worker**:
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.

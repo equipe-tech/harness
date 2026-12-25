@@ -4,15 +4,13 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
-import { UpdateProjectNamingSetting } from '../../projects/project-commands.ts'
-import { ProjectNamingSectionNoDeps } from './ProjectNamingSection.ts'
+import { NamingSectionNoDeps, UpdateNamingSetting } from './NamingSection.ts'
 
-const project = '/work/ledger'
 const titles = HtmlLocator.role('switch', { name: 'Automatic thread titles' })
 const model = HtmlLocator.role('combobox', { name: 'Naming model' })
 
 test('sends only the title toggle and restores the switch after a failed save', () => {
-  HtmlScene.start(ProjectNamingSectionNoDeps, { project, live: true })
+  HtmlScene.start(NamingSectionNoDeps, { live: true, picker: null })
     .keepPending('choices')
     .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
     .expect(model)
@@ -20,8 +18,7 @@ test('sends only the title toggle and restores the switch after a failed save', 
     .click(titles)
     .expectExact(
       issued(
-        UpdateProjectNamingSetting.make({
-          project,
+        UpdateNamingSetting.make({
           change: { field: 'automaticTitles', value: false },
         }),
       ),
@@ -30,7 +27,7 @@ test('sends only the title toggle and restores the switch after a failed save', 
     .toBeDisabled()
     .expect(model)
     .toBeDisabled()
-    .fail(UpdateProjectNamingSetting, new WorkspaceError({ reason: 'Unavailable' }))
+    .fail(UpdateNamingSetting, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
     .toExist()
     .expect(titles)

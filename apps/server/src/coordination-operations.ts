@@ -66,7 +66,7 @@ const select = Effect.fnUntraced(function* (
     const matches = entries.filter(
       (entry) =>
         (!query || search(entry, query)) &&
-        (input.lifecycle === undefined || entry.observed?.lifecycle === input.lifecycle) &&
+        (input.lifecycle === undefined || entry.observed.lifecycle === input.lifecycle) &&
         (input.group === undefined || (entry.group?.id ?? null) === input.group),
     )
 
@@ -188,7 +188,7 @@ const sentStatus = (
     return closed ?? 'queued'
   }
 
-  const outcome = requestOutcome({ ...intent, request: input }, events, false)
+  const outcome = requestOutcome({ ...intent, request: input }, events)
 
   if (outcome !== 'pending') {
     return outcome === 'waiting' ? outcome : outcome.status
@@ -296,14 +296,14 @@ const inspect = Effect.fnUntraced(function* (
   const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
   const byId = new Map(progress)
 
-  const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly, observed }) => {
+  const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly }) => {
     const result = byId.get(id)
 
     if (!result) {
       return []
     }
 
-    const snapshot = observed && result.observed
+    const { state, observed } = result
 
     return [
       {
@@ -312,16 +312,11 @@ const inspect = Effect.fnUntraced(function* (
         pinned,
         title,
         group,
-        ...result.state,
-        ...(snapshot && {
-          ...snapshot,
-          canComplete:
-            !readOnly &&
-            !pinned &&
-            snapshot.lifecycle === 'Active' &&
-            result.state.status === 'Idle',
-          canReopen: !readOnly && snapshot.lifecycle === 'Completed',
-        }),
+        ...state,
+        ...observed,
+        canComplete:
+          !readOnly && !pinned && observed.lifecycle === 'Active' && state.status === 'Idle',
+        canReopen: !readOnly && observed.lifecycle === 'Completed',
       },
     ]
   })

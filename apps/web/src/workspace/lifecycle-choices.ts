@@ -12,7 +12,7 @@ export const choices = {
   Snooze: { label: 'Snooze', icon: 'history' },
   Wake: { label: 'Wake', icon: 'play' },
   Never: { label: 'Never auto-complete', icon: 'remove' },
-  Inherit: { label: 'Use project settings', icon: 'sliders' },
+  Inherit: { label: 'Allow auto-complete', icon: 'sliders' },
 } satisfies Record<LifecycleAction, { label: string; icon: IconName }>
 
 const menuOrder: ReadonlyArray<LifecycleAction> = [

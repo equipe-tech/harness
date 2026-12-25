@@ -14,7 +14,7 @@ const { inputId: request, text } = queued
 const { runId } = accepted
 
 const cancellation = Effect.gen(function* () {
-  const { database, directory, project, policy, source, target } = yield* projectPair
+  const { database, directory, project, policy, allow, source, target } = yield* projectPair
   const entered = yield* Deferred.make<void>()
   const provider = scriptedProvider([() => hold(entered)])
   const execution = yield* serve(database, provider, directory)
@@ -40,9 +40,6 @@ const cancellation = Effect.gen(function* () {
   const delivery = trackRequest(source, project, intent, true)
   const origin = { ...queued.origin, thread: source }
 
-  const contact = (checked: boolean) =>
-    policy.set({ project, change: { _tag: 'Recipient', thread: target, checked } })
-
   const services = {
     changes,
     submitAgent,
@@ -57,7 +54,7 @@ const cancellation = Effect.gen(function* () {
 
   const revoked = makeRequestDelivery(store, policy, {
     ...services,
-    cancelAgent: (...args) => Effect.andThen(contact(false), cancelAgent(...args)),
+    cancelAgent: (...args) => Effect.andThen(allow(false), cancelAgent(...args)),
   })
 
   return {
@@ -68,8 +65,8 @@ const cancellation = Effect.gen(function* () {
     sender: store.read(source),
     cancel: cancel(delivery),
     revokeThenCancel: revoked.cancel(delivery),
-    restore: contact(true),
-    revoke: contact(false),
+    restore: allow(true),
+    revoke: allow(false),
     reconcile: reconcile(delivery),
     start: submitAgent(target, request, text, origin, Effect.void).pipe(
       Effect.andThen(Deferred.await(entered)),

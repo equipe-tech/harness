@@ -38,16 +38,6 @@ test('starts a separate coordinator, parks for its answer and consumes the notif
       const { database, cwd, id, directory } = yield* threadProject
       const policy = makeCoordination(database)
 
-      yield* policy.set({
-        project: cwd,
-        change: { _tag: 'Grant', field: 'enabled', checked: true },
-      })
-
-      yield* policy.set({
-        project: cwd,
-        change: { _tag: 'Grant', field: 'results', checked: true },
-      })
-
       const calls: Array<ModelRequest> = []
 
       const route = (request: ModelRequest) => {
@@ -243,7 +233,7 @@ test('a withdrawn request frees a slot before its notification reaches the busy 
 test('revoking contact while a target is busy blocks queued delivery and notification', () =>
   run(
     Effect.gen(function* () {
-      const { database, directory, source, target, project, policy } = yield* projectPair
+      const { database, directory, source, target, allow } = yield* projectPair
 
       yield* Effect.gen(function* () {
         const ready = yield* Deferred.make<void>()
@@ -282,10 +272,7 @@ test('revoking contact while a target is busy blocks queued delivery and notific
 
         expect(pending.filter((event) => event._tag === 'ThreadRequested')).toHaveLength(1)
 
-        yield* policy.set({
-          project,
-          change: { _tag: 'Recipient', thread: target, checked: false },
-        })
+        yield* allow(false)
 
         yield* Deferred.succeed(release, undefined)
 

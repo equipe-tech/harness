@@ -12,8 +12,8 @@ import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
@@ -102,7 +102,7 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
     threadMenu: null,
     groupMenu: null,
   }).run(
-    ChangeCoordination.make({ request }).pipe(
+    ChangeThreadGroup.make({ request }).pipe(
       Command.match({
         onSuccess: (settings) =>
           AppMessage.SettledGroupChange({

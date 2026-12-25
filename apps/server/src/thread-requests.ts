@@ -52,40 +52,25 @@ const waitForRequest = Effect.fnUntraced(function* (
   const outcome = recordedOutcome(history, request)
   const { target } = intent
 
-  if (outcome && !outcome.targetRun) {
-    return [{ content: outcomeText(target, outcome, false), guard: { coordination: { source } } }]
-  }
-
-  const guard = { coordination: { source, target } }
-
   if (outcome) {
-    const { results } = yield* policy.access(source, target)
-    const status = { content: outcomeText(target, outcome, false), guard }
-
-    if (!results || outcome.answer === undefined) {
-      return [status]
+    return {
+      content: outcomeText(target, outcome),
+      guard: { coordination: { source, target: outcome.targetRun && target } },
     }
-
-    return [
-      {
-        content: outcomeText(target, outcome, true),
-        guard: { coordination: { source, target, results: true } },
-      },
-      status,
-    ]
   }
 
-  const events = yield* store.read(target)
-
-  if (requestOutcome(intent, events, false) === 'waiting') {
+  if (requestOutcome(intent, yield* store.read(target)) === 'waiting') {
     yield* policy.access(source, target)
 
-    return [{ content: JSON.stringify({ thread: target, request, status: 'waiting' }), guard }]
+    return {
+      content: JSON.stringify({ thread: target, request, status: 'waiting' }),
+      guard: { coordination: { source, target } },
+    }
   }
 
   yield* checkWaitCycle(store, source, target)
 
-  return []
+  return undefined
 })
 
 const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, project: string) => {

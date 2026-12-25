@@ -11,7 +11,7 @@ import { DeleteBackgroundCommand } from './app-background.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
+import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
@@ -282,7 +282,7 @@ test('enables dragging only in a project that gains a group and submits the obse
     })
     .expectExact(
       issued(
-        ChangeCoordination.make({
+        ChangeThreadGroup.make({
           request: {
             action: 'add',
             project: '/work/harness',

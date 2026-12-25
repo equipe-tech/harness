@@ -20,7 +20,7 @@ import { threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 export const commit = [
@@ -97,7 +97,7 @@ const seededRepository = templateRepository('harness-placement-template-', (dire
 
 type Placement = {
   readonly provider?: ReturnType<typeof scriptedProvider>
-  readonly suggest?: ProjectNameSuggestion
+  readonly suggest?: NameSuggestion
   readonly beforeInstructions?: (cwd: string) => Effect.Effect<void>
   readonly beforeCheckout?: (project: string) => Effect.Effect<void>
   readonly beforeRun?: Effect.Effect<void>
@@ -212,16 +212,16 @@ export const waitingForName = Effect.fnUntraced(function* (
   const entered = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>()
   const release = yield* Deferred.make<string | null>()
   const interrupted = yield* Deferred.make<void>()
-  const prompts: Array<Parameters<ProjectNameSuggestion>> = []
+  const prompts: Array<Parameters<NameSuggestion>[0]> = []
   const receipts: Array<string | undefined> = []
 
   const scenario: Effect.Success<ReturnType<typeof placement>> = yield* placement({
     ...(provider && { provider }),
     beforeInstructions: () =>
       Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
-    suggest: (...args) =>
+    suggest: (prompt) =>
       Effect.gen(function* () {
-        prompts.push(args)
+        prompts.push(prompt)
 
         const id = Option.getOrThrow(yield* threads.createdBy(request.inputId).pipe(Effect.orDie))
 
