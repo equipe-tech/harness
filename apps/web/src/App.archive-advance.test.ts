@@ -508,31 +508,19 @@ test('undoes the archive with mod+z outside an editable field only', () => {
 })
 
 test('archiving the last active thread does not open one from an open shelf', () => {
-  const live: ThreadSummary = {
-    id: ThreadId.make('live'),
-    project: '/work/shelf',
-    projectName: 'shelf',
-    title: 'Live',
-    provider: 'Codex',
-    status: 'Idle',
-    lastActivityAt: null,
-  }
-
   const later: ThreadSummary = {
-    ...live,
-    id: ThreadId.make('later'),
-    title: 'Later',
+    ...second,
     lifecycle: { state: 'Snoozed', revision: 'later', at: 1 },
   }
 
   const advance = archiveAdvance(
     {
-      workspace: AsyncResult.success({ preview: false, threads: [live, later] }),
+      workspace: AsyncResult.success({ preview: false, threads: [first, later] }),
       thread: AsyncResult.initial(),
     },
-    { ...initialModel(defaultPreferences, null, {}), selected: live.id, openShelves: ['Snoozed'] },
+    { ...initialModel(defaultPreferences, null, {}), selected: first.id, openShelves: ['Snoozed'] },
     null,
-    live.id,
+    first.id,
   )
 
   expect(advance).toMatchObject({ next: null })
