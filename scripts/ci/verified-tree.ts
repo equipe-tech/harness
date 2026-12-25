@@ -1,75 +1,121 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { lstat, mkdir, readFile, readlink, writeFile } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 
-const git = (args: ReadonlyArray<string>, env: Readonly<Record<string, string>> = {}) => {
-  const result = Bun.spawnSync(['git', ...args], { env: { ...process.env, ...env } })
+import { installedPackages } from './installed-packages.ts'
+
+const git = (args: ReadonlyArray<string>, cwd = process.cwd()) => {
+  const result = Bun.spawnSync(['git', ...args], { cwd })
 
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString().trim()}`)
   }
 
-  return result.stdout.toString().trim()
+  return result.stdout.toString()
 }
 
-const writeWorkingTree = async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'harness-verified-tree-'))
+const listFiles = (root: string) => {
+  const visible = ['ls-files', '--cached', '--others', '--exclude-standard', '-z']
 
-  try {
-    const index = resolve(git(['rev-parse', '--git-path', 'index']))
-    const objects = join(scratch, 'objects')
+  const ignoredSources = [
+    'ls-files',
+    '--others',
+    '-z',
+    ...['node_modules', 'dist', '*.tsbuildinfo', '.DS_Store'].flatMap((name) => ['-x', name]),
+    '--',
+    'apps',
+    'packages',
+    'scripts',
+    'dev',
+  ]
 
-    await mkdir(objects)
+  const listed = [visible, ignoredSources].flatMap((args) => git(args, root).split('\0'))
 
-    if (existsSync(index)) {
-      await cp(index, join(scratch, 'index'), { preserveTimestamps: true })
-    }
+  return [...new Set(listed)].filter((path) => path !== '').toSorted()
+}
 
-    const env = {
-      GIT_INDEX_FILE: join(scratch, 'index'),
-      GIT_OBJECT_DIRECTORY: objects,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: resolve(git(['rev-parse', '--git-path', 'objects'])),
-    }
+const hashFile = async (root: string, path: string) => {
+  const absolute = join(root, path)
 
-    git(['add', '--all', ':/'], env)
+  const stats = await lstat(absolute).catch(() => undefined)
 
-    return git(['write-tree'], env)
-  } finally {
-    await rm(scratch, { recursive: true, force: true })
+  if (stats === undefined) {
+    return []
   }
+
+  if (stats.isSymbolicLink()) {
+    return [[path, 'link', await readlink(absolute)]]
+  }
+
+  return stats.isFile()
+    ? [
+        [
+          path,
+          'file',
+          createHash('sha256')
+            .update(await readFile(absolute))
+            .digest('hex'),
+        ],
+      ]
+    : [[path, 'other', '']]
 }
 
-const installedPackages = async (root: string) => {
-  const store = join(root, 'node_modules/.bun')
+const fingerprint = async (root: string, command: ReadonlyArray<string>) => {
+  const files = await Promise.all(listFiles(root).map((path) => hashFile(root, path)))
 
-  return existsSync(store) ? (await readdir(store)).toSorted() : []
-}
-
-const fingerprint = async (root: string, command: ReadonlyArray<string>) =>
-  createHash('sha256')
+  return createHash('sha256')
     .update(
       JSON.stringify([
         Bun.version,
         process.platform,
         process.arch,
+        relative(root, process.cwd()),
         command,
-        await installedPackages(root),
-        await writeWorkingTree(),
+        installedPackages(root),
+        files.flat(),
       ]),
     )
     .digest('hex')
+}
+
+const locateRecord = async (command: ReadonlyArray<string>) => {
+  const root = git(['rev-parse', '--show-toplevel']).trimEnd()
+
+  return join(root, '.cache/verified-trees', await fingerprint(root, command))
+}
+
+const warn = (cause: unknown) => {
+  console.warn(`Could not reuse or record this verification: ${String(cause)}`)
+
+  return undefined
+}
+
+const recordPass = async (command: ReadonlyArray<string>, record: string) => {
+  if ((await locateRecord(command)) === record) {
+    await mkdir(join(record, '..'), { recursive: true })
+
+    await writeFile(record, '')
+  }
+}
 
 const run = async (command: ReadonlyArray<string>) => {
   const child = Bun.spawn([...command], { stdio: ['inherit', 'inherit', 'inherit'] })
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
 
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(signal, () => child.kill(signal))
-  }
+  process.on('SIGINT', interrupt)
 
-  return await child.exited
+  process.on('SIGTERM', terminate)
+
+  const exitCode = await child.exited
+
+  process.off('SIGINT', interrupt)
+
+  process.off('SIGTERM', terminate)
+
+  return exitCode
 }
 
 const verify = async (command: ReadonlyArray<string>) => {
@@ -77,12 +123,9 @@ const verify = async (command: ReadonlyArray<string>) => {
     return await run(command)
   }
 
-  const root = git(['rev-parse', '--show-toplevel'])
-  const directory = join(root, '.cache/verified-trees')
+  const record = await locateRecord(command).catch(warn)
 
-  const before = await fingerprint(root, command)
-
-  if (existsSync(join(directory, before))) {
+  if (record !== undefined && existsSync(record)) {
     console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
 
     return 0
@@ -90,10 +133,8 @@ const verify = async (command: ReadonlyArray<string>) => {
 
   const exitCode = await run(command)
 
-  if (exitCode === 0 && (await fingerprint(root, command)) === before) {
-    await mkdir(directory, { recursive: true })
-
-    await writeFile(join(directory, before), '')
+  if (exitCode === 0 && record !== undefined) {
+    await recordPass(command, record).catch(warn)
   }
 
   return exitCode
