@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
+import { readWorkspacePackages, workspaceResolver } from '../../dev/scripts/workspace-packages.ts'
+
 export type Suite = 'core' | 'browser'
 
 const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
@@ -34,7 +36,8 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)\.ts$/u,
+    pattern:
+      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)|dev\/scripts\/(?:source-files|workspace-packages))\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -149,95 +152,7 @@ const workspaceModuleLiteral =
 
 const siblingModuleLiteral = /['"`]([^'"`\s/]+\.[cm]?[jt]sx?)['"`]/gu
 
-type PackageExports = {
-  readonly directory: string
-  readonly name: string
-  readonly exports: Readonly<Record<string, string>>
-  readonly imports: Readonly<Record<string, string>>
-}
-
-const isStringRecord = (value: unknown): value is Record<string, string> =>
-  typeof value === 'object' &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.values(value).every((entry) => typeof entry === 'string')
-
-const loadWorkspacePackages = (): ReadonlyArray<PackageExports> => {
-  const packages: Array<PackageExports> = []
-
-  for (const manifestPath of new Bun.Glob('{apps,packages}/*/package.json').scanSync({
-    cwd: root,
-  })) {
-    const raw: unknown = JSON.parse(readFileSync(join(root, manifestPath), 'utf8'))
-
-    if (
-      typeof raw !== 'object' ||
-      raw === null ||
-      !('name' in raw) ||
-      typeof raw.name !== 'string'
-    ) {
-      continue
-    }
-
-    const exportsMap = 'exports' in raw && isStringRecord(raw.exports) ? raw.exports : {}
-    const importsMap = 'imports' in raw && isStringRecord(raw.imports) ? raw.imports : {}
-
-    packages.push({
-      directory: dirname(manifestPath),
-      name: raw.name,
-      exports: exportsMap,
-      imports: importsMap,
-    })
-  }
-
-  return packages
-}
-
-const workspacePackages = loadWorkspacePackages()
-
-const matchPattern = (entries: Readonly<Record<string, string>>, key: string) => {
-  for (const [from, to] of Object.entries(entries)) {
-    const [prefix, suffix] = from.split('*')
-
-    if (
-      suffix === undefined ? from === key : key.startsWith(prefix ?? '') && key.endsWith(suffix)
-    ) {
-      return to.replace('*', key.slice((prefix ?? '').length, key.length - (suffix ?? '').length))
-    }
-  }
-
-  return undefined
-}
-
-const resolveFilePath = (path: string): string | undefined =>
-  existsSync(join(root, path)) ? path : undefined
-
-const resolveFrom = (specifier: string, from: string): string | undefined => {
-  if (specifier.startsWith('.')) {
-    return resolveFilePath(join(dirname(from), specifier))
-  }
-
-  if (specifier.startsWith('#')) {
-    const home = workspacePackages.find(({ directory }) => from.startsWith(`${directory}/`))
-    const target = home ? matchPattern(home.imports, specifier) : undefined
-
-    return home && target ? resolveFilePath(join(home.directory, target)) : undefined
-  }
-
-  const home = workspacePackages.find(
-    ({ name }) => specifier === name || specifier.startsWith(`${name}/`),
-  )
-
-  const subpath = home
-    ? specifier === home.name
-      ? '.'
-      : `.${specifier.slice(home.name.length)}`
-    : undefined
-
-  const target = home && subpath ? matchPattern(home.exports, subpath) : undefined
-
-  return home && target ? resolveFilePath(join(home.directory, target)) : undefined
-}
+const resolveImport = workspaceResolver(await readWorkspacePackages(root))
 
 const explicitDependencies = new Map<string, ReadonlyArray<string>>([
   ['apps/server/src/web-assets.ts', ['apps/web/src/main.ts', 'apps/web/src/dither-worker.ts']],
@@ -270,9 +185,11 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
 
   return [
     ...[...imports, ...literals].flatMap((specifier) => {
-      const target = resolveFrom(specifier, path)
+      const target = resolveImport(path, specifier)
 
-      return target !== undefined && isWorkspaceModule(target) ? [target] : []
+      return target !== undefined && isWorkspaceModule(target) && existsSync(join(root, target))
+        ? [target]
+        : []
     }),
     ...named,
     ...(explicitDependencies.get(path) ?? []),

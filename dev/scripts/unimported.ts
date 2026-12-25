@@ -1,26 +1,9 @@
-import { dirname, join, resolve } from 'node:path'
-
-import { Schema } from 'effect'
+import { join, resolve } from 'node:path'
 
 import { isTestFile, readSourceFiles } from './source-files.ts'
 import type { SourceFile } from './source-files.ts'
-
-const Versions = Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
-
-const PackageManifest = Schema.Struct({
-  name: Schema.String,
-  exports: Versions,
-  imports: Versions,
-  dependencies: Versions,
-  devDependencies: Versions,
-})
-
-const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest))
-
-type WorkspacePackage = {
-  readonly directory: string
-  readonly manifest: typeof PackageManifest.Type
-}
+import { readWorkspacePackages, workspaceResolver } from './workspace-packages.ts'
+import type { WorkspacePackage } from './workspace-packages.ts'
 
 export type Workspace = {
   readonly files: ReadonlyArray<SourceFile>
@@ -87,43 +70,6 @@ const imports = (text: string): ReadonlyArray<Import> => [
   ),
 ]
 
-const pattern = (entries: Record<string, string> | undefined, key: string) => {
-  for (const [from, to] of Object.entries(entries ?? {})) {
-    const [prefix, suffix] = from.split('*')
-
-    if (
-      suffix === undefined ? from === key : key.startsWith(prefix ?? '') && key.endsWith(suffix)
-    ) {
-      return to.replace('*', key.slice((prefix ?? '').length, key.length - (suffix ?? '').length))
-    }
-  }
-
-  return undefined
-}
-
-const resolver =
-  (packages: ReadonlyArray<WorkspacePackage>) => (path: string, specifier: string) => {
-    if (specifier.startsWith('.')) {
-      return join(dirname(path), specifier)
-    }
-
-    if (specifier.startsWith('#')) {
-      const home = packages.find(({ directory }) => path.startsWith(`${directory}/`))
-      const target = pattern(home?.manifest.imports, specifier)
-
-      return home === undefined || target === undefined ? undefined : join(home.directory, target)
-    }
-
-    const home = packages.find(({ manifest }) => specifier.startsWith(`${manifest.name}/`))
-
-    const target = pattern(
-      home?.manifest.exports,
-      `.${specifier.slice(home?.manifest.name.length)}`,
-    )
-
-    return home === undefined || target === undefined ? undefined : join(home.directory, target)
-  }
-
 const declaration = String.raw`^(?:export )?(?:declare )?(?:async )?(?:const|let|function\*?|class|type|interface|enum) `
 
 const exportClause = /^export (?:type )?\{([^}]*)\}( from '[^']+')?/gmu
@@ -151,7 +97,7 @@ const internalUses = (text: string, name: string) => {
 }
 
 const importers = (parsed: ReadonlyArray<Parsed>, packages: ReadonlyArray<WorkspacePackage>) => {
-  const resolve = resolver(packages)
+  const resolve = workspaceResolver(packages)
   const byTarget = new Map<string, Array<Importer>>()
 
   for (const { file, imports: found } of parsed) {
@@ -244,12 +190,7 @@ if (import.meta.main) {
     '{dev,scripts}/**/*.ts',
   ])
 
-  const manifests = await readSourceFiles(root, ['{apps,packages}/*/package.json'])
-
-  const packages = manifests.map(({ path, text }) => ({
-    directory: dirname(path),
-    manifest: decodeManifest(text),
-  }))
+  const packages = await readWorkspacePackages(root)
 
   const findings = unimported({ files, packages })
 
