@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -81,17 +81,13 @@ export const request = (
 })
 
 export const withStubLog = async <A>(run: (path: string) => Promise<A>) => {
-  const dir = await mkdtemp(join(tmpdir(), 'harness-claude-test-'))
+  await using dir = await mkdtempDisposable(join(tmpdir(), 'harness-claude-test-'))
 
-  const path = join(dir, 'cli.jsonl')
+  const path = join(dir.path, 'cli.jsonl')
 
-  try {
-    const output = await run(path)
+  const output = await run(path)
 
-    return { output, log: await readFile(path, 'utf8') }
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
+  return { output, log: await readFile(path, 'utf8') }
 }
 
 export const idleProcess: ClaudeProcess = {
