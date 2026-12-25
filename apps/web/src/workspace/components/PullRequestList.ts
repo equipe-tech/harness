@@ -15,11 +15,11 @@ import { layerRow, stackList } from './PullRequestStackList.ts'
 
 const listedLook =
   (pullRequests: ReadonlyArray<LinkedPullRequest>) =>
-  ({ pullRequest: { owner, name } }: LinkedPullRequest, layer: PullRequestLayer) => {
+  ({ pullRequest: { owner, name, stack } }: LinkedPullRequest, layer: PullRequestLayer) => {
     const key = pullRequestKey({ owner, name, number: layer.number })
     const own = pullRequests.find(({ pullRequest }) => pullRequestKey(pullRequest) === key)
 
-    return { current: own?.current === true, status: listedStatus(own, layer) }
+    return { current: own?.current === true, status: listedStatus(own, layer, stack) }
   }
 
 export const pullRequestList = <M>(

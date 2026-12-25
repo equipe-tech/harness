@@ -1,4 +1,9 @@
-import type { LinkedPullRequest, PullRequestLayer } from '@harness/contracts/pull-request'
+import { blockingLayer } from '@harness/contracts/pull-request'
+import type {
+  LinkedPullRequest,
+  PullRequestLayer,
+  PullRequestStack,
+} from '@harness/contracts/pull-request'
 
 import { counted, listed } from './count-label.ts'
 import { landingNumbers } from './pull-request-verdict.ts'
@@ -62,13 +67,28 @@ export const layerStatus = (
   return restack === null ? { tone: 'Quiet', text: 'Viewing' } : behindBase
 }
 
+const blockerBelow = (stack: PullRequestStack | null, { number }: PullRequestLayer) => {
+  const index = stack?.layers.findIndex((layer) => layer.number === number) ?? -1
+
+  return stack === null || index < 0
+    ? undefined
+    : blockingLayer({ stack: { ...stack, position: index + 1 } })
+}
+
 export const listedStatus = (
   own: LinkedPullRequest | undefined,
   layer: PullRequestLayer,
+  stack: PullRequestStack | null,
 ): LayerStatus => {
   const status = ownStatus(layer)
 
-  return own !== undefined && own.restack !== null && status.tone !== 'Failed' ? behindBase : status
+  if (own !== undefined && own.restack !== null && status.tone !== 'Failed') {
+    return behindBase
+  }
+
+  const blocker = status.tone === 'Ready' ? blockerBelow(stack, layer) : undefined
+
+  return blocker === undefined ? status : { tone: 'Waiting', text: `Blocked by #${blocker.number}` }
 }
 
 export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdict) => {
