@@ -146,7 +146,13 @@ test.each([
     ),
 )
 
-test.each(['false', 'true'])(
+const [version = ''] = /\d+\.\d+/u.exec(Bun.spawnSync(['git', '--version']).stdout.toString()) ?? []
+
+const relativePaths = Bun.semver.satisfies(`${version}.0`, '>=2.48.0')
+  ? ['false', 'true']
+  : ['false']
+
+test.each(relativePaths)(
   'adds a worktree once when its hook fails, with relative worktree paths set to %s',
   (relative) =>
     run(
@@ -195,24 +201,29 @@ test('gives up after five adds while another registration stays unreadable', () 
     }),
   ))
 
-test('reports the failed add when its path cannot be inspected', () =>
+test('reports the failed add when a file appears at its path', () =>
   run(
     Effect.gen(function* () {
-      const { fs, head, allocation } = yield* repository
+      const { fs, base, head, trace, addStarts, allocation, changeRegistration } = yield* repository
       const { path } = allocation
 
-      yield* fs.makeDirectory(path, { recursive: true })
+      yield* fs.makeDirectory(join(base, 'worktrees'))
 
-      yield* Effect.acquireRelease(fs.chmod(path, 0o000), () => Effect.orDie(fs.chmod(path, 0o755)))
+      yield* changeRegistration('', `echo notes > "${path}"`)
+
+      yield* traced(trace)
+
+      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
+        _tag: 'GitFailure',
+        output: expect.stringContaining('worktrees/other/commondir'),
+      })
 
       expect(yield* Effect.flip(inspectAllocation(allocation))).toMatchObject({
         _tag: 'PlatformError',
       })
 
-      expect(yield* Effect.flip(createAllocation(allocation, head))).toMatchObject({
-        _tag: 'GitFailure',
-        args: expect.arrayContaining(['worktree', 'add']),
-      })
+      expect(yield* addStarts).toHaveLength(1)
+      expect(yield* fs.readFileString(path)).toBe('notes\n')
     }),
   ))
 
