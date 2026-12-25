@@ -101,7 +101,7 @@ const draftKeys = Struct.keys(NewChatDraft.fields)
 
 const hasContent = (model: NewChatDraft) => model.message.text !== '' || model.images.length > 0
 
-const hasGroupChoices = (model: NewChatDraft) =>
+export const hasGroupChoices = (model: NewChatDraft) =>
   model.group !== undefined &&
   (model.settings !== null ||
     model.base !== null ||
