@@ -5,6 +5,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { counted } from '../count-label.ts'
+import { acceptsRequest } from '../pull-request-action.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 
 const branchState = ({ linked, detail }: PageView) => {
@@ -30,7 +31,7 @@ const branchState = ({ linked, detail }: PageView) => {
 }
 
 const updates = ({ linked, verdict }: PageView) =>
-  linked.current &&
+  acceptsRequest('Update', linked) &&
   !verdict.steps.some(({ step }) => step._tag === 'Agent' && step.action === 'Update')
 
 export const branchBlock = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
@@ -54,7 +55,7 @@ export const branchBlock = <M>(h: Html.H<M>, view: PageView, actions: PageAction
             h.button
               .class(buttonClass({ variant: 'ghost', size: 'xs' }))
               .attrs({ type: 'button', 'aria-busy': `${view.asking('Update')}` })
-              .disabled(!view.live || view.asking('Update'))
+              .disabled(!view.live || !view.current || view.asking('Update'))
               .on('click', actions.base.asked('Update', view.key))
               .children('Update branch'),
         ),

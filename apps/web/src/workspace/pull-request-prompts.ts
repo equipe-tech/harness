@@ -1,7 +1,6 @@
 import type {
   LinkedPullRequest,
   PullRequest,
-  PullRequestCheck,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -122,13 +121,16 @@ export const linePrompt = (
   )
 }
 
-export const checkPrompt = (pullRequest: PullRequest, { name, url, summary }: PullRequestCheck) =>
+const checkQuery =
+  'query($id: ID!) { node(id: $id) { ... on CheckRun { name title detailsUrl } ... on StatusContext { context description targetUrl } } }'
+
+export const checkPrompt = (pullRequest: PullRequest, check: string) =>
   fitted(
     [
-      `Fix the failing check ${quoted(name)} of ${named(pullRequest)}.`,
+      `Fix the failing check ${quoted(check)} of ${named(pullRequest)}.`,
       branches(pullRequest),
-      ...(url === null ? [] : [`Its log: ${url}`]),
-      ...(summary === undefined ? [] : ['It reports:', ...quotedText(summary)]),
+      'That is its GitHub node. Read its name, its result and the address of its log with:',
+      `\`gh api graphql -f id=${check} -f query='${checkQuery}'\``,
       'Read the log, fix the cause, verify locally and push. Leave the other checks alone.',
     ],
     [safety, untrusted],

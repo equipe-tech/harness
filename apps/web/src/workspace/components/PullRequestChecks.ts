@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { acceptsRequest } from '../pull-request-action.ts'
 import {
   checkCounts,
   checkKind,
@@ -89,15 +90,16 @@ const tally = <M>(h: Html.H<M>, checkRuns: ReadonlyArray<PullRequestCheck>) =>
     )
 
 const fixButton =
-  <M>(h: Html.H<M>, { linked, live }: PageView, actions: PageActions<M>) =>
+  <M>(h: Html.H<M>, { key, linked, live, current }: PageView, actions: PageActions<M>) =>
   (check: PullRequestCheck) =>
-    linked.current &&
+    acceptsRequest('Checks', linked) &&
     checkKind(check) === 'Failing' &&
+    check.id !== undefined &&
     h.button
       .class(buttonClass({ variant: 'secondary', size: 'xs' }))
       .attrs({ type: 'button', 'aria-label': `Fix ${check.name}` })
-      .disabled(!live)
-      .on('click', actions.fixed(check.name))
+      .disabled(!live || !current)
+      .on('click', actions.fixed(key, check.id))
       .children('Fix')
 
 export const checksBlock = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {

@@ -264,7 +264,7 @@ test('opens the remaining pull request when the selected one is unlinked', () =>
 
 const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })
 
-const pageScene = () =>
+const pageScene = (value?: ReturnType<typeof environment>) =>
   threadScene(workspace)(thread)
     .expectMount(blankEditor)
     .subscription(
@@ -277,7 +277,7 @@ const pageScene = () =>
     .expectMount(PanelWidth({ width: 420 }))
     .expect(pill)
     .toBeAbsent()
-    .subscription('thread-environment:"alpha",0,0', received())
+    .subscription('thread-environment:"alpha",0,0', received(value))
 
 test('swaps to the blocking layer and never shows the previous detail', () => {
   pageScene()
@@ -489,24 +489,87 @@ test('turns off auto-merge from its switch', () => {
     )
 })
 
-test('asks the agent to fix one failing check and ignores a check that passed', () => {
-  const checkRuns = [
-    { name: 'lint', state: 'Failing', url: 'https://ci.test/lint' },
-    { name: 'build', state: 'Passing', url: null },
-  ] as const
+const sameNamed = [
+  { id: 'CR_job', name: 'CI / lint', state: 'Failing', url: 'https://ci.test/job' },
+  { id: 'SC_status', name: 'CI / lint', state: 'Failing', url: 'https://ci.test/status' },
+  { id: 'CR_build', name: 'build', state: 'Passing', url: null },
+] as const
 
-  const view = page().send(received(environment({ pullRequests: [linked({ checkRuns })] })))
-  const draft = () => view.model.drafts[id]?.message.text ?? ''
+test('asks the agent to fix the picked check of two with one name', () => {
+  const view = page()
+    .send(received(environment({ pullRequests: [linked({ checkRuns: sameNamed })] })))
+    .send(AppMessage.RequestedCheckFix({ id, pullRequest: key, check: 'SC_status', newInputId }))
 
-  view.send(AppMessage.RequestedCheckFix({ id, check: 'build', newInputId }))
+  const text = view.model.drafts[id]?.message.text ?? ''
 
-  expect(draft()).toBe('')
+  expect(text).toStartWith('Fix the failing check `SC_status` of pull request #236')
 
-  view.send(AppMessage.RequestedCheckFix({ id, check: 'lint', newInputId }))
+  expect(text).toContain('gh api graphql -f id=SC_status')
 
-  expect(draft()).toStartWith('Fix the failing check `lint` of pull request #236')
+  expect(text).not.toMatch(/lint|ci\.test/u)
+})
 
-  expect(draft()).toContain('Its log: https://ci.test/lint\n')
+test.each([
+  [
+    'a check that passed',
+    'CR_build',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed })] }),
+    false,
+  ],
+  [
+    'a check that a new run replaced',
+    'CR_gone',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed })] }),
+    false,
+  ],
+  [
+    'a merged pull request',
+    'CR_job',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed, state: 'Merged' })] }),
+    false,
+  ],
+  ['a checkout that failed to update', 'CR_job', null, true],
+] as const)('sends no request to fix %s', (_, check, value, failed) => {
+  const view = page()
+    .send(received(environment({ pullRequests: [linked({ checkRuns: sameNamed })] })))
+    .send(AppMessage.ReceivedEnvironment({ id, value, failed }))
+    .send(AppMessage.RequestedCheckFix({ id, pullRequest: key, check, newInputId }))
+
+  expect(view.model.drafts[id]?.message.text ?? '').toBe('')
+})
+
+const branchUpdate = Locator.inside(
+  Locator.inside(panel, HtmlLocator.role('region', { name: 'Branch' })),
+  HtmlLocator.role('button', { name: 'Update branch' }),
+)
+
+const behindPage = (change: Partial<PullRequest>) => {
+  const subject = linked(change)
+
+  return pageScene(environment({ pullRequests: [subject] })).loaded(
+    'pullRequestDetail',
+    pullRequestDetail(subject, { behindBy: 3 }),
+  )
+}
+
+test('keeps the update of a branch disabled while its checkout is not verified', () => {
+  behindPage({})
+    .expect(branchUpdate)
+    .toHaveAttribute('disabled', false)
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      AppMessage.ReceivedEnvironment({ id, value: null, failed: true }),
+    )
+    .expect(branchUpdate)
+    .toBeDisabled()
+})
+
+test('says that a queued pull request is behind without an update', () => {
+  behindPage({ usesQueue: true, queue: { position: 1 } })
+    .expect(Locator.inside(panel, Locator.text('3 commits behind main')))
+    .toExist()
+    .expect(branchUpdate)
+    .toBeAbsent()
 })
 
 test('sends a line comment to the agent without a GitHub post', () => {

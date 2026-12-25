@@ -23,7 +23,12 @@ export const pullRequestPageMessages = {
   ToggledPageChecks: { open: Schema.Boolean },
   PickedActivityFilter: { filter: ActivityFilter },
   ShownOlderActivity: {},
-  RequestedCheckFix: { id: ThreadId, check: Schema.String, newInputId: InputId },
+  RequestedCheckFix: {
+    id: ThreadId,
+    pullRequest: Schema.String,
+    check: Schema.String,
+    newInputId: InputId,
+  },
   PickedDiffFile: { path: Schema.String },
   OpenedConversationDiff: { path: Schema.String },
   ShownMoreLines: { path: Schema.String },

@@ -27,6 +27,7 @@ export type PageView = {
   readonly wide: boolean
   readonly listed: boolean
   readonly live: boolean
+  readonly current: boolean
   readonly now: number | null
   readonly page: PullRequestPage
   readonly method: MergeMethod | null
@@ -45,7 +46,7 @@ export type PageActions<M> = {
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
-  readonly fixed: (check: string) => M
+  readonly fixed: (pullRequest: string, check: string) => M
   readonly toggledChecks: (open: boolean) => M
   readonly filtered: (filter: ActivityFilter) => M
   readonly shownOlder: M
@@ -117,7 +118,10 @@ const writeStep = <M>(view: PageView, step: Step, actions: PageActions<M>): Step
 
   switch (step._tag) {
     case 'Agent':
-      return { message: actions.base.asked(step.action, key), pending: view.asking(step.action) }
+      return {
+        message: view.current ? actions.base.asked(step.action, key) : undefined,
+        pending: view.asking(step.action),
+      }
     case 'Elsewhere':
       return { message: elsewhereMessage(step, actions.base), pending: false }
     case 'Ready':

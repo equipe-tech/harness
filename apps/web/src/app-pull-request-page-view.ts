@@ -105,6 +105,7 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
       wide,
       listed: pullRequestCount(state, id) > 1,
       live: base.live && !base.archived,
+      current: base.snapshot?.current === true,
       now: state.sidebarNow,
       page: state.pullRequests.page,
       method: state.pullRequests.method,

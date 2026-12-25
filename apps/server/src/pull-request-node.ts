@@ -110,12 +110,15 @@ const checkFacts = (title: string | null | undefined, started: number, finished:
   return { ...(summary && { summary }), ...(seconds >= 0 && { seconds }) }
 }
 
+const identity = ({ id }: CheckContext) => (id === undefined ? {} : { id })
+
 const checkRun = (context: CheckContext) => {
   if (context.__typename === 'StatusContext') {
     return {
       key: JSON.stringify([context.context]),
       at: timeOf(context.createdAt),
       check: {
+        ...identity(context),
         name: context.context,
         state: statusState(context.state),
         url: secureUrl(context.targetUrl),
@@ -132,6 +135,7 @@ const checkRun = (context: CheckContext) => {
     key: JSON.stringify([workflow ?? null, context.name]),
     at: Number.isNaN(started) ? unstarted : started,
     check: {
+      ...identity(context),
       name:
         workflow === undefined || workflow === '' ? context.name : `${workflow} / ${context.name}`,
       state: runState(context.status, context.conclusion),

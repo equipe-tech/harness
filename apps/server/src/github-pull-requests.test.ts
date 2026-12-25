@@ -111,12 +111,14 @@ test('reports the latest run of each check instead of a run that was replaced', 
 
   expect(found[0]?.checkRuns).toEqual([
     {
+      id: 'CR_validate',
       name: 'CI / validate',
       state: 'Passing',
       url: 'https://github.com/team/app/runs/validate',
       seconds: 0,
     },
     {
+      id: 'CR_diagnose',
       name: 'CI / diagnose',
       state: 'Skipped',
       url: 'https://github.com/team/app/runs/diagnose',

@@ -30,7 +30,10 @@ export const MergeMethod = Schema.Literals(['Merge', 'Squash', 'Rebase'])
 
 export type MergeMethod = typeof MergeMethod.Type
 
+export const NodeId = Schema.String.check(Schema.isPattern(/^[\w=-]{1,200}$/u))
+
 const PullRequestCheck = Schema.Struct({
+  id: Schema.optionalKey(NodeId),
   name: Schema.NonEmptyString,
   state: Schema.Literals(['Pending', 'Passing', 'Failing', 'Skipped']),
   url: Schema.NullOr(Schema.String),

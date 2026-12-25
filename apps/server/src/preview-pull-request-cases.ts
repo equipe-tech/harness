@@ -17,7 +17,10 @@ const avatars = {
   'github-actions': 'https://avatars.githubusercontent.com/in/15368?s=40',
 }
 
-const run = (name: string) => ({ url: `https://github.com/equipe-tech/${project}/runs/${name}` })
+const run = (name: string) => ({
+  id: `CR_${name}`,
+  url: `https://github.com/equipe-tech/${project}/runs/${name}`,
+})
 
 const passingRuns: ReadonlyArray<PullRequestCheck> = [
   check('CI / verify', 'Passing', { ...run('verify'), seconds: 192 }),

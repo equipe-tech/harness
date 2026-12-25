@@ -45,7 +45,8 @@ const pageActions = (
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
-  fixed: (check) => AppMessage.RequestedCheckFix({ id, check, newInputId: newInputId() }),
+  fixed: (pullRequest, check) =>
+    AppMessage.RequestedCheckFix({ id, pullRequest, check, newInputId: newInputId() }),
   toggledChecks: (open) => AppMessage.ToggledPageChecks({ open }),
   filtered: (filter) => AppMessage.PickedActivityFilter({ filter }),
   shownOlder: AppMessage.ShownOlderActivity(),
