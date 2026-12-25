@@ -2,7 +2,6 @@ import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contrac
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 import type {
-  ResponseDecision,
   RetriedFailure,
   RunFailure,
   ThreadEvent,
@@ -292,7 +291,7 @@ export const makeSyntheticThread = (setup: SyntheticSetup) => {
     return toolCallId
   }
 
-  const end = (response: Response, decision?: ResponseDecision) => {
+  const end = (response: Response) => {
     const { runId, responseId, tokens } = response
     const cacheRead = Math.floor(tokens * 0.82)
     const cacheWrite = Math.floor(tokens * 0.06)
@@ -307,7 +306,7 @@ export const makeSyntheticThread = (setup: SyntheticSetup) => {
         _tag: 'ResponseEnded',
         runId,
         responseId,
-        decision: decision ?? (response.toolsRan ? 'Continue' : 'End'),
+        decision: response.toolsRan ? 'Continue' : 'End',
         model: state.model,
         usage: {
           input: Math.max(1, tokens - cacheRead - cacheWrite),
@@ -417,12 +416,10 @@ export const makeSyntheticThread = (setup: SyntheticSetup) => {
     queueContinuation,
     withdraw,
     open,
-    item,
     say,
     think,
     call,
     end,
-    account: (runId: RunId) => accounts.get(runId),
     openSession,
     closeSession,
     pause,

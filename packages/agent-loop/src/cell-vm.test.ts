@@ -3,11 +3,8 @@ import { expect, test } from 'bun:test'
 import { Clock, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { pooledPrelude } from './cell-prelude.ts'
 import { compileCellRuntime } from './cell-runtime.ts'
 import { makeCellVmCache } from './cell-vm.ts'
-
-const preludeFilename = 'cell-prelude.js'
 
 test('reuses the same QuickJS VM after a clean reset and clears guest state', async () => {
   const observed = await Effect.runPromise(
@@ -17,9 +14,7 @@ test('reuses the same QuickJS VM after a clean reset and clears guest state', as
 
       yield* Effect.addFinalizer(() => Effect.sync(() => cache.clear()))
 
-      const acquire = Effect.promise(() =>
-        cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename),
-      )
+      const acquire = Effect.promise(() => cache.acquire(wasm, '[]'))
 
       const first = yield* acquire
 
@@ -77,7 +72,7 @@ test('evicts and replaces a QuickJS VM whose linear memory exceeds the reuse cap
   const cache = makeCellVmCache()
 
   try {
-    const oversized = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+    const oversized = await cache.acquire(wasm, '[]')
 
     const allocation = oversized.vm.evalCode('new Uint8Array(6 * 1024 * 1024).byteLength')
 
@@ -89,7 +84,7 @@ test('evicts and replaces a QuickJS VM whose linear memory exceeds the reuse cap
 
     cache.reset()
 
-    const replacement = await cache.acquire(wasm, '[]', pooledPrelude.source, preludeFilename)
+    const replacement = await cache.acquire(wasm, '[]')
 
     expect(replacement.vm).not.toBe(oversized.vm)
   } finally {

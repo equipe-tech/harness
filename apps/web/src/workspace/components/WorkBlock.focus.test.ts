@@ -4,28 +4,25 @@ import { serveBrowserFixture } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./WorkBlock.focus.fixture.ts'))
 
-test.each([{ keys: ['Tab', 'Enter', 'Enter', 'Tab'], focused: '.work-steps-full' }])(
-  'moves focus from $focused to the work block when a single tool replaces its summary',
-  async ({ keys, focused }) => {
-    const page = await openPage({
-      width: 360,
-      head: '<title>Single tool focus</title>',
-      body: '<body data-single>',
-    })
+test('moves focus from .work-steps-full to the work block when a single tool replaces its summary', async () => {
+  const page = await openPage({
+    width: 360,
+    head: '<title>Single tool focus</title>',
+    body: '<body data-single>',
+  })
 
-    for (const key of keys) {
-      await page.press(key)
-    }
+  for (const key of ['Tab', 'Enter', 'Enter', 'Tab']) {
+    await page.press(key)
+  }
 
-    expect(await page.evaluate(`document.activeElement.matches('${focused}')`)).toBe(true)
+  expect(await page.evaluate("document.activeElement.matches('.work-steps-full')")).toBe(true)
 
-    await page.evaluate("document.querySelector('#close-work').click()")
+  await page.evaluate("document.querySelector('#close-work').click()")
 
-    expect(await page.evaluate("document.activeElement.matches('.work:has(.work-single)')")).toBe(
-      true,
-    )
-  },
-)
+  expect(await page.evaluate("document.activeElement.matches('.work:has(.work-single)')")).toBe(
+    true,
+  )
+})
 
 test.each([
   { keys: ['Enter'], focused: '.work-range', expected: '.work-summary', expanded: 'true' },

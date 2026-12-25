@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test'
 
-import { sharedBrowserPage, waitFor } from '../../browser.test-utils.ts'
-import { mountCodeBlock } from './CodeBlock.browser.test-utils.ts'
+import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
-const openPage = sharedBrowserPage()
+const openPage = serveBrowserFixture(import.meta.resolve('./CodeBlock.browser.fixture.ts'), {
+  stylesheets: ['tokens', 'styles'],
+})
+
+const openHeld = (code: string, earlier?: string) =>
+  openPage({
+    body: `<body class="markdown" style="width:400px" data-hold data-code="${code}"${earlier === undefined ? '' : ` data-earlier="${earlier}"`}>`,
+  })
 
 const reply = (page: Bun.WebView) =>
   page.evaluate(`new Promise((resolve) => {
@@ -29,9 +35,7 @@ const shows = (page: Bun.WebView, code: string, keywords: number) =>
   )
 
 test('keeps the current text and earlier colors while a fence outgrows its worker', async () => {
-  const page = await openPage()
-
-  await mountCodeBlock(page, 400, 'const a')
+  const page = await openHeld('const a')
 
   expect(await posted(page, 1)).toBe(true)
 
@@ -65,11 +69,9 @@ test('keeps the current text and earlier colors while a fence outgrows its worke
 })
 
 test('keeps a text selection and the layout when colors arrive or the fence grows', async () => {
-  const page = await openPage()
-
   const code = `const long = '${'word '.repeat(30)}'\nconst next = 2`
 
-  await mountCodeBlock(page, 400, code)
+  const page = await openHeld(code)
 
   expect(await posted(page, 1)).toBe(true)
 
@@ -125,9 +127,7 @@ test('keeps a text selection and the layout when colors arrive or the fence grow
 })
 
 test('sends only the newest text of a fence that waited behind another block', async () => {
-  const page = await openPage()
-
-  await mountCodeBlock(page, 400, 'let a', 'const earlier = 1')
+  const page = await openHeld('let a', 'const earlier = 1')
 
   expect(await posted(page, 1)).toBe(true)
 

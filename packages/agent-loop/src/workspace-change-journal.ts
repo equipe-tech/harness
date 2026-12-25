@@ -3,7 +3,7 @@ import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import { workspaceStateStatus } from './thread-workspace-state.ts'
+import { workspaceStateReady } from './thread-workspace-state.ts'
 
 const retention = 4096
 const trimInterval = 256
@@ -305,7 +305,7 @@ export const workspaceChanges =
       Effect.gen(function* () {
         const { cursor } = yield* inspect(sql)
 
-        if (cursor === null || (yield* workspaceStateStatus(sql)) !== 'Ready') {
+        if (cursor === null || !(yield* workspaceStateReady(sql))) {
           return null
         }
 

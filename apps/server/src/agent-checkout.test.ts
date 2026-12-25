@@ -154,6 +154,11 @@ test('restores the checkout for a parked wait but not a stale wake', async () =>
       expect(yield* git(cwd, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/fix/answer')
       expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
 
+      expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+        _tag: 'ToolResult',
+        outcome: { _tag: 'Completed', content: 'Ready' },
+      })
+
       yield* remove
 
       yield* resume

@@ -3,16 +3,12 @@ import { join } from 'node:path'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Effect, Fiber, Option } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
 import { pollUntil, run } from './scenario.test-utils.ts'
-import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
-import { ThreadExecution } from './thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { commit, placement } from './worktree-placement.fixture.ts'
-import { WorktreeReclaim } from './worktree-reclaim.ts'
+import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const target = ThreadId.make('recipient')
 
@@ -29,31 +25,6 @@ const agentPlacement = Effect.fnUntraced(function* (options?: Parameters<typeof 
     input: { ...request, checkout: { ...request.checkout, base: 'main' } },
   }
 })
-
-const restart = ({
-  database,
-  provider,
-  project,
-  root,
-  execution,
-  reclaim,
-}: Pick<
-  Effect.Success<ReturnType<typeof placement>>,
-  'database' | 'provider' | 'project' | 'root' | 'execution' | 'reclaim'
->) =>
-  Layer.build(
-    threadCreationLayer(
-      () => provider.layer,
-      () => root,
-      project,
-    ).pipe(
-      Layer.provide([
-        threadCatalogLayer(database),
-        Layer.succeed(WorktreeReclaim, reclaim),
-        Layer.succeed(ThreadExecution, execution),
-      ]),
-    ),
-  ).pipe(Effect.map(Context.get(ThreadCreation)))
 
 test('places one independent checkout without submitting and preserves a later rename and deletion', async () => {
   await run(
@@ -158,27 +129,10 @@ test('places one independent checkout without submitting and preserves a later r
 test('recovers a reserved worktree after a crash before catalog placement without a public startup', async () => {
   await run(
     Effect.gen(function* () {
-      const scenario = yield* agentPlacement()
-      const { project, input, threads, root, fs, provider, source } = scenario
-      const reserved = yield* threads.starts.reserveAgent(target, input)
+      const scenario = yield* reservation('harness/f7a313785dd5')
 
-      if (reserved._tag !== 'Start') {
-        return yield* Effect.die('Expected a new reservation')
-      }
-
-      const path = join(root, reserved.allocation)
-      const token = 'harness-placement-' + reserved.allocation
-      const head = yield* git(project, ['rev-parse', 'HEAD'])
-
-      yield* git(project, [
-        'update-ref',
-        '--create-reflog',
-        '-m',
-        token,
-        'refs/heads/harness/f7a313785dd5',
-        head,
-        '',
-      ])
+      const { project, input, threads, root, fs, provider, source, allocation, path, token } =
+        scenario
 
       yield* git(project, [
         'worktree',
@@ -186,7 +140,7 @@ test('recovers a reserved worktree after a crash before catalog placement withou
         '--lock',
         '--reason',
         token,
-        join(yield* fs.realPath(root), reserved.allocation),
+        join(yield* fs.realPath(root), allocation),
         'harness/f7a313785dd5',
       ])
 
@@ -219,7 +173,7 @@ test('recovers a reserved worktree after a crash before catalog placement withou
       yield* creation.placeAgent(target, input, 'Client review', source)
 
       expect(Option.getOrThrow(yield* threads.find(target)).cwd).toBe(path)
-      expect(yield* fs.readDirectory(root)).toEqual([reserved.allocation])
+      expect(yield* fs.readDirectory(root)).toEqual([allocation])
       expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain('locked')
       expect(provider.requests).toEqual([])
     }),
@@ -357,10 +311,11 @@ test('rejects a revoked start before repairing a missing saved checkout', () =>
     }),
   ))
 
-const reservation = Effect.fnUntraced(function* () {
+const reservation = Effect.fnUntraced(function* (branch = 'client') {
   const scenario = yield* agentPlacement()
   const { input, project, threads, root } = scenario
-  const request = { ...input, checkout: { ...input.checkout, name: 'client' } }
+  const checkout = branch === 'client' ? { ...input.checkout, name: branch } : input.checkout
+  const request = { ...input, checkout }
   const reserved = yield* threads.starts.reserveAgent(target, request)
 
   if (reserved._tag !== 'Start') {
@@ -372,7 +327,15 @@ const reservation = Effect.fnUntraced(function* () {
   const token = 'harness-placement-' + allocation
   const head = yield* git(project, ['rev-parse', 'HEAD'])
 
-  yield* git(project, ['update-ref', '--create-reflog', '-m', token, 'refs/heads/client', head, ''])
+  yield* git(project, [
+    'update-ref',
+    '--create-reflog',
+    '-m',
+    token,
+    `refs/heads/${branch}`,
+    head,
+    '',
+  ])
 
   return { ...scenario, allocation, path, token, request }
 })

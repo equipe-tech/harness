@@ -7,7 +7,6 @@ import { ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
-import type { Scope } from 'effect'
 
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
@@ -21,25 +20,34 @@ const finishedRun = Schema.decodeUnknownSync(Schema.Array(ThreadEventData))([
   { _tag: 'RunEnded', runId: 'run' },
 ])
 
-const withCatalog = <A, E>(
-  run: (setup: {
-    readonly project: string
-    readonly filename: string
-    readonly catalog: Layer.Layer<ThreadCatalog>
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
-    const project = join(directory, 'harness')
-    const filename = join(directory, 'threads.sqlite')
+const setup = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+  const project = join(directory, 'harness')
+  const filename = join(directory, 'threads.sqlite')
 
-    yield* fs.makeDirectory(project)
+  yield* fs.makeDirectory(project)
 
-    const catalog = Layer.succeedContext(yield* Layer.build(threadCatalogLayer(filename)))
+  const built = yield* Layer.build(threadCatalogLayer(filename))
+  const catalog = Layer.succeedContext(built)
+  const threads = Context.get(built, ThreadCatalog)
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
 
-    return yield* run({ project, filename, catalog })
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+  const create = (saved: { readonly project?: string }) =>
+    threads.create({
+      cwd: project,
+      ...saved,
+      systemPrompt: '',
+      model: 'm',
+      thinking: 'low',
+      speed: 'standard',
+    })
+
+  const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
+
+  return { project, filename, catalog, threads, store, reader, create, folders }
+})
 
 test('uses the first accepted input as the fallback title in the workspace list and thread detail', async () => {
   const titles = await run(
@@ -71,26 +79,14 @@ test('uses the first accepted input as the fallback title in the workspace list 
 })
 
 test('renames, pins, and marks a read thread unread in the workspace list', async () => {
-  const result = await withCatalog(({ project, filename, catalog }) =>
+  const result = await run(
     Effect.gen(function* () {
-      const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
+      const { project, filename, catalog, threads, store, reader, create } = yield* setup
+      const id = yield* create({ project })
 
-      const id = yield* threads.create({
-        cwd: project,
-        project,
-        systemPrompt: '',
-        model: 'm',
-        thinking: 'low',
-        speed: 'standard',
-      })
-
-      yield* ThreadStore.use((store) => store.appendBatch(id, finishedRun)).pipe(
-        Effect.provide(ThreadStore.sqlite(filename)),
-      )
+      yield* store.appendBatch(id, finishedRun)
 
       yield* threads.markRead(id, 3)
-
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
 
       const summary = () =>
         reader
@@ -135,32 +131,18 @@ test('renames, pins, and marks a read thread unread in the workspace list', asyn
 })
 
 test('renames a project, refuses removal during a run, and restores it when added again', async () => {
-  const result = await withCatalog(({ project, filename, catalog }) =>
+  const result = await run(
     Effect.gen(function* () {
-      const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
-
-      const id = yield* threads.create({
-        cwd: project,
-        project,
-        systemPrompt: '',
-        model: 'm',
-        thinking: 'low',
-        speed: 'standard',
-      })
-
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+      const { project, store, reader, create, folders } = yield* setup
+      const id = yield* create({ project })
       const append = (events: typeof finishedRun) => store.appendBatch(id, events)
 
       yield* append(finishedRun.slice(0, 2))
-
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
 
       const sidebar = () =>
         reader
           .readWorkspace()
           .pipe(Effect.map(({ threads: listed }) => listed.map(({ projectName }) => projectName)))
-
-      const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
 
       return yield* ProjectFolders.use((service) =>
         Effect.gen(function* () {
@@ -207,28 +189,15 @@ test('renames a project, refuses removal during a run, and restores it when adde
 })
 
 test('removes a project known only from a thread folder and restores it from one of its threads', async () => {
-  const result = await withCatalog(({ project, filename, catalog }) =>
+  const result = await run(
     Effect.gen(function* () {
-      const threads = yield* ThreadCatalog.pipe(Effect.provide(catalog))
-
-      const id = yield* threads.create({
-        cwd: project,
-        systemPrompt: '',
-        model: 'm',
-        thinking: 'low',
-        speed: 'standard',
-      })
-
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
+      const { project, store, reader, create, folders } = yield* setup
+      const id = yield* create({})
 
       yield* store.appendBatch(id, finishedRun)
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
-
       const listed = () =>
         reader.readWorkspace().pipe(Effect.map(({ threads: shown }) => shown.map(({ id }) => id)))
-
-      const folders = localProjectFolders([]).pipe(Layer.provide([catalog, BunServices.layer]))
 
       return yield* ProjectFolders.use((service) =>
         Effect.gen(function* () {
@@ -242,6 +211,7 @@ test('removes a project known only from a thread folder and restores it from one
           yield* service.restoreThreadProject(id)
 
           return {
+            project,
             before: before.map(({ path }) => path),
             removed,
             title: history.detail.title,
@@ -252,7 +222,7 @@ test('removes a project known only from a thread folder and restores it from one
           }
         }),
       ).pipe(Effect.provide(folders))
-    }).pipe(Effect.map((value) => ({ ...value, project }))),
+    }),
   )
 
   expect(result.before).toEqual([result.project])

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import type { ThreadDetail, ThreadFrame } from '@harness/contracts/workspace-rpc'
@@ -9,11 +9,12 @@ import { TestClock } from 'effect/testing'
 
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
+import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadOutputs } from './thread-outputs.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 
-const id = ThreadId.make('thread')
+const { id } = threadDetail
 const runId = RunId.make('run')
 
 const event: ThreadEvent = {
@@ -24,18 +25,9 @@ const event: ThreadEvent = {
   recordedAt: null,
 }
 
-const settings = { model: 'fixture', thinking: 'low', speed: 'standard' }
-
 const base: ThreadDetail = {
-  ...settings,
-  id,
-  project: '/work',
-  projectName: 'work',
-  title: 'Thread',
-  provider: 'Codex',
+  ...threadDetail,
   status: 'Running',
-  lastActivityAt: null,
-  runStartedAt: null,
   sequence: 1,
   timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text: 'Start', sentAt: null }],
 }
@@ -62,18 +54,9 @@ const observe = (patches: boolean) =>
         }),
       revision: () =>
         Effect.sync(() => ({
-          ...settings,
+          ...threadRevision,
           ...(lifecycle && { lifecycle }),
           sequence: 1,
-          readSequence: 0,
-          branch: null,
-          account: null,
-          archivedAt: null,
-          savedTitle: null,
-          projectName: null,
-          pinnedAt: null,
-          live: true,
-          quota: undefined,
         })),
     }
 

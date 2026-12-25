@@ -13,9 +13,7 @@ import {
 } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
-import { breakFileMonitor } from './worktree-placement.fixture.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.com', 'commit']
+import { breakFileMonitor, commit } from './worktree-placement.fixture.ts'
 
 const seedRepository = (project: string) =>
   git(project, ['init', '--quiet', '--initial-branch=main']).pipe(
