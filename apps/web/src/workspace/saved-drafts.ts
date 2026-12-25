@@ -6,6 +6,7 @@ import { Array as Arr, Clock, Effect, Option, Order, Schema, Struct } from 'effe
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
+import { withStorageLock } from '../settings/storage-lock.ts'
 import { withoutChips } from './chip-text.ts'
 import { unchangedDraft } from './draft-submission.ts'
 import { ChipTarget } from './message-draft.ts'
@@ -126,17 +127,6 @@ const StoredNewChatDraft = Schema.Struct({
 
 const DraftWriteFailure = Schema.Literals(['Unsaved', 'NewerKept'])
 
-const withDraftLock = (write: Effect.Effect<void, typeof DraftWriteFailure.Type>) =>
-  typeof navigator === 'undefined' || !navigator.locks
-    ? write
-    : Effect.tryPromise({
-        try: (signal) =>
-          navigator.locks.request(newChatDraftKey, { signal }, () =>
-            Effect.runPromiseExit(write, { signal }),
-          ),
-        catch: () => 'Unsaved' as const,
-      }).pipe(Effect.flatten)
-
 export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
   'workspace/SaveNewChatDraft',
   {
@@ -164,7 +154,7 @@ export class SaveNewChatDraft extends Command.Service<SaveNewChatDraft>()(
           ),
           Effect.mapError(() => 'Unsaved' as const),
           Effect.flatMap((kept) => (kept ? Effect.fail('NewerKept' as const) : Effect.void)),
-          withDraftLock,
+          withStorageLock(newChatDraftKey),
         )
     }),
   )

@@ -5,7 +5,7 @@ import { readWorkspacePackages, workspaceResolver } from '../../dev/scripts/work
 
 export type Suite = 'core' | 'browser'
 
-const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
+export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 
 type FileRule = {
   readonly pattern: RegExp
@@ -37,7 +37,7 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern:
-      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|within)|dev\/scripts\/workspace-packages)\.ts$/u,
+      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|test-passes|within)|dev\/scripts\/workspace-packages)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -219,7 +219,11 @@ const dependenciesOf = (path: string): ReadonlyArray<string> => {
   return dependencies
 }
 
-const reachableFrom = (entries: ReadonlyArray<string>) => {
+export const forgetDependencies = () => {
+  dependencyCache.clear()
+}
+
+export const reachableFrom = (entries: ReadonlyArray<string>) => {
   const seen = new Set<string>()
   const pending = [...entries]
 
@@ -235,6 +239,18 @@ const reachableFrom = (entries: ReadonlyArray<string>) => {
 
   return seen
 }
+
+const ruleFor = (path: string) => fileRules.find(({ pattern }) => pattern.test(path))
+
+export const suiteInputs = (suite: Suite, paths: ReadonlyArray<string>): ReadonlyArray<string> =>
+  paths.filter((path) => ruleFor(path)?.suites.includes(suite) ?? !isWorkspaceModule(path))
+
+export const readerInputs = (paths: ReadonlyArray<string>) =>
+  paths.flatMap((path) => {
+    const reader = ruleFor(path)?.coreReader
+
+    return reader === undefined ? [] : [{ path, reader }]
+  })
 
 type Selection = {
   readonly mode: 'all' | 'selected'

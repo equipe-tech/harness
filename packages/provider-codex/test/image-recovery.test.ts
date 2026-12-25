@@ -4,19 +4,16 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { AttachmentStore } from '@harness/agent-loop/attachment-store'
-import { ModelSettings } from '@harness/agent-loop/model-provider'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import { recallEvents } from '@harness/agent-loop/thread-recall'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { Effect, FileSystem, Layer, Result } from 'effect'
 import type { Schema } from 'effect'
 
-import { testTool } from '../../agent-loop/src/agent-loop.fixture.ts'
+import { agentLoopLayer, testTool } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { imageBase64, imageSha256, imageUpload } from '../../agent-loop/src/attachment.fixture.ts'
 import {
   backendLayer,
@@ -40,18 +37,13 @@ const withAttachments = <A, E>(
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'codex-image-recovery-' })
       const database = join(directory, 'threads.sqlite')
 
-      const services = AgentLoop.layer.pipe(
-        Layer.provide(QuotaLedger.discard),
-        Layer.provideMerge([
-          provider,
-          AttachmentStore.sqlite(database),
-          ThreadStore.sqlite(database),
-          ToolRegistry.layer(tools),
-          ToolWorkingDirectory.layer(directory),
-          ToolOutputSpill.layer(),
-          Layer.succeed(ModelSettings, request),
-        ]),
-      )
+      const services = agentLoopLayer({
+        provider,
+        settings: request,
+        registry: ToolRegistry.layer(tools),
+        store: database,
+        directories: directory,
+      }).pipe(Layer.provideMerge(AttachmentStore.sqlite(database)))
 
       return yield* run.pipe(Effect.provide(services))
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),

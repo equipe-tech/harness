@@ -35,12 +35,6 @@ const signs = (key: SessionKey, tag: string, fields: ReadonlyArray<string>) =>
     return Result.isSuccess(bytes) && (yield* mac.verify(key, bytes.success, message(fields)))
   }).pipe(Effect.orDie)
 
-const expiry = (text: string, now: number) => {
-  const instant = /^\d{1,15}$/u.test(text) ? Number(text) : 0
-
-  return instant > now ? instant : undefined
-}
-
 export const pairingLink = (server: URL, code: string) => {
   const link = new URL('/pair', server)
 
@@ -98,7 +92,7 @@ export const verifySession = (key: SessionKey, session: string, now: number) =>
     const [expiresAt = '', tag = '', ...rest] = session.split('.')
 
     return (
-      expiry(expiresAt, now) !== undefined &&
+      Number(expiresAt) > now &&
       rest.length === 0 &&
       (yield* signs(key, tag, ['session', expiresAt]))
     )

@@ -6,6 +6,7 @@ import { Effect } from 'effect'
 import type { FileSystem } from 'effect'
 
 import {
+  adminDirectory,
   conflict,
   directoryIdentity,
   fileError,
@@ -15,9 +16,9 @@ import {
   repository,
 } from './checkout-repair-path.ts'
 
-type Thread = SavedThread & { readonly id: ThreadId }
+export type PlacedThread = SavedThread & { readonly id: ThreadId }
 
-const checkoutReceipt = (admin: string, thread: Thread) => {
+const checkoutReceipt = (admin: string, thread: PlacedThread) => {
   const owner = new Bun.CryptoHasher('sha256').update(thread.coordinator ?? thread.id).digest('hex')
 
   return join(admin, 'harness-checkout-' + owner)
@@ -25,7 +26,7 @@ const checkoutReceipt = (admin: string, thread: Thread) => {
 
 export const rememberWorktree = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   project: string,
 ) {
   const common = yield* repository(fs, project)
@@ -82,27 +83,9 @@ const changePointer = Effect.fnUntraced(function* (
   }
 })
 
-const adminDirectory = Effect.fnUntraced(function* (
-  fs: FileSystem.FileSystem,
-  common: string,
-  admin: string,
-) {
-  if (
-    dirname(admin) !== join(common, 'worktrees') ||
-    (yield* fs.realPath(admin).pipe(Effect.mapError(fileError))) !== admin ||
-    resolve(admin, yield* metadata(fs, join(admin, 'commondir'))) !== common ||
-    (yield* pathInfo(fs, join(admin, 'index')))?.type !== 'File' ||
-    (yield* pathInfo(fs, join(admin, 'locked')))
-  ) {
-    return yield* conflict()
-  }
-
-  return admin
-})
-
 export const worktreeRegistration = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   common: string,
   path: string,
 ) {
@@ -114,6 +97,11 @@ export const worktreeRegistration = Effect.fnUntraced(function* (
   }
 
   const admin = yield* adminDirectory(fs, common, resolve(path, pointer.slice(8)))
+
+  if (yield* pathInfo(fs, join(admin, 'locked'))) {
+    return yield* conflict()
+  }
+
   const file = checkoutReceipt(admin, thread)
   const recorded = yield* pathInfo(fs, file)
   const identity = yield* directoryIdentity(fs, path)
@@ -165,7 +153,10 @@ export const projectRegistration = Effect.fnUntraced(function* (
 
   const admin = yield* adminDirectory(fs, common, join(common, 'worktrees', basename(old)))
 
-  if (resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot) {
+  if (
+    (yield* pathInfo(fs, join(admin, 'locked'))) ||
+    resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot
+  ) {
     return yield* conflict()
   }
 

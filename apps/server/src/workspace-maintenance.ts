@@ -6,10 +6,8 @@ import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { coordinatorThread, withWorkerLocks } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
-import { unavailable } from './workspace-unavailable.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
-
-const denied = Effect.fail(new WorkspaceError({ reason: 'ReadOnly' }))
 
 export class WorkspaceMaintenance extends Context.Service<
   WorkspaceMaintenance,
@@ -19,11 +17,11 @@ export class WorkspaceMaintenance extends Context.Service<
   }
 >()('@harness/server/WorkspaceMaintenance') {
   static readonly readOnly = Layer.succeed(WorkspaceMaintenance, {
-    storage: denied,
-    clean: () => denied,
-    configure: () => denied,
-    inspect: () => denied,
-    repair: () => denied,
+    storage: readOnly(),
+    clean: readOnly,
+    configure: readOnly,
+    inspect: readOnly,
+    repair: readOnly,
   })
 
   static readonly layer = (database: string) =>

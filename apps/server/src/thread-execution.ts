@@ -35,7 +35,7 @@ import {
 } from 'effect'
 import type { Cause } from 'effect'
 
-import { makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
+import { makeAgentSubmissions, pauseFailedWait, readOnlyDelivery } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
@@ -116,6 +116,7 @@ export class ThreadExecution extends Context.Service<
       use: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
       reserveSwitch: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     },
+    ...readOnlyDelivery,
     tail: () => undefined,
     uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),

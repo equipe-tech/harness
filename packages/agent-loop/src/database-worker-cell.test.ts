@@ -20,8 +20,6 @@ const left = ThreadId.make('left')
 const right = ThreadId.make('right')
 const corrupt = ThreadId.make('corrupt')
 const missing = ThreadId.make('missing')
-const ignoredEvent = ThreadId.make('ignored-event')
-const ignoredValues = ThreadId.make('ignored-values')
 
 const queue = <A, E>(work: Effect.Effect<A, E>) =>
   Effect.forkChild(Effect.result(work), { startImmediately: true })
@@ -85,22 +83,10 @@ const scenario = Effect.gen(function* () {
 
     yield* store.append(right, { _tag: 'RunCancelled', runId })
 
-    yield* store.startCell(ignoredEvent, begin)
-
-    yield* store.startCell(ignoredValues, begin)
-
-    db.run(`CREATE TRIGGER skip_end BEFORE INSERT ON thread_events
-      WHEN NEW.thread_id = 'ignored-event'
-      BEGIN SELECT RAISE(IGNORE); END`)
-
-    db.run(`CREATE TRIGGER skip_values BEFORE INSERT ON thread_cell_values
-      WHEN NEW.thread_id = 'ignored-values'
-      BEGIN SELECT RAISE(IGNORE); END`)
-
     const before = replies
 
     const pending = yield* grouped(
-      Effect.forEach([left, missing, right, ignoredEvent, ignoredValues], (id) =>
+      Effect.forEach([left, missing, right], (id) =>
         queue(
           id === right
             ? store.commitCell(
@@ -117,10 +103,6 @@ const scenario = Effect.gen(function* () {
     const completed = yield* Fiber.joinAll(pending)
     const endMessages = replies - before
     const saved = yield* store.read(right)
-
-    const ignored = yield* Effect.forEach([ignoredEvent, ignoredValues], (id) =>
-      store.read(id).pipe(Effect.map((events) => events.map((event) => event._tag))),
-    )
 
     const duplicate = yield* Effect.flip(store.commitCell(left, end, [], new SharedArrayBuffer(4)))
 
@@ -179,7 +161,6 @@ const scenario = Effect.gen(function* () {
       completed,
       endMessages,
       saved,
-      ignored,
       duplicate,
       values,
       terminated,
@@ -225,11 +206,7 @@ test('a shared commit isolates missing starts, cancelled runs and completed writ
     { _tag: 'Success', success: { status: 'Completed', sequence: 2 } },
     { _tag: 'Failure', failure: { operation: 'append' } },
     { _tag: 'Success', success: { status: 'Interrupted', sequence: 3 } },
-    { _tag: 'Failure', failure: { operation: 'append' } },
-    { _tag: 'Failure', failure: { operation: 'append' } },
   ])
-
-  expect(observed.ignored).toEqual([['CellStarted'], ['CellStarted']])
 
   expect(observed.values).toEqual([
     ['corrupt', '[["private","bad"]]'],

@@ -1,9 +1,9 @@
 import { FolderPath } from '@harness/contracts/project-folders'
 import { ProjectTarget, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Schema } from 'effect'
 import { Query } from 'effect/ui'
 
-import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
+import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class InspectProjectTarget extends Query.Service<InspectProjectTarget>()(
   'projects/InspectProjectTarget',
@@ -15,12 +15,5 @@ export class InspectProjectTarget extends Query.Service<InspectProjectTarget>()(
     idleTimeToLive: 0,
   },
 ) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ path }) =>
-        client.InspectProjectTarget({ path }).pipe(Effect.mapError(workspaceFailure))
-    }),
-  )
+  static readonly layer = this.toLayer(workspaceCall((client) => client.InspectProjectTarget))
 }

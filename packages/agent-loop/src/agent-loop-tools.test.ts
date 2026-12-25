@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
@@ -168,26 +168,22 @@ const spillPath = (result: Awaited<ReturnType<typeof dumpOutputs>>[number] | und
 test('saves complete oversized outputs in one thread directory and gives the model bounded previews', async () => {
   const output = 'begin' + '📘'.repeat(20_000) + 'end'
 
-  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+  await using parent = await mkdtempDisposable(join(tmpdir(), 'harness-spill-test-'))
 
-  try {
-    const [first, second] = await dumpOutputs(parent, () => Effect.succeed(output))
+  const [first, second] = await dumpOutputs(parent.path, () => Effect.succeed(output))
 
-    const { path, preview } = spillPath(first)
-    const other = spillPath(second)
+  const { path, preview } = spillPath(first)
+  const other = spillPath(second)
 
-    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
-    expect(preview).toMatch(/^Script completed\.\nbegin📘+…📘+end\n\[Output truncated/u)
-    expect(dirname(path)).toBe(dirname(other.path))
-    expect(basename(path)).toMatch(/^first_dump-/)
-    expect(basename(other.path)).toMatch(/^second_dump-/)
+  expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(51_200)
+  expect(preview).toMatch(/^Script completed\.\nbegin📘+…📘+end\n\[Output truncated/u)
+  expect(dirname(path)).toBe(dirname(other.path))
+  expect(basename(path)).toMatch(/^first_dump-/)
+  expect(basename(other.path)).toMatch(/^second_dump-/)
 
-    expect(await readFile(path, 'utf8')).toBe(`Script completed.\n${output}`)
+  expect(await readFile(path, 'utf8')).toBe(`Script completed.\n${output}`)
 
-    expect(await readFile(other.path, 'utf8')).toBe(`Script completed.\n${output}`)
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
+  expect(await readFile(other.path, 'utf8')).toBe(`Script completed.\n${output}`)
 })
 
 test.each([
@@ -208,87 +204,75 @@ test.each([
 ])(
   'marks the retained file as incomplete after clipping $name',
   async ({ code, previewPattern, filePattern }) => {
-    const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+    await using parent = await mkdtempDisposable(join(tmpdir(), 'harness-spill-test-'))
 
-    try {
-      const [first] = await dumpOutputs(parent, () => Effect.die('unexpected call'), code)
+    const [first] = await dumpOutputs(parent.path, () => Effect.die('unexpected call'), code)
 
-      const content = first?.outcome._tag === 'Completed' ? first.outcome.content : undefined
-      const preview = Schema.decodeUnknownSync(Schema.String)(content)
-      const path = /\[Output truncated\. Retained output: ([^\n]+)\]$/.exec(preview)?.[1]
+    const content = first?.outcome._tag === 'Completed' ? first.outcome.content : undefined
+    const preview = Schema.decodeUnknownSync(Schema.String)(content)
+    const path = /\[Output truncated\. Retained output: ([^\n]+)\]$/.exec(preview)?.[1]
 
-      if (!path) {
-        throw new Error('Expected a partial output file.')
-      }
-
-      expect(preview).toMatch(previewPattern)
-
-      expect(await readFile(path, 'utf8')).toMatch(filePattern)
-    } finally {
-      await rm(parent, { recursive: true, force: true })
+    if (!path) {
+      throw new Error('Expected a partial output file.')
     }
+
+    expect(preview).toMatch(previewPattern)
+
+    expect(await readFile(path, 'utf8')).toMatch(filePattern)
   },
 )
 
 test('reports a successful preview when the full output cannot be saved', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'harness-spill-test-'))
+  await using parent = await mkdtempDisposable(join(tmpdir(), 'harness-spill-test-'))
 
-  const blocked = join(parent, 'not-a-directory')
+  const blocked = join(parent.path, 'not-a-directory')
   const output = 'line\n'.repeat(20_000)
 
-  try {
-    await writeFile(blocked, 'do not overwrite')
+  await writeFile(blocked, 'do not overwrite')
 
-    const [first] = await dumpOutputs(blocked, () => Effect.succeed(output))
+  const [first] = await dumpOutputs(blocked, () => Effect.succeed(output))
 
-    expect(first?.outcome).toMatchObject({
-      _tag: 'Completed',
-      content: expect.stringMatching(
-        /^Script completed\.\nline\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
-      ),
-    })
+  expect(first?.outcome).toMatchObject({
+    _tag: 'Completed',
+    content: expect.stringMatching(
+      /^Script completed\.\nline\n[\s\S]+\[Output truncated\. Could not save the full output\.\]$/,
+    ),
+  })
 
-    expect(await readFile(blocked, 'utf8')).toBe('do not overwrite')
-  } finally {
-    await rm(parent, { recursive: true, force: true })
-  }
+  expect(await readFile(blocked, 'utf8')).toBe('do not overwrite')
 })
 
 test('keeps an oversized tool failure failed when its spill cannot be saved', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'harness-failed-spill-test-'))
+  await using parent = await mkdtempDisposable(join(tmpdir(), 'harness-failed-spill-test-'))
 
-  const blocked = join(parent, 'not-a-directory')
+  const blocked = join(parent.path, 'not-a-directory')
 
   const code = [
     '// @exec: {"max_output_tokens":30000}',
     'await tools.dump({}).catch((error) => { text(error.message); throw error })',
   ].join('\n')
 
-  try {
-    await writeFile(blocked, 'unchanged')
+  await writeFile(blocked, 'unchanged')
 
-    const [first] = await dumpOutputs(
-      blocked,
-      () => Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
-      code,
-    )
+  const [first] = await dumpOutputs(
+    blocked,
+    () => Effect.fail(new ToolFailure({ message: '📘'.repeat(20_000) })),
+    code,
+  )
 
-    const outcome = first?.outcome
+  const outcome = first?.outcome
 
-    if (outcome?._tag !== 'Failed') {
-      throw new Error('Expected the tool result to remain failed.')
-    }
-
-    expect(outcome.message).toMatch(
-      /^Script failed on line 2: 📘+…📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
-    )
-
-    expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)
-
-    expect(await readFile(blocked, 'utf8')).toBe('unchanged')
-  } finally {
-    await rm(parent, { recursive: true, force: true })
+  if (outcome?._tag !== 'Failed') {
+    throw new Error('Expected the tool result to remain failed.')
   }
+
+  expect(outcome.message).toMatch(
+    /^Script failed on line 2: 📘+…📘+\n\[Output truncated\. Could not save the full output\.\]$/u,
+  )
+
+  expect(Buffer.byteLength(outcome.message)).toBeLessThanOrEqual(51_200)
+
+  expect(await readFile(blocked, 'utf8')).toBe('unchanged')
 })
 
 const responseEnds = (history: ReadonlyArray<ThreadEvent>) =>

@@ -1,9 +1,9 @@
 import { Effect, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
-import { Dialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
 import { Theme } from '../preferences.ts'
@@ -175,39 +175,20 @@ const panelBody = (h: H, panel: Panel, themes: ReadonlyArray<ColorTheme>) => {
 }
 
 const themeDialog = (h: H, panel: Panel | null, themes: ReadonlyArray<ColorTheme>) =>
-  Dialog(h, {
+  dialogFrame(h, {
     key: 'theme-dialog',
-    props: { open: panel !== null },
-    onEmit: {
-      RequestedOpen: () => undefined,
-      RequestedClose: () => close,
-      Settled: () => undefined,
-    },
-    view: (dialog) =>
-      h.div
-        .class('dialog-host')
+    open: panel !== null,
+    closed: close,
+    popup: (dialog) =>
+      dialog
+        .popup(h.div.class('dialog theme-dialog'))
         .children(
-          dialog
-            .portal(h.div)
-            ?.children(
-              dialog.backdrop(h.div.class('dialog-backdrop')),
-              dialog
-                .viewport(h.div.class('dialog-viewport'))
-                .children(
-                  dialog
-                    .popup(h.div.class('dialog theme-dialog'))
-                    .children(
-                      h.div
-                        .class('dialog-header')
-                        .children(
-                          dialog
-                            .title(h.h2.class('dialog-title'))
-                            .children(panel && panelTitle(panel)),
-                        ),
-                      panel && panelBody(h, panel, themes),
-                    ),
-                ),
+          h.div
+            .class('dialog-header')
+            .children(
+              dialog.title(h.h2.class('dialog-title')).children(panel && panelTitle(panel)),
             ),
+          panel && panelBody(h, panel, themes),
         ),
   })
 

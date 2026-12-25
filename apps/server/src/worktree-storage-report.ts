@@ -8,21 +8,18 @@ import type {
 } from '@harness/contracts/workspace-repair'
 import { Effect, Option } from 'effect'
 
+import { jsonDigest } from './json-digest.ts'
+import { diskFree } from './server-vitals.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { isBackupDirectory } from './worktree-backup-files.ts'
 import { backupRef } from './worktree-backup.ts'
 import { placementRoot } from './worktree-root.ts'
-import { inspectStorage, openRunPaths, revisionOf } from './worktree-storage-inspection.ts'
+import { inspectStorage, openRunPaths } from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
 
-const diskUsage = (path: string, kind: 'size' | 'free') =>
+const diskUsage = (path: string) =>
   Effect.tryPromise(async () => {
-    const value =
-      kind === 'size'
-        ? (await Bun.$`du -sk ${path}`.quiet().text()).split(/\s/u)[0]
-        : (await Bun.$`df -Pk ${path}`.quiet().text()).split('\n')[1]?.trim().split(/\s+/u)[3]
-
-    const bytes = Number(value) * 1024
+    const bytes = Number((await Bun.$`du -sk ${path}`.quiet().text()).split(/\s/u)[0]) * 1024
 
     return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null
   }).pipe(Effect.orElseSucceed(() => null))
@@ -39,7 +36,7 @@ const entrySize = Effect.fnUntraced(function* (
 
   const real = yield* canonical(project, path)
 
-  return Option.isSome(real) ? yield* diskUsage(real.value, 'size') : null
+  return Option.isSome(real) ? yield* diskUsage(real.value) : null
 })
 
 const inspectEntry = Effect.fnUntraced(function* (
@@ -57,7 +54,7 @@ const inspectEntry = Effect.fnUntraced(function* (
     bytes: null,
     snapshot: null,
     eligible: false,
-    revision: revisionOf(row),
+    revision: jsonDigest(row),
   }
 
   const record = Option.getOrUndefined(yield* catalog.archives.reclaimed(path))
@@ -119,8 +116,8 @@ const orphans = Effect.fnUntraced(function* (
         state: 'Orphan',
         eligible: false,
         snapshot: null,
-        revision: revisionOf([project, path]),
-        bytes: yield* diskUsage(path, 'size'),
+        revision: jsonDigest([project, path]),
+        bytes: yield* diskUsage(path),
       })
     }
   }
@@ -152,6 +149,9 @@ export const storageReport = (context: StorageContext) =>
       ...policy,
       entries: [...entries, ...extra],
       events: yield* storage.events,
-      freeBytes: yield* diskUsage(volume, 'free'),
+      freeBytes: yield* diskFree(volume).pipe(
+        Effect.map((bytes) => (Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null)),
+        Effect.orElseSucceed(() => null),
+      ),
     } satisfies StorageReport
   }).pipe(Effect.mapError(unavailable))

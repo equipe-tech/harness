@@ -15,6 +15,7 @@ import { makeExecutionCount } from './execution-count.ts'
 import { git } from './git-checkout.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
+import type { ObserveQuery } from './pull-request-lookup.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { PullRequests } from './pull-requests.ts'
 import { runTimed } from './scenario.test-utils.ts'
@@ -100,11 +101,6 @@ export const pullRequest = (
   ...changes,
 })
 
-type Query = {
-  readonly branches: ReadonlyArray<string>
-  readonly numbers: ReadonlyArray<number>
-}
-
 type Behavior = {
   observing: Effect.Effect<void, PullRequestHostFailure>
   merging: Effect.Effect<MergeStart, PullRequestHostFailure>
@@ -112,7 +108,7 @@ type Behavior = {
 
 export const fakeGitHub = () => {
   const world = new Map<number, PullRequest>()
-  const queries: Array<Query> = []
+  const queries: Array<ObserveQuery> = []
   const parents = new Map<string, GitHubRemote>()
   const renames = new Map<string, GitHubRemote>()
   const repositories = new Set<string>()

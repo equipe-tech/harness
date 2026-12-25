@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -687,46 +687,42 @@ test('leaves the task open when its worker finishes between the stop read and it
 })
 
 test('saves nothing of a stop when the database rejects its result', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-stop-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-stop-'))
 
-  const database = join(directory, 'threads.sqlite')
+  const database = join(directory.path, 'threads.sqlite')
   const provider = scriptedProvider([delegatePair])
 
-  try {
-    await withDelegation(
-      provider,
-      Effect.gen(function* () {
-        const store = yield* ThreadStore
-        const { files } = yield* startPair
-        const before = yield* store.read(thread)
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore
+      const { files } = yield* startPair
+      const before = yield* store.read(thread)
 
-        yield* Effect.sync(() => {
-          const db = new Database(database)
+      yield* Effect.sync(() => {
+        const db = new Database(database)
 
-          db.run(`CREATE TRIGGER reject_stop_result BEFORE INSERT ON thread_events
+        db.run(`CREATE TRIGGER reject_stop_result BEFORE INSERT ON thread_events
             WHEN json_extract(NEW.payload, '$.toolCallId') = 'stop'
             BEGIN SELECT RAISE(ABORT, 'rejected'); END`)
 
-          db.close()
-        })
+        db.close()
+      })
 
-        yield* Effect.flip(
-          commitWorkerStop(store, Effect.succeed, {
-            threadId: thread,
-            runId: provider.requestAt(0).runId,
-            toolCallId: ToolCallId.make('stop'),
-            worker: files,
-            cancel: Deferred.makeUnsafe<void>(),
-          }),
-        )
+      yield* Effect.flip(
+        commitWorkerStop(store, Effect.succeed, {
+          threadId: thread,
+          runId: provider.requestAt(0).runId,
+          toolCallId: ToolCallId.make('stop'),
+          worker: files,
+          cancel: Deferred.makeUnsafe<void>(),
+        }),
+      )
 
-        expect(yield* store.read(thread)).toEqual(before)
-      }),
-      database,
-    )
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+      expect(yield* store.read(thread)).toEqual(before)
+    }),
+    database,
+  )
 })
 
 test('keeps a stop and discards its redirect when an input interrupts the response', async () => {
@@ -857,9 +853,9 @@ test('resumes a parked run for user input but not for a follow-up', async () => 
 })
 
 test('does not wake again for a reply that the run has seen, also after a restart', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-worker-stop-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-worker-stop-'))
 
-  const filename = join(directory, 'threads.sqlite')
+  const filename = join(directory.path, 'threads.sqlite')
 
   const provider = scriptedProvider([
     delegatePair,
@@ -867,41 +863,37 @@ test('does not wake again for a reply that the run has seen, also after a restar
     answer('Waiting for the tests.'),
   ])
 
-  try {
-    await withDelegation(
-      provider,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const { files } = yield* startPair
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const { files } = yield* startPair
 
-        yield* runTask(files, 'task-files', 'Count the files.')
+      yield* runTask(files, 'task-files', 'Count the files.')
 
-        yield* loop.run(thread)
+      yield* loop.run(thread)
 
-        yield* loop.run(thread)
-      }),
-      filename,
-    )
+      yield* loop.run(thread)
+    }),
+    filename,
+  )
 
-    expect(provider.requests).toHaveLength(3)
+  expect(provider.requests).toHaveLength(3)
 
-    await withDelegation(
-      provider,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-        const restarted = yield* store.read(thread)
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const restarted = yield* store.read(thread)
 
-        yield* loop.run(thread)
+      yield* loop.run(thread)
 
-        expect(yield* store.read(thread)).toEqual(restarted)
-        expect(projectPendingCalls(restarted)).toMatchObject([{ toolCallId: 'task-tests' }])
-      }),
-      filename,
-    )
+      expect(yield* store.read(thread)).toEqual(restarted)
+      expect(projectPendingCalls(restarted)).toMatchObject([{ toolCallId: 'task-tests' }])
+    }),
+    filename,
+  )
 
-    expect(provider.requests).toHaveLength(3)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  expect(provider.requests).toHaveLength(3)
 })

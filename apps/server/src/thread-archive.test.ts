@@ -425,11 +425,7 @@ test('orders archive and Undo receipts against the live workspace even when both
           }),
         ).pipe(Stream.runHead, Effect.map(Option.getOrThrow))
 
-        return {
-          archived: 'revision' in archived ? archived.revision : 0,
-          undone: undone ?? 0,
-          snapshot,
-        }
+        return { archived: archived.revision, undone, snapshot }
       }),
     ),
   )
@@ -528,7 +524,11 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
     ),
   )
 
-  expect(observed.archived).toEqual({ _tag: 'Removed', path: observed.cwd })
+  expect(observed.archived).toEqual({
+    revision: expect.any(Number),
+    worktree: { _tag: 'Removed', path: observed.cwd },
+  })
+
   expect(observed.retried).toBe(InputId.make('first'))
   expect(observed.afterRetry.archivedAt).toBeNumber()
   expect(observed.afterRetry.checkout).toBe(false)

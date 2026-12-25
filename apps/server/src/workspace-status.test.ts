@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
@@ -32,6 +33,7 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
 
     db.exec(`
       PRAGMA journal_mode = WAL;
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
       CREATE TABLE threads (
         id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
         project TEXT, origin_input TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, account TEXT, coordinator TEXT,
@@ -86,6 +88,11 @@ test('publishes a repeated startup failure even when the watcher misses the runn
           [id, request.inputId, JSON.stringify(request)],
         )
 
+        const { starts } = Context.get(
+          yield* Layer.build(threadCatalogLayer(filename)),
+          ThreadCatalog,
+        )
+
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
         const changes = makeThreadChanges()
 
@@ -102,11 +109,6 @@ test('publishes a repeated startup failure even when the watcher misses the runn
         expect(yield* pull).toMatchObject([
           { thread: { startup: { revision: 0, failure: 'BranchNameConflict' } } },
         ])
-
-        const { starts } = Context.get(
-          yield* Layer.build(threadCatalogLayer(filename)),
-          ThreadCatalog,
-        )
 
         expect(yield* starts.reserve(request)).toEqual({ _tag: 'Start', id })
 
@@ -367,7 +369,10 @@ test('the list keeps healthy threads when one activity file or saved run is unre
 
         expect(lifecycleIndex.get()).toEqual({ partial: 1 })
 
-        const indexed = yield* reader.readWorkspace()
+        const indexed = yield* WorkspaceReader.use((projected) => projected.readWorkspace()).pipe(
+          Effect.provide(localWorkspace(filename)),
+          Effect.provide(threadDatabaseWorkers(filename)),
+        )
 
         expect(indexed).toEqual(original)
 

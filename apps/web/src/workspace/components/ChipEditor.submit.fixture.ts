@@ -14,14 +14,12 @@ const Message = UiSchema.TaggedEnum({
   EditedDraft: Draft.fields,
   RemovedMention: {},
   SubmittedDraft: {},
-  Dragged: {},
 })
 
 const Events = UiSchema.TaggedEnum({ Submitted: Draft.fields })
 const submit = () => Message.SubmittedDraft()
 const tail = document.body.hasAttribute('data-long') ? '\nrow'.repeat(60) : ''
 const zone = document.body.hasAttribute('data-drop')
-const drop = { draggedIn: Message.Dragged(), draggedOut: Message.Dragged() }
 
 const Fixture = Html.component({
   name: 'ChipEditorFixture',
@@ -40,7 +38,6 @@ const Fixture = Html.component({
     EditedDraft: (_, { message, caret }) => ({ message, caret }),
     RemovedMention: ($) => $.evolve({ message: withoutChips($.model.message, () => true) }),
     SubmittedDraft: ($) => $.emit(Events.Submitted($.model)),
-    Dragged: ($) => $.model,
   },
   view: (h, model) => {
     const frame = composerFrame(h, {
@@ -59,7 +56,7 @@ const Fixture = Html.component({
           edit: (message, caret) => Message.EditedDraft({ message, caret }),
           moved: undefined,
           submit,
-          drop: zone ? drop : undefined,
+          images: zone ? [] : undefined,
           drawer: undefined,
         }),
         h.button

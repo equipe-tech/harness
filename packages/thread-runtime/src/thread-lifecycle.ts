@@ -27,7 +27,7 @@ type Options = {
 const invalid = () => new WorkspaceError({ reason: 'InvalidSettings' })
 const stale = () => new WorkspaceError({ reason: 'Busy' })
 
-const workspaceFailure = (error: unknown) => {
+export const workspaceFailure = (error: unknown) => {
   if (error instanceof WorkspaceError) {
     return error
   }

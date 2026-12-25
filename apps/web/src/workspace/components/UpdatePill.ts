@@ -120,7 +120,10 @@ export const UpdatePill = Html.component({
             'aria-busy': h.props.update.pending === null ? undefined : 'true',
           })
           .on('click', UpdatePillMessage.ClickedPill())
-          .children(mark(h, action, percent), h.span.class('shortcut-label').children(label)),
+          .children(
+            mark(h, action, percent),
+            h.span.class('shortcut-label truncate').children(label),
+          ),
         h.span
           .class('visually-hidden')
           .attrs({ role: 'status', 'aria-live': 'polite' })

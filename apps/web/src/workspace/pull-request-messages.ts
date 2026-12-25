@@ -8,6 +8,8 @@ import {
 } from '@harness/contracts/pull-request'
 import { Schema } from 'effect'
 
+import { AgentAction } from './pull-request-action.ts'
+
 const subject = { id: ThreadId, pullRequest: Schema.String }
 
 export const pullRequestMessages = {
@@ -22,15 +24,7 @@ export const pullRequestMessages = {
   RequestedAgentAction: {
     id: ThreadId,
     pullRequest: Schema.NullOr(Schema.String),
-    action: Schema.Literals([
-      'Create',
-      'Push',
-      'Restack',
-      'Conflicts',
-      'Checks',
-      'Review',
-      'Update',
-    ]),
+    action: AgentAction,
     newInputId: InputId,
   },
   RequestedComposerFocus: { id: ThreadId },

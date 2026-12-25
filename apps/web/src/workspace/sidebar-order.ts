@@ -177,7 +177,6 @@ type Section = {
   readonly name: string
   readonly count: number
   readonly collapsed: boolean
-  readonly subgroup: boolean
   readonly threads: ReadonlyArray<ThreadSummary>
 }
 
@@ -201,7 +200,6 @@ const threadGroup = (
     name: rows[0]?.group?.name ?? id,
     count: rows.length,
     collapsed,
-    subgroup: true,
     threads: rows.filter(
       (thread) => thread.pinnedAt === undefined && (!collapsed || thread.id === selected),
     ),
@@ -230,7 +228,6 @@ export const projectGroups = (
       name: members[0]?.projectName ?? project,
       count: members.length,
       collapsed: closed,
-      subgroup: false,
       threads: ordered.filter(
         (thread) =>
           thread.group === undefined ||

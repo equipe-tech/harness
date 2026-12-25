@@ -45,7 +45,7 @@ export const requestFor = (view: PullRequestView, key: string, kind: PullRequest
 export const isBusy = (status: PullRequestRequest['status'] | undefined) =>
   status === 'Pending' || status === 'Done' || status === 'Confirming'
 
-const elsewhereMessage = <M>(
+export const elsewhereMessage = <M>(
   { thread, branch, repository }: Extract<PullRequestAction, { _tag: 'Elsewhere' }>,
   actions: PullRequestActions<M>,
 ) => {

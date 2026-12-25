@@ -7,6 +7,26 @@ declare const HARNESS_BROWSER_CLIENT: string
 
 export const web = new URL('../../web/', import.meta.url)
 
+export const staticAssets = [
+  'src/tokens.css',
+  'src/styles.css',
+  'src/sidebar-drag.css',
+  'src/sidebar-selection.css',
+  'src/bulk-threads.css',
+  'src/inbox.css',
+  'src/lifecycle-views.css',
+  'src/lifecycle-actions.css',
+  'src/completion-policy.css',
+  'src/mermaid.css',
+  'src/math.css',
+  'src/pull-request.css',
+  'src/message-file.css',
+  'assets/geist.woff2',
+  'assets/geist-mono.woff2',
+  'assets/grain.svg',
+  'assets/favicon.svg',
+]
+
 const browserEntries = ['main', 'dither-worker', 'highlight-worker'] as const
 
 type BrowserEntry = (typeof browserEntries)[number]

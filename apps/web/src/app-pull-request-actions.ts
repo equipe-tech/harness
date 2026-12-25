@@ -32,12 +32,10 @@ import {
 } from './workspace/pull-request-state.ts'
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
 import { CopyText } from './workspace/thread-organization.ts'
+import { isReconnecting } from './workspace/workspace-connection.ts'
 
 const closedMerge = AppDef.update('ClosedMergeDialog', ($) => {
-  const { workspace } = $.queries
-  const offline = AsyncResult.isSuccess(workspace) && workspace.value.reconnecting === true
-
-  return $.model.pullRequests.merge?.sending === true && !offline
+  return $.model.pullRequests.merge?.sending === true && !isReconnecting($.queries.workspace)
     ? $.model
     : $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, merge: null }) })
 })

@@ -73,19 +73,16 @@ export const fetchBase = (project: string, checkout: Checkout) =>
       Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
     )
 
-    yield* fetchCheckoutBranch(project, branch, { remote, url: Redacted.make(url) }).pipe(
+    const commit = yield* fetchCheckoutBranch(project, branch, {
+      remote,
+      url: Redacted.make(url),
+    }).pipe(
       Effect.mapError((error) =>
         error.reason === 'RemoteBranchMissing'
           ? new WorkspaceError({ reason: 'RemoteMissing' })
           : error,
       ),
     )
-
-    const commit = yield* git(project, [
-      'rev-parse',
-      '--verify',
-      `refs/remotes/${remote}/${branch}^{commit}`,
-    ]).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
     return Option.some(commit)
   })

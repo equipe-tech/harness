@@ -35,9 +35,7 @@ export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-w
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 
-export { deliverySettlement } from './thread-event-filters.ts'
-
-export { workspaceStateTriggers } from './thread-workspace-state.ts'
+export { deliverySettlement, receiptEvent } from './thread-event-filters.ts'
 
 export { latestThreadAccount } from './event-schema.ts'
 

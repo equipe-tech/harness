@@ -1,4 +1,4 @@
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { BrowserHost } from 'effect/ui/html'
 
 import { JumpToLatest } from './JumpToLatest.ts'
@@ -46,12 +46,8 @@ sheet.append(timeline, area)
 
 document.body.append(sheet)
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(
-    JumpToLatest,
-    { progress: { sequence: 1, streamed: 0, notice: null } },
-    pills,
-  )
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+BrowserHost.mount(
+  JumpToLatest,
+  { progress: { sequence: 1, streamed: 0, notice: null } },
+  pills,
+).pipe(Layer.launch, Effect.runFork)

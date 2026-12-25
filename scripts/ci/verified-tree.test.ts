@@ -104,10 +104,16 @@ const verifyWithoutPass = async () => {
 const verifyFresh = async () => {
   const { verify } = await createCheckout('fresh')
 
+  const flaky = 'test -z "$FAIL"'
+
   return [
     await verify('true'),
     await verify('true', { CI: 'true' }),
     await verify('true', { HARNESS_FRESH_CHECKS: '1' }),
+    await verify(flaky),
+    await verify(flaky, { FAIL: '1' }),
+    await verify(flaky, { FAIL: '1', HARNESS_FRESH_CHECKS: '1' }),
+    await verify(flaky, { FAIL: '1' }),
   ]
 }
 
@@ -191,11 +197,15 @@ test('runs again after a failure or a file change during the run', () => {
   ])
 })
 
-test('ignores recorded passes in CI and when fresh checks are requested', () => {
+test('ignores recorded passes in CI and for fresh checks, and drops one that fails', () => {
   expect(outcomes.fresh).toEqual([
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 2 },
     { exitCode: 0, runs: 3 },
+    { exitCode: 0, runs: 4 },
+    { exitCode: 0, runs: 4 },
+    { exitCode: 1, runs: 5 },
+    { exitCode: 1, runs: 6 },
   ])
 })
 

@@ -61,10 +61,10 @@ test('previews only the current form or committed final answer of a listed coord
 
     db.exec(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE projects (path TEXT PRIMARY KEY, removed_at INTEGER);
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER);
       CREATE TABLE threads (
         id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER DEFAULT 0,
-        coordinator TEXT, archived_at INTEGER
+        coordinator TEXT, archived_at INTEGER, project TEXT, account TEXT, title TEXT, pinned_at INTEGER
       ) WITHOUT ROWID;
       INSERT INTO threads (id, cwd, model, thinking) VALUES
         ('done', '/a', 'stub', 'low'), ('empty', '/b', 'stub', 'low'), ('waiting', '/c', 'stub', 'low');
@@ -126,7 +126,7 @@ test('previews only the current form or committed final answer of a listed coord
       db.exec(`
         UPDATE threads SET coordinator = 'done' WHERE id = 'waiting';
         UPDATE threads SET archived_at = 1 WHERE id = 'empty';
-        INSERT INTO projects VALUES ('/a', 1);
+        INSERT INTO projects VALUES ('/a', NULL, 1);
       `)
 
       expect(yield* previews).toEqual([])

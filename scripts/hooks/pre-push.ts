@@ -1,5 +1,7 @@
 import { $ } from 'bun'
 
+import { passed, reportChecks, runCheck } from '../captured-checks.ts'
+
 const zeroOid = '0000000000000000000000000000000000000000'
 
 const readOption = (prefix: string): string => {
@@ -69,36 +71,18 @@ const environment = {
   ...(selectBase !== '' && { SELECT_BASE_SHA: selectBase }),
 }
 
-const runCheck = async (command: ReadonlyArray<string>) => {
-  const child = Bun.spawn([...command], { env: environment, stdout: 'pipe', stderr: 'pipe' })
-
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-
-  return { command: command.join(' '), output: `${stdout}${stderr}`, exitCode }
-}
-
 const results: Array<Awaited<ReturnType<typeof runCheck>>> = []
 
 for (const stage of stages) {
-  results.push(...(await Promise.all(stage.map(runCheck))))
+  results.push(
+    ...(await Promise.all(
+      stage.map((command) => runCheck(command.join(' '), command, { env: environment })),
+    )),
+  )
 
-  if (results.some((result) => result.exitCode !== 0)) {
+  if (!passed(results)) {
     break
   }
 }
 
-for (const result of results) {
-  console.log(`${result.exitCode === 0 ? 'ok  ' : 'FAIL'} ${result.command}`)
-
-  if (result.exitCode !== 0) {
-    console.log(result.output)
-  }
-}
-
-if (results.some((result) => result.exitCode !== 0)) {
-  process.exit(1)
-}
+reportChecks(results)

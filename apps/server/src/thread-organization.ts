@@ -6,10 +6,11 @@ import type { MessageFile } from '@harness/contracts/message-file'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadLocation } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Effect, FileSystem, Layer } from 'effect'
 
 import { readCheckout } from './git-checkout.ts'
 import { makeMessageFiles } from './message-file.ts'
+import { catalogThread } from './project-folders.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export class ThreadOrganization extends Context.Service<
@@ -90,16 +91,7 @@ const makeThreadOrganization = (database: string) =>
     const files = yield* makeMessageFiles(database, (path) => startReveal(path, 'File'))
     const { organization } = catalog
 
-    const folder = (id: ThreadId) =>
-      catalog.find(id).pipe(
-        Effect.mapError(unavailable),
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-            onSome: ({ cwd }) => Effect.succeed(cwd),
-          }),
-        ),
-      )
+    const folder = (id: ThreadId) => Effect.map(catalogThread(catalog, id), ({ cwd }) => cwd)
 
     return ThreadOrganization.of({
       ...files,
