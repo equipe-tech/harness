@@ -7,6 +7,7 @@ import { destination, pairingUrl, previewFrame, serviceAction } from './navigati
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
+import { startupDeadline } from './startup-deadline.ts'
 import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
@@ -31,8 +32,6 @@ const smoke =
 let runtime: ReturnType<typeof launchRuntime> | undefined
 let closing = false
 let smokePassed = false
-let updating = false
-let startup: ReturnType<typeof setTimeout> | undefined
 
 const shutdown = async (failure: boolean) => {
   if (closing) {
@@ -41,7 +40,9 @@ const shutdown = async (failure: boolean) => {
 
   closing = true
 
-  clearTimeout(startup)
+  const updating = deadline.updating()
+
+  deadline.end()
 
   const clean = await runtime?.stop(updating)
 
@@ -70,6 +71,8 @@ function waitForServer(event: Electron.Event) {
 }
 
 const fail = () => void shutdown(true)
+
+const deadline = startupDeadline(fail)
 
 const updates = app.isPackaged && !smoke
 
@@ -112,6 +115,7 @@ const openWindow = () => {
   const contents = window.webContents
   let active: Workspace | undefined
   let pending = true
+  let connecting = true
   let quitting = false
 
   window.on('close', () => placement.capture(window))
@@ -120,12 +124,12 @@ const openWindow = () => {
     contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
   }
 
-  const navigated = () => {
-    if (smoke || closing || window.isDestroyed()) {
-      return
-    }
+  const connected = () => {
+    connecting = false
 
-    clearTimeout(startup)
+    if (!smoke && !closing && !window.isDestroyed()) {
+      deadline.end()
+    }
   }
 
   contents.once('render-process-gone', fail)
@@ -179,6 +183,8 @@ const openWindow = () => {
     try {
       if ((await confirmService(window, action)) && canInteract()) {
         window.setProgressBar(2)
+
+        connecting = true
 
         request(action)
 
@@ -240,6 +246,8 @@ const openWindow = () => {
     if (active && !active.owned && !pending) {
       pending = true
 
+      connecting = true
+
       request()
     }
   }
@@ -300,43 +308,35 @@ const openWindow = () => {
     active = { origin, socket, owned, close }
 
     await window.loadURL(link.href)
-
-    navigated()
   }
 
   return startupReply({
     waiting: () => {
       if (!active && canInteract()) {
-        clearTimeout(startup)
-
-        startup = setTimeout(fail, 660_000)
+        deadline.waitForService()
 
         void showProgress(window, 'restart')
       }
     },
     update: (started) => {
-      if (active || !canInteract()) {
+      if (!connecting || !canInteract()) {
         return
       }
 
-      updating = started
+      deadline.update(started)
 
-      clearTimeout(startup)
-
-      if (updating) {
+      if (started) {
         void showProgress(window, 'update')
-      } else {
-        startup = setTimeout(fail, 45_000)
       }
     },
     quit: () => shutdown(false),
     reportFailure: (message) => {
-      clearTimeout(startup)
+      deadline.end()
 
       dialog.showErrorBox('Could not restart the Harness service', message)
     },
     confirm: (action) => {
-      clearTimeout(startup)
+      deadline.end()
 
       return confirmServiceUpgrade(action)
     },
@@ -345,7 +345,7 @@ const openWindow = () => {
         if (action === 'restart') {
           void showProgress(window, 'restart')
         } else {
-          startup = setTimeout(fail, 45_000)
+          deadline.start()
         }
 
         request(action)
@@ -353,6 +353,8 @@ const openWindow = () => {
     },
     connect: async (connection) => {
       await connect(connection)
+
+      connected()
 
       pending = false
 
@@ -407,7 +409,7 @@ if (app.isPackaged) {
       }
     }
 
-    startup = setTimeout(fail, 45_000)
+    deadline.start()
 
     runtime = launchRuntime(fail)
 
