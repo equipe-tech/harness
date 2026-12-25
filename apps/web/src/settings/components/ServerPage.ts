@@ -213,7 +213,6 @@ export const ServerPageNoDeps = Html.component({
     status: {
       query: GetServerStatus,
       args: ({ props }) => (props.live ? {} : undefined),
-      dropPrevious: true,
       restore: false,
     },
   },
