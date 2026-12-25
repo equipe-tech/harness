@@ -45,9 +45,8 @@ const prefersGzip = (accepted = '') => {
   return gzip > 0 && gzip >= (qualities.get('identity') ?? 0)
 }
 
-const matches = (candidates: string, tag: string) =>
-  candidates.trim() === '*' ||
-  (candidates.match(/"[^"]*"/gu) ?? []).some((candidate) => candidate === tag)
+const matches = (condition = '', matchesTag: (candidate: string) => boolean) =>
+  condition.trim() === '*' || (condition.match(/(?:W\/)?"[^"]*"/gu) ?? []).some(matchesTag)
 
 export const webAssetResponse = (
   asset: WebAsset,
@@ -61,7 +60,11 @@ export const webAssetResponse = (
     ...(asset.compressible && { Vary: 'Accept-Encoding' }),
   }
 
-  if (matches(incoming['if-none-match'] ?? '', tag)) {
+  if (!matches(incoming['if-match'] ?? '*', (candidate) => !compressed && candidate === tag)) {
+    return HttpServerResponse.empty({ status: 412, headers })
+  }
+
+  if (matches(incoming['if-none-match'], (candidate) => candidate.endsWith(tag))) {
     return HttpServerResponse.empty({ status: 304, headers })
   }
 

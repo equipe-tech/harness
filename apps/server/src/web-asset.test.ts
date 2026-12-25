@@ -84,3 +84,35 @@ test('sends the file when the stored copy has another encoding or older content'
   expect(respond({ 'if-none-match': olderTag }).status).toBe(200)
   expect(respond({ 'if-none-match': '' }).status).toBe(200)
 })
+
+test.each([
+  ['the exact tag', (tag: string) => tag],
+  ['a list that holds the tag', (tag: string) => `"older", W/"with,comma", ${tag}`],
+  ['any copy', () => '*'],
+])('sends the plain file when If-Match names %s', async (_, condition) => {
+  const response = respond({ 'if-match': condition(tagFor({})) })
+
+  expect(response.status).toBe(200)
+
+  expect(await response.text()).toBe(source)
+})
+
+test.each([
+  ['another tag', {}, () => '"older"'],
+  ['a weak form of the plain tag', {}, () => `W/${tagFor({})}`],
+  ['the weak gzip tag', { 'accept-encoding': 'gzip' }, tagFor],
+  ['the plain tag for a gzip response', { 'accept-encoding': 'gzip' }, () => tagFor({})],
+])('answers 412 before 304 when If-Match names %s', async (_, accepted, condition) => {
+  const tag = tagFor(accepted)
+
+  const response = respond({
+    ...accepted,
+    'if-match': condition(accepted),
+    'if-none-match': tag,
+  })
+
+  expect(response.status).toBe(412)
+  expect(response.headers.get('etag')).toBe(tag)
+
+  expect(await response.text()).toBe('')
+})

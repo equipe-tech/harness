@@ -252,6 +252,25 @@ test('keeps the page out of the browser cache', async () => {
   expect(page.headers.get('cache-control')).toBe('no-store')
 })
 
+test('refuses an outdated If-Match with the headers of an error response', async () => {
+  const address = new URL('/main.js', url)
+  const outdated = { 'If-Match': '"older"' }
+
+  const response = await fetch(address, { headers: outdated })
+
+  expect(response.status).toBe(412)
+
+  expect(await response.text()).toBe('')
+
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  expect(response.headers.get('content-security-policy')).toContain("default-src 'none'")
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+
+  const foreign = await fetch(address, { headers: { ...outdated, Host: 'example.test' } })
+
+  expect(foreign.status).toBe(403)
+})
+
 test('refuses another host before it confirms a stored file', async () => {
   const response = await fetch(new URL('/main.js', url), {
     headers: { Host: 'example.test', 'If-None-Match': '*' },
