@@ -144,7 +144,7 @@ const full = {
   _tag: 'WorkspaceSnapshot' as const,
   stamps,
   value: { rows: [row('one', 'First'), row('two', 'Second')], starts: [], checkpoint: at(10) },
-  size: { schema: 1, bytes: 100 },
+  size: { schema: 1, threads: 2, bytes: 100 },
 }
 
 const patch = (sequence: number, ...rows: Array<WorkspaceThreadRow>) => ({
@@ -277,6 +277,23 @@ test('created, moved, hidden, restored, submitted and deleted threads keep the s
 
         expect(yield* list(storage)).toEqual([...expected])
       }
+    }),
+  ))
+
+test('a thread that conflict replacement deletes without a journal entry leaves the list', () =>
+  withCatalog((storage, external) =>
+    Effect.gen(function* () {
+      external.exec(`
+        ALTER TABLE threads ADD COLUMN origin_input TEXT;
+        UPDATE threads SET origin_input = id;
+        CREATE UNIQUE INDEX threads_origin_input ON threads (origin_input);
+      `)
+
+      yield* list(storage)
+
+      external.exec("UPDATE OR REPLACE threads SET origin_input = 'two' WHERE id = 'one'")
+
+      expect(yield* list(storage)).toEqual(['/a A one First', '/b B three Third'])
     }),
   ))
 

@@ -14,13 +14,14 @@ Every saved event wakes the workspace list. Each wake read every thread, decoded
 
 Reuse the previous rows and read only the threads that the journal names. Read the full list whenever the journal cannot prove that this is enough.
 
-1. The reader pool keeps one base: the last snapshot with its checkpoint, schema version and size. A request carries the checkpoint and schema version, so either reader can answer it without holding the base.
+1. The reader pool keeps one base: the last snapshot with its checkpoint, schema version, thread count and size. A request carries the checkpoint, schema version and number of saved threads, so either reader can answer it without holding the base.
 2. If the reader still holds the current list, the worker answers `Unchanged` and reads no rows. Otherwise it reads the checkpoint, the journal, the changed rows and the pending starts in one read transaction.
 3. The worker reads the full list if any of these is true:
    - there is no base, or the epoch or schema version differs
    - trigger coverage is incomplete
    - the journal expired or has a gap
    - a project changed
+   - the number of saved threads differs from the base
    - the journal did not advance since the base, for example after a write to a table outside the journal
 4. The pool replaces rows in place. A late reply never clears a newer base or replaces one of the same epoch. If a changed thread entered, left or moved in the list, the pool asks for the full list instead of sorting it again.
 5. An unchanged row is the same object in the next snapshot. The server keeps one summary for each row object, together with the evidence for its status:
@@ -47,7 +48,7 @@ The cost of a refresh follows the number of changed threads instead of the numbe
 
 The journal is the only proof that a row did not change. A client that rewrites the journal and restores the previous epoch by hand can hide a change until that thread changes again or the server restarts.
 
-SQLite does not run delete triggers for a row that conflict replacement removes, unless the connection enables recursive triggers. The server never uses `OR REPLACE` on the journaled tables. An external client that does, and gives a thread the `origin_input` of another one, removes the second thread without a journal entry. The list then shows the removed thread until the next full read. Before this decision, the next refresh dropped it. Comparing the number of threads would find most of these writes but not all, so the reader does not check for them.
+SQLite does not run delete triggers for a row that conflict replacement removes, unless the connection enables recursive triggers. The server never uses `OR REPLACE` on the journaled tables. An external client that does, and gives a thread the `origin_input` of another one, removes the second thread without a journal entry. The thread count finds this. It misses one case: the same client also adds a thread that the list does not show, so the count stays equal. The removed thread then stays in the list until the next full read.
 
 ## References
 

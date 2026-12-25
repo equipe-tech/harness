@@ -18,7 +18,7 @@ type WorkspaceBase = WorkspaceBaseCursor & {
 }
 
 const mergeWorkspaceChanges = (
-  { snapshot, schema, bytes }: WorkspaceBase,
+  { snapshot, schema, threads, bytes }: WorkspaceBase,
   { changed, rows: found, starts, checkpoint }: WorkspaceChangesReply,
 ): (Pick<WorkspaceSnapshotReply, 'size'> & { readonly snapshot: WorkspaceSnapshotData }) | null => {
   const affected = new Set(changed)
@@ -43,7 +43,7 @@ const mergeWorkspaceChanges = (
       rows: snapshot.rows.map((row) => current.get(row.id) ?? row),
       checkpoint,
     },
-    size: total <= workspaceBudgetBytes ? { schema, bytes: total } : null,
+    size: total <= workspaceBudgetBytes ? { schema, threads, bytes: total } : null,
   }
 }
 
@@ -102,7 +102,9 @@ export const makeWorkspaceSnapshotReads = () => {
 
         const reply = yield* request(
           retained?.stamp ?? null,
-          after ? { schema: after.schema, checkpoint: after.checkpoint } : null,
+          after
+            ? { schema: after.schema, threads: after.threads, checkpoint: after.checkpoint }
+            : null,
         )
 
         if (reply._tag === 'Unchanged') {

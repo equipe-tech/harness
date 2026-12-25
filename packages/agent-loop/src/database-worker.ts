@@ -300,7 +300,7 @@ const readWorkspace = (
     return { id, stamps, ...result }
   }
 
-  const { schema, snapshot } = result
+  const { schema, threads, snapshot } = result
   const bytes = workspaceBytes(snapshot)
 
   return {
@@ -308,7 +308,7 @@ const readWorkspace = (
     _tag: 'WorkspaceSnapshot',
     stamps,
     value: snapshot,
-    size: bytes <= workspaceBudgetBytes ? { schema, bytes } : null,
+    size: bytes <= workspaceBudgetBytes ? { schema, threads, bytes } : null,
   }
 }
 
