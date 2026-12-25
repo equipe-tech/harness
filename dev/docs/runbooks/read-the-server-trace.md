@@ -7,7 +7,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 - The trace belongs to the database of the server you ask about. Set `HARNESS_DATABASE` to that database when it is not `~/.harness/threads.sqlite`.
 - Only the user who runs the server can read the trace file.
-- The trace holds command text, working directories, thread IDs, and SQL statement text. Do not paste it into a public issue without reading it first.
+- The trace holds thread IDs, tool call IDs, and SQL statement text. Traces from older versions also hold command text and working directories. Do not paste it into a public issue without reading it first.
 
 ## Steps
 

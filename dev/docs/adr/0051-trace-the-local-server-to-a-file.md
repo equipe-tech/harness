@@ -45,7 +45,7 @@ The server owns every execution, as [ADR-0003](0003-run-agents-through-one-local
 
 ## Consequences
 
-One file answers what ran, for how long, and at what CPU and memory cost, after the fact and after a crash. The file grows by about 1 KB per tool call and 40 KB per idle hour, far below 5 MB per hour in ordinary use, and stays under 40 MB with its rotated file. The sampler costs about 0.35% of one core at idle, mostly from the 100 ms loop probe.
+One file answers which tool call ran, for how long, and at what CPU and memory cost, after the fact and after a crash. The file grows by about 1 KB per tool call and 40 KB per idle hour, far below 5 MB per hour in ordinary use, and stays under 40 MB with its rotated file. The sampler costs about 0.35% of one core at idle, mostly from the 100 ms loop probe.
 
 A command process span ends at process exit, so a session that outlives its tool call keeps its span open. A process group killed with SIGKILL may leave orphans whose usage Bun cannot report, and orphans that the operating system reparents leave the server subtree in `Vitals`. `ps` CPU on Linux averages over the process lifetime, and on macOS it decays over recent samples.
 
