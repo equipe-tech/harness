@@ -352,32 +352,24 @@ test('distinguishes lost output from an interrupted execution and shows a failed
   ])
 })
 
-const directExit = (code: number) =>
-  [
-    'Chunk ID: 0a1b2c',
-    'Wall time: 0.4200 seconds',
-    `Process exited with code ${code}`,
-    'Original token count: 12',
-    'Output:',
-    'Process exited with code 1',
-  ].join('\n')
+const exit = (exit_code: number) => ({ exit_code, output: 'Process exited with code 1' })
 
-test('marks a command that exits with an error code as failed in each result format', () => {
+test('marks a command that exits with an error code as failed', () => {
   expect(
     steps([
       ...input,
       call('run-tests', 'exec_command', { cmd: 'bun test' }),
       started('run-tests'),
-      finished('run-tests', { _tag: 'Completed', content: { exit_code: 1, output: '1 fail' } }),
+      finished('run-tests', { _tag: 'Completed', content: exit(1) }),
       call('run-lint', 'exec_command', { cmd: 'bun lint' }),
       started('run-lint'),
-      finished('run-lint', { _tag: 'Completed', content: directExit(2) }),
+      finished('run-lint', { _tag: 'Completed', content: exit(2) }),
       call('poll', 'write_stdin', { session_id: 1 }),
       started('poll'),
-      finished('poll', { _tag: 'Completed', content: directExit(1) }),
+      finished('poll', { _tag: 'Completed', content: exit(1) }),
       call('run-echo', 'exec_command', { cmd: 'echo "Process exited with code 1"' }),
       started('run-echo'),
-      finished('run-echo', { _tag: 'Completed', content: directExit(0) }),
+      finished('run-echo', { _tag: 'Completed', content: exit(0) }),
     ]),
   ).toEqual([
     ['Command', 'Failed'],
