@@ -226,7 +226,9 @@ export const openEventDatabase = Effect.fnUntraced(function* (filename: string) 
   const database = yield* serverDatabase(filename)
 
   if (database) {
-    yield* database.ensureEventSchema(inspectEvents(filename, database.reader, database.writer.sql))
+    yield* database.ensureEventSchema(
+      inspectEvents(database.filename, database.reader, database.writer.sql),
+    )
 
     return { sql: database.reader, database }
   }

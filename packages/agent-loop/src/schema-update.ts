@@ -1,20 +1,30 @@
-import { BunServices } from '@effect/platform-bun'
 import { Context, Effect } from 'effect'
-import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 export const ReportSchemaUpdate = Context.Reference<(updating: boolean) => Effect.Effect<void>>(
   'harness/ReportSchemaUpdate',
   { defaultValue: () => () => Effect.void },
 )
 
+const readLimit = '30 seconds'
+
 const readFile = (filename: string) =>
   Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-
-    yield* spawner.exitCode(
-      ChildProcess.make('cat', [filename], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }),
+    const reader = yield* Effect.acquireRelease(
+      Effect.try(() =>
+        Bun.spawn(['/bin/cat', filename], {
+          env: {},
+          stdin: 'ignore',
+          stdout: 'ignore',
+          stderr: 'ignore',
+        }),
+      ),
+      (process) => Effect.sync(() => process.kill('SIGKILL')),
     )
-  }).pipe(Effect.provide(BunServices.layer), Effect.ignore)
+
+    reader.unref()
+
+    yield* Effect.promise(() => reader.exited)
+  }).pipe(Effect.scoped, Effect.timeout(readLimit), Effect.ignore)
 
 export const ReadSavedHistory = Context.Reference<(filename: string) => Effect.Effect<void>>(
   'harness/ReadSavedHistory',
