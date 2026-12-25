@@ -70,6 +70,8 @@ const fontStyles = [
 
 const colorCodes = new Map<string, number>(syntaxColors.map(([color], index) => [color, index + 1]))
 
+export const coloredLineLimit = 1000
+
 const fontStyleBits = 4
 const syntaxBits = 8
 

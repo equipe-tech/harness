@@ -12,19 +12,24 @@ const restAfterFailure = 30_000_000_000n
 
 const isRuns = Schema.is(Schema.Array(Schema.instanceOf(Uint32Array)))
 
+type CodeRequester = {
+  readonly owner: symbol
+  readonly newest: Effect.Effect<Option.Option<HighlightInput>>
+}
+
 export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) => {
   const request = makeWorkerConnection(start, isRuns)
   const turn = Semaphore.makeUnsafe(1)
   let retryAt = 0n
 
-  const tokenize = ({ language, sources }: HighlightInput) =>
+  const tokenize = ({ language, sources }: HighlightInput, owner: symbol) =>
     Effect.gen(function* () {
       if ((yield* Clock.monotonicTimeNanos) < retryAt) {
         return undefined
       }
 
       const codes = new Map(
-        sources.map((source) => [source, finishedCode(language, source)] as const),
+        sources.map((source) => [source, finishedCode(language, source, owner)] as const),
       )
 
       const missing = [...codes].flatMap(([source, code]) => (code === undefined ? [source] : []))
@@ -41,7 +46,7 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
 
         codes.set(source, code)
 
-        rememberCode(code)
+        rememberCode(code, owner)
       }
 
       return sources.flatMap((source) => codes.get(source) ?? [])
@@ -57,15 +62,21 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       }),
     )
 
-  const colors = (input: HighlightInput) => {
-    const finished = finishedSources(input)
+  return (
+    input: HighlightInput,
+    { owner, newest }: CodeRequester = {
+      owner: Symbol('block'),
+      newest: Effect.succeedSome(input),
+    },
+  ) => {
+    const colors = (current: HighlightInput) => {
+      const finished = finishedSources(current, owner)
 
-    return finished === undefined ? tokenize(input) : Effect.succeed(finished)
-  }
+      return finished === undefined ? tokenize(current, owner) : Effect.succeed(finished)
+    }
 
-  return (input: HighlightInput, newest = Effect.succeedSome(input)) =>
-    Effect.suspend(() => {
-      const finished = finishedSources(input)
+    return Effect.suspend(() => {
+      const finished = finishedSources(input, owner)
 
       if (finished !== undefined) {
         return Effect.succeed(finished)
@@ -84,6 +95,7 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
         ),
       )
     })
+  }
 }
 
 export const CodeHighlighter = Context.Reference('web/CodeHighlighter', {
@@ -136,17 +148,20 @@ export const HighlightCode = Mount.makeStream(
       Effect.map(CodeHighlighter, (highlight) => {
         let previous: ReadonlyArray<ColoredCode> = []
 
-        const newest = Stream.runHead(changes).pipe(
-          Effect.map(
-            Option.flatMap(({ language, sources }) =>
-              language === null ? Option.none() : Option.some({ language, sources }),
+        const block = {
+          owner: Symbol('block'),
+          newest: Stream.runHead(changes).pipe(
+            Effect.map(
+              Option.flatMap(({ language, sources }) =>
+                language === null ? Option.none() : Option.some({ language, sources }),
+              ),
             ),
           ),
-        )
+        }
 
         return changes.pipe(
           Stream.mapEffect(({ language, sources }) =>
-            language === null ? Effect.undefined : highlight({ language, sources }, newest),
+            language === null ? Effect.undefined : highlight({ language, sources }, block),
           ),
           Stream.filter((colored) => colored !== undefined),
           Stream.tap((colored) => {
@@ -154,7 +169,7 @@ export const HighlightCode = Mount.makeStream(
               const current = colored[index]
 
               if (current !== undefined) {
-                forgetOutgrown(code, current)
+                forgetOutgrown(code, current, block.owner)
               }
             }
 

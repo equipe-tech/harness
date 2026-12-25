@@ -1,66 +1,122 @@
+import { coloredLineLimit } from './code-colors.ts'
 import type { ColoredCode, HighlightInput } from './code-colors.ts'
+
+type Entry = { readonly code: ColoredCode; owner: symbol | undefined }
 
 const budget = 1_000_000
 
-const entries = new Map<string, ColoredCode>()
+const entries = new Map<string, Entry>()
+
+const openings = new Map<string, Set<ColoredCode>>()
 
 let size = 0
 
 const keyOf = (language: string, source: string) => `${language}\u0000${source}`
 
-const forget = (key: string, { source }: ColoredCode) => {
-  if (entries.delete(key)) {
-    size -= source.length
-  }
+const openingOf = (source: string) => {
+  const end = source.indexOf('\n')
+
+  return source.slice(0, Math.min(end === -1 ? source.length : end, coloredLineLimit))
 }
 
-export const finishedCode = (language: string, source: string) => {
+const forget = (key: string, { code }: Entry) => {
+  const opening = keyOf(code.language, openingOf(code.source))
+  const alike = openings.get(opening)
+
+  entries.delete(key)
+
+  alike?.delete(code)
+
+  if (alike?.size === 0) {
+    openings.delete(opening)
+  }
+
+  size -= code.source.length
+}
+
+export const finishedCode = (language: string, source: string, owner?: symbol) => {
   const key = keyOf(language, source)
   const found = entries.get(key)
 
-  if (found !== undefined) {
-    entries.delete(key)
-
-    entries.set(key, found)
+  if (found === undefined) {
+    return undefined
   }
 
-  return found
+  if (found.owner !== owner) {
+    found.owner = undefined
+  }
+
+  entries.delete(key)
+
+  entries.set(key, found)
+
+  return found.code
 }
 
-export const finishedSources = ({ language, sources }: HighlightInput) => {
-  const finished = sources.flatMap((source) => finishedCode(language, source) ?? [])
+export const finishedSources = ({ language, sources }: HighlightInput, owner?: symbol) => {
+  const finished = sources.flatMap((source) => finishedCode(language, source, owner) ?? [])
 
   return finished.length === sources.length ? finished : undefined
 }
 
-export const overlappingCode = (language: string, source: string) => {
-  let longest = finishedCode(language, source)
+const reusedLength = (source: string, colored: string) => {
+  let end = 0
 
-  if (longest !== undefined) {
-    return longest
+  while (end < colored.length && source[end] === colored[end]) {
+    end += 1
   }
 
-  for (const entry of entries.values()) {
-    if (
-      entry.language === language &&
-      entry.source.length > (longest?.source.length ?? 0) &&
-      (source.startsWith(entry.source) || entry.source.startsWith(source))
-    ) {
-      longest = entry
+  return end === colored.length || colored[end] === '\n'
+    ? end
+    : source.slice(0, end).lastIndexOf('\n') + 1
+}
+
+export const overlappingCode = (language: string, source: string) => {
+  const finished = finishedCode(language, source)
+
+  if (finished !== undefined) {
+    return finished
+  }
+
+  const opening = openingOf(source)
+
+  for (let end = opening.length; end === opening.length || end > 0; end -= 1) {
+    let best: ColoredCode | undefined
+    let most = 0
+
+    for (const code of openings.get(keyOf(language, opening.slice(0, end))) ?? []) {
+      const reused = reusedLength(source, code.source)
+
+      if (reused > most) {
+        best = code
+
+        most = reused
+      }
+    }
+
+    if (best !== undefined) {
+      return best
     }
   }
 
-  return longest
+  return undefined
 }
 
-export const rememberCode = (code: ColoredCode) => {
-  if (code.source.length > budget || finishedCode(code.language, code.source) !== undefined) {
+export const rememberCode = (code: ColoredCode, owner: symbol) => {
+  const { language, source } = code
+
+  if (source.length > budget || finishedCode(language, source, owner) !== undefined) {
     return
   }
 
-  entries.set(keyOf(code.language, code.source), code)
+  const opening = keyOf(language, openingOf(source))
+  const alike = openings.get(opening) ?? new Set()
 
-  size += code.source.length
+  openings.set(opening, alike.add(code))
+
+  entries.set(keyOf(language, source), { code, owner })
+
+  size += source.length
 
   for (const [key, oldest] of entries) {
     if (size <= budget) {
@@ -71,12 +127,16 @@ export const rememberCode = (code: ColoredCode) => {
   }
 }
 
-export const forgetOutgrown = ({ language, source }: ColoredCode, current: ColoredCode) => {
+export const forgetOutgrown = (
+  { language, source }: ColoredCode,
+  current: ColoredCode,
+  owner: symbol,
+) => {
   const key = keyOf(language, source)
   const outgrown = entries.get(key)
 
   if (
-    outgrown !== undefined &&
+    outgrown?.owner === owner &&
     source.length < current.source.length &&
     current.source.startsWith(source)
   ) {

@@ -15,11 +15,9 @@ import typescript from 'shiki/langs/typescript.mjs'
 import yaml from 'shiki/langs/yaml.mjs'
 import githubDark from 'shiki/themes/github-dark.mjs'
 
-import { codeRun } from './code-colors.ts'
+import { codeRun, coloredLineLimit } from './code-colors.ts'
 
 const theme = 'github-dark'
-
-const tokenizeMaxLineLength = 1000
 
 let highlighter: HighlighterCore | undefined
 
@@ -37,7 +35,12 @@ export const codeRuns = (lang: string, source: string) => {
   try {
     return Uint32Array.from(
       loadHighlighter()
-        .codeToTokensBase(source, { lang, theme, tokenizeMaxLineLength, tokenizeTimeLimit: 0 })
+        .codeToTokensBase(source, {
+          lang,
+          theme,
+          tokenizeMaxLineLength: coloredLineLimit,
+          tokenizeTimeLimit: 0,
+        })
         .flat(),
       ({ content, color, fontStyle }) => codeRun(content.length, color, fontStyle),
     )
