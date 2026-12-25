@@ -186,8 +186,12 @@ test('reopening a catalog restores the trigger that forgets a directory with its
 
     db.run('DROP TRIGGER forget_project_directory')
 
+    db.run("INSERT INTO project_directories VALUES ('/unused', 'stale')")
+
     yield* ThreadCatalog.use(({ storage, deletions }) =>
       Effect.gen(function* () {
+        expect(yield* storage.directory('/unused')).toEqual(Option.none())
+
         yield* deletions.remove(id, [{ id, sequence: 0 }], null)
 
         expect(yield* storage.directory('/project')).toEqual(Option.some('original'))

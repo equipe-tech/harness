@@ -164,7 +164,7 @@ The driver stores only session messages as accepted input in a temporary SQLite 
 - `buildMs` measures the first store search after seeding. `indexBytes` measures the increase in SQLite page count times page size. It excludes temporary files and WAL traffic. `lookupMs` covers only the individual retrieval operation.
 - A source session can contain many details. These counts measure source coverage. They say nothing about which detail a provider would choose, whether it would execute the task correctly or what it would cost. Keep them separate from an official DolphinBench score.
 
-For context policy comparisons keep approved notes, history permissions and model settings identical. Start from the normal trigger and no automatic reinsertion. Test each [experiment](adr/0095-isolate-experimental-context-policies.md) in isolation. Compare supported answers, later corrections, unrelated disclosures, cache reads and writes, provider tokens, overflows and total cost. Keep both experiments disabled in production until authorized trials with representative models support a change.
+For context policy comparisons keep approved notes, history permissions and model settings identical. Start from the normal trigger and test the [adaptive trigger](adr/0095-isolate-experimental-context-policies.md) against it. Compare supported answers, later corrections, unrelated disclosures, cache reads and writes, provider tokens, overflows and total cost. Keep the experiment disabled in production until authorized trials with representative models support a change.
 
 ## Compare real model trials (opt-in)
 

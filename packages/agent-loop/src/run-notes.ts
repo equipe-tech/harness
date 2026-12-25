@@ -29,12 +29,10 @@ export const continuationNote = (input: Extract<ThreadEvent, { _tag: 'InputQueue
   input.background
     ? [
         'Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.',
-        ...(input.background === true
-          ? []
-          : input.background.map(
-              ({ id, status, exitCode }) =>
-                `#${id}: ${status}${exitCode === undefined ? '' : ` (exit ${exitCode})`}`,
-            )),
+        ...input.background.map(
+          ({ id, status, exitCode }) =>
+            `#${id}: ${status}${exitCode === undefined ? '' : ` (exit ${exitCode})`}`,
+        ),
       ].join('\n')
     : 'The user asked you to continue. Pick up the work where the last run stopped.'
 

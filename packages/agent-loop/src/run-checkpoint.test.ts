@@ -513,6 +513,9 @@ test('an invalid index falls back to validated events and exposes bad saved payl
 test('an unavailable checkpoint never blocks a read or changes the revision of saved events', () =>
   Effect.gen(function* () {
     const { sql, open } = yield* prepare
+    const reader = yield* open
+
+    yield* reader.read(ThreadId.make('empty'))
 
     yield* sql`CREATE TRIGGER reject_checkpoint BEFORE UPDATE OF checkpoint ON thread_history_revisions
       BEGIN SELECT RAISE(ABORT, 'checkpoint unavailable'); END`
@@ -524,6 +527,10 @@ test('an unavailable checkpoint never blocks a read or changes the revision of s
     yield* active.checkpoint(sql, thread)
 
     expect(yield* sql`SELECT revision FROM thread_history_revisions`).toEqual([{ revision: 7 }])
+
+    yield* sql`ALTER TABLE thread_history_revisions RENAME COLUMN checkpoint TO legacy_checkpoint`
+
+    expect(sequences(yield* reader.readForRun(thread))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
   }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('a cold run reads every saved event when the revision table is missing', () =>

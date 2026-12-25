@@ -6,9 +6,8 @@ import type { Effect } from 'effect'
 
 export const ContextExperiments = Context.Reference<{
   readonly adaptiveCompaction: boolean
-  readonly reinsertHistory: boolean
 }>('@harness/agent-loop/ContextExperiments', {
-  defaultValue: () => ({ adaptiveCompaction: false, reinsertHistory: false }),
+  defaultValue: () => ({ adaptiveCompaction: false }),
 })
 
 type Note = MemoryEntry & { readonly scope: 'project' | 'personal' }
@@ -25,7 +24,7 @@ export class MemoryReader extends Context.Service<
 
 const normalize = (term: string) => term.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLowerCase()
 
-export const memoryWords = (text: string) => new Set(normalize(text).match(/[\p{L}\p{N}]+/gu))
+const memoryWords = (text: string) => new Set(normalize(text).match(/[\p{L}\p{N}]+/gu))
 
 const match = (note: Note, terms: ReadonlySet<string>) => {
   const keys = memoryWords(note.topic)
@@ -65,9 +64,9 @@ export const memoryReference = ({ scope, kind, topic, text, source, updatedAt }:
   }),
 })
 
-export const memoryBudget = (window: number) => Math.min(6000, Math.floor(window / 5))
+const memoryBudget = (window: number) => Math.min(6000, Math.floor(window / 5))
 
-export const noteCharacters = (text: string) =>
+const noteCharacters = (text: string) =>
   text ? JSON.stringify({ _tag: 'RunNote', text, memory: true }).length + 1 : 0
 
 const approved = 'User-approved notes. Current user instructions take precedence.'
