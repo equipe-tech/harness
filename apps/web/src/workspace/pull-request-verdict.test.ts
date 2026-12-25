@@ -153,6 +153,38 @@ test.each([
     ],
   ],
   [
+    'a workflow that needs approval beside a real failure',
+    seen({
+      checks: 'Failing',
+      checkRuns: [
+        ...passed,
+        { ...check('deploy', 'Failing'), reason: 'ActionRequired' },
+        { ...check('lint', 'Failing'), url: 'https://ci.test/lint' },
+      ],
+    }),
+    ['2 of 5 checks failing', 'deploy, lint', ['Fix CI', 'View logs']],
+  ],
+  [
+    'checks that only wait in the queue',
+    seen({
+      checks: 'Pending',
+      checkRuns: [...passed, { ...check('deploy', 'Pending'), reason: 'Queued' }],
+    }),
+    ['3 of 4 checks passed', '1 check queued', []],
+  ],
+  [
+    'checks that run while another waits in the queue',
+    seen({
+      checks: 'Pending',
+      checkRuns: [
+        ...passed,
+        check('test', 'Pending'),
+        { ...check('deploy', 'Pending'), reason: 'Queued' },
+      ],
+    }),
+    ['3 of 5 checks passed', '1 check running, 1 queued', []],
+  ],
+  [
     'a workflow that needs approval',
     seen({
       checks: 'Failing',
@@ -227,4 +259,33 @@ test('offers no write for a layer that the thread does not own', () => {
   expect(seen({}, other)[2]).toEqual([])
 
   expect(seen({ merge: 'Conflict' }, other)[2]).toEqual(['Open #236 in a new thread'])
+})
+
+test('sends an approval to the pull request instead of the address that a check reports', () => {
+  const subject = linked({
+    checks: 'Failing',
+    checkRuns: [
+      {
+        name: 'deploy',
+        state: 'Failing',
+        reason: 'ActionRequired',
+        url: 'https://ci.test/approve',
+      },
+    ],
+  })
+
+  const { steps } = pullRequestVerdict({
+    linked: subject,
+    owned: true,
+    detail: null,
+    hold: null,
+    repository: null,
+    merging: false,
+    now,
+    time: () => '14:02',
+  })
+
+  expect(steps.map(({ step }) => step)).toEqual([
+    { _tag: 'Logs', url: 'https://github.com/acme/app/pull/236' },
+  ])
 })

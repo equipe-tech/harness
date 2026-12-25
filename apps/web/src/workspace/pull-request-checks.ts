@@ -68,10 +68,26 @@ export const checkCounts = ({ checkRuns }: Pick<PullRequest, 'checkRuns'>) => {
     checkRuns.filter(({ state }) => state === wanted).length
 
   const failing = count('Failing')
-  const running = count('Pending')
+  const pending = count('Pending')
   const passed = count('Passing')
 
-  return { failing, running, passed, ran: failing + running + passed }
+  return { failing, pending, passed, ran: failing + pending + passed }
+}
+
+export const pendingNote = ({ checkRuns }: Pick<PullRequest, 'checkRuns'>) => {
+  const pending = checkRuns.filter(({ state }) => state === 'Pending')
+  const queued = pending.filter((check) => checkKind(check) === 'Queued').length
+  const running = pending.length - queued
+
+  if (pending.length === 0) {
+    return undefined
+  }
+
+  if (running === 0) {
+    return `${counted(queued, 'check')} queued`
+  }
+
+  return `${counted(running, 'check')} running${queued === 0 ? '' : `, ${queued} queued`}`
 }
 
 const failingWord = (checkRuns: ReadonlyArray<PullRequestCheck>) => {
@@ -83,7 +99,7 @@ const failingWord = (checkRuns: ReadonlyArray<PullRequestCheck>) => {
 }
 
 export const checksLabel = (pullRequest: Pick<PullRequest, 'checkRuns'>) => {
-  const { failing, running, passed, ran } = checkCounts(pullRequest)
+  const { failing, pending, passed, ran } = checkCounts(pullRequest)
 
   if (ran === 0) {
     return 'No checks'
@@ -93,7 +109,7 @@ export const checksLabel = (pullRequest: Pick<PullRequest, 'checkRuns'>) => {
     return `${failing} of ${counted(ran, 'check')} ${failingWord(pullRequest.checkRuns)}`
   }
 
-  if (running > 0) {
+  if (pending > 0) {
     return `${passed} of ${counted(ran, 'check')} passed`
   }
 

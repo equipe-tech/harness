@@ -14,7 +14,7 @@ import { actionLabel, elsewhere, mergeable, mergeLanding } from './pull-request-
 import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
 import { groupedActivity } from './pull-request-activity.ts'
 import type { ActivityGroup } from './pull-request-activity.ts'
-import { checkCounts, checkKind, checksLabel, passedNote } from './pull-request-checks.ts'
+import { checkKind, checksLabel, passedNote, pendingNote } from './pull-request-checks.ts'
 import { holdText } from './pull-request-label.ts'
 import { activityAge } from './thread-summary.ts'
 
@@ -185,7 +185,7 @@ const failing = (scope: VerdictScope): Verdict => {
       tone: 'Waiting',
       title: checksLabel(pullRequest),
       note: runs.map(({ name }) => name).join(', '),
-      steps: url ? [act('Approve on GitHub', { _tag: 'Logs', url })] : [],
+      steps: [act('Approve on GitHub', { _tag: 'Logs', url: pullRequest.url })],
     }
   }
 
@@ -278,16 +278,13 @@ const behind = (scope: VerdictScope): Verdict => {
 
 const running = (scope: VerdictScope): Verdict => {
   const { pullRequest } = scope.linked
-  const waiting = checkCounts(pullRequest).running
 
   return {
     tone: 'Running',
     title: checksLabel(pullRequest),
     note: scope.detail?.autoMerge
       ? 'Merges once checks pass'
-      : waiting === 0
-        ? 'Checks of a layer below are running'
-        : `${counted(waiting, 'check')} running`,
+      : (pendingNote(pullRequest) ?? 'Checks of a layer below are running'),
     steps: [],
   }
 }
