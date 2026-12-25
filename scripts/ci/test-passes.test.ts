@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { appendFile, copyFile, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { appendFile, copyFile, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -39,7 +39,15 @@ const decodeOutcome = Schema.decodeUnknownSync(Schema.fromJsonString(Outcome))
 
 let directory: string
 
-type Step = 'failed' | 'passed' | 'repeated' | 'inCi' | 'fresh' | 'importEdited' | 'configEdited'
+type Step =
+  | 'failed'
+  | 'passed'
+  | 'repeated'
+  | 'inCi'
+  | 'fresh'
+  | 'importEdited'
+  | 'configEdited'
+  | 'unrecorded'
 
 let outcomes: Readonly<Record<Step, typeof Outcome.Type>>
 
@@ -67,7 +75,7 @@ beforeAll(async () => {
   ])
 
   await Promise.all([
-    ...['test-passes.ts', 'select-tests.ts'].map((name) =>
+    ...['test-passes.ts', 'installed-packages.ts', 'select-tests.ts'].map((name) =>
       copyFile(join(import.meta.dirname, name), join(directory, 'scripts/ci', name)),
     ),
     symlink(join(repository, 'node_modules'), join(directory, 'node_modules')),
@@ -92,7 +100,13 @@ beforeAll(async () => {
 
   const configEdited = await runTests(0)
 
-  outcomes = { failed, passed, repeated, inCi, fresh, importEdited, configEdited }
+  await rm(join(directory, '.cache'), { recursive: true })
+
+  await writeFile(join(directory, '.cache'), '')
+
+  const unrecorded = await runTests(0)
+
+  outcomes = { failed, passed, repeated, inCi, fresh, importEdited, configEdited, unrecorded }
 })
 
 afterAll(() => rm(directory, { recursive: true, force: true }))
@@ -113,4 +127,8 @@ test('runs every file after a failed run, in CI, and when fresh checks are reque
     inCi: { exitCode: 0, ran: [alpha, beta] },
     fresh: { exitCode: 0, ran: [alpha, beta] },
   })
+})
+
+test('keeps the result of the run when its passes cannot be recorded', () => {
+  expect(outcomes.unrecorded).toEqual({ exitCode: 0, ran: [alpha, beta] })
 })

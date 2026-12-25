@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 import { Option, Schema } from 'effect'
 
+import { installedPackages } from './installed-packages.ts'
 import { reachableFrom, suiteInputs } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 
@@ -61,12 +62,6 @@ const testEnvironment = () =>
     )
     .toSorted(([left], [right]) => (left < right ? -1 : 1))
 
-const installedPackages = () => {
-  const store = join(root, 'node_modules/.bun')
-
-  return existsSync(store) ? readdirSync(store).toSorted() : []
-}
-
 const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
   const paths = repositoryFiles()
   const contents = new Map<string, string>()
@@ -85,7 +80,7 @@ const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
     process.platform,
     process.arch,
     testEnvironment(),
-    installedPackages(),
+    installedPackages(root),
   ]
 
   return new Map(
@@ -100,7 +95,8 @@ const fingerprintTests = (suites: ReadonlyArray<SuiteTests>): Fingerprints => {
   )
 }
 
-const recordPasses = async (before: Fingerprints, after: Fingerprints) => {
+const recordPasses = async (before: Fingerprints, suites: ReadonlyArray<SuiteTests>) => {
+  const after = fingerprintTests(suites)
   const passedAt = Date.now()
 
   const added = [...before].flatMap(([file, fingerprint]) =>
@@ -161,9 +157,10 @@ export const runUnpassedTests = async (
       files: all.filter((file) => pending.includes(file)),
     }))
 
-    await recordPasses(
-      new Map(pending.map((file) => [file, before.get(file) ?? ''])),
-      fingerprintTests(ran),
+    await recordPasses(new Map(pending.map((file) => [file, before.get(file) ?? ''])), ran).catch(
+      (error: unknown) => {
+        console.warn(`Could not record the passing test files: ${String(error)}`)
+      },
     )
   }
 
