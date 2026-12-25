@@ -1,18 +1,18 @@
-import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
-import { Schema } from 'effect'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
-export const ActivityFilter = Schema.Literals(['All', 'Conversation', 'Unresolved', 'Commits'])
+import { groupedActivity } from './pull-request-activity.ts'
+import type { ActivityGroup } from './pull-request-activity.ts'
+import { entryOpen } from './pull-request-page.ts'
+import type { ActivityFilter, PullRequestPage } from './pull-request-page.ts'
 
-export type ActivityFilter = typeof ActivityFilter.Type
-
-type Milestone = {
+export type Milestone = {
   readonly _tag: 'Opened' | 'Merged' | 'Closed'
   readonly id: string
   readonly author: string | null
   readonly at: number
 }
 
-export type TimelineEntry = PullRequestActivity | Milestone
+export type TimelineEntry = ActivityGroup | Milestone
 
 const recentCount = 8
 
@@ -24,7 +24,7 @@ const matches: Record<ActivityFilter, (entry: TimelineEntry) => boolean> = {
   All: () => true,
   Conversation: ({ _tag }) => _tag === 'Conversation' || _tag === 'Comment' || _tag === 'Review',
   Unresolved: openConversation,
-  Commits: ({ _tag }) => _tag === 'Commit',
+  Commits: ({ _tag }) => _tag === 'Commits',
 }
 
 const milestones = ({
@@ -46,17 +46,25 @@ const milestones = ({
       ]),
 ]
 
-export const pullRequestTimeline = (
-  detail: PullRequestDetail,
-  { filter, older }: { readonly filter: ActivityFilter; readonly older: boolean },
-) => {
-  const entries = [...milestones(detail), ...detail.activity]
-    .filter(matches[filter])
-    .toSorted((left, right) => left.at - right.at)
+const happenedAt = (entry: TimelineEntry) =>
+  entry._tag === 'Commits' ? Math.max(...entry.commits.map(({ at }) => at)) : entry.at
+
+export const entryIds = (entry: TimelineEntry) =>
+  entry._tag === 'Commits' ? entry.commits.map(({ id }) => id) : [entry.id]
+
+export const pullRequestTimeline = (detail: PullRequestDetail, page: PullRequestPage) => {
+  const entries = [...milestones(detail), ...groupedActivity(detail.activity).toReversed()]
+    .filter(matches[page.activity])
+    .toSorted((left, right) => happenedAt(left) - happenedAt(right))
 
   const recent = entries.length - recentCount
-  const shown = entries.filter((entry, index) => index >= recent || openConversation(entry))
+
+  const shown = entries.filter(
+    (entry, index) =>
+      index >= recent || openConversation(entry) || entryOpen(page, entryIds(entry)),
+  )
+
   const hidden = entries.length - shown.length
 
-  return older || hidden < smallestFold ? { shown: entries, hidden: 0 } : { shown, hidden }
+  return page.older || hidden < smallestFold ? { shown: entries, hidden: 0 } : { shown, hidden }
 }

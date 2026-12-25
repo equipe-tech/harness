@@ -158,9 +158,9 @@ export const pullRequestCases = (now: number) => {
         suggested: ['octocat', 'ayla', 'davi'],
         comments: 0,
         openConversations: 0,
-        activity: opened,
         avatars,
         ...detail,
+        activity: (detail.activity ?? opened).toSorted((left, right) => right.at - left.at),
       } satisfies Partial<PullRequestDetail>,
     }
   }

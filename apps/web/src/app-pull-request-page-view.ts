@@ -13,6 +13,7 @@ import { pullRequestView } from './app-environment.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { clockTime } from './workspace/components/MessageTime.ts'
+import { pullRequestCount } from './workspace/pull-request-list.ts'
 import { detailFor } from './workspace/pull-request-page-view.ts'
 import type { PageView } from './workspace/pull-request-page-view.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
@@ -102,6 +103,7 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
       detailFailed: failedQuery(queries.detail),
       verdict: verdictOf(scope, shown, base.snapshot?.value ?? null, linked, detail),
       wide,
+      listed: pullRequestCount(state, id) > 1,
       live: base.live && !base.archived,
       now: state.sidebarNow,
       page: state.pullRequests.page,

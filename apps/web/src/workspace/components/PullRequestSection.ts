@@ -19,7 +19,7 @@ import type { PullRequestActions, PullRequestView } from '../pull-request-view.t
 import { outbound } from './ExternalLink.ts'
 import { clockTime } from './MessageTime.ts'
 import { pullRequestCard } from './PullRequestCard.ts'
-import { linkForm } from './PullRequestLinkForm.ts'
+import { linkForm, linkOpener } from './PullRequestLinkForm.ts'
 
 const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message: M | undefined) => {
   const button = h.button
@@ -112,7 +112,7 @@ const primaryControl = <M>(
   return commandControl(h, view, action, scope.primary, actions)
 }
 
-const holdLine = <M>(
+export const holdLine = <M>(
   h: Html.H<M>,
   { hold, pullRequests }: ThreadEnvironment,
   actions: PullRequestActions<M>,
@@ -160,7 +160,7 @@ const otherCards = <M>(
       others.map((item) => pullRequestCard(h, view, item, [], actions)),
     )
 
-const offersLink = (view: PullRequestView, { checked, pullRequests }: ThreadEnvironment) =>
+export const offersLink = (view: PullRequestView, { checked, pullRequests }: ThreadEnvironment) =>
   (checked || pullRequests.length > 0) && view.live && !view.archived
 
 const loadedSection = <M>(
@@ -199,13 +199,20 @@ const loadedSection = <M>(
   ]
 }
 
-const loadFailure = <M>(h: Html.H<M>, actions: PullRequestActions<M>) =>
+export const loadFailure = <M>(
+  h: Html.H<M>,
+  { snapshot }: PullRequestView,
+  actions: PullRequestActions<M>,
+) =>
+  snapshot?.status === 'Failed' &&
   h.p
     .key('failed')
     .class('environment-alert')
     .attr('role', 'alert')
     .children(
-      'Could not load pull requests.',
+      snapshot.value === null
+        ? 'Could not load pull requests.'
+        : 'Could not update pull requests. Showing the last state.',
       h.button
         .class(buttonClass({ variant: 'ghost', size: 'xs' }))
         .attr('type', 'button')
@@ -219,7 +226,7 @@ const sectionContent = <M>(h: Html.H<M>, view: PullRequestView, actions: PullReq
   const loading = h.p.key('loading').class('environment-note').children('Checking pull requests…')
 
   return [
-    failed && loadFailure(h, actions),
+    loadFailure(h, view, actions),
     ...(value ? loadedSection(h, view, value, actions) : [!failed && loading]),
   ]
 }
@@ -234,6 +241,20 @@ const stackPosition = <M>(h: Html.H<M>, { snapshot, badged }: PullRequestView) =
   )
 }
 
+const sectionHeading = <M>(h: Html.H<M>, view: PullRequestView, actions: PullRequestActions<M>) => {
+  const environment = view.snapshot?.value
+
+  return h.div
+    .class('environment-heading')
+    .children(
+      h.h2.children('Pull request', stackPosition(h, view)),
+      !!environment &&
+        environment.pullRequests.length > 0 &&
+        offersLink(view, environment) &&
+        linkOpener(h, view, actions),
+    )
+}
+
 export const pullRequestSection = <M>(
   h: Html.H<M>,
   view: PullRequestView,
@@ -243,7 +264,7 @@ export const pullRequestSection = <M>(
     .class('environment-section pull-request-section')
     .attr('aria-label', 'Pull request')
     .children(
-      h.h2.children('Pull request', stackPosition(h, view)),
+      sectionHeading(h, view, actions),
       sectionContent(h, view, actions),
       h.p
         .key('notice')

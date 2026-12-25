@@ -24,6 +24,7 @@ import {
   statusGroups,
 } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
+import { isListView } from '../sidebar-views.ts'
 import type { SidebarShelf, SidebarView } from '../sidebar-views.ts'
 import { groupHeading } from './GroupHeading.ts'
 import { inboxQueue } from './Inbox.ts'
@@ -87,6 +88,11 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly submittedProjectName: M
   readonly cancelledProjectRename: M
   readonly requestedArchiveUndo: M
+}
+
+type SidebarControls<M> = {
+  readonly selection?: View.Content<M, never> | undefined
+  readonly panel?: View.Content<M, never> | undefined
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -351,6 +357,17 @@ const search = <M>(
   )
 }
 
+const listControls = <M>(
+  h: Html.H<M>,
+  state: SidebarState,
+  actions: Actions<M>,
+  { selection, panel }: SidebarControls<M> = {},
+) => {
+  const replaced = selection !== undefined && isListView(state.view)
+
+  return [state.search === null && !replaced && sidebarHeading(h, state, actions), selection, panel]
+}
+
 export const sidebar = <M, R, U>(
   h: Html.H<M>,
   shown: Workspace,
@@ -358,7 +375,7 @@ export const sidebar = <M, R, U>(
   actions: Actions<M>,
   usage: View.Content<M, R>,
   update: View.Content<M, U> | false,
-  controls?: View.Content<M, never>,
+  controls?: SidebarControls<M>,
 ) => {
   const lists = sidebarLists(shown, state.archives)
   const { live, archived, completed } = lists
@@ -407,8 +424,7 @@ export const sidebar = <M, R, U>(
         .attrs({ type: 'button', 'aria-label': 'Close workspace sidebar' })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
-      state.search === null && sidebarHeading(h, state, actions),
-      controls,
+      listControls(h, state, actions, controls),
       state.search === null ? views[state.view]() : search(h, lists, state, actions, state.search),
       h.div.class('sidebar-footer').children(
         archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),

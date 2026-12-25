@@ -5,7 +5,6 @@ import type { DiffFile } from '@harness/contracts/pull-request-detail'
 import { Record, Schema } from 'effect'
 
 import { rowLimit } from './diff-lines.ts'
-import { ActivityFilter } from './pull-request-timeline.ts'
 
 const PagePopover = Schema.Literals(['Stack', 'Merge', 'Reviewers', 'ReviewStep', 'Activity'])
 
@@ -34,6 +33,10 @@ export const DiffReveal = Schema.Struct({
   block: Schema.Literals(['start', 'nearest']),
 })
 
+export const ActivityFilter = Schema.Literals(['All', 'Conversation', 'Unresolved', 'Commits'])
+
+export type ActivityFilter = typeof ActivityFilter.Type
+
 export const PullRequestPage = Schema.Struct({
   shown: Schema.NullOr(Schema.Struct({ id: ThreadId, target: PullRequestTarget })),
   popover: PagePopoverChoice,
@@ -41,6 +44,7 @@ export const PullRequestPage = Schema.Struct({
   reveal: DiffReveal,
   rows: Schema.Record(Schema.String, Schema.Natural),
   folds: Schema.Record(Schema.String, Schema.Boolean),
+  entries: Schema.Record(Schema.String, Schema.Boolean),
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
@@ -64,6 +68,7 @@ const unopenedPage = {
   file: null,
   rows: {},
   folds: {},
+  entries: {},
   collapsed: {},
   folders: {},
   selection: null,
@@ -93,6 +98,25 @@ export const openedPage = (
   ...page,
   ...unopenedPage,
   shown,
+})
+
+export const entryOpen = ({ entries }: PullRequestPage, ids: ReadonlyArray<string>) =>
+  ids.some((id) => entries[id] === true)
+
+export const toggledEntry = (
+  page: PullRequestPage,
+  ids: ReadonlyArray<string>,
+  open: boolean,
+): PullRequestPage => ({
+  ...page,
+  entries: { ...page.entries, ...Object.fromEntries(ids.map((id) => [id, open])) },
+  reply: !open && page.reply !== null && ids.includes(page.reply) ? null : page.reply,
+})
+
+export const openedReply = (page: PullRequestPage, id: string | null): PullRequestPage => ({
+  ...(id === null ? page : toggledEntry(page, [id], true)),
+  activity: id !== null && page.activity === 'Commits' ? 'All' : page.activity,
+  reply: id,
 })
 
 export const commentSlot = (key: string) => `comment:${key}`

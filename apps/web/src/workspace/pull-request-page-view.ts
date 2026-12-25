@@ -8,10 +8,9 @@ import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pu
 
 import type { AgentAction } from './pull-request-action.ts'
 import { actionSlot, changeOf, sendingChange } from './pull-request-page.ts'
-import type { PagePopover, PullRequestPage } from './pull-request-page.ts'
+import type { ActivityFilter, PagePopover, PullRequestPage } from './pull-request-page.ts'
 import { methodFor, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestRequest } from './pull-request-state.ts'
-import type { ActivityFilter } from './pull-request-timeline.ts'
 import type { Step, Verdict } from './pull-request-verdict.ts'
 import { elsewhereMessage, isBusy } from './pull-request-view.ts'
 import type { PullRequestActions } from './pull-request-view.ts'
@@ -26,6 +25,7 @@ export type PageView = {
   readonly detailFailed: boolean
   readonly verdict: Verdict
   readonly wide: boolean
+  readonly listed: boolean
   readonly live: boolean
   readonly now: number | null
   readonly page: PullRequestPage
@@ -41,6 +41,7 @@ export type PageActions<M> = {
   readonly popover: (popover: PagePopover | null) => M
   readonly mergedWith: (pullRequest: string, method: MergeMethod) => M
   readonly changed: (target: PullRequestTarget, slot: string, change: PullRequestChange) => M
+  readonly toggled: (entries: ReadonlyArray<string>, open: boolean) => M
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
@@ -48,6 +49,7 @@ export type PageActions<M> = {
   readonly toggledChecks: (open: boolean) => M
   readonly filtered: (filter: ActivityFilter) => M
   readonly shownOlder: M
+  readonly openedList: M
   readonly openedChanges: M
   readonly openedDiff: (path: string) => M
   readonly refreshed: M

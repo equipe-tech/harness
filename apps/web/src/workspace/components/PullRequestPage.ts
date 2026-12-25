@@ -7,8 +7,10 @@ import { gitHubMark, icon } from '#components/Icon'
 import { stateIcons, stateNames } from '../pull-request-label.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { age } from '../pull-request-verdict.ts'
+import { ClippedContent } from './ClippedContent.ts'
 import { outbound } from './ExternalLink.ts'
-import { commentForm, pullRequestActivity, remarkBody } from './PullRequestActivity.ts'
+import { remarkBody } from './GitHubMarkdown.ts'
+import { commentForm, pullRequestActivity } from './PullRequestActivity.ts'
 import { authorOf, pullRequestAvatar } from './PullRequestAvatar.ts'
 import { branchBlock } from './PullRequestBranch.ts'
 import { checksBlock } from './PullRequestChecks.ts'
@@ -26,12 +28,18 @@ const branchName = <M>(h: Html.H<M>, name: string) =>
   h.span.class('page-branch truncate').attr('title', name).children(name)
 
 const heading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
-  const { linked, detail, now } = view
+  const { linked, detail, now, listed } = view
   const { pullRequest } = linked
   const { name, number, title, url, branch, base, additions, deletions } = pullRequest
 
   return h.header.class('page-heading').children(
     h.div.class('page-identity').children(
+      listed &&
+        h.button
+          .class(`page-back ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+          .attrs({ type: 'button', 'aria-label': 'All pull requests', title: 'All pull requests' })
+          .on('click', actions.openedList)
+          .children(icon(h, 'chevronLeft')),
       stateChip(h, pullRequest),
       h.span.class('page-place truncate').children(`${name} #${number}`),
       h.button
@@ -98,7 +106,13 @@ const description = <M>(h: Html.H<M>, { detail, id, key }: PageView) =>
     .key('description')
     .class('page-section')
     .attr('aria-label', 'Description')
-    .children(remarkBody(h, id, `pull-request-body-${key}`, detail.body))
+    .children(
+      ClippedContent(h, {
+        key: `description-${key}`,
+        props: {},
+        slots: { content: remarkBody(h, id, `pull-request-body-${key}`, detail.body) },
+      }),
+    )
 
 const loading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
   if (view.detail !== null) {

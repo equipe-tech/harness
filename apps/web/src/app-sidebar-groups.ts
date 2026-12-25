@@ -1,16 +1,20 @@
 import type { GroupThreads } from '@harness/contracts/coordination'
-import { Command } from 'effect/ui'
+import { Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Command, Subscription } from 'effect/ui'
 
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import { startedChat } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
+import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
+import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
@@ -40,6 +44,25 @@ const locked = ({ groupPending, bulkThreads, lifecycleBatch }: AppModel) =>
 
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !locked(model)
+
+const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: AppScope) => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return false
+  }
+
+  const selected = selectedId(workspace, model, props.selected) ?? null
+  const live = liveSidebar(workspace.value, thread, selected, model.threadChanges)
+
+  return selectionPlans(live, model) !== null
+}
+
+export const staleSelectionMenu = (scope: AppScope) =>
+  scope.model.groupMenu === selectionMenuKey &&
+  !offersSelectionMenu(scope) &&
+  Subscription.make(
+    'stale-selection-menu',
+    Stream.make(AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open: false })),
+  )
 
 const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
 

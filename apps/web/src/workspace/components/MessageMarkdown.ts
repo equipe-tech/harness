@@ -44,7 +44,11 @@ const plainText = (content: ReadonlyArray<Markdown.Inline>): string =>
     })
     .join('')
 
-const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
+type Origin = 'Thread' | 'GitHub'
+
+const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
+
+const linkView = <M>(thread: ThreadId, scope: string, origin: Origin): Views<M>['Link'] => {
   let occurrence = 0
 
   return (h, link, content) => {
@@ -69,6 +73,10 @@ const linkView = <M>(thread: ThreadId, scope: string): Views<M>['Link'] => {
       })
     }
 
+    if (origin === 'GitHub' && !isWebUrl(link.url)) {
+      return h.span.attr('title', title).children(content)
+    }
+
     const target = messageFileTarget(link.url)
 
     return target
@@ -84,12 +92,18 @@ const imageView = <M>(
   scope: string,
   streaming: boolean,
   parsed: Parsed,
+  origin: Origin,
 ): Views<M>['Image'] => {
   let occurrence = 0
 
   return (h, { url, alt, title }) => {
-    const target = messageFileTarget(url)
     const label = parsed.restore(alt || url)
+
+    if (origin === 'GitHub' && !isWebUrl(url)) {
+      return h.span.children(label)
+    }
+
+    const target = messageFileTarget(url)
 
     return target
       ? MessageFileLink(h, {
@@ -144,9 +158,10 @@ const views = <M>(
   slot: number,
   streaming: boolean,
   parsed: Parsed,
+  origin: Origin,
 ): Partial<Views<M>> => ({
-  Link: linkView<M>(thread, scope),
-  Image: imageView<M>(thread, scope, streaming, parsed),
+  Link: linkView<M>(thread, scope, origin),
+  Image: imageView<M>(thread, scope, streaming, parsed, origin),
   Text: formulaView<M>(scope, parsed),
   CodeBlock: (h, { language, value }, occurrence) => {
     const block = `${slot}:${occurrence}`
@@ -188,13 +203,14 @@ const markdownView = <M>(
   scope: string,
   text: string,
   slot: number,
+  origin: Origin,
 ) => {
   const streaming = scope === 'streaming'
   const parsed = streaming ? parseAssistantMarkdown(text) : assistantMarkdown(text)
 
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
-      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed),
+      views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin),
     }),
   )
 }
@@ -205,7 +221,8 @@ export const messageMarkdown = <M>(
   scope: string,
   text: string,
   slot: number,
+  origin: Origin = 'Thread',
 ) =>
   scope === 'streaming'
-    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot))
-    : markdownView(h, thread, scope, text, slot)
+    ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot, origin))
+    : markdownView(h, thread, scope, text, slot, origin)

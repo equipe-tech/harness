@@ -10,7 +10,9 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import { ListedRow } from '../pull-request-page-fields.ts'
 import { layerStatus } from '../pull-request-stack-view.ts'
+import { pullRequestKey } from '../pull-request-state.ts'
 import { titleParts } from '../pull-request-title.ts'
 import type { PullRequestActions } from '../pull-request-view.ts'
 import { pullRequestState, pullRequestTitle } from './PullRequestMark.ts'
@@ -46,22 +48,28 @@ const threadControl = <M>(
   )
 }
 
-const layerRow = <M>(
+type LayerLook = {
+  readonly current: boolean
+  readonly status: ReturnType<typeof layerStatus>
+  readonly opened?: boolean
+}
+
+export const layerRow = <M>(
   h: Html.H<M>,
   linked: LinkedPullRequest,
   layer: PullRequestLayer,
+  { current, status, opened }: LayerLook,
   actions: PullRequestActions<M>,
 ) => {
-  const { owner, name, number } = linked.pullRequest
-  const current = layer.number === number
-  const status = layerStatus(linked, layer)
+  const { owner, name } = linked.pullRequest
+  const button = opened === true ? h.button.ref(ListedRow) : h.button
 
   return h.li
-    .key(String(layer.number))
+    .key(pullRequestKey({ owner, name, number: layer.number }))
     .class('stack-layer')
     .attr('aria-current', current ? 'true' : undefined)
     .children(
-      h.button
+      button
         .class('stack-open')
         .attrs({ type: 'button', title: layer.title })
         .on('click', actions.opened({ owner, name, number: layer.number }))
@@ -79,17 +87,23 @@ const layerRow = <M>(
     )
 }
 
+const viewingLook = (linked: LinkedPullRequest, layer: PullRequestLayer): LayerLook => ({
+  current: layer.number === linked.pullRequest.number,
+  status: layerStatus(linked, layer),
+})
+
 export const stackList = <M>(
   h: Html.H<M>,
   linked: LinkedPullRequest,
-  { layers, base }: PullRequestStack,
+  { layers, base }: Pick<PullRequestStack, 'layers' | 'base'>,
   actions: PullRequestActions<M>,
+  look = viewingLook,
 ) =>
   h.ol
     .class('stack-list')
     .attr('aria-label', 'Stack')
     .children(
-      layers.toReversed().map((layer) => layerRow(h, linked, layer, actions)),
+      layers.toReversed().map((layer) => layerRow(h, linked, layer, look(linked, layer), actions)),
       h.li
         .key('trunk')
         .class('stack-layer stack-trunk')

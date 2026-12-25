@@ -127,6 +127,18 @@ test.each([
     ],
   ],
   [
+    'a comment with Markdown and hidden HTML',
+    seen(
+      { review: 'ChangesRequested', unresolved: 1 },
+      { detail: commented('<!-- finding -->\n**Round** the total once') },
+    ),
+    [
+      '1 review asks for changes',
+      'totals.ts:14 · “Round the total once”',
+      ['Send to agent', 'Reply'],
+    ],
+  ],
+  [
     'conflicts, failing checks and requested changes together',
     seen({
       merge: 'Conflict',

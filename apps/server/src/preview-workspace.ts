@@ -12,7 +12,7 @@ import { MentionSources } from './mention-sources.ts'
 import { previewBackground } from './preview-background.ts'
 import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
-import { previewDossier, previewDossierWorker } from './preview-dossier.ts'
+import { previewDossier, previewDossierHistory, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
 import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
@@ -58,6 +58,7 @@ const cases = [
   ...previewCases(previewTime),
   ...previewDelegation(previewTime),
   previewDossierWorker(previewTime),
+  ...previewDossierHistory(previewTime),
 ]
 
 const dossierEvents = withPreviewUsage(previewDossier(previewTime))

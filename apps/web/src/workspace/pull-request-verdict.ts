@@ -6,12 +6,14 @@ import type {
   PullRequestHold,
   PullRequestLayer,
 } from '@harness/contracts/pull-request'
-import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 import { counted, listed } from './count-label.ts'
 import { fileName } from './file-mentions.ts'
 import { actionLabel, elsewhere, mergeable, mergeLanding } from './pull-request-action.ts'
 import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
+import { groupedActivity } from './pull-request-activity.ts'
+import type { ActivityGroup } from './pull-request-activity.ts'
 import { checkCounts, checkKind, checksLabel, passedNote } from './pull-request-checks.ts'
 import { holdText } from './pull-request-label.ts'
 import { activityAge } from './thread-summary.ts'
@@ -52,7 +54,7 @@ type VerdictScope = {
   readonly time: (at: number) => string
 }
 
-type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
+type Conversation = Extract<ActivityGroup, { _tag: 'Conversation' }>
 
 const quoteLength = 80
 
@@ -201,9 +203,11 @@ const failing = (scope: VerdictScope): Verdict => {
 }
 
 const openConversation = (detail: PullRequestDetail | null) =>
-  detail?.activity.find(
-    (entry): entry is Conversation => entry._tag === 'Conversation' && !entry.resolved,
-  )
+  detail === null
+    ? undefined
+    : groupedActivity(detail.activity).find(
+        (entry): entry is Conversation => entry._tag === 'Conversation' && !entry.resolved,
+      )
 
 const quoted = (body: string) => {
   const text = body.replaceAll(/\s+/gu, ' ').trim()
@@ -218,6 +222,12 @@ const quoted = (body: string) => {
   }”`
 }
 
+const conversationNote = ({ path, line, preview }: Conversation) => {
+  const place = placeLabel({ path: fileName(path), line })
+
+  return preview === '' ? place : `${place} · ${quoted(preview)}`
+}
+
 const reviewed = (scope: VerdictScope): Verdict => {
   const { detail, linked } = scope
   const asking = detail?.reviewers.filter(({ state }) => state === 'ChangesRequested').length ?? 0
@@ -230,10 +240,7 @@ const reviewed = (scope: VerdictScope): Verdict => {
       review === 'ChangesRequested'
         ? `${counted(Math.max(1, asking), 'review')} ${asking > 1 ? 'ask' : 'asks'} for changes`
         : counted(unresolved, 'unresolved comment'),
-    note:
-      conversation === undefined
-        ? ''
-        : `${placeLabel({ path: fileName(conversation.path), line: conversation.line })} · ${quoted(conversation.comments[0].body)}`,
+    note: conversation === undefined ? '' : conversationNote(conversation),
     steps: [
       ...agentStep(scope, 'Send to agent', 'Review'),
       ...(conversation
