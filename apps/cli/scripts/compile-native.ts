@@ -19,7 +19,7 @@ const original = await Effect.runPromise(
 await $`mkdir -p ${runtime}`
 
 const release =
-  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --exclude ${'*.*.*.*'} --dirty`
+  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --exclude ${'*.*.*.*'} --exclude ${'?*v*'} --dirty`
     .cwd(cli)
     .quiet()
     .nothrow()
