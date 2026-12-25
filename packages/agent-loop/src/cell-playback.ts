@@ -9,6 +9,7 @@ import type { ReadReplay } from './cell-recovery.ts'
 import { compileCellRuntime, openCellWorker } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import type { Cell, CellOwner, Playback } from './code-mode-cells.ts'
+import { KeepCellObserved } from './nested-waits.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { ToolFailure } from './tool-registry.ts'
 
@@ -118,6 +119,7 @@ const cellCalls = (cell: Cell, input: CellStart, worker: WorkerPort, calls: Fibe
     yield* FiberSet.run(
       calls,
       input.invoke(cell.id, message, project).pipe(
+        Effect.provideService(KeepCellObserved, cell.waits.keepObserved),
         Effect.catchTag('ToolFailure', ({ message }) =>
           Effect.succeed({ _tag: 'Failed', message } as const),
         ),

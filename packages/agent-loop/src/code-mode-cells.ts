@@ -12,6 +12,7 @@ import { checkpointReads } from './cell-recovery.ts'
 import { CellStream } from './cell-runtime.ts'
 import type { CellValues } from './cell-values.ts'
 import { CellWorkerPool } from './cell-worker-pool.ts'
+import { NestedWaits } from './nested-waits.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -43,6 +44,7 @@ export type Cell = CellOwner & {
   readonly replayOf?: CellId
   readonly id: CellId
   readonly output: CellStream
+  readonly waits: NestedWaits
   readonly stop: Deferred.Deferred<Closure>
   readonly done: Deferred.Deferred<Terminal, ToolFailure>
   observing: boolean
@@ -61,7 +63,7 @@ export type CellObservation = {
 }
 
 type ObservationOptions = {
-  readonly yieldTimeMs: number
+  readonly yieldTimeMs?: number | undefined
   readonly yieldRequested: Effect.Effect<void>
   readonly terminate?: boolean
 }
@@ -256,6 +258,7 @@ export class CodeModeCells extends Context.Service<
             threadId,
             runId,
             output: new CellStream(),
+            waits: new NestedWaits(),
             stop: Deferred.makeUnsafe(),
             done: Deferred.makeUnsafe(),
             observing: false,
@@ -319,7 +322,10 @@ export class CodeModeCells extends Context.Service<
               finished,
               cell.output.awaitYield(),
               options.yieldRequested,
-            ]).pipe(Effect.timeoutOption(options.yieldTimeMs))
+              options.yieldTimeMs === undefined
+                ? cell.waits.defaultYield
+                : Effect.sleep(options.yieldTimeMs),
+            ])
           }
 
           const state =

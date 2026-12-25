@@ -15,6 +15,7 @@ import {
 import { CellWorkerPool, checkoutCellWorker } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import type { Cell } from './code-mode-cells.ts'
+import { NestedWaits } from './nested-waits.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const workerCounts = () => {
@@ -109,6 +110,7 @@ test('a queued cell can stop before launch and its successor reuses a released w
           ...owner,
           id: CellId.make(name),
           output: new CellStream(),
+          waits: new NestedWaits(),
           stop: Deferred.makeUnsafe(),
           done: Deferred.makeUnsafe(),
           observing: false,
