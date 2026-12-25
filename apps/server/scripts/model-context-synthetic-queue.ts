@@ -37,11 +37,8 @@ const askAndAnswer = (s: SyntheticScenario, run: RunId) => {
 const firstRun = (s: SyntheticScenario) => {
   const run = s.run()
   const request = s.queue({ delivery: 'Interrupt', account: team })
-  const opening = s.open(run, { accept: [request], account: team })
 
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(run, { accept: [request], account: team })
 
   s.steps(run, 15)
 
@@ -68,11 +65,7 @@ const firstRun = (s: SyntheticScenario) => {
 
   s.mark()
 
-  const accepting = s.open(run, { accept: [interrupt], instructions: instructions(s) })
-
-  s.work(accepting)
-
-  s.end(accepting)
+  s.respond(run, { accept: [interrupt], instructions: instructions(s) })
 
   s.steps(run, 30)
 
@@ -80,11 +73,7 @@ const firstRun = (s: SyntheticScenario) => {
 
   s.steps(run, 20)
 
-  const overflow = s.open(run, { compaction: 'Overflow' })
-
-  s.work(overflow)
-
-  s.end(overflow)
+  s.respond(run, { compaction: 'Overflow' })
 
   s.mark()
 
@@ -97,11 +86,8 @@ const firstRun = (s: SyntheticScenario) => {
 
 const pausedRun = (s: SyntheticScenario, early: InputId, requeued: InputId) => {
   const run = s.run()
-  const opening = s.open(run, { accept: [early] })
 
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(run, { accept: [early] })
 
   const failed = s.open(run)
 
@@ -109,13 +95,7 @@ const pausedRun = (s: SyntheticScenario, early: InputId, requeued: InputId) => {
 
   s.mark()
 
-  const retried = s.open(run)
-
-  s.work(retried)
-
-  s.end(retried)
-
-  s.steps(run, 25)
+  s.steps(run, 26)
 
   s.queue({ inputId: requeued })
 
@@ -123,11 +103,7 @@ const pausedRun = (s: SyntheticScenario, early: InputId, requeued: InputId) => {
 
   s.steps(run, 8)
 
-  const paused = s.open(run)
-
-  s.work(paused)
-
-  s.end(paused)
+  s.respond(run)
 
   s.pause(run, 'ProviderUnavailable', 'The provider is unavailable.')
 
@@ -137,11 +113,7 @@ const pausedRun = (s: SyntheticScenario, early: InputId, requeued: InputId) => {
 
   s.mark()
 
-  const resumed = s.open(run, { accept: [continuation] })
-
-  s.work(resumed)
-
-  s.end(resumed)
+  s.respond(run, { accept: [continuation] })
 
   s.steps(run, 20)
 
@@ -149,11 +121,7 @@ const pausedRun = (s: SyntheticScenario, early: InputId, requeued: InputId) => {
 
   s.steps(run, 35)
 
-  const second = s.open(run, { compaction: 'Overflow' })
-
-  s.work(second)
-
-  s.end(second)
+  s.respond(run, { compaction: 'Overflow' })
 
   s.steps(run, 10)
 
@@ -197,11 +165,8 @@ const backgroundRun = (s: SyntheticScenario, requeued: InputId) => {
   s.mark()
 
   const resumed = s.run()
-  const accepting = s.open(resumed, { accept: [continuation], account: team })
 
-  s.work(accepting)
-
-  s.end(accepting)
+  s.respond(resumed, { accept: [continuation], account: team })
 
   s.steps(resumed, 25)
 

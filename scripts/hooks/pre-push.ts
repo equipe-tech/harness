@@ -1,5 +1,7 @@
 import { $ } from 'bun'
 
+import { waitingMessage } from '../ci/test-slot.ts'
+
 const zeroOid = '0000000000000000000000000000000000000000'
 
 const readOption = (prefix: string): string => {
@@ -69,11 +71,28 @@ const environment = {
   ...(selectBase !== '' && { SELECT_BASE_SHA: selectBase }),
 }
 
+const readShowingWaits = async (stream: ReadableStream<Uint8Array<ArrayBuffer>>) => {
+  const decoder = new TextDecoder()
+  let output = ''
+
+  for await (const chunk of stream) {
+    const text = decoder.decode(chunk, { stream: true })
+
+    output += text
+
+    if (text.includes(waitingMessage)) {
+      console.log(waitingMessage)
+    }
+  }
+
+  return output
+}
+
 const runCheck = async (command: ReadonlyArray<string>) => {
   const child = Bun.spawn([...command], { env: environment, stdout: 'pipe', stderr: 'pipe' })
 
   const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
+    readShowingWaits(child.stdout),
     new Response(child.stderr).text(),
     child.exited,
   ])

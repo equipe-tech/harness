@@ -18,7 +18,30 @@ const original = await Effect.runPromise(
 
 await $`mkdir -p ${runtime}`
 
-await compileExecutable(join(cli, 'src/main.ts'), join(output, 'harness'))
+const release =
+  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --exclude ${'*.*.*.*'} --exclude ${'?*v*'} --always --dirty`
+    .cwd(cli)
+    .quiet()
+    .nothrow()
+
+const version =
+  release.exitCode === 0
+    ? release
+        .text()
+        .trim()
+        .replace(/^(?!v)/, '0.0.0-g')
+        .replace(/^v/, '')
+    : undefined
+
+if (version === undefined) {
+  process.stderr.write(`No version for this build. ${release.stderr.toString()}`)
+}
+
+await compileExecutable(
+  join(cli, 'src/main.ts'),
+  join(output, 'harness'),
+  version === undefined ? {} : { HARNESS_VERSION: JSON.stringify(version) },
+)
 
 await $`cp ${original} ${search}`
 

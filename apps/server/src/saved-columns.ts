@@ -8,7 +8,6 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_workspace_state', 'thread_quota_resumes', 'provider_quota')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', ${workspaceWaitIndex})
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN ${sql.in(workspaceStateTriggers)}
-    UNION ALL SELECT 'thread_workspace_state.' || name FROM pragma_table_info('thread_workspace_state') WHERE name IN ('last_terminal', 'last_sequence')
     UNION ALL SELECT 'thread_starts.revision' FROM pragma_table_info('thread_starts') WHERE name = 'revision'
     UNION ALL SELECT 'threads.project' FROM pragma_table_info('threads') WHERE name = 'project'
     UNION ALL SELECT 'threads.read_sequence' FROM pragma_table_info('threads') WHERE name = 'read_sequence'
@@ -37,8 +36,6 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         waitIndex: names.has(workspaceWaitIndex),
         workspaceState:
           names.has('thread_workspace_state') &&
-          names.has('thread_workspace_state.last_terminal') &&
-          names.has('thread_workspace_state.last_sequence') &&
           workspaceStateTriggers.every((trigger) => names.has(trigger)),
         projects: names.has('threads.project'),
         readSequence: names.has('threads.read_sequence'),

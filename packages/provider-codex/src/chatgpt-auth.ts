@@ -71,6 +71,11 @@ const requireAccount = (credential: ChatGptCredential, accountId: ChatGptAccount
     ? Effect.succeed(credential)
     : Effect.fail(new RefreshFailed({ reason: 'AccountChanged' }))
 
+const requireSaved = (stored: Option.Option<ChatGptCredential>) =>
+  Option.isSome(stored)
+    ? Effect.succeed(stored.value)
+    : Effect.fail(new SignedOut({ reason: 'NoCredential' }))
+
 const signInTimeout = {
   duration: Duration.minutes(15),
   orElse: () => Effect.fail(new SignInFailed({ reason: 'TimedOut' })),
@@ -148,17 +153,6 @@ const makeAuth = Effect.fn(function* (port: number) {
     }
   })
 
-  const requireSaved = Effect.fnUntraced(function* (
-    stored: Option.Option<ChatGptCredential>,
-    accountId: ChatGptAccountId,
-  ) {
-    if (Option.isNone(stored)) {
-      return yield* new SignedOut({ reason: 'NoCredential' })
-    }
-
-    return yield* requireAccount(stored.value, accountId)
-  })
-
   const recoverRejected = Effect.fn(function* (rejected: ChatGptCredential) {
     const { accountId } = rejected
 
@@ -201,7 +195,7 @@ const makeAuth = Effect.fn(function* (port: number) {
 
     unsaved.set(stored.accountId, rotation)
 
-    yield* requireSaved(yield* store.get(stored.accountId), stored.accountId)
+    yield* requireSaved(yield* store.get(stored.accountId))
 
     yield* persistRotation(rotation)
 
@@ -228,7 +222,7 @@ const makeAuth = Effect.fn(function* (port: number) {
         yield* forgetRotation(accountId)
       }
 
-      return yield* requireSaved(saved, accountId)
+      return yield* requireSaved(saved)
     }
 
     if (mode === 'Persist') {

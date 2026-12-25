@@ -18,13 +18,17 @@ const makeSyntheticScenario = (setup: SyntheticSetup) => {
   const cells = makeSyntheticCells(thread)
   const scenario = { ...thread, ...waits, ...cells }
 
+  const respond = (runId: RunId, opening?: Parameters<typeof scenario.open>[1]) => {
+    const response = scenario.open(runId, opening)
+
+    scenario.work(response)
+
+    scenario.end(response)
+  }
+
   const steps = (runId: RunId, count: number) => {
     for (let index = 0; index < count; index += 1) {
-      const response = scenario.open(runId)
-
-      scenario.work(response)
-
-      scenario.end(response)
+      respond(runId)
     }
   }
 
@@ -38,7 +42,7 @@ const makeSyntheticScenario = (setup: SyntheticSetup) => {
     return scenario.endRun(runId)
   }
 
-  return { ...scenario, steps, finish }
+  return { ...scenario, respond, steps, finish }
 }
 
 export type SyntheticScenario = ReturnType<typeof makeSyntheticScenario>

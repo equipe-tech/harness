@@ -1,5 +1,5 @@
 type BadgeLook = {
-  readonly variant?: 'default' | 'destructive' | 'outline'
+  readonly variant?: 'default' | 'outline'
   readonly size?: 'md' | 'sm'
   readonly glyph?: boolean
 }

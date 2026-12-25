@@ -458,6 +458,37 @@ afterAll(async () => {
   await guard.close()
 })
 
+describe('version', () => {
+  let printed: Awaited<ReturnType<typeof result>>
+  let release: string
+
+  scheduleScenario(async () => {
+    const tags = Bun.spawnSync(['git', 'tag', '--merged', 'HEAD', '--sort=-version:refname'], {
+      cwd: import.meta.dir,
+    })
+
+    release =
+      tags.stdout
+        .toString()
+        .split('\n')
+        .find((tag) => /^v\d+\.\d+\.\d+$/.test(tag)) ?? String.raw`v0\.0\.0-g[\da-f]+`
+
+    printed = await result(start(home, home, ['--version']))
+  })
+
+  test('names the release of a native build and marks a source checkout', () => {
+    expect(printed).toEqual({
+      code: 0,
+      out: native
+        ? expect.stringMatching(
+            new RegExp(String.raw`^harness ${release}(-\d+-g[\da-f]+)?(-dirty)?\n$`),
+          )
+        : 'harness v0.0.0-dev\n',
+      err: '',
+    })
+  })
+})
+
 if (native) {
   describe('relocated native demo', () => {
     let script: Response

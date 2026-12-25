@@ -3,17 +3,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelSettings, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { modelRouterLayer } from '@harness/agent-loop/model-provider'
+import type { ModelSettings } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { contextMessages, modelContext } from '@harness/agent-loop/thread-projections'
 import { ThreadStore, ThreadStoreError } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { defineTool, ToolRegistry, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
+import { defineTool, ToolRegistry } from '@harness/agent-loop/tool-registry'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 
+import { agentLoopLayer } from '../../agent-loop/src/agent-loop.fixture.ts'
 import {
   backendLayer,
   execute,
@@ -30,6 +30,20 @@ import {
 
 const cell = (id: string, input: string) =>
   item({ type: 'custom_tool_call', name: 'exec', call_id: id, input, status: 'completed' })
+
+const lookupTools = (run: () => Effect.Effect<null>) =>
+  ToolRegistry.layer(
+    request.tools.map(({ name, description }) =>
+      defineTool({
+        name,
+        description,
+        outputSchema: Schema.Json,
+        inputSchema: Schema.Struct({}),
+        lockMode: 'shared',
+        run,
+      }),
+    ),
+  )
 
 test('runs a tool before the Codex response ends and replays the committed result through the router', async () => {
   const lookup = 'text(JSON.stringify(await tools.lookup({ color: "teal" })))'
@@ -76,17 +90,7 @@ test('runs a tool before the Codex response ends and replays the committed resul
         ),
       )
 
-      const layer = AgentLoop.layer.pipe(
-        Layer.provide(QuotaLedger.discard),
-        Layer.provideMerge([
-          router,
-          tool,
-          ThreadStore.sqlite(':memory:'),
-          ToolWorkingDirectory.layer(process.cwd()),
-          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-          Layer.succeed(ModelSettings, request),
-        ]),
-      )
+      const layer = agentLoopLayer({ provider: router, registry: tool, settings: request })
 
       return yield* Effect.gen(function* () {
         const loop = yield* AgentLoop
@@ -162,17 +166,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
     }),
   )
 
-  const layer = AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provide([
-      provider,
-      ToolRegistry.layer([]),
-      ThreadStore.sqlite(':memory:'),
-      ToolWorkingDirectory.layer(process.cwd()),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      Layer.succeed(ModelSettings, request),
-    ]),
-  )
+  const layer = agentLoopLayer({ provider, settings: request })
 
   await execute(
     Effect.gen(function* () {
@@ -224,7 +218,7 @@ test('advertises a grammar and replays a multiline Codex call with its custom ou
 const accountLoop = (
   accounts: Array<string | null>,
   toolRun: () => Effect.Effect<null>,
-  store: Layer.Layer<ThreadStore, ThreadStoreError> = ThreadStore.sqlite(':memory:'),
+  store: string | Layer.Layer<ThreadStore, ThreadStoreError> = ':memory:',
   bodies: Array<string> = [],
 ) => {
   const codex = backendLayer((input) =>
@@ -239,29 +233,12 @@ const accountLoop = (
     }),
   )
 
-  return AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      modelRouterLayer([codex]),
-      ToolRegistry.layer(
-        request.tools.map(({ name, description }) =>
-          defineTool({
-            name,
-            description,
-            outputSchema: Schema.Json,
-            inputSchema: Schema.Struct({}),
-            lockMode: 'shared',
-            run: toolRun,
-          }),
-        ),
-      ),
-      ToolWorkingDirectory.layer(process.cwd()),
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      store,
-      Layer.succeed(ModelSettings, request),
-    ]),
-    Layer.provideMerge(codex),
-  )
+  return agentLoopLayer({
+    provider: modelRouterLayer([codex]),
+    registry: lookupTools(toolRun),
+    settings: request,
+    store,
+  }).pipe(Layer.provideMerge(codex))
 }
 
 const runEvents = (events: ReadonlyArray<ThreadEvent>) =>
@@ -483,23 +460,14 @@ const fallbackLoop = (
 
   return Layer.effectDiscard(addAccount('acct-other')).pipe(
     Layer.provideMerge(
-      AgentLoop.layer.pipe(
-        Layer.provide(
-          Layer.succeed(QuotaLedger, {
-            observe: () => Effect.void,
-            limited: () => Effect.succeed(limited),
-          }),
-        ),
-        Layer.provideMerge([
-          modelRouterLayer([codex]),
-          ToolRegistry.layer([]),
-          ToolWorkingDirectory.layer(process.cwd()),
-          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-          ThreadStore.sqlite(':memory:'),
-          Layer.succeed(ModelSettings, { ...request, ...settings }),
-        ]),
-        Layer.provideMerge(codex),
-      ),
+      agentLoopLayer({
+        provider: modelRouterLayer([codex]),
+        settings: { ...request, ...settings },
+        quota: Layer.succeed(QuotaLedger, {
+          observe: () => Effect.void,
+          limited: () => Effect.succeed(limited),
+        }),
+      }).pipe(Layer.provideMerge(codex)),
     ),
   )
 }
@@ -596,34 +564,17 @@ test('replays a committed tool result to the next account after the usage limit 
 
   const layer = Layer.effectDiscard(addAccount('acct-other')).pipe(
     Layer.provideMerge(
-      AgentLoop.layer.pipe(
-        Layer.provide(QuotaLedger.discard),
-        Layer.provideMerge([
-          modelRouterLayer([codex]),
-          ToolRegistry.layer(
-            request.tools.map(({ name, description }) =>
-              defineTool({
-                name,
-                description,
-                outputSchema: Schema.Json,
-                inputSchema: Schema.Struct({}),
-                lockMode: 'shared',
-                run: () =>
-                  Effect.sync(() => {
-                    toolRuns += 1
+      agentLoopLayer({
+        provider: modelRouterLayer([codex]),
+        registry: lookupTools(() =>
+          Effect.sync(() => {
+            toolRuns += 1
 
-                    return null
-                  }),
-              }),
-            ),
-          ),
-          ToolWorkingDirectory.layer(process.cwd()),
-          ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-          ThreadStore.sqlite(':memory:'),
-          Layer.succeed(ModelSettings, request),
-        ]),
-        Layer.provideMerge(codex),
-      ),
+            return null
+          }),
+        ),
+        settings: request,
+      }).pipe(Layer.provideMerge(codex)),
     ),
   )
 

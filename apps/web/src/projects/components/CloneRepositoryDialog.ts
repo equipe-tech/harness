@@ -8,8 +8,7 @@ import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
 import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from '../../queries/ListGitHubRepositories.ts'
-import { signInDialog } from '../../settings/components/SignInDialog.ts'
-import type { SignInPrompt } from '../../settings/components/SignInDialog.ts'
+import { signInDialog, signInPrompt } from '../../settings/components/SignInDialog.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { CheckProjectOrigin, RefreshGitHub, StartClone } from '../clone-commands.ts'
@@ -101,8 +100,6 @@ const queries = {
     args: (input: DestinationInput) => (input.model.path === null ? [] : destinationArgs(input)),
   },
 }
-
-const opened: SignInPrompt = { url: null, code: null, failed: false }
 
 const startSignIn = ConnectGitHub.make().pipe(
   Command.match({
@@ -348,16 +345,12 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       $.evolve({ recentPages: 1, matchPages: 1, checkingOrigin: false }).run(
         RefreshGitHub.make().pipe(Command.asNoop),
       ),
-    ClickedConnect: ($) => $.evolve({ signIn: opened }).run(startSignIn),
+    ClickedConnect: ($) => $.evolve({ signIn: signInPrompt.opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null })
-        : $.evolve({
-            signIn: (prompt) =>
-              prompt === null ? prompt : { ...prompt, url: event.url, code: event.code },
-          }),
-    FailedSignIn: ($) =>
-      $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
+        : $.evolve({ signIn: signInPrompt.progressed(event) }),
+    FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }).run(Command.interrupt(ConnectGitHub)),
     RequestedClose: ($) =>
       $.model.stage === 'Cloning' ? $.model : $.emit(ProjectDialogEvents.Closed()),
@@ -367,8 +360,7 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
       cloneDialog(h, model, h.queries),
       signInDialog(h, {
         prompt: model.signIn,
-        title: 'Connect GitHub',
-        note: 'Open the sign-in page and enter the code to connect GitHub.',
+        ...signInPrompt.gitHub,
         closed: CloneMessage.ClosedSignIn(),
         retried: CloneMessage.ClickedConnect(),
       }),

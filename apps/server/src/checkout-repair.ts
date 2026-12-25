@@ -1,14 +1,14 @@
 import { dirname } from 'node:path'
 
-import type { ThreadId } from '@harness/contracts/ids'
 import { CheckoutFailure } from '@harness/contracts/workspace-repair'
 import type { CheckoutReport, RepairCheckout } from '@harness/contracts/workspace-repair'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
 import type { FileSystem } from 'effect'
 
 import { fetchCheckoutBranch, fetchSource } from './checkout-fetch.ts'
+import type { PlacedThread } from './checkout-registration.ts'
 import {
   checkoutLocation,
   conflict,
@@ -26,18 +26,20 @@ import {
   recoveryRefs,
 } from './checkout-repair-refs.ts'
 import { registrations } from './checkout-repair-registrations.ts'
+import { jsonDigest } from './json-digest.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { placementRoot } from './worktree-root.ts'
 
-type Thread = SavedThread & { readonly id: ThreadId }
-
 type CheckoutRepair = {
-  readonly ensure: (thread: Thread) => Effect.Effect<void, WorkspaceError>
+  readonly ensure: (thread: PlacedThread) => Effect.Effect<void, WorkspaceError>
   readonly inspect: (
-    thread: Thread,
+    thread: PlacedThread,
     mode?: 'DetachedRepair',
   ) => Effect.Effect<CheckoutReport, WorkspaceError>
-  readonly repair: (thread: Thread, request: RepairCheckout) => Effect.Effect<void, WorkspaceError>
+  readonly repair: (
+    thread: PlacedThread,
+    request: RepairCheckout,
+  ) => Effect.Effect<void, WorkspaceError>
 }
 
 type Catalog = ThreadCatalog['Service']
@@ -53,7 +55,7 @@ type Recovery = {
 }
 
 const assessment = (
-  thread: Thread,
+  thread: PlacedThread,
   failure: CheckoutFailure | null,
   fields: Partial<Pick<CheckoutReport, 'branch' | 'head' | 'remote' | 'alternate' | 'fetchFrom'>>,
   recovery: Recovery | null = null,
@@ -71,14 +73,12 @@ const assessment = (
     ...fields,
   }
 
-  const revision = new Bun.CryptoHasher('sha256')
-    .update(JSON.stringify([report, thread.coordinator, recovery, evidence]))
-    .digest('hex')
+  const revision = jsonDigest([report, thread.coordinator, recovery, evidence])
 
   return { report: { ...report, revision }, recovery }
 }
 
-const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: Thread) {
+const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
   if (thread.coordinator === null) {
     return thread.id
   }
@@ -94,7 +94,7 @@ const checkoutOwner = Effect.fnUntraced(function* (catalog: Catalog, thread: Thr
   return thread.coordinator
 })
 
-const records = Effect.fnUntraced(function* (catalog: Catalog, thread: Thread) {
+export const records = Effect.fnUntraced(function* (catalog: Catalog, thread: PlacedThread) {
   const path = thread.cwd
 
   const ownership = Option.getOrUndefined(
@@ -120,7 +120,7 @@ type Records = Effect.Success<ReturnType<typeof records>>
 
 const recoverySource = Effect.fnUntraced(function* (
   catalog: Catalog,
-  thread: Thread,
+  thread: PlacedThread,
   { ownership, latest }: Records,
 ) {
   if (ownership && ownership.owner !== (yield* checkoutOwner(catalog, thread))) {
@@ -141,7 +141,7 @@ const recoverySource = Effect.fnUntraced(function* (
 const missing = Effect.fnUntraced(function* (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
-  thread: Thread,
+  thread: PlacedThread,
   project: string,
   common: string,
   real: string,
@@ -285,7 +285,7 @@ export const makeCheckoutRepair = (
     return Option.isNone(saved) || saved.value === (yield* directoryIdentity(fs, path))
   })
 
-  const inspectDirectory = Effect.fnUntraced(function* (thread: Thread) {
+  const inspectDirectory = Effect.fnUntraced(function* (thread: PlacedThread) {
     const info = yield* pathInfo(fs, thread.cwd)
 
     if (info?.type !== 'Directory') {
@@ -295,7 +295,7 @@ export const makeCheckoutRepair = (
     return assessment(thread, (yield* matchesProject(thread.cwd)) ? null : 'WorktreeConflict', {})
   })
 
-  const examine = Effect.fnUntraced(function* (thread: Thread, mode?: 'DetachedRepair') {
+  const examine = Effect.fnUntraced(function* (thread: PlacedThread, mode?: 'DetachedRepair') {
     const { project, cwd } = thread
 
     if (!project || project === cwd) {
@@ -332,7 +332,7 @@ export const makeCheckoutRepair = (
     return assessment(thread, null, { branch: current.branch, head: current.head })
   })
 
-  const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: Thread) {
+  const ensure = Effect.fn('CheckoutRepair.ensure')(function* (thread: PlacedThread) {
     const state = yield* examine(thread)
 
     if (state.report.failure !== null) {
@@ -341,7 +341,7 @@ export const makeCheckoutRepair = (
   })
 
   const inspect = Effect.fn('CheckoutRepair.inspect')(function* (
-    thread: Thread,
+    thread: PlacedThread,
     mode?: 'DetachedRepair',
   ) {
     return yield* examine(thread, mode).pipe(
@@ -355,7 +355,7 @@ export const makeCheckoutRepair = (
   })
 
   const repair = Effect.fn('CheckoutRepair.repair')(function* (
-    thread: Thread,
+    thread: PlacedThread,
     request: RepairCheckout,
   ) {
     if (request.id !== thread.id || request.action._tag === 'Reconnect') {

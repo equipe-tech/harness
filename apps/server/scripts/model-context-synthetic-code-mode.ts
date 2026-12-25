@@ -1,5 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 
+import { splitResponse } from './model-context-synthetic-coordinator.ts'
 import type { SyntheticScenario } from './model-context-synthetic.ts'
 
 const legacyRun = (s: SyntheticScenario) => {
@@ -39,38 +40,23 @@ const legacyRun = (s: SyntheticScenario) => {
   s.mark()
 }
 
-const splitResponse = (
+const shortSplit = (
   s: SyntheticScenario,
   run: RunId,
   session: number | undefined,
   ending: 'Completed' | 'Yielded',
-) => {
-  const response = s.open(run)
-
-  s.think(response, 300)
-
-  const cell = s.exec(response, { calls: s.workCalls(1), ending })
-
-  if (session !== undefined) {
-    s.closeSession(run, session, 'Lost')
-  }
-
-  const cut = s.sequence()
-
-  s.say(response, 400)
-
-  s.end(response)
-
-  const next = s.open(run, { compaction: { firstKept: cut } })
-
-  s.work(next)
-
-  s.end(next)
-
-  s.mark()
-
-  return cell
-}
+) =>
+  splitResponse(
+    s,
+    run,
+    ending,
+    () => {
+      if (session !== undefined) {
+        s.closeSession(run, session, 'Lost')
+      }
+    },
+    [300, 400, 1],
+  )
 
 const crash = (s: SyntheticScenario, run: RunId) => {
   const response = s.open(run)
@@ -121,9 +107,9 @@ const restartedRun = (s: SyntheticScenario) => {
 
   const [lost, held] = first.sessions
 
-  splitResponse(s, run, lost, 'Completed')
+  shortSplit(s, run, lost, 'Completed')
 
-  splitResponse(s, run, held, 'Yielded')
+  shortSplit(s, run, held, 'Yielded')
 
   const crashed = crash(s, run)
 
@@ -205,11 +191,8 @@ export const writeCodeModeCells = (s: SyntheticScenario) => {
 
   const run = s.run()
   const request = s.queue()
-  const opening = s.open(run, { accept: [request] })
 
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(run, { accept: [request] })
 
   s.steps(run, 25)
 

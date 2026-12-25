@@ -12,10 +12,14 @@ import type {
 } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
-import { checkCompletion, makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
+import {
+  checkCompletion,
+  makeThreadLifecycle,
+  workspaceFailure,
+} from '@harness/thread-runtime/thread-lifecycle'
 import { threadRunIsLive } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Effect, Equal, Option, Predicate } from 'effect'
-import { SqlClient, SqlError } from 'effect/sql'
+import { Clock, Effect, Equal, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { checkoutChecks, quiet } from './completion-policy-checkout.ts'
 import {
@@ -38,26 +42,6 @@ import type { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const stale = () => new WorkspaceError({ reason: 'Busy' })
-
-const failure = (error: unknown) => {
-  if (error instanceof WorkspaceError) {
-    return error
-  }
-
-  if (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code')) {
-    const { code } = error.reason.cause
-
-    if (code === 'SQLITE_READONLY') {
-      return new WorkspaceError({ reason: 'ReadOnly' })
-    }
-
-    if (code === 'SQLITE_BUSY' || code === 'SQLITE_BUSY_SNAPSHOT') {
-      return stale()
-    }
-  }
-
-  return unavailable()
-}
 
 type Evaluation = {
   readonly candidate: Candidate
@@ -230,17 +214,17 @@ export const makeCompletionPolicies = (
     get: (project: string | null): Effect.Effect<CompletionSettings, WorkspaceError> =>
       Effect.flatMap(SqlClient.SqlClient, (sql) => currentPolicy(sql, project)).pipe(
         Effect.provide(reader),
-        Effect.mapError(failure),
+        Effect.mapError(workspaceFailure),
       ),
     set: (draft: CompletionDraft): Effect.Effect<CompletionSettings, WorkspaceError> =>
       Effect.flatMap(SqlClient.SqlClient, (sql) => savePolicy(sql, draft)).pipe(
         Effect.provide(threadDatabaseWriter(database)),
-        Effect.mapError(failure),
+        Effect.mapError(workspaceFailure),
       ),
     preview: (
       draft: CompletionDraft,
     ): Effect.Effect<ReadonlyArray<CompletionMatch>, WorkspaceError> =>
-      scan(draft).pipe(Effect.mapError(failure)),
+      scan(draft).pipe(Effect.mapError(workspaceFailure)),
     sweep: () =>
       scan().pipe(
         Effect.map((matches) =>

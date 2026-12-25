@@ -1,10 +1,9 @@
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
 import { sidebarToggle } from './app-sheet-header.ts'
-import type { H } from './app-sheet.ts'
+import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { navigated } from './app-thread-navigation.ts'
@@ -42,11 +41,8 @@ import {
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
-import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
-
-type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, WorkspaceError>
 
 const changedPreferences = (preferences: Preferences) =>
   AppMessage.ChangedPreferences({ preferences })

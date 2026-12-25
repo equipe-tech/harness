@@ -110,8 +110,6 @@ export interface WorkspaceState {
   readonly cursor: WorkspaceCursor | undefined
 }
 
-const isCursor = Schema.is(WorkspaceCursor)
-const isFrame = Schema.is(WireWorkspace)
 const sameCursor = Schema.toEquivalence(WorkspaceCursor)
 const sameThread = Schema.toEquivalence(ThreadSummary)
 const diffThreads = TextDiff.diffWith(sameThread)
@@ -270,7 +268,7 @@ const acceptsSync = (held: WorkspaceCursor | undefined, sync: typeof WorkspaceSy
     )
   }
 
-  if (!isCursor(held)) {
+  if (held === undefined) {
     return false
   }
 
@@ -301,10 +299,6 @@ const reconstructWorkspace = (
   frame: WireWorkspace,
   allowAbsentRemovals: boolean,
 ): WorkspaceState | undefined => {
-  if (!isFrame(frame)) {
-    return
-  }
-
   const { sync, ...workspace } = frame
 
   if (sync !== undefined && !acceptsSync(previous?.cursor, sync)) {

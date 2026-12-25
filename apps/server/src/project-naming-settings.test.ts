@@ -10,7 +10,7 @@ import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.f
 import { access, workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { localProjectFolders } from './project-folders.ts'
-import { getProjectNamingSettings, ProjectNamingStore } from './project-naming-settings.ts'
+import { ProjectNamingStore } from './project-naming-settings.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -66,10 +66,9 @@ test('keeps concurrent field edits when reopening a project without changing oth
         ),
       ).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8), Effect.provide(reopen()))
 
-      const saved = yield* getProjectNamingSettings(cwd).pipe(Effect.provide(reopen()))
-      const other = yield* getProjectNamingSettings(`${cwd}-two`).pipe(Effect.provide(reopen()))
-
-      return { saved, other }
+      return yield* ProjectNamingStore.use((store) =>
+        Effect.all({ saved: store.get(cwd), other: store.get(`${cwd}-two`) }),
+      ).pipe(Effect.provide(reopen()))
     }),
   )
 
@@ -93,7 +92,7 @@ const namingWorkspace = Effect.gen(function* () {
   return { client: yield* workspaceClient(live.url), options }
 })
 
-test('a stale title edit cannot restore a revoked naming model, including from a legacy client', async () => {
+test('a stale title edit cannot restore a revoked naming model', async () => {
   await run(
     Effect.gen(function* () {
       const { client } = yield* namingWorkspace
@@ -109,12 +108,6 @@ test('a stale title edit cannot restore a revoked naming model, including from a
       expect(stale.namingModel).toBe('claude-opus-5-6')
 
       yield* model(null)
-
-      const rejected = yield* Effect.flip(
-        client.SetProjectNamingSettings({ ...target, ...stale, automaticTitles: false }),
-      )
-
-      expect(rejected).toMatchObject({ _tag: 'WorkspaceError', reason: 'InvalidSettings' })
 
       const saved = yield* client.UpdateProjectNamingSetting({
         ...target,

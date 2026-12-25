@@ -38,7 +38,7 @@ export type BranchHead = {
 
 const isSegment = Schema.is(GitHubSegment)
 
-const gitHubRepository = (url: string) => {
+export const gitHubRepository = (url: string) => {
   const found = gitHubRemote(url)
 
   return found !== undefined && isSegment(found.owner) && isSegment(found.name) ? found : null

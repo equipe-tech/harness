@@ -20,10 +20,7 @@ class RequestNotificationAccess extends Command.Service<RequestNotificationAcces
     Effect.succeed(() =>
       typeof Notification === 'undefined'
         ? Effect.succeed<NotificationAccess>('Unsupported')
-        : Effect.promise(() => Notification.requestPermission()).pipe(
-            Effect.map(currentAccess),
-            Effect.orElseSucceed(currentAccess),
-          ),
+        : Effect.promise(() => Notification.requestPermission()).pipe(Effect.map(currentAccess)),
     ),
   )
 }

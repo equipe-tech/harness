@@ -64,7 +64,6 @@ export type ProviderAccount = {
 
 export type AccountSignInPrompt = {
   readonly url: string
-  readonly code?: string | undefined
 }
 
 export interface ProviderAccountControl {

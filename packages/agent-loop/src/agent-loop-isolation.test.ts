@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -308,42 +308,38 @@ test('keeps isolation for the next task of a worker without a new snapshot, and 
 })
 
 test('leaves the reply of an isolated task uncollected in a loop without a checkout port', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-isolation-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'harness-isolation-'))
 
-  const database = join(directory, 'threads.sqlite')
+  const database = join(directory.path, 'threads.sqlite')
 
   const port = recording()
   const provider = scriptedProvider([calls(() => delegate('first')), answer('Changed one file.')])
 
-  try {
-    await withDelegation(
-      provider,
-      Effect.gen(function* () {
-        yield* start
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      yield* start
 
-        yield* runTask(yield* workerOf('first'), 'first', 'Task first.')
-      }),
-      port.checkouts(Effect.succeed([])),
-      database,
-    )
+      yield* runTask(yield* workerOf('first'), 'first', 'Task first.')
+    }),
+    port.checkouts(Effect.succeed([])),
+    database,
+  )
 
-    await withDelegation(
-      provider,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-        const before = yield* store.read(thread)
+  await withDelegation(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const store = yield* ThreadStore
+      const before = yield* store.read(thread)
 
-        yield* loop.run(thread)
+      yield* loop.run(thread)
 
-        expect(yield* store.read(thread)).toEqual(before)
-      }),
-      undefined,
-      database,
-    )
+      expect(yield* store.read(thread)).toEqual(before)
+    }),
+    undefined,
+    database,
+  )
 
-    expect(provider.requests).toHaveLength(2)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  expect(provider.requests).toHaveLength(2)
 })

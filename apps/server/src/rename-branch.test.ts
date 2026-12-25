@@ -71,7 +71,7 @@ const scenario = Effect.gen(function* () {
       ),
     )
 
-  const thread = { project, cwd: path }
+  const thread = { id: owner, project, cwd: path }
 
   const archive = archivedCheckout(fs, thread).pipe(
     Effect.flatMap((identity) => catalog.archives.archive(owner, 1, identity)),

@@ -6,15 +6,15 @@ import type {
   GitHubSubject,
   GitHubTarget,
 } from '@harness/contracts/github-links'
-import { GitHubSegment } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 
+import { gitHubRepository } from './checkout-refs.ts'
 import { git } from './git-checkout.ts'
 import { gitHubActor } from './github-actor.ts'
-import { gitHubApi, gitHubRemote } from './github-cli.ts'
+import { gitHubApi } from './github-cli.ts'
 import { gitHubTransport } from './github-graphql.ts'
 import { closedIssueState, gitHubItems } from './github-items.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -68,8 +68,6 @@ const decodeCommitPage = Schema.decodeUnknownOption(
 )
 
 const commitsPerPage = 100
-
-const isSegment = Schema.is(GitHubSegment)
 
 type Entry = GitHubPreview['entry']
 
@@ -177,13 +175,7 @@ export class GitHubPreviews extends Context.Service<
                 onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
                 onSome: ({ cwd }) =>
                   git(cwd, ['remote', 'get-url', 'origin']).pipe(
-                    Effect.map((url) => {
-                      const found = gitHubRemote(url)
-
-                      return found !== undefined && isSegment(found.owner) && isSegment(found.name)
-                        ? found
-                        : null
-                    }),
+                    Effect.map(gitHubRepository),
                     Effect.orElseSucceed(() => null),
                   ),
               }),

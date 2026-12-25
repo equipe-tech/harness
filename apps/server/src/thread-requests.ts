@@ -211,12 +211,6 @@ const commands = (
         case 'start_thread':
         case 'message_thread':
           return yield* submit(identity, name, args)
-        case 'wait_thread': {
-          const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
-          const [reply] = yield* waitForRequest(policy, store, source, request)
-
-          return reply?.content ?? 'pending'
-        }
         case 'cancel_thread_request': {
           const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
           const entry = active.get(request)

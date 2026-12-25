@@ -167,10 +167,6 @@ const changedRow = (
 }
 
 export const changedWorkspace = (workspace: Workspace, changes: Changes): Workspace => {
-  if (changes.length === 0) {
-    return workspace
-  }
-
   const pending = pendingThreadChanges(changes, workspace)
 
   if (pending.length === 0) {
