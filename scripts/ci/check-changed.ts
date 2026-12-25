@@ -7,8 +7,9 @@ import { join, resolve } from 'node:path'
 import { Option, Schema } from 'effect'
 
 import { reportChecks, runCheck } from '../captured-checks.ts'
-import { testCommand, withBundledWorkers } from './run-tests.ts'
+import { testCommand, withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
 import { allSuites, selectTests } from './select-tests.ts'
+import { withSlotForFiles } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 
@@ -167,7 +168,11 @@ const main = async () => {
         { cwd: root, env: { ...process.env, ...extraEnv } },
       )
 
-    results.push(await (suite === 'core' ? withBundledWorkers(runFiles) : runFiles({})))
+    results.push(
+      await withSlotForFiles(files, () =>
+        suite === 'core' ? withBundledWorkers(runFiles) : withTemporaryFiles(runFiles),
+      ),
+    )
   }
 
   reportChecks(results)

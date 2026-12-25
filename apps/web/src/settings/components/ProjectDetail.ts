@@ -11,8 +11,10 @@ import { Html } from 'effect/ui/html'
 import { AlertDialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { fieldKeys } from '#components/Input'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
+import { projectFailureText } from '../../projects/project-failure.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { CompletionSection } from './CompletionSection.ts'
 import { CoordinationSection } from './CoordinationSection.ts'
@@ -62,29 +64,14 @@ const nextName = (model: ProjectDetailModel, project: Pick<ProjectSummary, 'name
   return name === '' || name === project.name ? null : name
 }
 
-const saveFailureText = (reason: WorkspaceError['reason']) => {
-  switch (reason) {
-    case 'ReadOnly':
-      return 'This workspace is read-only.'
-    case 'NotFound':
-      return 'This project is no longer listed.'
-    default:
-      return 'Could not save the name. Try again.'
-  }
-}
-
 const removalFailureText = (reason: WorkspaceError['reason']) => {
   switch (reason) {
-    case 'ReadOnly':
-      return 'This workspace is read-only.'
-    case 'NotFound':
-      return 'This project is no longer listed.'
     case 'OpenRun':
       return 'A thread in this project is still running. Stop it first.'
     case 'Busy':
       return 'A chat in this project failed to start. Retry or delete it before removing the project.'
     default:
-      return 'Could not remove the project. Try again.'
+      return projectFailureText(reason, 'Could not remove the project. Try again.')
   }
 }
 
@@ -103,7 +90,7 @@ const nameRow = (
           h.span
             .class('settings-row-error')
             .attr('role', 'alert')
-            .children(saveFailureText(model.error)),
+            .children(projectFailureText(model.error, 'Could not save the name. Try again.')),
       ),
     h.div.class('settings-row-control').children(
       h.input
@@ -120,19 +107,10 @@ const nameRow = (
         .on('input', ({ value }) => ProjectDetailMessage.EditedName({ name: value }))
         .on(
           'keydown',
-          ({ key, composing }) => {
-            if (composing) {
-              return undefined
-            }
-
-            if (key === 'Enter') {
-              return ProjectDetailMessage.RequestedSave()
-            }
-
-            return key === 'Escape' && model.draft !== null
-              ? ProjectDetailMessage.ResetName()
-              : undefined
-          },
+          fieldKeys(
+            ProjectDetailMessage.RequestedSave(),
+            model.draft === null ? undefined : ProjectDetailMessage.ResetName(),
+          ),
           { preventDefault: true },
         ),
       nextName(model, project) !== null &&

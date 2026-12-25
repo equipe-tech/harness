@@ -1,7 +1,26 @@
+import { waitingMessage } from './ci/test-slot.ts'
+
 type CheckResult = {
   readonly label: string
   readonly exitCode: number
   readonly output: string
+}
+
+const readShowingWaits = async (stream: ReadableStream<Uint8Array<ArrayBuffer>>) => {
+  const decoder = new TextDecoder()
+  let output = ''
+
+  for await (const chunk of stream) {
+    const text = decoder.decode(chunk, { stream: true })
+
+    output += text
+
+    if (text.includes(waitingMessage)) {
+      console.log(waitingMessage)
+    }
+  }
+
+  return output
 }
 
 export const runCheck = async (
@@ -19,7 +38,7 @@ export const runCheck = async (
   })
 
   const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
+    readShowingWaits(child.stdout),
     new Response(child.stderr).text(),
     child.exited,
   ])

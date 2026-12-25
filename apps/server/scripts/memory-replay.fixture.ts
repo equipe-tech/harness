@@ -61,7 +61,6 @@ const workload = (history: History, turns: number, suffix: number, keep: number)
 }
 
 const bytes = (filename: string) => Bun.file(filename).size
-const space = (filename: string) => ({ database: bytes(filename), wal: bytes(filename + '-wal') })
 
 export const fingerprint = (value: unknown) =>
   Bun.hash
@@ -105,7 +104,7 @@ export const openFixture = Effect.fnUntraced(function* (filename: string) {
 })
 
 const flush = (filename: string) => {
-  const wal = space(filename).wal
+  const wal = bytes(filename + '-wal')
   using db = openStorage(filename, false)
 
   checkpoint(db)

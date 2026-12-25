@@ -1,7 +1,7 @@
 import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { Clock, Context, Effect, Latch, Layer, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -12,8 +12,8 @@ import { maintenanceJob } from './lifecycle-maintenance.ts'
 import { PullRequests } from './pull-requests.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { readOnly } from './workspace-unavailable.ts'
 
-const denied = Effect.fail(new WorkspaceError({ reason: 'ReadOnly' }))
 const disabled = { inactivityDays: null, merged: false, suggestClosed: false }
 
 const nextDeadline = (database: string) =>
@@ -81,9 +81,9 @@ export class ThreadLifecycleStore extends Context.Service<
         inherited: disabled,
         revision: '0',
       }),
-    change: () => denied,
-    set: () => denied,
-    preview: () => denied,
+    change: readOnly,
+    set: readOnly,
+    preview: readOnly,
   })
 
   static readonly layer = (database: string) =>

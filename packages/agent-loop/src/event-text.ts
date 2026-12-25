@@ -85,3 +85,21 @@ export const outcomeOutput = (outcome: ToolOutcome) => {
 
   return outcome._tag === 'Failed' ? outcome.message : ''
 }
+
+export const toolResult = (outcome: ToolOutcome) => {
+  switch (outcome._tag) {
+    case 'Completed':
+      return { text: jsonText(outcome.content), isError: false }
+    case 'Failed':
+      return { text: outcome.message, isError: true }
+    case 'Cancelled':
+      return { text: 'The tool call was cancelled.', isError: true }
+    case 'NotRunAfterRestart':
+      return { text: 'Restart stopped the tool before it ran.', isError: true }
+    case 'InterruptedByRestart':
+      return {
+        text: 'Restart interrupted the tool. It may have partly run, and a command process may still be running.',
+        isError: true,
+      }
+  }
+}

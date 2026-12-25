@@ -5,6 +5,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { ByteSize, Data, Effect, FileSystem, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
+import { jsonDigest } from './json-digest.ts'
 
 export class TaskCheckoutRefused extends Data.TaggedError('TaskCheckoutRefused')<{
   readonly message: string
@@ -34,10 +35,7 @@ export const failureText = (error: unknown) => {
 }
 
 export const taskRefs = ({ worker, runId, toolCallId }: IsolatedTask) => {
-  const task = new Bun.CryptoHasher('sha256')
-    .update(JSON.stringify([runId, toolCallId]))
-    .digest('hex')
-    .slice(0, 16)
+  const task = jsonDigest([runId, toolCallId]).slice(0, 16)
 
   return {
     start: `refs/harness/tasks/${worker}/${task}/start`,

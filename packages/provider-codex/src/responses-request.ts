@@ -1,3 +1,4 @@
+import { toolResult } from '@harness/agent-loop/event-text'
 import { hasRequestImages } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, RequestImages, Speed } from '@harness/agent-loop/model-provider'
 import { requestMessageBatches } from '@harness/agent-loop/thread-projections'
@@ -6,20 +7,8 @@ import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
 
-const outcomeText = (outcome: ToolOutcome): string => {
-  switch (outcome._tag) {
-    case 'Completed':
-      return typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)
-    case 'Failed':
-      return `Tool failed: ${outcome.message}`
-    case 'Cancelled':
-      return 'The tool call was cancelled.'
-    case 'NotRunAfterRestart':
-      return 'Restart stopped the tool before it ran.'
-    case 'InterruptedByRestart':
-      return 'Restart interrupted the tool. It may have partly run, and a command process may still be running.'
-  }
-}
+const outcomeText = (outcome: ToolOutcome) =>
+  outcome._tag === 'Failed' ? `Tool failed: ${outcome.message}` : toolResult(outcome).text
 
 const assistantText = (text: string): Schema.Json => ({
   role: 'assistant',

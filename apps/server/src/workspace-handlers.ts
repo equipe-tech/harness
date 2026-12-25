@@ -15,11 +15,7 @@ import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
-import {
-  backgroundWatch,
-  deleteBackgroundCommand,
-  stopBackgroundCommands,
-} from './background-watch.ts'
+import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
 import { CoordinationStore } from './coordination-settings.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -161,8 +157,6 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
             deleteBackgroundCommand(live ? execution.background : undefined, request),
-          StopBackgroundCommands: ({ id, commandIds }) =>
-            stopBackgroundCommands(live ? execution.background : undefined, id, commandIds),
           MarkThreadRead: live
             ? (request) =>
                 reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id, 'Read')))
@@ -245,8 +239,6 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetProjectDefaults: () => folders.defaults,
           GetProjectNamingSettings: ({ project }) =>
             folders.ensureListed(project).pipe(Effect.andThen(naming.get(project))),
-          SetProjectNamingSettings: () =>
-            Effect.fail(new WorkspaceError({ reason: live ? 'InvalidSettings' : 'ReadOnly' })),
           UpdateProjectNamingSetting: live
             ? ({ project, change }) =>
                 Effect.gen(function* () {

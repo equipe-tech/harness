@@ -18,6 +18,7 @@ import { withPreviewUsage } from './preview-recorder.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { projectWork } from './timeline.ts'
+import { emptyRevision } from './workspace-thread-revision.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const thread = (
@@ -237,21 +238,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   background: commands.background,
   GetQuotas: previewAccountUsage,
   revision: (id) =>
-    Effect.succeed({
-      sequence: 0,
-      readSequence: 0,
-      branch: id === dossier.id ? dossierBranch : null,
-      model: null,
-      thinking: null,
-      speed: null,
-      account: null,
-      archivedAt: null,
-      savedTitle: null,
-      projectName: null,
-      pinnedAt: null,
-      live: false,
-      quota: undefined,
-    }),
+    Effect.succeed({ ...emptyRevision, branch: id === dossier.id ? dossierBranch : null }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   GetUsage: previewAccountUsage,
   readWorkspace: () => Effect.succeed({ threads, preview: true }),

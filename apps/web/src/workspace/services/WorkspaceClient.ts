@@ -288,11 +288,7 @@ const followed = <A, B>(
 ): Stream.Stream<A | B, WorkspaceError> =>
   watch.pipe(
     Stream.concat(interrupted),
-    Stream.catchDefect((defect) =>
-      typeof defect === 'string' && defect.startsWith('Unknown request tag')
-        ? unsupported
-        : interrupted,
-    ),
+    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
     Stream.retry(watchRetry),
   )
 

@@ -69,8 +69,6 @@ export const makeClaudeAccountControl = (
 
         const { account: kept } = yield* accounts.retain(pending, account)
 
-        yield* accounts.fresh
-
         return { provider: kept.provider, id: kept.id, label: kept.label }
       })
 
@@ -100,13 +98,13 @@ export const makeClaudeAccountControl = (
     )
 
   const signOut = (id: string) =>
-    accounts.signOut(id).pipe(
-      Effect.andThen(accounts.fresh),
-      Effect.asVoid,
-      Effect.catchTag('PlatformError', (error) =>
-        Effect.fail(unavailable(`Could not sign out of Claude (${error.reason._tag}).`)),
-      ),
-    )
+    accounts
+      .signOut(id)
+      .pipe(
+        Effect.catchTag('PlatformError', (error) =>
+          Effect.fail(unavailable(`Could not sign out of Claude (${error.reason._tag}).`)),
+        ),
+      )
 
   return { provider: 'Claude', signIn, setDefault, signOut }
 }

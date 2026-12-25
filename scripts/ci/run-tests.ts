@@ -2,20 +2,48 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 import { changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
+import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
 
-export const withBundledWorkers = async <A>(
-  run: (workerEnv: Readonly<Record<string, string>>) => Promise<A>,
+type Run<A> = (env: Readonly<Record<string, string>>) => Promise<A>
+
+const temporaryRoot = process.platform === 'darwin' ? '/tmp' : tmpdir()
+
+const outliveInterrupt = () => {
+  console.error('Interrupted. Removing temporary test files.')
+}
+
+export const withTemporaryFiles = async <A>(
+  run: (env: { readonly TMPDIR: string }) => Promise<A>,
 ): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'harness-test-workers-'))
+  const directory = await mkdtemp(join(temporaryRoot, 'harness-test-'))
+
+  process.on('SIGINT', outliveInterrupt)
 
   try {
+    return await run({ TMPDIR: directory })
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(
+      (error: unknown) => {
+        console.error(`Could not remove ${directory}.`, error)
+      },
+    )
+
+    process.off('SIGINT', outliveInterrupt)
+  }
+}
+
+export const withBundledWorkers = <A>(run: Run<A>): Promise<A> =>
+  withTemporaryFiles(async (env) => {
+    const directory = env.TMPDIR
+
     const [databaseBuild, cellBuild] = await Promise.all([
       Bun.build({
         entrypoints: [join(agentLoop, 'database-worker.ts')],
@@ -42,13 +70,11 @@ export const withBundledWorkers = async <A>(
     }
 
     return await run({
+      ...env,
       HARNESS_TEST_DATABASE_WORKER: Bun.pathToFileURL(join(directory, 'database-worker.js')).href,
       HARNESS_TEST_CELL_WORKER: Bun.pathToFileURL(join(directory, 'cell-worker.js')).href,
     })
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
+  })
 
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
@@ -88,14 +114,16 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
 
-  await mkdir(output, { recursive: true })
+  const prepareOutput = async () => {
+    await mkdir(output, { recursive: true })
 
-  await rm(report, { force: true })
+    await rm(report, { force: true })
 
-  await writeFile(
-    join(output, 'selection.txt'),
-    selection.files.map((file) => `${file}\n`).join(''),
-  )
+    await writeFile(
+      join(output, 'selection.txt'),
+      selection.files.map((file) => `${file}\n`).join(''),
+    )
+  }
 
   console.log(`${suite}: ${selection.mode}, ${selection.reason}`)
 
@@ -104,6 +132,8 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
   )
 
   if (files.length === 0) {
+    await prepareOutput()
+
     return 0
   }
 
@@ -113,14 +143,44 @@ const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number>
       extraEnv,
     )
 
-  return suite === 'browser' ? runFiles({}) : withBundledWorkers(runFiles)
+  return withSlotForFiles(files, async () => {
+    await prepareOutput()
+
+    return await (suite === 'browser' ? withTemporaryFiles(runFiles) : withBundledWorkers(runFiles))
+  })
 }
+
+const runDirect = (args: ReadonlyArray<string>) =>
+  withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
+
+const namesFiles = (args: ReadonlyArray<string>) =>
+  parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    strict: false,
+    options: {
+      'coverage-dir': { type: 'string' },
+      'coverage-reporter': { type: 'string' },
+      'max-concurrency': { type: 'string' },
+      preload: { type: 'string', short: 'r' },
+      reporter: { type: 'string' },
+      'reporter-outfile': { type: 'string' },
+      'rerun-each': { type: 'string' },
+      seed: { type: 'string' },
+      'test-name-pattern': { type: 'string', short: 't' },
+      timeout: { type: 'string' },
+    },
+  }).positionals.length > 0
 
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const [first, index, total] = args
 
-  process.exitCode = isSuite(first)
-    ? await runSuite(first, index, total)
-    : await withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
+  if (isSuite(first)) {
+    process.exitCode = await runSuite(first, index, total)
+  } else {
+    process.exitCode = await (namesFiles(args)
+      ? runDirect(args)
+      : withTestSlot(() => runDirect(args)))
+  }
 }

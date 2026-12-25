@@ -25,6 +25,18 @@ export type GitHubReply = {
   readonly failure: GitHubFailure
 }
 
+export const decodedReply = <A>(
+  request: Effect.Effect<GitHubReply, GitHubFailure>,
+  decode: (value: unknown) => Option.Option<A>,
+  part: 'data' | 'body' = 'data',
+) =>
+  Effect.flatMap(request, (reply) =>
+    Option.match(decode(reply[part]), {
+      onNone: () => Effect.fail(reply.failure),
+      onSome: Effect.succeed,
+    }),
+  )
+
 export type GitHubInput = Readonly<Record<string, Schema.Json>>
 
 type Output = { readonly stdout: string; readonly stderr: string; readonly code: number }

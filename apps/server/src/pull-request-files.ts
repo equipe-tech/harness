@@ -1,8 +1,10 @@
 import type { PullRequestTarget } from '@harness/contracts/pull-request'
 import type { DiffFile, DiffFiles } from '@harness/contracts/pull-request-detail'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 import type { GitHubTransport } from './github-graphql.ts'
+import { decodedReply } from './github-graphql.ts'
+import { PageInfo } from './pull-request-query.ts'
 
 const pageSize = 100
 const pageLimit = 3
@@ -29,10 +31,7 @@ const decodeViewed = Schema.decodeUnknownOption(
         changedFiles: Schema.Natural,
         files: Schema.NullOr(
           Schema.Struct({
-            pageInfo: Schema.Struct({
-              hasNextPage: Schema.Boolean,
-              endCursor: Schema.NullOr(Schema.String),
-            }),
+            pageInfo: PageInfo,
             nodes: Schema.Array(
               Schema.Struct({ path: Schema.String, viewerViewedState: Schema.String }),
             ),
@@ -80,30 +79,20 @@ const fileOf = (node: typeof FileNode.Type, viewed: ReadonlySet<string>): DiffFi
 
 export const pullRequestFiles = (transport: GitHubTransport) => {
   const viewedPage = ({ owner, name, number }: PullRequestTarget, after: string | null) =>
-    Effect.gen(function* () {
-      const reply = yield* transport.graphql(viewedQuery, {
-        owner,
-        name,
-        number,
-        ...(after !== null && { after }),
-      })
-
-      const page = decodeViewed(reply.data)
-
-      return Option.isSome(page) ? page.value.repository.pullRequest : yield* reply.failure
-    })
+    decodedReply(
+      transport.graphql(viewedQuery, { owner, name, number, ...(after !== null && { after }) }),
+      decodeViewed,
+    ).pipe(Effect.map(({ repository }) => repository.pullRequest))
 
   const filePage = ({ owner, name, number }: PullRequestTarget, page: number) =>
-    Effect.gen(function* () {
-      const reply = yield* transport.rest(
+    decodedReply(
+      transport.rest(
         'GET',
         `repos/${owner}/${name}/pulls/${number}/files?per_page=${pageSize}&page=${page}`,
-      )
-
-      const files = decodeFiles(reply.body)
-
-      return Option.isSome(files) ? files.value : yield* reply.failure
-    })
+      ),
+      decodeFiles,
+      'body',
+    )
 
   return (target: PullRequestTarget) =>
     Effect.gen(function* () {

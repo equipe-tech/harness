@@ -91,9 +91,7 @@ export const measureSaturation = Effect.fnUntraced(function* (
 
   const plainUsage = processUsage()
 
-  const plainMs = yield* Effect.forEach(Array.from({ length: 5 }), () =>
-    elapsed(plain(interfaceId)),
-  )
+  const plainMs = yield* Effect.replicateEffect(elapsed(plain(interfaceId)), 5)
 
   const plainCpu = plainUsage()
   const baseline = yield* retainedMemory(flush)
