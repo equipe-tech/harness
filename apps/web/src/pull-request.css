@@ -21,79 +21,25 @@
 .composer-pills > .pull-request-badge + .worker-badge {
   margin-inline-start: var(--space-2);
 }
-.page-tone,
-.page-dot,
-.page-verdict,
-.pull-request-facts > [data-tone],
-.reference-mark[data-tone],
-.github-card-state,
-.stack-summary {
+[data-tone] {
   --tone: var(--ink-text-muted);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Ready'] {
+[data-tone='Ready'] {
   --tone: var(--status-ready);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Failed'] {
+[data-tone='Failed'] {
   --tone: var(--status-failed);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Waiting'] {
+[data-tone='Waiting'] {
   --tone: var(--status-waiting);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Running'] {
+[data-tone='Running'] {
   --tone: var(--status-running);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Progress'] {
+[data-tone='Progress'] {
   --tone: var(--status-progress);
 }
-:is(
-  .page-tone,
-  .page-dot,
-  .page-verdict,
-  .stack-summary,
-  .pull-request-facts > span,
-  .reference-mark,
-  .github-card-state
-)[data-tone='Merged'] {
+[data-tone='Merged'] {
   --tone: var(--status-merged);
 }
 .page-dot {
