@@ -125,46 +125,13 @@ export const labeledHistory = (
 
 const validId = /^[a-zA-Z0-9_-]{1,64}$/
 
-const replayIds = (messages: ReadonlyArray<ModelMessage>) => {
-  const ids = new Set(
-    messages.flatMap((message) => {
-      if (message._tag === 'ToolResult') {
-        return [message.toolCallId]
-      }
-
-      if (message._tag !== 'ModelResponse') {
-        return []
-      }
-
-      return message.items.flatMap((item) => (item._tag === 'ToolCall' ? [item.toolCallId] : []))
-    }),
-  )
-
-  const taken = new Set<string>([...ids].filter((id) => validId.test(id)))
-  const rewritten = new Map<ToolCallId, string>()
-
-  for (const id of ids) {
-    if (validId.test(id)) {
-      continue
-    }
-
-    let attempt = 0
-    let alias: string
-
-    do {
-      alias = `toolu_harness_${new Bun.CryptoHasher('sha256')
-        .update(JSON.stringify([id, attempt++]))
+const toWireId = (id: ToolCallId) =>
+  validId.test(id)
+    ? id
+    : `toolu_harness_${new Bun.CryptoHasher('sha256')
+        .update(JSON.stringify([id, 0]))
         .digest('hex')
         .slice(0, 40)}`
-    } while (taken.has(alias))
-
-    taken.add(alias)
-
-    rewritten.set(id, alias)
-  }
-
-  return (id: ToolCallId) => rewritten.get(id) ?? id
-}
 
 export const hasDifferentSigner = (messages: ReadonlyArray<ModelMessage>, model: string) =>
   messages.some(
@@ -189,7 +156,6 @@ const thinkingBlock = (
 const assistantBlocks = (
   items: ReadonlyArray<ResponseItem>,
   model: string | undefined,
-  toWireId: (id: ToolCallId) => string,
   aliases: ToolAliases,
 ) => {
   const blocks: Array<AssistantBlock> = []
@@ -232,7 +198,6 @@ export const structuredHistory = (
   images: RequestImages,
 ) => {
   const frames: Array<ReplayFrame> = []
-  const toWireId = replayIds(messages)
   const unanswered = new Set<string>()
 
   const appendUser = (content: Array<UserBlock>, previousMessage?: ModelMessage) => {
@@ -261,7 +226,7 @@ export const structuredHistory = (
       return true
     }
 
-    const content = assistantBlocks(items, model, toWireId, aliases)
+    const content = assistantBlocks(items, model, aliases)
 
     if (!content || !frames.length || unanswered.size) {
       return false
