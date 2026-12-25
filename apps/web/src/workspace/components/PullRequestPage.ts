@@ -8,8 +8,10 @@ import { stateIcons, stateNames } from '../pull-request-label.ts'
 import { actionFailure } from '../pull-request-page-view.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { age } from '../pull-request-verdict.ts'
+import { ClippedContent } from './ClippedContent.ts'
 import { outbound } from './ExternalLink.ts'
-import { commentForm, pullRequestActivity, remarkBody } from './PullRequestActivity.ts'
+import { remarkBody } from './GitHubMarkdown.ts'
+import { commentForm, pullRequestActivity } from './PullRequestActivity.ts'
 import { verdictControls } from './PullRequestControls.ts'
 import { initial, pullRequestFacts } from './PullRequestFacts.ts'
 import { pullRequestTitle } from './PullRequestMark.ts'
@@ -20,13 +22,23 @@ const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
     .attr('data-state', state)
     .children(icon(h, stateIcons[state]), stateNames[state])
 
-const heading = <M>(h: Html.H<M>, { linked, detail, now }: PageView) => {
+const heading = <M>(
+  h: Html.H<M>,
+  { linked, detail, now, listed }: PageView,
+  { openedList }: PageActions<M>,
+) => {
   const { pullRequest } = linked
   const { name, number, title, url, branch, base } = pullRequest
   const author = detail === null ? undefined : (detail.author ?? 'ghost')
 
   return h.header.class('page-heading').children(
     h.div.class('page-identity').children(
+      listed &&
+        h.button
+          .class(`page-back ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+          .attrs({ type: 'button', 'aria-label': 'All pull requests', title: 'All pull requests' })
+          .on('click', openedList)
+          .children(icon(h, 'chevronLeft')),
       stateChip(h, pullRequest),
       h.a
         .class('page-place truncate')
@@ -76,7 +88,13 @@ const description = <M>(h: Html.H<M>, { detail, id, key }: PageView) =>
     .key('description')
     .class('page-section')
     .attr('aria-label', 'Description')
-    .children(remarkBody(h, id, `pull-request-body-${key}`, detail.body))
+    .children(
+      ClippedContent(h, {
+        key: `description-${key}`,
+        props: {},
+        slots: { content: remarkBody(h, id, `pull-request-body-${key}`, detail.body) },
+      }),
+    )
 
 const loading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
   if (view.detail !== null) {
@@ -110,7 +128,7 @@ export const pullRequestPage = <M>(h: Html.H<M>, view: PageView, actions: PageAc
           h.div
             .class('page-main')
             .children(
-              heading(h, view),
+              heading(h, view, actions),
               view.wide && verdictText(h, view),
               view.wide && status(h, view),
               !view.wide && pullRequestFacts(h, view, actions),

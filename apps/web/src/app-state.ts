@@ -35,6 +35,7 @@ import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { CommandName } from './workspace/composer-commands.ts'
 import { Caret, Trigger } from './workspace/composer-trigger.ts'
+import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
@@ -243,6 +244,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedCommandTab: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
+  ToggledFinished: { list: FinishedList },
   ...pullRequestPageMessages,
   ClosedWorkerTab: {},
   ClosedWorkerPanel: {},

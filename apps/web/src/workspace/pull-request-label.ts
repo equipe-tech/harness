@@ -51,60 +51,29 @@ export const badgeLabel = (badge: PullRequestBadge) => {
     .join(', ')
 }
 
-const activeStatus = (badge: PullRequestBadge) => {
-  const { state, merge, checks, review, blocker, failing, running, passed } = badge
-
-  if (merge === 'Conflict') {
-    return { tone: 'Failed', text: 'Conflicts' } as const
+const attentionStatus = ({ attention, review, failing, blocker }: PullRequestBadge) => {
+  switch (attention) {
+    case 'Conflict':
+      return { tone: 'Failed', text: 'Conflicts' } as const
+    case 'Checks':
+      return { tone: 'Failed', text: `${counted(failing, 'check')} failing` } as const
+    case 'Review':
+      return {
+        tone: 'Waiting',
+        text: review === 'ChangesRequested' ? 'Changes requested' : 'Unresolved comments',
+      } as const
+    case 'Below':
+      return {
+        tone: 'Waiting',
+        text: blocker === null ? 'Blocked below' : `Blocked by #${blocker}`,
+      } as const
+    case null:
+      return undefined
   }
-
-  if (checks === 'Failing') {
-    return { tone: 'Failed', text: `${failing} failing` } as const
-  }
-
-  if (review === 'ChangesRequested') {
-    return { tone: 'Waiting', text: 'Changes requested' } as const
-  }
-
-  if (state === 'Draft') {
-    return { tone: 'Quiet', text: 'Draft' } as const
-  }
-
-  if (blocker !== null) {
-    return { tone: 'Failed', text: `Blocked by #${blocker}` } as const
-  }
-
-  if (merge === 'Behind') {
-    return { tone: 'Waiting', text: 'Behind base' } as const
-  }
-
-  if (checks === 'Pending') {
-    return { tone: 'Running', text: `${running} running` } as const
-  }
-
-  if (review === 'Required') {
-    return { tone: 'Waiting', text: 'Review required' } as const
-  }
-
-  return {
-    tone: 'Ready',
-    text: passed === 0 ? 'Open' : `${counted(passed, 'check')} passed`,
-  } as const
 }
 
-export const badgeStatus = (badge: PullRequestBadge) => {
-  if (badge.stale) {
-    return { tone: 'Quiet', text: 'Not updated' } as const
-  }
-
-  if (badge.state === 'Merged') {
-    return { tone: 'Merged', text: 'Merged' } as const
-  }
-
-  return badge.state === 'Closed'
-    ? ({ tone: 'Failed', text: 'Closed' } as const)
-    : activeStatus(badge)
-}
+export const badgeAttention = (badge: PullRequestBadge) =>
+  badge.stale ? undefined : attentionStatus(badge)
 
 export const holdText = (
   { reason, until }: PullRequestHold,

@@ -40,6 +40,7 @@ export const PullRequestPage = Schema.Struct({
   reveal: DiffReveal,
   rows: Schema.Record(Schema.String, Schema.Natural),
   folds: Schema.Record(Schema.String, Schema.Boolean),
+  entries: Schema.Record(Schema.String, Schema.Boolean),
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
@@ -60,6 +61,7 @@ const unopenedPage = {
   file: null,
   rows: {},
   folds: {},
+  entries: {},
   collapsed: {},
   folders: {},
   selection: null,
@@ -86,6 +88,23 @@ export const openedPage = (
   ...page,
   ...unopenedPage,
   shown,
+})
+
+export const entryOpen = ({ entries }: PullRequestPage, id: string) => entries[id] === true
+
+export const toggledEntry = (
+  page: PullRequestPage,
+  id: string,
+  open: boolean,
+): PullRequestPage => ({
+  ...page,
+  entries: { ...page.entries, [id]: open },
+  reply: !open && page.reply === id ? null : page.reply,
+})
+
+export const openedReply = (page: PullRequestPage, id: string | null): PullRequestPage => ({
+  ...(id === null ? page : toggledEntry(page, id, true)),
+  reply: id,
 })
 
 export const commentSlot = (key: string) => `comment:${key}`

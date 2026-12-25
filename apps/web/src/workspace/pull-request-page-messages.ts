@@ -34,6 +34,7 @@ export const pullRequestPageMessages = {
   },
   ClearedDiffSelection: {},
   ToggledGitHubPost: {},
+  ToggledActivityEntry: { entry: Schema.String, open: Schema.Boolean },
   OpenedReply: { conversation: Schema.NullOr(Schema.String) },
   EditedPageText: { slot: Schema.String, text: Schema.String },
   RequestedPullRequestChange: {

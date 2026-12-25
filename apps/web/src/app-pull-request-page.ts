@@ -17,6 +17,7 @@ import {
   lineSlot,
   markedViewed,
   openedPage,
+  openedReply,
   revealedFile,
   rowsOf,
   selectedLines,
@@ -24,6 +25,7 @@ import {
   settledChange,
   settledViewed,
   startedChange,
+  toggledEntry,
   withoutText,
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
@@ -310,9 +312,12 @@ export const pullRequestPageUpdates = {
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
     paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),
   ),
+  ToggledActivityEntry: AppDef.update('ToggledActivityEntry', ($, { entry, open }) =>
+    paged($, (page) => toggledEntry(page, entry, open)),
+  ),
   OpenedReply: AppDef.update('OpenedReply', ($, { conversation }) =>
     $.combine(
-      ($) => paged($, (page) => ({ ...page, reply: conversation })),
+      ($) => paged($, (page) => openedReply(page, conversation)),
       ($) =>
         conversation === null
           ? $.model

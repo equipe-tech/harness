@@ -16,17 +16,19 @@ import { threadStatus } from '#components/ThreadStatus'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
+import { foldFinished } from '../finished-fold.ts'
+import type { FinishedList } from '../finished-fold.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
 import { isActiveWorker, panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
-import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
+import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
-import { workerIdentity } from './WorkerIdentity.ts'
+import { identityText, workerIdentity } from './WorkerIdentity.ts'
 
 type Status = ThreadSummary['status']
 
@@ -36,6 +38,7 @@ export type WorkerActions<M> = {
   readonly toggledTray: M
   readonly openedWorker: (id: ThreadId) => M
   readonly openedOverview: M
+  readonly toggledFinished: (list: FinishedList) => M
   readonly openedCommand: (target: CommandTarget) => M
   readonly toggledCommands: M
   readonly closedCommand: M
@@ -140,6 +143,9 @@ const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
   return age === undefined ? undefined : `Last active ${age} ago`
 }
 
+const workerFinishedAt = ({ status, lastActivityAt }: ThreadSummary) =>
+  status === 'Done' || status === 'Idle' ? (lastActivityAt ?? 0) : undefined
+
 const workerRow = <M>(
   h: Html.H<M>,
   worker: ThreadSummary,
@@ -155,7 +161,11 @@ const workerRow = <M>(
       time,
       current,
       open,
-      identity: profile && workerIdentity(h, worker.provider, profile),
+      hint: profile && `${worker.title}\n${identityText(profile)}`,
+      identity:
+        profile &&
+        workerFinishedAt(worker) === undefined &&
+        workerIdentity(h, worker.provider, profile),
     }),
   )
 
@@ -256,35 +266,45 @@ const activityTab = <M>(
         .children(icon(h, 'close')),
     )
 
-const overview = <M, R>(
+const workerOverview = <M, R>(
   h: Html.H<M>,
-  { workers, profiles, list, panel, now, markRead, environment }: PanelView<M, R>,
+  { workers, profiles, panel, now }: PanelView<M, R>,
   actions: WorkerActions<M>,
-) =>
-  h.div
+) => {
+  const expanded = panel.unfolded.includes('Workers')
+  const { shown, folded } = foldFinished(workers, workerFinishedAt, expanded)
+
+  return h.section
+    .attr('aria-label', 'All workers')
+    .children(
+      overviewHeading(h, 'Workers', workers.length),
+      h.ul(
+        shown.map((worker) =>
+          workerRow(
+            h,
+            worker,
+            workerAge(worker, now),
+            false,
+            actions.openedWorker(worker.id),
+            profiles.get(worker.id),
+          ),
+        ),
+      ),
+      finishedToggle(h, folded, expanded, actions.toggledFinished('Workers')),
+    )
+}
+
+const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActions<M>) => {
+  const { workers, list, panel, now, markRead, environment } = view
+
+  return h.div
     .class('worker-overview')
     .children(
       environment,
-      (workers.length > 0 || !list?.commands.length) &&
-        h.section
-          .attr('aria-label', 'All workers')
-          .children(
-            overviewHeading(h, 'Workers', workers.length),
-            h.ul(
-              workers.map((worker) =>
-                workerRow(
-                  h,
-                  worker,
-                  workerAge(worker, now),
-                  false,
-                  actions.openedWorker(worker.id),
-                  profiles.get(worker.id),
-                ),
-              ),
-            ),
-          ),
+      workers.length > 0 && workerOverview(h, view, actions),
       list && commandOverview(h, { list, panel, now, live: markRead }, actions),
     )
+}
 
 type PanelView<M, R> = {
   readonly id: ThreadId

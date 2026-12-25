@@ -6,6 +6,8 @@ import type { Tone, Verdict } from './pull-request-verdict.ts'
 
 type LayerStatus = { readonly tone: Tone; readonly text: string }
 
+const behindBase: LayerStatus = { tone: 'Waiting', text: 'Behind base' }
+
 const openStatus = ({ merge, checks, review, unresolved }: PullRequestLayer): LayerStatus => {
   if (merge === 'Conflict') {
     return { tone: 'Failed', text: 'Conflicts' }
@@ -24,7 +26,7 @@ const openStatus = ({ merge, checks, review, unresolved }: PullRequestLayer): La
   }
 
   if (merge === 'Behind') {
-    return { tone: 'Waiting', text: 'Behind base' }
+    return behindBase
   }
 
   if (checks === 'Pending') {
@@ -36,16 +38,7 @@ const openStatus = ({ merge, checks, review, unresolved }: PullRequestLayer): La
     : { tone: 'Ready', text: 'Ready' }
 }
 
-export const layerStatus = (
-  { pullRequest, restack }: LinkedPullRequest,
-  layer: PullRequestLayer,
-): LayerStatus => {
-  if (layer.number === pullRequest.number) {
-    return restack === null
-      ? { tone: 'Quiet', text: 'Viewing' }
-      : { tone: 'Waiting', text: 'Behind base' }
-  }
-
+const ownStatus = (layer: PullRequestLayer): LayerStatus => {
   switch (layer.state) {
     case 'Draft':
       return { tone: 'Quiet', text: 'Draft' }
@@ -56,6 +49,28 @@ export const layerStatus = (
     default:
       return openStatus(layer)
   }
+}
+
+export const layerStatus = (
+  { pullRequest, restack }: LinkedPullRequest,
+  layer: PullRequestLayer,
+): LayerStatus => {
+  if (layer.number !== pullRequest.number) {
+    return ownStatus(layer)
+  }
+
+  return restack === null ? { tone: 'Quiet', text: 'Viewing' } : behindBase
+}
+
+export const listedStatus = (
+  { pullRequest, restack }: LinkedPullRequest,
+  layer: PullRequestLayer,
+): LayerStatus => {
+  const status = ownStatus(layer)
+
+  return layer.number === pullRequest.number && restack !== null && status.tone !== 'Failed'
+    ? behindBase
+    : status
 }
 
 export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdict) => {

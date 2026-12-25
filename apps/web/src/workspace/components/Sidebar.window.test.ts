@@ -148,12 +148,12 @@ test('bounds the narrow sidebar and keeps the focused thread, its neighbors and 
   expect(await waitFor(page, `${row(238)}.ariaCurrent === 'true'`)).toBe(true)
 })
 
-test('keeps the scroll extent and reaches the end when active rows are taller than idle ones', async () => {
+test('gives active and idle rows one height and keeps the scroll extent to the end', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-active>' })
 
   expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
 
-  expect(await page.evaluate(`[${row(0)}.offsetHeight, ${row(1)}.offsetHeight]`)).toEqual([48, 32])
+  expect(await page.evaluate(`[${row(0)}.offsetHeight, ${row(1)}.offsetHeight]`)).toEqual([48, 48])
 
   const extent = await page.evaluate(`${sidebar}.scrollHeight`)
 

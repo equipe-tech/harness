@@ -18,7 +18,7 @@ import { selectableThread } from '../sidebar-selection.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
 import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
-import { threadRowDetail } from '../thread-row-detail.ts'
+import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
@@ -350,7 +350,7 @@ const listedRow = <M>(
 
   const described = [
     thread.projectName,
-    threadRowDetail(thread, null) ?? threadStatusLabel.Idle,
+    (tree ? detail : threadRowDetail(thread, null)) ?? threadStatusLabel.Idle,
     lifecycleLabel(thread),
     badge && badgeLabel(badge),
   ]
@@ -388,7 +388,7 @@ const secondLine = (
   thread: ThreadSummary,
   { inboxTexts, sidebarNow }: ThreadRowState,
   tree: boolean,
-) => inboxTexts?.[thread.id] ?? (tree ? threadRowDetail(thread, sidebarNow) : null)
+) => inboxTexts?.[thread.id] ?? (tree ? projectRowDetail(thread, sidebarNow) : null)
 
 export const threadRow = <M>(
   h: Html.H<M>,
@@ -409,7 +409,7 @@ export const threadRow = <M>(
         state.dragProjects?.has(thread.project),
         state.selected === thread.id,
         pickState(thread, state.selection),
-        rowAge(thread, state.sidebarNow),
+        tree ? null : rowAge(thread, state.sidebarNow),
         secondLine(thread, state, tree),
         state.threadMenu?.id === thread.id ? state.threadMenu : null,
         state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,

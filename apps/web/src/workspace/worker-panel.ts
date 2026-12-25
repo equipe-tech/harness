@@ -3,13 +3,14 @@ import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/
 import { Schema } from 'effect'
 
 import { CommandTarget } from './background-commands.ts'
+import { FinishedList } from './finished-fold.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
 
 export const overlaidPanelQuery = '(max-width: 1020px)'
 
-export const PullRequestView = Schema.Literals(['PullRequest', 'Changes'])
+export const PullRequestView = Schema.Literals(['Pulls', 'PullRequest', 'Changes'])
 
 export const WorkerPanel = Schema.Struct({
   tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
@@ -20,6 +21,7 @@ export const WorkerPanel = Schema.Struct({
   maximized: Schema.Boolean,
   width: Schema.Number,
   splitDiff: Schema.Boolean,
+  unfolded: Schema.Array(FinishedList),
   resize: Schema.NullOr(WidthDrag),
 })
 
@@ -34,6 +36,7 @@ export const closedWorkerPanel: WorkerPanel = {
   maximized: false,
   width: 420,
   splitDiff: true,
+  unfolded: [],
   resize: null,
 }
 
@@ -57,13 +60,20 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   view: 'Overview',
 })
 
+export const toggledFinished = (panel: WorkerPanel, list: FinishedList): WorkerPanel => ({
+  ...panel,
+  unfolded: panel.unfolded.includes(list)
+    ? panel.unfolded.filter((entry) => entry !== list)
+    : [...panel.unfolded, list],
+})
+
 export const openedPullRequestView = (
   panel: WorkerPanel,
   view: typeof PullRequestView.Type,
 ): WorkerPanel => ({ ...panel, tray: null, open: true, view })
 
 export const showsPullRequest = ({ open, view }: WorkerPanel) =>
-  open && (view === 'PullRequest' || view === 'Changes')
+  open && (view === 'Pulls' || view === 'PullRequest' || view === 'Changes')
 
 export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
   ...panel,

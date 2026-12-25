@@ -72,9 +72,9 @@ const open = HtmlLocator.role('button', { name: 'Notes' })
 const select = HtmlLocator.role('button', { name: 'Select Notes' })
 const menu = 'thread-menu-notes'
 
-test('writes out what an active row is doing and leaves an idle row on one line', () => {
+test('gives every project row a second line with its state or last activity', () => {
   const detail = Locator.className('thread-detail')
-  const scene = HtmlScene.start(Row, { thread, selection: null }).expect(detail).toBeAbsent()
+  const scene = HtmlScene.start(Row, { thread, selection: null }).expect(detail).toHaveText('Idle')
 
   const rows: ReadonlyArray<readonly [Partial<ThreadSummary>, string]> = [
     [
@@ -98,6 +98,8 @@ test('writes out what an active row is doing and leaves an idle row on one line'
       'Paused · usage limit reached',
     ],
     [{ status: 'Done' }, 'Finished'],
+    [{ status: 'Done', lastActivityAt: 120_000 }, 'Finished · 3m'],
+    [{ status: 'Idle', lastActivityAt: 120_000 }, '3m ago'],
   ]
 
   for (const [change, text] of rows) {

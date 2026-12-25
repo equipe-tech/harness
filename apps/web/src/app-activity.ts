@@ -8,12 +8,13 @@ import { commandTray } from './workspace/components/BackgroundCommands.ts'
 import { composerPullRequest } from './workspace/components/PullRequestMark.ts'
 import { commandBadge, workerBadge, workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
-import { isActiveWorker } from './workspace/worker-panel.ts'
+import { isActiveWorker, showsPullRequest } from './workspace/worker-panel.ts'
 
 export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   toggledTray: AppMessage.ToggledWorkerTray(),
   openedWorker: (id) => AppMessage.OpenedWorker({ id }),
   openedOverview: AppMessage.OpenedWorkerOverview(),
+  toggledFinished: (list) => AppMessage.ToggledFinished({ list }),
   openedCommand: (target) => AppMessage.OpenedCommand({ target }),
   closedCommand: AppMessage.ClosedCommandTab(),
   deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),
@@ -48,7 +49,8 @@ const commandSlots = (h: H, thread: ThreadDetail, state: AppModel, live: boolean
 }
 
 const pullRequestPill = (h: H, { id, coordinator }: ThreadDetail, state: AppModel) => {
-  const badge = coordinator === undefined ? state.pullRequestBadges[id] : undefined
+  const hidden = coordinator !== undefined || showsPullRequest(state.workerPanel)
+  const badge = hidden ? undefined : state.pullRequestBadges[id]
 
   return (
     badge &&

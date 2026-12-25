@@ -80,7 +80,8 @@ const alertsHeight = (list: HTMLElement, row: number, detail: number) => {
   for (const alert of list.querySelectorAll('[role=alert]')) {
     const item = alert.parentElement
     const height = item?.getBoundingClientRect().height ?? row
-    const expected = item?.querySelector('[data-detail]') ? row + detail : row
+    const detailed = item?.closest('.tree-row') ?? item?.querySelector('[data-detail]')
+    const expected = detailed ? row + detail : row
 
     extra += Math.max(0, height - expected)
   }

@@ -19,7 +19,7 @@ import { PanelWidth } from './workspace/components/Workers.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
-import { commentSlot, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
+import { commentSlot, entryOpen, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import { commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
 
 const id = ThreadId.make('alpha')
@@ -148,6 +148,51 @@ const changes = (value = environment()) => {
 
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 
+test('groups a stack in the pull request list and opens an entry from it', () => {
+  const list = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull requests' }))
+  const pulls = Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 3' }))
+
+  const pullRequests = [
+    linked({ stack }),
+    linked({ number: 227, stack: { ...stack, position: 1 } }, { current: false }),
+    linked({ number: 90, state: 'Merged' }, { source: 'Manual', current: false }),
+  ]
+
+  const view = HtmlScene.start(AppNoDeps, { selected: id })
+    .mounted(RailWidth)
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .expectMount(
+      ChipEditor({
+        value: emptyMessage,
+        readOnly: false,
+        acceptsImages: false,
+        autofocus: true,
+      }),
+    )
+
+  view
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+    .click(pulls)
+    .expect(Locator.inside(list, HtmlLocator.role('listitem')))
+    .toHaveCount(4)
+    .expect(Locator.inside(list, Locator.text('Checks failing')))
+    .toExist()
+    .click(Locator.inside(list, Locator.text('Layer 90')))
+    .loaded('pullRequestDetail', detailOf({ number: 90 }))
+    .expect(Locator.inside(panel, Locator.text('Body of 90')))
+    .toExist()
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'All pull requests' })))
+    .expect(list)
+    .toExist()
+})
+
+const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })
+
 test('swaps to the blocking layer and never shows the previous detail', () => {
   const view = HtmlScene.start(AppNoDeps, { selected: id })
     .mounted(RailWidth)
@@ -168,11 +213,13 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badgeOf],
+        badges: [{ ...badgeOf, attention: 'Below', blocker: 227, stack: { position: 3, size: 3 } }],
       }),
     )
-    .click(HtmlLocator.role('button', { name: 'Open pull request #236: 3 checks passed' }))
+    .click(pill)
     .expectMount(PanelWidth({ width: 420 }))
+    .expect(pill)
+    .toBeAbsent()
     .subscription('thread-environment:"alpha",0,0', received())
     .loaded('pullRequestDetail', detailOf({ stack }))
     .expect(Locator.inside(panel, Locator.text('Body of 236')))
@@ -183,6 +230,24 @@ test('swaps to the blocking layer and never shows the previous detail', () => {
     .loaded('pullRequestDetail', detailOf({ number: 227 }))
     .expect(Locator.inside(panel, Locator.text('Body of 227')))
     .toExist()
+})
+
+test('opens a folded conversation to reply and drops the reply when it folds again', () => {
+  const view = page().send(AppMessage.OpenedReply({ conversation: 'PRRT_1' }))
+
+  view.resolve(HtmlCommand.Focus, { found: true })
+
+  expect(entryOpen(view.model.pullRequests.page, 'PRRT_1')).toBe(true)
+
+  view
+    .send(AppMessage.EditedPageText({ slot: 'reply:PRRT_1', text: 'Done' }))
+    .send(AppMessage.ToggledActivityEntry({ entry: 'PRRT_1', open: false }))
+
+  expect(entryOpen(view.model.pullRequests.page, 'PRRT_1')).toBe(false)
+
+  expect(view.model.pullRequests.page.reply).toBeNull()
+
+  expect(view.model.pullRequests.page.texts['reply:PRRT_1']).toBe('Done')
 })
 
 test('keeps a comment that GitHub refused and clears it once it is posted', () => {

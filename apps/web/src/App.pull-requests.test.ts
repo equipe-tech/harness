@@ -176,7 +176,7 @@ test('keeps a changed-file list and the sync state', () => {
   const view = opened().subscription(environmentKey, received(environment({ changes })))
 
   view
-    .expect(Locator.inside(panel, Locator.text('1 file')))
+    .expect(Locator.inside(panel, Locator.text('1 uncommitted file')))
     .toExist()
     .expect(Locator.inside(panel, Locator.text('src/parser.ts')))
     .toExist()

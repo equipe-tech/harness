@@ -2,7 +2,6 @@ import type { CheckoutChanges, ThreadEnvironment } from '@harness/contracts/pull
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
 
 import { counted } from '../count-label.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -27,17 +26,12 @@ const fileStates: Record<
   Conflicted: { letter: '!', label: 'Conflicted' },
 }
 
-const row = <M>(h: Html.H<M>, name: IconName, text: string, title?: string) =>
-  h.div
-    .class('environment-row')
-    .children(icon(h, name), h.span.class('truncate').attr('title', title).children(text))
-
-const checkoutRow = <M>(h: Html.H<M>, environment: ThreadEnvironment | null) => {
+const checkoutName = (environment: ThreadEnvironment | null) => {
   if (environment === null) {
-    return row(h, 'worktree', '…')
+    return '…'
   }
 
-  return environment.worktree ? row(h, 'worktree', 'Worktree') : row(h, 'screen', 'Main checkout')
+  return environment.worktree ? 'Worktree' : 'Main checkout'
 }
 
 export const locationSection = <M>(h: Html.H<M>, { project, branch, environment }: Location) => {
@@ -47,8 +41,14 @@ export const locationSection = <M>(h: Html.H<M>, { project, branch, environment 
     .class('environment-section')
     .attr('aria-label', 'Location')
     .children(
-      row(h, 'folder', project, environment?.cwd),
-      checkoutRow(h, environment),
+      h.div
+        .class('environment-row')
+        .attr('title', environment?.cwd)
+        .children(
+          icon(h, 'folder'),
+          h.span.class('environment-project truncate').children(project),
+          h.span.class('environment-aside').children(checkoutName(environment)),
+        ),
       h.div.class('environment-row').children(
         icon(h, 'branch'),
         h.span
@@ -66,7 +66,9 @@ export const locationSection = <M>(h: Html.H<M>, { project, branch, environment 
 
 const changedFiles = <M>(h: Html.H<M>, changes: CheckoutChanges) => {
   if (changes.total === 0) {
-    return h.p.class('environment-note').children('No uncommitted changes')
+    return h.div
+      .class('environment-row environment-clean')
+      .children(icon(h, 'check'), h.span.children('No uncommitted changes'))
   }
 
   const shown = changes.files.slice(0, fileLimit)
@@ -77,7 +79,7 @@ const changedFiles = <M>(h: Html.H<M>, changes: CheckoutChanges) => {
     .children(
       h.summary.children(
         icon(h, 'chevronRight'),
-        h.span.children(counted(changes.total, 'file')),
+        h.span.children(counted(changes.total, 'uncommitted file')),
         h.span.class('diff-added').children(`+${changes.additions}`),
         h.span.class('diff-removed').children(`-${changes.deletions}`),
       ),
@@ -101,12 +103,24 @@ const changedFiles = <M>(h: Html.H<M>, changes: CheckoutChanges) => {
     )
 }
 
-const syncNotes = <M>(h: Html.H<M>, { published, ahead, behind }: CheckoutChanges) =>
-  [
+const syncNotes = <M>(h: Html.H<M>, { published, ahead, behind }: CheckoutChanges) => {
+  const notes = [
     !published && 'Not published',
     ahead > 0 && `${counted(ahead, 'commit')} to push`,
     behind > 0 && `${counted(behind, 'commit')} behind`,
-  ].map((note) => note !== false && h.p.key(note).class('environment-note').children(note))
+  ].filter((note) => note !== false)
+
+  return (
+    notes.length > 0 &&
+    h.div
+      .key('sync')
+      .class('environment-row environment-sync')
+      .children(
+        icon(h, 'commit'),
+        notes.map((note) => h.span.key(note).children(note)),
+      )
+  )
+}
 
 export const changesSection = <M>(h: Html.H<M>, environment: ThreadEnvironment | null) => {
   const changes = environment?.changes ?? null
@@ -123,9 +137,8 @@ export const changesSection = <M>(h: Html.H<M>, environment: ThreadEnvironment |
     .class('environment-section')
     .attr('aria-label', 'Changes')
     .children(
-      h.h2.children('Changes'),
       changes === null
         ? h.p.class('environment-note').children('Checking changes…')
-        : [changedFiles(h, changes), ...syncNotes(h, changes)],
+        : [changedFiles(h, changes), syncNotes(h, changes)],
     )
 }

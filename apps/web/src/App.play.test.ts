@@ -1089,7 +1089,7 @@ test('opens the thread model picker from its toolbar selector', async () => {
 
 test('updates sidebar row ages while the workspace list stays unchanged', async () => {
   const active = { ...snapshot, status: 'Idle' as const, lastActivityAt: 100_000 }
-  const age = Locator.className('row-age')
+  const age = Locator.className('thread-detail')
 
   await Effect.gen(function* () {
     yield* TestClock.setTime(105_000)
@@ -1102,11 +1102,11 @@ test('updates sidebar row ages while the workspace list stays unchanged', async 
       { selected: id },
     )
 
-    yield* play.expect(age).toHaveText('5s')
+    yield* play.expect(age).toHaveText('5s ago')
 
     yield* TestClock.adjust('2 seconds')
 
-    yield* play.expect(age).toHaveText('7s')
+    yield* play.expect(age).toHaveText('7s ago')
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
@@ -1230,7 +1230,9 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* Deferred.succeed(pushed, { threads: [created, snapshot], preview: false })
 
-    yield* play.expect(Locator.and(row, Locator.attr('aria-current', 'true'))).toHaveText(title)
+    const current = Locator.and(row, Locator.attr('aria-current', 'true'))
+
+    yield* play.expect(Locator.inside(current, Locator.className('thread-title'))).toHaveText(title)
   }).pipe(
     Effect.scoped,
     Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),

@@ -110,6 +110,7 @@ import {
   closedPanel,
   closedCommandTab,
   openedOverview,
+  toggledFinished,
   openedWorker,
 } from './workspace/worker-panel.ts'
 
@@ -345,6 +346,8 @@ export const AppNoDeps = AppDef.make({
       }),
     ClosedCommandTab: ($) => $.evolve({ workerPanel: closedCommandTab }),
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
+    ToggledFinished: ($, { list }) =>
+      $.evolve({ workerPanel: (panel) => toggledFinished(panel, list) }),
     OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
     ClosedWorkerTab: ($) =>
       $.evolve({

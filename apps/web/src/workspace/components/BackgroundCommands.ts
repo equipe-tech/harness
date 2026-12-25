@@ -15,8 +15,9 @@ import {
   targetOf,
 } from '../background-commands.ts'
 import type { CommandList, CommandSummary } from '../background-commands.ts'
+import { foldFinished } from '../finished-fold.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
-import { activityRow, overviewHeading, trayHeading } from './ActivityRow.ts'
+import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { BackgroundLogView } from './BackgroundLogView.ts'
 import type { WorkerActions } from './Workers.ts'
 
@@ -104,7 +105,7 @@ export const commandTray = <M>(
     )
 
 export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: WorkerActions<M>) => {
-  const { list } = view
+  const { list, panel } = view
 
   if (list.failed) {
     return h.div
@@ -124,11 +125,23 @@ export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: Worker
     (a, b) => (b.finishedAt ?? Number.MAX_SAFE_INTEGER) - (a.finishedAt ?? Number.MAX_SAFE_INTEGER),
   )
 
+  const expanded = panel.unfolded.includes('Commands')
+
+  const { shown, folded } = foldFinished(
+    rows,
+    ({ finishedAt }) => finishedAt ?? undefined,
+    expanded,
+  )
+
   return (
     rows.length > 0 &&
     h.section
       .attr('aria-label', 'Background commands')
-      .children(overviewHeading(h, 'Commands', rows.length), commandRows(h, view, rows, actions))
+      .children(
+        overviewHeading(h, 'Commands', rows.length),
+        commandRows(h, view, shown, actions),
+        finishedToggle(h, folded, expanded, actions.toggledFinished('Commands')),
+      )
   )
 }
 

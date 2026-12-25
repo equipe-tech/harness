@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestBadge } from '@harness/contracts/pull-request'
 
-import { badgeDot, badgeLabel, holdText } from './pull-request-label.ts'
+import { badgeAttention, badgeDot, badgeLabel, holdText } from './pull-request-label.ts'
 
 const badge = (change: Partial<PullRequestBadge> = {}): PullRequestBadge => ({
   id: ThreadId.make('alpha'),
@@ -39,6 +39,18 @@ test.each([
 ])('says the badge in words: %#', (input, label, dot) => {
   expect(badgeLabel(input)).toBe(label)
   expect(badgeDot(input)).toBe(dot)
+})
+
+test.each([
+  [badge({ checks: 'Pending', review: 'Required', running: 2 }), undefined],
+  [badge({ attention: 'Conflict', merge: 'Conflict', stale: true }), undefined],
+  [badge({ attention: 'Conflict', merge: 'Conflict' }), 'Conflicts'],
+  [badge({ attention: 'Checks', checks: 'Failing', failing: 2 }), '2 checks failing'],
+  [badge({ attention: 'Review', review: 'ChangesRequested' }), 'Changes requested'],
+  [badge({ attention: 'Review', passed: 3 }), 'Unresolved comments'],
+  [badge({ attention: 'Below', blocker: 227 }), 'Blocked by #227'],
+])('asks for attention only with a reason to act: %#', (input, text) => {
+  expect(badgeAttention(input)?.text).toBe(text)
 })
 
 const time = (at: number) =>
