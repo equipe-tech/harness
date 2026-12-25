@@ -39,7 +39,7 @@ test('restoring New chat resumes only the unfinished image and sends both attach
     ...newChatProps,
     draft: { ...draft, images: [first, DraftImage.Uploading(second)] },
   })
-    .loaded('newChat', fixtureChoices)
+    .loaded('newChat', { ...fixtureChoices, models: [] })
     .loaded('checkout', fixtureCheckout)
 
   story.expectExact(UploadImage)
