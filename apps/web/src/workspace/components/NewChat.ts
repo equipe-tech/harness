@@ -85,7 +85,7 @@ import {
   composerFrame,
   composerImages,
   composerToolbar,
-  fieldDrop,
+  acceptedImages,
   sendButton,
 } from './Composer.ts'
 import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
@@ -311,7 +311,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
             NewChatMessage.EditedDraft({ message, caret, rejected }),
           moved: (caret) => NewChatMessage.MovedCaret({ caret }),
           submit,
-          drop: fieldDrop(images),
+          images: acceptedImages(images),
           drawer: fieldDrawer(h, drawer),
           autofocusKey: 'new-chat',
         }),

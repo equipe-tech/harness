@@ -26,7 +26,7 @@ export const retainedEditor = (h: H, thread: ThreadDetail, state: AppModel) => {
         edit: (message, caret) => AppMessage.EditedDraft({ id, message, caret }),
         moved: (caret) => AppMessage.MovedCaret({ id, caret }),
         submit: undefined,
-        drop: undefined,
+        images: undefined,
         drawer: undefined,
         autofocusKey: id,
       }),
