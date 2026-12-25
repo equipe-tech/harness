@@ -17,6 +17,7 @@ import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
+import { staleSelectionMenu } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
@@ -105,6 +106,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   quotaAlertSubscription(queries.workspace, model),
   desktopUpdateSubscription(),
   attentionSubscription({ model, props, queries }),
+  staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),

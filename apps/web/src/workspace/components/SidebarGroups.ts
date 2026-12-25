@@ -9,14 +9,18 @@ import { inputClass } from '#components/Input'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
-import { bulkTargets } from '../bulk-threads.ts'
-import { showsLifecycleLine, visibleLifecycleBatch } from '../lifecycle-actions.ts'
+import {
+  selectionBusy,
+  selectionMenuKey,
+  selectionPlans,
+  showsLifecyclePanel,
+} from '../selection-actions.ts'
 import { validGroupName } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { bulkThreadReport } from './BulkThreads.ts'
 import { lifecyclePanel } from './LifecyclePanel.ts'
-import { selectionBar, selectionMenuOpen } from './SelectionBar.ts'
+import { selectionBar } from './SelectionBar.ts'
 import { panelButton } from './SidebarPanel.ts'
 
 const confirmActions = (h: H, label: string, disabled: boolean, cancelDisabled: boolean) =>
@@ -193,24 +197,14 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
     )
 }
 
-const shownLifecycle = (model: AppModel) => {
-  const batch = visibleLifecycleBatch(model)
-
-  return batch !== null && !showsLifecycleLine(batch)
-}
-
-const changing = ({ bulkThreads, groupEditor: editor, groupPending }: AppModel) =>
-  bulkThreads !== null || editor !== null || groupPending
-
 export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
   if (workspace.preview) {
     return {}
   }
 
   const { selection, groupMenu } = model
-  const lifecycle = shownLifecycle(model)
-  const busy = lifecycle || changing(model)
-  const plans = selection && !busy ? bulkTargets(workspace, model, selection) : null
+  const busy = selectionBusy(model)
+  const plans = selectionPlans(workspace, model)
   const unavailable = selection !== null && !busy && plans === null
 
   return {
@@ -220,10 +214,10 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
         : selectionBar(h, workspace, {
             selection,
             plans,
-            menuOpen: selectionMenuOpen(groupMenu),
+            menuOpen: groupMenu === selectionMenuKey,
             busy,
           }),
-    panel: lifecycle
+    panel: showsLifecyclePanel(model)
       ? lifecyclePanel(h, model, workspace)
       : groupPanel(h, model, workspace, unavailable),
   }

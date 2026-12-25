@@ -9,6 +9,7 @@ import { AppMessage } from '../../app-state.ts'
 import { bulkLabels, eligibleCount } from '../bulk-threads.ts'
 import type { BulkAction, BulkPlan } from '../bulk-threads.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
+import { selectionMenuKey } from '../selection-actions.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
@@ -23,10 +24,6 @@ type Selected = {
   readonly menuOpen: boolean
   readonly busy: boolean
 }
-
-const menuKey = 'selection-options'
-
-export const selectionMenuOpen = (groupMenu: string | null) => groupMenu === menuKey
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
@@ -132,13 +129,13 @@ const actions = (h: H, choices: ReadonlyArray<SelectionChoice>, menuOpen: boolea
       .children(icon(h, glyph))
   }),
   choiceMenu(h, {
-    key: menuKey,
+    key: selectionMenuKey,
     open: menuOpen,
     label: 'Selection options',
     look: control,
     content: icon(h, 'more'),
     choices,
-    changed: (open) => AppMessage.ChangedGroupMenu({ key: menuKey, open }),
+    changed: (open) => AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open }),
   }),
 ]
 
