@@ -1,3 +1,4 @@
+import { spawnGit } from '@harness/thread-runtime/git-executable'
 import { Effect } from 'effect'
 
 import { GitFailure } from './git-checkout.ts'
@@ -7,15 +8,15 @@ const timeLimit = '10 seconds'
 const stopGrace = 1000
 const withoutIndexWrites = ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false']
 
-const spawnGit = (cwd: string, args: ReadonlyArray<string>) =>
-  Bun.spawn(['git', ...withoutIndexWrites, ...args], {
+const startRead = (cwd: string, args: ReadonlyArray<string>) =>
+  spawnGit([...withoutIndexWrites, ...args], {
     cwd,
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
   })
 
-const collect = async (child: ReturnType<typeof spawnGit>) => {
+const collect = async (child: ReturnType<typeof startRead>) => {
   const chunks: Array<Uint8Array> = []
   let size = 0
 
@@ -32,7 +33,7 @@ const collect = async (child: ReturnType<typeof spawnGit>) => {
   return { code: await child.exited, stdout: Buffer.concat(chunks).toString('utf8') }
 }
 
-const stop = async (child: ReturnType<typeof spawnGit>) => {
+const stop = async (child: ReturnType<typeof startRead>) => {
   child.kill('SIGTERM')
 
   const forced = setTimeout(() => child.kill('SIGKILL'), stopGrace)
@@ -46,7 +47,7 @@ export const readGit = (cwd: string, args: ReadonlyArray<string>) => {
   const failed = (cause: unknown) => new GitFailure({ args, output: String(cause) })
 
   return Effect.acquireUseRelease(
-    Effect.try({ try: () => spawnGit(cwd, args), catch: failed }),
+    Effect.try({ try: () => startRead(cwd, args), catch: failed }),
     (child) =>
       Effect.tryPromise({ try: () => collect(child), catch: failed }).pipe(
         Effect.timeoutOrElse({
