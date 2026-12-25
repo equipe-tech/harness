@@ -8,6 +8,7 @@ import { Option, Schema } from 'effect'
 
 import { withBundledWorkers } from './run-tests.ts'
 import { selectTests } from './select-tests.ts'
+import { withSlotForFiles } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 
@@ -181,18 +182,20 @@ const main = async () => {
 
   if (coreSelection.files.length > 0) {
     results.push(
-      await withBundledWorkers((workerEnv) =>
-        runStep(
-          `core (${String(coreSelection.files.length)} file(s))`,
-          [
-            process.execPath,
-            'test',
-            '--parallel',
-            '--isolate=modules',
-            '--randomize',
-            ...coreSelection.files.map((file) => `./${file}`),
-          ],
-          workerEnv,
+      await withSlotForFiles(coreSelection.files, () =>
+        withBundledWorkers((workerEnv) =>
+          runStep(
+            `core (${String(coreSelection.files.length)} file(s))`,
+            [
+              process.execPath,
+              'test',
+              '--parallel',
+              '--isolate=modules',
+              '--randomize',
+              ...coreSelection.files.map((file) => `./${file}`),
+            ],
+            workerEnv,
+          ),
         ),
       ),
     )
@@ -202,14 +205,16 @@ const main = async () => {
 
   if (browserSelection.files.length > 0) {
     results.push(
-      await runStep(`browser (${String(browserSelection.files.length)} file(s))`, [
-        process.execPath,
-        'test',
-        '--parallel',
-        '--isolate=modules',
-        '--randomize',
-        ...browserSelection.files.map((file) => `./${file}`),
-      ]),
+      await withSlotForFiles(browserSelection.files, () =>
+        runStep(`browser (${String(browserSelection.files.length)} file(s))`, [
+          process.execPath,
+          'test',
+          '--parallel',
+          '--isolate=modules',
+          '--randomize',
+          ...browserSelection.files.map((file) => `./${file}`),
+        ]),
+      ),
     )
   } else {
     results.push({ label: 'browser (skipped - 0 files)', exitCode: 0, output: '' })
