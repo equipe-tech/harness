@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -26,6 +27,7 @@ import { emptyMessage } from './workspace/message-draft.ts'
 import {
   LinkThreadPullRequest,
   ReadyPullRequest,
+  RefreshEnvironment,
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
@@ -287,16 +289,57 @@ test('asks to confirm again when the head changes under the dialog', () => {
   expect(view.pending.map(({ command }) => command.args)).toEqual([sent(commit('b'))])
 })
 
-test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
-  const view = mergeReady().send(AppMessage.ConfirmedMerge())
+const staleMerge = () =>
+  mergeReady()
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
 
-  view.fail(
-    SendPullRequestMerge,
-    new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }),
-  )
+test('keeps the dialog and reloads when GitHub reports that the stack changed', () => {
+  const view = staleMerge()
 
   expect(view.model.pullRequests.merge).toMatchObject({ changed: true, sending: false })
   expect(view.pending.map(({ command }) => command.args)).toEqual([{ id }])
+})
+
+const unavailable = new WorkspaceError({ reason: 'Unavailable' })
+const reloadFailed = 'Harness or GitHub did not answer. Try again.'
+
+test('shows a failed reload in the dialog, also after a newer head arrived', () => {
+  const waiting = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(received(environment({ pullRequests: [linked({ head: commit('b') })] })))
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(waiting.model.pullRequests.merge).toMatchObject({
+    changed: true,
+    head: commit('b'),
+    error: reloadFailed,
+  })
+})
+
+test('ignores a failed reload once the change was reviewed or another merge went stale', () => {
+  const reviewed = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(reviewed.model.pullRequests.merge).toMatchObject({ changed: false, error: null })
+
+  const retried = staleMerge()
+    .keepPending(RefreshEnvironment)
+    .send(AppMessage.ReviewedMergeChange())
+    .send(AppMessage.ConfirmedMerge())
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Changed', detail: 'Head moved.' }))
+    .keepPending(RefreshEnvironment)
+    .fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(
+    'The pull request changed on GitHub. Reloading it.',
+  )
+
+  retried.fail(RefreshEnvironment, unavailable)
+
+  expect(retried.model.pullRequests.merge?.error).toBe(reloadFailed)
 })
 
 test('offers Merge when the reply to Mark as ready arrives after the new state', () => {
