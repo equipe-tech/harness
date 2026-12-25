@@ -213,22 +213,21 @@ const readProgress = Effect.fnUntraced(function* <R>(
   source: ThreadId,
   { id, readSequence }: Entry,
   active: Effect.Effect<boolean | null, never, R>,
-  sent: ReadonlyMap<InputId, Sent> | undefined,
+  details: boolean,
 ) {
-  if (!sent) {
-    const recent = yield* lifecycle(sql, id)
-    const saved = projectThreadStatus(recent, readSequence, false)
+  if (!details) {
+    const events = yield* lifecycle(sql, id)
+    const live = projectThreadStatus(events, readSequence, false)
 
-    if (saved.runId === undefined || saved.status === 'Waiting') {
-      return { status: saved.status }
+    if (live.runId === undefined || live.status === 'Waiting') {
+      return { events, live }
     }
   }
 
   const before = yield* active
   const events = yield* progressEvents(sql, source, id)
-  const live = projectThreadStatus(events, readSequence, before || (yield* active))
 
-  return { status: live.status, ...(sent && { requests: requests(events, live, sent) }) }
+  return { events, live: projectThreadStatus(events, readSequence, before || (yield* active)) }
 })
 
 const inspect = Effect.fnUntraced(function* (
@@ -250,32 +249,35 @@ const inspect = Effect.fnUntraced(function* (
 
   const progress = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const sent = name === 'thread_status' ? yield* sentRequests(sql, source, selected) : undefined
+    const details = name === 'thread_status'
     const probe = yield* threadRunProbe(database)
 
-    return yield* Stream.fromIterable(selected).pipe(
+    const found = yield* Stream.fromIterable(selected).pipe(
       Stream.mapEffect(
         Effect.fnUntraced(function* (entry) {
           const active = probe
             ? probe(entry.id).pipe(Effect.orElseSucceed(() => null))
             : Effect.succeed(false)
 
-          const state = yield* readProgress(
-            sql,
-            source,
-            entry,
-            active,
-            sent && (sent.get(entry.id) ?? new Map()),
-          )
-
-          return [entry.id, { state, observed: entry.observed }] as const
+          return { entry, ...(yield* readProgress(sql, source, entry, active, details)) }
         }),
         { concurrency: 4 },
       ),
-      Stream.filter(([, { state }]) => !status || state.status === status),
+      Stream.filter(({ live }) => !status || live.status === status),
       Stream.take(count),
       Stream.runCollect,
     )
+
+    const sent = details ? yield* sentRequests(sql, source, selected) : undefined
+
+    return found.map(({ entry, events, live }) => {
+      const state = {
+        status: live.status,
+        ...(sent && { requests: requests(events, live, sent.get(entry.id) ?? new Map()) }),
+      }
+
+      return [entry.id, { state, observed: entry.observed }] as const
+    })
   }).pipe(Effect.provide([threadDatabaseReader(database), BunFileSystem.layer]))
 
   const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
