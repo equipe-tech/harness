@@ -225,7 +225,9 @@ export const ProvidersPageNoDeps = Html.component({
           ),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
-        ? $.evolve({ signIn: null, outdated: readAt($.queries.usage) })
+        ? $.evolve({ signIn: null, outdated: readAt($.queries.usage) }).run(
+            Command.interrupt(AddAccount),
+          )
         : $.evolve({
             signIn: (prompt) =>
               prompt === null ? prompt : { ...prompt, url: event.url, code: event.code ?? null },

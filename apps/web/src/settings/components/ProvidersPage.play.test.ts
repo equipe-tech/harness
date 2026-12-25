@@ -83,6 +83,7 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
   await Effect.gen(function* () {
     const reads = yield* Queue.unbounded<Deferred.Deferred<void>>()
     const signedIn = yield* Deferred.make<void>()
+    const ended = yield* Deferred.make<void>()
     const signedOut = yield* Queue.unbounded<string>()
     const listed = yield* Ref.make<ProviderUsage>({ accounts: [...usage.accounts, team] })
 
@@ -111,7 +112,7 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
                     account: { provider: 'Codex', id: 'new', label: 'New' },
                   }),
                 ),
-              ),
+              ).pipe(Stream.concat(Stream.drain(Stream.fromEffect(Deferred.await(ended))))),
             ),
           ),
           MakeDefaultAccount.toLayer(Effect.succeed(() => Effect.never)),
@@ -172,9 +173,21 @@ test('a background poll leaves the open menu usable, but the refresh after a cha
 
     yield* play.click(add)
 
+    yield* TestClock.adjust('61 seconds')
+
+    const pollDuringSignIn = yield* Queue.take(reads)
+
     yield* Deferred.succeed(signedIn, undefined)
 
     yield* play.expect(HtmlLocator.role('dialog')).toHaveCount(0)
+
+    yield* Deferred.succeed(pollDuringSignIn, undefined)
+
+    yield* play.expect(add).toBeDisabled()
+
+    yield* Deferred.succeed(ended, undefined)
+
+    yield* play.expect(add).toBeDisabled()
 
     const refresh = yield* Queue.take(reads)
 
