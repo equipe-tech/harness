@@ -26,7 +26,7 @@ type TokenTotals = {
 
 const topThreadCount = 5
 
-const tokenAttribute = (span: SpanRecord, key: string) => {
+export const tokenAttribute = (span: SpanRecord, key: string) => {
   const value = span.attributes[key]
 
   return typeof value === 'number' ? value : undefined
