@@ -7,11 +7,11 @@ export const maximumUsesOf = (text: string) =>
   Math.min(maximumUses, Math.floor(maximumWork / text.length))
 
 export const wordUses = (db: Database, table: string) => {
-  db.run(`CREATE VIRTUAL TABLE ${table}_uses USING fts5vocab(${table}, 'instance')`)
+  db.run(`CREATE VIRTUAL TABLE temp.${table}_uses USING fts5vocab(main, ${table}, 'instance')`)
 
   const count = db.prepare<{ readonly uses: number }, [string, number]>(
     `SELECT COUNT(*) AS uses FROM (
-      SELECT 1 FROM json_each(?) t CROSS JOIN ${table}_uses u ON u.term = t.value LIMIT ?
+      SELECT 1 FROM json_each(?) t CROSS JOIN temp.${table}_uses u ON u.term = t.value LIMIT ?
     )`,
   )
 
@@ -20,12 +20,12 @@ export const wordUses = (db: Database, table: string) => {
     drop: () => {
       count.finalize()
 
-      db.run(`DROP TABLE ${table}_uses`)
+      db.run(`DROP TABLE temp.${table}_uses`)
     },
   }
 }
 
-export const recordUses = (terms: string) => {
+export const recordUses = (words: ReadonlyArray<string>) => {
   const db = new Database(':memory:')
 
   db.run(
@@ -34,7 +34,18 @@ export const recordUses = (terms: string) => {
 
   const uses = wordUses(db, 'record')
 
+  for (const word of words) {
+    db.run('INSERT INTO record(body) VALUES (?)', [word])
+  }
+
+  const found = db
+    .query<{ readonly term: string }, []>('SELECT term FROM temp.record_uses WHERE offset = 0')
+    .all()
+
+  const terms = JSON.stringify(found.map(({ term }) => term))
+
   return {
+    terms,
     isDense: (text: string) => {
       db.run("INSERT INTO record(record) VALUES ('delete-all')")
 

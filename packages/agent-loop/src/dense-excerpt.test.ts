@@ -1,12 +1,14 @@
 import { Database } from 'bun:sqlite'
-import { beforeAll, expect, test } from 'bun:test'
+import { beforeAll, expect, spyOn, test } from 'bun:test'
 
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
 import { contextOf, denseExcerpt, splitText } from './dense-excerpt.ts'
 import { sequenced } from './thread-events.test-utils.ts'
+import { makeThreadLogIndex } from './thread-log-index.ts'
 import { makeThreadLog } from './thread-log.ts'
+import { wordUses } from './word-uses.ts'
 
 const hostile = {
   noncharacters: 'tide \uFDD0 \uFDD1 '.repeat(20_000),
@@ -217,6 +219,50 @@ test('checks a page against the lowest limit of its records', async () => {
 
   expect(long).toStartWith('…sand sand')
   expect(short).toStartWith('…tide tide')
+})
+
+test('a search of a finished index writes nothing to it', async () => {
+  const run = spyOn(Database.prototype, 'run')
+  const thread = ThreadId.make('delivery')
+  const body = padded(600, 6000)
+
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { search } = yield* makeThreadLogIndex
+
+        yield* search(thread, [body], body.length, '"sand"', 1)
+
+        const [index] = run.mock.contexts
+
+        run.mockClear()
+
+        const [hit] = yield* search(thread, [body], body.length, '"tide"', 1)
+
+        expect(hit?.excerpt).toStartWith('…sand sand')
+        expect(run).toHaveBeenCalled()
+        expect(run.mock.contexts).not.toContain(index)
+      }),
+    ),
+  ).finally(() => run.mockRestore())
+})
+
+test('counts uses for 64 tables in a full database', () => {
+  using db = new Database(':memory:')
+
+  const tables = Array.from({ length: 64 }, (_, i) => `entries_${i}`)
+
+  tables.forEach((table) => db.run(`CREATE VIRTUAL TABLE ${table} USING fts5(body)`))
+
+  db.run("INSERT INTO entries_63(body) VALUES ('tide tide')")
+
+  const pages = db.query<{ page_count: number }, []>('PRAGMA page_count').get()?.page_count
+
+  db.run(`PRAGMA max_page_count = ${pages}`)
+
+  const [last] = tables.map((table) => wordUses(db, table)).slice(-1)
+
+  expect(last?.exceed('["tide"]', 1)).toBeTrue()
 })
 
 test.each([

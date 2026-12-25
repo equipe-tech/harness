@@ -21,27 +21,7 @@ const open = () => {
 
   db.run('PRAGMA max_page_count = 4096')
 
-  db.run(
-    "CREATE VIRTUAL TABLE words USING fts5(body, content='', tokenize='unicode61 remove_diacritics 2')",
-  )
-
-  db.run("CREATE VIRTUAL TABLE word_terms USING fts5vocab(words, 'instance')")
-
   return db
-}
-
-const firstTerms = (db: Database, words: ReadonlyArray<string>) => {
-  db.run("INSERT INTO words(words) VALUES ('delete-all')")
-
-  for (const word of words) {
-    db.run('INSERT INTO words(body) VALUES (?)', [word])
-  }
-
-  const terms = db
-    .query<{ readonly term: string }, []>('SELECT term FROM word_terms WHERE offset = 0')
-    .all()
-
-  return JSON.stringify(terms.map(({ term }) => term))
 }
 
 const createIndex = (db: Database, slot: number) => {
@@ -95,19 +75,20 @@ const createIndex = (db: Database, slot: number) => {
       .map((position) => texts[position] ?? '')
       .filter((text) => text.length * words.length > 1024)
 
-    const terms = long.length ? firstTerms(db, words) : '[]'
-    const mayBeDense = long.length > 0 && uses.exceed(terms, Math.min(...long.map(maximumUsesOf)))
+    using record = long.length ? recordUses(words) : undefined
 
-    using record = mayBeDense ? recordUses(terms) : undefined
+    const mayBeDense =
+      record !== undefined && uses.exceed(record.terms, Math.min(...long.map(maximumUsesOf)))
 
     return positions.map((position): Hit => {
       const text = texts[position] ?? ''
 
       return {
         position,
-        excerpt: record?.isDense(text)
-          ? denseExcerpt(text, words)
-          : (snippet.get(query, position + 1)?.excerpt ?? text),
+        excerpt:
+          mayBeDense && record.isDense(text)
+            ? denseExcerpt(text, words)
+            : (snippet.get(query, position + 1)?.excerpt ?? text),
       }
     })
   }
