@@ -1,5 +1,4 @@
 import { pullRequestTextLimit } from '@harness/contracts/pull-request-detail'
-import type { PullRequestActivity } from '@harness/contracts/pull-request-detail'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -9,7 +8,6 @@ import { inputClass } from '#components/Input'
 
 import { counted, listed } from '../count-label.ts'
 import { fileName } from '../file-mentions.ts'
-import { githubMarkdown, githubPreview } from '../github-markdown.ts'
 import { groupedActivity } from '../pull-request-activity.ts'
 import type { ActivityGroup } from '../pull-request-activity.ts'
 import { ReplyField } from '../pull-request-page-fields.ts'
@@ -29,7 +27,7 @@ import { outbound } from './ExternalLink.ts'
 import { remarkBody } from './GitHubMarkdown.ts'
 import { initial } from './PullRequestFacts.ts'
 
-type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
+type Conversation = Extract<ActivityGroup, { _tag: 'Conversation' }>
 
 type Remark = Conversation['comments'][number]
 
@@ -223,8 +221,8 @@ const authored = <M>(h: Html.H<M>, author: string | null, verb?: string) => [
   verb !== undefined && h.span.class('page-verb').children(verb),
 ]
 
-const previewed = <M>(h: Html.H<M>, body: string, fallback: string) =>
-  h.span.class('truncate').children(githubPreview(body) || fallback)
+const previewed = <M>(h: Html.H<M>, preview: string, fallback: string) =>
+  h.span.class('truncate').children(preview || fallback)
 
 const conversationEntry = <M>(
   h: Html.H<M>,
@@ -232,7 +230,7 @@ const conversationEntry = <M>(
   conversation: Conversation,
   actions: PageActions<M>,
 ) => {
-  const { id, path, line, resolved, outdated, comments, omitted } = conversation
+  const { id, path, line, resolved, outdated, comments, omitted, preview } = conversation
   const [first] = comments
   const open = entryOpen(view.page, id)
   const replies = comments.length - 1 + omitted
@@ -256,7 +254,7 @@ const conversationEntry = <M>(
         {
           id,
           lead: resolved ? icon(h, 'circleCheck') : initial(h, authorOf(first.author)),
-          title: open ? authored(h, first.author) : previewed(h, first.body, place),
+          title: open ? authored(h, first.author) : previewed(h, preview, place),
           note: open ? place : `${authorOf(first.author)} · ${place}`,
           aside: resolved
             ? h.span.class('page-time').children('Resolved')
@@ -271,7 +269,7 @@ const conversationEntry = <M>(
 const commentEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  { id, author, body, at }: Remark,
+  { id, author, body, at, preview }: Extract<ActivityGroup, { _tag: 'Comment' }>,
   actions: PageActions<M>,
 ) => {
   const open = entryOpen(view.page, id)
@@ -286,7 +284,7 @@ const commentEntry = <M>(
         {
           id,
           lead: initial(h, authorOf(author)),
-          title: open ? authored(h, author) : previewed(h, body, 'Comment'),
+          title: open ? authored(h, author) : previewed(h, preview, 'Comment'),
           note: open ? undefined : authorOf(author),
           aside: timeOf(h, at, view.now),
         },
@@ -305,15 +303,14 @@ const reviewVerbs = {
 const reviewEntry = <M>(
   h: Html.H<M>,
   view: PageView,
-  { id, author, state, body, at }: Extract<PullRequestActivity, { _tag: 'Review' }>,
+  { id, author, state, body, at, preview, blank }: Extract<ActivityGroup, { _tag: 'Review' }>,
   actions: PageActions<M>,
 ) => {
-  const preview = githubPreview(body)
   const lead = icon(h, 'thought')
   const time = timeOf(h, at, view.now)
   const summary = authored(h, author, reviewVerbs[state])
 
-  if (githubMarkdown(body).length === 0) {
+  if (blank) {
     return h.li
       .key(id)
       .class('page-entry')

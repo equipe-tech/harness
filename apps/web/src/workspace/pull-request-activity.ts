@@ -1,26 +1,39 @@
 import type { PullRequestActivity } from '@harness/contracts/pull-request-detail'
+import { Function } from 'effect'
+
+import { githubMarkdown, githubPreview } from './github-markdown.ts'
 
 type Commit = Extract<PullRequestActivity, { _tag: 'Commit' }>
 
+type Remark = Exclude<PullRequestActivity, Commit>
+
 export type ActivityGroup =
-  | Exclude<PullRequestActivity, { _tag: 'Commit' }>
+  | (Remark & { readonly preview: string; readonly blank: boolean })
   | { readonly _tag: 'Commits'; readonly id: string; readonly commits: ReadonlyArray<Commit> }
 
-export const groupedActivity = (activity: ReadonlyArray<PullRequestActivity>) => {
-  const groups: Array<ActivityGroup> = []
+const described = (entry: Remark): ActivityGroup => {
+  const body = entry._tag === 'Conversation' ? entry.comments[0].body : entry.body
 
-  for (const entry of activity) {
-    if (entry._tag !== 'Commit') {
-      groups.push(entry)
+  return { ...entry, preview: githubPreview(body), blank: githubMarkdown(body).length === 0 }
+}
 
-      continue
+export const groupedActivity = Function.memoize(
+  (activity: ReadonlyArray<PullRequestActivity>): ReadonlyArray<ActivityGroup> => {
+    const groups: Array<ActivityGroup> = []
+
+    for (const entry of activity) {
+      if (entry._tag !== 'Commit') {
+        groups.push(described(entry))
+
+        continue
+      }
+
+      const last = groups.at(-1)
+      const earlier = last?._tag === 'Commits' ? groups.splice(-1, 1) && last.commits : []
+
+      groups.push({ _tag: 'Commits', id: `commits:${entry.id}`, commits: [...earlier, entry] })
     }
 
-    const last = groups.at(-1)
-    const earlier = last?._tag === 'Commits' ? groups.splice(-1, 1) && last.commits : []
-
-    groups.push({ _tag: 'Commits', id: `commits:${entry.id}`, commits: [...earlier, entry] })
-  }
-
-  return groups
-}
+    return groups
+  },
+)
