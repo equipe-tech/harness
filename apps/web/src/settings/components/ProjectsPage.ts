@@ -8,6 +8,7 @@ import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
 import { GetNewChat } from '../../queries/GetNewChat.ts'
@@ -193,10 +194,7 @@ const projectRow = (h: Html.H<Message>, project: ProjectSummary) =>
       .attrs({ type: 'button', 'aria-label': `${project.name} settings` })
       .on('click', ProjectsPageMessage.PickedProject({ project: project.path }))
       .children(
-        h.span
-          .class('avatar')
-          .attr('aria-hidden', 'true')
-          .children(project.name.slice(0, 1).toUpperCase()),
+        projectAvatar(h, project.name),
         h.span
           .class('settings-row-text')
           .children(
