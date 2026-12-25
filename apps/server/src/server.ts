@@ -33,9 +33,9 @@ import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
+import { NamingStore } from './naming-settings.ts'
 import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
-import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -230,7 +230,7 @@ type ServeOptions = {
   readonly sessionKey?: Uint8Array
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
-  readonly naming?: Layer.Layer<ProjectNamingStore>
+  readonly naming?: Layer.Layer<NamingStore>
   readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly coordination?: Layer.Layer<CoordinationStore>
@@ -263,7 +263,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     maintenance: choose(options.maintenance, WorkspaceMaintenance.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
-    naming: choose(options.naming, ProjectNamingStore.readOnly),
+    naming: choose(options.naming, NamingStore.readOnly),
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     coordination: choose(options.coordination, CoordinationStore.readOnly),

@@ -1,12 +1,13 @@
 import type { NewChat, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
-import { makeSelect } from 'effect/ui/kit'
 
-import { settingsSelect } from './SettingsSelect.ts'
+import { providerIcon } from '#components/Icon'
 
-const ModelSelect = makeSelect({ value: Schema.String })
+import { modelPicker } from '../../workspace/model-picker.ts'
+import { pickerModels } from '../model-preferences.ts'
+
+const inherit = 'Use conversation model'
 
 type Choices = AsyncResult.AsyncResult<NewChat, WorkspaceError>
 
@@ -20,22 +21,34 @@ const modelHint = (choices: Choices) => {
     : 'Used for automatic thread titles and suggested branch names.'
 }
 
+const savedLabel = (value: string | null, name: string | undefined, loaded: boolean) => {
+  if (value === null) {
+    return inherit
+  }
+
+  return name ?? (loaded ? `Unavailable: ${value}` : value)
+}
+
 export const namingModelRow = <M>(
   h: Html.H<M>,
   choices: Choices,
   value: string | null,
   options: {
+    readonly picker: ReadonlyArray<string> | null
     readonly open: boolean
+    readonly search: string
     readonly disabled: boolean
     readonly picked: (model: string | null) => M
     readonly changedOpen: (open: boolean) => M
+    readonly editedSearch: (text: string) => M
   },
 ) => {
-  const models = AsyncResult.isSuccess(choices) ? choices.value.models : []
-  const missing = value !== null && !models.some(({ id }) => id === value)
-  const disabled = options.disabled || (value === null && (choices.waiting || models.length === 0))
+  const loaded = AsyncResult.isSuccess(choices)
+  const catalog = loaded ? choices.value.models : []
+  const saved = catalog.find(({ id }) => id === value)
+  const disabled = options.disabled || (value === null && (choices.waiting || catalog.length === 0))
 
-  return h.div.class('settings-row naming-model-row').children(
+  return h.div.class('settings-row default-model-row').children(
     h.div
       .class('settings-row-text')
       .children(
@@ -45,32 +58,27 @@ export const namingModelRow = <M>(
           .attr('id', 'naming-model-detail')
           .children(modelHint(choices)),
       ),
-    settingsSelect(h, ModelSelect, {
+    modelPicker(h, {
       key: 'naming-model',
+      models: pickerModels(catalog, options.picker),
+      value,
+      inherit,
+      modelsDisabled: choices.waiting,
+      trigger: [
+        saved && providerIcon(h, saved.provider),
+        h.span.class('truncate').children(savedLabel(value, saved?.name, loaded)),
+      ],
       labelledBy: 'naming-model',
       describedBy: 'naming-model-detail',
       open: options.open && !disabled,
+      search: options.search,
       disabled,
-      value: value ?? '',
-      items: [
-        { value: '', label: 'Use conversation model' },
-        ...(missing
-          ? [
-              {
-                value,
-                label: AsyncResult.isSuccess(choices) ? `Unavailable: ${value}` : value,
-                disabled: true,
-              },
-            ]
-          : []),
-        ...models.map(({ id, name, provider }) => ({
-          value: id,
-          label: `${provider}: ${name}`,
-          disabled: choices.waiting,
-        })),
-      ],
-      picked: (id) => options.picked(id === '' ? null : id),
-      changedOpen: options.changedOpen,
+      side: 'bottom',
+      align: 'end',
+      picked: options.picked,
+      requestedOpen: () => options.changedOpen(true),
+      requestedClose: () => options.changedOpen(false),
+      editedSearch: options.editedSearch,
     }),
   )
 }

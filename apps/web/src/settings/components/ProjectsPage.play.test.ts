@@ -9,13 +9,7 @@ import { TestHost } from 'effect/ui/testing'
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { ProjectsPage } from './ProjectsPage.ts'
 
-const requests = workspaceRequests(
-  'ListProjects',
-  'GetCompletionPolicy',
-  'GetCoordination',
-  'GetProjectNamingSettings',
-  'GetNewChat',
-)
+const requests = workspaceRequests('ListProjects', 'GetCompletionPolicy', 'GetCoordination')
 
 const refresh = Effect.gen(function* () {
   yield* TestHost.setVisible(false)
@@ -50,8 +44,6 @@ test('keeps the name draft through a list refresh until the project disappears',
             starts: [],
             groups: [],
           }),
-        GetProjectNamingSettings: () => Effect.succeed({ automaticTitles: true }),
-        GetNewChat: () => Effect.never,
       }),
     ),
   )

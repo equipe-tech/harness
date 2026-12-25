@@ -28,9 +28,9 @@ import {
   legacyOutput,
 } from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
+import { NamingStore } from './naming-settings.ts'
 import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
-import { ProjectNamingStore } from './project-naming-settings.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
@@ -93,7 +93,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         })
 
         const folders = yield* ProjectFolders
-        const naming = yield* ProjectNamingStore
+        const naming = yield* NamingStore
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
         const coordination = yield* CoordinationStore
@@ -244,19 +244,16 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
-          GetProjectNamingSettings: ({ project }) =>
-            folders.ensureListed(project).pipe(Effect.andThen(naming.get(project))),
-          UpdateProjectNamingSetting: live
-            ? ({ project, change }) =>
+          GetNamingSettings: () => naming.get,
+          UpdateNamingSetting: live
+            ? ({ change }) =>
                 Effect.gen(function* () {
-                  yield* folders.ensureListed(project)
-
                   const models =
                     change.field === 'namingModel' && change.value !== null
                       ? (yield* folders.threadOptions(false)).models
                       : []
 
-                  return yield* naming.update(project, change, models)
+                  return yield* naming.update(change, models)
                 })
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           SetDefaultFolder: live

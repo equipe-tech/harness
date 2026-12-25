@@ -224,11 +224,11 @@ export type ThreadOptions = typeof ThreadOptions.Type
 export { Checkout, ProjectCheckout } from './checkout.ts'
 
 export {
+  NamingSettings,
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
-  ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
   projectNameLimit,

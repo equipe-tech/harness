@@ -1,4 +1,3 @@
-import { FolderPath } from '@harness/contracts/project-folders'
 import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectDefaults, ProjectSummary } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
@@ -12,9 +11,7 @@ import { fieldKeys } from '#components/Input'
 import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
-import { GetNewChat } from '../../queries/GetNewChat.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
-import { GetProjectNamingSettings } from '../../queries/GetProjectNamingSettings.ts'
 import { ListProjects } from '../../queries/ListProjects.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { ProjectDetail } from './ProjectDetail.ts'
@@ -48,8 +45,6 @@ const ProjectsPageModel = Schema.Struct({
 })
 
 type ProjectsPageModel = typeof ProjectsPageModel.Type
-
-const isFolderPath = Schema.is(FolderPath)
 
 type ProjectList = AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>
 
@@ -279,16 +274,6 @@ const queries = {
     onChange: (result: ProjectList) =>
       result.waiting ? undefined : ProjectsPageMessage.RefreshedProjects(),
   },
-  naming: {
-    query: GetProjectNamingSettings,
-    dropPrevious: true as const,
-    args: ({ props }: ProjectInput) =>
-      isFolderPath(props.project) ? { project: props.project } : undefined,
-  },
-  choices: {
-    query: GetNewChat,
-    args: ({ props }: ProjectInput) => (props.project === null ? undefined : {}),
-  },
 }
 
 export const ProjectsPageNoDeps = Html.component({
@@ -364,12 +349,8 @@ export const ProjectsPageNoDeps = Html.component({
 
 export const ProjectsPage = ProjectsPageNoDeps.pipe(
   Component.provide(
-    Layer.mergeAll(
-      GetProjectDefaults.layer,
-      ListProjects.layer,
-      SetDefaultFolder.layer,
-      GetProjectNamingSettings.layer,
-      GetNewChat.layer,
-    ).pipe(Layer.provide(WorkspaceClient.layer)),
+    Layer.mergeAll(GetProjectDefaults.layer, ListProjects.layer, SetDefaultFolder.layer).pipe(
+      Layer.provide(WorkspaceClient.layer),
+    ),
   ),
 )

@@ -247,7 +247,7 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       })
     case 'Default models':
       return DefaultModelsPage(h, {
-        props: { preferences: state.preferences },
+        props: { live, preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
     case 'Memory':

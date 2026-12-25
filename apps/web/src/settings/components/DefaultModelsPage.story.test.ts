@@ -19,7 +19,7 @@ const preferences: Preferences = {
 }
 
 test('clears the saved default when its model leaves the picker', () => {
-  Story.start(DefaultModelsPageNoDeps, { preferences })
+  Story.start(DefaultModelsPageNoDeps, { live: true, preferences })
     .keepPending('newChat')
     .send(DefaultModelsPageMessage.Removed({ ids: ['sol', 'astra'], id: 'sol' }))
     .emitted(

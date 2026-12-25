@@ -18,7 +18,6 @@ import { projectFailureText } from '../../projects/project-failure.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
 import { CompletionSection } from './CompletionSection.ts'
 import { CoordinationSection } from './CoordinationSection.ts'
-import { ProjectNamingSection } from './ProjectNamingSection.ts'
 
 const Reason = WorkspaceError.fields.reason
 
@@ -277,7 +276,6 @@ export const ProjectDetailNoDeps = Html.component({
       h.ul
         .class('settings-rows')
         .children(nameRow(h, model, project, editable), folderRow(h, project)),
-      ProjectNamingSection(h, { key: project.path, props: { live, project: project.path } }),
       CompletionSection(h, { key: project.path, props: { live: editable, project: project.path } }),
       CoordinationSection(h, {
         key: project.path,

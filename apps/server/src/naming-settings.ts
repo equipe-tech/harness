@@ -1,56 +1,54 @@
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import type { ProjectNamingChange } from '@harness/contracts/project-folders'
-import { ProjectNamingSettings, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { NamingChange } from '@harness/contracts/project-folders'
+import { NamingSettings, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { unavailable } from './workspace-unavailable.ts'
 
-const defaults: ProjectNamingSettings = { automaticTitles: true }
+const defaults: NamingSettings = { automaticTitles: true }
 
-const stored = Schema.fromJsonString(ProjectNamingSettings)
+const stored = Schema.fromJsonString(NamingSettings)
 const decode = Schema.decodeUnknownEffect(stored)
 const encode = Schema.encodeEffect(stored)
-const key = (project: string) => `project_naming:${project}`
+const key = 'naming'
 
-export class ProjectNamingStore extends Context.Service<
-  ProjectNamingStore,
+export class NamingStore extends Context.Service<
+  NamingStore,
   {
-    readonly get: (project: string) => Effect.Effect<ProjectNamingSettings, WorkspaceError>
+    readonly get: Effect.Effect<NamingSettings, WorkspaceError>
     readonly update: (
-      project: string,
-      change: ProjectNamingChange,
+      change: NamingChange,
       selectableModels: ReadonlyArray<Pick<ModelChoice, 'id'>>,
-    ) => Effect.Effect<ProjectNamingSettings, WorkspaceError>
+    ) => Effect.Effect<NamingSettings, WorkspaceError>
   }
->()('@harness/server/ProjectNamingStore') {
-  static readonly readOnly = Layer.succeed(ProjectNamingStore, {
-    get: () => Effect.succeed(defaults),
+>()('@harness/server/NamingStore') {
+  static readonly readOnly = Layer.succeed(NamingStore, {
+    get: Effect.succeed(defaults),
     update: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 
   static readonly sqlite = (filename: string) =>
     Layer.effect(
-      ProjectNamingStore,
+      NamingStore,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
 
-        const get = (project: string) =>
-          sql<{ readonly value: string }>`
-            SELECT value FROM workspace_settings WHERE name = ${key(project)}
+        const get = sql<{ readonly value: string }>`
+            SELECT value FROM workspace_settings WHERE name = ${key}
           `.pipe(
-            Effect.flatMap(([row]) =>
-              row === undefined ? Effect.succeed(defaults) : decode(row.value),
-            ),
-            Effect.mapError(unavailable),
-          )
+          Effect.flatMap(([row]) =>
+            row === undefined ? Effect.succeed(defaults) : decode(row.value),
+          ),
+          Effect.mapError(unavailable),
+        )
 
-        return ProjectNamingStore.of({
+        return NamingStore.of({
           get,
-          update: (project, change, selectableModels) =>
+          update: (change, selectableModels) =>
             Effect.gen(function* () {
-              const current = yield* get(project)
+              const current = yield* get
 
               if (
                 change.field === 'namingModel' &&
@@ -65,7 +63,7 @@ export class ProjectNamingStore extends Context.Service<
               const value = yield* encode(settings)
 
               yield* sql`
-                INSERT INTO workspace_settings (name, value) VALUES (${key(project)}, ${value})
+                INSERT INTO workspace_settings (name, value) VALUES (${key}, ${value})
                 ON CONFLICT (name) DO UPDATE SET value = excluded.value
               `
 
