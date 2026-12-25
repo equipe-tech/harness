@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 
 import {
+  answer,
   assistantText,
   delegatePair,
-  loopLayer,
   responseEnded,
+  runWithDelegation,
   scriptedProvider,
   stop,
   testTool,
@@ -35,24 +36,12 @@ const delegateThree = () =>
     responseEnded('ToolUse'),
   )
 
-const answer =
-  (...texts: ReadonlyArray<string>) =>
-  () =>
-    Stream.make(...texts.map(assistantText), responseEnded())
-
 const sample = testTool('sample', { lockMode: 'none', run: () => Effect.succeed('sampled') })
 
 const withDelegation = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-) =>
-  program.pipe(
-    Effect.provide(
-      loopLayer(provider.layer, [sample]).pipe(Layer.provide(TaskDelegation.layer(2))),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+) => runWithDelegation(provider, TaskDelegation.layer(2), program, [sample])
 
 test('parks the run for delegated tasks and continues it with each worker result', async () => {
   const provider = scriptedProvider([

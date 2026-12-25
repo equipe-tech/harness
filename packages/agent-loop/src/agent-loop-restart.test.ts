@@ -12,13 +12,14 @@ import { Deferred, Effect, Fiber, Schema, Stream } from 'effect'
 import {
   assistantText,
   hold,
-  responseEnded,
   loopScenario,
+  responseEnded,
+  runAndRead,
   scriptedProvider,
   signal,
   stop,
-  thread,
   testTool,
+  thread,
   toolCall,
   writeMarker,
 } from './agent-loop.fixture.ts'
@@ -86,19 +87,7 @@ test('commits cancellation before tool results and keeps the run closed', async 
 
     const after = scriptedProvider([stop])
 
-    const reopened = yield* loopScenario(
-      after.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const reopened = yield* loopScenario(after.layer, [], runAndRead, database)
 
     const cellId = events.find((event) => event._tag === 'CellStarted')?.cellId
 
@@ -397,19 +386,7 @@ test('keeps queued follow-up input out of a resumed run', async () => {
 
     const after = scriptedProvider([stop, stop])
 
-    const events = yield* loopScenario(
-      after.layer,
-      [],
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const events = yield* loopScenario(after.layer, [], runAndRead, database)
 
     return { queued, events, initialRun: before.requestAt(0).runId, after }
   })
@@ -592,19 +569,7 @@ const recoverAfterCrash = () =>
       }),
     ]
 
-    const recovered = yield* loopScenario(
-      provider.layer,
-      tools,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const store = yield* ThreadStore
-
-        yield* loop.run(thread)
-
-        return yield* store.read(thread)
-      }),
-      database,
-    )
+    const recovered = yield* loopScenario(provider.layer, tools, runAndRead, database)
 
     const markerAfterRecovery = yield* Effect.promise(() => readFile(marker, 'utf8'))
 

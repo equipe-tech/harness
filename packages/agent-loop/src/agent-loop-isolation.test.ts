@@ -3,14 +3,16 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Layer, Stream } from 'effect'
+import { ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
 
 import {
-  assistantText,
-  loopLayer,
-  responseEnded,
+  answer,
+  calls,
+  runTask,
+  runWithDelegation,
   scriptedProvider,
+  submitAndRead,
   thread,
   toolCall,
 } from './agent-loop.fixture.ts'
@@ -20,23 +22,13 @@ import { TaskDelegation } from './task-delegation.ts'
 import { projectPendingCalls } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolFailure } from './tool-registry.ts'
-import { taskInputId } from './worker-input-id.ts'
 
 const withDelegation = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
   checkouts?: TaskCheckouts,
   database?: string,
-) =>
-  program.pipe(
-    Effect.provide(
-      loopLayer(provider.layer, [], database).pipe(
-        Layer.provide(TaskDelegation.layer(4, checkouts)),
-      ),
-    ),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+) => runWithDelegation(provider, TaskDelegation.layer(4, checkouts), program, [], database)
 
 const recording = () => {
   const snapshots: Array<string> = []
@@ -75,31 +67,7 @@ const delegate = (
   extra: { readonly isolate?: boolean; readonly name?: string } = { isolate: true },
 ) => toolCall('delegate', id, { task: `Task ${id}.`, ...extra })
 
-const calls =
-  (...events: ReadonlyArray<() => ReturnType<typeof toolCall>>) =>
-  () =>
-    Stream.make(...events.map((event) => event()), responseEnded('ToolUse'))
-
-const says = (text: string) => () => Stream.make(assistantText(text), responseEnded())
-
-const start = Effect.gen(function* () {
-  const loop = yield* AgentLoop
-  const store = yield* ThreadStore
-
-  yield* loop.submit(thread, 'Change the files.', 'Interrupt')
-
-  yield* loop.run(thread)
-
-  return yield* store.read(thread)
-})
-
-const runTask = Effect.fnUntraced(function* (worker: ThreadId, call: string) {
-  const loop = yield* AgentLoop
-
-  yield* loop.submit(worker, `Task ${call}.`, 'Interrupt', taskInputId(ToolCallId.make(call)))
-
-  yield* loop.run(worker)
-})
+const start = submitAndRead('Change the files.')
 
 const workerOf = (call: string) =>
   Effect.gen(function* () {
@@ -156,7 +124,7 @@ test('records a base for each isolated task and fails only the task whose snapsh
 
 test('continues the run when no delegation of a response keeps its snapshot', async () => {
   const port = recording()
-  const provider = scriptedProvider([calls(() => delegate('broken')), says('I cannot.')])
+  const provider = scriptedProvider([calls(() => delegate('broken')), answer('I cannot.')])
 
   await withDelegation(
     provider,
@@ -180,7 +148,7 @@ test.each([
   ],
 ])('refuses isolation %s', async (_name, extra, available, message) => {
   const port = recording()
-  const provider = scriptedProvider([calls(() => delegate('first', extra)), says('Understood.')])
+  const provider = scriptedProvider([calls(() => delegate('first', extra)), answer('Understood.')])
 
   await withDelegation(
     provider,
@@ -208,8 +176,8 @@ test('saves the result before the task finishes and puts it ahead of the worker 
 
   const provider = scriptedProvider([
     calls(() => delegate('first')),
-    says('Changed one file.'),
-    says('Done.'),
+    answer('Changed one file.'),
+    answer('Done.'),
   ])
 
   await withDelegation(
@@ -222,7 +190,7 @@ test('saves the result before the task finishes and puts it ahead of the worker 
 
       yield* start
 
-      yield* runTask(yield* workerOf('first'), 'first')
+      yield* runTask(yield* workerOf('first'), 'first', 'Task first.')
 
       yield* loop.run(thread)
 
@@ -256,7 +224,7 @@ test('saves the result before the task finishes and puts it ahead of the worker 
 test('settles a task that cannot start with one failed result', async () => {
   const port = recording()
 
-  const provider = scriptedProvider([calls(() => delegate('first')), says('It did not start.')])
+  const provider = scriptedProvider([calls(() => delegate('first')), answer('It did not start.')])
 
   await withDelegation(
     provider,
@@ -345,7 +313,7 @@ test('leaves the reply of an isolated task uncollected in a loop without a check
   const database = join(directory, 'threads.sqlite')
 
   const port = recording()
-  const provider = scriptedProvider([calls(() => delegate('first')), says('Changed one file.')])
+  const provider = scriptedProvider([calls(() => delegate('first')), answer('Changed one file.')])
 
   try {
     await withDelegation(
@@ -353,7 +321,7 @@ test('leaves the reply of an isolated task uncollected in a loop without a check
       Effect.gen(function* () {
         yield* start
 
-        yield* runTask(yield* workerOf('first'), 'first')
+        yield* runTask(yield* workerOf('first'), 'first', 'Task first.')
       }),
       port.checkouts(Effect.succeed([])),
       database,
