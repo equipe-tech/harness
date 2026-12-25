@@ -25,7 +25,7 @@ The server treats a deletion confirmation as permission for one revision of the 
 
 ## Consequences
 
-The browser and server must agree on the revision field. A stale client cannot authorize deletion without one. The schema migration leaves earlier discard revisions null. Above 4,096 changed paths or 128 MiB of changed files, Harness keeps the checkout rather than doing unbounded content reads. Git and external writers do not share the server lock. A write after the final check can still race removal.
+The browser and server must agree on the revision field. A stale client cannot authorize deletion without one. A discard saved without a revision keeps a null one. Above 4,096 changed paths or 128 MiB of changed files, Harness keeps the checkout rather than doing unbounded content reads. Git and external writers do not share the server lock. A write after the final check can still race removal.
 
 ## References
 
