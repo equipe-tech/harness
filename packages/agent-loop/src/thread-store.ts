@@ -37,8 +37,6 @@ export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-ev
 
 export { deliverySettlement, receiptEvent } from './thread-event-filters.ts'
 
-export { workspaceStateTriggers } from './thread-workspace-state.ts'
-
 export { latestThreadAccount } from './event-schema.ts'
 
 export { isReaderAdmissionFailure, ThreadStoreError }
