@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import type { WorkspaceSnapshotData, WorkspaceThreadRow } from '@harness/agent-loop/thread-database'
+import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 
@@ -240,31 +241,35 @@ test('a local run that ends while another row is read does not return its earlie
   expect(statuses()).toEqual(['Failed', 'Running'])
 })
 
+const activityRow = (...events: ReadonlyArray<object>) => ({
+  id: local,
+  runEvents: JSON.stringify(
+    events.map((data, index) => ({
+      sequence: index + 1,
+      recordedAt: 100,
+      data: JSON.stringify(data),
+    })),
+  ),
+  lastActivityAt: 100,
+  derivedTitle: null,
+  lifecycle: null,
+  lifecycleSequence: events.length,
+})
+
 const unexpected = () => Effect.die('Unexpected activity read')
 
 test('a run that ended with a failure is settled by its saved history without an activity probe', () => {
   const failure = { reason: 'ProviderFailed', message: 'Stopped' }
 
-  const runEvents = JSON.stringify(
-    [
-      { _tag: 'InputAccepted', inputId: 'input', runId: 'run' },
-      { _tag: 'RunEnded', runId: 'run', failure },
-    ].map((data, index) => ({ sequence: index + 1, recordedAt: 100, data: JSON.stringify(data) })),
+  const ended = activityRow(
+    { _tag: 'InputAccepted', inputId: 'input', runId: 'run' },
+    { _tag: 'RunEnded', runId: 'run', failure },
   )
 
   const found = Effect.runSync(
     resolveActiveRows(
       [{ id: local, readSequence: 0 }],
-      [
-        {
-          id: local,
-          runEvents,
-          lastActivityAt: 100,
-          derivedTitle: null,
-          lifecycle: null,
-          lifecycleSequence: 2,
-        },
-      ],
+      [ended],
       unexpected,
       unexpected,
       unexpected,
@@ -277,4 +282,33 @@ test('a run that ended with a failure is settled by its saved history without an
     alert: { kind: 'Failed', reason: 'ProviderFailed' },
     evidence: 'History',
   })
+})
+
+test('a run parked on its last worker call is read again once and then keeps its summary', () => {
+  const parked = activityRow(
+    { _tag: 'InputAccepted', inputId: 'input', runId: 'run' },
+    { _tag: 'TaskDelegated', runId: 'run', toolCallId: 'call', worker: 'worker', task: 'Read' },
+  )
+
+  const cancelled = activityRow({ _tag: 'RunCancelled', runId: 'run' })
+
+  const resolve = (current: typeof parked) =>
+    Effect.runSync(
+      resolveActiveRows(
+        [{ id: local, readSequence: 0 }],
+        [parked],
+        () => Effect.succeed(current),
+        () => Effect.succeed(false),
+        (_target, history, live) =>
+          Effect.succeed({ status: projectThreadStatus(history, 0, live) }),
+        () => false,
+      ),
+    ).get(local)
+
+  expect(resolve(parked)).toMatchObject({ status: 'Running', evidence: 'History' })
+
+  const ended = resolve(cancelled)
+
+  expect(ended?.status).toBe('Idle')
+  expect(ended?.evidence).toBeUndefined()
 })

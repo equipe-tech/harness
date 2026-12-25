@@ -83,7 +83,7 @@ export const resolveActiveRows = <R, E>(
 
         const saved = projectThreadStatus(history, readSequence, false)
 
-        if (saved.runId === undefined || saved.status !== 'Failed') {
+        if (saved.runId === undefined || saved.status === 'Waiting') {
           return activityOf(row, saved, 'History')
         }
 
@@ -99,7 +99,9 @@ export const resolveActiveRows = <R, E>(
             ? history
             : (yield* decodeLifecycle(current.runEvents)).map(toEvent)
 
-        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status)
+        const evidence = saved.status === 'Running' && latest === history ? 'History' : undefined
+
+        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status, evidence)
       }).pipe(
         Effect.orElseSucceed(() =>
           activityOf(row, { status: 'Failed', alert: null, runStartedAt: null }),
