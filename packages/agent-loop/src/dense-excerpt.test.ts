@@ -71,15 +71,15 @@ test('prefers words close together over the same words at both ends of a passage
   expect(denseExcerpt(text, ['tide', 'harbor'])).toContain('The tide leaves the harbor')
 })
 
-const search = async (text: string, words: string) => {
-  const events = sequenced([
-    {
-      _tag: 'ItemCompleted',
+const searchAll = async (texts: ReadonlyArray<string>, words: string) => {
+  const events = sequenced(
+    texts.map((text, i) => ({
+      _tag: 'ItemCompleted' as const,
       runId: RunId.make('delivery'),
-      responseId: ResponseId.make('answer'),
-      item: { _tag: 'AssistantText', text },
-    },
-  ])
+      responseId: ResponseId.make(`answer-${i}`),
+      item: { _tag: 'AssistantText' as const, text },
+    })),
+  )
 
   const page = await Effect.runPromise(
     Effect.scoped(
@@ -89,8 +89,10 @@ const search = async (text: string, words: string) => {
     ),
   )
 
-  return page.events[0]?.text
+  return page.events.map((event) => event.text)
 }
+
+const search = async (text: string, words: string) => (await searchAll([text], words))[0]
 
 const parts = (count: number) =>
   Array.from({ length: count }, (_, i) => String.fromCodePoint(97 + (i % 26))).join('\u0903')
@@ -169,6 +171,54 @@ test('ignores the end of a long word when a cut falls next to its accent', () =>
   expect(denseExcerpt(`${long.repeat(120)}The real tide.`, ['tide'])).toContain('The real tide.')
 })
 
+const cut = `keeper ${'sand '.repeat(9)}ten lighthouse`
+
+test('ignores the start of a longer word where the text around a passage ends', () => {
+  const text = `${cut.repeat(50)}keeper. The real lighthouse. ${'sand '.repeat(600)}`
+
+  expect(denseExcerpt(text, ['lighthouse'])).toContain('The real lighthouse.')
+})
+
+test('stops after 64 passages without a real match and shows the start of the record', () => {
+  const text = `${cut.repeat(500)}keeper. The real lighthouse. ${'sand '.repeat(600)}`
+
+  expect(denseExcerpt(text, ['lighthouse'])).toStartWith('keeper sand')
+})
+
+test('keeps search words apart that SQLite does not treat as the same', () => {
+  const composed = '\uAC00'
+  const decomposed = '\u1100\u1161'
+  const text = `${'sand '.repeat(600)}${composed} end`
+
+  expect(denseExcerpt(text, [composed, decomposed])).toContain(composed)
+})
+
+test('finds a word that starts with 32 marks', () => {
+  const text = `${'sand '.repeat(600)}harbor end`
+
+  expect(denseExcerpt(text, [`${'\u0903'.repeat(32)}harbor`])).toContain('harbor')
+})
+
+const padded = (uses: number, characters: number) => {
+  const sand = 'sand '.repeat(characters / 10)
+
+  return `${sand}tide ${sand}${'tide '.repeat(uses - 1)}`
+}
+
+test('counts the uses of each record on a page alone', async () => {
+  const [dense, sparse] = await searchAll([padded(513, 6000), padded(512, 9000)], 'tide')
+
+  expect(dense).toStartWith('…sand sand')
+  expect(sparse).toStartWith('…tide tide')
+})
+
+test('checks a page against the lowest limit of its records', async () => {
+  const [short, long] = await searchAll([padded(30, 2000), padded(100, 2_100_000)], 'tide')
+
+  expect(long).toStartWith('…sand sand')
+  expect(short).toStartWith('…tide tide')
+})
+
 test.each([
   [512, 6000, '…tide tide'],
   [513, 6000, '…sand sand'],
@@ -177,10 +227,7 @@ test.each([
 ])(
   'a record with %i uses and over %i characters takes its excerpt from the whole record or a passage',
   async (uses, characters, start) => {
-    const sand = 'sand '.repeat(characters / 10)
-    const text = `${sand}tide ${sand}${'tide '.repeat(uses - 1)}`
-
-    expect(await search(text, 'tide')).toStartWith(start)
+    expect(await search(padded(uses, characters), 'tide')).toStartWith(start)
   },
 )
 
