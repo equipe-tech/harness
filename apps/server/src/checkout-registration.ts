@@ -154,8 +154,8 @@ export const projectRegistration = Effect.fnUntraced(function* (
   const admin = yield* adminDirectory(fs, common, join(common, 'worktrees', basename(old)))
 
   if (
-    resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot ||
-    (yield* pathInfo(fs, join(admin, 'locked')))
+    (yield* pathInfo(fs, join(admin, 'locked'))) ||
+    resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot
   ) {
     return yield* conflict()
   }
