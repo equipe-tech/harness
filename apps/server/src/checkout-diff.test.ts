@@ -161,7 +161,7 @@ test('keeps the patches of two renames whose joined names read the same', () =>
       yield* fs.writeFileString(join(cwd, 'z'), 'red\ngreen\nblue\nwhite\n')
 
       const { files } = yield* readCheckoutDiff(cwd, 'origin', undefined)
-      const counts = { state: 'Renamed', additions: 1, deletions: 1 }
+      const counts = { state: 'Renamed', additions: 1, deletions: 1 } as const
 
       expect(files).toEqual([
         {
