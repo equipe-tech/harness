@@ -1,5 +1,5 @@
 import { Effect } from 'effect'
-import { Component, Mount } from 'effect/ui'
+import { Mount } from 'effect/ui'
 
 import { isAtTimelineEnd } from './timeline-scroll.ts'
 
@@ -63,17 +63,15 @@ export const followWorkSteps = (
 }
 
 export const FollowWorkSteps = Mount.make('FollowWorkSteps', {}, (list: HTMLOListElement) =>
-  typeof MutationObserver === 'undefined'
-    ? Effect.succeed(Component.noop)
-    : Effect.callback<never>(() => {
-        const detach = followWorkSteps(list, (changed) => {
-          const observer = new MutationObserver(changed)
+  Effect.callback<never>(() => {
+    const detach = followWorkSteps(list, (changed) => {
+      const observer = new MutationObserver(changed)
 
-          observer.observe(list, { childList: true })
+      observer.observe(list, { childList: true })
 
-          return () => observer.disconnect()
-        })
+      return () => observer.disconnect()
+    })
 
-        return Effect.sync(detach)
-      }),
+    return Effect.sync(detach)
+  }),
 )

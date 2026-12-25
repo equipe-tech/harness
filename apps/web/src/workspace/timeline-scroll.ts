@@ -5,10 +5,7 @@ export const turnAnchor = (timeline: HTMLElement, turn: HTMLElement) =>
   (Number.parseFloat(getComputedStyle(turn).scrollMarginBlockStart) || 0)
 
 export const turnScrollTarget = (timeline: HTMLElement, sequence: number) => {
-  const turn =
-    'querySelector' in timeline
-      ? timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
-      : null
+  const turn = timeline.querySelector<HTMLElement>(`[data-turn="${sequence}"]`)
 
   return turn === null ? undefined : turnAnchor(timeline, turn)
 }
