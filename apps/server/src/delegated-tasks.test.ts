@@ -16,6 +16,7 @@ import {
   withThreadLock,
 } from '@harness/thread-runtime/thread-runtime'
 import {
+  Clock,
   Deferred,
   Effect,
   Exit,
@@ -469,6 +470,14 @@ const nextMaintenance = TestClock.testClockWith((clock) =>
     ),
   ),
 )
+
+const maintenanceAfterTick = Effect.gen(function* () {
+  yield* TestClock.adjust('1 second')
+
+  const at = yield* Effect.flatMap(nextMaintenance, Effect.fromNullishOr)
+
+  return at - (yield* Clock.currentTimeMillis)
+})
 
 const watchIdle = Effect.fnUntraced(function* (database: string) {
   const submitted = yield* Queue.unbounded<ThreadId>()
@@ -1210,12 +1219,11 @@ test.each(cancellationOwners)(
 
           yield* Effect.forkScoped(tasks.watch)
 
-          yield* nextMaintenance
+          const stopped = yield* TestClock.withLive(
+            pollUntil(events(worker), (history) => history.at(-1)?._tag === 'RunCancelled'),
+          )
 
-          expect((yield* events(worker)).at(-1)).toMatchObject({
-            _tag: 'RunCancelled',
-            runId: workerRun,
-          })
+          expect(stopped.at(-1)).toMatchObject({ _tag: 'RunCancelled', runId: workerRun })
         }).pipe(
           Effect.scoped,
           Effect.provide(loopLayer(scriptedProvider([]).layer, [], database)),
@@ -1253,7 +1261,11 @@ test('waits for a busy worker stop to succeed before going idle with no open tas
 
       expect(yield* Deferred.await(withdrawn)).toBe(taskInput)
 
-      expect(yield* nextMaintenance).toBe(6000)
+      const idleAfter = yield* Effect.repeat(maintenanceAfterTick, {
+        until: (remaining) => remaining !== 1000,
+      })
+
+      expect(idleAfter).toBe(5000)
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
@@ -1434,7 +1446,7 @@ test('stops at server start each worker run and queued input that no open task o
 
       yield* Queue.take(resumed)
 
-      return { ...startup, retried: yield* Queue.clear(withdrawn) }
+      return { ...startup, retried: yield* Queue.takeAll(withdrawn) }
     }).pipe(Effect.provide(TestClock.layer())),
   )
 
@@ -2277,6 +2289,190 @@ test('commits a coordinator cancel only after a delivery in progress finished', 
 
   expect(order).toEqual(['cancel requested', 'submitted', 'run cancelled'])
 })
+
+const otherWorker = ThreadId.make('other-worker')
+const plainWorker = ThreadId.make('plain-worker')
+
+const heldSetup = Effect.gen(function* () {
+  const { database, cwd, id } = yield* savedTask(
+    [],
+    [
+      ...isolatedParked,
+      {
+        _tag: 'TaskDelegated',
+        runId,
+        toolCallId: ToolCallId.make('plain'),
+        worker: plainWorker,
+        task,
+      },
+    ],
+  )
+
+  const other = yield* createCoordinator(database, cwd)
+
+  yield* save(database, other, [
+    ...parked.slice(0, -1),
+    { _tag: 'TaskDelegated', runId, toolCallId, worker: otherWorker, task },
+  ])
+
+  const steps = yield* Queue.unbounded<string>()
+  const entered = yield* Deferred.make<void>()
+  const release = yield* Deferred.make<void>()
+
+  const execution = {
+    ...noCancellation,
+    checkouts: {
+      ...noCheckouts,
+      place: () => Effect.succeed({ cwd, systemPrompt: '', project: cwd }),
+      begin: () =>
+        signal(entered).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.onInterrupt(() => Queue.offer(steps, 'setup interrupted')),
+          Effect.as(true),
+        ),
+    },
+    submit: ({ id: thread, inputId }: { readonly id: ThreadId; readonly inputId: InputId }) =>
+      save(database, thread, acceptedTask(inputId, workerRun, task)).pipe(
+        Effect.orDie,
+        Effect.andThen(Queue.offer(steps, `submit ${thread}`)),
+        Effect.as(inputId),
+      ),
+    resume: (thread: ThreadId) => Effect.asVoid(Queue.offer(steps, `resume ${thread}`)),
+    isRunning: (thread: ThreadId) => thread !== id && thread !== other,
+  }
+
+  const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), execution)
+
+  return { database, id, other, steps, entered, release, execution, tasks }
+})
+
+test('resumes a coordinator while the worktree of another coordinator is still being set up', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, other, steps, entered, release, tasks } = yield* heldSetup
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      yield* Deferred.await(entered)
+
+      expect((yield* Queue.takeN(steps, 2)).toSorted()).toEqual([
+        'submit other-worker',
+        'submit plain-worker',
+      ])
+
+      tasks.taskFinished(id, runId)
+
+      yield* save(database, plainWorker, summarized)
+
+      yield* tasks.wake
+
+      yield* save(database, otherWorker, summarized)
+
+      yield* tasks.wake
+
+      expect(yield* Queue.take(steps)).toBe(`resume ${other}`)
+
+      yield* signal(release)
+
+      expect(yield* Queue.takeN(steps, 2)).toEqual(['submit saved-worker', `resume ${id}`])
+
+      yield* tasks.cancel(id, runId)
+
+      expect((yield* Queue.clear(steps)).filter((step) => step.startsWith('submit'))).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('delivers the messages of many coordinators at once without filling the reader queue', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* project
+      const submitted = yield* Queue.unbounded<ThreadId>()
+
+      const workers = Array.from({ length: 12 }, (_, coordinator) =>
+        Array.from({ length: 8 }, (_call, call) => ThreadId.make(`worker-${coordinator}-${call}`)),
+      )
+
+      yield* Effect.forEach(workers, (threads) =>
+        Effect.gen(function* () {
+          const coordinator = yield* createCoordinator(database, cwd)
+
+          yield* save(database, coordinator, [
+            ...parked.slice(0, -1),
+            ...threads.flatMap((thread): ReadonlyArray<ThreadEventData> => {
+              const call = ToolCallId.make(thread)
+
+              return [
+                { _tag: 'TaskDelegated', runId, toolCallId: call, worker: thread, task },
+                ...committedQuestion.map((event) => ({ ...event, toolCallId: call })),
+                {
+                  _tag: 'WorkerMessaged',
+                  runId,
+                  toolCallId: ToolCallId.make(`answer-${thread}`),
+                  worker: thread,
+                  text: 'The README.',
+                },
+              ]
+            }),
+          ])
+
+          yield* Effect.forEach(threads, (thread) => save(database, thread, asked))
+        }),
+      )
+
+      yield* Effect.gen(function* () {
+        const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+          ...noCancellation,
+          submit: ({ id, inputId }) => Effect.as(Queue.offer(submitted, id), inputId),
+          resume: () => Effect.void,
+          isRunning: () => false,
+        })
+
+        yield* Effect.forkScoped(tasks.watch)
+
+        const started = yield* Queue.takeN(submitted, 96)
+
+        expect(started.toSorted()).toEqual(workers.flat().toSorted())
+      }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
+
+test('stops a delivery with the server and delivers each call once after a restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, steps, entered, release, execution, tasks } = yield* heldSetup
+      const server = yield* Effect.forkChild(tasks.watch)
+
+      yield* Deferred.await(entered)
+
+      yield* Queue.takeN(steps, 2)
+
+      yield* Fiber.interrupt(server)
+
+      expect(yield* Queue.clear(steps)).toEqual(['setup interrupted'])
+
+      yield* signal(release)
+
+      const restarted = yield* makeDelegatedTasks(database, threadCatalogLayer(database), execution)
+
+      yield* Effect.forkScoped(restarted.watch)
+
+      expect(yield* Queue.take(steps)).toBe('submit saved-worker')
+
+      yield* save(database, worker, summarized)
+
+      yield* restarted.wake
+
+      expect(yield* Queue.take(steps)).toStartWith('resume ')
+
+      const submitted = yield* Effect.forEach([worker, plainWorker, otherWorker], (thread) =>
+        savedEvents(database, thread),
+      )
+
+      expect(
+        submitted.map((events) => events.filter(({ _tag }) => _tag === 'InputQueued').length),
+      ).toEqual([1, 1, 1])
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
 
 const userQuestion = ToolCallId.make('scope')
 

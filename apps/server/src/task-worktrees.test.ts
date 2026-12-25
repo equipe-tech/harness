@@ -7,10 +7,10 @@ import type { DelegatedTask } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, FileSystem } from 'effect'
+import { Effect, Fiber, FileSystem } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { createThread, run, runShell, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, run, runShell, threadProject } from './scenario.test-utils.ts'
 import { taskRefs } from './task-snapshot.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
@@ -418,6 +418,56 @@ test('saves closed work at start and removes the worktree of an archived coordin
 
       expect(yield* fs.exists(worktree)).toBe(false)
       expect(yield* git(root, ['show', `${result}:partial.txt`])).toBe('partial')
+    }),
+  )
+})
+
+test('adds at most eight worktrees at once for all coordinators of one repository', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, root, directory, committed, threadAt, delegate } = yield* fixture
+      const adding = join(directory, 'adding')
+      const release = join(directory, 'release')
+      const counts = join(directory, 'counts')
+      const hook = join(root, '.git/hooks/post-checkout')
+
+      yield* committed
+
+      yield* fs.makeDirectory(adding)
+
+      yield* write(root, {
+        '.git/hooks/post-checkout': `#!/bin/sh
+touch '${adding}'/$$
+ls '${adding}' | wc -l >> '${counts}'
+until [ -e '${release}' ]; do sleep 0.02; done
+rm '${adding}'/$$
+`,
+      })
+
+      yield* fs.chmod(hook, 0o755)
+
+      const coordinators = yield* Effect.forEach([1, 2, 3], () => threadAt(root))
+
+      const setups = yield* Effect.forEach(
+        coordinators.flatMap((coordinator, index) =>
+          [1, 2, 3, 4].map((worker) => ({ coordinator, name: `worker-${index}-${worker}` })),
+        ),
+        ({ coordinator, name }) => delegate(coordinator, name),
+        { concurrency: 'unbounded' },
+      ).pipe(Effect.forkChild)
+
+      yield* pollUntil(fs.readDirectory(adding), ({ length }) => length >= 8)
+
+      yield* fs.writeFileString(release, '')
+
+      const worktrees = yield* Fiber.join(setups)
+
+      const files = yield* Effect.forEach(worktrees, ({ worktree }) => read(worktree, 'a.txt'))
+      const peaks = (yield* fs.readFileString(counts)).trim().split('\n').map(Number)
+
+      expect(files).toEqual(Array.from({ length: 12 }, () => initial['a.txt']))
+      expect(peaks).toHaveLength(12)
+      expect(Math.max(...peaks)).toBe(8)
     }),
   )
 })

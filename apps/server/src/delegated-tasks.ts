@@ -26,6 +26,7 @@ import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-r
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import { makeCoordinatorPasses } from './coordinator-passes.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
@@ -57,6 +58,8 @@ type Watch = {
   readonly resumed: boolean
 }
 
+const concurrentDeliveries = 8
+
 const deliverableCalls = (events: ReadonlyArray<ThreadEvent>) =>
   (isFailedRun(events) ? [] : projectOpenTasks(events)).flatMap((task) =>
     task.pending ? [{ task, call: task.pending }] : [],
@@ -83,6 +86,10 @@ export const makeDelegatedTasks = <E>(
     const read = (id: ThreadId) =>
       Effect.flatMap(ThreadStore, ({ read: events }) => events(id)).pipe(Effect.provide(store))
 
+    const reads = yield* Semaphore.make(concurrentDeliveries)
+    const starts = yield* Semaphore.make(concurrentDeliveries)
+    const readInPass = (id: ThreadId) => reads.withPermit(read(id))
+
     const stops = makeWorkerStops(execution, read)
 
     const prepare = Effect.fnUntraced(function* (coordinator: ThreadId, call: DelegatedTask) {
@@ -93,7 +100,7 @@ export const makeDelegatedTasks = <E>(
       yield* Effect.flatMap(ThreadCatalog, ({ prepareWorker }) =>
         prepareWorker(call.worker, coordinator, { ...call, checkout }),
       ).pipe(Effect.provide(catalog))
-    })
+    }, Semaphore.withPermit(reads))
 
     const whilePending = <E2>(
       coordinator: ThreadId,
@@ -101,7 +108,7 @@ export const makeDelegatedTasks = <E>(
       start: Effect.Effect<unknown, E2>,
     ) =>
       Effect.gen(function* () {
-        const calls = deliverableCalls(yield* read(coordinator))
+        const calls = deliverableCalls(yield* readInPass(coordinator))
 
         if (!calls.some(({ call }) => call.sequence === sequence)) {
           return 'Skipped' as const
@@ -110,7 +117,7 @@ export const makeDelegatedTasks = <E>(
         yield* start
 
         return 'Pending' as const
-      })
+      }).pipe(Semaphore.withPermit(starts))
 
     const startable = (coordinator: ThreadId, { task }: OpenTask, call: WorkerCall) =>
       task.isolation ? execution.checkouts.begin(coordinator, task, call) : Effect.succeed(true)
@@ -125,14 +132,16 @@ export const makeDelegatedTasks = <E>(
         const { worker, inputId, text } = workerInput(call)
 
         if (attempted?.has(call.sequence)) {
-          return Option.isSome(projectCallReply(yield* read(worker), call)) ? 'Replied' : 'Pending'
+          return Option.isSome(projectCallReply(yield* readInPass(worker), call))
+            ? 'Replied'
+            : 'Pending'
         }
 
         if (call._tag === 'TaskDelegated') {
           yield* prepare(coordinator, call)
         }
 
-        const saved = yield* read(worker)
+        const saved = yield* readInPass(worker)
         const events = yield* stops.stopStaleWork(worker, saved, taskInputs(task), 'Delivery')
 
         if (Option.isSome(projectCallReply(events, call))) {
@@ -171,6 +180,7 @@ export const makeDelegatedTasks = <E>(
 
     const revisionOf = (sequence: number, workers: ReadonlyArray<ThreadId>) =>
       readTaskProgress(database, workers).pipe(
+        Semaphore.withPermit(reads),
         Effect.map((progress) =>
           [
             sequence,
@@ -187,7 +197,7 @@ export const makeDelegatedTasks = <E>(
       attempted?: ReadonlySet<number>,
     ) =>
       Effect.gen(function* () {
-        const events = yield* read(id)
+        const events = yield* readInPass(id)
 
         const paused = isFailedRun(events)
 
@@ -263,16 +273,16 @@ export const makeDelegatedTasks = <E>(
         }
       }).pipe(withCoordinator(coordinator))
 
-    const retryStops = (reason: WatchReason) =>
+    const retryStops = (id: ThreadId, reason: WatchReason) =>
       Effect.forEach(
-        stops.due(reason === 'Tick'),
-        ([worker, { coordinator }]) => stopPendingWorker(worker, coordinator, 'Retry'),
+        stops.due(reason === 'Tick').filter(([, { coordinator }]) => coordinator === id),
+        ([worker]) => stopPendingWorker(worker, id, 'Retry'),
         { concurrency: 'unbounded', discard: true },
       )
 
-    const stopClosedTasks = Effect.suspend(() =>
+    const stopClosedTasks = (id: ThreadId) =>
       Effect.forEach(
-        Array.from(closed),
+        Array.from(closed).filter(([, task]) => task.id === id),
         ([key, task]) =>
           Effect.gen(function* () {
             yield* stopCancelledTasks(task.id, task.runId)
@@ -282,8 +292,7 @@ export const makeDelegatedTasks = <E>(
             }
           }),
         { discard: true },
-      ),
-    )
+      )
 
     const currentWatch = (id: ThreadId, sequence: number, reason: WatchReason, running: boolean) =>
       Effect.gen(function* () {
@@ -325,44 +334,47 @@ export const makeDelegatedTasks = <E>(
         ),
       )
 
-    const isIdle = (open: number) =>
-      open === 0 && watched.size === 0 && stops.size() === 0 && closed.size === 0
+    const passes = makeCoordinatorPasses((id, { sequence, reason }) =>
+      Effect.gen(function* () {
+        if (sequence === undefined && watched.has(id)) {
+          yield* stopCancelledTasks(id)
+
+          watched.delete(id)
+        }
+
+        yield* retryStops(id, reason)
+
+        yield* stopClosedTasks(id)
+
+        if (sequence !== undefined) {
+          yield* watchCoordinator(id, sequence, reason)
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning('Could not continue delegated tasks.', { id, cause }),
+        ),
+      ),
+    )
+
+    const unsettled = () =>
+      new Set([
+        ...passes.active(),
+        ...watched.keys(),
+        ...stops.coordinators(),
+        ...Array.from(closed.values(), ({ id }) => id),
+      ])
 
     const reconcile = Effect.fnUntraced(
       function* (reason: WatchReason) {
         const open = yield* readOpenTaskRuns(database)
+        const sequences = new Map(open.map(({ threadId, sequence }) => [threadId, sequence]))
+        const ids = unsettled().union(sequences)
 
-        if (isIdle(open.length)) {
-          return true
+        for (const id of ids) {
+          yield* passes.request(id, { sequence: sequences.get(id), reason })
         }
 
-        const ids = new Set(open.map(({ threadId }) => threadId))
-
-        for (const id of watched.keys()) {
-          if (!ids.has(id)) {
-            yield* stopCancelledTasks(id)
-
-            watched.delete(id)
-          }
-        }
-
-        if (stops.size() > 0) {
-          yield* retryStops(reason)
-        }
-
-        if (closed.size > 0) {
-          yield* stopClosedTasks
-        }
-
-        yield* Effect.forEach(
-          open,
-          ({ threadId, sequence }) => watchCoordinator(threadId, sequence, reason),
-          {
-            discard: true,
-          },
-        )
-
-        return isIdle(open.length)
+        return ids.size === 0
       },
       Effect.catch((error) =>
         Effect.as(Effect.logWarning('Could not continue delegated tasks.', { error }), false),

@@ -159,6 +159,6 @@ export const makeWorkerStops = (
     stopClosedTask,
     due,
     pending,
-    size: () => unsettled().length,
+    coordinators: () => unsettled().map(([, { coordinator }]) => coordinator),
   }
 }
