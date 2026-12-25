@@ -51,18 +51,20 @@ test('a missing project from a sidebar handoff never falls back to the first pro
 test('starts in the current checkout of a repository without commits', () => {
   const model = {
     base: null,
-    newWorktree: true,
-    fromRemote: false,
+    newWorktree: null,
+    fromRemote: null,
     worktree: null,
     existingBranch: null,
   }
+
+  const defaults = { newWorktree: true, fromRemote: false }
 
   const unborn = { project: '/work/ledger', current: 'main', branches: [], worktrees: [] }
 
   const committed = { ...unborn, branches: ['main'] }
 
-  expect([checkoutChoice(unborn, model), checkoutChoice(committed, model)]).toEqual([
-    { _tag: 'Current' },
-    { _tag: 'NewWorktree', base: 'main' },
-  ])
+  expect([
+    checkoutChoice(unborn, model, defaults),
+    checkoutChoice(committed, model, defaults),
+  ]).toEqual([{ _tag: 'Current' }, { _tag: 'NewWorktree', base: 'main' }])
 })

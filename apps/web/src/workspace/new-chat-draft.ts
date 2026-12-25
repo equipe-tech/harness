@@ -18,8 +18,10 @@ export const newChatTarget = {
   project: Schema.NullOr(Schema.String),
   group: Schema.optionalKey(Schema.NonEmptyString),
   base: Schema.NullOr(Schema.String),
-  newWorktree: Schema.Boolean,
-  fromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  newWorktree: Schema.NullOr(Schema.Boolean),
+  fromRemote: Schema.NullOr(Schema.Boolean).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
   existingBranch: ExistingBranch,
@@ -70,8 +72,8 @@ export const blankNewChatDraft: NewChatDraft = {
   settings: null,
   project: null,
   base: null,
-  newWorktree: true,
-  fromRemote: false,
+  newWorktree: null,
+  fromRemote: null,
   branchName: null,
   worktree: null,
   existingBranch: null,
@@ -107,8 +109,8 @@ export const hasGroupChoices = (model: NewChatDraft) =>
     model.base !== null ||
     model.branchName !== null ||
     model.worktree !== null ||
-    model.fromRemote ||
-    !model.newWorktree)
+    model.fromRemote !== null ||
+    model.newWorktree !== null)
 
 const hasDraft = (model: NewChatDraft) =>
   hasContent(model) || model.existingBranch !== null || hasGroupChoices(model)

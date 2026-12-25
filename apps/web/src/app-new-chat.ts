@@ -40,7 +40,7 @@ export const newChat = (
   workspace: WorkspaceResult,
 ) => {
   const { chatProject, chatStart, preferences } = model
-  const { models, skillsInSlashMenu } = preferences
+  const { models, skillsInSlashMenu, checkoutDefaults } = preferences
   const editor = chatDraft(model)
   const project = editor.draft?.project ?? chatProject ?? listed ?? null
 
@@ -51,6 +51,7 @@ export const newChat = (
       project,
       models,
       skillsInSlashMenu,
+      checkoutDefaults,
       ...editor,
     },
     onEmit: {

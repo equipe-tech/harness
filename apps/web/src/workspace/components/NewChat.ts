@@ -16,6 +16,7 @@ import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ListSkills } from '../../queries/ListSkills.ts'
 import { SearchFiles } from '../../queries/SearchFiles.ts'
+import { CheckoutDefaults } from '../../settings/checkout-defaults.ts'
 import { ModelPreferences } from '../../settings/model-preferences.ts'
 import {
   addedImages,
@@ -133,6 +134,7 @@ const NewChatDef = Html.component({
     error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
+    checkoutDefaults: CheckoutDefaults,
   }),
   model: NewChatModel,
   message: NewChatMessage,
@@ -206,7 +208,11 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
-  const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
+  const checkout = requestedCheckout(
+    currentCheckout(loaded, project),
+    $.model,
+    $.props.checkoutDefaults,
+  )
 
   const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
 
@@ -282,7 +288,7 @@ const submit = () =>
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
   const loaded = currentCheckout(h.queries.checkout, project)
-  const checkout = checkoutChoice(loaded, model)
+  const checkout = checkoutChoice(loaded, model, h.props.checkoutDefaults)
 
   const { target, issue } =
     groupTarget(model, project, h.queries.workspace, h.queries.newChat.waiting) ?? {}
@@ -321,7 +327,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       ],
       context: [
         projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-        loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
+        loaded &&
+          offersBranches(loaded, checkout) &&
+          branchMenu(h, loaded, model, checkout, h.props.checkoutDefaults),
         machineMenu(h, data, model),
         sendButton(h, {
           sending: model.sending,
@@ -410,9 +418,15 @@ const updateChat = NewChatDef.update({
   PickedSource: ($, { source }) => $.evolve({ sourceMenu: false, source }),
   ClosedSource: ($) => $.evolve({ source: null }),
   PickedBranchName: ($, { name }) =>
-    canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name, error: null }) : $.model,
+    canNameWorktree($.model, $.props.checkoutDefaults)
+      ? $.evolve({ ...closedMenu, branchName: name, error: null })
+      : $.model,
   PickedCheckout: ($, { value }) =>
-    $.evolve({ ...closedMenu, ...checkoutPick($.model, value), error: null }),
+    $.evolve({
+      ...closedMenu,
+      ...checkoutPick($.model, value, $.props.checkoutDefaults),
+      error: null,
+    }),
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 

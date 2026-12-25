@@ -210,6 +210,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
+    checkoutDefaults: { newWorktree: true, fromRemote: false },
     workDisplay: 'Summary',
   })
 })
