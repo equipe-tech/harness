@@ -3,7 +3,7 @@ import type { BackgroundLog, CommandSummary } from '@harness/contracts/backgroun
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceAccess, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadFrame, Workspace } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Effect, Layer, Scheduler, Schema, Stream } from 'effect'
 import type { Queue } from 'effect'
 import type { HttpClientError } from 'effect/http'
 import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http'
@@ -109,6 +109,7 @@ export const workspaceHttp = <R extends Rpc.Any>(
               HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response)),
             ),
             Effect.scoped,
+            Effect.provideService(Scheduler.PreventSchedulerYield, true),
           ),
         ),
         Effect.succeed,
