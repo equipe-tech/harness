@@ -165,9 +165,11 @@ export const seedDatabase = (
 
   database.exec(`
     PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS threads (
       id TEXT PRIMARY KEY NOT NULL, cwd TEXT NOT NULL, system_prompt TEXT NOT NULL, model TEXT NOT NULL,
-      thinking TEXT NOT NULL, speed TEXT NOT NULL, read_sequence INTEGER NOT NULL DEFAULT 0
+      thinking TEXT NOT NULL, speed TEXT NOT NULL, read_sequence INTEGER NOT NULL DEFAULT 0,
+      project TEXT, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS thread_events (
       thread_id TEXT NOT NULL, sequence INTEGER NOT NULL CHECK (sequence > 0), payload TEXT NOT NULL,
@@ -176,7 +178,7 @@ export const seedDatabase = (
   `)
 
   const insertThread = database.prepare(
-    "INSERT INTO threads VALUES (?, ?, '', 'gpt-6.2-sol', 'medium', 'standard', 0)",
+    "INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, read_sequence) VALUES (?, ?, '', 'gpt-6.2-sol', 'medium', 'standard', 0)",
   )
 
   const insertEvent = database.prepare(

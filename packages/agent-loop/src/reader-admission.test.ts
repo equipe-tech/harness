@@ -18,7 +18,11 @@ test('commands pass detail and workspace reads, then tasks and maintenance proce
     const filename = join(yield* fs.makeTempDirectoryScoped(), 'admission.sqlite')
     const writer = yield* databasePool(filename, false)
 
-    yield* writer.sql`CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER)`
+    yield* writer.sql`CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID`
+
+    yield* writer.sql`CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, project TEXT, coordinator TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+    )`
 
     const pool = yield* databasePool(filename, true)
     const order: Array<string> = []
@@ -53,7 +57,7 @@ test('commands pass detail and workspace reads, then tasks and maintenance proce
 
       yield* Fiber.interrupt(abandoned)
 
-      yield* writer.sql`INSERT INTO threads VALUES ('one','/a','model','medium',0)`
+      yield* writer.sql`INSERT INTO threads (id, cwd, model, thinking, read_sequence) VALUES ('one','/a','model','medium',0)`
 
       return [all, filtered, snapshot, detail, submit, cancel] as const
     }).pipe(Effect.scoped)

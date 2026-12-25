@@ -25,8 +25,12 @@ const catalog = Effect.gen(function* () {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
-    CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT);
-    INSERT INTO threads VALUES ('one', '/project', 'stub', 'medium', 'standard', '');
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT,
+      project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+    );
+    INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt) VALUES ('one', '/project', 'stub', 'medium', 'standard', '');
   `)
 
   return file

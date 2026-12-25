@@ -36,8 +36,11 @@ const scenario = Effect.gen(function* () {
   using external = new Database(filename)
 
   external.exec(`
-    CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER);
-    INSERT INTO threads VALUES ('parent', '/repo', 'gpt-6.2-sol', 'medium', 0);
+    CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
+    CREATE TABLE threads (
+      id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, read_sequence INTEGER, project TEXT, coordinator TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
+    );
+    INSERT INTO threads (id, cwd, model, thinking, read_sequence) VALUES ('parent', '/repo', 'gpt-6.2-sol', 'medium', 0);
   `)
 
   const replies = yield* Queue.unbounded<() => void>()

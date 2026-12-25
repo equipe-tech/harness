@@ -299,7 +299,7 @@ test('a run that continued and parked before the wake stays snoozed', () =>
       ])
 
       const resume: Statement.Transformer = (statement) =>
-        statement.compile()[0].includes('thread_starts.revision') && ++reads === 2
+        statement.compile()[0].includes("'thread_events_lifecycle'") && ++reads === 2
           ? parked.pipe(Effect.orDie, Effect.as(statement))
           : Effect.succeed(statement)
 
