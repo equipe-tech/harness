@@ -146,6 +146,16 @@ export const previewPullRequests = (previewTime: number) => {
     },
   })
 
+  const related = pullRequest(
+    previewTime,
+    'serra-corretora',
+    layer('serra-corretora', 398, 'feat(dossier): show the saved progress', 'feat/progress-bar', {
+      state: 'Merged',
+      review: 'Approved',
+      merge: 'Unknown',
+    }),
+  )
+
   const failing = pullRequest(
     previewTime,
     'serra-corretora',
@@ -229,6 +239,13 @@ export const previewPullRequests = (previewTime: number) => {
           pullRequest: stacked,
           restack: 'BelowMoved',
           layerThreads: [{ number: top.number, thread: ThreadId.make('dossier-progress') }],
+        },
+        {
+          source: 'Manual',
+          current: false,
+          pullRequest: related,
+          restack: null,
+          layerThreads: [],
         },
       ],
     }),
