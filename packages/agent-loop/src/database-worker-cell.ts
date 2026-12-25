@@ -48,8 +48,8 @@ const commit = (
   const current = cell.writes.length === 0 ? [] : readSnapshot(db, threadId)
   const plan = planCellCommit(event, state, current, cell.writes, cell.stop)
 
-  if (plan.entries !== undefined && !db.query(updateCellValuesSql).get(threadId, plan.entries)) {
-    throw new Error('Cell values were not stored.')
+  if (plan.entries !== undefined) {
+    db.query(updateCellValuesSql).run(threadId, plan.entries)
   }
 
   return plan.event
