@@ -1,4 +1,15 @@
-import { Clock, Context, Effect, Fiber, Option, Schema, Semaphore, Stream } from 'effect'
+import {
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Schedule,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
 import { Mount } from 'effect/ui'
 
 import { makeWorkerConnection } from '../worker-connection.ts'
@@ -8,7 +19,9 @@ import { finishedCode, finishedSources, forgetOutgrown, rememberCode } from './c
 
 const workerPath = '/highlight-worker.js'
 
-const restAfterFailure = 30_000_000_000n
+const restAfterFailure = Duration.seconds(30)
+
+const nextAttempts = Schedule.spaced(restAfterFailure).pipe(Schedule.upTo({ times: 10 }))
 
 const isRuns = Schema.is(Schema.Array(Schema.instanceOf(Uint32Array)))
 
@@ -50,17 +63,7 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
       }
 
       return sources.flatMap((source) => codes.get(source) ?? [])
-    }).pipe(
-      Effect.catchTags({
-        WorkerUnavailable: () =>
-          Effect.map(Clock.monotonicTimeNanos, (now) => {
-            retryAt = now + restAfterFailure
-
-            return undefined
-          }),
-        TimeoutError: () => Effect.undefined,
-      }),
-    )
+    })
 
   return (
     input: HighlightInput,
@@ -87,11 +90,28 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
           Effect.andThen(
             newest.pipe(
               Effect.flatMap(Option.match({ onNone: () => Effect.undefined, onSome: colors })),
-              Effect.ensuring(Semaphore.release(turn, 1)),
+              Effect.catchTag('WorkerRequestFailed', () => Effect.undefined),
               Effect.forkDetach,
+              Effect.flatMap(Fiber.join),
+              Effect.uninterruptible,
+              Effect.retry(nextAttempts),
+              Effect.interruptible,
+              Effect.catch(() =>
+                Effect.map(Clock.monotonicTimeNanos, (now) => {
+                  retryAt = now + Duration.toNanosUnsafe(restAfterFailure)
+
+                  return undefined
+                }),
+              ),
+              Effect.ensuring(Semaphore.release(turn, 1)),
+              Effect.forkDetach({ uninterruptible: true }),
             ),
           ),
-          Effect.flatMap((job) => restore(Fiber.join(job))),
+          Effect.flatMap((job) =>
+            Effect.onInterrupt(restore(Fiber.join(job)), () =>
+              Effect.sync(() => job.interruptUnsafe()),
+            ),
+          ),
         ),
       )
     })
@@ -99,7 +119,13 @@ export const makeCodeHighlighter = (start: () => RequestWorker<HighlightInput>) 
 }
 
 export const CodeHighlighter = Context.Reference('web/CodeHighlighter', {
-  defaultValue: () => makeCodeHighlighter(() => new Worker(workerPath, { type: 'module' })),
+  defaultValue: () => {
+    let starts = 0
+
+    return makeCodeHighlighter(
+      () => new Worker(`${workerPath}?start=${(starts += 1)}`, { type: 'module' }),
+    )
+  },
 })
 
 const isHeld = (node: Node) => {

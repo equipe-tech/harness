@@ -4,6 +4,8 @@ const replyLimit = '10 seconds'
 
 class WorkerUnavailable extends Data.TaggedError('WorkerUnavailable') {}
 
+class WorkerRequestFailed extends Data.TaggedError('WorkerRequestFailed') {}
+
 export type RequestWorker<Request> = EventTarget & {
   readonly postMessage: (request: Request, transfer: [MessagePort]) => void
   readonly terminate: () => void
@@ -17,8 +19,8 @@ const exchange = <Request, Reply>(
   Effect.acquireUseRelease(
     Effect.sync(() => new MessageChannel()),
     ({ port1, port2 }) =>
-      Effect.callback<Reply, WorkerUnavailable>((resume) => {
-        const failed = () => resume(Effect.fail(new WorkerUnavailable()))
+      Effect.callback<Reply, WorkerRequestFailed>((resume) => {
+        const failed = () => resume(Effect.fail(new WorkerRequestFailed()))
 
         port1.onmessage = ({ data }: MessageEvent<unknown>) =>
           isReply(data) ? resume(Effect.succeed(data)) : failed()
@@ -45,7 +47,8 @@ export const makeWorkerConnection = <Request, Reply>(
 ) => {
   const connect = () => {
     const worker = start()
-    const failed = Deferred.makeUnsafe<never, WorkerUnavailable>()
+    const failed = Deferred.makeUnsafe<never, WorkerUnavailable | WorkerRequestFailed>()
+    let loaded = false
 
     const discard = () => {
       if (current?.worker !== worker) {
@@ -56,10 +59,17 @@ export const makeWorkerConnection = <Request, Reply>(
 
       worker.terminate()
 
-      Deferred.doneUnsafe(failed, Effect.fail(new WorkerUnavailable()))
+      Deferred.doneUnsafe(
+        failed,
+        Effect.fail(loaded ? new WorkerRequestFailed() : new WorkerUnavailable()),
+      )
     }
 
     worker.addEventListener('error', discard, { once: true })
+
+    worker.addEventListener('message', () => {
+      loaded = true
+    })
 
     return { worker, failed, discard }
   }
@@ -77,6 +87,7 @@ export const makeWorkerConnection = <Request, Reply>(
         Effect.raceFirst(Deferred.await(target.failed)),
         Effect.timeout(replyLimit),
         Effect.tapErrorTag('TimeoutError', () => Effect.sync(target.discard)),
+        Effect.catchTag('TimeoutError', () => Deferred.await(target.failed)),
       )
     })
 }
