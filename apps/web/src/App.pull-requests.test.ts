@@ -711,6 +711,28 @@ test('cancels a sending merge from the dialog once the connection is lost', () =
     .toHaveCount(0)
 })
 
+test('shows the failure of a dismissed merge instead of an older Mark as ready failure', () => {
+  const draft = environment({ pullRequests: [linked({ state: 'Draft' })] })
+  const dialog = HtmlLocator.role('alertdialog')
+
+  opened()
+    .subscription(environmentKey, received(draft))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Mark as ready' })))
+    .fail(ReadyPullRequest, new PullRequestError({ reason: 'Refused', detail: 'Not ready.' }))
+    .expect(Locator.inside(section, HtmlLocator.role('alert')))
+    .toHaveText('Not ready.')
+    .subscription(environmentKey, received(environment()))
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
+    .keepPending(SendPullRequestMerge)
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .childEmit(Dialog, 'pull-request-merge', DialogEvents.RequestedClose({ reason: 'close-press' }))
+    .fail(SendPullRequestMerge, new PullRequestError({ reason: 'Refused', detail: 'Conflict.' }))
+    .expect(Locator.inside(section, HtmlLocator.role('alert')))
+    .toHaveText('Conflict.')
+})
+
 test('ignores a focus request for a thread that is no longer selected', () => {
   const view = story()
 
