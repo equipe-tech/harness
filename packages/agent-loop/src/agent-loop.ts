@@ -428,8 +428,5 @@ export class AgentLoop extends Context.Service<
       })
     })
 
-  static readonly layerWithCatalog = (catalog?: LoopCatalog) =>
-    Layer.effect(AgentLoop, AgentLoop.make(catalog))
-
-  static readonly layer = AgentLoop.layerWithCatalog()
+  static readonly layer = Layer.effect(AgentLoop, AgentLoop.make())
 }

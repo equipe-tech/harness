@@ -260,3 +260,17 @@ test('shows the live target and blocks Enter when only a different project has t
     .expect(editor)
     .toExist()
 })
+
+test('keeps Start from remote for a group when it is the only choice', () => {
+  const blank = { ...blankNewChatDraft, project: '/atlas', group: 'reviews' }
+  const remoteStart = { ...blank, fromRemote: true }
+
+  Story.start(NewChatNoDeps, { ...grouped, draft: blank })
+    .loaded('newChat', choices)
+    .loaded('workspace', { preview: false, threads: [member] })
+    .loaded('checkout', { ...checkout, remoteBases: ['main'] })
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: remoteStart }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:remote' }))
+    .emitted(NewChatEvents.ChangedDraft({ draft: null }))
+})

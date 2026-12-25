@@ -16,7 +16,7 @@ import { git } from './git-checkout.ts'
 import { gitHubActor } from './github-actor.ts'
 import { gitHubApi, gitHubRemote } from './github-cli.ts'
 import { gitHubTransport } from './github-graphql.ts'
-import { gitHubItems } from './github-items.ts'
+import { closedIssueState, gitHubItems } from './github-items.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const User = Schema.NullOr(Schema.Struct({ login: Schema.String, avatar_url: Schema.String }))
@@ -104,12 +104,7 @@ const issueItem = (issue: typeof Issue.Type, number: number): Item => {
     return {
       _tag: 'Issue',
       number,
-      state:
-        issue.state === 'open'
-          ? 'Open'
-          : issue.state_reason === 'not_planned'
-            ? 'NotPlanned'
-            : 'Completed',
+      state: issue.state === 'open' ? 'Open' : closedIssueState(issue.state_reason?.toUpperCase()),
     }
   }
 

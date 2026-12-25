@@ -16,8 +16,9 @@ import {
   scriptedProvider,
   signal,
   stop,
-  thread,
+  submitAndRead,
   testTool,
+  thread,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
@@ -76,16 +77,7 @@ test('reports invalid arguments to the model without starting the tool', async (
         },
       }),
     ],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'find a file', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      return yield* store.read(thread)
-    }),
+    submitAndRead('find a file'),
   )
 
   expect(invoked).toBe(false)

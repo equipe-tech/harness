@@ -23,21 +23,22 @@ const introduction = [
   'The recall tool returns the full text of an event by its sequence, including tool output.',
 ].join('\n')
 
+const acceptedInput = (
+  inputId: InputId,
+  text: string,
+  acceptedBy = runId,
+): ReadonlyArray<ThreadEventData> => [
+  { _tag: 'InputQueued', attachments: [], mentions: [], inputId, text, delivery: 'Interrupt' },
+  { _tag: 'InputAccepted', inputId, runId: acceptedBy },
+]
+
 const turn = (index: number, size: number, usage = noUsage): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(`input-${index}`)
   const responseId = ResponseId.make(`response-${index}`)
   const earlier = RunId.make(`run-${index}`)
 
   return [
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId,
-      text: `request ${index}`,
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId, runId: earlier },
+    ...acceptedInput(inputId, `request ${index}`, earlier),
     {
       _tag: 'ItemCompleted',
       runId: earlier,
@@ -365,8 +366,7 @@ test('holds the input of the compacting run before the cut and sizes the tail ar
 
   const events = sequenced([
     ...turn(0, 400),
-    { _tag: 'InputQueued', attachments: [], mentions: [], inputId, text, delivery: 'Interrupt' },
-    { _tag: 'InputAccepted', inputId, runId },
+    ...acceptedInput(inputId, text),
     ...[1, 2, 3, 4].map((index): ThreadEventData => ({
       _tag: 'ItemCompleted',
       runId,
@@ -417,15 +417,7 @@ test('budgets and holds the whole answered question exchange only for the compac
 
   const events = sequenced([
     ...turn(0, 1500),
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId,
-      text: 'Review my draft.',
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId, runId },
+    ...acceptedInput(inputId, 'Review my draft.'),
     { _tag: 'ItemCompleted', runId, responseId, item: exec },
     { _tag: 'ToolCallStarted', runId, toolCallId: exec.toolCallId },
     { _tag: 'ItemCompleted', runId, responseId, item: ask },
@@ -497,15 +489,7 @@ test('holds a response between the summary and the tail until the model collects
   const script = `build(${'b'.repeat(2000)})`
 
   const events = sequenced([
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId: first,
-      text: 'start the build',
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId: first, runId },
+    ...acceptedInput(first, 'start the build'),
     {
       _tag: 'ItemCompleted',
       runId,
@@ -526,15 +510,7 @@ test('holds a response between the summary and the tail until the model collects
       responseId: ResponseId.make('response-1'),
       item: { _tag: 'AssistantText', text: 'The build runs.' },
     },
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId: second,
-      text: 'check it',
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId: second, runId },
+    ...acceptedInput(second, 'check it'),
     {
       _tag: 'HistoryCompacted',
       runId,
@@ -693,15 +669,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
   const second = InputId.make('input-1')
 
   const events = sequenced([
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId: first,
-      text: answer(0, 3000),
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId: first, runId: earlier },
+    ...acceptedInput(first, answer(0, 3000), earlier),
     {
       _tag: 'ItemCompleted',
       runId: earlier,
@@ -717,15 +685,7 @@ test('reapplies the latest cut to release the input that an earlier run held', (
       excerpts: [],
       dropped: 0,
     },
-    {
-      _tag: 'InputQueued',
-      attachments: [],
-      mentions: [],
-      inputId: second,
-      text: 'next request',
-      delivery: 'Interrupt',
-    },
-    { _tag: 'InputAccepted', inputId: second, runId },
+    ...acceptedInput(second, 'next request'),
   ])
 
   const compaction = plan(events, 'Overflow')
@@ -791,15 +751,7 @@ test('records the latest read and change of each file from completed calls', () 
   const compaction = Option.getOrThrow(
     plan(
       sequenced([
-        {
-          _tag: 'InputQueued',
-          attachments: [],
-          mentions: [],
-          inputId,
-          text: 'edit the config',
-          delivery: 'Interrupt',
-        },
-        { _tag: 'InputAccepted', inputId, runId },
+        ...acceptedInput(inputId, 'edit the config'),
         ...call(0, 'read', 'config.ts', 'old contents'),
         ...nested(1, 'apply_patch', 'config.ts', { _tag: 'Completed', content: 'patched' }),
         ...nested(2, 'read', 'missing.ts', { _tag: 'Failed', message: 'File not found.' }),
@@ -863,15 +815,7 @@ test('limits the summary to the size of the entries that it replaces', () => {
 
   const compaction = plan(
     sequenced([
-      {
-        _tag: 'InputQueued',
-        attachments: [],
-        mentions: [],
-        inputId,
-        text: 'count the modules',
-        delivery: 'Interrupt',
-      },
-      { _tag: 'InputAccepted', inputId, runId },
+      ...acceptedInput(inputId, 'count the modules'),
       {
         _tag: 'ItemCompleted',
         runId,
