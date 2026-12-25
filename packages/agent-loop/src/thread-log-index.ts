@@ -75,94 +75,63 @@ export type LogProjection = {
   readonly records: ReadonlyArray<RecallableEvent & { readonly recordedAt: number | null }>
 }
 
-type SavedRanking = { readonly token: string; readonly projection: LogProjection }
-
 type Entry = {
-  readonly ranking?: SavedRanking
+  readonly thread: ThreadId
   readonly index: ReturnType<typeof createIndex>
   readonly characters: number
 }
 
-const wholeThread = (id: ThreadId) => `whole:${id}`
-
 const makeIndex = () => {
-  const indexes = new Map<string, Entry>()
+  const indexes = new Set<Entry>()
   const lock = Semaphore.makeUnsafe(1)
   let db: Database | undefined
   let slot = 0
   let retained = 0
-  let projected = 0
 
   const clear = () => {
     indexes.clear()
 
     retained = 0
 
-    projected = 0
-
     db?.close(true)
 
     db = undefined
   }
 
-  const take = (key: string) => {
-    const saved = indexes.get(key)
-
-    if (saved) {
-      indexes.delete(key)
-
-      retained -= saved.characters
-
-      projected -= saved.ranking?.projection.records.length ?? 0
-    }
-
-    return saved?.index
-  }
-
-  const evict = (characters: number, records: number) => {
-    while (
-      indexes.size >= 64 ||
-      retained + characters > logCharacterLimit ||
-      projected + records > 65_536
-    ) {
-      const oldest = indexes.keys().next()
-
-      if (oldest.done) {
+  const evict = (characters: number) => {
+    for (const oldest of indexes) {
+      if (indexes.size < 64 && retained + characters <= logCharacterLimit) {
         break
       }
 
-      take(oldest.value)?.drop()
+      indexes.delete(oldest)
+
+      retained -= oldest.characters
+
+      oldest.index.drop()
     }
   }
 
-  const reserve = (
-    thread: ThreadId,
-    rows: ReadonlyArray<string>,
-    characters: number,
-    ranking?: SavedRanking,
-  ) => {
-    const key = ranking ? wholeThread(thread) : thread
-    let index = take(key)
+  const reserve = (thread: ThreadId, rows: ReadonlyArray<string>, characters: number) => {
+    const saved = indexes
+      .values()
+      .find((entry) => entry.thread === thread && entry.index.texts.every((t, i) => t === rows[i]))
 
-    if (index && !index.texts.every((text, i) => text === rows[i])) {
-      index.drop()
+    if (saved) {
+      indexes.delete(saved)
 
-      index = undefined
+      retained -= saved.characters
     }
 
-    const records = ranking?.projection.records.length ?? 0
-
-    evict(characters, records)
+    evict(characters)
 
     db ??= open()
 
-    index ??= createIndex(db, ++slot)
+    const index = saved?.index ?? createIndex(db, ++slot)
 
-    indexes.set(key, { index, characters, ...(ranking && { ranking }) })
+    indexes.add({ thread, index, characters })
 
     retained += characters
-
-    projected += records
 
     return index
   }
@@ -188,9 +157,8 @@ const makeIndex = () => {
       characters: number,
       query: string,
       limit: number,
-      ranking?: SavedRanking,
     ) {
-      const index = yield* attempt(() => reserve(thread, rows, characters, ranking))
+      const index = yield* attempt(() => reserve(thread, rows, characters))
 
       while (index.texts.length < rows.length) {
         yield* attempt(() => index.extend(rows))
@@ -211,13 +179,7 @@ const makeIndex = () => {
       ),
   )
 
-  const cached = (id: ThreadId, token: string) => {
-    const ranking = indexes.get(wholeThread(id))?.ranking
-
-    return ranking?.token === token ? ranking.projection : undefined
-  }
-
-  return { clear, search, cached }
+  return { clear, search }
 }
 
 export const makeThreadLogIndex = Effect.acquireRelease(Effect.sync(makeIndex), (index) =>
