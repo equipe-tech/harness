@@ -251,7 +251,7 @@ export const groupTarget = (
   }
 }
 
-type NewChatLoaded = {
+export type NewChatLoaded = {
   readonly newChat: AsyncResult.AsyncResult<NewChatData, WorkspaceError>
   readonly checkout: AsyncResult.AsyncResult<ProjectCheckout, WorkspaceError>
 }

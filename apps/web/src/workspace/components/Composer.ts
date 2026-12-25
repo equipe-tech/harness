@@ -13,6 +13,7 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
@@ -64,8 +65,6 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
     }),
   )
 }
-
-type IconName = Parameters<typeof icon>[1]
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),

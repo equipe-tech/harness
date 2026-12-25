@@ -60,10 +60,8 @@ export const threadActionFailureText = ({ action, reason }: ThreadActionFailure)
 
 export type ThreadMenu = typeof ThreadMenu.Type
 
-const ThreadTitle = Schema.NonEmptyString
-
 export class RenameThread extends Command.Service<RenameThread>()('workspace/RenameThread', {
-  args: { id: ThreadId, title: ThreadTitle },
+  args: { id: ThreadId, title: Schema.NonEmptyString },
   error: WorkspaceError,
   mode: 'queue',
   group: ['id'],
