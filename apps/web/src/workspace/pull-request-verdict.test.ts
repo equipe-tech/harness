@@ -44,6 +44,23 @@ const seen = (
   return [title, note, steps.map(({ label }) => label)]
 }
 
+const commented = (body: string): Partial<PullRequestDetail> => ({
+  reviewers: [{ name: 'ayla', state: 'ChangesRequested' }],
+  activity: [
+    {
+      _tag: 'Conversation',
+      id: 'PRRT_1',
+      path: 'packages/billing/src/totals.ts',
+      line: 14,
+      resolved: false,
+      outdated: false,
+      comments: [{ id: 'c', author: 'ayla', body, at: 0 }],
+      omitted: 0,
+      at: 0,
+    },
+  ],
+})
+
 const check = (
   name: string,
   state: PullRequest['checkRuns'][number]['state'],
@@ -80,28 +97,23 @@ test.each([
     'requested changes',
     seen(
       { review: 'ChangesRequested', unresolved: 1 },
-      {
-        detail: {
-          reviewers: [{ name: 'ayla', state: 'ChangesRequested' }],
-          activity: [
-            {
-              _tag: 'Conversation',
-              id: 'PRRT_1',
-              path: 'packages/billing/src/totals.ts',
-              line: 14,
-              resolved: false,
-              outdated: false,
-              comments: [{ id: 'c', author: 'ayla', body: 'round before\nor after?', at: 0 }],
-              omitted: 0,
-              at: 0,
-            },
-          ],
-        },
-      },
+      { detail: commented('round before\nor after?') },
     ),
     [
       '1 review asks for changes',
       'totals.ts:14 · “round before or after?”',
+      ['Send to agent', 'Reply'],
+    ],
+  ],
+  [
+    'a long comment cut inside an emoji',
+    seen(
+      { review: 'ChangesRequested', unresolved: 1 },
+      { detail: commented(`${'a'.repeat(79)}🚀`) },
+    ),
+    [
+      '1 review asks for changes',
+      `totals.ts:14 · “${'a'.repeat(79)}…”`,
       ['Send to agent', 'Reply'],
     ],
   ],

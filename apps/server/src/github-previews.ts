@@ -12,6 +12,7 @@ import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Context, Effect, Layer, Option, Schema } from 'effect'
 
 import { gitHubRepository } from './checkout-refs.ts'
+import { clippedText } from './clipped-text.ts'
 import { git } from './git-checkout.ts'
 import { gitHubActor } from './github-actor.ts'
 import { gitHubApi } from './github-cli.ts'
@@ -85,7 +86,7 @@ const excerpt = (body: string | null | undefined) => {
     .replaceAll(/\s+/gu, ' ')
     .trim()
 
-  return text.length > excerptLength ? `${text.slice(0, excerptLength - 1).trimEnd()}…` : text
+  return clippedText(text, excerptLength)
 }
 
 const actor = (user: typeof User.Type) =>
