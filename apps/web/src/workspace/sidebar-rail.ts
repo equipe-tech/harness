@@ -61,9 +61,6 @@ export const movedRailResize = (rail: SidebarRail, x: number, pointer: number): 
     : { ...rail, collapsed, animated, width: clampWidth(railLimits, width) }
 }
 
-export const endedRailResize = (rail: SidebarRail): SidebarRail =>
-  rail.resize === null ? rail : { ...rail, resize: null }
-
 export const cancelledRailResize = (rail: SidebarRail): SidebarRail =>
   rail.resize === null
     ? rail

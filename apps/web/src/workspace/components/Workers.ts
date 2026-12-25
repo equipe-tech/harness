@@ -16,6 +16,7 @@ import { threadStatus } from '#components/ThreadStatus'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
+import { counted } from '../count-label.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
 import { isActiveWorker, panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
@@ -50,21 +51,13 @@ export type WorkerActions<M> = {
   readonly nudgedWidth: (steps: number) => M
 }
 
-const countWords: Record<Status, string> = {
-  Running: 'running',
-  Waiting: 'waiting',
-  Failed: 'failed',
-  Done: 'done',
-  Idle: 'idle',
-}
+const activeStatuses = ['Running', 'Waiting'] as const
 
-const activeStatuses: ReadonlyArray<Status> = ['Running', 'Waiting']
+const activeGroups = (workers: ReadonlyArray<ThreadSummary>) =>
+  activeStatuses.flatMap((status) => {
+    const members = workers.filter((worker) => worker.status === status)
 
-const counts = (workers: ReadonlyArray<ThreadSummary>, statuses: ReadonlyArray<Status>) =>
-  statuses.flatMap((status) => {
-    const count = workers.filter((worker) => worker.status === status).length
-
-    return count === 0 ? [] : [{ status, count }]
+    return members.length === 0 ? [] : [{ status, members }]
   })
 
 export const workerBadge = <M>(
@@ -72,22 +65,22 @@ export const workerBadge = <M>(
   workers: ReadonlyArray<ThreadSummary>,
   actions: WorkerActions<M>,
 ) => {
-  const shown = counts(workers, activeStatuses)
+  const shown = activeGroups(workers).map(({ status, members }) => ({
+    status,
+    label: `${members.length} ${status.toLowerCase()}`,
+  }))
 
   return h.button
     .class('worker-badge')
     .attrs({
       type: 'button',
-      'aria-label': `Workers: ${shown.map(({ status, count }) => `${count} ${countWords[status]}`).join(', ')}`,
+      'aria-label': `Workers: ${shown.map(({ label }) => label).join(', ')}`,
       'aria-expanded': 'false',
     })
     .on('click', actions.toggledTray)
     .children(
-      shown.map(({ status, count }) =>
-        h.span
-          .key(status)
-          .class('worker-count')
-          .children(threadStatus(h, status), `${count} ${countWords[status]}`),
+      shown.map(({ status, label }) =>
+        h.span.key(status).class('worker-count').children(threadStatus(h, status), label),
       ),
       icon(h, 'chevronUp'),
     )
@@ -104,9 +97,7 @@ export const commandBadge = <M>(h: Html.H<M>, count: number, actions: WorkerActi
     })
     .on('click', actions.toggledCommands)
     .children(
-      h.span
-        .class('worker-count')
-        .children(icon(h, 'terminal'), `${count} ${count === 1 ? 'command' : 'commands'}`),
+      h.span.class('worker-count').children(icon(h, 'terminal'), counted(count, 'command')),
       icon(h, 'chevronUp'),
     )
 
@@ -159,8 +150,6 @@ const workerRow = <M>(
     }),
   )
 
-const trayGroupLabels: Partial<Record<Status, string>> = { Running: 'Running', Waiting: 'Waiting' }
-
 export const workerTray = <M>(
   h: Html.H<M>,
   workers: ReadonlyArray<ThreadSummary>,
@@ -168,12 +157,6 @@ export const workerTray = <M>(
   now: number | null,
   actions: WorkerActions<M>,
 ) => {
-  const groups = activeStatuses.flatMap((status) => {
-    const members = workers.filter((worker) => worker.status === status)
-
-    return members.length === 0 ? [] : [{ status, members }]
-  })
-
   const current = shownWorker(panel)
 
   return h.div
@@ -181,13 +164,13 @@ export const workerTray = <M>(
     .attr('aria-label', 'Active workers')
     .attr('role', 'group')
     .children(
-      groups.map(({ status, members }, index) =>
+      activeGroups(workers).map(({ status, members }, index) =>
         h.section
           .key(status)
           .children(
             trayHeading(
               h,
-              trayGroupLabels[status] ?? status,
+              status,
               index === 0
                 ? { label: 'Hide active workers', action: actions.toggledTray }
                 : undefined,
