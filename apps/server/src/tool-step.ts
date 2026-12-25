@@ -5,17 +5,14 @@ import { exitedWithError } from '@harness/tools/command-exit'
 import { outlinePatch } from '@harness/tools/patch-outline'
 import { Option, Schema } from 'effect'
 
+import { clippedText } from './clipped-text.ts'
+
 type ToolStep = Extract<WorkStep, { _tag: 'Tool' }>
 
 const targetLimit = 160
 
-export const clipTarget = (text: string) => {
-  const line = text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim()
-
-  return line.length > targetLimit
-    ? `${line.slice(0, targetLimit - 1).replace(/\p{Cs}$/u, '')}…`
-    : line
-}
+export const clipTarget = (text: string) =>
+  clippedText(text.replaceAll(/[\s\p{Cc}]+/gu, ' ').trim(), targetLimit)
 
 export const questionTarget = ({
   questions,

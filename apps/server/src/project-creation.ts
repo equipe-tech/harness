@@ -9,6 +9,7 @@ import { Context, Effect, FileSystem, Layer, Queue, Redacted, Schema, Stream } f
 import { ChildProcessSpawner } from 'effect/process'
 
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
+import { clippedText } from './clipped-text.ts'
 import { git } from './git-checkout.ts'
 import { gh, gitHubSession } from './github-cli.ts'
 import { GitHubConnection, requireGitHubLogin } from './github-connection.ts'
@@ -30,7 +31,7 @@ const refusalOf = (output: string): Refusal => {
       .map((line) => line.replace(/^(?:GraphQL|HTTP \d{3}|X|error|ERROR):?\s*/u, '').trim())
       .findLast((line) => line !== '') ?? ''
 
-  const short = message.length > messageLimit ? `${message.slice(0, messageLimit - 1)}…` : message
+  const short = clippedText(message, messageLimit)
 
   if (/already exists/iu.test(output)) {
     return { reason: 'Taken', message: short }
