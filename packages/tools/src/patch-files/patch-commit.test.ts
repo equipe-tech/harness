@@ -1,19 +1,9 @@
 import { expect, test } from 'bun:test'
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstat, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { parsePatch } from '../codex-patch/patch-parser.ts'
+import { withTemporaryDirectory } from '../temporary-directory.test-utils.ts'
 import { commitPatch } from './patch-commit.ts'
 import { planPatch } from './patch-plan.ts'
 
@@ -24,18 +14,8 @@ const plan = (root: string, body: string) =>
     new AbortController().signal,
   )
 
-const withRoot = async (exercise: (root: string) => Promise<void>) => {
-  const root = await mkdtemp(join(tmpdir(), 'harness-patch-rollback-'))
-
-  try {
-    await exercise(root)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
-}
-
 test('restores the first file in place when the second write fails', () =>
-  withRoot(async (root) => {
+  withTemporaryDirectory(async (root) => {
     const first = join(root, 'first.txt')
     const second = join(root, 'second.txt')
 
@@ -62,7 +42,7 @@ test('restores the first file in place when the second write fails', () =>
   }))
 
 test('restores a file replaced by a directory when a later write fails', () =>
-  withRoot(async (root) => {
+  withTemporaryDirectory(async (root) => {
     const parent = join(root, 'parent')
 
     await writeFile(parent, 'original\n', { mode: 0o600 })
@@ -89,7 +69,7 @@ test('restores a file replaced by a directory when a later write fails', () =>
   }))
 
 test('rejects a substituted ancestor without writing through it', () =>
-  withRoot(async (root) => {
+  withTemporaryDirectory(async (root) => {
     const parent = join(root, 'parent')
     const parked = join(root, 'parked')
     const other = join(root, 'other')
