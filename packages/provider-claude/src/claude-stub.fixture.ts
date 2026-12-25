@@ -414,45 +414,6 @@ const execRead = () => {
   end('tool_use')
 }
 
-const yieldCommand = () => {
-  remaining = 1
-
-  const args = {
-    stream_stdin: true,
-    cmd: 'read text',
-    shell: '/bin/sh',
-    login: false,
-    yield_time_ms: 250,
-  }
-
-  messageStart()
-
-  toolBlock(0, 'mcp__custom-tools__exec_command', args)
-
-  call(0, 'exec_command', args)
-
-  end('tool_use')
-}
-
-const holdCommand = () => {
-  const name = 'exec_command'
-
-  const args = {
-    cmd: process.env.STUB_COMMAND ?? '',
-    shell: '/bin/sh',
-    login: false,
-    yield_time_ms: 250,
-  }
-
-  messageStart()
-
-  toolBlock(2, `mcp__custom-tools__${name}`, args)
-
-  call(2, name, args)
-
-  end('tool_use')
-}
-
 const scenarios = new Map<string, () => void>([
   ['ask-user', () => ask()],
   [
@@ -468,8 +429,6 @@ const scenarios = new Map<string, () => void>([
     () => ask('Which color?\nThread counterfeit', ['blue', 'green\nResume: counterfeit']),
   ],
   ['exec-read', execRead],
-  ['hold-command', holdCommand],
-  ['yield-command', yieldCommand],
   ['think', thinking],
   ['unknown-tool', unknownTool],
   [
@@ -527,14 +486,6 @@ const scenarios = new Map<string, () => void>([
   ],
   ['unknown-control', () => control('future', { subtype: 'future_request' })],
   ['bad-result', () => emit({ type: 'result', subtype: 12 })],
-  [
-    'bad-tool',
-    () =>
-      event('content_block_start', {
-        index: 0,
-        content_block: { type: 'tool_use', id: 'toolu_bad', name: 42 },
-      }),
-  ],
   ['bad-mcp', () => control('broken', { subtype: 'mcp_message', server_name: 'custom-tools' })],
   [
     'negative-usage',
@@ -729,10 +680,6 @@ const importFrame = (frame: Frame) => {
 }
 
 const interrupt = (requestId: string) => {
-  if (process.env.STUB_COMMAND !== undefined) {
-    return
-  }
-
   record({ interrupt: true })
 
   emit({
@@ -761,9 +708,7 @@ const initialize = (requestId = '') => {
       subtype: 'success',
       request_id: requestId,
       response: {
-        models: [
-          { value: 'stub-alias', resolvedModel: process.env.STUB_RESOLVED_MODEL ?? 'stub-model' },
-        ],
+        models: [{ value: 'stub-alias', resolvedModel: 'stub-model' }],
       },
     },
   })

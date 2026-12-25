@@ -6,6 +6,7 @@ import { Clock, Deferred, Effect, Fiber } from 'effect'
 
 import {
   assistant,
+  idleProcess,
   outcome,
   readEvents,
   request,
@@ -128,13 +129,7 @@ test('slow retirements block reuse of their threads and limit background cleanup
     const session: Parked = {
       state: { _tag: 'Ready', signature: 'fixture', prefix: { length: 1, hash: 'prefix' } },
       held: undefined,
-      process: {
-        read: Effect.never,
-        write: () => Effect.void,
-        isRunning: Effect.succeed(true),
-        close: Effect.void,
-        retire: Deferred.await(release),
-      },
+      process: { ...idleProcess, retire: Deferred.await(release) },
     }
 
     for (const name of ['one', 'two', 'three', 'four']) {
