@@ -147,12 +147,14 @@ const runDirect = (args: ReadonlyArray<string>): Promise<number> =>
     return await child.exited
   })
 
-const bunTestFiles = new Bun.Glob('**/*{.test,.spec,_test,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}')
+const bunTestFiles = ['*{.,_}{test,spec}', '.*{.,_}{test,spec}', '.test', '.spec'].map(
+  (name) => new Bun.Glob(`**/${name}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`),
+)
 
 const hasUnselectedTests = (selected: ReadonlySet<string>) =>
-  [...bunTestFiles.scanSync({ cwd: root })].some(
-    (path) => !/(?:^repos|(?:^|\/)node_modules)\//u.test(path) && !selected.has(path),
-  )
+  bunTestFiles
+    .flatMap((glob) => [...glob.scanSync({ cwd: root })])
+    .some((path) => !/(?:^repos|(?:^|\/)node_modules)\//u.test(path) && !selected.has(path))
 
 const runAll = async (): Promise<number> => {
   const suites = allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files }))
