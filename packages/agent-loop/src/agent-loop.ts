@@ -234,7 +234,11 @@ export class AgentLoop extends Context.Service<
           }
 
           if (pending.length > 0) {
-            return yield* startRun(yield* store.readForRun(threadId))
+            const next = yield* startRun(yield* store.readForRun(threadId))
+
+            if (next._tag === 'Streaming') {
+              return next
+            }
           }
 
           return deferredOutputLimit ? yield* deferredOutputLimit : idle
