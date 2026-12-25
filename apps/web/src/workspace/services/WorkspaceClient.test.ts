@@ -733,11 +733,13 @@ test('marks retained rows as reconnecting until a fresh snapshot reorders and ed
 
       const reconnecting = yield* pull
 
-      return [
-        first,
-        reconnecting,
-        yield* afterWatchRetry(pull, Queue.offer(rows, replacement)),
-      ] as const
+      yield* Queue.offer(rows, replacement)
+
+      const next = yield* Effect.forkChild(pull, { startImmediately: true })
+
+      yield* TestClock.adjust('1 second')
+
+      return [first, reconnecting, yield* Fiber.join(next)] as const
     }).pipe(
       Effect.provide(workspaceWatches(protocol, { token: () => undefined, lock: () => undefined })),
     )
