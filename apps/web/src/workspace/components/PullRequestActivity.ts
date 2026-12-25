@@ -181,26 +181,20 @@ const remarks = <M>(
 ]
 
 type EntryRow<M> = {
-  readonly id: string
+  readonly open: boolean
+  readonly toggled: M
   readonly lead: View.Input<M>
   readonly title: View.Input<M>
   readonly note?: string | undefined
   readonly aside: View.Input<M>
 }
 
-const entryRow = <M>(
-  h: Html.H<M>,
-  { page }: PageView,
-  { id, lead, title, note, aside }: EntryRow<M>,
-  { toggled }: PageActions<M>,
-) => {
-  const open = entryOpen(page, id)
-
-  return h.button
+const entryRow = <M>(h: Html.H<M>, { open, toggled, lead, title, note, aside }: EntryRow<M>) =>
+  h.button
     .key('toggle')
     .class('page-entry-row')
     .attrs({ type: 'button', 'aria-expanded': `${open}` })
-    .on('click', toggled(id, !open))
+    .on('click', toggled)
     .children(
       lead,
       h.span
@@ -212,7 +206,6 @@ const entryRow = <M>(
       aside,
       icon(h, 'chevronRight'),
     )
-}
 
 const entryClass = (open: boolean) => (open ? 'page-entry page-conversation' : 'page-entry')
 
@@ -232,7 +225,7 @@ const conversationEntry = <M>(
 ) => {
   const { id, path, line, resolved, outdated, comments, omitted, preview } = conversation
   const [first] = comments
-  const open = entryOpen(view.page, id)
+  const open = entryOpen(view.page, [id])
   const replies = comments.length - 1 + omitted
 
   const place = [
@@ -248,20 +241,16 @@ const conversationEntry = <M>(
     .class(entryClass(open))
     .attr('data-resolved', resolved ? '' : undefined)
     .children(
-      entryRow(
-        h,
-        view,
-        {
-          id,
-          lead: resolved ? icon(h, 'circleCheck') : initial(h, authorOf(first.author)),
-          title: open ? authored(h, first.author) : previewed(h, preview, place),
-          note: open ? place : `${authorOf(first.author)} · ${place}`,
-          aside: resolved
-            ? h.span.class('page-time').children('Resolved')
-            : timeOf(h, first.at, view.now),
-        },
-        actions,
-      ),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead: resolved ? icon(h, 'circleCheck') : initial(h, authorOf(first.author)),
+        title: open ? authored(h, first.author) : previewed(h, preview, place),
+        note: open ? place : `${authorOf(first.author)} · ${place}`,
+        aside: resolved
+          ? h.span.class('page-time').children('Resolved')
+          : timeOf(h, first.at, view.now),
+      }),
       ...(open ? remarks(h, view, conversation, actions) : []),
     )
 }
@@ -272,24 +261,20 @@ const commentEntry = <M>(
   { id, author, body, at, preview }: Extract<ActivityGroup, { _tag: 'Comment' }>,
   actions: PageActions<M>,
 ) => {
-  const open = entryOpen(view.page, id)
+  const open = entryOpen(view.page, [id])
 
   return h.li
     .key(id)
     .class(entryClass(open))
     .children(
-      entryRow(
-        h,
-        view,
-        {
-          id,
-          lead: initial(h, authorOf(author)),
-          title: open ? authored(h, author) : previewed(h, preview, 'Comment'),
-          note: open ? undefined : authorOf(author),
-          aside: timeOf(h, at, view.now),
-        },
-        actions,
-      ),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead: initial(h, authorOf(author)),
+        title: open ? authored(h, author) : previewed(h, preview, 'Comment'),
+        note: open ? undefined : authorOf(author),
+        aside: timeOf(h, at, view.now),
+      }),
       open && remarkBody(h, view.id, `pull-request-${id}`, body),
     )
 }
@@ -317,28 +302,22 @@ const reviewEntry = <M>(
       .children(h.div.class('page-entry-row').children(lead, ...summary, time))
   }
 
-  const open = entryOpen(view.page, id)
+  const open = entryOpen(view.page, [id])
 
   return h.li
     .key(id)
     .class(entryClass(open))
     .children(
-      entryRow(
-        h,
-        view,
-        {
-          id,
-          lead,
-          title: [
-            ...summary,
-            !open &&
-              preview !== '' &&
-              h.span.class('page-entry-preview truncate').children(preview),
-          ],
-          aside: time,
-        },
-        actions,
-      ),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled([id], !open),
+        lead,
+        title: [
+          ...summary,
+          !open && preview !== '' && h.span.class('page-entry-preview truncate').children(preview),
+        ],
+        aside: time,
+      }),
       open && remarkBody(h, view.id, `pull-request-${id}`, body),
     )
 }
@@ -379,27 +358,24 @@ const commitsEntry = <M>(
     return h.li.key(id).class('page-entry').children(rows)
   }
 
-  const open = entryOpen(view.page, id)
+  const ids = commits.map((commit) => commit.id)
+  const open = entryOpen(view.page, ids)
   const authors = [...new Set(commits.map(({ author }) => authorOf(author)))]
 
   return h.li
     .key(id)
     .class('page-entry')
     .children(
-      entryRow(
-        h,
-        view,
-        {
-          id,
-          lead: icon(h, 'commit'),
-          title: [
-            h.span.children(counted(commits.length, 'commit')),
-            h.span.class('page-entry-preview truncate').children(listed(authors)),
-          ],
-          aside: timeOf(h, commits[0]?.at ?? 0, view.now),
-        },
-        actions,
-      ),
+      entryRow(h, {
+        open,
+        toggled: actions.toggled(ids, !open),
+        lead: icon(h, 'commit'),
+        title: [
+          h.span.children(counted(commits.length, 'commit')),
+          h.span.class('page-entry-preview truncate').children(listed(authors)),
+        ],
+        aside: timeOf(h, commits[0]?.at ?? 0, view.now),
+      }),
       open && h.div.key('commits').class('page-commits').children(rows),
     )
 }

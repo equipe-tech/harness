@@ -90,20 +90,21 @@ export const openedPage = (
   shown,
 })
 
-export const entryOpen = ({ entries }: PullRequestPage, id: string) => entries[id] === true
+export const entryOpen = ({ entries }: PullRequestPage, ids: ReadonlyArray<string>) =>
+  ids.some((id) => entries[id] === true)
 
 export const toggledEntry = (
   page: PullRequestPage,
-  id: string,
+  ids: ReadonlyArray<string>,
   open: boolean,
 ): PullRequestPage => ({
   ...page,
-  entries: { ...page.entries, [id]: open },
-  reply: !open && page.reply === id ? null : page.reply,
+  entries: { ...page.entries, ...Object.fromEntries(ids.map((id) => [id, open])) },
+  reply: !open && page.reply !== null && ids.includes(page.reply) ? null : page.reply,
 })
 
 export const openedReply = (page: PullRequestPage, id: string | null): PullRequestPage => ({
-  ...(id === null ? page : toggledEntry(page, id, true)),
+  ...(id === null ? page : toggledEntry(page, [id], true)),
   reply: id,
 })
 

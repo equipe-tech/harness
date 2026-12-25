@@ -38,7 +38,7 @@ const pageActions = (
   mergedWith: (pullRequest, method) => AppMessage.OpenedMergeDialog({ id, pullRequest, method }),
   changed: (target, slot, change) =>
     AppMessage.RequestedPullRequestChange({ id, target, slot, change }),
-  toggled: (entry, open) => AppMessage.ToggledActivityEntry({ entry, open }),
+  toggled: (entries, open) => AppMessage.ToggledActivityEntry({ entries, open }),
   replied: (conversation) => AppMessage.OpenedReply({ conversation }),
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>

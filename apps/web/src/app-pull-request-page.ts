@@ -312,8 +312,8 @@ export const pullRequestPageUpdates = {
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
     paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),
   ),
-  ToggledActivityEntry: AppDef.update('ToggledActivityEntry', ($, { entry, open }) =>
-    paged($, (page) => toggledEntry(page, entry, open)),
+  ToggledActivityEntry: AppDef.update('ToggledActivityEntry', ($, { entries, open }) =>
+    paged($, (page) => toggledEntry(page, entries, open)),
   ),
   OpenedReply: AppDef.update('OpenedReply', ($, { conversation }) =>
     $.combine(

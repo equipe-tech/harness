@@ -9,7 +9,7 @@ test('keeps the previews of an activity payload while only the clock changes', (
     _tag: 'Comment',
     id: String(index),
     author: 'ayla',
-    body: `Remark ${index} ${'x'.repeat(50_000)}`,
+    body: `Remark ${index} ${'word '.repeat(10_000)}`,
     at: index,
   }))
 

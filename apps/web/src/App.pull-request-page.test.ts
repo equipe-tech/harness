@@ -175,13 +175,13 @@ test('opens a folded conversation to reply and drops the reply when it folds aga
 
   view.resolve(HtmlCommand.Focus, { found: true })
 
-  expect(entryOpen(view.model.pullRequests.page, 'PRRT_1')).toBe(true)
+  expect(entryOpen(view.model.pullRequests.page, ['PRRT_1'])).toBe(true)
 
   view
     .send(AppMessage.EditedPageText({ slot: 'reply:PRRT_1', text: 'Done' }))
-    .send(AppMessage.ToggledActivityEntry({ entry: 'PRRT_1', open: false }))
+    .send(AppMessage.ToggledActivityEntry({ entries: ['PRRT_1'], open: false }))
 
-  expect(entryOpen(view.model.pullRequests.page, 'PRRT_1')).toBe(false)
+  expect(entryOpen(view.model.pullRequests.page, ['PRRT_1'])).toBe(false)
 
   expect(view.model.pullRequests.page.reply).toBeNull()
 
@@ -233,6 +233,32 @@ test.each(['```\nexpected result: 42\n```', '---'])('opens a review without pros
     .toHaveAttribute('aria-expanded', 'true')
     .expect(Locator.inside(activity, Locator.className('markdown')))
     .toExist()
+})
+
+const commitRun = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    _tag: 'Commit' as const,
+    id: `sha-${from - index}`,
+    author: 'ayla',
+    headline: `Commit ${from - index}`,
+    at: from - index,
+  }))
+
+test('keeps an open run of commits open when a push drops its oldest commit from the feed', () => {
+  const run = Locator.inside(panel, HtmlLocator.role('button', { name: /3 commits/u }))
+  const view = pageScene()
+
+  view
+    .loaded('pullRequestDetail', { ...detailOf(), activity: commitRun(3, 3) })
+    .click(run)
+    .loaded('pullRequestDetail', { ...detailOf(), activity: commitRun(4, 3) })
+    .expect(run)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(Locator.inside(panel, Locator.text('Commit 4')))
+    .toExist()
+    .click(run)
+    .expect(run)
+    .toHaveAttribute('aria-expanded', 'false')
 })
 
 test('keeps a comment that GitHub refused and clears it once it is posted', () => {

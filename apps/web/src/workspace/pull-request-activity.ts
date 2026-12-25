@@ -31,9 +31,13 @@ export const groupedActivity = Function.memoize(
       const last = groups.at(-1)
       const earlier = last?._tag === 'Commits' ? groups.splice(-1, 1) && last.commits : []
 
-      groups.push({ _tag: 'Commits', id: `commits:${entry.id}`, commits: [...earlier, entry] })
+      groups.push({ _tag: 'Commits', id: '', commits: [...earlier, entry] })
     }
 
-    return groups
+    return groups.map((group, index) =>
+      group._tag === 'Commits'
+        ? { ...group, id: `commits:${groups[index + 1]?.id ?? 'first'}` }
+        : group,
+    )
   },
 )
