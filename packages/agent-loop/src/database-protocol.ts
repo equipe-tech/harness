@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
+import { Predicate } from 'effect'
 import { classifySqliteError, ConnectionError, SqlError } from 'effect/sql/SqlError'
 
 import type { CellCommit, CellEnd } from './cell-commit.ts'
@@ -193,33 +194,23 @@ export type WorkerResponse =
   | WorkerSuccess
   | { readonly id: number; readonly _tag: 'Error'; readonly error: SerializedSqlError }
 
-const readStringField = (cause: unknown, key: string): string | undefined => {
+const readField = <A>(cause: unknown, key: string, guard: Predicate.Refinement<unknown, A>) => {
   if (typeof cause !== 'object' || cause === null || !(key in cause)) {
     return undefined
   }
 
   const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
 
-  return typeof value === 'string' ? value : undefined
-}
-
-const readNumberField = (cause: unknown, key: string): number | undefined => {
-  if (typeof cause !== 'object' || cause === null || !(key in cause)) {
-    return undefined
-  }
-
-  const value: unknown = Object.getOwnPropertyDescriptor(cause, key)?.value
-
-  return typeof value === 'number' ? value : undefined
+  return guard(value) ? value : undefined
 }
 
 export const serializeSqlError = (
   cause: unknown,
   operation: 'connect' | 'execute',
 ): SerializedSqlError => ({
-  code: readStringField(cause, 'code'),
-  errno: readNumberField(cause, 'errno'),
-  message: readStringField(cause, 'message') ?? String(cause),
+  code: readField(cause, 'code', Predicate.isString),
+  errno: readField(cause, 'errno', Predicate.isNumber),
+  message: readField(cause, 'message', Predicate.isString) ?? String(cause),
   operation,
 })
 
