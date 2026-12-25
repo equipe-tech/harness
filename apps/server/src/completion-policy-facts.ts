@@ -1,3 +1,4 @@
+import { holdsThread } from '@harness/agent-loop/background-waits'
 import { lifecycleEvent } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { activePullRequest, PullRequest } from '@harness/contracts/pull-request'
@@ -39,6 +40,7 @@ export const candidates = (sql: SqlClient.SqlClient, id?: ThreadId) =>
       AND p.removed_at IS NULL AND w.last_terminal = 1 AND w.settled_kind <> 'Idle'
       AND t.read_sequence >= COALESCE(w.completed_sequence, 1)
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = t.id)
+      AND NOT ${holdsThread(sql, sql`t.id`)}
       ${id === undefined ? sql`` : sql`AND t.id = ${id}`}
     ORDER BY w.last_activity_at, t.id
   `.pipe(

@@ -13,6 +13,7 @@ import { attachmentDraftFields, emptyAttachments, isUploading } from './attachme
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
+import { isRunning } from './thread-summary.ts'
 import { isUserMessage } from './turns.ts'
 
 export const PendingMessage = Schema.Struct({ inputId: InputId, text: Schema.String })
@@ -133,7 +134,7 @@ export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: bo
   const input = retryInput(draft)
 
   return input?.id === thread.id &&
-    thread.status !== 'Running' &&
+    !isRunning(thread) &&
     thread.coordinator === undefined &&
     !saving &&
     echoedInput(thread, draft) === undefined

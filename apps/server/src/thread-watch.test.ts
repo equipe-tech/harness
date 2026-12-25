@@ -57,6 +57,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
   const events: Array<ThreadEvent> = []
   let branch: string | undefined
   let readSequence = 0
+  let waits: string | null = null
   let revisionReads = 0
   let detailReads = 0
 
@@ -65,7 +66,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
 
     const detail: ThreadDetail = {
       ...threadDetail,
-      ...projectThreadStatus(events, readSequence, true),
+      ...projectThreadStatus(events, readSequence, true, waits === null ? null : [waits]),
       timeline: projectWork(events).timeline,
       ...(branch && { branch }),
       sequence: events.at(-1)?.sequence ?? 0,
@@ -84,6 +85,7 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
           ...threadRevision,
           sequence: events.at(-1)?.sequence ?? 0,
           readSequence,
+          ...(waits !== null && { waits }),
         }
       }),
   }
@@ -96,6 +98,9 @@ const fixture = (afterRead: Effect.Effect<void> = Effect.void) => {
     }),
     counts: () => [revisionReads, detailReads] as const,
     save: (event: ThreadEvent) => events.push(event),
+    waitFor: (name: string | null) => {
+      waits = name
+    },
     durable: () => changes.publish(id, 'Durable'),
     interactive: () => changes.publish(id, 'Interactive'),
     renameBranch: (name: string) => {
@@ -266,6 +271,34 @@ test('crossing the successful run end updates only metadata without rereading hi
     later: [],
     details: 1,
   })
+})
+
+test('reading a waiting thread keeps it running until the wait ends', async () => {
+  const statuses = await Effect.gen(function* () {
+    const thread = fixture()
+
+    thread.save(accepted)
+
+    thread.save({ _tag: 'RunEnded', runId, sequence: 2, recordedAt: null })
+
+    thread.waitFor('Deploy')
+
+    const sent = yield* record(thread)
+
+    thread.markRead(2)
+
+    yield* TestClock.adjust('2 seconds')
+
+    thread.waitFor(null)
+
+    thread.durable()
+
+    yield* TestClock.adjust('2 seconds')
+
+    return sent.map((frame) => (frame._tag === 'Detail' ? frame.thread.status : frame._tag))
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(statuses).toEqual(['Running', 'Idle'])
 })
 
 test('a read acknowledgment cannot hide a new run saved before its observer wake', async () => {

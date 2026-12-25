@@ -7,6 +7,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Exit, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -17,7 +18,14 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
+import {
+  failure,
+  pollUntil,
+  run,
+  serve,
+  startedInput,
+  threadProject,
+} from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -105,6 +113,61 @@ const notes = (provider: ReturnType<typeof scriptedProvider>, request: number) =
   provider
     .requestAt(request)
     .messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
+
+test('a thread works while a resume command runs and settles when the user stops it', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        startJobs(start('Deploy', 'resume'), start('Server', 'notify')),
+        reply('Started.'),
+      ])
+
+      const server = yield* serve(database, provider)
+
+      yield* server.submit({ id, inputId: InputId.make('start'), text: 'Deploy.' })
+
+      yield* runsEnded(database, id, 1)
+
+      const waiting = yield* read(database, id, server)
+
+      for (const view of [waiting.summary, waiting.detail]) {
+        expect(view).toMatchObject({ status: 'Running', waitingFor: ['Deploy'], alert: null })
+      }
+
+      expect(waiting.detail).not.toHaveProperty('runId')
+
+      const complete = makeThreadLifecycle(database, server.authority).change(
+        {
+          id,
+          sequence: waiting.detail.sequence,
+          revision: null,
+          change: { _tag: 'Complete' },
+        },
+        { reason: 'Inactivity' },
+      )
+
+      yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+        catalog.markRead(id, waiting.detail.sequence),
+      ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+      expect(failure(yield* Effect.result(complete))).toMatchObject({ reason: 'OpenRun' })
+
+      const job = server.background?.list(id).find(({ name }) => name === 'Deploy')
+
+      server.background?.stop(id, job?.id ?? 0)
+
+      const { detail } = yield* pollUntil(
+        read(database, id, server),
+        (views) => views.detail.status !== 'Running',
+      )
+
+      expect(detail).toMatchObject({ status: 'Idle', alert: { kind: 'Done' } })
+      expect(detail).not.toHaveProperty('waitingFor')
+      expect(provider.requests).toHaveLength(2)
+    }),
+  ))
 
 test('continues the agent once after a restart loses the command it waited for', () =>
   run(

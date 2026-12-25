@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 
+import { WaitNames } from '@harness/agent-loop/background-waits'
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
@@ -25,6 +26,7 @@ export const ThreadRow = Schema.Struct({
   pinnedAt: Schema.NullOr(Schema.Natural),
   threadGroup: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ThreadGroup))),
   lifecycle: Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
+  waits: Schema.optionalKey(Schema.NullOr(WaitNames)),
 })
 
 export const ThreadStart = Schema.Struct({
@@ -70,7 +72,8 @@ export const startingSummary = (
   lastActivityAt: startedAt,
 })
 
-export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>>
+export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>> &
+  Pick<ThreadDetail, 'waitingFor'>
 
 type SummaryRow = typeof ThreadRow.Type &
   Pick<ThreadSummary, 'lastActivityAt'> & {
@@ -88,11 +91,12 @@ const summaryAlert = (row: SummaryRow, alert: SummaryStatus['alert']) =>
 export const toProjectedSummary = (
   sources: MeterSources,
   row: SummaryRow,
-  { status, runStartedAt, alert }: SummaryStatus,
+  { status, runStartedAt, alert, waitingFor }: SummaryStatus,
   derivedTitle: string | null = null,
 ): ThreadSummary => ({
   ...summaryFields(sources, row, row.title ?? threadSummaryTitle(derivedTitle)),
   status,
+  ...(waitingFor && { waitingFor }),
   ...summaryAlert(row, alert),
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),

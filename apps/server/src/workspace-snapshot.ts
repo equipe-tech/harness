@@ -39,10 +39,10 @@ const ProjectedThreadRow = Schema.Struct({
 
 type ProjectedThreadRow = typeof ProjectedThreadRow.Type
 
-export type ActiveThreadTarget = Pick<ProjectedThreadRow, 'id' | 'readSequence'>
+export type ActiveThreadTarget = Pick<ProjectedThreadRow, 'id' | 'readSequence' | 'waits'>
 
 export type ActiveThreadActivity = SummaryStatus &
-  Omit<ActiveEventRow, 'id' | 'runEvents'> & { readonly evidence?: StatusEvidence }
+  Omit<ActiveEventRow, 'id' | 'runEvents' | 'waits'> & { readonly evidence?: StatusEvidence }
 
 const activityOf = (row: ActiveEventRow, status: SummaryStatus, evidence?: StatusEvidence) =>
   [
@@ -51,6 +51,7 @@ const activityOf = (row: ActiveEventRow, status: SummaryStatus, evidence?: Statu
       ...(evidence && { evidence }),
       status: status.status,
       alert: status.alert,
+      ...(status.waitingFor && { waitingFor: status.waitingFor }),
       runStartedAt: status.runStartedAt,
       lastActivityAt: row.lastActivityAt,
       derivedTitle: row.derivedTitle,
@@ -79,9 +80,9 @@ export const resolveActiveRows = <R, E>(
       Effect.gen(function* () {
         const readSequence = readSequences.get(row.id) ?? 0
         const history = (yield* decodeLifecycle(row.runEvents)).map(toEvent)
-        const target = { id: row.id, readSequence }
+        const target = { id: row.id, readSequence, waits: row.waits ?? null }
 
-        const saved = projectThreadStatus(history, readSequence, false)
+        const saved = projectThreadStatus(history, readSequence, false, row.waits)
 
         if (saved.runId === undefined || saved.status === 'Waiting') {
           return activityOf(row, saved, 'History')
@@ -125,6 +126,7 @@ const settledSummary = (sources: MeterSources, row: ProjectedThreadRow): ThreadS
     row.settledKind === 'Done' ? row.completedSequence : null,
     row.readSequence,
     row.runStartedAt,
+    row.waits,
   )
 
   return toProjectedSummary(sources, row, status)

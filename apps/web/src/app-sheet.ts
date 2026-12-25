@@ -48,6 +48,7 @@ import {
   queuedRetry,
 } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { isRunning } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
@@ -443,7 +444,7 @@ const renderDraft = (
 
   return {
     message: draft.message,
-    blocked: draftBlocked(draft, busy || thread.status === 'Running'),
+    blocked: draftBlocked(draft, busy || isRunning(thread)),
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     now: state.sidebarNow,
     quota: {
@@ -452,7 +453,7 @@ const renderDraft = (
       addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
     },
     sending: draft.sending,
-    running: thread.status === 'Running',
+    running: isRunning(thread),
     ...retryActions(id, draft, retry),
     recovery,
     stopping,

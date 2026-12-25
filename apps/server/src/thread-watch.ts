@@ -290,7 +290,9 @@ export const watchThread = (
         sent = {
           revision: detailRevision(revision, detail, live),
           sequence: detail.sequence,
-          completedSequence: projectThreadRun(events).completedSequence,
+          completedSequence: detail.waitingFor
+            ? undefined
+            : projectThreadRun(events).completedSequence,
           ...failureRead(detail),
           status: detail.status,
           streaming,

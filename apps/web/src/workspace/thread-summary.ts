@@ -7,6 +7,22 @@ export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefi
 export const isArchived = (thread: ThreadSummary, change?: ArchiveChange) =>
   change?.target ? change.target === 'Archived' : thread.archivedAt !== undefined
 
+export const isRunning = ({ status, waitingFor }: ThreadSummary) =>
+  status === 'Running' && waitingFor === undefined
+
+export const hasOpenRun = (thread: ThreadSummary) =>
+  isRunning(thread) || thread.status === 'Waiting'
+
+export const waitText = ({ waitingFor }: ThreadSummary) => {
+  if (waitingFor === undefined) {
+    return
+  }
+
+  const [name, ...others] = waitingFor
+
+  return `Waiting for ${name}${others.length > 0 ? ` and ${others.length} more` : ''}`
+}
+
 export const isLifecycleHidden = ({ lifecycle }: ThreadSummary) =>
   lifecycle?.state === 'Completed' || lifecycle?.state === 'Snoozed'
 
@@ -20,9 +36,8 @@ export const archiveState = (
 ) => {
   const archived = isArchived(summary, change)
   const busy = change?.sending === true
-  const open = thread.status === 'Running' || thread.status === 'Waiting'
 
-  return { archived, busy, archiveDisabled: busy || (!archived && open) }
+  return { archived, busy, archiveDisabled: busy || (!archived && hasOpenRun(thread)) }
 }
 
 type Attention = Extract<ThreadSummary['status'], 'Done' | 'Waiting' | 'Failed'>

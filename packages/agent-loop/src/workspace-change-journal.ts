@@ -45,6 +45,7 @@ const sources = [
   { table: 'threads', key: 'id', kind: 'Thread', unique: 'origin_input' },
   { table: 'thread_starts', key: 'id', kind: 'Thread', unique: 'origin_input' },
   { table: 'thread_workspace_state', key: 'thread_id', kind: 'Thread' },
+  { table: 'background_waits', key: 'thread_id', kind: 'Thread' },
   { table: 'projects', key: 'path', kind: 'Project' },
 ]
 

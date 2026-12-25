@@ -16,6 +16,7 @@ import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
+import { hasOpenRun, isRunning, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
@@ -61,8 +62,6 @@ export const FollowLatestTurn = Mount.make(
   (timeline: HTMLElement, initial, changes) =>
     trackTimelinePosition(timeline, initial, changes).pipe(Effect.as(Component.noop)),
 )
-
-const isActive = ({ status }: ThreadDetail) => status === 'Running' || status === 'Waiting'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -203,7 +202,7 @@ const entryView = <M>(
         entry,
         thread.id,
         thread.coordinator !== undefined,
-        isActive(thread),
+        hasOpenRun(thread),
         display,
       )
     case 'Answer':
@@ -260,9 +259,9 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay
   WorkingLine(h, {
     key: `working-${thread.id}`,
     props: {
-      activity: runActivity(thread),
-      retryAt: retryWait(thread),
-      startedAt: thread.runStartedAt,
+      activity: waitText(thread) ?? runActivity(thread),
+      retryAt: isRunning(thread) ? retryWait(thread) : null,
+      startedAt: isRunning(thread) ? thread.runStartedAt : null,
       ...(display !== 'Zen' && thread.runUsage && { runUsage: thread.runUsage }),
     },
   })

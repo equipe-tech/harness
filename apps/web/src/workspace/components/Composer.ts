@@ -23,6 +23,7 @@ import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { workspaceCall } from '../services/WorkspaceClient.ts'
+import { isRunning } from '../thread-summary.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
@@ -315,7 +316,7 @@ type Controls<M> = {
 }
 
 export const modelEditable = (thread: ThreadDetail) =>
-  thread.runId === undefined && thread.status !== 'Running'
+  thread.runId === undefined && !isRunning(thread)
 
 const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
   if (
