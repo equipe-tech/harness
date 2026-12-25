@@ -12,7 +12,9 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Option, Queue, Result, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Option, Queue, Result, Stream } from 'effect'
+import type { Cause } from 'effect'
+import { Statement } from 'effect/sql'
 
 import {
   assistantText,
@@ -33,7 +35,7 @@ import {
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
-import { registerRunOwner } from './thread-cancellation.ts'
+import { makeThreadCancellation, registerRunOwner } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -323,6 +325,65 @@ test('separate databases isolate equal IDs and a restarted server recovers the i
 
       expect(cancelled(events)).toBe(true)
       expect(events.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
+    }),
+  ))
+
+test('a delayed cancellation receipt leaves the replacement owner’s paused inbox open', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const runId = RunId.make('cancelled')
+
+      yield* ThreadStore.use((store) =>
+        store.appendBatch(id, [
+          ...startedInput(InputId.make('old'), runId),
+          { _tag: 'RunCancelled', runId },
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+      const stopped = yield* Deferred.make<void>()
+      const reading = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+
+      const original: RunOwner = {
+        cancel: () => Deferred.succeed(stopped, undefined).pipe(Effect.asVoid),
+        cancelInput: () => Effect.void,
+        withdrawInput: () => Effect.void,
+      }
+
+      let owner = original
+      const replacement = yield* Queue.unbounded<string, Cause.Done>()
+
+      const { cancelRun } = makeThreadCancellation({
+        database,
+        authority: yield* makeThreadAuthority,
+        owner: () => owner,
+        isRunning: () => false,
+        pausedInbox: () => (owner === original ? undefined : replacement),
+        ownershipChanged: () => undefined,
+      })
+
+      const pauseReceipt: Statement.Transformer = (statement) =>
+        Deferred.isDoneUnsafe(stopped)
+          ? Deferred.succeed(reading, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.as(statement),
+            )
+          : Effect.succeed(statement)
+
+      const stop = yield* cancelRun(id, runId).pipe(
+        Effect.provideService(Statement.CurrentTransformer, pauseReceipt),
+        Effect.forkChild,
+      )
+
+      yield* Deferred.await(reading)
+
+      owner = { ...original }
+
+      yield* Deferred.succeed(resume, undefined)
+
+      expect(Option.getOrThrow(yield* Fiber.join(stop)).runId).toBe(runId)
+      expect(yield* Queue.offer(replacement, 'resume')).toBe(true)
     }),
   ))
 
