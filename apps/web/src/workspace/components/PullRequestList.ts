@@ -13,10 +13,14 @@ import { linkForm, linkOpener } from './PullRequestLinkForm.ts'
 import { holdLine, offersLink } from './PullRequestSection.ts'
 import { layerRow, stackList } from './PullRequestStackList.ts'
 
-const listedLook = (linked: LinkedPullRequest, layer: PullRequestLayer) => ({
-  current: linked.current && layer.number === linked.pullRequest.number,
-  status: listedStatus(linked, layer),
-})
+const listedLook =
+  (pullRequests: ReadonlyArray<LinkedPullRequest>) =>
+  ({ pullRequest: { owner, name } }: LinkedPullRequest, layer: PullRequestLayer) => {
+    const key = pullRequestKey({ owner, name, number: layer.number })
+    const own = pullRequests.find(({ pullRequest }) => pullRequestKey(pullRequest) === key)
+
+    return { current: own?.current === true, status: listedStatus(own, layer) }
+  }
 
 export const pullRequestList = <M>(
   h: Html.H<M>,
@@ -25,6 +29,7 @@ export const pullRequestList = <M>(
   actions: PullRequestActions<M>,
 ) => {
   const { stacks, single } = groupedPullRequests(environment.pullRequests)
+  const look = listedLook(environment.pullRequests)
 
   return h.section
     .key('pulls')
@@ -38,7 +43,7 @@ export const pullRequestList = <M>(
           offersLink(view, environment) && linkOpener(h, view, actions),
         ),
       holdLine(h, environment, actions),
-      stacks.map(({ linked, stack }) =>
+      stacks.map(({ linked, ...stack }) =>
         h.div
           .key(pullRequestKey(linked.pullRequest))
           .class('pull-group')
@@ -47,7 +52,7 @@ export const pullRequestList = <M>(
               'Stack',
               h.span.class('stack-position').children(String(stack.layers.length)),
             ),
-            stackList(h, linked, stack, actions, listedLook),
+            stackList(h, linked, stack, actions, look),
           ),
       ),
       single.length > 0 &&
@@ -65,7 +70,7 @@ export const pullRequestList = <M>(
                     h,
                     linked,
                     linked.pullRequest,
-                    listedLook(linked, linked.pullRequest),
+                    look(linked, linked.pullRequest),
                     actions,
                   ),
                 ),

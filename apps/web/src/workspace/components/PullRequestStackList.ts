@@ -92,7 +92,7 @@ const viewingLook = (linked: LinkedPullRequest, layer: PullRequestLayer): LayerL
 export const stackList = <M>(
   h: Html.H<M>,
   linked: LinkedPullRequest,
-  { layers, base }: PullRequestStack,
+  { layers, base }: Pick<PullRequestStack, 'layers' | 'base'>,
   actions: PullRequestActions<M>,
   look = viewingLook,
 ) =>

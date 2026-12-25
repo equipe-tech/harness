@@ -10,6 +10,8 @@ import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { ReturnFocus } from '#components/ReturnFocus'
+
 import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
@@ -137,6 +139,29 @@ test('groups a stack in the pull request list and opens an entry from it', () =>
     .toExist()
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'All pull requests' })))
     .expect(list)
+    .toExist()
+})
+
+test('marks the checked out layer that another pull request brings into the list', () => {
+  const layers = [layer(227), layer(236)] as const
+
+  const pullRequests = [
+    linked({ number: 227 }),
+    linked({ stack: { ...stack, layers } }, { current: false }),
+  ]
+
+  const current = Locator.and(HtmlLocator.role('listitem'), Locator.attr('aria-current', 'true'))
+
+  threadScene(workspace)(thread)
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
+    .expect(Locator.inside(panel, current))
+    .toHaveCount(1)
+    .expect(Locator.inside(current, Locator.text('Layer 227')))
     .toExist()
 })
 

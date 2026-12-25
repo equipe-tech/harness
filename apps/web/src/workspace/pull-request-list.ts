@@ -10,10 +10,23 @@ import { environmentOf, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestPanel } from './pull-request-state.ts'
 import type { WorkerPanel } from './worker-panel.ts'
 
-type StackGroup = { readonly linked: LinkedPullRequest; readonly stack: PullRequestStack }
+type StackGroup = Pick<PullRequestStack, 'layers' | 'base'> & {
+  readonly linked: LinkedPullRequest
+}
 
-const layerKeys = ({ linked: { pullRequest }, stack }: StackGroup) =>
-  stack.layers.map(({ number }) => pullRequestKey({ ...pullRequest, number }))
+const uncoveredLayers = (
+  { layers, base }: PullRequestStack,
+  covers: (number: number) => boolean,
+): Pick<PullRequestStack, 'layers' | 'base'> | undefined => {
+  const [first, ...rest] = layers.filter(({ number }) => !covers(number))
+
+  return (
+    first && {
+      layers: [first, ...rest],
+      base: layers[layers.indexOf(first) - 1]?.branch ?? base,
+    }
+  )
+}
 
 const currentFirst = (left: LinkedPullRequest, right: LinkedPullRequest) =>
   Number(right.current) - Number(left.current)
@@ -26,22 +39,23 @@ export const groupedPullRequests = (pullRequests: ReadonlyArray<LinkedPullReques
   const stacks: Array<StackGroup> = []
 
   for (const linked of pullRequests.toSorted(currentFirst)) {
-    const { stack } = linked.pullRequest
+    const { stack, owner, name } = linked.pullRequest
 
-    if (
-      stack === null ||
-      stack.layers.length < 2 ||
-      covered.has(pullRequestKey(linked.pullRequest))
-    ) {
+    if (stack === null || stack.layers.length < 2) {
       continue
     }
 
-    const group = { linked, stack }
+    const keyOf = (number: number) => pullRequestKey({ owner, name, number })
+    const listed = uncoveredLayers(stack, (number) => covered.has(keyOf(number)))
 
-    stacks.push(group)
+    if (listed === undefined) {
+      continue
+    }
 
-    for (const key of layerKeys(group)) {
-      covered.add(key)
+    stacks.push({ linked, ...listed })
+
+    for (const { number } of listed.layers) {
+      covered.add(keyOf(number))
     }
   }
 

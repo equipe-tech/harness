@@ -63,14 +63,12 @@ export const layerStatus = (
 }
 
 export const listedStatus = (
-  { pullRequest, restack }: LinkedPullRequest,
+  own: LinkedPullRequest | undefined,
   layer: PullRequestLayer,
 ): LayerStatus => {
   const status = ownStatus(layer)
 
-  return layer.number === pullRequest.number && restack !== null && status.tone !== 'Failed'
-    ? behindBase
-    : status
+  return own !== undefined && own.restack !== null && status.tone !== 'Failed' ? behindBase : status
 }
 
 export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdict) => {
