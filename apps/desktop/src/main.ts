@@ -3,11 +3,11 @@ import { join } from 'node:path'
 import { Config, Effect, Schema } from 'effect'
 import { app, autoUpdater, BrowserWindow, dialog, screen, shell } from 'electron'
 
+import { appShutdown } from './app-shutdown.ts'
 import { destination, pairingUrl, previewFrame, serviceAction } from './navigation.ts'
 import { desktopMessages, launchRuntime } from './packaged-runtime.ts'
 import { confirmService, confirmServiceUpgrade } from './service-confirmation.ts'
 import { watchWorkspace } from './smoke.ts'
-import { startupDeadline } from './startup-deadline.ts'
 import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
@@ -30,39 +30,23 @@ const smoke =
   Effect.runSync(Config.String('HARNESS_DESKTOP_SMOKE').pipe(Config.withDefault('0'))) === '1'
 
 let runtime: ReturnType<typeof launchRuntime> | undefined
-let closing = false
 let smokePassed = false
 
-const shutdown = async (failure: boolean) => {
-  if (closing) {
-    return
-  }
-
-  closing = true
-
-  const updating = deadline.updating()
-
-  deadline.end()
-
-  const clean = await runtime?.stop(updating)
-
-  if (failure || clean === false || (smoke && !smokePassed)) {
+const { deadline, shutdown, isClosing } = appShutdown({
+  stopServer: async (updating) => runtime?.stop(updating),
+  incomplete: () => smoke && !smokePassed,
+  showErrorBox: (title, content) => {
     if (!smoke) {
-      dialog.showErrorBox(
-        'Harness',
-        'Could not open the local workspace. Check the server and restart Harness.',
-      )
+      dialog.showErrorBox(title, content)
     }
+  },
+  exit: (code) => app.exit(code),
+  quit: () => {
+    app.off('will-quit', waitForServer)
 
-    app.exit(1)
-
-    return
-  }
-
-  app.off('will-quit', waitForServer)
-
-  app.quit()
-}
+    app.quit()
+  },
+})
 
 function waitForServer(event: Electron.Event) {
   event.preventDefault()
@@ -71,8 +55,6 @@ function waitForServer(event: Electron.Event) {
 }
 
 const fail = () => void shutdown(true)
-
-const deadline = startupDeadline(fail)
 
 const updates = app.isPackaged && !smoke
 
@@ -157,7 +139,7 @@ const openWindow = () => {
     reply(details.isMainFrame && trusted(details.requestingUrl) && permitted(permission)),
   )
 
-  const canInteract = () => !quitting && !closing && !window.isDestroyed()
+  const canInteract = () => !quitting && !isClosing() && !window.isDestroyed()
 
   const confirm = async (url: string) => {
     if (!controls || !active || pending || !canInteract() || !trusted(contents.getURL())) {
@@ -256,7 +238,7 @@ const openWindow = () => {
     autoUpdater.once('before-quit-for-update', beginQuit)
 
     window.on('close', (event) => {
-      if (!quitting && !closing) {
+      if (!quitting && !isClosing()) {
         event.preventDefault()
 
         window.hide()
@@ -289,7 +271,7 @@ const openWindow = () => {
 
     const close = await bindWorkspace(contents.session, link, socket)
 
-    if (closing || window.isDestroyed()) {
+    if (isClosing() || window.isDestroyed()) {
       close()
 
       return
@@ -380,7 +362,7 @@ const start = async () => {
   request()
 
   for await (const line of input) {
-    if (closing) {
+    if (isClosing()) {
       return
     }
 
@@ -425,7 +407,7 @@ if (app.isPackaged) {
 }
 
 app.once('ready', () => {
-  if (!closing) {
+  if (!isClosing()) {
     void start().catch(fail)
   }
 })
