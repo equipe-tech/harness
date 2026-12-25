@@ -2,55 +2,26 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
+import type { ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { ImageKey } from '../attachment-draft.ts'
 import { ChipTarget } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 import { UploadImage } from './UploadImage.ts'
 
-const choices: NewChat = {
-  quotas: {},
-  host: 'fixture',
-  projects: [{ name: 'fixture', path: '/fixture' }],
-  models: [
-    {
-      id: 'sol',
-      name: 'Sol',
-      provider: 'Codex',
-      thinkingLevels: ['low', 'high'],
-      speeds: ['standard', 'fast'],
-      contextWindow: 500_000,
-    },
-  ],
-  accounts: [],
-  model: 'sol',
-  thinking: 'low',
-  speed: 'standard',
-}
-
-const checkout: ProjectCheckout = {
-  project: '/fixture',
-  current: null,
-  branches: [],
-  worktrees: [],
-}
+const startedChat = (loaded: ProjectCheckout = fixtureCheckout) =>
+  Story.start(NewChatNoDeps, newChatProps)
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', loaded)
 
 test('opens the created chat after a model pick while the chat is created', () => {
   const id = ThreadId.make('created')
 
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+  const story = startedChat()
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
@@ -78,13 +49,11 @@ test('opens the created chat after a model pick while the chat is created', () =
 
 test('creates the chat at the saved Fast speed when the server default is Standard', () => {
   const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
+    ...newChatProps,
     models: { picker: null, default: { model: 'sol', thinking: 'low', speed: 'fast' } },
   })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', fixtureCheckout)
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
@@ -101,14 +70,7 @@ test('waits for the last upload after another fails and creates the chat with th
   const failed = new File(['failed'], 'failed.png', { type: 'image/png' })
   const kept = new File(['kept'], 'kept.png', { type: 'image/png' })
 
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+  const story = startedChat()
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
@@ -142,14 +104,7 @@ test('waits for the last upload after another fails and creates the chat with th
 test('creates the chat from an image without text', () => {
   const image = new File(['image'], 'chart.png', { type: 'image/png' })
 
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+  const story = startedChat()
 
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('empty') }))
 
@@ -167,16 +122,6 @@ test('creates the chat from an image without text', () => {
     { inputId: 'input', text: '', attachmentIds: [imageAttachment.id] },
   ])
 })
-
-const startedChat = (loaded: ProjectCheckout) =>
-  Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
-    .loaded('newChat', choices)
-    .loaded('checkout', loaded)
 
 const failedCreate = (
   story: ReturnType<typeof startedChat>,
@@ -203,8 +148,8 @@ const lateCapabilities = () => {
   const work = { provider: 'Codex', id: 'work', label: 'Work' } as const
   const personal = { provider: 'Codex', id: 'personal', label: 'Personal' } as const
 
-  return startedChat(checkout)
-    .loaded('newChat', { ...choices, accounts: [work, personal] })
+  return startedChat()
+    .loaded('newChat', { ...fixtureChoices, accounts: [work, personal] })
     .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
     .send(NewChatMessage.RequestedOpenMenu({ menu: 'Model' }))
     .keepPending('usage')
@@ -261,7 +206,7 @@ test('keeps the conflicting level on a speed change until a replacement is picke
 })
 
 test('rejects a folder pick after the path changes while the next list is pending', () => {
-  const story = startedChat(checkout)
+  const story = startedChat()
     .send(NewChatMessage.RequestedOpenMenu({ menu: 'Project' }))
     .send(NewChatMessage.EditedMenuSearch({ menu: 'Project', text: '/code/' }))
     .loaded('folders', [
@@ -277,7 +222,7 @@ test('rejects a folder pick after the path changes while the next list is pendin
 })
 
 test('picks the saved project of a folder that is reached through a symlink', () => {
-  const story = startedChat(checkout)
+  const story = startedChat()
     .send(NewChatMessage.RequestedOpenMenu({ menu: 'Project' }))
     .send(NewChatMessage.EditedMenuSearch({ menu: 'Project', text: '/work/' }))
     .loaded('folders', [
@@ -302,7 +247,7 @@ const typedCommand = (text: string) =>
   })
 
 test('ignores an outdated command selection after the last character changed the query', () => {
-  const story = startedChat(checkout)
+  const story = startedChat()
     .send(typedCommand('/mo'))
     .loaded('skills', [])
     .send(typedCommand('/mox'))
@@ -312,7 +257,7 @@ test('ignores an outdated command selection after the last character changed the
 })
 
 test('creates the chat with the exact text and a fresh input ID when only its spaces change', () => {
-  const story = startedChat(checkout)
+  const story = startedChat()
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
@@ -331,7 +276,7 @@ test('creates the chat with the exact text and a fresh input ID when only its sp
 })
 
 test('creates the chat with a fresh input ID after the project changes', () => {
-  const story = startedChat(checkout)
+  const story = startedChat()
 
   story.send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))
 
@@ -340,7 +285,7 @@ test('creates the chat with a fresh input ID after the project changes', () => {
 
   story
     .send(NewChatMessage.AddedProject({ project: { name: 'other', path: '/other' } }))
-    .loaded('checkout', { ...checkout, project: '/other' })
+    .loaded('checkout', { ...fixtureCheckout, project: '/other' })
 
   const moved = failedCreate(story, 'third')
 
@@ -362,17 +307,12 @@ test('turns file chips into plain text when the project or the checkout changes'
     ],
   }
 
-  const story = Story.start(NewChatNoDeps, {
-    project: null,
-    live: true,
-    skillsInSlashMenu: true,
-    models: noModelPreferences,
-  })
+  const story = Story.start(NewChatNoDeps, newChatProps)
     .loaded('newChat', {
-      ...choices,
-      projects: [...choices.projects, { name: 'other', path: '/other' }],
+      ...fixtureChoices,
+      projects: [...fixtureChoices.projects, { name: 'other', path: '/other' }],
     })
-    .loaded('checkout', checkout)
+    .loaded('checkout', fixtureCheckout)
 
   const edited = NewChatMessage.EditedDraft({ message: chipped, caret: null })
 
@@ -382,7 +322,7 @@ test('turns file chips into plain text when the project or the checkout changes'
   const otherProject = story
     .send(edited)
     .send(NewChatMessage.PickedProject({ value: 'project:/other' }))
-    .loaded('checkout', { ...checkout, project: '/other' }).model.message
+    .loaded('checkout', { ...fixtureCheckout, project: '/other' }).model.message
 
   const newWorktree = story
     .send(edited)
@@ -396,7 +336,11 @@ test('turns file chips into plain text when the project or the checkout changes'
 })
 
 test('creates the chat with a fresh input ID after only the branch changes', () => {
-  const story = startedChat({ ...checkout, current: 'main', branches: ['main', 'audit', 'fix'] })
+  const story = startedChat({
+    ...fixtureCheckout,
+    current: 'main',
+    branches: ['main', 'audit', 'fix'],
+  })
 
   story
     .send(NewChatMessage.EditedDraft({ message: { text: 'Hello', mentions: [] }, caret: null }))

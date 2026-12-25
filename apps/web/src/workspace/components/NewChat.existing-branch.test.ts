@@ -1,41 +1,19 @@
 import { expect, test } from 'bun:test'
 
 import { InputId } from '@harness/contracts/ids'
-import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
-import { noModelPreferences } from '../../settings/model-preferences.ts'
 import { branchChatDraft, newChatDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { loadNewChatDraft, newChatDraftKey } from '../saved-drafts.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
-
-const choices: NewChat = {
-  quotas: {},
-  host: 'studio',
-  projects: [
-    { name: 'app', path: '/app' },
-    { name: 'atlas', path: '/atlas' },
-  ],
-  models: [],
-  accounts: [],
-  model: 'sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
-
-const checkout: ProjectCheckout = {
-  project: '/atlas',
-  current: 'main',
-  branches: ['main', 'release'],
-  worktrees: [],
-}
 
 const typed: NewChatDraft = {
   ...branchChatDraft(null, { project: '/app', branch: 'seed' }),
@@ -47,20 +25,15 @@ const typed: NewChatDraft = {
   },
 }
 
-const props = {
-  project: '/atlas',
-  live: true,
-  skillsInSlashMenu: true,
-  models: noModelPreferences,
-}
+const props = { ...newChatProps, project: '/atlas' }
 
 test('opens a branch chat with the typed text and submits a branch the list lacks', () => {
   const repository = { owner: 'contributor', name: 'atlas' }
   const draft = branchChatDraft(typed, { project: '/atlas', branch: 'contributor/fix', repository })
 
   const story = Story.start(NewChatNoDeps, { ...props, draft })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+    .loaded('newChat', atlasChoices)
+    .loaded('checkout', atlasCheckout)
     .send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('branch') }))
     .expectExact(CreateThread)
 
@@ -81,8 +54,8 @@ test('keeps the branch choice until the existing menu picks another one', () => 
   expect(newChatDraft(draft, '/atlas')).toEqual(draft)
 
   HtmlScene.start(NewChatNoDeps, { ...props, draft })
-    .loaded('newChat', choices)
-    .loaded('checkout', checkout)
+    .loaded('newChat', atlasChoices)
+    .loaded('checkout', atlasCheckout)
     .expectMount(
       ChipEditor({ value: draft.message, readOnly: false, acceptsImages: false, autofocus: true }),
     )
@@ -105,8 +78,8 @@ test('says that a branch the project folder has runs in the current checkout', (
 
   const chat = (current: string) =>
     HtmlScene.start(NewChatNoDeps, { ...props, draft })
-      .loaded('newChat', choices)
-      .loaded('checkout', { ...checkout, current })
+      .loaded('newChat', atlasChoices)
+      .loaded('checkout', { ...atlasCheckout, current })
       .expectMount(
         ChipEditor({
           value: draft.message,
