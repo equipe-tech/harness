@@ -8,18 +8,24 @@ import type { IconName } from '#components/Icon'
 export type Choice<M> = {
   readonly value: string
   readonly label: string
-  readonly icon: IconName
+  readonly icon?: IconName
   readonly message: M | undefined
-  readonly disabled: boolean
+  readonly disabled?: boolean | undefined
+  readonly danger?: boolean
 }
 
 type ChoiceMenu<M> = {
   readonly key: string
+  readonly id?: string
+  readonly disabled?: boolean
   readonly open: boolean
   readonly label: string
   readonly title?: string
   readonly look: string
+  readonly wrapperClass?: string
+  readonly menuClass?: string
   readonly side?: 'top' | 'bottom'
+  readonly sideOffset?: number
   readonly content: View.Input<M>
   readonly choices: ReadonlyArray<Choice<M>>
   readonly changed: (open: boolean) => M
@@ -29,11 +35,16 @@ export const choiceMenu = <M>(
   h: Html.H<M>,
   {
     key,
+    id,
+    disabled = false,
     open,
     label,
     title = label,
     look,
+    wrapperClass = 'pull-request-menu',
+    menuClass = 'thread-row-menu',
     side = 'bottom',
+    sideOffset = 4,
     content,
     choices,
     changed,
@@ -44,11 +55,17 @@ export const choiceMenu = <M>(
   return Menu(h, {
     key,
     props: {
+      id,
+      disabled,
       open,
-      items: choices.map(({ value, label: name, disabled }) => ({ value, label: name, disabled })),
+      items: choices.map((choice) => ({
+        value: choice.value,
+        label: choice.label,
+        disabled: choice.disabled === true,
+      })),
       side,
       align: 'end',
-      sideOffset: 4,
+      sideOffset,
     },
     onEmit: {
       RequestedOpen: () => changed(true),
@@ -59,20 +76,26 @@ export const choiceMenu = <M>(
       Settled: () => undefined,
     },
     view: (menu) =>
-      h.span.class('pull-request-menu').children(
+      h.span.class(wrapperClass).children(
         menu
           .trigger({ element: h.button.class(look).attrs({ 'aria-label': label, title }) })
           .children(content),
         menu.mounted &&
           menu.positioner(h.div.class('menu-positioner')).children(
-            menu.popup(h.div.class('menu thread-row-menu')).children(
+            menu.popup(h.div.class('menu', menuClass)).children(
               choices.map((choice) =>
                 menu
                   .item({
-                    element: h.div.key(choice.value).class('menu-item'),
+                    element: h.div
+                      .key(choice.value)
+                      .class('menu-item', choice.danger === true && 'menu-item-danger'),
                     value: choice.value,
                   })
-                  .children(icon(h, choice.icon), h.span.class('truncate').children(choice.label)),
+
+                  .children(
+                    choice.icon !== undefined && icon(h, choice.icon),
+                    h.span.class('truncate').children(choice.label),
+                  ),
               ),
             ),
           ),

@@ -1,17 +1,17 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
-import { Menu } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
 
 import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import type { ThreadAction, ThreadMenu } from '../thread-organization.ts'
 import { canMarkUnread, isArchived } from '../thread-summary.ts'
+import { choiceMenu } from './ChoiceMenu.ts'
+import type { Choice } from './ChoiceMenu.ts'
 
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
@@ -31,15 +31,6 @@ type ThreadRowMenuActions<M> = {
   readonly archived: ((id: ThreadId) => M) | false
   readonly unarchived: ((id: ThreadId) => M) | false
   readonly deleted: ((id: ThreadId) => M) | false
-}
-
-type Choice<M> = {
-  readonly value: string
-  readonly label: string
-  readonly icon: IconName
-  readonly message: M
-  readonly disabled?: boolean
-  readonly danger?: boolean
 }
 
 const copying = <M>(
@@ -211,54 +202,17 @@ export const threadRowMenu = <M>(
     ...removal(row, actions),
   ]
 
-  const byValue = new Map(choices.map((choice) => [choice.value, choice.message]))
   const { thread } = row
 
-  return Menu(h, {
+  return choiceMenu(h, {
     key: `thread-menu-${thread.id}`,
-    props: {
-      open: row.menu !== null,
-      items: choices.map(({ value, label, disabled }) => ({
-        value,
-        label,
-        disabled: disabled === true,
-      })),
-      side: 'bottom',
-      align: 'end',
-      sideOffset: 4,
-    },
-    onEmit: {
-      RequestedOpen: () => actions.changedOpen(true),
-      RequestedClose: () => actions.changedOpen(false),
-      Picked: ({ value }) => byValue.get(value),
-      Highlighted: () => undefined,
-      RequestedQuery: () => undefined,
-      Settled: () => undefined,
-    },
-    view: (menu) =>
-      h.span.class('thread-menu').children(
-        menu
-          .trigger({
-            element: h.button
-              .class(`row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
-              .attrs({ 'aria-label': `${thread.title} options`, title: 'Thread options' }),
-          })
-          .children(icon(h, 'more')),
-        menu.mounted &&
-          menu.positioner(h.div.class('menu-positioner')).children(
-            menu.popup(h.div.class('menu thread-row-menu')).children(
-              choices.map((choice) =>
-                menu
-                  .item({
-                    element: h.div
-                      .key(choice.value)
-                      .class(choice.danger === true ? 'menu-item menu-item-danger' : 'menu-item'),
-                    value: choice.value,
-                  })
-                  .children(icon(h, choice.icon), h.span.class('truncate').children(choice.label)),
-              ),
-            ),
-          ),
-      ),
+    open: row.menu !== null,
+    label: `${thread.title} options`,
+    title: 'Thread options',
+    look: `row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
+    wrapperClass: 'thread-menu',
+    content: icon(h, 'more'),
+    choices,
+    changed: actions.changedOpen,
   })
 }

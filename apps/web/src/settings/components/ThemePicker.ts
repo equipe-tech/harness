@@ -1,11 +1,12 @@
 import { Schema, String as Str } from 'effect'
 import type { Html } from 'effect/ui/html'
-import { makeSelect, Menu } from 'effect/ui/kit'
+import { makeSelect } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
 import { ColorMode } from '../theme-colors.ts'
 import type { ColorTheme, Palette } from '../theme-colors.ts'
 import { settingsSelect } from './SettingsSelect.ts'
@@ -89,55 +90,26 @@ type Picker<M> = {
   readonly actions: ReadonlyArray<ThemeAction<M>>
 }
 
-const themeActions = <M>(h: Html.H<M>, { mode, selected, popup, changed, actions }: Picker<M>) => {
-  const label = `Options for ${mode} theme: ${selected.name}`
-
-  return Menu(h, {
+const themeActions = <M>(h: Html.H<M>, { mode, selected, popup, changed, actions }: Picker<M>) =>
+  choiceMenu(h, {
     key: `${mode}-theme-actions`,
-    props: {
-      id: `${mode}-theme-actions`,
-      open: popup?.mode === mode && popup.kind === 'Actions',
-      items: actions.map(({ label }) => ({ label, value: label })),
-      side: 'bottom',
-      align: 'end',
-      sideOffset: 6,
-    },
-    onEmit: {
-      RequestedOpen: () => changed({ mode, kind: 'Actions' }, true),
-      RequestedClose: () => changed({ mode, kind: 'Actions' }, false),
-      Picked: ({ value }) => actions.find((action) => action.label === value)?.message,
-      Highlighted: () => undefined,
-      RequestedQuery: () => undefined,
-      Settled: () => undefined,
-    },
-    view: (menu) =>
-      h.div.class('theme-actions').children(
-        menu
-          .trigger({
-            element: h.button
-              .class(buttonClass({ variant: 'ghost', iconOnly: true }))
-              .attrs({ 'aria-label': label, title: label }),
-          })
-          .children(icon(h, 'more')),
-        menu.positioner(h.div.class('menu-positioner')).children(
-          menu.popup(h.div.class('menu theme-actions-menu')).children(
-            actions.map((action) =>
-              menu
-                .item({
-                  element: h.div
-                    .key(action.label)
-                    .class(
-                      action.label === 'Delete theme' ? 'menu-item menu-item-danger' : 'menu-item',
-                    ),
-                  value: action.label,
-                })
-                .children(icon(h, actionIcons[action.label]), action.label),
-            ),
-          ),
-        ),
-      ),
+    id: `${mode}-theme-actions`,
+    open: popup?.mode === mode && popup.kind === 'Actions',
+    label: `Options for ${mode} theme: ${selected.name}`,
+    look: buttonClass({ variant: 'ghost', iconOnly: true }),
+    wrapperClass: 'theme-actions',
+    menuClass: 'theme-actions-menu',
+    sideOffset: 6,
+    content: icon(h, 'more'),
+    choices: actions.map(({ label, message }) => ({
+      value: label,
+      label,
+      icon: actionIcons[label],
+      message,
+      danger: label === 'Delete theme',
+    })),
+    changed: (open) => changed({ mode, kind: 'Actions' }, open),
   })
-}
 
 export const themePicker = <M>(h: Html.H<M>, options: Picker<M>) => {
   const { mode, selected, themes, popup, picked, changed } = options
