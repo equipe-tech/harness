@@ -171,17 +171,7 @@ test('only a recorded failure newer than the snooze surfaces after a missed trig
 test('a newer snooze wins between the interrupted status read and wake', () =>
   run(
     Effect.gen(function* () {
-      const { database, id } = yield* threadProject
-
-      yield* ThreadStore.use((store) => store.append(id, accepted)).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      )
-
-      yield* trackThreadRun(
-        database,
-        id,
-        makeThreadLifecycle(database).change({ id, sequence: 1, revision: null, change: snooze }),
-      )
+      const { database, id } = yield* interruptedSnooze
 
       const reschedule: Statement.Transformer = (statement) => {
         if (statement.compile()[0].includes('wake_thread_lifecycle')) {
