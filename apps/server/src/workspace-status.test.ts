@@ -33,8 +33,10 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
 
     db.exec(`
       PRAGMA journal_mode = WAL;
+      CREATE TABLE projects (path TEXT PRIMARY KEY, name TEXT, removed_at INTEGER) WITHOUT ROWID;
       CREATE TABLE threads (
-        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT
+        id TEXT PRIMARY KEY, cwd TEXT, model TEXT, thinking TEXT, speed TEXT, system_prompt TEXT, tool_mode TEXT,
+        project TEXT, read_sequence INTEGER NOT NULL DEFAULT 0, coordinator TEXT, account TEXT, archived_at INTEGER, title TEXT, pinned_at INTEGER
       ) WITHOUT ROWID;
       CREATE TABLE thread_events (
         thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY (thread_id, sequence)
@@ -46,7 +48,7 @@ const withHistory = <A, E, R>(run: (db: Database, filename: string) => Effect.Ef
 
 const addThread = (db: Database, threadId: ThreadId, events: ReadonlyArray<string>) => {
   db.run(
-    "INSERT INTO threads VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
+    "INSERT INTO threads (id, cwd, model, thinking, speed, system_prompt, tool_mode) VALUES (?, '/project', 'gpt-6.2-sol', 'medium', 'standard', '', 'direct')",
     [threadId],
   )
 
@@ -76,10 +78,10 @@ test('publishes a repeated startup failure even when the watcher misses the runn
         }
 
         db.exec(`CREATE TABLE thread_starts (
-          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT
+          id TEXT PRIMARY KEY, origin_input TEXT UNIQUE, request TEXT, started_at INTEGER, failure TEXT, revision INTEGER
         ) WITHOUT ROWID`)
 
-        db.run("INSERT INTO thread_starts VALUES (?, ?, ?, 100, 'BranchNameConflict')", [
+        db.run("INSERT INTO thread_starts VALUES (?, ?, ?, 100, 'BranchNameConflict', 0)", [
           id,
           request.inputId,
           JSON.stringify(request),
@@ -200,8 +202,6 @@ test('a read acknowledgment sends a new detail when the checkout changed without
 
         addThread(db, id, [started, ended])
 
-        db.exec('ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0')
-
         db.run('UPDATE threads SET cwd = ? WHERE id = ?', [cwd, id])
 
         const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename)))
@@ -238,8 +238,6 @@ test('a read acknowledgment cannot keep a paused run running after its transient
         })
 
         addThread(db, id, [started, paused])
-
-        db.exec('ALTER TABLE threads ADD COLUMN read_sequence INTEGER NOT NULL DEFAULT 0')
 
         const activity = [false, false, true]
         const probe = () => Effect.sync(() => activity.shift() ?? false)
