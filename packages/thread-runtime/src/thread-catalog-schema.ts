@@ -31,7 +31,6 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
     const schemaReady = sql`
       SELECT 1
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('read_only', 'archived_checkout')) = 2
-        AND NOT EXISTS (SELECT 1 FROM pragma_table_info('threads') WHERE name = 'tool_mode')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at')) = 4
@@ -132,10 +131,6 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateMemory(sql)
 
           yield* migrateCoordination(sql, named('thread_group'))
-
-          if (named('tool_mode')) {
-            yield* sql`ALTER TABLE threads DROP COLUMN tool_mode`
-          }
 
           yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS threads_origin_input ON threads (origin_input)`
 
