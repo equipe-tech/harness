@@ -1,10 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import {
-  ArchiveResult,
-  UnarchiveResult,
-  WorkspaceError,
-  WorktreeOutcome,
-} from '@harness/contracts/workspace-rpc'
+import { ArchiveReceipt, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -19,7 +14,7 @@ import {
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
-  success: ArchiveResult,
+  success: ArchiveReceipt,
   error: WorkspaceError,
 }) {
   static readonly layer = this.toLayer(
@@ -36,7 +31,7 @@ export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/A
 
 export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   'workspace/UnarchiveThread',
-  { args: { id: ThreadId }, success: UnarchiveResult, error: WorkspaceError },
+  { args: { id: ThreadId }, success: Schema.Natural, error: WorkspaceError },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

@@ -164,7 +164,7 @@ export const workspaceSyncHeader = 'x-harness-workspace-sync'
 
 export { WorkspaceError } from './workspace-error.ts'
 
-export { ArchiveResult, UnarchiveResult } from './thread-archive.ts'
+export { ArchiveReceipt } from './thread-archive.ts'
 
 export { ThreadDeletion, WorktreeLoss, WorktreeOutcome } from './thread-deletion.ts'
 

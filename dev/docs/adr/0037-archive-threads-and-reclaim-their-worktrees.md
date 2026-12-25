@@ -36,7 +36,7 @@ The thread catalog records an archive time for each thread. Archiving a thread r
 
 - `ThreadSummary.archivedAt` holds the archive time in epoch milliseconds. It is absent for an active thread.
 - `WorkspaceError` adds `Archived` and `OpenRun`.
-- `WorktreeOutcome` is the success value of `ArchiveThread`.
+- `ArchiveThread` returns the `WorktreeOutcome` together with the archive revision. `UnarchiveThread` returns the archive revision. Both ignore the optional `withRevision` field of the request. Clients still send it for servers that need it.
 
 ## Alternatives considered
 

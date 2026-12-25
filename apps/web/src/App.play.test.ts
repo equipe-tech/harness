@@ -7,7 +7,7 @@ import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
-  ArchiveResult,
+  ArchiveReceipt,
   CreateThread,
   SubmitThreadInput,
   ThreadAlertPreview,
@@ -15,7 +15,6 @@ import type {
   ThreadDetail,
   ThreadFrame,
   Workspace,
-  WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -132,8 +131,7 @@ const app = (
     readonly submit?: (input: SubmitThreadInput) => Effect.Effect<InputId, WorkspaceError>
     readonly archive?: (request: {
       readonly id: ThreadId
-      readonly withRevision?: boolean
-    }) => Effect.Effect<typeof ArchiveResult.Type, WorkspaceError>
+    }) => Effect.Effect<typeof ArchiveReceipt.Type, WorkspaceError>
     readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>
   } = {},
 ) => {
@@ -620,12 +618,8 @@ test('releases confirmed and superseded archive overlays from the live list', as
     const play = yield* HtmlPlay.make(
       app(() => Effect.void, {
         workspace: Stream.fromQueue(frames),
-        archive: ({ id: target, withRevision }) =>
-          Effect.succeed(
-            withRevision
-              ? { revision: target === confirmed.id ? 8 : 9, worktree: { _tag: 'None' } }
-              : { _tag: 'None' },
-          ),
+        archive: ({ id: target }) =>
+          Effect.succeed({ revision: target === confirmed.id ? 8 : 9, worktree: { _tag: 'None' } }),
       }),
       { selected: id },
     )
@@ -763,7 +757,7 @@ test('opens the prepared successor before archive completes without reading it a
   }
 
   await Effect.gen(function* () {
-    const result = yield* Deferred.make<WorktreeOutcome>()
+    const result = yield* Deferred.make<typeof ArchiveReceipt.Type>()
     const released = yield* Deferred.make<void>()
     const prepared = yield* Deferred.make<void>()
     const read: Array<ThreadId> = []
@@ -808,7 +802,7 @@ test('opens the prepared successor before archive completes without reading it a
     expect(read).toEqual([id, other.id])
     expect(yield* Deferred.isDone(released)).toBe(false)
 
-    yield* Deferred.succeed(result, { _tag: 'None' })
+    yield* Deferred.succeed(result, { revision: 1, worktree: { _tag: 'None' } })
 
     yield* TestClock.adjust('10 seconds')
 

@@ -10,7 +10,7 @@ import {
   WorkspaceRpc,
   workspaceSyncHeader,
 } from '@harness/contracts/workspace-rpc'
-import type { CreateThread } from '@harness/contracts/workspace-rpc'
+import type { CreateThread, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
@@ -117,6 +117,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           )
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
+
+        const archiveReceipt = (id: ThreadId) => (worktree: WorktreeOutcome) => ({
+          revision: execution.changes.publishArchive(id),
+          worktree,
+        })
 
         return {
           GetMemory: ({ project }) => memory.read(project),
@@ -260,29 +265,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           ListSkills: sources.listSkills,
           CreateThread: createThread,
           CreateThreadInGroup: createThread,
-          ArchiveThread: ({ id, withRevision }) =>
-            archive.archive(id).pipe(
-              Effect.map((worktree) => {
-                const revision = execution.changes.publishArchive(id)
-
-                return withRevision ? { revision, worktree } : worktree
-              }),
-            ),
+          ArchiveThread: ({ id }) => archive.archive(id).pipe(Effect.map(archiveReceipt(id))),
           ArchiveCompletedThread: ({ id, completedRevision }) =>
-            archive.archive(id, { completedRevision }).pipe(
-              Effect.map((worktree) => ({
-                revision: execution.changes.publishArchive(id),
-                worktree,
-              })),
-            ),
-          UnarchiveThread: ({ id, withRevision }) =>
-            archive.unarchive(id).pipe(
-              Effect.map(() => {
-                const revision = execution.changes.publishArchive(id)
-
-                return withRevision ? revision : undefined
-              }),
-            ),
+            archive.archive(id, { completedRevision }).pipe(Effect.map(archiveReceipt(id))),
+          UnarchiveThread: ({ id }) =>
+            archive.unarchive(id).pipe(Effect.map(() => execution.changes.publishArchive(id))),
           RenameThread: ({ id, title }) =>
             creation
               .ensureReady(id)
