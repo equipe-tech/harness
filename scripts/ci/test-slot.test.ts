@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { withTestSlot } from './test-slot.ts'
+import { waitingMessage, withTestSlot } from './test-slot.ts'
 
 const directory = await mkdtemp(join(tmpdir(), 'harness-test-slot-'))
 
@@ -15,9 +15,9 @@ const holder = (file: string) =>
       '-e',
       `import { withTestSlot } from ${JSON.stringify(join(import.meta.dirname, 'test-slot.ts'))}
        await withTestSlot(async () => {
-         console.log('held', Date.now())
+         console.log('held', performance.timeOrigin + performance.now())
          await new Response(Bun.stdin.stream()).text()
-         console.log('released', Date.now())
+         console.log('released', performance.timeOrigin + performance.now())
        }, ${JSON.stringify(file)})`,
     ],
     { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
@@ -90,13 +90,13 @@ test('a full run starts anyway when its longest wait ends', async () => {
 })
 
 test('a full run starts only after the run of another process releases the slot', async () => {
-  expect(waiterOutput).toBe('Waiting for a full test run in another checkout to finish.\n')
+  expect(waiterOutput).toBe(`${waitingMessage}\n`)
 
   void active.stdin.end()
 
   const released = await nextTime(active, 'released')
 
-  expect(await nextTime(waiter, 'held')).toBeGreaterThanOrEqual(released)
+  expect(await nextTime(waiter, 'held')).toBeGreaterThan(released)
 })
 
 test('a killed run leaves the slot free', async () => {
