@@ -16,7 +16,7 @@ import { providerIssue } from '../provider-diagnostics.ts'
 import { providerNotices } from '../provider-notices.ts'
 import type { AccountAction } from './AccountMenu.ts'
 import { providerAccounts } from './ProviderAccounts.ts'
-import { SignInPrompt, signInDialog } from './SignInDialog.ts'
+import { SignInPrompt, signInDialog, signInPrompt } from './SignInDialog.ts'
 
 type Provider = ThreadSummary['provider']
 
@@ -150,12 +150,7 @@ const accountChange = (provider: ProviderName, account: string, action: AccountA
     ? MakeDefaultAccount.make({ provider, account }).pipe(changed)
     : SignOutAccount.make({ provider, account }).pipe(changed)
 
-const opened = (provider: ProviderName) => ({
-  provider,
-  url: null,
-  code: null,
-  failed: false,
-})
+const opened = (provider: ProviderName) => ({ provider, ...signInPrompt.opened })
 
 type Usage = AsyncResult.AsyncResult<ProviderUsage, WorkspaceError>
 
@@ -231,8 +226,7 @@ export const ProvidersPageNoDeps = Html.component({
         : $.evolve({
             signIn: (prompt) => (prompt === null ? prompt : { ...prompt, url: event.url }),
           }),
-    FailedSignIn: ($) =>
-      $.evolve({ signIn: (prompt) => (prompt === null ? prompt : { ...prompt, failed: true }) }),
+    FailedSignIn: ($) => $.evolve({ signIn: signInPrompt.failed }),
     RetriedSignIn: ($) =>
       !$.props.live || $.model.signIn === null
         ? $.model

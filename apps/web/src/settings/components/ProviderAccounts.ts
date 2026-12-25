@@ -6,6 +6,7 @@ import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { icon, providerIcon } from '#components/Icon'
 
+import { counted } from '../../workspace/count-label.ts'
 import { accountOrigin } from '../provider-diagnostics.ts'
 import {
   accountReset,
@@ -260,8 +261,6 @@ const accountRow = <M>(
     )
 }
 
-const accountCount = (count: number) => `${count} ${count === 1 ? 'account' : 'accounts'}`
-
 export const providerAccounts = <M>(h: Html.H<M>, options: ProviderAccounts<M>) => {
   const listed = options.accounts.filter(({ id }) => id !== '')
   const unlisted = options.accounts.filter(({ id }) => id === '')
@@ -269,7 +268,7 @@ export const providerAccounts = <M>(h: Html.H<M>, options: ProviderAccounts<M>) 
 
   return h.div.class('account-table').children(
     h.div.class('account-table-top').children(
-      h.span.class('account-count').children(accountCount(options.accounts.length)),
+      h.span.class('account-count').children(counted(options.accounts.length, 'account')),
       options.live &&
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))

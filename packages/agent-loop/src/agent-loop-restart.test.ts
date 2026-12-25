@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtempDisposable, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,17 +33,14 @@ const withDatabase = async <A>(
     marker: string,
   ) => Generator<Effect.Effect<unknown, unknown>, A, never>,
 ): Promise<A> => {
-  const directory = await mkdtemp(join(tmpdir(), 'agent-loop-'))
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'agent-loop-'))
 
-  try {
-    return await Effect.runPromise(
-      Effect.fnUntraced(scenario)(join(directory, 'thread.sqlite'), join(directory, 'marker')).pipe(
-        Effect.timeout('30 seconds'),
-      ),
-    )
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  return await Effect.runPromise(
+    Effect.fnUntraced(scenario)(
+      join(directory.path, 'thread.sqlite'),
+      join(directory.path, 'marker'),
+    ).pipe(Effect.timeout('30 seconds')),
+  )
 }
 
 test('commits cancellation before tool results and keeps the run closed', async () => {

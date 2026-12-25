@@ -3,7 +3,7 @@ import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { inputClass } from '#components/Input'
+import { fieldKeys, inputClass } from '#components/Input'
 
 import { LinkField } from '../pull-request-link-field.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
@@ -64,21 +64,9 @@ export const linkForm = <M>(
               .onMount(ReturnLinkFocus({}))
               .value(form.text)
               .on('input', ({ value }) => actions.editedLink(value))
-              .on(
-                'keydown',
-                ({ key, composing }) => {
-                  if (composing) {
-                    return undefined
-                  }
-
-                  if (key === 'Enter') {
-                    return actions.submittedLink
-                  }
-
-                  return key === 'Escape' ? actions.cancelledLink : undefined
-                },
-                { preventDefault: true },
-              ),
+              .on('keydown', fieldKeys(actions.submittedLink, actions.cancelledLink), {
+                preventDefault: true,
+              }),
             h.button
               .class(buttonClass({ variant: 'secondary' }))
               .attrs({ type: 'button', 'aria-busy': `${sending}` })
