@@ -27,7 +27,7 @@ bun run test
 [`scripts/verify.sh`](../../scripts/verify.sh) runs these steps in parallel and prints the output of each failed step:
 
 - Formatting with `bun fmt --check`, configured by [`.oxfmtrc.json`](../../.oxfmtrc.json).
-- Browser type checks with `bun check --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types.
+- Browser type checks with `bun check --incremental --project apps/web/tsconfig.json`. The web project enables DOM types without changing Bun's server types. The check saves its results in the ignored `apps/web/tsconfig.bun-check.tsbuildinfo`, so a later run checks only what a change affects. Pass `--force` to `bun check` to check every file.
 - Lint and type checks in one pass with `bun lint --type-aware --type-check --max-warnings 0`, configured by [`oxlint.config.ts`](../../oxlint.config.ts) and [`tsconfig.json`](../../tsconfig.json).
 - Import checks with [`unimported.ts`](../scripts/unimported.ts). It reports an export, a package entrypoint, or a dependency that nothing imports.
 - Duplicate checks with [`duplicate-declarations.ts`](../scripts/duplicate-declarations.ts). It reports a function that two files of one package declare with the same text, and a selector that a stylesheet opens twice.
