@@ -5,6 +5,7 @@ import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest } from '@harness/contracts/pull-request'
 import type { DiffFiles } from '@harness/contracts/pull-request-detail'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
@@ -12,13 +13,19 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
-import { commentSlot, entryOpen, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
+import {
+  commentSlot,
+  entryOpen,
+  lineSlot,
+  viewedSlot,
+} from './workspace/pull-request-page.ts'
 import {
   badge,
   commit,
@@ -189,6 +196,47 @@ test('keeps the last pull requests with a retry when their updates fail', () => 
     .subscription('thread-environment:"alpha",1,0', received(environment({ pullRequests })))
     .expect(alert)
     .toBeAbsent()
+})
+
+test('names the layer opened from the list in Changes before and after its detail loads', () => {
+  const changesTab = Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u }))
+
+  threadScene(workspace)(thread)
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription('thread-environment:"alpha",0,0', received())
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
+    .click(Locator.inside(panel, Locator.text('Layer 227')))
+    .expect(changesTab)
+    .toHaveAttribute('title', 'Changes in #227')
+    .expect(changesTab)
+    .toHaveText('Changes')
+    .loaded('pullRequestDetail', detailOf({ number: 227, additions: 7 }))
+    .expect(Locator.inside(changesTab, Locator.text('+7')))
+    .toExist()
+})
+
+test('reads the changes of the layer opened from the list after a return to the list', () => {
+  const view = Story.start(AppNoDeps, { selected: id })
+    .loaded('workspace', workspace)
+    .loaded('thread', thread)
+    .send(AppMessage.OpenedPullRequestView({ view: 'Pulls' }))
+    .send(received())
+    .send(AppMessage.ShownPullRequest({ id, target: { ...target, number: 227 } }))
+    .loaded('pullRequestDetail', detailOf({ number: 227 }))
+    .send(AppMessage.OpenedPullRequestView({ view: 'Pulls' }))
+
+  const scope = () => ({
+    model: view.model,
+    queries: { workspace: AsyncResult.success(workspace) },
+  })
+
+  expect(detailArgs(scope(), id)).toBeUndefined()
+
+  view.send(AppMessage.OpenedPullRequestView({ view: 'Changes' }))
+
+  expect(filesArgs(scope(), id)?.target).toEqual({ owner: 'acme', name: 'app', number: 227 })
 })
 
 const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })

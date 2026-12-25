@@ -25,6 +25,7 @@ import { openConversationCounts } from './workspace/diff-files.ts'
 import { listsPullRequests, pullRequestCount } from './workspace/pull-request-list.ts'
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
+import type { ShownPullRequest } from './workspace/pull-request-page.ts'
 import { environmentOf, shownPullRequest } from './workspace/pull-request-state.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
@@ -191,12 +192,22 @@ const listBody = (h: H, scope: PageScope, actions: PageActions<typeof AppMessage
 
 const noBadge = { number: undefined, state: undefined }
 
-const tabFacts = (view: PageView | undefined, { state, thread: { id } }: PageScope) => {
+const tabFacts = (
+  view: PageView | undefined,
+  shown: ShownPullRequest | undefined,
+  { state, thread: { id } }: PageScope,
+) => {
+  const count = pullRequestCount(state, id)
+
+  if (shown !== undefined && view === undefined) {
+    return { count, number: shown.target.number, state: undefined, changes: null }
+  }
+
   const pullRequest = view?.linked.pullRequest
   const { number, state: status } = pullRequest ?? state.pullRequestBadges[id] ?? noBadge
 
   return {
-    count: pullRequestCount(state, id),
+    count,
     number,
     state: status,
     changes: pullRequest ?? environmentOf(state.pullRequests, id)?.value?.changes ?? null,
@@ -237,7 +248,7 @@ export const pullRequestTabs = (
       : pullRequestBody(h, scope, view, shown !== undefined, actions)
 
   return {
-    ...tabFacts(view, scope),
+    ...tabFacts(view, shown, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
     bar: view && !listing ? barOf(h, view, actions) : undefined,
     body: () =>
