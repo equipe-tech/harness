@@ -255,10 +255,6 @@ export const startupUpdates = {
 }
 
 export const startedChat = AppDef.update('StartedChat', ($, { project, group }) => {
-  if (group !== undefined && project === undefined) {
-    return $.model
-  }
-
   const { chatProject, newChatDraft, creating } = $.model
 
   const hiddenDraft =

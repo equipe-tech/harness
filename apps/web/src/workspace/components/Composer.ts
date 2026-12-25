@@ -181,16 +181,35 @@ type Send = {
   readonly disabled: boolean
 }
 
-export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+type SubmitLook = {
+  readonly look: string
+  readonly label: string
+  readonly busyLabel: string
+  readonly name: IconName
+}
+
+const submitButton = <M>(
+  h: Html.H<M>,
+  { sending, disabled }: Send,
+  { look, label, busyLabel, name }: SubmitLook,
+) =>
   h.button
-    .class(buttonClass({ iconOnly: true }), 'send')
+    .class(buttonClass({ iconOnly: true }), look)
     .attrs({
       type: 'submit',
-      'aria-label': send.sending ? 'Sending message' : 'Send message',
-      'aria-busy': `${send.sending}`,
+      'aria-label': sending ? busyLabel : label,
+      'aria-busy': `${sending}`,
     })
-    .disabled(send.disabled)
-    .children(icon(h, 'send'))
+    .disabled(disabled)
+    .children(icon(h, name))
+
+export const sendButton = <M>(h: Html.H<M>, send: Send) =>
+  submitButton(h, send, {
+    look: 'send',
+    label: 'Send message',
+    busyLabel: 'Sending message',
+    name: 'send',
+  })
 
 type Stop<M> = {
   readonly stopping: boolean
@@ -214,15 +233,12 @@ const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
     .children(icon(h, 'stop'))
 
 const continueButton = <M>(h: Html.H<M>, send: Send) =>
-  h.button
-    .class(buttonClass({ iconOnly: true }), 'send continue')
-    .attrs({
-      type: 'submit',
-      'aria-label': send.sending ? 'Continuing run' : 'Continue run',
-      'aria-busy': `${send.sending}`,
-    })
-    .disabled(send.disabled)
-    .children(icon(h, 'play'))
+  submitButton(h, send, {
+    look: 'send continue',
+    label: 'Continue run',
+    busyLabel: 'Continuing run',
+    name: 'play',
+  })
 
 type Frame<M, R, S> = {
   readonly recovery?: View.Content<M, R> | undefined

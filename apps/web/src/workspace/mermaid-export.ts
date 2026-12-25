@@ -1,4 +1,5 @@
 import { Effect, Schema } from 'effect'
+import { HtmlFiles } from 'effect/ui/html'
 
 export const MermaidFormat = Schema.Literals(['SVG', 'PNG'])
 
@@ -44,15 +45,8 @@ export const exportMermaid = (file: Blob, format: typeof MermaidFormat.Type) =>
       return false
     }
 
-    yield* withImageUrl(image, (url) =>
-      Effect.try(() => {
-        const link = document.createElement('a')
-
-        link.href = url
-        link.download = `diagram.${format.toLowerCase()}`
-
-        link.click()
-      }),
+    yield* HtmlFiles.download(
+      new File([image], `diagram.${format.toLowerCase()}`, { type: image.type }),
     )
 
     return true
