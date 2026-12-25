@@ -7,7 +7,7 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 
-const minute = 60 * 1000
+import { minute } from './preview-pull-request.ts'
 
 const totalsPatch = `@@ -12,5 +12,9 @@
  export function expiredLogs(logs, now) {
@@ -120,6 +120,48 @@ const reviewed = ({ review, unresolved }: PullRequest) => {
     : []
 }
 
+const reviewFinding = [
+  '**P1** · **Keep the log of a pinned command after a restart**',
+  '',
+  '`packages/commands/src/retention.ts` · lines 14-19',
+  '',
+  'The restart path rebuilds the list from disk and drops the pinned flag, so the first sweep after a restart removes a log that the runbook keeps.',
+  '',
+  '<details>',
+  '<summary>Prompt to fix</summary>',
+  '',
+  '```',
+  'Verify the finding against the current code and keep the change minimal.',
+  '',
+  'Restore the pinned flag before the first sweep.',
+  '```',
+  '',
+  '</details>',
+  '',
+  '<!-- review:finding id=1 -->',
+].join('\n')
+
+const reviewReport = [
+  '## Review summary',
+  '',
+  '> [!NOTE]',
+  '> 1 of 2 findings blocks the merge. <!-- review:status -->',
+  '',
+  '<table>',
+  '<tbody>',
+  '<tr><td><strong>Size</strong></td><td><code>M</code></td></tr>',
+  '<tr><td><strong>P1</strong></td><td><strong>Keep the log of a pinned command after a restart</strong><br><em>On the diff · lines 14-19</em></td></tr>',
+  '<tr><td><strong>P3</strong></td><td><strong>Take the clock as an argument</strong><br><em>On the diff · line 12</em></td></tr>',
+  '</tbody>',
+  '</table>',
+].join('\n')
+
+const headlines = [
+  'test(commands): cover a pinned command',
+  'refactor(commands): keep the log age unrounded',
+  'feat(commands): expire a log after a week',
+]
+
 const conversation = (
   id: string,
   line: number,
@@ -138,15 +180,26 @@ const conversation = (
   at,
 })
 
-const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail => {
-  const { state, title, head, unresolved } = pullRequest
+const previewDetail = (
+  pullRequest: PullRequest,
+  now: number,
+  changes: Partial<PullRequestDetail> = {},
+): PullRequestDetail => {
+  const { state, title, head, unresolved, merge } = pullRequest
   const ended = state === 'Merged' || state === 'Closed'
 
   return {
     pullRequest,
     author: 'nothingrotf',
     createdAt: now - 12 * minute,
-    body: `${title}.\n\n- covers a pinned command\n- keeps the current log unrounded in storage`,
+    body: [
+      `${title}.`,
+      '## What changes',
+      '- covers a pinned command\n- keeps the current log unrounded in storage\n- moves the sweep after the restart',
+      '## How to check',
+      '1. Pin a command and close it\n2. Move the clock one week ahead\n3. Open the list and find the pinned log',
+      '<details><summary>Benchmarks</summary>\n\n| Logs | Before | After |\n| --- | ---: | ---: |\n| 1,000 | 12 ms | 3 ms |\n\n</details>',
+    ].join('\n\n'),
     ended: ended ? { by: 'nothingrotf', at: now - 2 * minute } : null,
     behindBy: 0,
     reviewers: reviewed(pullRequest),
@@ -154,6 +207,22 @@ const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail
     comments: 2,
     openConversations: Math.max(1, unresolved),
     activity: [
+      {
+        _tag: 'Review',
+        id: 'PRR_1',
+        author: 'review-bot',
+        state: 'ChangesRequested',
+        body: '1 finding blocks the merge.\n<!-- review:pointer -->',
+        at: now - 4 * minute,
+      },
+      conversation('PRRT_3', 14, now - 5 * minute, reviewFinding, false),
+      {
+        _tag: 'Comment',
+        id: 'IC_1',
+        author: 'review-bot',
+        body: reviewReport,
+        at: now - 5 * minute,
+      },
       conversation(
         'PRRT_1',
         14,
@@ -169,12 +238,20 @@ const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail
         headline: title,
         at: now - 12 * minute,
       },
+      ...headlines.map((headline, index): PullRequestActivity => ({
+        _tag: 'Commit',
+        id: (index + 1).toString(16).repeat(40),
+        author: 'nothingrotf',
+        headline,
+        at: now - (14 + index) * minute,
+      })),
     ],
     omitted: false,
     autoMerge: null,
-    canAutoMerge: state === 'Open',
+    canAutoMerge: state === 'Open' && merge !== 'Clean',
     canReopen: state === 'Closed',
     canDeleteBranch: state === 'Merged',
+    ...changes,
   }
 }
 
@@ -195,7 +272,11 @@ const shownLayer = (found: PullRequest, number: number): PullRequest | undefined
       }
 }
 
-export const previewPages = (pullRequests: ReadonlyArray<PullRequest>, now: number) => {
+export const previewPages = (
+  pullRequests: ReadonlyArray<PullRequest>,
+  now: number,
+  details: ReadonlyMap<string, Partial<PullRequestDetail>>,
+) => {
   const find = (target: PullRequestTarget) => {
     const held = pullRequests.filter((candidate) => sameRepository(candidate, target))
 
@@ -210,7 +291,7 @@ export const previewPages = (pullRequests: ReadonlyArray<PullRequest>, now: numb
 
   return {
     detail: ({ target }: { readonly target: PullRequestTarget }) =>
-      Effect.map(find(target), (found) => previewDetail(found, now)),
+      Effect.map(find(target), (found) => previewDetail(found, now, details.get(found.url))),
     files: ({ target }: { readonly target: PullRequestTarget }) =>
       Effect.map(find(target), ({ head, base }) => previewFiles(head, base)),
     checkoutFiles: () => Effect.succeed(previewFiles(null, 'next')),

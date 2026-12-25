@@ -6,10 +6,11 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadFrame } from '@harness/contracts/workspace-rpc'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
 
 import { workspaceCatalogTables } from '../../../packages/agent-loop/src/workspace-catalog.fixture.ts'
-import { run } from './scenario.test-utils.ts'
+import { observeActivity, run } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
@@ -55,7 +56,11 @@ test('read-only fallback projects the event maximum and patches lifecycle withou
       `)
 
       using db = new Database(file)
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(file)))
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(file, yield* makeThreadAuthority)),
+      )
+
       const legacy = yield* reader.readWorkspace()
 
       expect(legacy.threads[0]?.lifecycleSequence).toBe(0)
@@ -115,6 +120,8 @@ test('a worker active-row recheck pairs a new run result with the refreshed life
 
       addHistory(db)
 
+      const authority = yield* makeThreadAuthority
+
       const probe = Effect.sync(() => {
         db.run('UPDATE threads SET lifecycle = ?', [JSON.stringify(active)])
 
@@ -125,7 +132,12 @@ test('a worker active-row recheck pairs a new run result with the refreshed life
       })
 
       const result = yield* WorkspaceReader.use((reader) => reader.readWorkspace()).pipe(
-        Effect.provide(localWorkspace(file, undefined, undefined, () => probe)),
+        Effect.provide(
+          localWorkspace(
+            file,
+            observeActivity(authority, () => probe),
+          ),
+        ),
         Effect.provide(ThreadStore.sqlite(file)),
         Effect.provide(threadDatabaseWorkers(file)),
       )
@@ -135,7 +147,7 @@ test('a worker active-row recheck pairs a new run result with the refreshed life
       ])
 
       const direct = yield* WorkspaceReader.use((reader) => reader.readWorkspace()).pipe(
-        Effect.provide(localWorkspace(file)),
+        Effect.provide(localWorkspace(file, authority)),
       )
 
       expect(direct.threads).toEqual(result.threads)

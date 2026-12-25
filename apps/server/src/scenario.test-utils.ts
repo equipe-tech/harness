@@ -6,7 +6,12 @@ import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -27,6 +32,14 @@ export const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 export const failure = (result: Result.Result<unknown, unknown>) =>
   Result.isFailure(result) ? result.failure : undefined
+
+export const observeActivity = (authority: ThreadAuthority, isLive: ThreadAuthority['isLive']) => ({
+  isLive,
+  running: authority.running,
+  get revision() {
+    return authority.revision
+  },
+})
 
 export const createThread = (database: string, cwd: string) =>
   Effect.flatMap(ThreadCatalog, (catalog) =>
@@ -57,11 +70,17 @@ export const serve = (
   provider: ReturnType<typeof scriptedProvider>,
   home?: string,
 ) =>
-  Layer.build(
-    threadExecutionLayer(database, () => provider.layer, undefined, home).pipe(
-      Layer.provide(BunServices.layer),
-    ),
-  ).pipe(Effect.map(Context.get(ThreadExecution)))
+  Effect.gen(function* () {
+    const authority = yield* makeThreadAuthority
+
+    const execution = yield* Layer.build(
+      threadExecutionLayer(database, authority, () => provider.layer, undefined, home).pipe(
+        Layer.provide(BunServices.layer),
+      ),
+    )
+
+    return { ...Context.get(execution, ThreadExecution), authority }
+  })
 
 type Reply = () => Stream.Stream<ProviderEvent, ProviderError>
 

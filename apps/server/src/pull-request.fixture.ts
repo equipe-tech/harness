@@ -7,11 +7,15 @@ import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
 import type { Scope } from 'effect'
 
-import { makeExecutionCount } from './execution-count.ts'
 import { git } from './git-checkout.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import type { MergeStart, PullRequestHostFailure } from './github-pull-requests.ts'
@@ -220,22 +224,23 @@ export const server = Effect.fnUntraced(function* () {
 export const running = Effect.fnUntraced(function* (database: string) {
   const workers = yield* Layer.build(threadDatabaseWorkers(database))
 
-  const storage = yield* serverDatabase(database).pipe(
+  yield* serverDatabase(database).pipe(
     Effect.filterOrFail((found) => found !== undefined),
     Effect.provideContext(workers),
   )
 
-  const { counted } = yield* makeExecutionCount(storage)
+  const authority = yield* makeThreadAuthority
 
-  return { workers, counted }
+  return { workers, authority }
 })
 
 export const start = Effect.fnUntraced(function* (
   database: string,
   github: ReturnType<typeof fakeGitHub>,
+  authority: ThreadAuthority,
 ) {
   const context = yield* Layer.build(
-    pullRequestsLayer(database).pipe(
+    pullRequestsLayer(database, authority).pipe(
       Layer.provideMerge(ThreadExecution.readOnly),
       Layer.provide([github.layer, BunServices.layer]),
     ),

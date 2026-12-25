@@ -13,8 +13,6 @@ test('a removed project stays absent during refresh and when reopening stale set
   const settings = HtmlLocator.role('button', { name: 'Ledger settings' })
 
   HtmlScene.start(ProjectsPageNoDeps, { live: true, project: ledger.path })
-    .keepPending('choices')
-    .loaded('naming', { automaticTitles: true })
     .loaded('projects', [ledger, atlas])
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(ProjectDetail, ledger.path, ProjectDetailEvents.RemovedProject())
@@ -38,8 +36,6 @@ test('a removed project stays absent during refresh and when reopening stale set
 
 test('keeps a confirmed rename through refresh without renaming a different selection', () => {
   HtmlScene.start(ProjectsPageNoDeps, { live: true, project: ledger.path })
-    .keepPending('choices')
-    .loaded('naming', { automaticTitles: true })
     .loaded('projects', [ledger, atlas])
     .loaded('projects', [ledger, atlas], { waiting: true })
     .childEmit(
@@ -50,7 +46,6 @@ test('keeps a confirmed rename through refresh without renaming a different sele
     .expect(HtmlLocator.role('heading', { name: 'Reports' }))
     .toExist()
     .props({ live: true, project: atlas.path })
-    .loaded('naming', { automaticTitles: false })
     .expect(HtmlLocator.role('heading', { name: 'Atlas' }))
     .toExist()
     .props({ live: true, project: null })

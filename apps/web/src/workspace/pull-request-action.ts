@@ -93,10 +93,13 @@ export const mergeable = ({ pullRequest, restack }: LinkedPullRequest) =>
   landsAlone(pullRequest) &&
   (pullRequest.merge === 'Clean' || queueDecides(pullRequest))
 
-const behind = (pullRequest: PullRequest) =>
-  !pullRequest.usesQueue &&
-  pullRequest.queue === null &&
-  mergeLanding(pullRequest).some(({ merge: m }) => m === 'Behind')
+const updatable = ({ pullRequest, restack }: LinkedPullRequest) =>
+  restack === null && !pullRequest.usesQueue && pullRequest.queue === null
+
+export const acceptsRequest = (action: Exclude<AgentAction, 'Create'>, linked: LinkedPullRequest) =>
+  linked.current &&
+  activePullRequest(linked.pullRequest) &&
+  (action !== 'Update' || updatable(linked))
 
 const agentRepairs = ({ pullRequest, restack }: LinkedPullRequest) => [
   ...(restack === null ? [] : [agent('Restack')]),
@@ -107,8 +110,10 @@ const agentRepairs = ({ pullRequest, restack }: LinkedPullRequest) => [
     : []),
 ]
 
-const branchUpdate = ({ pullRequest, restack }: LinkedPullRequest) =>
-  restack === null && behind(pullRequest) ? [agent('Update')] : []
+const branchUpdate = (linked: LinkedPullRequest) =>
+  updatable(linked) && mergeLanding(linked.pullRequest).some(({ merge: m }) => m === 'Behind')
+    ? [agent('Update')]
+    : []
 
 const needsAgent = (linked: LinkedPullRequest) =>
   agentRepairs(linked).length + branchUpdate(linked).length > 0

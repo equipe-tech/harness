@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
@@ -35,3 +36,14 @@ export const startProject = Effect.gen(function* () {
     thread: { ...settings, cwd: project, origin, systemPrompt: '' },
   }
 }).pipe(Effect.provide(BunFileSystem.layer))
+
+export const setCollaboration = (filename: string, value: boolean) =>
+  Effect.sync(() => {
+    using db = new Database(filename)
+
+    db.run(
+      `INSERT INTO workspace_settings (name, value) VALUES ('coordination', ?)
+        ON CONFLICT (name) DO UPDATE SET value = excluded.value`,
+      [String(value)],
+    )
+  })

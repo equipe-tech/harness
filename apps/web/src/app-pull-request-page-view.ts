@@ -13,6 +13,7 @@ import { pullRequestView } from './app-environment.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { clockTime } from './workspace/components/MessageTime.ts'
+import { pullRequestCount } from './workspace/pull-request-list.ts'
 import { detailFor } from './workspace/pull-request-page-view.ts'
 import type { PageView } from './workspace/pull-request-page-view.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
@@ -88,7 +89,10 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
   const { workspace, thread, state, queries, wide } = scope
   const { id } = thread
   const base = pullRequestView(workspace, thread, state)
-  const detail = detailFor(Option.getOrNull(AsyncResult.value(queries.detail)), shown.target)
+  const { page } = state.pullRequests
+
+  const detail = detailFor(Option.getOrNull(AsyncResult.value(queries.detail)), shown.target, page)
+
   const linked = shown.linked ?? layerOf(state, id, shown, detail)
 
   return (
@@ -97,13 +101,16 @@ export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | 
       key: pullRequestKey(shown.target),
       target: shown.target,
       linked,
+      owned: shown.linked !== undefined,
       detail,
       detailFailed: failedQuery(queries.detail),
       verdict: verdictOf(scope, shown, base.snapshot?.value ?? null, linked, detail),
       wide,
+      listed: pullRequestCount(state, id) > 1,
       live: base.live && !base.archived,
+      current: base.snapshot?.current === true,
       now: state.sidebarNow,
-      page: state.pullRequests.page,
+      page,
       method: state.pullRequests.method,
       requests: base.requests,
       archiving: base.archiving,

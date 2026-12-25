@@ -1,12 +1,7 @@
-.lifecycle-panel {
-  font-size: var(--type-mini-size);
-  line-height: var(--type-mini-leading);
-}
-
 .lifecycle-snooze {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
 .lifecycle-snooze > p {
@@ -18,11 +13,31 @@
   width: 100%;
 }
 
+.lifecycle-snooze > .button {
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-2));
+}
+
+.snooze-presets {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-1);
+}
+
+.snooze-preset-wide {
+  grid-column: 1 / -1;
+}
+
 .lifecycle-panel .button {
   white-space: normal;
   height: auto;
   min-height: var(--space-6);
   padding-block: var(--space-1);
+}
+
+.snooze-presets > .button {
+  padding-inline: var(--space-1);
+  text-align: center;
 }
 
 .sheet > .sheet-header {

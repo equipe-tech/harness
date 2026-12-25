@@ -8,7 +8,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { AppMessage, initialModel } from '../../app-state.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
-import { bulkThreadActions } from './BulkThreads.ts'
+import { bulkThreadReport } from './BulkThreads.ts'
 
 const items = Array.from({ length: 120 }, (_, index) => ({
   id: ThreadId.make(`result-${index + 1}`),
@@ -27,23 +27,20 @@ const Report = Html.component({
   init: () => ({}),
   update: ($, message) => $.emit(message),
   view: (h) =>
-    bulkThreadActions(
+    bulkThreadReport(
       h,
       {
-        ...initialModel(defaultPreferences, null, {}),
-        bulkThreadSequence: 4,
-        bulkThreads: {
-          plan: { action: 'MarkRead', selection: null, items },
-          phase: 'Results',
-          page: h.props.page,
-          results: items.map(({ id }) => ({
-            id,
-            request: 4,
-            pending: id !== 'result-120',
-            error: null,
-          })),
-        },
+        plan: { action: 'MarkRead', selection: null, items },
+        phase: 'Results',
+        page: h.props.page,
+        results: items.map(({ id }) => ({
+          id,
+          request: 4,
+          pending: id !== 'result-120',
+          error: null,
+        })),
       },
+      { ...initialModel(defaultPreferences, null, {}), bulkThreadSequence: 4 },
       { preview: false, threads: [] },
     ),
 })

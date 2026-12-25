@@ -1,10 +1,9 @@
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
-import type { GitFailure } from './git-checkout.ts'
 import { TaskCheckoutRefused } from './task-snapshot.ts'
 
 type Allocation = {
@@ -15,22 +14,6 @@ type Allocation = {
 
 const marker = 'harness-worker'
 const claim = (worker: ThreadId) => `harness task worktree of ${worker}`
-
-const registrationReads = 5
-
-const changingRegistration =
-  /worktrees\/[^/\n]+\/commondir\b|Invalid path '[^'\n]+\/worktrees\/[^/'\n]+'/u
-
-const rereadRegistrations = <A, E extends { readonly _tag: string }, R>(
-  command: Effect.Effect<A, E | GitFailure, R>,
-) =>
-  Effect.retry(command, {
-    times: registrationReads - 1,
-    while: (error) =>
-      error._tag === 'GitFailure' &&
-      'output' in error &&
-      changingRegistration.test(String(error.output)),
-  })
 
 const isLink = (path: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readLink(path)).pipe(
@@ -43,7 +26,7 @@ const adminDirectory = (worktree: string) => git(worktree, ['rev-parse', '--abso
 const registration = Effect.fnUntraced(function* ({ worker, repository, path }: Allocation) {
   const fs = yield* FileSystem.FileSystem
   const admin = yield* adminDirectory(path)
-  const linked = (yield* fs.readFileString(join(admin, 'gitdir'))).trim()
+  const linked = resolve(admin, (yield* fs.readFileString(join(admin, 'gitdir'))).trim())
 
   const registered =
     (yield* fs.realPath(dirname(admin))) === join(yield* fs.realPath(repository), 'worktrees') &&
@@ -86,9 +69,21 @@ export const inspectAllocation = Effect.fnUntraced(function* (allocation: Alloca
   return yield* registration(allocation).pipe(Effect.orElseSucceed(() => 'Foreign' as const))
 })
 
+const registrationReads = 5
+
+const changingRegistration = (repository: string, output: string) =>
+  /worktrees\/[^/\n]+\/commondir\b/u.test(output) ||
+  output.includes(`Invalid path '${join(repository, 'worktrees')}/`)
+
 export const createAllocation = Effect.fnUntraced(function* (allocation: Allocation, head: string) {
   const { worker, repository, path } = allocation
   const fs = yield* FileSystem.FileSystem
+
+  const saved = yield* fs.realPath(repository).pipe(Effect.orElseSucceed(() => repository))
+
+  const verified = inspectAllocation(allocation).pipe(
+    Effect.orElseSucceed(() => 'Foreign' as const),
+  )
 
   yield* git(repository, [
     'worktree',
@@ -102,18 +97,22 @@ export const createAllocation = Effect.fnUntraced(function* (allocation: Allocat
     head,
   ]).pipe(
     Effect.catch((error) =>
-      Effect.flatMap(inspectAllocation(allocation), (state) =>
+      Effect.flatMap(verified, (state) =>
         state === 'Unfinished'
           ? Effect.logWarning('A Git hook failed in a new task worktree.', { error })
-          : Effect.fail(error),
+          : Effect.fail({ error, state }),
       ),
     ),
-    rereadRegistrations,
+    Effect.retry({
+      times: registrationReads - 1,
+      while: ({ error, state }) => state === 'Absent' && changingRegistration(saved, error.output),
+    }),
+    Effect.mapError(({ error }) => error),
   )
 
   yield* fs.writeFileString(join(yield* adminDirectory(path), marker), worker)
 
-  yield* rereadRegistrations(git(repository, ['worktree', 'unlock', path]))
+  yield* git(repository, ['worktree', 'unlock', path])
 })
 
 export const discardAllocation = (

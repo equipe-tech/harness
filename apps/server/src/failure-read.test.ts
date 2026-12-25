@@ -4,6 +4,7 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -69,7 +70,7 @@ test('a read wake clears only the seen failure flag in the live list and detail'
         expect(yield* detail).toMatchObject([{ _tag: 'Patch', thread: after, timeline: [] }])
       }).pipe(
         Effect.provide(TestClock.layer()),
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
         Effect.provide(ThreadStore.sqlite(database)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
@@ -81,7 +82,12 @@ test('a capable client gets a failure read without another detail read, then a p
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-      const reader = Context.get(yield* Layer.build(localWorkspace(database)), WorkspaceReader)
+
+      const reader = Context.get(
+        yield* Layer.build(localWorkspace(database, yield* makeThreadAuthority)),
+        WorkspaceReader,
+      )
+
       const changes = makeThreadChanges()
       let details = 0
 
@@ -134,7 +140,11 @@ test('a late acknowledgment cannot hide a replacement failure or answer a pendin
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-      const reader = Context.get(yield* Layer.build(localWorkspace(database)), WorkspaceReader)
+
+      const reader = Context.get(
+        yield* Layer.build(localWorkspace(database, yield* makeThreadAuthority)),
+        WorkspaceReader,
+      )
 
       yield* store.appendBatch(id, [
         accepted('first'),

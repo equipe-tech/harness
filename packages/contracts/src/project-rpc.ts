@@ -3,12 +3,12 @@ import { Rpc } from 'effect/rpc'
 
 import {
   FolderPath,
+  NamingChange,
+  NamingSettings,
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
-  ProjectNamingChange,
-  ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
 } from './project-folders.ts'
@@ -41,14 +41,10 @@ export const projectRpcs = [
     error: WorkspaceError,
   }),
   Rpc.make('GetProjectDefaults', { success: ProjectDefaults, error: WorkspaceError }),
-  Rpc.make('GetProjectNamingSettings', {
-    payload: { project: FolderPath },
-    success: ProjectNamingSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('UpdateProjectNamingSetting', {
-    payload: { project: FolderPath, change: ProjectNamingChange },
-    success: ProjectNamingSettings,
+  Rpc.make('GetNamingSettings', { success: NamingSettings, error: WorkspaceError }),
+  Rpc.make('UpdateNamingSetting', {
+    payload: { change: NamingChange },
+    success: NamingSettings,
     error: WorkspaceError,
   }),
   Rpc.make('SetDefaultFolder', {

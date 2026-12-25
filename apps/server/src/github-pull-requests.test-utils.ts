@@ -61,6 +61,7 @@ export const checks = (
 
 export const run = (name: string, conclusion: string | null, startedAt: string) => ({
   __typename: 'CheckRun',
+  id: `CR_${name}`,
   name,
   status: conclusion === null ? 'IN_PROGRESS' : 'COMPLETED',
   conclusion,

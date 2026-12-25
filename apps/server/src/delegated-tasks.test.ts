@@ -13,7 +13,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  withThreadLock,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Deferred,
@@ -21,7 +21,6 @@ import {
   Exit,
   Fiber,
   FiberSet,
-  FileSystem,
   Layer,
   Option,
   Queue,
@@ -171,7 +170,10 @@ test('reports a coordinator with a pending task as running in the thread list an
         Effect.provide(ThreadStore.sqlite(database)),
       )
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+      )
+
       const detail = yield* reader.GetThread({ id })
       const workspace = yield* reader.readWorkspace()
 
@@ -1099,7 +1101,7 @@ test('releases the worker lock when a pause returns a failure to the coordinator
 
       yield* Stream.runDrain(execution.follow({ id: worker, after: 0, resume: false }))
 
-      return (yield* withThreadLock(database, worker, events(worker))).at(-1)
+      return (yield* execution.authority.withOwnership(worker, () => events(worker))).at(-1)
     }),
   )
 
@@ -1151,10 +1153,10 @@ const saturateOnCommit = Effect.fnUntraced(function* (database: string, id: Thre
 })
 
 const cancellationFor = (database: string, owner: (id: ThreadId) => RunOwner | undefined) =>
-  Effect.map(FileSystem.FileSystem, (fs) =>
+  Effect.map(makeThreadAuthority, (authority) =>
     makeThreadCancellation({
       database,
-      fs,
+      authority,
       owner,
       pausedInbox: () => undefined,
       isRunning: () => false,

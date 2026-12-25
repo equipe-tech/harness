@@ -3,6 +3,7 @@ import { MarkdownParser } from 'effect/ui/html'
 import { boundedMemo } from './bounded-memo.ts'
 import { withReferenceLinks } from './message-links.ts'
 import { mathParts } from './message-math.ts'
+import { threadDestination } from './thread-reference-links.ts'
 
 type Formula = Exclude<ReturnType<typeof mathParts>[number], string>
 
@@ -11,7 +12,9 @@ const fileDestination = /^(\]\(\s*<?)file:\/\/(?:localhost)?(?=\/(?!\/))/iu
 const fileWithLine = /^(\]\(\s*<?)(?=[\w.-]+\.[a-z0-9]+:\d+(?::\d+)?[>)])/iu
 
 const localDestination = (value: string) => {
-  const target = value.replace(fileDestination, '$1').replace(fileWithLine, '$1./')
+  const target = threadDestination(value)
+    .replace(fileDestination, '$1')
+    .replace(fileWithLine, '$1./')
 
   if (!/^\]\((?:\/|\.{1,2}\/)/u.test(target) || /\s["'(]/u.test(target)) {
     return target

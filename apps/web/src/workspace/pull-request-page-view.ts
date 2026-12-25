@@ -8,7 +8,7 @@ import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pu
 
 import type { AgentAction } from './pull-request-action.ts'
 import { actionSlot, changeOf, sendingChange } from './pull-request-page.ts'
-import type { PagePopover, PullRequestPage } from './pull-request-page.ts'
+import type { ActivityFilter, PagePopover, PullRequestPage } from './pull-request-page.ts'
 import { methodFor, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestRequest } from './pull-request-state.ts'
 import type { Step, Verdict } from './pull-request-verdict.ts'
@@ -20,11 +20,14 @@ export type PageView = {
   readonly key: string
   readonly target: PullRequestTarget
   readonly linked: LinkedPullRequest
+  readonly owned: boolean
   readonly detail: PullRequestDetail | null
   readonly detailFailed: boolean
   readonly verdict: Verdict
   readonly wide: boolean
+  readonly listed: boolean
   readonly live: boolean
+  readonly current: boolean
   readonly now: number | null
   readonly page: PullRequestPage
   readonly method: MergeMethod | null
@@ -39,9 +42,16 @@ export type PageActions<M> = {
   readonly popover: (popover: PagePopover | null) => M
   readonly mergedWith: (pullRequest: string, method: MergeMethod) => M
   readonly changed: (target: PullRequestTarget, slot: string, change: PullRequestChange) => M
+  readonly toggled: (entries: ReadonlyArray<string>, open: boolean) => M
   readonly replied: (conversation: string | null) => M
   readonly edited: (slot: string, text: string) => M
   readonly helped: (conversation: string) => M
+  readonly fixed: (pullRequest: string, check: string) => M
+  readonly toggledChecks: (open: boolean) => M
+  readonly filtered: (filter: ActivityFilter) => M
+  readonly toggledOlder: (open: boolean) => M
+  readonly focused: (entry: string | null) => M
+  readonly openedList: M
   readonly openedChanges: M
   readonly openedDiff: (path: string) => M
   readonly refreshed: M
@@ -67,6 +77,11 @@ export const actionFailure = (view: PageView) => {
 const requestBusy = ({ requests, key }: PageView, kind: PullRequestRequest['kind']) =>
   isBusy(requests.find((request) => request.pullRequest === key && request.kind === kind)?.status)
 
+export const mergesNow = ({ verdict }: PageView) =>
+  verdict.steps.some(({ step }) => step._tag === 'Merge' || step._tag === 'MergeOnGitHub')
+
+export const sendingAction = ({ page, key }: PageView) => sendingChange(page, actionSlot(key))
+
 export const autoMergeChange = ({ linked, method }: PageView, on: boolean): PullRequestChange => ({
   _tag: 'AutoMerge',
   method: on ? (methodFor(linked.pullRequest, method) ?? 'Merge') : null,
@@ -75,8 +90,6 @@ export const autoMergeChange = ({ linked, method }: PageView, on: boolean): Pull
 
 const changeStep = (view: PageView, step: Step): PullRequestChange | undefined => {
   switch (step._tag) {
-    case 'AutoMerge':
-      return autoMergeChange(view, step.on)
     case 'Reopen':
       return { _tag: 'Reopen' }
     case 'DeleteBranch':
@@ -106,7 +119,10 @@ const writeStep = <M>(view: PageView, step: Step, actions: PageActions<M>): Step
 
   switch (step._tag) {
     case 'Agent':
-      return { message: actions.base.asked(step.action, key), pending: view.asking(step.action) }
+      return {
+        message: view.current ? actions.base.asked(step.action, key) : undefined,
+        pending: view.asking(step.action),
+      }
     case 'Elsewhere':
       return { message: elsewhereMessage(step, actions.base), pending: false }
     case 'Ready':
@@ -142,9 +158,26 @@ export const stepTarget = <M>(
     ? writeStep(view, step, actions)
     : {
         message: actions.changed(view.target, slot, change),
-        pending: sendingChange(view.page, slot),
+        pending: sendingAction(view),
       }
 }
 
-export const detailFor = (detail: PullRequestDetail | null, target: PullRequestTarget) =>
-  detail !== null && pullRequestKey(detail.pullRequest) === pullRequestKey(target) ? detail : null
+const confirmed = (detail: PullRequestDetail, { autoMerge }: PullRequestPage) =>
+  autoMerge !== null &&
+  autoMerge.slot === actionSlot(pullRequestKey(detail.pullRequest)) &&
+  detail.pullRequest.observedAt <= autoMerge.observedAt
+    ? {
+        ...detail,
+        autoMerge: autoMerge.method && { method: autoMerge.method },
+        canAutoMerge: true,
+      }
+    : detail
+
+export const detailFor = (
+  detail: PullRequestDetail | null,
+  target: PullRequestTarget,
+  page: PullRequestPage,
+) =>
+  detail !== null && pullRequestKey(detail.pullRequest) === pullRequestKey(target)
+    ? confirmed(detail, page)
+    : null

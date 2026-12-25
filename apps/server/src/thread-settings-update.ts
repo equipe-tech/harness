@@ -2,14 +2,15 @@ import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import type { UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import type { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import {
   resolveModelSettings,
   resolveThreadAccount,
   sameAccountSettings,
 } from '@harness/thread-runtime/thread-settings'
-import { Effect, FileSystem, Layer, Option } from 'effect'
+import { Effect, Layer, Option } from 'effect'
+import type { FileSystem } from 'effect'
 
 import { fileError } from './checkout-repair-path.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -22,7 +23,7 @@ const invalidSelectionReasons = {
 
 export const threadSettingsUpdate =
   <E>(
-    database: string,
+    authority: ThreadAuthority,
     providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
     catalogLayer: ReturnType<typeof threadCatalogLayer>,
     fs: FileSystem.FileSystem,
@@ -70,39 +71,38 @@ export const threadSettingsUpdate =
         return yield* new WorkspaceError({ reason: 'WorkingDirectoryMissing' })
       }
 
-      yield* withThreadLock(
-        database,
-        id,
-        Effect.gen(function* () {
-          yield* catalog.ensureSettingsEditable(id)
+      yield* authority
+        .withOwnership(id, () =>
+          Effect.gen(function* () {
+            yield* catalog.ensureSettingsEditable(id)
 
-          const current = yield* requested
-          const provider = yield* Layer.build(providers(cwd)).pipe(Effect.mapError(unavailable))
+            const current = yield* requested
+            const provider = yield* Layer.build(providers(cwd)).pipe(Effect.mapError(unavailable))
 
-          const chosen = yield* resolveModelSettings(current.selection).pipe(
-            Effect.provideContext(provider),
-          )
+            const chosen = yield* resolveModelSettings(current.selection).pipe(
+              Effect.provideContext(provider),
+            )
 
-          const chosenAccount = yield* resolveThreadAccount(
-            chosen.model,
-            current.account,
-            requestedAccount === undefined ? current.saved.model : undefined,
-          ).pipe(Effect.provideContext(provider))
+            const chosenAccount = yield* resolveThreadAccount(
+              chosen.model,
+              current.account,
+              requestedAccount === undefined ? current.saved.model : undefined,
+            ).pipe(Effect.provideContext(provider))
 
-          yield* catalog.updateSettings(id, { ...chosen, account: chosenAccount })
-        }).pipe(Effect.scoped),
-      ).pipe(
-        Effect.catchTag('ThreadLockError', ({ reason }) =>
-          reason === 'Busy'
-            ? catalog
-                .ensureSettingsEditable(id)
-                .pipe(Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))))
-            : Effect.fail(unavailable()),
-        ),
-      )
+            yield* catalog.updateSettings(id, { ...chosen, account: chosenAccount })
+          }).pipe(Effect.scoped),
+        )
+        .pipe(
+          Effect.catchTag('ThreadLockError', ({ reason }) =>
+            reason === 'Busy'
+              ? catalog
+                  .ensureSettingsEditable(id)
+                  .pipe(Effect.andThen(Effect.fail(new WorkspaceError({ reason: 'Busy' }))))
+              : Effect.fail(unavailable()),
+          ),
+        )
     }).pipe(
       Effect.provide(catalogLayer),
-      Effect.provideService(FileSystem.FileSystem, fs),
       Effect.mapError((error) => {
         switch (error._tag) {
           case 'WorkspaceError':

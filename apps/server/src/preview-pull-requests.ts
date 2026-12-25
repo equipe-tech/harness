@@ -1,106 +1,13 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type {
-  PullRequest,
-  PullRequestLayer,
-  ThreadEnvironment,
-} from '@harness/contracts/pull-request'
+import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import { Effect, Layer, Stream } from 'effect'
 
+import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { previewPages } from './preview-pull-request-pages.ts'
+import { check, environment, layer, linked, minute, pullRequest } from './preview-pull-request.ts'
 import { PullRequests } from './pull-requests.ts'
 import { badgeOf } from './thread-pull-requests.ts'
 import { WorkspaceReader } from './workspace.ts'
-
-const minute = 60 * 1000
-const owner = 'equipe-tech'
-
-const layer = (
-  name: string,
-  number: number,
-  title: string,
-  branch: string,
-  changes: Partial<PullRequestLayer> = {},
-): PullRequestLayer => ({
-  number,
-  title,
-  url: `https://github.com/${owner}/${name}/pull/${number}`,
-  state: 'Open',
-  branch,
-  headRepository: { owner, name },
-  head: number.toString(16).padStart(40, 'a'),
-  checks: 'Passing',
-  review: 'Required',
-  unresolved: 0,
-  merge: 'Clean',
-  ...changes,
-})
-
-const check = (name: string, state: PullRequest['checkRuns'][number]['state']) => ({
-  name,
-  state,
-  url: null,
-})
-
-const passing = [
-  { ...check('verify', 'Passing'), seconds: 72 },
-  { ...check('test', 'Passing'), seconds: 48 },
-  check('e2e', 'Skipped'),
-]
-
-const pullRequest = (
-  previewTime: number,
-  name: string,
-  top: PullRequestLayer,
-  changes: Partial<PullRequest> = {},
-): PullRequest => ({
-  owner,
-  name,
-  ...top,
-  base: 'next',
-  checkRuns: passing,
-  additions: 128,
-  deletions: 37,
-  changedFiles: 6,
-  updatedAt: previewTime - 4 * minute,
-  observedAt: previewTime - minute,
-  stack: null,
-  queue: null,
-  usesQueue: false,
-  canMerge: true,
-  methods: ['Squash', 'Merge'],
-  ...changes,
-})
-
-const environment = (
-  id: string,
-  project: string,
-  branch: string,
-  details: Partial<ThreadEnvironment> = {},
-): ThreadEnvironment => ({
-  id: ThreadId.make(id),
-  cwd: `~/.harness/worktrees/${project}/${id}`,
-  worktree: true,
-  branch,
-  repository: { owner, name: project },
-  changes: {
-    files: [],
-    total: 0,
-    additions: 0,
-    deletions: 0,
-    published: true,
-    ahead: 0,
-    behind: 0,
-  },
-  pullRequests: [],
-  checked: true,
-  merge: null,
-  hold: null,
-  ...details,
-})
-
-const linked = (found: PullRequest): ThreadEnvironment['pullRequests'] => [
-  { source: 'Branch', current: true, pullRequest: found, restack: null, layerThreads: [] },
-]
 
 const local = (id: ThreadId, project: string): ThreadEnvironment => ({
   ...environment(id, project, 'next'),
@@ -145,6 +52,16 @@ export const previewPullRequests = (previewTime: number) => {
       layers: [bottom, middle, top],
     },
   })
+
+  const related = pullRequest(
+    previewTime,
+    'serra-corretora',
+    layer('serra-corretora', 398, 'feat(dossier): show the saved progress', 'feat/progress-bar', {
+      state: 'Merged',
+      review: 'Approved',
+      merge: 'Unknown',
+    }),
+  )
 
   const failing = pullRequest(
     previewTime,
@@ -217,7 +134,10 @@ export const previewPullRequests = (previewTime: number) => {
     },
   })
 
+  const cases = pullRequestCases(previewTime)
+
   const environments = [
+    ...cases.map((entry) => entry.environment),
     environment('background-server', 'background-commands', ready.branch, {
       pullRequests: linked(ready),
     }),
@@ -229,6 +149,13 @@ export const previewPullRequests = (previewTime: number) => {
           pullRequest: stacked,
           restack: 'BelowMoved',
           layerThreads: [{ number: top.number, thread: ThreadId.make('dossier-progress') }],
+        },
+        {
+          source: 'Manual',
+          current: false,
+          pullRequest: related,
+          restack: null,
+          layerThreads: [],
         },
       ],
     }),
@@ -272,6 +199,11 @@ export const previewPullRequests = (previewTime: number) => {
   const pages = previewPages(
     environments.flatMap(({ pullRequests }) => pullRequests.map((entry) => entry.pullRequest)),
     previewTime,
+    new Map(
+      cases.flatMap(({ environment: { pullRequests }, detail }) =>
+        pullRequests.map((entry) => [entry.pullRequest.url, detail] as const),
+      ),
+    ),
   )
 
   return Layer.effect(

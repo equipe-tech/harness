@@ -71,13 +71,13 @@ const idle = (events: ReadonlyArray<ThreadEvent>) =>
 const waitFor = (events: ReadonlyArray<ThreadEvent>, request: InputId) =>
   pendingThreadWaits(events).some((wait) => wait.request === request)
 
-export const outcomeText = (target: ThreadId, outcome: RequestOutcome, results: boolean) =>
+export const outcomeText = (target: ThreadId, outcome: RequestOutcome) =>
   JSON.stringify({
     thread: target,
     request: outcome.request,
     status: outcome.status,
     run: outcome.targetRun,
-    answer: results ? outcome.answer : undefined,
+    answer: outcome.answer,
   })
 
 export const delivered = (events: ReadonlyArray<ThreadEvent>, intent: ThreadRequest) =>
@@ -214,7 +214,9 @@ export const makeRequestDelivery = (
   const inspect = Effect.fnUntraced(function* (delivery: Delivery) {
     const { source, intent } = delivery
     const { target, request } = intent
-    const { results } = yield* prepare(delivery)
+
+    yield* prepare(delivery)
+
     const events = yield* store.read(target)
     const prior = submittedInput(events, request)
 
@@ -222,7 +224,7 @@ export const makeRequestDelivery = (
       return yield* denied()
     }
 
-    const state = requestOutcome(intent, events, results)
+    const state = requestOutcome(intent, events)
 
     if (typeof state === 'object') {
       return yield* close(delivery, state)
@@ -245,7 +247,8 @@ export const makeRequestDelivery = (
     const { source, intent } = delivery
     const { target, request } = intent
     const recipient = notificationTarget(intent, outcome)
-    const { results } = yield* policy.access(source, recipient)
+
+    yield* policy.access(source, recipient)
 
     if (!idle(history)) {
       return false
@@ -260,21 +263,15 @@ export const makeRequestDelivery = (
         return yield* denied()
       }
 
-      const latest = yield* policy.access(source, recipient)
+      yield* policy.access(source, recipient)
 
-      const share = results && outcome.answer !== undefined
-
-      if (share && !latest.results) {
-        return yield* denied()
-      }
-
-      return { coordination: { source, target: recipient, results: share } }
+      return { coordination: { source, target: recipient } }
     })
 
     yield* submitAgent(
       source,
       notificationId(request),
-      outcomeText(target, outcome, results),
+      outcomeText(target, outcome),
       { thread: target, request, kind: 'Outcome' },
       authorize,
     )

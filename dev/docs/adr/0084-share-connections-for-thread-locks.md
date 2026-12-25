@@ -34,6 +34,4 @@ Each active file still needs an operating system handle. Connection overhead gro
 - [Shared lock contract](0022-share-sqlite-file-locking.md)
 - [SQLite locking mode](https://sqlite.org/pragma.html#pragma_locking_mode)
 - [SQLite file control operations](https://www.sqlite.org/c3ref/c_fcntl_begin_atomic_write.html)
-- [File reservations](../../../packages/sqlite-file-lock/src/file-reservations.ts)
-- [Contention and journal tests](../../../packages/sqlite-file-lock/src/file-reservations.test.ts)
-- [Cross-process activity tests](../../../packages/thread-runtime/src/thread-lock.test.ts)
+- [ADR-0114](0114-scope-thread-authority-to-the-local-server.md) replaces the reservation implementation and its file tests.

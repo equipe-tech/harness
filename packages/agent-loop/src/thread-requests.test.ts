@@ -41,9 +41,9 @@ const text = (value: string, runId = targetRun, response = responseId): ThreadEv
 })
 
 const collect = (...events: ReadonlyArray<ThreadEventData>) =>
-  requestOutcome(sent, sequenced(events), true)
+  requestOutcome(sent, sequenced(events))
 
-test('binds only the accepted request and returns the granted final response, not later work', () => {
+test('binds only the accepted request and returns the final response, not later work', () => {
   const history = sequenced([
     accepted,
     text('Checking.', targetRun, ResponseId.make('progress')),
@@ -55,13 +55,11 @@ test('binds only the accepted request and returns the granted final response, no
     { _tag: 'RunCancelled', runId: targetRun },
   ])
 
-  expect(requestOutcome(sent, history, true)).toEqual({
+  expect(requestOutcome(sent, history)).toEqual({
     ...closed,
     status: 'completed',
     answer: 'Compatible.\n\nTwo tests passed.',
   })
-
-  expect(requestOutcome(sent, history, false)).toEqual({ ...closed, status: 'completed' })
 })
 
 test('bounds final text and does not fall back to progress when the final response is empty', () => {

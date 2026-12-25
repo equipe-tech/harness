@@ -7,7 +7,7 @@ import {
   WatchBackgroundLog,
 } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
-import { CoordinationSettings, GroupThreads, SetCoordination } from './coordination.ts'
+import { GroupThreads, ProjectGroups } from './coordination.ts'
 import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
 import {
   GitHubItemStatus,
@@ -224,11 +224,11 @@ export type ThreadOptions = typeof ThreadOptions.Type
 export { Checkout, ProjectCheckout } from './checkout.ts'
 
 export {
+  NamingSettings,
   ProjectChoice,
   ProjectDefaults,
   ProjectFolder,
   ProjectName,
-  ProjectNamingSettings,
   ProjectSummary,
   ProjectTarget,
   projectNameLimit,
@@ -285,19 +285,9 @@ export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
   ...lifecycleRpcs,
   ...memoryRpcs,
-  Rpc.make('GetCoordination', {
-    payload: { project: CoordinationSettings.fields.project },
-    success: CoordinationSettings,
-    error: WorkspaceError,
-  }),
-  Rpc.make('SetCoordination', {
-    payload: SetCoordination,
-    success: CoordinationSettings,
-    error: WorkspaceError,
-  }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
-  Rpc.make('GroupThreads', {
+  Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
-    success: CoordinationSettings,
+    success: ProjectGroups,
     error: WorkspaceError,
   }).annotate(Rpc.ParseOptions, { onExcessProperty: 'error' }),
   DeleteBackgroundCommand,

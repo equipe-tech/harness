@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -42,7 +43,7 @@ test('serves without pull requests when its tables cannot be set up', () =>
 
       yield* write(database, 'CREATE TABLE thread_pull_requests (other TEXT)')
 
-      const { service } = yield* start(database, fakeGitHub())
+      const { service } = yield* start(database, fakeGitHub(), yield* makeThreadAuthority)
 
       yield* service.refresh(id)
 
@@ -66,7 +67,7 @@ test('skips a saved link it cannot read and keeps the others', () =>
 
       github.world.set(4, pullRequest(4, 'feat/other', 'b'.repeat(40)))
 
-      yield* start(database, github).pipe(
+      yield* start(database, github, yield* makeThreadAuthority).pipe(
         Effect.flatMap(({ service }) =>
           service
             .refresh(id)
@@ -85,7 +86,7 @@ test('skips a saved link it cannot read and keeps the others', () =>
         other,
       )
 
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       expect(yield* numbers(service)).toEqual(new Map([[id, 3]]))
     }),
@@ -142,7 +143,7 @@ test('keeps a thread that was opened while the checkouts were being read', () =>
         store,
         repositories: makePullRequestRepositories(),
         audience: yield* makePullRequestAudience,
-        activity: undefined,
+        activity: yield* makeThreadAuthority,
         moved: () => undefined,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
@@ -174,7 +175,7 @@ test('shows no rate limit on the panel once it has expired', () =>
       const { database, project, thread } = yield* server()
       const id = yield* thread(project)
       const github = fakeGitHub()
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       github.behavior.observing = Effect.fail(
         new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 60_000 } }),
@@ -252,7 +253,7 @@ test('stops reading every repository until a rate limit resets', () =>
       const first = yield* thread(one)
       const second = yield* thread(two, gadgets)
       const github = fakeGitHub()
-      const { service } = yield* start(database, github)
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
 
       github.behavior.observing = Effect.fail(
         new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: 60_000 } }),

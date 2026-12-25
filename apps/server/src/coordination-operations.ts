@@ -1,4 +1,3 @@
-import { BunFileSystem } from '@effect/platform-bun'
 import {
   GroupThreads,
   ListThreads,
@@ -21,7 +20,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
-import { threadRunProbe } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -66,7 +65,7 @@ const select = Effect.fnUntraced(function* (
     const matches = entries.filter(
       (entry) =>
         (!query || search(entry, query)) &&
-        (input.lifecycle === undefined || entry.observed?.lifecycle === input.lifecycle) &&
+        (input.lifecycle === undefined || entry.observed.lifecycle === input.lifecycle) &&
         (input.group === undefined || (entry.group?.id ?? null) === input.group),
     )
 
@@ -188,7 +187,7 @@ const sentStatus = (
     return closed ?? 'queued'
   }
 
-  const outcome = requestOutcome({ ...intent, request: input }, events, false)
+  const outcome = requestOutcome({ ...intent, request: input }, events)
 
   if (outcome !== 'pending') {
     return outcome === 'waiting' ? outcome : outcome.status
@@ -221,11 +220,11 @@ const requests = (
     }))
 }
 
-const readProgress = Effect.fnUntraced(function* <R>(
+const readProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   { id, readSequence }: Entry,
-  active: Effect.Effect<boolean | null, never, R>,
+  active: Effect.Effect<boolean>,
   details: boolean,
 ) {
   if (!details) {
@@ -245,6 +244,7 @@ const readProgress = Effect.fnUntraced(function* <R>(
 
 const inspect = Effect.fnUntraced(function* (
   database: string,
+  authority: ThreadAuthority,
   coordination: Coordination,
   source: ThreadId,
   name: string,
@@ -263,14 +263,11 @@ const inspect = Effect.fnUntraced(function* (
   const progress = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const details = name === 'thread_status'
-    const probe = yield* threadRunProbe(database)
 
     const found = yield* Stream.fromIterable(selected).pipe(
       Stream.mapEffect(
         Effect.fnUntraced(function* (entry) {
-          const active = probe
-            ? probe(entry.id).pipe(Effect.orElseSucceed(() => null))
-            : Effect.succeed(false)
+          const active = authority.isLive(entry.id)
 
           return { entry, ...(yield* readProgress(sql, source, entry, active, details)) }
         }),
@@ -291,19 +288,19 @@ const inspect = Effect.fnUntraced(function* (
 
       return [entry.id, { state, observed: entry.observed }] as const
     })
-  }).pipe(Effect.provide([threadDatabaseReader(database), BunFileSystem.layer]))
+  }).pipe(Effect.provide(threadDatabaseReader(database)))
 
   const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
   const byId = new Map(progress)
 
-  const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly, observed }) => {
+  const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly }) => {
     const result = byId.get(id)
 
     if (!result) {
       return []
     }
 
-    const snapshot = observed && result.observed
+    const { state, observed } = result
 
     return [
       {
@@ -312,16 +309,11 @@ const inspect = Effect.fnUntraced(function* (
         pinned,
         title,
         group,
-        ...result.state,
-        ...(snapshot && {
-          ...snapshot,
-          canComplete:
-            !readOnly &&
-            !pinned &&
-            snapshot.lifecycle === 'Active' &&
-            result.state.status === 'Idle',
-          canReopen: !readOnly && snapshot.lifecycle === 'Completed',
-        }),
+        ...state,
+        ...observed,
+        canComplete:
+          !readOnly && !pinned && observed.lifecycle === 'Active' && state.status === 'Idle',
+        canReopen: !readOnly && observed.lifecycle === 'Completed',
       },
     ]
   })
@@ -331,12 +323,13 @@ const inspect = Effect.fnUntraced(function* (
 
 export const makeCoordinationOperations = (
   database: string,
+  authority: ThreadAuthority,
   organization: ThreadOrganization['Service'],
   archive: ThreadArchive['Service'],
   changes: ThreadChanges,
 ): ((source: ThreadId, name: string, args: Schema.Json) => Effect.Effect<string, ToolFailure>) => {
   const coordination = makeCoordination(database)
-  const lifecycle = makeThreadLifecycle(database)
+  const lifecycle = makeThreadLifecycle(database, authority)
 
   const organize = Effect.fnUntraced(function* (source: ThreadId, args: Schema.Json) {
     const input = yield* organizeInput(args)
@@ -379,7 +372,7 @@ export const makeCoordinationOperations = (
     switch (name) {
       case 'threads':
       case 'thread_status':
-        return yield* inspect(database, coordination, source, name, args)
+        return yield* inspect(database, authority, coordination, source, name, args)
       case 'group_threads': {
         const affected = yield* coordination.manageGroup(source, yield* groupInput(args))
 

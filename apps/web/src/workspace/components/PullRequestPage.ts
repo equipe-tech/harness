@@ -2,17 +2,21 @@ import type { PullRequest } from '@harness/contracts/pull-request'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
+import { gitHubMark, icon } from '#components/Icon'
 
 import { stateIcons, stateNames } from '../pull-request-label.ts'
-import { actionFailure } from '../pull-request-page-view.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { age } from '../pull-request-verdict.ts'
+import { ClippedContent } from './ClippedContent.ts'
 import { outbound } from './ExternalLink.ts'
-import { commentForm, pullRequestActivity, remarkBody } from './PullRequestActivity.ts'
-import { verdictControls } from './PullRequestControls.ts'
-import { initial, pullRequestFacts } from './PullRequestFacts.ts'
+import { remarkBody } from './GitHubMarkdown.ts'
+import { commentForm, pullRequestActivity } from './PullRequestActivity.ts'
+import { authorOf, pullRequestAvatar } from './PullRequestAvatar.ts'
+import { branchBlock } from './PullRequestBranch.ts'
+import { checksBlock } from './PullRequestChecks.ts'
 import { pullRequestTitle } from './PullRequestMark.ts'
+import { mergePanel } from './PullRequestMerge.ts'
+import { reviewsBlock } from './PullRequestReviews.ts'
 
 const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
   h.span
@@ -20,54 +24,80 @@ const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
     .attr('data-state', state)
     .children(icon(h, stateIcons[state]), stateNames[state])
 
-const heading = <M>(h: Html.H<M>, { linked, detail, now }: PageView) => {
+const branchName = <M>(h: Html.H<M>, name: string) =>
+  h.span.class('page-branch truncate').attr('title', name).children(name)
+
+const heading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
+  const { linked, detail, now, listed } = view
   const { pullRequest } = linked
-  const { name, number, title, url, branch, base } = pullRequest
-  const author = detail === null ? undefined : (detail.author ?? 'ghost')
+  const { name, number, title, url, branch, base, additions, deletions } = pullRequest
 
   return h.header.class('page-heading').children(
     h.div.class('page-identity').children(
+      listed &&
+        h.button
+          .class(`page-back ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+          .attrs({ type: 'button', 'aria-label': 'All pull requests', title: 'All pull requests' })
+          .on('click', actions.openedList)
+          .children(icon(h, 'chevronLeft')),
       stateChip(h, pullRequest),
-      h.a
-        .class('page-place truncate')
-        .attrs({ ...outbound, href: url })
-        .children(`${name} #${number}`),
+      h.span.class('page-place truncate').children(`${name} #${number}`),
+      h.button
+        .class('page-diffstat')
+        .attrs({ type: 'button', 'aria-label': 'View changes', title: 'View changes' })
+        .on('click', actions.openedChanges)
+        .children(
+          h.span.class('diff-added').children(`+${additions}`),
+          h.span.class('diff-removed').children(`−${deletions}`),
+        ),
+      h.div.class('page-links').children(
+        h.button
+          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+          .attrs({ type: 'button', 'aria-label': 'Copy link', title: 'Copy link' })
+          .on('click', actions.base.copiedLink(url))
+          .children(icon(h, 'copy')),
+        h.a
+          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+          .attrs({
+            ...outbound,
+            href: url,
+            'aria-label': 'Open on GitHub',
+            title: 'Open on GitHub',
+          })
+          .children(gitHubMark(h)),
+      ),
     ),
     h.h2.children(pullRequestTitle(h, title)),
     h.div
       .class('page-meta')
       .children(
-        author !== undefined && [initial(h, author), h.span.class('page-author').children(author)],
-        detail !== null && now !== null && h.span.children(`· ${age(detail.createdAt, now)} ·`),
-        h.span.class('page-branch truncate').attr('title', branch).children(branch),
-        icon(h, 'arrowRight'),
-        h.span.class('page-branch truncate').attr('title', base).children(base),
+        detail !== null && [
+          pullRequestAvatar(h, detail.avatars, authorOf(detail.author)),
+          h.span.class('page-author truncate').children(authorOf(detail.author)),
+          now !== null &&
+            h.span.class('page-opened').children(`opened ${age(detail.createdAt, now)}`),
+        ],
+        h.span
+          .class('page-route')
+          .children(
+            h.span.children('from'),
+            branchName(h, branch),
+            h.span.children('into'),
+            branchName(h, base),
+          ),
       ),
   )
 }
 
-const verdictText = <M>(h: Html.H<M>, { verdict }: PageView) =>
+const blocks = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) =>
   h.div
-    .class('page-verdict')
-    .attr('data-tone', verdict.tone)
+    .key('blocks')
+    .class('page-blocks')
     .children(
-      verdict.title !== null && h.strong.children(verdict.title),
-      verdict.note !== '' && h.span.class('page-verdict-note').children(verdict.note),
+      checksBlock(h, view, actions),
+      reviewsBlock(h, view, actions),
+      branchBlock(h, view, actions),
     )
-
-const status = <M>(h: Html.H<M>, view: PageView) => {
-  const failed = actionFailure(view)
-
-  return [
-    failed !== undefined &&
-      h.p.key('failed').class('environment-alert').attr('role', 'alert').children(failed),
-    h.p
-      .key('notice')
-      .class('environment-note')
-      .attr('role', 'status')
-      .children(view.notice ?? ''),
-  ]
-}
 
 const description = <M>(h: Html.H<M>, { detail, id, key }: PageView) =>
   detail !== null &&
@@ -76,7 +106,13 @@ const description = <M>(h: Html.H<M>, { detail, id, key }: PageView) =>
     .key('description')
     .class('page-section')
     .attr('aria-label', 'Description')
-    .children(remarkBody(h, id, `pull-request-body-${key}`, detail.body))
+    .children(
+      ClippedContent(h, {
+        key: `description-${key}`,
+        props: {},
+        slots: { content: remarkBody(h, id, `pull-request-body-${key}`, detail.body) },
+      }),
+    )
 
 const loading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
   if (view.detail !== null) {
@@ -103,33 +139,26 @@ export const pullRequestPage = <M>(h: Html.H<M>, view: PageView, actions: PageAc
   h.div
     .key(view.key)
     .class('pull-request-page')
+    .on('focusin', actions.focused(null))
     .children(
-      h.div
-        .class('page-scroll')
-        .children(
-          h.div
-            .class('page-main')
-            .children(
-              heading(h, view),
-              view.wide && verdictText(h, view),
-              view.wide && status(h, view),
-              !view.wide && pullRequestFacts(h, view, actions),
-              loading(h, view, actions),
-              description(h, view),
-              pullRequestActivity(h, view, actions),
-              view.detail !== null && commentForm(h, view, actions),
-            ),
-          view.wide && pullRequestFacts(h, view, actions),
-        ),
-      !view.wide &&
-        h.footer
-          .class('page-footer')
+      h.div.class('page-scroll').children(
+        h.div
+          .class('page-main')
           .children(
-            status(h, view),
-            h.div
-              .class('page-footer-row')
-              .children(verdictText(h, view), verdictControls(h, view, actions)),
+            heading(h, view, actions),
+            !view.wide && blocks(h, view, actions),
+            loading(h, view, actions),
+            description(h, view),
+            pullRequestActivity(h, view, actions),
+            view.detail !== null && commentForm(h, view, actions),
           ),
+        view.wide &&
+          h.aside
+            .class('page-rail')
+            .attr('aria-label', 'Pull request status')
+            .children(mergePanel(h, view, actions), blocks(h, view, actions)),
+      ),
+      !view.wide && h.footer.class('page-footer').children(mergePanel(h, view, actions)),
     )
 
 export const missingPullRequest = <M>(

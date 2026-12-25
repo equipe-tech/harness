@@ -5,7 +5,11 @@ import { BunServices } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Schema } from 'effect'
 
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
@@ -32,7 +36,10 @@ const setup = Effect.gen(function* () {
   const catalog = Layer.succeedContext(built)
   const threads = Context.get(built, ThreadCatalog)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(filename, catalog)))
+
+  const reader = yield* WorkspaceReader.pipe(
+    Effect.provide(localWorkspace(filename, yield* makeThreadAuthority, catalog)),
+  )
 
   const create = (saved: { readonly project?: string }) =>
     threads.create({
@@ -67,7 +74,10 @@ test('uses the first accepted input as the fallback title in the workspace list 
         Effect.provide(ThreadStore.sqlite(database)),
       )
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
+      )
+
       const { threads } = yield* reader.readWorkspace()
       const detail = yield* reader.GetThread({ id })
 

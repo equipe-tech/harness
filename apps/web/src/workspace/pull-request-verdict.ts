@@ -6,12 +6,15 @@ import type {
   PullRequestHold,
   PullRequestLayer,
 } from '@harness/contracts/pull-request'
-import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 import { counted, listed } from './count-label.ts'
 import { fileName } from './file-mentions.ts'
 import { actionLabel, elsewhere, mergeable, mergeLanding } from './pull-request-action.ts'
 import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
+import { groupedActivity } from './pull-request-activity.ts'
+import type { ActivityGroup } from './pull-request-activity.ts'
+import { checkKind, checksLabel, passedNote, pendingNote } from './pull-request-checks.ts'
 import { holdText } from './pull-request-label.ts'
 import { activityAge } from './thread-summary.ts'
 
@@ -21,7 +24,6 @@ export type Step =
   | PullRequestAction
   | { readonly _tag: 'Logs'; readonly url: string }
   | { readonly _tag: 'Reply'; readonly conversation: string }
-  | { readonly _tag: 'AutoMerge'; readonly on: boolean }
   | { readonly _tag: 'Reopen' }
   | { readonly _tag: 'DeleteBranch' }
   | { readonly _tag: 'RequestReview' }
@@ -52,7 +54,7 @@ type VerdictScope = {
   readonly time: (at: number) => string
 }
 
-type Conversation = Extract<PullRequestActivity, { _tag: 'Conversation' }>
+type Conversation = Extract<ActivityGroup, { _tag: 'Conversation' }>
 
 const quoteLength = 80
 
@@ -78,41 +80,6 @@ const agentStep = (
   }
 
   return elsewhere(linked, repository).map((step) => act(actionLabel(step), step, 'secondary'))
-}
-
-const checksOf = ({ checkRuns }: Pick<PullRequest, 'checkRuns'>) => {
-  const count = (wanted: PullRequest['checkRuns'][number]['state']) =>
-    checkRuns.filter(({ state }) => state === wanted).length
-
-  const failing = count('Failing')
-  const running = count('Pending')
-  const passed = count('Passing')
-
-  return { failing, running, passed, ran: failing + running + passed }
-}
-
-export const checksLabel = (pullRequest: Pick<PullRequest, 'checkRuns'>) => {
-  const { failing, running, passed, ran } = checksOf(pullRequest)
-
-  if (ran === 0) {
-    return 'No checks'
-  }
-
-  if (failing > 0) {
-    return `${failing} of ${counted(ran, 'check')} failing`
-  }
-
-  if (running > 0) {
-    return `${passed} of ${counted(ran, 'check')} passed`
-  }
-
-  return `${ran > 1 ? 'All ' : ''}${counted(ran, 'check')} passed`
-}
-
-const passedNote = (pullRequest: PullRequest) => {
-  const { ran, passed } = checksOf(pullRequest)
-
-  return ran === passed && ran > 0 ? `${counted(ran, 'check')} passed` : checksLabel(pullRequest)
 }
 
 const layerTrouble = (layer: PullRequestLayer) => {
@@ -211,6 +178,16 @@ const failing = (scope: VerdictScope): Verdict => {
   const { pullRequest } = scope.linked
   const runs = pullRequest.checkRuns.filter(({ state }) => state === 'Failing')
   const url = runs.find((run) => run.url !== null)?.url
+  const approval = runs.every((run) => checkKind(run) === 'ActionRequired')
+
+  if (approval && runs.length > 0) {
+    return {
+      tone: 'Waiting',
+      title: checksLabel(pullRequest),
+      note: runs.map(({ name }) => name).join(', '),
+      steps: [act('Approve on GitHub', { _tag: 'Logs', url: pullRequest.url })],
+    }
+  }
 
   return {
     tone: 'Failed',
@@ -226,9 +203,11 @@ const failing = (scope: VerdictScope): Verdict => {
 }
 
 const openConversation = (detail: PullRequestDetail | null) =>
-  detail?.activity.find(
-    (entry): entry is Conversation => entry._tag === 'Conversation' && !entry.resolved,
-  )
+  detail === null
+    ? undefined
+    : groupedActivity(detail.activity).find(
+        (entry): entry is Conversation => entry._tag === 'Conversation' && !entry.resolved,
+      )
 
 const quoted = (body: string) => {
   const text = body.replaceAll(/\s+/gu, ' ').trim()
@@ -243,6 +222,12 @@ const quoted = (body: string) => {
   }”`
 }
 
+const conversationNote = ({ path, line, preview }: Conversation) => {
+  const place = placeLabel({ path: fileName(path), line })
+
+  return preview === '' ? place : `${place} · ${quoted(preview)}`
+}
+
 const reviewed = (scope: VerdictScope): Verdict => {
   const { detail, linked } = scope
   const asking = detail?.reviewers.filter(({ state }) => state === 'ChangesRequested').length ?? 0
@@ -255,10 +240,7 @@ const reviewed = (scope: VerdictScope): Verdict => {
       review === 'ChangesRequested'
         ? `${counted(Math.max(1, asking), 'review')} ${asking > 1 ? 'ask' : 'asks'} for changes`
         : counted(unresolved, 'unresolved comment'),
-    note:
-      conversation === undefined
-        ? ''
-        : `${placeLabel({ path: fileName(conversation.path), line: conversation.line })} · ${quoted(conversation.comments[0].body)}`,
+    note: conversation === undefined ? '' : conversationNote(conversation),
     steps: [
       ...agentStep(scope, 'Send to agent', 'Review'),
       ...(conversation
@@ -294,46 +276,25 @@ const behind = (scope: VerdictScope): Verdict => {
   }
 }
 
-const autoMergeSteps = ({ detail, owned }: VerdictScope): ReadonlyArray<VerdictStep> => {
-  if (!owned || detail === null) {
-    return []
-  }
-
-  if (detail.autoMerge !== null) {
-    return [act('Cancel auto-merge', { _tag: 'AutoMerge', on: false }, 'secondary')]
-  }
-
-  return detail.canAutoMerge
-    ? [act('Merge when ready', { _tag: 'AutoMerge', on: true }, 'secondary')]
-    : []
-}
-
 const running = (scope: VerdictScope): Verdict => {
   const { pullRequest } = scope.linked
-  const waiting = checksOf(pullRequest).running
 
   return {
     tone: 'Running',
     title: checksLabel(pullRequest),
     note: scope.detail?.autoMerge
       ? 'Merges once checks pass'
-      : waiting === 0
-        ? 'Checks of a layer below are running'
-        : `${counted(waiting, 'check')} running`,
-    steps: autoMergeSteps(scope),
+      : (pendingNote(pullRequest) ?? 'Checks of a layer below are running'),
+    steps: [],
   }
 }
 
-const awaitingReview = (scope: VerdictScope): Verdict => {
-  const automatic = scope.detail?.autoMerge ? autoMergeSteps(scope) : []
-
-  return {
-    tone: 'Waiting',
-    title: 'Waiting for an approving review',
-    note: passedNote(scope.linked.pullRequest),
-    steps: [act('Request review', { _tag: 'RequestReview' }, 'secondary'), ...automatic],
-  }
-}
+const awaitingReview = ({ linked }: VerdictScope): Verdict => ({
+  tone: 'Waiting',
+  title: 'Waiting for an approving review',
+  note: passedNote(linked.pullRequest),
+  steps: [act('Request review', { _tag: 'RequestReview' }, 'secondary')],
+})
 
 const quiet = (title: string, note = ''): Verdict => ({ tone: 'Quiet', title, note, steps: [] })
 
@@ -376,7 +337,19 @@ const ready = (scope: VerdictScope): Verdict => {
   }
 }
 
-const troubled = (scope: VerdictScope): Verdict | undefined => {
+const blockersTitle = (pullRequest: PullRequest) => {
+  const { merge, base, checks, review } = pullRequest
+
+  const blockers = [
+    merge === 'Conflict' && `Conflicts with ${base}`,
+    checks === 'Failing' && checksLabel(pullRequest),
+    review === 'ChangesRequested' && 'changes requested',
+  ].filter((blocker) => blocker !== false)
+
+  return blockers.length > 1 ? listed(blockers) : undefined
+}
+
+const leadingTrouble = (scope: VerdictScope): Verdict | undefined => {
   const { linked } = scope
   const { pullRequest } = linked
 
@@ -393,6 +366,19 @@ const troubled = (scope: VerdictScope): Verdict | undefined => {
   }
 
   return pullRequest.review === 'ChangesRequested' ? reviewed(scope) : undefined
+}
+
+const troubled = (scope: VerdictScope): Verdict | undefined => {
+  const lead = leadingTrouble(scope)
+
+  return (
+    lead && {
+      ...lead,
+      title:
+        (scope.linked.restack === null ? blockersTitle(scope.linked.pullRequest) : undefined) ??
+        lead.title,
+    }
+  )
 }
 
 const waiting = (scope: VerdictScope): Verdict | undefined => {

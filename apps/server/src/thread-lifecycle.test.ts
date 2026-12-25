@@ -4,6 +4,7 @@ import { expect, test } from 'bun:test'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Logger, Queue, Redacted, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -24,6 +25,7 @@ test('publishes confirmed lifecycle changes and denies preview writes even if th
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
 
       yield* Effect.gen(function* () {
         yield* Layer.build(ThreadStore.sqlite(database))
@@ -34,12 +36,12 @@ test('publishes confirmed lifecycle changes and denies preview writes even if th
           port: 0,
           token: access,
           folders: previewProjectFolders,
-          lifecycle: ThreadLifecycleStore.layer(database),
+          lifecycle: ThreadLifecycleStore.layer(database, authority),
         }
 
         const live = yield* serveWorkspace({
           ...options,
-          workspace: localWorkspace(database),
+          workspace: localWorkspace(database, authority),
           execution: ThreadExecution.readOnly,
         })
 
@@ -78,27 +80,16 @@ test('publishes confirmed lifecycle changes and denies preview writes even if th
 
         expect((yield* summary)?.lifecycle?.state).toBe('Active')
 
-        const settings = yield* client.GetCompletionPolicy({ project: null })
+        const change = { field: 'inactivityDays', value: 14 } as const
+        const rules = { inactivityDays: null, merged: false, coordination: true }
 
-        expect(settings.policy).toEqual({
-          inactivityDays: null,
-          merged: false,
-          suggestClosed: false,
-        })
+        expect(yield* client.GetThreadRules()).toEqual(rules)
 
-        const draft = {
-          project: null,
-          revision: settings.revision,
-          policy: { inactivityDays: 14, merged: false, suggestClosed: false },
-        }
-
-        expect(yield* client.PreviewCompletion(draft)).toEqual([])
-
-        expect(yield* Effect.flip(passive.SetCompletionPolicy(draft))).toMatchObject({
+        expect(yield* Effect.flip(passive.UpdateThreadRule({ change }))).toMatchObject({
           reason: 'ReadOnly',
         })
 
-        expect((yield* client.SetCompletionPolicy(draft)).policy).toEqual(draft.policy)
+        expect(yield* client.UpdateThreadRule({ change })).toEqual({ ...rules, inactivityDays: 14 })
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }),
   ))
@@ -107,10 +98,14 @@ test('the server wakes an overdue snooze after restart and publishes another dea
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
 
       yield* Layer.build(ThreadStore.sqlite(database))
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
+
       const changes = makeThreadChanges()
       const execution = yield* ThreadExecution.pipe(Effect.provide(ThreadExecution.readOnly))
 
@@ -122,14 +117,14 @@ test('the server wakes an overdue snooze after restart and publishes another dea
       } as const
 
       yield* Effect.gen(function* () {
-        yield* makeThreadLifecycle(database).change(request)
+        yield* makeThreadLifecycle(database, authority).change(request)
 
         yield* TestClock.setTime(150)
 
         const inbox = yield* changes.subscribe(id)
 
         const context = yield* Layer.build(
-          ThreadLifecycleStore.layer(database).pipe(
+          ThreadLifecycleStore.layer(database, authority).pipe(
             Layer.provide([
               Layer.succeed(ThreadExecution, { ...execution, changes }),
               PullRequests.readOnly(),
@@ -173,12 +168,13 @@ test('names each failed maintenance job once with its database cause and recover
   run(
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
+      const authority = yield* makeThreadAuthority
 
       yield* Layer.build(ThreadStore.sqlite(database))
 
       yield* makePullRequestStore(database)
 
-      yield* makeThreadLifecycle(database).change({
+      yield* makeThreadLifecycle(database, authority).change({
         id,
         sequence: 0,
         revision: null,
@@ -194,13 +190,10 @@ test('names each failed maintenance job once with its database cause and recover
 
       yield* makeCompletionPolicies(
         database,
+        authority,
         execution,
         yield* PullRequests.pipe(Effect.provide(PullRequests.readOnly())),
-      ).set({
-        project: null,
-        revision: '0',
-        policy: { inactivityDays: 1, merged: false, suggestClosed: false },
-      })
+      ).update({ field: 'inactivityDays', value: 1 })
 
       using db = new Database(database)
 
@@ -211,7 +204,7 @@ test('names each failed maintenance job once with its database cause and recover
       const inbox = yield* changes.subscribe(id)
 
       yield* Layer.build(
-        ThreadLifecycleStore.layer(database).pipe(
+        ThreadLifecycleStore.layer(database, authority).pipe(
           Layer.provide([service, PullRequests.readOnly()]),
         ),
       ).pipe(Effect.provide(Logger.layer([logger])))

@@ -3,7 +3,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Stream } from 'effect'
 
 import {
@@ -60,22 +64,24 @@ export const fixture = Effect.fnUntraced(function* (
     accounts: () => Effect.succeed([work]),
   })
 
+  const authority = yield* makeThreadAuthority
+
   const start = Layer.build(
     threadExecutionLayer(
       database,
+      authority,
       () => connected,
       Layer.succeedContext(catalog),
       directory,
       undefined,
       undefined,
       { models: service.models, usage },
-      undefined,
       recovery,
     ),
   ).pipe(Effect.map(Context.get(ThreadExecution)))
 
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+  const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database, authority)))
 
   const history: ReadonlyArray<ThreadEventData> = [
     {

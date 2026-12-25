@@ -48,7 +48,7 @@ const afterChange = () =>
 test('makes selection and group editing reachable without an inert Undo after a lifecycle result', () => {
   afterChange()
     .click(panelButton('Select Plan'))
-    .click(panelButton('New group…'))
+    .childEmit(Menu, 'selection-options', MenuEvents.Picked({ value: 'Create' }))
     .type(HtmlLocator.label('Group name'), 'Ship')
     .expect(panelButton('Undo'))
     .toBeAbsent()

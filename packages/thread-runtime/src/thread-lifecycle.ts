@@ -1,4 +1,3 @@
-import { BunFileSystem } from '@effect/platform-bun'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
 import { lifecycleEvent, readSavedHistory } from '@harness/agent-loop/thread-store'
@@ -10,11 +9,9 @@ import { Clock, Effect, Predicate, Schema } from 'effect'
 import { SqlClient, SqlError } from 'effect/sql'
 
 import { authorizeOrganization } from './coordination.ts'
+import type { ThreadAuthority } from './thread-authority.ts'
 import { checkCompletion, checkSnooze } from './thread-completion.ts'
 import { wakeDue } from './thread-lifecycle-wake.ts'
-import { threadRunIsLive } from './thread-runtime.ts'
-
-export { checkCompletion } from './thread-completion.ts'
 
 type Options = {
   readonly source?: ThreadId
@@ -235,15 +232,10 @@ const transition = (
 
 const alreadyInterrupted = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  database: string,
+  authority: ThreadAuthority,
   id: ThreadId,
 ) {
-  const live = yield* threadRunIsLive(database, id).pipe(
-    Effect.provide(BunFileSystem.layer),
-    Effect.orElseSucceed(() => true),
-  )
-
-  if (live) {
+  if (yield* authority.isLive(id)) {
     return false
   }
 
@@ -254,19 +246,19 @@ const alreadyInterrupted = Effect.fnUntraced(function* (
 
 const recordInterruption = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  database: string,
+  authority: ThreadAuthority,
   { id, change }: LifecycleRequest,
   { sequence }: Snapshot,
   next: ThreadLifecycle,
 ) {
-  return change._tag === 'Snooze' && (yield* alreadyInterrupted(sql, database, id))
+  return change._tag === 'Snooze' && (yield* alreadyInterrupted(sql, authority, id))
     ? { ...next, interruptedSequence: sequence }
     : next
 })
 
 const changeLifecycle = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  database: string,
+  authority: ThreadAuthority,
   request: LifecycleRequest,
   options: Options,
 ) {
@@ -299,7 +291,7 @@ const changeLifecycle = Effect.fnUntraced(function* (
     return yield* invalid()
   }
 
-  const next = yield* recordInterruption(sql, database, request, snapshot, changed)
+  const next = yield* recordInterruption(sql, authority, request, snapshot, changed)
 
   const updated = yield* sql`
     UPDATE threads SET lifecycle = ${JSON.stringify(next)}
@@ -316,7 +308,7 @@ const changeLifecycle = Effect.fnUntraced(function* (
   return next
 })
 
-export const makeThreadLifecycle = (database: string) => {
+export const makeThreadLifecycle = (database: string, authority: ThreadAuthority) => {
   const writer = threadDatabaseWriter(database)
 
   const write = <A, E>(operation: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
@@ -329,7 +321,7 @@ export const makeThreadLifecycle = (database: string) => {
       request: LifecycleRequest,
       options: Options = {},
     ): Effect.Effect<ThreadLifecycle, WorkspaceError> =>
-      write((sql) => changeLifecycle(sql, database, request, options)).pipe(
+      write((sql) => changeLifecycle(sql, authority, request, options)).pipe(
         Effect.mapError(workspaceFailure),
       ),
     wakeDue: () => write(wakeDue),

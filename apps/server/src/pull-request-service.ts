@@ -3,6 +3,7 @@ import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pul
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Layer, RcMap, Stream } from 'effect'
 
+import type { ExecutionActivity } from './execution-count.ts'
 import { makePullRequestActions } from './pull-request-actions.ts'
 import { makeCheckoutWatches } from './pull-request-checkout-watch.ts'
 import { pullRequestKey } from './pull-request-store.ts'
@@ -43,9 +44,9 @@ const follow = <A, E>(inbox: Inbox, compose: Effect.Effect<A, E>) =>
     ).pipe(Stream.changes)
   })
 
-const makePullRequests = (database: string) =>
+const makePullRequests = (database: string, activity: ExecutionActivity) =>
   Effect.gen(function* () {
-    const sync = yield* makePullRequestSync(database)
+    const sync = yield* makePullRequestSync(database, activity)
     const execution = yield* ThreadExecution
     const watches = yield* makeCheckoutWatches(sync, execution.changes)
     const actions = yield* makePullRequestActions(sync)
@@ -152,9 +153,9 @@ const makePullRequests = (database: string) =>
     } satisfies PullRequests['Service']
   })
 
-export const pullRequestsLayer = (database: string) =>
+export const pullRequestsLayer = (database: string, activity: ExecutionActivity) =>
   Layer.unwrap(
-    makePullRequests(database).pipe(
+    makePullRequests(database, activity).pipe(
       Effect.map((service) => Layer.succeed(PullRequests, service)),
       Effect.catchCause((cause) =>
         Cause.hasInterrupts(cause)

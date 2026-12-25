@@ -15,7 +15,7 @@ import {
 import { createThread, pollUntil, resultOf, run } from './scenario.test-utils.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
-test('reopens the recorded request once after a crash and returns only status with results disabled', () =>
+test('reopens the recorded request once after a crash and returns its answer once', () =>
   run(
     Effect.gen(function* () {
       const { database, directory, source, target } = yield* projectPair
@@ -34,7 +34,7 @@ test('reopens the recorded request once after a crash and returns only status wi
       ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
       const provider = scriptedProvider([
-        () => Stream.make(assistantText('Private.'), responseEnded()),
+        () => Stream.make(assistantText('Compatible.'), responseEnded()),
         stop,
       ])
 
@@ -49,10 +49,8 @@ test('reopens the recorded request once after a crash and returns only status wi
           )
 
           expect(events.filter((event) => event._tag === 'ThreadRequestClosed')).toMatchObject([
-            { status: 'completed' },
+            { status: 'completed', answer: 'Compatible.' },
           ])
-
-          expect(JSON.stringify(events)).not.toContain('Private.')
 
           expect(events.filter((event) => event._tag === 'InputQueued')).toMatchObject([
             { origin: { thread: target, request, kind: 'Outcome' } },
@@ -74,98 +72,10 @@ test('reopens the recorded request once after a crash and returns only status wi
     }),
   ))
 
-test('revoking answer sharing after capture leaves the saved answer but delivers only status', () =>
-  run(
-    Effect.gen(function* () {
-      const { database, directory, source, target, policy, project } = yield* projectPair
-      const request = InputId.make('review')
-      const runId = RunId.make('sending')
-      const inputId = InputId.make('human')
-
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
-
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(source, [
-          {
-            _tag: 'InputQueued',
-            inputId,
-            text: 'Ask for a review.',
-            delivery: 'Interrupt',
-            mentions: [],
-            attachments: [],
-          },
-          { _tag: 'InputAccepted', inputId, runId },
-          {
-            _tag: 'ThreadRequested',
-            request,
-            target,
-            runId,
-            toolCallId: ToolCallId.make('ask'),
-            text: 'Review.',
-            notify: true,
-          },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
-
-      const reviewer = scriptedProvider([
-        () => Stream.make(assistantText('Private.'), responseEnded()),
-      ])
-
-      const saved = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const { store } = yield* requestServer(database, directory, reviewer)
-
-          const events = yield* pollUntil(store.read(source), (history) =>
-            history.some((event) => event._tag === 'ThreadRequestClosed'),
-          )
-
-          expect(events.filter((event) => event._tag === 'InputQueued')).toMatchObject([
-            { inputId },
-          ])
-
-          return events.filter((event) => event._tag === 'ThreadRequestClosed')
-        }),
-      )
-
-      const targetRun = reviewer.requestAt(0).runId
-
-      expect(saved).toMatchObject([{ request, targetRun, status: 'completed', answer: 'Private.' }])
-
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: false } })
-
-      yield* ThreadStore.use((store) => store.append(source, { _tag: 'RunEnded', runId })).pipe(
-        Effect.provide(ThreadStore.sqlite(database)),
-      )
-
-      const provider = scriptedProvider([stop])
-      const { store, execution } = yield* requestServer(database, directory, provider)
-
-      const history = yield* pollUntil(
-        store.read(source),
-        (events) =>
-          events.some((event) => event._tag === 'RunEnded' && event.runId !== runId) &&
-          !execution.agentBusy?.(source),
-      )
-
-      expect(history.filter((event) => event._tag === 'ThreadRequestClosed')).toEqual(saved)
-
-      expect(history.filter((event) => event._tag === 'InputQueued')).toMatchObject([
-        { inputId },
-        {
-          origin: { thread: target, request, kind: 'Outcome' },
-          text: JSON.stringify({ thread: target, request, status: 'completed', run: targetRun }),
-        },
-      ])
-
-      expect(provider.requests).toHaveLength(1)
-      expect(JSON.stringify(provider.requestAt(0).messages)).not.toContain('Private.')
-    }),
-  ))
-
 test('recovery checks sender access but needs no target for an accepted failed-start notification', () =>
   run(
     Effect.gen(function* () {
-      const { database, directory, source, policy, project } = yield* projectPair
+      const { database, directory, source, allow, project } = yield* projectPair
       const request = InputId.make('start')
       const target = ThreadId.make('unplaced')
       const inputId = InputId.make('outcome:start')
@@ -208,7 +118,7 @@ test('recovery checks sender access but needs no target for an accepted failed-s
 
       const provider = scriptedProvider([stop])
 
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: false } })
+      yield* allow(false)
 
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -220,7 +130,7 @@ test('recovery checks sender access but needs no target for an accepted failed-s
         }),
       )
 
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: true } })
+      yield* allow(true)
 
       const { execution, store } = yield* requestServer(database, directory, provider)
       const history = yield* pollUntil(store.read(source), () => !execution.agentBusy?.(source))
@@ -432,17 +342,14 @@ const consumedByWait: ReadonlyArray<ThreadEventData> = [
 const skipped = { _tag: 'ThreadNotificationSkipped', request: wait.request } as const
 
 test.each([
-  { cause: 'contact is revoked', revoke: 'Contact', later: [], skips: 1 },
-  { cause: 'answer sharing is revoked', revoke: 'Results', later: [], skips: 1 },
-  { cause: 'a skip was already saved', revoke: undefined, later: [skipped], skips: 1 },
-  { cause: 'a wait took the result', revoke: undefined, later: consumedByWait, skips: 0 },
+  { cause: 'collaboration is turned off', revoke: true, later: [], skips: 1 },
+  { cause: 'a skip was already saved', revoke: false, later: [skipped], skips: 1 },
+  { cause: 'a wait took the result', revoke: false, later: consumedByWait, skips: 0 },
 ])('recovery withdraws the queued notification when $cause', ({ revoke, later, skips }) =>
   run(
     Effect.gen(function* () {
-      const { database, directory, source, target, policy, project } = yield* projectPair
+      const { database, directory, source, target, allow } = yield* projectPair
       const inputId = InputId.make('outcome:sent')
-
-      yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
 
       yield* ThreadStore.use((store) =>
         store.appendBatch(source, [
@@ -475,13 +382,8 @@ test.each([
         ]),
       ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
-      if (revoke === 'Contact') {
-        yield* policy.set({
-          project,
-          change: { _tag: 'Recipient', thread: target, checked: false },
-        })
-      } else if (revoke === 'Results') {
-        yield* policy.set({ project, change: { _tag: 'Grant', field: 'results', checked: false } })
+      if (revoke) {
+        yield* allow(false)
       }
 
       const provider = scriptedProvider([])

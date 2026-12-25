@@ -21,7 +21,7 @@ test('rejects a tag-only base and rechecks the local base before placement witho
       const prompts: Array<string> = []
 
       const { project, request, creation } = yield* placement({
-        suggest: (_cwd, { text }) => {
+        suggest: ({ text }) => {
           prompts.push(text)
 
           return Effect.succeed('fix/login')
@@ -114,10 +114,7 @@ test('submits the first input once before naming and refines only the branch aft
       yield* scenario.finish('fix/recovery')
 
       expect(scenario.prompts).toEqual([
-        [
-          project,
-          { kind: 'branch', cwd: project, text: 'Fix login', model: 'stub', account: 'work' },
-        ],
+        { kind: 'branch', cwd: project, text: 'Fix login', model: 'stub', account: 'work' },
       ])
 
       expect((yield* readCheckout(path)).branch).toBe('fix/recovery-2')
@@ -146,7 +143,7 @@ test('names an accepted creation once even when its caller disconnects before th
         beforeRun: Deferred.succeed(running, undefined).pipe(
           Effect.andThen(Deferred.await(proceed)),
         ),
-        suggest: (_project, { text }) => {
+        suggest: ({ text }) => {
           prompts.push(text)
 
           return Deferred.succeed(named, undefined).pipe(Effect.as(null))
@@ -315,7 +312,7 @@ test('releases the exact name and path for retry after unreadable project instru
       const prompts: Array<string> = []
 
       const { fs, creation, request, project, root, execution } = yield* placement({
-        suggest: (_project, { text }) => {
+        suggest: ({ text }) => {
           prompts.push(text)
 
           return Effect.succeed('fix/other')

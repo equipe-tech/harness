@@ -86,7 +86,7 @@ test('opens a saved chat before checkout and submits once after the caller scope
       const running = yield* Deferred.make<void>()
       const accept = yield* Deferred.make<void>()
 
-      const { database, request, creation, execution, project, threads, provider } =
+      const { database, authority, request, creation, execution, project, threads, provider } =
         yield* placement({
           beforeCheckout: () =>
             Deferred.succeed(placing, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
@@ -95,7 +95,9 @@ test('opens a saved chat before checkout and submits once after the caller scope
           ),
         })
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
 
       const input = {
         ...request,
@@ -172,8 +174,13 @@ test('opens a saved chat before checkout and submits once after the caller scope
 test('keeps a failed checkout visible and retries the original input on the same thread', async () => {
   await run(
     Effect.gen(function* () {
-      const { database, request, creation, execution, project, provider } = yield* placement()
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const { database, authority, request, creation, execution, project, provider } =
+        yield* placement()
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
+
       const create = creation.create({ ...request, background: true })
       const id = yield* create
       const changes = watchThread(reader, execution, id)
@@ -209,8 +216,12 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
   await run(
     Effect.gen(function* () {
       const scenario = yield* placement()
-      const { database, request, threads, provider, reclaim, execution } = scenario
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const { database, authority, request, threads, provider, reclaim, execution } = scenario
+
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
+
       const input = { ...request, background: true as const }
       const reserved = yield* threads.starts.reserve(input)
 
@@ -234,7 +245,7 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
       )
 
       const deletion = yield* ThreadDeletion.pipe(
-        Effect.provide(threadDeletionLayer(database).pipe(Layer.provide(services))),
+        Effect.provide(threadDeletionLayer(authority).pipe(Layer.provide(services))),
       )
 
       const impact = yield* deletion.impact(id)
@@ -290,9 +301,12 @@ test('recovers a saved creation on a retired model but refuses that model for a 
       )
 
       const scenario = yield* placement({ provider })
-      const { database, request, creation, threads, execution } = scenario
+      const { database, authority, request, creation, threads, execution } = scenario
 
-      const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
+      const reader = yield* WorkspaceReader.pipe(
+        Effect.provide(localWorkspace(database, authority)),
+      )
+
       const input = { ...request, checkout: { _tag: 'Current' } as const }
 
       expect((yield* creation.create(input).pipe(Effect.flip)).reason).toBe('InvalidSettings')

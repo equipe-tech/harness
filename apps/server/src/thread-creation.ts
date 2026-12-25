@@ -30,7 +30,7 @@ import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { automaticBranchName } from './thread-naming.ts'
-import type { ProjectNameSuggestion } from './thread-naming.ts'
+import type { NameSuggestion } from './thread-naming.ts'
 import { recoverThreadCheckout, releasePlacementLocks } from './thread-recovery.ts'
 import { placementError, threadStartup } from './thread-startup.ts'
 import { allocateWorktree, unlockPlacedWorktree } from './worktree-allocation.ts'
@@ -98,7 +98,7 @@ export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
   home = homedir(),
-  suggest?: ProjectNameSuggestion,
+  suggest?: NameSuggestion,
 ) => {
   return Layer.effect(
     ThreadCreation,

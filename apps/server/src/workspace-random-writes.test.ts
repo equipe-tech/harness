@@ -6,7 +6,12 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { confirmWorkspaceFrame } from '@harness/contracts/workspace-sync'
 import type { Workspace, WorkspaceState } from '@harness/contracts/workspace-sync'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Exit, FileSystem, Layer, Random, Stream } from 'effect'
 
 import { run } from './scenario.test-utils.ts'
@@ -16,10 +21,10 @@ import { makeWorkspaceFeed } from './workspace-watch.ts'
 import { workspaceWrites } from './workspace-writes.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
-const openServer = (filename: string) =>
+const openServer = (filename: string, authority: ThreadAuthority) =>
   Layer.build(
     Layer.mergeAll(
-      localWorkspace(filename),
+      localWorkspace(filename, authority),
       ThreadStore.sqlite(filename),
       threadCatalogLayer(filename),
     ).pipe(Layer.provide(threadDatabaseWorkers(filename))),
@@ -55,9 +60,15 @@ test('random writes keep the reused list and a resuming client equal to a full r
       let client: WorkspaceState | undefined
 
       const serve = Effect.gen(function* () {
-        const server = yield* openServer(filename)
+        const authority = yield* makeThreadAuthority
+        const server = yield* openServer(filename, authority)
         const reader = Context.get(server, WorkspaceReader)
-        const full = Context.get(yield* Layer.build(localWorkspace(filename)), WorkspaceReader)
+
+        const full = Context.get(
+          yield* Layer.build(localWorkspace(filename, authority)),
+          WorkspaceReader,
+        )
+
         const feed = yield* makeWorkspaceFeed(reader, makeThreadChanges())
         using external = new Database(filename)
         let previous: Workspace | undefined

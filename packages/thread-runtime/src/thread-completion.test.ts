@@ -21,6 +21,7 @@ import {
   snooze,
   complete,
 } from './thread-lifecycle.fixture.ts'
+import { setCollaboration } from './thread-starts.fixture.ts'
 
 test('keeps queued input, open tasks and paused workers visible until each is settled', () =>
   run(
@@ -360,22 +361,12 @@ test('undoing completion restores an unexpired snooze in one write and leaves ex
     }),
   ))
 
-test('requires fresh management authority and protects unread, pinned and failed results from non-user completion', () =>
+test('requires current collaboration and protects unread, pinned and failed results from non-user completion', () =>
   run(
     Effect.gen(function* () {
       const { id, peer, catalog, filename, store, change } = yield* fixture
       const source = yield* peer()
-      const project = '/project'
-      const { set } = makeCoordination(filename)
-
-      const manage = (checked: boolean) =>
-        set({ project, change: { _tag: 'Grant', field: 'manage', checked } })
-
-      yield* set({ project, change: { _tag: 'Grant', field: 'enabled', checked: true } })
-
-      yield* set({ project, change: { _tag: 'Recipient', thread: id, checked: true } })
-
-      yield* manage(true)
+      const collaborate = (value: boolean) => setCollaboration(filename, value)
 
       yield* store.appendBatch(id, [accepted, ended])
 
@@ -398,11 +389,11 @@ test('requires fresh management authority and protects unread, pinned and failed
         yield* Effect.flip(change({ ...complete(id, 2), change: snooze }, { source })),
       ).toMatchObject({ reason: 'Unauthorized' })
 
-      yield* manage(false)
+      yield* collaborate(false)
 
       expect(yield* Effect.flip(agent)).toMatchObject({ reason: 'Unauthorized' })
 
-      yield* manage(true)
+      yield* collaborate(true)
 
       const completed = yield* agent
       const target = { id, revision: completed.revision, sequence: 2 }

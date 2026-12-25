@@ -7,6 +7,7 @@ import {
 } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, Queue, Stream, Tracer } from 'effect'
 import { Statement } from 'effect/sql'
 
@@ -15,7 +16,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { run, serve, threadProject } from './scenario.test-utils.ts'
+import { observeActivity, run, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadWatchReads } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -59,7 +60,7 @@ test('a burst of session reads larger than the reader queue can resume after can
         expect(results).toHaveLength(65)
         expect(new Set(results)).toEqual(new Set([0]))
       }).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
     }),
@@ -108,7 +109,9 @@ test('a burst of full thread reads leaves room for a session before the activity
         expect(results).toHaveLength(65)
         expect(new Set(results)).toEqual(new Set([0]))
       }).pipe(
-        Effect.provide(localWorkspace(database, undefined, undefined, probe)),
+        Effect.provide(
+          localWorkspace(database, observeActivity(yield* makeThreadAuthority, probe)),
+        ),
         Effect.provide(threadDatabaseWorkers(database)),
       )
     }),
@@ -446,7 +449,7 @@ test('live revisions and details wait for a full reader queue without dropping t
         expect(saved.detail).toMatchObject({ id, sequence: 0 })
       }).pipe(
         Effect.scoped,
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
         Effect.provide(threadDatabaseWorkers(database)),
       )
     }),

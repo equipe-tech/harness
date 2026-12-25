@@ -2,7 +2,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelCapability, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
-import type { CreateThread, ProjectNamingSettings } from '@harness/contracts/workspace-rpc'
+import type { CreateThread, NamingSettings } from '@harness/contracts/workspace-rpc'
 import { resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
 import { Effect, Option, Schema, Semaphore, Stream } from 'effect'
 import type { Layer } from 'effect'
@@ -12,7 +12,7 @@ export type NamingRequest = {
   readonly text: string
   readonly cwd: string
   readonly model: CreateThread['model']
-  readonly namingModel?: ProjectNamingSettings['namingModel']
+  readonly namingModel?: NamingSettings['namingModel']
   readonly account?: CreateThread['account'] | null
 }
 

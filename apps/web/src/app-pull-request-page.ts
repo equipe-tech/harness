@@ -1,6 +1,7 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pull-request-detail'
+import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -12,11 +13,13 @@ import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
 import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-request-commands.ts'
 import { requestFailure } from './workspace/pull-request-failure.ts'
-import { LineField, ReplyField } from './workspace/pull-request-page-fields.ts'
+import { LineField, ListedRow, PullsTab, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
+  actionSlot,
   lineSlot,
   markedViewed,
   openedPage,
+  openedReply,
   revealedFile,
   rowsOf,
   selectedLines,
@@ -24,6 +27,7 @@ import {
   settledChange,
   settledViewed,
   startedChange,
+  toggledEntry,
   withoutText,
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
@@ -109,6 +113,16 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
   }
 }
 
+const confirmedAutoMerge = ($: Update, slot: string, change: PullRequestChange) => {
+  const detail = Option.getOrUndefined(AsyncResult.value($.queries.pullRequestDetail))
+
+  return change._tag === 'AutoMerge' &&
+    detail !== undefined &&
+    actionSlot(pullRequestKey(detail.pullRequest)) === slot
+    ? { slot, method: change.method, observedAt: detail.pullRequest.observedAt }
+    : $.model.pullRequests.page.autoMerge
+}
+
 const reverted = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
   change._tag === 'View' ? settledViewed(page, slot, change.path, true, change.viewed) : page
 
@@ -116,7 +130,9 @@ const settled = AppDef.update('SettledPullRequestChange', ($, { slot, sequence, 
   paged($, (page) => {
     const next = settledChange(page, sequence, error)
 
-    return error === null ? accepted(next, slot, change) : reverted(next, slot, change)
+    return error === null
+      ? { ...accepted(next, slot, change), autoMerge: confirmedAutoMerge($, slot, change) }
+      : reverted(next, slot, change)
   }),
 )
 
@@ -249,6 +265,16 @@ const pickedFile = ($: Update, path: string) =>
 
 export const pullRequestPageUpdates = {
   OpenedPullRequestView: openedView,
+  ReturnedToPullRequests: AppDef.update('ReturnedToPullRequests', ($) =>
+    $.evolve({ workerPanel: (panel) => openedPullRequestView(panel, 'Pulls') }).run(
+      HtmlCommand.focus(ListedRow, ({ found }) =>
+        found ? Component.noop : AppMessage.MissedListedRow(),
+      ),
+    ),
+  ),
+  MissedListedRow: AppDef.update('MissedListedRow', ($) =>
+    $.evolve({}).run(HtmlCommand.focus(PullsTab, () => Component.noop)),
+  ),
   ShownPullRequest: AppDef.update('ShownPullRequest', ($, { id, target }) =>
     $.evolve({
       workerPanel: (panel) =>
@@ -261,6 +287,26 @@ export const pullRequestPageUpdates = {
   ),
   ChangedPagePopover: AppDef.update('ChangedPagePopover', ($, { popover }) =>
     paged($, (page) => ({ ...page, popover })),
+  ),
+  ToggledPageChecks: AppDef.update('ToggledPageChecks', ($, { open }) =>
+    paged($, (page) => ({ ...page, checks: open })),
+  ),
+  PickedActivityFilter: AppDef.update('PickedActivityFilter', ($, { filter }) =>
+    paged($, (page) => ({
+      ...page,
+      activity: filter,
+      older: false,
+      focused: null,
+      popover: null,
+    })),
+  ),
+  ToggledOlderActivity: AppDef.update('ToggledOlderActivity', ($, { open }) =>
+    paged($, (page) => ({ ...page, older: open })),
+  ),
+  FocusedActivityEntry: AppDef.update('FocusedActivityEntry', ($, { entry }) =>
+    $.model.pullRequests.page.focused === entry
+      ? $.model
+      : paged($, (page) => ({ ...page, focused: entry })),
   ),
   PickedDiffFile: AppDef.update('PickedDiffFile', ($, { path }) => pickedFile($, path)),
   OpenedConversationDiff: AppDef.update('OpenedConversationDiff', ($, { path }) =>
@@ -310,9 +356,12 @@ export const pullRequestPageUpdates = {
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
     paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),
   ),
+  ToggledActivityEntry: AppDef.update('ToggledActivityEntry', ($, { entries, open }) =>
+    paged($, (page) => toggledEntry(page, entries, open)),
+  ),
   OpenedReply: AppDef.update('OpenedReply', ($, { conversation }) =>
     $.combine(
-      ($) => paged($, (page) => ({ ...page, reply: conversation })),
+      ($) => paged($, (page) => openedReply(page, conversation)),
       ($) =>
         conversation === null
           ? $.model

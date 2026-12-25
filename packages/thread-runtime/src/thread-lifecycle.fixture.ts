@@ -9,6 +9,7 @@ import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeThreadLifecycle } from './thread-lifecycle.ts'
+import { makeThreadAuthority } from './thread-runtime.ts'
 import { startProject } from './thread-starts.fixture.ts'
 
 export const run = <E>(scenario: Effect.Effect<void, E, Scope.Scope>) =>
@@ -35,9 +36,10 @@ export const fixture = Effect.gen(function* () {
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(filename)), ThreadStore)
   const { origin: _, ...settings } = thread
   const peer = () => catalog.create(settings)
-  const { change, wakeDue } = makeThreadLifecycle(filename)
+  const authority = yield* makeThreadAuthority
+  const { change, wakeDue } = makeThreadLifecycle(filename, authority)
 
-  return { catalog, filename, id, store, change, wakeDue, peer }
+  return { authority, catalog, filename, id, store, change, wakeDue, peer }
 })
 
 export const runId = RunId.make('run')

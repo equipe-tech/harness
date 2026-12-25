@@ -8,7 +8,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer, Option } from 'effect'
 
 import { makeThreadLifecycle } from './thread-lifecycle.ts'
-import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+import { makeThreadAuthority, ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -215,7 +215,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
 test('archiving a reviewed completion refuses a thread that was reopened or completed again', async () => {
   const result = await Effect.gen(function* () {
     const { catalog, id, filename } = yield* fixture
-    const { change } = makeThreadLifecycle(filename)
+    const { change } = makeThreadLifecycle(filename, yield* makeThreadAuthority)
 
     const set = (revision: string | null, _tag: 'Complete' | 'Reopen') =>
       change({ id, sequence: 0, revision, change: { _tag } })

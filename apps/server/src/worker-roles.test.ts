@@ -8,6 +8,7 @@ import {
   runtimeToolDefinitions,
   ThreadCatalog,
   threadCatalogLayer,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Option, Stream } from 'effect'
 
@@ -126,6 +127,7 @@ test('gives a read-only worker no way to run a command or patch a file', async (
       const execution = yield* Layer.build(
         threadExecutionLayer(
           database,
+          yield* makeThreadAuthority,
           () => provider.layer,
           undefined,
           directory,

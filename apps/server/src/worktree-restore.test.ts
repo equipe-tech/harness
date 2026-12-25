@@ -3,7 +3,11 @@ import { expect, test } from 'bun:test'
 import { join, relative } from 'node:path'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
@@ -50,7 +54,7 @@ const checkout = Effect.fnUntraced(function* (intervene: 'late' | 'overwrite' | 
   })
 
   const services = yield* Layer.build(
-    threadArchiveLayer(database).pipe(
+    threadArchiveLayer(yield* makeThreadAuthority).pipe(
       Layer.provide(ThreadExecution.readOnly),
       Layer.provideMerge(worktreeReclaimLayer(() => root)),
       Layer.provideMerge(threadCatalogLayer(database)),

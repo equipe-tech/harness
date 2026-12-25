@@ -178,10 +178,6 @@ const workspacePage = (
         props: {
           live: currentWorkspace(workspace) !== undefined,
           project: state.settingsProject,
-          threads:
-            state.settingsProject !== null && AsyncResult.isSuccess(workspace)
-              ? workspace.value.threads.filter((thread) => thread.project === state.settingsProject)
-              : [],
         },
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
@@ -247,7 +243,7 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       })
     case 'Default models':
       return DefaultModelsPage(h, {
-        props: { preferences: state.preferences },
+        props: { live, preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
     case 'Memory':

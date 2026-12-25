@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
@@ -8,7 +9,7 @@ import { makeCoordination } from '@harness/thread-runtime/coordination'
 import {
   ThreadCatalog,
   threadCatalogLayer,
-  trackThreadRun,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
@@ -20,22 +21,33 @@ import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
+import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 
 const target = ThreadId.make('client')
 const peer = ThreadId.make('private-peer')
+
+const observed = {
+  lifecycle: 'Active',
+  revision: null,
+  sequence: expect.any(Number),
+  canComplete: expect.any(Boolean),
+  canReopen: false,
+}
+
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
 const denied = { _tag: 'ToolFailure' }
 
 const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void> = Effect.void) {
   const { database, cwd: project, id: source } = yield* threadProject
+  const authority = yield* makeThreadAuthority
   const catalog = threadCatalogLayer(database)
   const archiving = yield* Deferred.make<void>()
 
   const services = yield* Layer.build(
     Layer.mergeAll(
-      threadArchiveLayer(database).pipe(
+      threadArchiveLayer(authority).pipe(
         Layer.updateService(WorktreeReclaim, (worktrees) => ({
           ...worktrees,
           exclusive: (write) =>
@@ -54,16 +66,19 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
   const threads = Context.get(services, ThreadCatalog)
   const store = Context.get(services, ThreadStore)
 
-  for (const id of [target, peer]) {
-    yield* threads.create({
-      cwd: project,
+  const create = (startId: ThreadId, cwd = project) =>
+    threads.create({
+      cwd,
       model: 'stub',
       thinking: 'low',
       speed: 'standard',
       systemPrompt: '',
-      startId: id,
+      startId,
     })
-  }
+
+  yield* create(target)
+
+  yield* create(peer, join(project, 'other'))
 
   const changes = makeThreadChanges()
 
@@ -71,6 +86,7 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
 
   const execute = makeCoordinationOperations(
     database,
+    authority,
     {
       ...organization,
       rename: (...args) => Effect.andThen(beforeWrite, organization.rename(...args)),
@@ -84,24 +100,20 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
     execute(source, name, args).pipe(Effect.map(decode))
 
   const coordination = makeCoordination(database)
-  const manage = { project, change: { _tag: 'Grant', field: 'manage', checked: true } } as const
-
-  yield* coordination.set({ project, change: { _tag: 'Grant', field: 'enabled', checked: true } })
-
-  yield* coordination.set({ project, change: { _tag: 'Grant', field: 'results', checked: true } })
-
-  yield* coordination.set({ project, change: { _tag: 'Recipient', thread: target, checked: true } })
+  const collaborate = (value: boolean) => setCollaboration(database, value)
 
   const worktrees = Context.get(services, WorktreeReclaim)
 
   return {
     database,
+    authority,
     project,
     source,
     changes,
     call,
     coordination,
-    manage,
+    collaborate,
+    create,
     threads,
     store,
     worktrees,
@@ -111,7 +123,7 @@ const manageable = Effect.fnUntraced(function* (beforeWrite: Effect.Effect<void>
 
 const fixture = manageable()
 
-test('searches only eligible metadata and hides titles and title-derived groups without full history', () =>
+test('searches threads of the same project by title and group', () =>
   run(
     Effect.gen(function* () {
       const { call, project, source, coordination, threads } = yield* fixture
@@ -124,71 +136,33 @@ test('searches only eligible metadata and hides titles and title-derived groups 
 
       yield* coordination.started(source, target)
 
-      const group = (yield* coordination.get(project)).groups[0]
-      const groupId = group?.id ?? 'missing'
-
-      expect(group?.name).toBe('Sender title')
-
-      yield* coordination.group({
-        project,
-        group: groupId,
-        action: 'rename',
-        name: 'Sender title',
-        icon: 'bolt',
-      })
+      const id = (yield* coordination.get(project)).groups[0]?.id ?? 'missing'
 
       const listed = {
         id: target,
         location: project,
+        title: 'Public contract',
         status: 'Idle',
         pinned: false,
-        group: { id: groupId },
+        group: { id, name: 'Sender title' },
+        ...observed,
       }
 
       expect(yield* call('threads', {})).toEqual({ threads: [listed] })
-      expect(yield* call('threads', { query: 'contract' })).toEqual({ threads: [] })
+      expect(yield* call('threads', { query: 'CONTRACT' })).toEqual({ threads: [listed] })
+      expect(yield* call('threads', { query: 'sender' })).toEqual({ threads: [listed] })
+      expect(yield* call('threads', { query: 'private' })).toEqual({ threads: [] })
 
       expect(yield* Effect.flip(call('thread_status', { threads: [target, peer] }))).toMatchObject(
         denied,
       )
-
-      const share = (history: 'User' | 'All', enabled = true) =>
-        Effect.gen(function* () {
-          const { version } = yield* threads.memory.read(project)
-
-          yield* threads.memory.update({
-            project,
-            version,
-            change: { _tag: 'Configure', policy: { enabled, history, workers: false } },
-          })
-        })
-
-      yield* share('User')
-
-      expect(yield* call('threads', { query: 'title' })).toEqual({ threads: [] })
-
-      yield* share('All')
-
-      expect(yield* call('threads', { query: 'CONTRACT' })).toEqual({
-        threads: [
-          {
-            ...listed,
-            title: 'Public contract',
-            group: { id: groupId, name: 'Sender title', icon: 'bolt' },
-          },
-        ],
-      })
-
-      yield* share('All', false)
-
-      expect(yield* call('threads', {})).toEqual({ threads: [listed] })
     }),
   ))
 
 test('reports only caller request progress, never questions, notifications or later runs', () =>
   run(
     Effect.gen(function* () {
-      const { source, database, project, call, store } = yield* fixture
+      const { source, database, authority, project, call, store } = yield* fixture
       const runId = RunId.make('request-run')
       const toolCallId = ToolCallId.make('ask')
       const inputId = InputId.make('job')
@@ -236,6 +210,7 @@ test('reports only caller request progress, never questions, notifications or la
             location: project,
             pinned: false,
             status: state,
+            ...observed,
             requests: [
               { request: 'request-job', status: progress },
               { request: 'request-next', status: 'queued' },
@@ -244,7 +219,7 @@ test('reports only caller request progress, never questions, notifications or la
         ],
       })
 
-      expect(yield* trackThreadRun(database, target, status)).toEqual(
+      expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toEqual(
         expected('Running', 'running'),
       )
 
@@ -362,7 +337,7 @@ test('reports a request that is sent and delivered while its target is being rea
 test('merges undelivered and closed sender requests with live progress without disclosing content', () =>
   run(
     Effect.gen(function* () {
-      const { source, database, project, call, store } = yield* fixture
+      const { source, authority, project, call, store } = yield* fixture
       const request = InputId.make('pending')
       const closed = InputId.make('closed')
 
@@ -402,6 +377,7 @@ test('merges undelivered and closed sender requests with live progress without d
             location: project,
             pinned: false,
             status: state,
+            ...observed,
             requests: [
               { request: 'pending', status: progress },
               { request: 'closed', status: 'completed' },
@@ -427,7 +403,7 @@ test('merges undelivered and closed sender requests with live progress without d
         { _tag: 'InputAccepted', inputId: request, runId },
       ])
 
-      expect(yield* trackThreadRun(database, target, status)).toEqual(
+      expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toEqual(
         expected('Running', 'running'),
       )
 
@@ -444,7 +420,7 @@ test('a parked wait counts as live and a compressed wait result ends it without 
       const runId = RunId.make('waiting')
       const toolCallId = ToolCallId.make('collect')
       const status = call('thread_status', { threads: [target] })
-      const row = { id: target, location: project, pinned: false, requests: [] }
+      const row = { id: target, location: project, pinned: false, requests: [], ...observed }
 
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: InputId.make('task'), runId },
@@ -477,82 +453,60 @@ test('a parked wait counts as live and a compressed wait result ends it without 
     }),
   ))
 
-test('requires management and every affected group member before editing or publishing', () =>
+test('edits only groups of its own project and publishes every affected thread', () =>
   run(
     Effect.gen(function* () {
-      const { call, project, coordination, manage, changes } = yield* fixture
-      const create = { action: 'create', name: 'Proposed', threads: [target] }
+      const { call, source, coordination, collaborate, changes, project } = yield* fixture
+      const inboxes = [yield* changes.subscribe(source), yield* changes.subscribe(target)]
+      const create = { action: 'create', name: 'Client', threads: [source, target] }
+
+      expect(
+        yield* Effect.flip(call('group_threads', { ...create, threads: [target, peer] })),
+      ).toMatchObject(denied)
+
+      yield* collaborate(false)
 
       expect(yield* Effect.flip(call('group_threads', create))).toMatchObject(denied)
 
-      const { groups } = yield* coordination.group({
-        ...create,
-        action: 'create',
-        project,
-        threads: [target, peer],
+      yield* collaborate(true)
+
+      yield* call('group_threads', create)
+
+      for (const inbox of inboxes) {
+        expect(yield* inbox.take.pipe(Effect.timeout('5 seconds'))).toEqual(
+          new Set(['Interactive']),
+        )
+      }
+
+      const { groups } = yield* coordination.get(project)
+
+      expect(groups).toMatchObject([{ name: 'Client', threads: [source, target].toSorted() }])
+
+      yield* call('group_threads', {
+        action: 'ungroup',
+        group: groups[0]?.id ?? 'missing',
+        threads: [source, target],
       })
-
-      const group = groups[0]?.id ?? 'missing'
-
-      yield* coordination.set(manage)
-
-      const ungroup = { action: 'ungroup', group, threads: [target, peer] }
-      const rename = { action: 'rename', group, name: 'Changed' }
-      const move = { ...create, expectedMemberships: [{ thread: target, group }] }
-
-      expect(yield* Effect.flip(call('group_threads', move))).toMatchObject(denied)
-      expect(yield* Effect.flip(call('group_threads', rename))).toMatchObject(denied)
-      expect(yield* Effect.flip(call('group_threads', ungroup))).toMatchObject(denied)
-
-      expect((yield* coordination.get(project)).groups).toEqual(groups)
-
-      yield* coordination.set({
-        project,
-        change: { _tag: 'Recipient', thread: peer, checked: true },
-      })
-
-      const watcher = yield* changes.subscribeWorkspace(() => false)
-
-      yield* call('group_threads', rename)
-
-      expect(yield* watcher.take).toEqual(new Set(['Interactive']))
-
-      expect((yield* coordination.get(project)).groups).toMatchObject([
-        { id: group, name: 'Changed' },
-      ])
-
-      expect(
-        yield* Effect.flip(call('group_threads', { action: 'ungroup', group, threads: [target] })),
-      ).toMatchObject(denied)
-
-      yield* call('group_threads', ungroup)
 
       expect((yield* coordination.get(project)).groups).toEqual([])
     }),
   ))
 
 test.each([{ action: 'rename', title: 'Client update' }, { action: 'pin' }])(
-  'refuses to $action when management is revoked just before the write',
+  'refuses to $action when collaboration is turned off just before the write',
   (edit) =>
     run(
       Effect.gen(function* () {
         const revoked = yield* Deferred.make<Effect.Effect<void>>()
 
-        const { call, manage, coordination, database } = yield* manageable(
+        const { call, collaborate, database, authority } = yield* manageable(
           Effect.flatten(Deferred.await(revoked)),
         )
 
-        yield* coordination.set(manage)
-
-        yield* Deferred.succeed(
-          revoked,
-          coordination
-            .set({ ...manage, change: { ...manage.change, checked: false } })
-            .pipe(Effect.orDie, Effect.asVoid),
-        )
+        yield* Deferred.succeed(revoked, collaborate(false))
 
         const read = WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
-          Effect.provide(localWorkspace(database)),
+          Effect.provide(localWorkspace(database, authority)),
         )
 
         const before = yield* read
@@ -566,12 +520,10 @@ test.each([{ action: 'rename', title: 'Client update' }, { action: 'pin' }])(
     ),
 )
 
-test('refuses an archive when management is revoked while waiting for worktree access', () =>
+test('refuses an archive when collaboration is turned off while waiting for worktree access', () =>
   run(
     Effect.gen(function* () {
-      const { call, manage, coordination, changes, threads, worktrees, archiving } = yield* fixture
-
-      yield* coordination.set(manage)
+      const { call, collaborate, changes, threads, worktrees, archiving } = yield* fixture
 
       const pending = yield* worktrees.shared(
         Effect.gen(function* () {
@@ -582,7 +534,7 @@ test('refuses an archive when management is revoked while waiting for worktree a
 
           yield* Deferred.await(archiving)
 
-          yield* coordination.set({ ...manage, change: { ...manage.change, checked: false } })
+          yield* collaborate(false)
 
           return archive
         }),
@@ -594,21 +546,17 @@ test('refuses an archive when management is revoked while waiting for worktree a
     }),
   ))
 
-test('organizes only eligible peers under a current grant and publishes confirmed archive', () =>
+test('organizes only threads of the same project and publishes confirmed archive', () =>
   run(
     Effect.gen(function* () {
-      const { call, manage, coordination, changes, database } = yield* fixture
+      const { call, changes, database, authority } = yield* fixture
 
       const pin = call('organize_thread', { action: 'pin', thread: target })
-
-      expect(yield* Effect.flip(pin)).toMatchObject(denied)
-
-      yield* coordination.set(manage)
 
       yield* call('organize_thread', { action: 'rename', thread: target, title: 'Client update' })
 
       const detail = yield* WorkspaceReader.use((reader) => reader.GetThread({ id: target })).pipe(
-        Effect.provide(localWorkspace(database)),
+        Effect.provide(localWorkspace(database, authority)),
       )
 
       expect(detail.title).toBe('Client update')
@@ -638,12 +586,8 @@ test('organizes only eligible peers under a current grant and publishes confirme
 test('restricts lifecycle tools to permitted targets, actions and explicit observations', () =>
   run(
     Effect.gen(function* () {
-      const { call, coordination, manage } = yield* fixture
+      const { call } = yield* fixture
       const complete = { thread: target, action: 'complete', sequence: 0, revision: null }
-
-      expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
-
-      yield* coordination.set(manage)
 
       for (const args of [
         { ...complete, thread: peer },
@@ -670,12 +614,10 @@ test('restricts lifecycle tools to permitted targets, actions and explicit obser
 test('completes and reopens only with the observed event sequence and lifecycle revision', () =>
   run(
     Effect.gen(function* () {
-      const { call, changes, coordination, manage, project, store } = yield* fixture
+      const { call, changes, project, store } = yield* fixture
       const row = { id: target, location: project, pinned: false, status: 'Idle' }
       const active = { ...row, lifecycle: 'Active', canComplete: true, canReopen: false }
       const complete = { thread: target, action: 'complete', sequence: 0, revision: null }
-
-      yield* coordination.set(manage)
 
       expect(yield* call('threads', {})).toEqual({
         threads: [{ ...active, revision: null, sequence: 0 }],
@@ -756,13 +698,16 @@ test('completes and reopens only with the observed event sequence and lifecycle 
     }),
   ))
 
-test('filters permitted groups and live status before limiting and protects unseen results', () =>
+test('filters by group and live status before limiting and protects unseen results', () =>
   run(
     Effect.gen(function* () {
-      const { call, coordination, manage, project, store } = yield* fixture
+      const { call, create, coordination, project, store } = yield* fixture
       const runId = RunId.make('unseen')
+      const colleague = ThreadId.make('colleague')
 
-      yield* store.appendBatch(peer, [
+      yield* create(colleague)
+
+      yield* store.appendBatch(colleague, [
         { _tag: 'InputAccepted', inputId: InputId.make('private'), runId },
         { _tag: 'RunEnded', runId },
       ])
@@ -770,28 +715,19 @@ test('filters permitted groups and live status before limiting and protects unse
       const { groups } = yield* coordination.group({
         project,
         action: 'create',
-        threads: [peer],
-        name: 'Private group',
+        threads: [colleague],
+        name: 'API',
       })
 
       const group = groups[0]?.id ?? 'missing'
       const filtered = call('threads', { group, status: 'Done', lifecycle: 'Active' })
 
-      yield* coordination.set(manage)
-
-      expect(yield* filtered).toEqual({ threads: [] })
-
-      yield* coordination.set({
-        project,
-        change: { _tag: 'Recipient', thread: peer, checked: true },
-      })
-
       const unseen = {
-        id: peer,
+        id: colleague,
         location: project,
         pinned: false,
         status: 'Done',
-        group: { id: group },
+        group: { id: group, name: 'API' },
         lifecycle: 'Active',
         sequence: 2,
         revision: null,
@@ -804,19 +740,9 @@ test('filters permitted groups and live status before limiting and protects unse
       expect(yield* call('threads', { group: null, status: 'Done' })).toEqual({ threads: [] })
       expect(yield* call('threads', { group, status: 'Idle' })).toEqual({ threads: [] })
 
-      const complete = { thread: peer, action: 'complete', sequence: 2, revision: null }
+      const complete = { thread: colleague, action: 'complete', sequence: 2, revision: null }
 
       expect(yield* Effect.flip(call('organize_thread', complete))).toMatchObject(denied)
       expect(yield* filtered).toEqual({ threads: [unseen] })
-
-      yield* coordination.set({ ...manage, change: { ...manage.change, checked: false } })
-
-      expect(yield* filtered).toEqual({ threads: [] })
-
-      expect(yield* call('threads', { group })).toEqual({
-        threads: [
-          { id: peer, location: project, pinned: false, status: 'Done', group: { id: group } },
-        ],
-      })
     }),
   ))

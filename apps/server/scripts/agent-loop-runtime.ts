@@ -1,6 +1,7 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadAuthority, ThreadOwner } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, FileSystem, Option } from 'effect'
 
 import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-runtime.ts'
@@ -38,12 +39,13 @@ export const withCellWorker =
 
 export type TurnServices = {
   readonly database: string
+  readonly authority: ThreadAuthority
   readonly home: string
   readonly environment: Effect.Success<ReturnType<typeof makeThreadEnvironment>>
 }
 
 export const runTurn = (
-  { database, home, environment }: TurnServices,
+  { database, authority, home, environment }: TurnServices,
   threadId: ThreadId,
   text: string,
   mark: (name: string) => void,
@@ -60,7 +62,7 @@ export const runTurn = (
       accepted: Deferred.makeUnsafe<InputId, WorkspaceError>(),
     }
 
-    const own = Effect.gen(function* () {
+    const own = Effect.fnUntraced(function* (owner: ThreadOwner) {
       mark('thread_locked')
 
       const found = yield* storedThread(database, threadId)
@@ -77,17 +79,15 @@ export const runTurn = (
 
       const run = runAttempt(database, fs, home)(attempt, found.value)
 
-      yield* environment.locks.trackThreadRun(
-        database,
-        threadId,
+      yield* owner.trackRun(
         Effect.andThen(
           Effect.sync(() => mark('run_tracked')),
           run,
         ).pipe(Effect.provideContext(context)),
       )
-    }).pipe(Effect.scoped)
+    }, Effect.scoped)
 
-    yield* environment.locks.withThreadLock(database, threadId, own).pipe(attemptReads(attempt))
+    yield* authority.withOwnership(threadId, own).pipe(attemptReads(attempt))
 
     return yield* Deferred.await(attempt.accepted)
   })

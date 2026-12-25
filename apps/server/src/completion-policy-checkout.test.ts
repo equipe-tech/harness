@@ -51,14 +51,7 @@ test.each(cases)('never runs a Git filter configured $title', ({ key, nested, co
 
       const { policies } = yield* open(id)
 
-      const draft = {
-        ...(yield* policies.get(null)),
-        policy: { inactivityDays: 1, merged: false, suggestClosed: false },
-      }
-
-      yield* policies.preview(draft)
-
-      yield* policies.set(draft)
+      yield* policies.update({ field: 'inactivityDays', value: 1 })
 
       expect(yield* policies.sweep()).toHaveLength(completed)
       expect(yield* fs.exists(marker)).toBe(false)

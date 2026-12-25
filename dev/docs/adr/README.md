@@ -92,7 +92,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0084](0084-share-connections-for-thread-locks.md) | Share connections for thread locks | Superseded by [0087](0087-size-thread-lock-groups-at-runtime.md) |
 | [0085](0085-confirm-local-run-activity.md) | Confirm local run activity | Accepted |
 | [0086](0086-locate-tool-sources-in-run-checkpoints.md) | Locate tool sources in run checkpoints | Accepted |
-| [0087](0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Accepted |
+| [0087](0087-size-thread-lock-groups-at-runtime.md) | Size thread lock groups at runtime | Superseded by [0114](0114-scope-thread-authority-to-the-local-server.md) |
 | [0088](0088-preserve-worker-answers-during-command-session-recovery.md) | Preserve worker answers during command session recovery | Accepted |
 | [0089](0089-compress-large-tool-results.md) | Compress large tool results | Accepted |
 | [0090](0090-keep-replay-checkpoints-small.md) | Keep replay checkpoints small | Accepted |
@@ -118,6 +118,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0110](0110-reset-pooled-cell-vms-in-place.md) | Reset pooled cell VMs in place | Accepted |
 | [0111](0111-read-only-the-changed-workspace-rows.md) | Read only the changed workspace rows | Accepted |
 | [0112](0112-send-a-large-thread-in-parts.md) | Send a large thread in parts | Accepted |
+| [0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) | Limit thread coordination by rules instead of grants | Accepted |
+| [0114](0114-scope-thread-authority-to-the-local-server.md) | Scope thread authority to the local server | Accepted |
 | [0115](0115-repeat-the-live-claude-prefix-on-import.md) | Repeat the live Claude prefix when a new process imports the history | Accepted |
 
 ## When to write an ADR

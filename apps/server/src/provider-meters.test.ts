@@ -16,6 +16,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   workToolServices,
+  makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Fiber, FileSystem, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -109,7 +110,12 @@ test('revisions select the latest saved binding and ignore unrelated unreadable 
     )
 
     const reader = yield* WorkspaceReader.pipe(
-      Effect.provide(localWorkspace(filename, catalog, { ...noMeterSources, accounts })),
+      Effect.provide(
+        localWorkspace(filename, yield* makeThreadAuthority, catalog, {
+          ...noMeterSources,
+          accounts,
+        }),
+      ),
     )
 
     return yield* Effect.all([reader.revision(codex), reader.revision(claude)])
@@ -193,7 +199,7 @@ test('runs and reads threads and New Chat when optional quota storage fails', as
 
     const tools = yield* runtimeToolDefinitions(database, models)
 
-    const workspace = localWorkspace(database, catalog, {
+    const workspace = localWorkspace(database, yield* makeThreadAuthority, catalog, {
       models,
       tools,
       accounts: Effect.succeed([{ provider: 'Codex', id: 'acct-fixture', label: 'acct-fixture' }]),
@@ -233,7 +239,7 @@ test('clears the last emitted quota at reset without a new thread event', async 
 
     let reads = 0
 
-    const workspace = localWorkspace(database, catalog, {
+    const workspace = localWorkspace(database, yield* makeThreadAuthority, catalog, {
       models: [],
       tools: noMeterSources.tools,
       accounts: Effect.sync(() =>
@@ -306,7 +312,11 @@ const quotaScenario = Effect.gen(function* () {
   const server = yield* serveWorkspace({
     port: 0,
     token: access,
-    workspace: localWorkspace(database, catalog, { models, tools, accounts }),
+    workspace: localWorkspace(database, yield* makeThreadAuthority, catalog, {
+      models,
+      tools,
+      accounts,
+    }),
     folders: localProjectFolders(models, () => accounts).pipe(
       Layer.provide([catalog, BunServices.layer]),
     ),

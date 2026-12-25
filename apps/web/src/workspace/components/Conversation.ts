@@ -21,7 +21,6 @@ import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
-import type { ThreadLinks } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -32,6 +31,9 @@ import { ModelContinued } from './ModelContinued.ts'
 import { runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
+import { streamingReply } from './StreamingReply.ts'
+import { ThreadTargets } from './ThreadLink.ts'
+import type { PickThread, ThreadLinks } from './ThreadLink.ts'
 import { usageSummary } from './UsageMeter.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
@@ -95,13 +97,14 @@ const assistantMessage = <M>(
   thread: ThreadId,
   sentAt: number | null,
   slot: number,
+  pick?: PickThread<M>,
 ) =>
   h.div
     .key(String(entry.sequence))
     .class('message message-assistant')
     .attrs({ 'aria-label': entry.role, 'data-entry': String(entry.sequence) })
     .children(
-      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot),
+      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot, 'Thread', pick),
       h.div.class('message-actions').children(
         entry.runUsage && usageSummary(h, entry.runUsage),
         sentAt !== null && messageTime(h, sentAt),
@@ -127,13 +130,13 @@ const messageView = <M>(
   const sentAt = entry === first ? null : entry.sentAt
 
   if (entry._tag === 'ThreadRequest' || entry.role === 'Agent') {
-    return agentMessage(h, entry, sentAt, participants.links)
+    return agentMessage(h, entry, thread.id, sentAt, participants.links, entry === first)
   }
 
   if (entry.role === 'Assistant') {
     const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
 
-    return h.lazy(assistantMessage<M>, entry, thread.id, sentAt, slot)
+    return h.lazy(assistantMessage<M>, entry, thread.id, sentAt, slot, participants.links?.pick)
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
@@ -252,13 +255,6 @@ const entriesView = <M>(
     return row
   })
 
-const streamingView = <M>(h: Html.H<M>, thread: ThreadDetail) =>
-  thread.streaming &&
-  messageMarkdown(h, thread.id, 'streaming', thread.streaming, replySlots(thread.timeline).next)
-    .key('streaming')
-    .class('message message-assistant')
-    .attrs({ 'aria-label': 'Assistant', 'aria-busy': 'true' })
-
 const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay) =>
   thread.status === 'Running' &&
   WorkingLine(h, {
@@ -353,10 +349,11 @@ const tailView = <M>(
   notice: string | undefined,
   stopped: string | undefined,
   retry: StopRetry<M> | undefined,
+  reply: ReturnType<typeof streamingReply<M>> | undefined,
 ) => [
   display === 'Zen'
     ? notice !== undefined && h.p.key('run-notice').class('workspace-notice').children(notice)
-    : streamingView(h, thread),
+    : reply,
   workingView(h, thread, display),
   stopped !== undefined && unrecordedStopView(h, stopped, retry),
   missingCancellation(h, thread, retry),
@@ -379,6 +376,7 @@ const contentView = <M>(
   display: WorkDisplay,
   pending: Pending | undefined,
   retry: StopRetry<M> | undefined,
+  reply: ReturnType<typeof streamingReply<M>> | undefined,
   { first, history, latest, sequence }: Pages,
 ) => {
   const content = h.div.class('timeline-content')
@@ -390,7 +388,7 @@ const contentView = <M>(
   }
 
   const tail = [
-    ...tailView(h, thread, display, notice, stopped, retry),
+    ...tailView(h, thread, display, notice, stopped, retry, reply),
     pending !== undefined && pendingBubble(h, pending.text),
   ]
 
@@ -453,12 +451,25 @@ export const conversation = <M>(
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
   } = {},
-) =>
-  RunFolds(h, {
+) => {
+  const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
+
+  return RunFolds(h, {
     key: thread.id,
     view: ({ folds: { choices } }) => {
       const pages = conversationPages(thread, workDisplay, choices)
-      const content = contentView(h, thread, { workers, links }, workDisplay, pending, retry, pages)
+
+      const content = contentView(
+        h,
+        thread,
+        { workers, links },
+        workDisplay,
+        pending,
+        retry,
+        reply,
+        pages,
+      )
+
       const request = markRead ? viewedThreadRead(thread, summary) : undefined
 
       const messages = PromptFolds(h, {
@@ -466,7 +477,13 @@ export const conversation = <M>(
         view: () => (request ? content.onMount(AcknowledgeThreadRead(request)) : content),
       })
 
-      const blocks = CodeWraps(h, { key: thread.id, view: () => messages })
+      const targets = ThreadTargets(h, {
+        key: thread.id,
+        props: { from: links?.from ?? thread.id, threads: links?.threads ?? {} },
+        view: () => messages,
+      })
+
+      const blocks = CodeWraps(h, { key: thread.id, view: () => targets })
 
       return h.section
         .key(thread.id)
@@ -477,3 +494,4 @@ export const conversation = <M>(
         .children(WorkViews(h, { key: thread.id, view: () => blocks }))
     },
   })
+}
