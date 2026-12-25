@@ -186,7 +186,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
       { ...background, inputId: withdrawn },
       { _tag: 'InputWithdrawn', inputId: withdrawn },
       background,
-      { ...background, inputId: InputId.make('legacy'), background: true },
+      { ...background, inputId: InputId.make('second') },
       { ...followUp, inputId: InputId.make('continue'), continuation: true },
       { ...followUp, inputId: InputId.make('message'), text: 'Next task' },
     ])
@@ -208,7 +208,7 @@ test('archive withdraws only pending background follow-ups before immediate unar
   expect(events.filter((event) => event._tag === 'InputWithdrawn')).toMatchObject([
     { inputId: 'withdrawn' },
     { inputId: 'background' },
-    { inputId: 'legacy' },
+    { inputId: 'second' },
   ])
 })
 
