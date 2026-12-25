@@ -298,6 +298,24 @@ test('rejects a move whose symlink destination would be left dangling', () =>
     expect(await readlink(join(cwd, 'destination'))).toBe('source')
   }))
 
+test('names the file line when a patch gives only the start of it', () =>
+  withWorkspace(async (cwd) => {
+    await writeFile(join(cwd, 'notes.md'), '# Notes\n\nThe store keeps rows for 10 days.\n')
+
+    const result = await applyBody(
+      '*** Update File: notes.md\n@@\n # Notes\n \n-The store keeps rows\n+The store drops rows',
+      cwd,
+    )
+
+    expect(result).toMatchObject({
+      failure: {
+        message: expect.stringContaining(
+          'Line 3 of the file is longer than this patch line: "The store keeps rows".',
+        ),
+      },
+    })
+  }))
+
 test('follows a directory symlink before resolving its parent component', () =>
   withWorkspace(async (cwd) => {
     await mkdir(join(cwd, 'nested', 'deep'), { recursive: true })
