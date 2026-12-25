@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
-import { assignShards, durationsPath, parseDurations, parsePlan } from './shards.ts'
+import { assignShards, readDurations } from './shards.ts'
 import { runUnpassedTests } from './test-passes.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -54,52 +54,21 @@ export const withBundledWorkers = async <A>(
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
 
-const plannedShardFiles = async (planPath: string, index: string) => {
-  const files = parsePlan(await Bun.file(planPath).text()).get(index)
-
-  if (files === undefined || files.length === 0) {
-    throw new Error(`No files planned for shard ${index}`)
-  }
-
-  return files
-}
-
-const plannedSelectionFiles = async (planPath: string, suite: Suite) => {
-  const planFile = Bun.file(join(dirname(planPath), 'plan.json'))
-
-  if (!(await planFile.exists())) {
-    return undefined
-  }
-
-  return parsePlan(await planFile.text()).get(suite)
-}
-
-const readDurations = async () => {
-  const file = Bun.file(durationsPath)
-
-  return (await file.exists()) ? parseDurations(await file.text()) : new Map<string, number>()
-}
-
-const runSuite = async (
-  suite: Suite,
-  index = '1',
-  total = '1',
-  planPath?: string,
-): Promise<number> => {
-  const planned = planPath === undefined ? undefined : await plannedSelectionFiles(planPath, suite)
-
+const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
   const base = process.env.SELECT_BASE_SHA
 
-  const selection =
-    planned === undefined
-      ? selectTests(suite, base === undefined || base === '' ? undefined : changedSince(base))
-      : { mode: 'planned', reason: 'from plan.json', files: planned }
+  const selection = selectTests(
+    suite,
+    base === undefined || base === '' ? undefined : changedSince(base),
+  )
 
-  const assigned =
-    planPath === undefined
-      ? (assignShards(selection.files, await readDurations(), Number(total))[Number(index) - 1] ??
-        [])
-      : await plannedShardFiles(planPath, index)
+  const assigned = assignShards(selection.files, await readDurations(), Number(total))[
+    Number(index) - 1
+  ]
+
+  if (assigned === undefined) {
+    throw new Error(`Shard ${index} is outside 1..${total}`)
+  }
 
   const output = join(root, 'test-results', `${suite}-${index}`)
   const report = join(output, 'report.xml')
@@ -173,10 +142,10 @@ const runAll = (): Promise<number> =>
 
 if (import.meta.main) {
   const args = process.argv.slice(2)
-  const [first, index, total, planPath] = args
+  const [first, index, total] = args
 
   process.exitCode = isSuite(first)
-    ? await runSuite(first, index, total, planPath)
+    ? await runSuite(first, index, total)
     : args.length === 0
       ? await runAll()
       : await runDirect(args)

@@ -46,6 +46,7 @@ type Step =
   | 'inCi'
   | 'fresh'
   | 'importEdited'
+  | 'stylesheetEdited'
   | 'configEdited'
   | 'unrecorded'
 
@@ -69,6 +70,7 @@ beforeAll(async () => {
     Bun.write(join(directory, 'scripts/ci/test-passes-driver.ts'), driver),
     Bun.write(join(directory, '.gitignore'), '.cache\nnode_modules\n*.log\n'),
     Bun.write(join(directory, 'bunfig.toml'), '[test]\n'),
+    Bun.write(join(directory, 'apps/web/src/base.css'), '.a {}\n'),
     Bun.write(join(directory, 'packages/demo/src/value.ts'), 'export const value = 1\n'),
     Bun.write(join(directory, alpha), "import './value.ts'\n"),
     Bun.write(join(directory, beta), "import 'bun:test'\n"),
@@ -96,6 +98,10 @@ beforeAll(async () => {
 
   const importEdited = await runTests(0)
 
+  await appendFile(join(directory, 'apps/web/src/base.css'), '.b {}\n')
+
+  const stylesheetEdited = await runTests(0)
+
   await appendFile(join(directory, 'bunfig.toml'), 'smol = true\n')
 
   const configEdited = await runTests(0)
@@ -106,7 +112,17 @@ beforeAll(async () => {
 
   const unrecorded = await runTests(0)
 
-  outcomes = { failed, passed, repeated, inCi, fresh, importEdited, configEdited, unrecorded }
+  outcomes = {
+    failed,
+    passed,
+    repeated,
+    inCi,
+    fresh,
+    importEdited,
+    stylesheetEdited,
+    configEdited,
+    unrecorded,
+  }
 })
 
 afterAll(() => rm(directory, { recursive: true, force: true }))
@@ -116,6 +132,7 @@ test('skips a passing test file until its imports or the suite configuration cha
     passed: { exitCode: 0, ran: [alpha, beta] },
     repeated: { exitCode: 0, ran: [] },
     importEdited: { exitCode: 0, ran: [alpha] },
+    stylesheetEdited: { exitCode: 0, ran: [alpha, beta] },
     configEdited: { exitCode: 0, ran: [alpha, beta] },
   })
 })

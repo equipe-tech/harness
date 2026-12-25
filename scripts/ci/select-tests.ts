@@ -9,6 +9,7 @@ export const allSuites: ReadonlyArray<Suite> = ['core', 'browser']
 type FileRule = {
   readonly pattern: RegExp
   readonly suites: ReadonlyArray<Suite>
+  readonly coreReader?: string
   readonly why: string
 }
 
@@ -34,7 +35,7 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'the workflow that runs the tests',
   },
   {
-    pattern: /^scripts\/ci\/(?:budget|plan|run-tests|select-tests|shards|test-passes|within)\.ts$/u,
+    pattern: /^scripts\/ci\/(?:budget|run-tests|select-tests|shards|test-passes|within)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -55,7 +56,8 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern: /^apps\/web\/src\/.+\.css$/u,
-    suites: allSuites,
+    suites: ['browser'],
+    coreReader: 'apps/server/src/web-assets.ts',
     why: 'web stylesheets used by browser tests and server assets',
   },
   {
@@ -336,13 +338,15 @@ export const reachableFrom = (entries: ReadonlyArray<string>) => {
 }
 
 export const suiteInputs = (suite: Suite, paths: ReadonlyArray<string>): ReadonlyArray<string> =>
-  paths.filter(
-    (path) =>
-      fileRules.find(({ pattern }) => pattern.test(path))?.suites.includes(suite) ??
-      !isWorkspaceModule(path),
-  )
+  paths.filter((path) => {
+    const rule = fileRules.find(({ pattern }) => pattern.test(path))
 
-export type Selection = {
+    return rule === undefined
+      ? !isWorkspaceModule(path)
+      : rule.suites.includes(suite) || (suite === 'core' && rule.coreReader !== undefined)
+  })
+
+type Selection = {
   readonly mode: 'all' | 'selected'
   readonly reason: string
   readonly files: ReadonlyArray<string>
@@ -369,6 +373,8 @@ export const selectTests = (
     if (rule !== undefined) {
       if (rule.suites.includes(suite)) {
         suiteTriggers.push(`${path} (${rule.why})`)
+      } else if (suite === 'core' && rule.coreReader !== undefined) {
+        moduleChanges.push(rule.coreReader)
       } else {
         ignored.push(path)
       }
