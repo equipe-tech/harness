@@ -148,6 +148,9 @@ export const storageReport = (context: StorageContext) =>
       ...policy,
       entries: [...entries, ...extra],
       events: yield* storage.events,
-      freeBytes: yield* Effect.orElseSucceed(diskFree(volume), () => null),
+      freeBytes: yield* diskFree(volume).pipe(
+        Effect.map((bytes) => (Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null)),
+        Effect.orElseSucceed(() => null),
+      ),
     } satisfies StorageReport
   }).pipe(Effect.mapError(unavailable))
