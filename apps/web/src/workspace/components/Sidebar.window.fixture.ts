@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
 import { BrowserHost, Html } from 'effect/ui/html'
@@ -92,8 +92,8 @@ const Fixture = Html.component({
   view: (h, model) => h.div.class('shell').children(navigation(h, queries, model)),
 })
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(Fixture, {}, document.body)
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer), Effect.runFork)
+BrowserHost.mount(Fixture, {}, document.body).pipe(
+  Layer.provide(FetchHttpClient.layer),
+  Layer.launch,
+  Effect.runFork,
+)

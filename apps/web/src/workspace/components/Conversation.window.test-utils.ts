@@ -10,6 +10,11 @@ export const pickTurn = (index: number) => `void (() => {
 
 export const currentTurn = `document.querySelector('.turn-prompt')?.textContent`
 
+export const alignedTurn = (turn: string) => `((turn) => turn && Math.abs(
+  turn.getBoundingClientRect().top - document.querySelector('.timeline').getBoundingClientRect().top -
+  parseFloat(getComputedStyle(turn).scrollMarginBlockStart)
+) < 1)(${turn})`
+
 export const conversationBrowser = () =>
   serveBrowserFixture(import.meta.resolve('./Conversation.window.fixture.ts'), {
     stylesheets: ['tokens', 'styles'],
