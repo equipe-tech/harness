@@ -16,9 +16,8 @@ import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadExecutionLayer } from './thread-execution.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
+import { commit } from './worktree-placement.fixture.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
-
-const commit = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit']
 
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
