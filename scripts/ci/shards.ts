@@ -2,7 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export const durationsPath = join(import.meta.dirname, 'test-durations.json')
+const durationsPath = join(import.meta.dirname, 'test-durations.json')
 
 type Durations = ReadonlyMap<string, number>
 
@@ -36,6 +36,8 @@ export const parseDurations = (text: string): Durations => {
 
   return durations
 }
+
+export const readDurations = async () => parseDurations(await readFile(durationsPath, 'utf8'))
 
 const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0)
 
@@ -130,9 +132,7 @@ const usage = 'Usage: shards.ts prove <results> <index> <total> | record <direct
 const prove = async (results: string, index: string, total: string) => {
   const selection = lines(await readFile(join(results, 'selection.txt'), 'utf8'))
 
-  const durations = parseDurations(await readFile(durationsPath, 'utf8'))
-
-  const assigned = assignShards(selection, durations, Number(total))[Number(index) - 1]
+  const assigned = assignShards(selection, await readDurations(), Number(total))[Number(index) - 1]
 
   if (assigned === undefined) {
     throw new Error(`Shard ${index} is outside 1..${total}`)
@@ -155,6 +155,13 @@ const prove = async (results: string, index: string, total: string) => {
 
 const record = async (directory: string) => {
   const recorded = new Map<string, number>()
+  const selected = new Set<string>()
+
+  for await (const path of new Bun.Glob('**/selection.txt').scan({ cwd: directory })) {
+    for (const file of lines(await readFile(join(directory, path), 'utf8'))) {
+      selected.add(file)
+    }
+  }
 
   for await (const path of new Bun.Glob('**/report.xml').scan({ cwd: directory })) {
     for (const [file, duration] of durationsOfReport(
@@ -166,6 +173,12 @@ const record = async (directory: string) => {
 
   if (recorded.size === 0) {
     throw new Error(`No shard reports under ${directory}`)
+  }
+
+  const missing = [...selected].filter((file) => !recorded.has(file))
+
+  if (missing.length > 0) {
+    throw new Error(`The shard reports under ${directory} miss:\n${missing.join('\n')}`)
   }
 
   await writeFile(

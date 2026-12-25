@@ -40,7 +40,7 @@ test('gives every planned shard a file even when recorded durations are zero', (
 const reportOf = (...files: ReadonlyArray<string>) =>
   `<testsuites>${files.map((file) => `<testcase file="${file}" />`).join('')}</testsuites>`
 
-const prove = async (index: string, report: string | undefined) => {
+const prove = async (index: string, report: string | undefined, total = '2') => {
   const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
 
   try {
@@ -51,7 +51,7 @@ const prove = async (index: string, report: string | undefined) => {
     }
 
     const child = Bun.spawn(
-      [process.execPath, 'scripts/ci/shards.ts', 'prove', directory, index, '2'],
+      [process.execPath, 'scripts/ci/shards.ts', 'prove', directory, index, total],
       { stdout: 'pipe', stderr: 'pipe' },
     )
 
@@ -76,11 +76,12 @@ describe('shards prove', () => {
       prove('2', reportOf('y.test.ts')),
       prove('1', reportOf('x.test.ts')),
       prove('1', undefined),
+      prove('4', undefined, '4'),
     ])
   })
 
   test('accepts a shard only when its report covers every file assigned to it', () => {
-    const [complete, neighbor, partial, absent] = results
+    const [complete, neighbor, partial, absent, idle] = results
 
     expect(complete).toMatchObject({
       exitCode: 0,
@@ -92,5 +93,40 @@ describe('shards prove', () => {
     expect(partial?.stderr).toContain('Shard 1/2 did not run:\nz.test.ts')
     expect(absent?.exitCode).toBe(1)
     expect(absent?.stderr).toContain('Shard 1/2 did not run:\nx.test.ts\nz.test.ts')
+
+    expect(idle).toMatchObject({ exitCode: 0, stdout: 'Shard 4/4 ran all 0 assigned files.\n' })
+  })
+})
+
+describe('shards record', () => {
+  let result = { exitCode: 0, stderr: '' }
+
+  beforeAll(async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'harness-shards-'))
+
+    try {
+      await writeFile(join(directory, 'selection.txt'), 'x.test.ts\ny.test.ts\n')
+
+      await writeFile(
+        join(directory, 'report.xml'),
+        '<testsuites><testsuite file="x.test.ts" time="1.5"></testsuite></testsuites>',
+      )
+
+      const child = Bun.spawn([process.execPath, 'scripts/ci/shards.ts', 'record', directory], {
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
+
+      const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
+
+      result = { exitCode, stderr }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('refuses to record durations when a downloaded shard is missing', () => {
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('miss:\ny.test.ts')
   })
 })

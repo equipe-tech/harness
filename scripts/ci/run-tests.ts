@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 
 import { changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
-import { assignShards, durationsPath, parseDurations } from './shards.ts'
+import { assignShards, readDurations } from './shards.ts'
 
 const root = resolve(import.meta.dirname, '../..')
 const agentLoop = join(root, 'packages/agent-loop/src')
@@ -52,12 +52,6 @@ export const withBundledWorkers = async <A>(
 
 const isSuite = (value: string | undefined): value is Suite =>
   value === 'core' || value === 'browser'
-
-const readDurations = async () => {
-  const file = Bun.file(durationsPath)
-
-  return (await file.exists()) ? parseDurations(await file.text()) : new Map<string, number>()
-}
 
 const runSuite = async (suite: Suite, index = '1', total = '1'): Promise<number> => {
   const base = process.env.SELECT_BASE_SHA

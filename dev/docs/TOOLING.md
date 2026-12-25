@@ -201,14 +201,15 @@ The [recording reader](../scripts/code-mode-recording.ts) opens the named databa
 [CI](../../.github/workflows/ci.yml) runs on pull requests, merge groups, pushes to `next`, a daily schedule, and manual dispatch.
 `Verify` (`bun run verify`), six `core` shards, and two `browser` shards start together. No job waits for a plan.
 Each shard runs [`scripts/ci/run-tests.ts`](../../scripts/ci/run-tests.ts), which selects the test files and takes its share by the per-file durations in [`scripts/ci/test-durations.json`](../../scripts/ci/test-durations.json). Every shard reads the same commit, so all shards compute the same split.
-On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files ends after setup.
+On pull requests, `SELECT_BASE_SHA=HEAD^1` selects only the test files reached by the changed files through [`scripts/ci/select-tests.ts`](../../scripts/ci/select-tests.ts) (fail-closed on unrecognized files and global inputs). A shard without files runs no tests, but still writes its selection, proves its empty share, uploads its artifact, and checks its budgets.
 On merge groups, pushes to `next`, and scheduled runs, `SELECT_BASE_SHA` is empty so every test file runs.
 Each shard then runs `shards.ts prove`, which fails when its report misses an assigned file. `Required validation` only checks that every job succeeded.
-A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run:
+A file without a recorded duration counts as the median. When the shards drift apart, refresh the durations from a green full run. `record` refuses a download that misses a selected file:
 
 ```sh
-gh run download <run id> --pattern 'tests-*' --dir /tmp/harness-tests
-bun scripts/ci/shards.ts record /tmp/harness-tests
+reports=$(mktemp -d) &&
+  gh run download <run id> --pattern 'tests-*' --dir "$reports" &&
+  bun scripts/ci/shards.ts record "$reports"
 ```
 
 The `next` ruleset requires a pull request, `Required validation`, and `Secret scan`, and merges through the merge queue.
