@@ -34,7 +34,11 @@ const completedOutput = (outcome: ToolOutcome | undefined) => {
       ? content.output
       : content
 
-  return text(output).slice(0, outputLimit)
+  const printed = text(output)
+
+  return printed.length <= outputLimit
+    ? printed
+    : `${printed.slice(0, outputLimit / 2)}\n[...]\n${printed.slice(-outputLimit / 2)}`
 }
 
 const outcomes = (events: ReadonlyArray<ThreadEvent>) =>

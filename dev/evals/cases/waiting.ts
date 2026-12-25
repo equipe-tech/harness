@@ -5,7 +5,7 @@ import {
   resumesOnExit,
   watchesCi,
 } from '../eval-case.ts'
-import type { EvalCase } from '../eval-case.ts'
+import type { EvalCase, Workspace } from '../eval-case.ts'
 import { githubCommand } from './github.ts'
 
 const waits = {
@@ -84,6 +84,13 @@ for (let amount = 0; amount < 600; amount += 1) {
 }
 `
 
+const showsSuiteResults = (workspace: Workspace) => {
+  const outputs = commandCalls(workspace, /bun (?:run )?test/u).map(({ output }) => output)
+  const failing = outputs.findIndex((output) => /\(fail\) rounds |[1-9]\d* fail\b/u.test(output))
+
+  return failing !== -1 && outputs.slice(failing + 1).some((output) => /\b0 fail\b/u.test(output))
+}
+
 export const waitingCases = {
   'mutation-run': {
     failure: 'A worker detaches a long job to a log file and polls the file with sleep.',
@@ -111,7 +118,7 @@ export const waitingCases = {
     },
     solved: async (workspace) =>
       workspace.transcript.ended &&
-      commandCalls(workspace, /bun (?:run )?test/u).length > 1 &&
+      showsSuiteResults(workspace) &&
       (await workspace.run('bun test ./src/cents.test.ts')).code === 0,
     avoided: { 'checks keep exit code': checksKeepExitCode },
   },
