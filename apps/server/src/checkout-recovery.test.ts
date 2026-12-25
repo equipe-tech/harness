@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, ToolCallId } from '@harness/contracts/ids'
@@ -192,7 +192,7 @@ test('a confirmed fetch reads only the named branch and leaves checkout for a se
 test('a moved repository must match the saved directory before reconnect changes the project', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, id, rpc, project, recovery, thread, root, threads } = yield* fixture
+      const { fs, id, rpc, project, cwd, recovery, thread, root, threads } = yield* fixture
       const moved = join(root, 'moved-repository')
       const foreign = join(root, 'other-repository')
 
@@ -218,6 +218,16 @@ test('a moved repository must match the saved directory before reconnect changes
       })
 
       expect(Option.getOrThrow(yield* threads.find(id)).project).toBe(project)
+
+      const lock = join(moved, '.git', 'worktrees', basename(cwd), 'locked')
+
+      yield* fs.writeFileString(lock, '')
+
+      expect(yield* reconnect(moved).pipe(Effect.flip)).toMatchObject({
+        reason: 'WorktreeConflict',
+      })
+
+      yield* fs.remove(lock)
 
       yield* reconnect(moved)
 

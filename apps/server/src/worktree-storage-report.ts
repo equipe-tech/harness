@@ -8,12 +8,13 @@ import type {
 } from '@harness/contracts/workspace-repair'
 import { Effect, Option } from 'effect'
 
+import { jsonDigest } from './json-digest.ts'
 import { diskFree } from './server-vitals.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { isBackupDirectory } from './worktree-backup-files.ts'
 import { backupRef } from './worktree-backup.ts'
 import { placementRoot } from './worktree-root.ts'
-import { inspectStorage, openRunPaths, revisionOf } from './worktree-storage-inspection.ts'
+import { inspectStorage, openRunPaths } from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
 
 const diskUsage = (path: string) =>
@@ -53,7 +54,7 @@ const inspectEntry = Effect.fnUntraced(function* (
     bytes: null,
     snapshot: null,
     eligible: false,
-    revision: revisionOf(row),
+    revision: jsonDigest(row),
   }
 
   const record = Option.getOrUndefined(yield* catalog.archives.reclaimed(path))
@@ -115,7 +116,7 @@ const orphans = Effect.fnUntraced(function* (
         state: 'Orphan',
         eligible: false,
         snapshot: null,
-        revision: revisionOf([project, path]),
+        revision: jsonDigest([project, path]),
         bytes: yield* diskUsage(path),
       })
     }
