@@ -465,15 +465,21 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-describe.skipIf(native)('version', () => {
+describe('version', () => {
   let printed: Awaited<ReturnType<typeof result>>
 
   scheduleScenario(async () => {
     printed = await result(start(home, home, ['--version']))
   })
 
-  test('identifies a CLI that was not built from a release tag', () => {
-    expect(printed).toEqual({ code: 0, out: 'harness v0.0.0-dev\n', err: '' })
+  test('names the release of a native build and marks a source checkout', () => {
+    expect(printed).toEqual({
+      code: 0,
+      out: native
+        ? expect.stringMatching(/^harness v(?!0\.0\.0-dev)\d+\.\d+\.\d+/u)
+        : 'harness v0.0.0-dev\n',
+      err: '',
+    })
   })
 })
 

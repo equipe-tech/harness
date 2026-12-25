@@ -18,7 +18,11 @@ const original = await Effect.runPromise(
 
 await $`mkdir -p ${runtime}`
 
-const release = await $`git describe --tags --match ${'v[0-9]*'} --dirty`.cwd(cli).quiet().nothrow()
+const release =
+  await $`git describe --tags --match ${'v[0-9]*.[0-9]*.[0-9]*'} --exclude ${'*[!v0-9.]*'} --dirty`
+    .cwd(cli)
+    .quiet()
+    .nothrow()
 
 const version = release.exitCode === 0 ? release.text().trim().replace(/^v/, '') : undefined
 
