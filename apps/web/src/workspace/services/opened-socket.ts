@@ -10,13 +10,13 @@ const openedWebSocket = (connect: Effect.Effect<Socket.WebSocketLike>) =>
   Effect.gen(function* () {
     const { socket, settled } = yield* Effect.acquireRelease(
       Effect.map(connect, (created) => {
-        const { promise, resolve } = Promise.withResolvers<void>()
+        const settled = new Promise<void>((resolve) => {
+          created.addEventListener('open', () => resolve(), { once: true })
 
-        created.addEventListener('open', () => resolve(), { once: true })
+          created.addEventListener('close', () => resolve(), { once: true })
+        })
 
-        created.addEventListener('close', () => resolve(), { once: true })
-
-        return { socket: created, settled: promise }
+        return { socket: created, settled }
       }),
       ({ socket: created }) => Effect.sync(() => created.close(1000)),
     )
