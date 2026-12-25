@@ -4,21 +4,23 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 
+import type { ColoredCode } from '../code-colors.ts'
 import { counted } from '../count-label.ts'
 import { rowLimit, splitAfter } from '../diff-lines.ts'
 import type { DiffBlock, DiffLine, DiffSide } from '../diff-lines.ts'
 import { diffRows } from '../diff-rows.ts'
-import type { CodePiece, DiffRows } from '../diff-rows.ts'
+import type { CodePiece, DiffCode } from '../diff-rows.ts'
 import { rowsOf } from '../pull-request-page.ts'
 import type { LineRange } from '../pull-request-page.ts'
 import { lineComment } from './DiffComment.ts'
 import type { DiffLineActions, DiffScope } from './DiffComment.ts'
+import { HighlightedDiff } from './HighlightedDiff.ts'
 
 type Cells = {
   readonly id: ThreadId
   readonly path: string
   readonly selection: LineRange | null
-  readonly code: DiffRows['code']
+  readonly code: DiffCode
 }
 
 const isSelected = (selection: LineRange | null, side: DiffSide, line: number) =>
@@ -185,10 +187,11 @@ const diffPart = <M>(
   limit: number,
   split: boolean,
   selection: LineRange | null,
+  colored: ReadonlyArray<ColoredCode>,
   part: 'Above' | 'Below',
 ) => {
   const { blocks, code } = diffRows(file, limit, split)
-  const cells = { id, path: file.path, selection, code }
+  const cells = { id, path: file.path, selection, code: code(colored) }
 
   if (selection === null) {
     return tableRows(h, actions, cells, blocks, split)
@@ -210,30 +213,40 @@ const patchTable = <M>(
   const { path } = file
   const selection = page.selection?.path === path ? page.selection : null
 
-  const part = (name: 'Above' | 'Below') =>
-    h.lazy(diffPart<M>, actions, id, file, limit, split, selection, name)
+  const { language, sources } = diffRows(file, limit, split)
 
-  return h.table
-    .key('diff')
-    .class('diff-table')
-    .attrs({ 'aria-label': `Changes in ${path}`, 'data-split': split ? '' : undefined })
-    .children(
-      h.colgroup
-        .key('columns')
-        .children(h.col.class('diff-gutter'), h.col, split && [h.col.class('diff-gutter'), h.col]),
-      part('Above'),
-      selection !== null &&
-        h.tbody
-          .key('comment')
-          .children(
-            h.tr.children(
-              h.td
-                .attr('colspan', split ? '4' : '2')
-                .children(lineComment(h, view, selection, actions)),
+  return HighlightedDiff(h, {
+    key: 'diff',
+    props: { language, sources },
+    view: ({ table, colored }) => {
+      const part = (name: 'Above' | 'Below') =>
+        h.lazy(diffPart<M>, actions, id, file, limit, split, selection, colored, name)
+
+      return table(h.table.class('diff-table'))
+        .attrs({ 'aria-label': `Changes in ${path}`, 'data-split': split ? '' : undefined })
+        .children(
+          h.colgroup
+            .key('columns')
+            .children(
+              h.col.class('diff-gutter'),
+              h.col,
+              split && [h.col.class('diff-gutter'), h.col],
             ),
-          ),
-      selection !== null && part('Below'),
-    )
+          part('Above'),
+          selection !== null &&
+            h.tbody
+              .key('comment')
+              .children(
+                h.tr.children(
+                  h.td
+                    .attr('colspan', split ? '4' : '2')
+                    .children(lineComment(h, view, selection, actions)),
+                ),
+              ),
+          selection !== null && part('Below'),
+        )
+    },
+  })
 }
 
 export const diffTable = <M>(

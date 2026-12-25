@@ -199,6 +199,25 @@ test('serves the browser client without a separate build step', async () => {
   expect(missing.headers.get('cache-control')).toBe('no-store')
 })
 
+test('serves the code highlighter only as a worker that the page policy allows', async () => {
+  const [page, main, worker] = await Promise.all([
+    fetch(url),
+    fetch(new URL('/main.js', url)),
+    fetch(new URL('/highlight-worker.js', url)),
+  ])
+
+  const grammar = 'source.shell'
+
+  expect(page.headers.get('content-security-policy')?.split('; ')).toContain("script-src 'self'")
+  expect(worker.status).toBe(200)
+  expect(worker.headers.get('content-type')).toContain('javascript')
+  expect(worker.headers.get('cache-control')).toBe('no-cache')
+
+  expect(await worker.text()).toContain(grammar)
+
+  expect(await main.text()).not.toContain(grammar)
+})
+
 test('serves bundled notification audio and limits playback to the app origin', async () => {
   const [page, script] = await Promise.all([fetch(url), fetch(new URL('/main.js', url))])
 

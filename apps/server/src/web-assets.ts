@@ -4,7 +4,11 @@ declare const HARNESS_BROWSER_CLIENT: string
 
 export const web = new URL('../../web/', import.meta.url)
 
-const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildConfig, 'outdir'>) =>
+const browserEntries = ['main', 'dither-worker', 'highlight-worker'] as const
+
+type BrowserEntry = (typeof browserEntries)[number]
+
+const browserBundle = (entry: BrowserEntry, options: Pick<Bun.BuildConfig, 'outdir'>) =>
   Bun.build({
     entrypoints: [Bun.fileURLToPath(new URL(`src/${entry}.ts`, web))],
     target: 'browser',
@@ -15,7 +19,7 @@ const browserBundle = (entry: 'main' | 'dither-worker', options: Pick<Bun.BuildC
   })
 
 export const buildBrowserClient = (options: Pick<Bun.BuildConfig, 'outdir'> = {}) =>
-  Promise.all([browserBundle('main', options), browserBundle('dither-worker', options)])
+  Promise.all(browserEntries.map((entry) => browserBundle(entry, options)))
 
 const developmentScripts = Effect.promise(async () => {
   const bundles = await buildBrowserClient()

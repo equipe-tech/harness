@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 
+import { waitFor } from '../../browser.test-utils.ts'
 import { mountCodeBlock } from './CodeBlock.browser.test-utils.ts'
 
 test('wraps an overflowing highlighted token without horizontal scrolling', async () => {
   await using page = new Bun.WebView({ backend: 'chrome' })
 
   await mountCodeBlock(page, 160)
+
+  expect(await waitFor(page, "document.querySelector('.syntax-string')")).toBe(true)
 
   const layout = () =>
     page.evaluate(`(() => {

@@ -64,6 +64,7 @@ const headers = {
 const revalidatedAssets = new Set([
   '/main.js',
   '/dither-worker.js',
+  '/highlight-worker.js',
   '/tokens.css',
   '/styles.css',
   '/sidebar-drag.css',
@@ -147,7 +148,7 @@ type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
 const scriptRoute = (
   client: BrowserAssets['scripts'],
-  name: '/main.js' | '/dither-worker.js' | '/chunks/:name',
+  name: '/main.js' | '/dither-worker.js' | '/highlight-worker.js' | '/chunks/:name',
 ) =>
   HttpRouter.add(
     'GET',
@@ -185,6 +186,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
         ),
     scriptRoute(scripts, '/main.js'),
     scriptRoute(scripts, '/dither-worker.js'),
+    scriptRoute(scripts, '/highlight-worker.js'),
     scriptRoute(scripts, '/chunks/:name'),
     HttpRouter.add('GET', '/tokens.css', fileResponse('src/tokens.css')),
     HttpRouter.add('GET', '/styles.css', fileResponse('src/styles.css')),
