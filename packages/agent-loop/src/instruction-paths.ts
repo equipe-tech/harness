@@ -17,7 +17,7 @@ const contextStart = (events: History) =>
 
 type CallDefinition = Parameters<FileOperations>[0]
 
-const definedCall = (event: ThreadEvent): readonly [string, CallDefinition] | undefined => {
+export const definedCall = (event: ThreadEvent): readonly [string, CallDefinition] | undefined => {
   if (event._tag === 'ToolCallStarted' && event.nested) {
     const { name, arguments: input, cellId } = event.nested
 

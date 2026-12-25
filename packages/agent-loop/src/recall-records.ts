@@ -11,6 +11,7 @@ import {
   outcomeOutput,
   outcomeStatus,
 } from './event-text.ts'
+import { definedCall } from './instruction-paths.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { userRecord } from './user-input-recall.ts'
@@ -150,16 +151,10 @@ export const recallSources = (events: ReadonlyArray<ThreadEvent>): Sources => {
   const accepted = new Set<string>()
 
   for (const event of events) {
-    if (event._tag === 'ItemCompleted' && event.item._tag === 'ToolCall') {
-      calls.set(callKey(event.runId, event.item.toolCallId), {
-        ...event.item,
-        sequence: event.sequence,
-      })
-    } else if (event._tag === 'ToolCallStarted' && event.nested) {
-      calls.set(callKey(event.runId, event.toolCallId, event.nested.cellId), {
-        ...event.nested,
-        sequence: event.sequence,
-      })
+    const defined = definedCall(event)
+
+    if (defined) {
+      calls.set(defined[0], { ...defined[1], sequence: event.sequence })
     } else if (event._tag === 'InputAccepted') {
       accepted.add(event.inputId)
     }
