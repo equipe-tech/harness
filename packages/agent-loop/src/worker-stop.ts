@@ -5,7 +5,6 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Deferred, Effect, Option, Schema } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
-import { captureOutput } from './retained-output.ts'
 import { inputRun } from './run-cancellation.ts'
 import { isolatedTask } from './task-checkouts.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
@@ -19,7 +18,7 @@ import {
 import { projectOpenTasks } from './thread-status.ts'
 import type { OpenTask } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
-import { RetainToolOutput } from './tool-output.ts'
+import { settleToolCall } from './tool-pipeline.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import { toolDefinition } from './tool-registry.ts'
 
@@ -88,26 +87,14 @@ export const commitWorkerStop = Effect.fnUntraced(function* (
   project: ToolOutcomeProjection,
   { threadId, runId, toolCallId, worker, cancel, checkouts }: StopCall,
 ) {
-  const record = Effect.fnUntraced(function* (
+  const record = (
     outcome: ToolOutcome,
-    closing: ReadonlyArray<ThreadEventData> = [],
+    closing?: ReadonlyArray<ThreadEventData>,
     unless?: AppendGuard,
-  ) {
-    const output = captureOutput()
-
-    const projected = yield* project(outcome, { threadId, runId, toolCallId }).pipe(
-      Effect.provideService(RetainToolOutput, output.retain),
+  ) =>
+    settleToolCall(store, project, { threadId, runId, toolCallId }, outcome, closing, unless).pipe(
+      Effect.map((saved) => saved.length > 0),
     )
-
-    const saved = yield* store.appendBatch(
-      threadId,
-      [...closing, { _tag: 'ToolCallFinished', runId, toolCallId, outcome: projected }],
-      output.forOutcome(projected),
-      unless,
-    )
-
-    return saved.length > 0
-  })
 
   if (Deferred.isDoneUnsafe(cancel)) {
     yield* record({ _tag: 'Cancelled' })

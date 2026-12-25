@@ -172,12 +172,7 @@ test('groups the reasoning and tool calls between two messages into one closed w
       call('read-invoices', 'read', { path: 'src/invoices.ts', limit: 40 }),
       started('read-invoices'),
       finished('read-invoices', completed),
-      {
-        _tag: 'ItemCompleted',
-        runId,
-        responseId,
-        item: { _tag: 'AssistantText', text: 'It rounds once now.' },
-      },
+      assistantText(responseId, 'It rounds once now.'),
       { _tag: 'RunEnded', runId },
     ]),
   ).timeline
@@ -235,11 +230,15 @@ const nested = (
   },
 ]
 
-const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
+const openedCell: ReadonlyArray<ThreadEventData> = [
   ...input,
   call('script', 'exec', 'await tools.search({ pattern: "round" })'),
   started('script'),
   { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+]
+
+const cell = (outcome: ToolOutcome): ReadonlyArray<ThreadEventData> => [
+  ...openedCell,
   ...nested('search-round', 'search', { pattern: 'round' }),
   { _tag: 'CellEnded', runId, cellId, status: 'Completed' },
   finished('script', outcome),
@@ -264,20 +263,10 @@ test('finishes a nested tool call above the message that interrupted its cell', 
 
   const timeline = projectWork(
     history([
-      ...input,
-      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-      started('script'),
-      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+      ...openedCell,
       searchStarted,
       finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
-      {
-        _tag: 'InputQueued',
-        attachments: [],
-        mentions: [],
-        inputId: InputId.make('timeline-interrupt'),
-        text: 'Also check the tax.',
-        delivery: 'Interrupt',
-      },
+      interrupt(InputId.make('timeline-interrupt')),
       { _tag: 'InputAccepted', runId, inputId: InputId.make('timeline-interrupt') },
       searchFinished,
     ]),
@@ -294,13 +283,7 @@ test('finishes a nested tool call above the message that interrupted its cell', 
 
 test('reports a cell as running between its nested tool calls, without a row for its exec call', () => {
   const { timeline, runningTools } = projectWork(
-    history([
-      ...input,
-      call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-      started('script'),
-      { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
-      ...nested('search-round', 'search', { pattern: 'round' }),
-    ]),
+    history([...openedCell, ...nested('search-round', 'search', { pattern: 'round' })]),
   )
 
   expect([
@@ -315,10 +298,7 @@ test('reports a cell as running between its nested tool calls, without a row for
 
 test('keeps a yielded cell running, then shows how the cell ended instead of its wait call', () => {
   const yielded: ReadonlyArray<ThreadEventData> = [
-    ...input,
-    call('script', 'exec', 'await tools.search({ pattern: "round" })'),
-    started('script'),
-    { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('script') },
+    ...openedCell,
     finished('script', { _tag: 'Completed', content: `Script running with cell ID ${cellId}` }),
   ]
 

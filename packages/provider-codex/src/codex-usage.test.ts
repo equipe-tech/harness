@@ -5,9 +5,10 @@ import { Deferred, Effect, Fiber, Option } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 import { TestClock } from 'effect/testing'
 
+import { jwt } from './chatgpt-auth.fixture.ts'
 import { ChatGptAuth } from './chatgpt-auth.ts'
 import { ChatGptAccountId } from './credential-store.ts'
-import { accessToken, addAccount, backendLayer, execute } from './provider-codex.fixture.ts'
+import { addAccount, backendLayer, execute } from './provider-codex.fixture.ts'
 
 const probe = Effect.fnUntraced(function* (id = 'acct-fixture') {
   const provider = yield* ModelProvider
@@ -32,7 +33,7 @@ test('reads only the selected account and normalizes both windows without exposi
       requests.push({
         url: incoming.url,
         method: incoming.method,
-        bearer: incoming.headers.get('authorization') === `Bearer ${accessToken('acct-second')}`,
+        bearer: incoming.headers.get('authorization') === `Bearer ${jwt('acct-second')}`,
         account: incoming.headers.get('chatgpt-account-id'),
         trace: incoming.headers.has('traceparent'),
         redirect: Option.getOrUndefined(options)?.redirect,

@@ -4,7 +4,6 @@ import { expect, test } from 'bun:test'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Stream } from 'effect'
 
 import {
@@ -13,7 +12,7 @@ import {
   scriptedProvider,
   stop,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, resultOf, run } from './scenario.test-utils.ts'
+import { createThread, pollUntil, resultOf, run } from './scenario.test-utils.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
 test('reopens the recorded request once after a crash and returns only status with results disabled', () =>
@@ -241,15 +240,7 @@ test('an unreadable sender does not block startup or recovery for another sender
     Effect.gen(function* () {
       const { database, directory, source, target, project } = yield* projectPair
 
-      const bad = yield* ThreadCatalog.use((catalog) =>
-        catalog.create({
-          cwd: project,
-          systemPrompt: 'Unreadable.',
-          model: 'stub',
-          thinking: 'low',
-          speed: 'standard',
-        }),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
+      const bad = yield* createThread(database, project)
 
       const request = InputId.make('healthy')
 

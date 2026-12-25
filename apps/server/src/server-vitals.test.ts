@@ -27,7 +27,11 @@ test('writes a server stall when the event loop stays blocked past the threshold
 
     yield* Deferred.await(sampled)
 
-    Bun.sleepSync(stallMs * 2)
+    while (!Deferred.isDoneUnsafe(stalled)) {
+      Bun.sleepSync(stallMs * 2)
+
+      yield* Effect.yieldNow
+    }
 
     return yield* Deferred.await(stalled)
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)

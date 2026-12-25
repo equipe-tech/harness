@@ -76,7 +76,7 @@ const runState = (status: string, conclusion: string | null): PullRequestCheck['
   }
 }
 
-const statusState = (state: string): PullRequestCheck['state'] => {
+export const statusState = (state: string): Exclude<PullRequestCheck['state'], 'Skipped'> => {
   switch (state) {
     case 'SUCCESS':
       return 'Passing'
@@ -170,7 +170,9 @@ const checksState = (node: PullRequestRecord): PullRequestLayer['checks'] => {
   return states.size === 0 || contextsOf(node)?.pageInfo.hasNextPage === true ? 'None' : 'Passing'
 }
 
-const layerState = (node: PullRequestRecord): PullRequestLayer['state'] => {
+export const layerState = (
+  node: Pick<PullRequestRecord, 'state' | 'isDraft'>,
+): PullRequestLayer['state'] => {
   switch (node.state) {
     case 'MERGED':
       return 'Merged'
@@ -181,7 +183,7 @@ const layerState = (node: PullRequestRecord): PullRequestLayer['state'] => {
   }
 }
 
-const reviewState = (decision: string | null): PullRequestLayer['review'] => {
+export const reviewState = (decision: string | null): PullRequestLayer['review'] => {
   switch (decision) {
     case 'APPROVED':
       return 'Approved'

@@ -5,6 +5,7 @@ import { Effect, Equal } from 'effect'
 
 import type { ExecutionActivity } from './execution-count.ts'
 import type { MeterSources } from './workspace-meters.ts'
+import { makeRowSummaries } from './workspace-row-summaries.ts'
 import { projectWorkspaceSnapshot } from './workspace-snapshot.ts'
 import { workspaceWeight } from './workspace-weight.ts'
 
@@ -77,6 +78,7 @@ export const makeWorkspaceProjectionCache = (
 ): WorkspaceProjectionCache => {
   const projections = new Set<Projection>()
   const inactive = new WeakSet<Workspace>()
+  const summaries = makeRowSummaries(activity)
   const checkpoints = new WeakMap<Workspace['threads'], WorkspaceCheckpoint>()
   let retainedBytes = 0
 
@@ -136,6 +138,7 @@ export const makeWorkspaceProjectionCache = (
       sources,
       snapshot,
       resolveActive,
+      summaries,
     )
 
     if (snapshot.checkpoint) {

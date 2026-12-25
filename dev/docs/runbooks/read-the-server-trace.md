@@ -7,7 +7,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 - The trace belongs to the database of the server you ask about. Set `HARNESS_DATABASE` to that database when it is not `~/.harness/threads.sqlite`.
 - Only the user who runs the server can read the trace file.
-- The trace holds command text, working directories, thread IDs, and SQL statement text. Do not paste it into a public issue without reading it first.
+- The trace holds thread IDs, tool call IDs, and SQL statement text. Traces from older versions also hold command text and working directories. Do not paste it into a public issue without reading it first.
 
 ## Steps
 
@@ -24,7 +24,7 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
    - **Browser workspace recoveries** appears only with valid reports. It groups by detected cause and verified outcome (`Snapshot`, `Delta` or `Synchronized`). Compare the report count, prior connected p50 and recovery p50/p95/max. Durations come from the browser, not the duration of the HTTP handler. Values at the seven-day cap are lower bounds.
    - **Tokens by model** totals the prompt, cache read, cache write, the one-hour part of the cache write, uncached input, and output of each model, with the cache hit rate. `REWRITTEN` counts cache writes beyond the growth of the prompt since the previous response of the same thread. A high value means the provider wrote an unchanged prefix again, because the cache expired or the prefix changed. A `1H WRITE` below `CACHE WRITE` means part of the cache used the five-minute TTL.
    - **Threads by prompt tokens** lists the five threads with the largest prompt totals, their largest single prompt, hit rate, and rewritten tokens.
-   - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, the tool call, and the command text. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
+   - **Command processes by CPU time** and **by peak RSS** name the exit code or signal, the thread, and the tool call. The command itself is in that call in the thread's history. CPU time includes the descendants that the command waited for. Peak RSS is the largest single process in the tree.
    - **Server vitals** gives the server RSS, heap, CPU, loop lag and stalls, the host load, the lowest free space on the database volume, and the peak RSS per child group. The `command` group sums the concurrent processes of each command tree.
    - **Persisted history writes** counts one `ThreadStore.write` per SQLite append transaction, not per row. Commit latency p95 is the nearest-rank duration of successful transactions, including waiting for the writer and committing. Throughput is the number of events in successful transactions divided by the observed wall-clock seconds in the summary header, including idle time. A batch of five contributes five events but only one latency sample. Failed and interrupted writes are separate counts and contribute no events. Writes are selected by completion time. A zero-length window has no rate; a window with no commits has no commit p95. Older traces have no write spans, and dropped or rotated records can undercount writes.
 

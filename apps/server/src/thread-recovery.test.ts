@@ -3,24 +3,20 @@ import { join } from 'node:path'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Stream } from 'effect'
+import { Effect, Option, Stream } from 'effect'
 
 import { git, switchBranch } from './git-checkout.ts'
 import { run, serve } from './scenario.test-utils.ts'
-import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
-import { ThreadExecution } from './thread-execution.ts'
 import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
-import { commit, placement } from './worktree-placement.fixture.ts'
-import { WorktreeReclaim } from './worktree-reclaim.ts'
+import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const placed = Effect.fnUntraced(function* (
   scenario: Effect.Success<ReturnType<typeof placement>>,
   checkout: Checkout,
   cwd = scenario.project,
 ) {
-  const { database, project, root, threads, provider, reclaim } = scenario
+  const { database, project, threads, provider } = scenario
   const request = { ...scenario.request, checkout, background: true as const }
   const reserved = yield* threads.starts.reserve(request)
 
@@ -42,23 +38,11 @@ const placed = Effect.fnUntraced(function* (
     speed,
   })
 
-  const restart = Effect.gen(function* () {
+  const recover = Effect.gen(function* () {
     const execution = yield* serve(database, provider)
     const reader = yield* WorkspaceReader.pipe(Effect.provide(localWorkspace(database)))
 
-    const services = yield* Layer.build(
-      threadCreationLayer(
-        () => provider.layer,
-        () => root,
-        project,
-      ).pipe(
-        Layer.provide([
-          Layer.succeed(ThreadCatalog, threads),
-          Layer.succeed(WorktreeReclaim, reclaim),
-          Layer.succeed(ThreadExecution, execution),
-        ]),
-      ),
-    )
+    const creation = yield* restart({ ...scenario, execution })
 
     const settled = Effect.gen(function* () {
       yield* watchThread(reader, execution, id).pipe(
@@ -74,10 +58,10 @@ const placed = Effect.fnUntraced(function* (
       return yield* reader.GetThread({ id })
     })
 
-    return { settled, retry: Context.get(services, ThreadCreation).create(request), execution }
+    return { settled, retry: creation.create(request), execution }
   })
 
-  return { id, input: { id, inputId, text }, restart }
+  return { id, input: { id, inputId, text }, restart: recover }
 })
 
 const selectedBranch = { _tag: 'Branch', branch: 'main' } as const

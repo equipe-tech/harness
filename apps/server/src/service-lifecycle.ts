@@ -5,7 +5,7 @@ import { Config, Effect, Fiber, FileSystem, Option } from 'effect'
 import { localDatabase, readServerState, ServerNotRunning } from './local-connection.ts'
 import { desktopBuild, serverPort } from './local-server.ts'
 import { serviceChange } from './service-change.ts'
-import { registration, ServiceError, serviceProgram } from './service-manager.ts'
+import { registration, serviceChanged, ServiceError, serviceProgram } from './service-manager.ts'
 import type { userService } from './service-manager.ts'
 import { prepareRegistration } from './service-registration.ts'
 import { stillStarting, waitForServer } from './service-startup.ts'
@@ -73,9 +73,7 @@ const inspectService = Effect.fnUntraced(function* (
     socket !== undefined &&
     (!installed || owner?.socket !== socket || owner.pid !== current.pid)
   ) {
-    return yield* new ServiceError({
-      message: 'The service changed. Reopen Harness and try again.',
-    })
+    return yield* serviceChanged()
   }
 
   return { ...current, installed, owner }
@@ -221,9 +219,7 @@ const changeConfirmedService = Effect.fnUntraced(function* (
     target.upgradeBuild &&
     !(yield* needsServiceUpgrade(database, manager, target, target.upgradeBuild))
   ) {
-    return yield* new ServiceError({
-      message: 'The service changed. Reopen Harness and try again.',
-    })
+    return yield* serviceChanged()
   }
 
   yield* mark

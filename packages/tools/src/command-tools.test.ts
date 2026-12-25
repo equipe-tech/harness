@@ -4,11 +4,9 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider, ModelSettings } from '@harness/agent-loop/model-provider'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { makeToolPipeline } from '@harness/agent-loop/tool-pipeline'
 import { ToolRegistry, ToolStopped, ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import type { Tool, ToolStop } from '@harness/agent-loop/tool-registry'
@@ -19,7 +17,7 @@ import { Deferred, Effect, Fiber, FileSystem, Layer, Schema, Stream, TxReentrant
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { responseEnded, toolCall } from '../../agent-loop/src/agent-loop.fixture.ts'
+import { agentLoopLayer, responseEnded, toolCall } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { CommandOutput } from './command-output.ts'
 import { sessionToPrune } from './command-session-order.ts'
 import { CommandSessions } from './command-sessions.ts'
@@ -499,24 +497,19 @@ const loopLayer = (
   directories = ToolWorkingDirectory.layer(cwd),
   commands = commandLayer,
 ) =>
-  AgentLoop.layer.pipe(
-    Layer.provide(QuotaLedger.discard),
-    Layer.provideMerge([
-      Layer.succeed(ModelProvider, { models: [], stream }),
-      Layer.succeed(ModelSettings, {
-        model: 'fixture',
-        thinking: 'off',
-        speed: 'standard',
-        systemPrompt: 'Run a test command.',
-      }),
-      directories,
-      ToolOutputSpill.layer().pipe(Layer.provide(BunServices.layer)),
-      Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
-        Layer.provide(commands),
-      ),
-    ]),
-    Layer.provideMerge(ThreadStore.sqlite(':memory:')),
-  )
+  agentLoopLayer({
+    provider: Layer.succeed(ModelProvider, { models: [], stream }),
+    settings: {
+      model: 'fixture',
+      thinking: 'off',
+      speed: 'standard',
+      systemPrompt: 'Run a test command.',
+    },
+    directories,
+    registry: Layer.effect(ToolRegistry, makeCommandTools.pipe(Effect.map(ToolRegistry.make))).pipe(
+      Layer.provide(commands),
+    ),
+  })
 
 test.each(['resolves its working directory', 'checks its workdir'] as const)(
   'does not launch a nested command that %s after an interrupt',
@@ -1113,7 +1106,7 @@ test('prunes an eligible exited session before the oldest live session at capaci
     ]),
   )
 
-  expect(sessionToPrune(sessions)?.id).toBe(2)
+  expect(sessionToPrune(sessions, () => true)?.id).toBe(2)
 })
 
 test('reads output that straddles the head and tail without truncating it', () => {

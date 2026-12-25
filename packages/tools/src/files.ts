@@ -1,4 +1,4 @@
-import { extname, sep } from 'node:path'
+import { extname } from 'node:path'
 
 import { toolOutputLimit } from '@harness/agent-loop/tool-output'
 import { compileTool, ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -106,11 +106,7 @@ const makeRanker = (query: string | undefined) => {
   }
 }
 
-const normalizeQuery = (query: string) => {
-  const path = sep === '\\' ? query.replaceAll('\\', '/') : query
-
-  return path.toLowerCase().replace(/^(?:\.\/)+/, '')
-}
+const normalizeQuery = (query: string) => query.toLowerCase().replace(/^(?:\.\/)+/, '')
 
 const comparePaths = (a: RankedPath, b: RankedPath) =>
   a.rank - b.rank || a.depth - b.depth || (a.path < b.path ? -1 : Number(a.path > b.path))

@@ -1,4 +1,4 @@
-import { pendingInput } from '@harness/agent-loop/thread-projections'
+import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
@@ -7,7 +7,6 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { withThreadLock } from '@harness/thread-runtime/thread-runtime'
-import { openCommandSessions } from '@harness/tools/command-session-closure'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect, Option, Queue, Schedule } from 'effect'
 

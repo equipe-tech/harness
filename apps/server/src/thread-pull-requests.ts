@@ -154,20 +154,17 @@ export const badgeOf = (
 export const reachablePullRequest = (
   shown: ReadonlyArray<ShownPullRequest>,
   target: PullRequestTarget,
+) => mergeConcerns({ repository: repositoryKey(target), number: target.number }, shown)
+
+export const mergeConcerns = (
+  { repository, number }: Pick<Merge, 'repository' | 'number'>,
+  shown: ReadonlyArray<ShownPullRequest>,
 ) =>
   shown.some(
     ({ pullRequest }) =>
-      repositoryKey(pullRequest) === repositoryKey(target) &&
-      (pullRequest.number === target.number ||
-        pullRequest.stack?.layers.some(({ number }) => number === target.number) === true),
-  )
-
-export const mergeConcerns = (merge: Merge, shown: ReadonlyArray<ShownPullRequest>) =>
-  shown.some(
-    ({ pullRequest }) =>
-      merge.repository === repositoryKey(pullRequest) &&
-      (merge.number === pullRequest.number ||
-        pullRequest.stack?.layers.some(({ number }) => number === merge.number) === true),
+      repositoryKey(pullRequest) === repository &&
+      (pullRequest.number === number ||
+        pullRequest.stack?.layers.some((layer) => layer.number === number) === true),
   )
 
 export const shownMerge = (

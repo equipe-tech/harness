@@ -67,36 +67,30 @@ export const dialog = (
   CloneRepositoryDialogNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
-        GetGitHubStatus.toLayer(
-          Effect.succeed(() =>
-            Effect.succeed(GitHubStatus.cases.SignedIn.make({ login: login(), ready: true })),
-          ),
+        GetGitHubStatus.toLayer(() =>
+          Effect.succeed(GitHubStatus.cases.SignedIn.make({ login: login(), ready: true })),
         ),
-        GetProjectDefaults.toLayer(
-          Effect.succeed(() => Effect.succeed({ host: 'studio', folder: '~/Workspaces' })),
+        GetProjectDefaults.toLayer(() =>
+          Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
         ),
-        ListGitHubOrganizations.toLayer(Effect.succeed(() => Effect.succeed(['beyond-page-one']))),
-        ListGitHubRepositories.toLayer(
-          Effect.succeed((query) =>
-            typeof listed === 'function'
-              ? listed(query)
-              : Effect.map(listed, (items) => ({ listedAt, repositories: items })),
-          ),
+        ListGitHubOrganizations.toLayer(() => Effect.succeed(['beyond-page-one'])),
+        ListGitHubRepositories.toLayer((query) =>
+          typeof listed === 'function'
+            ? listed(query)
+            : Effect.map(listed, (items) => ({ listedAt, repositories: items })),
         ),
-        InspectProjectTarget.toLayer(
-          Effect.succeed(({ path }) => {
-            inspected.push(path)
+        InspectProjectTarget.toLayer(({ path }) => {
+          inspected.push(path)
 
-            const result = path.endsWith('/pending') ? Effect.never : exists(path)
+          const result = path.endsWith('/pending') ? Effect.never : exists(path)
 
-            return Effect.isEffect(result)
-              ? Effect.map(result, (taken) => ({ shown: path, exists: taken }))
-              : Effect.succeed({ shown: path, exists: result })
-          }),
-        ),
-        ConnectGitHub.toLayer(Effect.succeed(() => Stream.never)),
-        CheckProjectOrigin.toLayer(Effect.succeed(() => checkOrigin)),
-        StartClone.toLayer(Effect.succeed(clone)),
+          return Effect.isEffect(result)
+            ? Effect.map(result, (taken) => ({ shown: path, exists: taken }))
+            : Effect.succeed({ shown: path, exists: result })
+        }),
+        ConnectGitHub.toLayer(() => Stream.never),
+        CheckProjectOrigin.toLayer(() => checkOrigin),
+        StartClone.toLayer(clone),
         RefreshGitHub.layer,
       ),
     ),

@@ -57,8 +57,8 @@ const parseCheckChangedArgs = (args: ReadonlyArray<string>): CheckChangedOptions
   return { base: base === '' ? undefined : base, useCache }
 }
 
-const git = (args: ReadonlyArray<string>, cwd = root): string => {
-  const result = Bun.spawnSync(['git', ...args], { cwd })
+const git = (args: ReadonlyArray<string>): string => {
+  const result = Bun.spawnSync(['git', ...args], { cwd: root })
 
   if (result.exitCode !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString().trim()}`)
@@ -67,12 +67,12 @@ const git = (args: ReadonlyArray<string>, cwd = root): string => {
   return result.stdout.toString()
 }
 
-const resolveBaseRef = (requested: string | undefined, cwd = root): string | undefined => {
+const resolveBaseRef = (requested: string | undefined): string | undefined => {
   if (requested !== undefined) {
     return requested
   }
 
-  const mergeBase = Bun.spawnSync(['git', 'merge-base', 'HEAD', 'origin/next'], { cwd })
+  const mergeBase = Bun.spawnSync(['git', 'merge-base', 'HEAD', 'origin/next'], { cwd: root })
 
   if (mergeBase.exitCode === 0) {
     const sha = mergeBase.stdout.toString().trim()
@@ -85,37 +85,33 @@ const resolveBaseRef = (requested: string | undefined, cwd = root): string | und
   return undefined
 }
 
-const collectChangedFiles = (base: string, cwd = root): ReadonlyArray<string> => {
-  const tracked = git(['diff', '--name-only', '--no-renames', '-z', base], cwd)
+const collectChangedFiles = (base: string): ReadonlyArray<string> => {
+  const tracked = git(['diff', '--name-only', '--no-renames', '-z', base])
     .split('\0')
     .filter((line) => line !== '')
 
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'], cwd)
+  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'])
     .split('\0')
     .filter((line) => line !== '')
 
   return [...new Set([...tracked, ...untracked])].toSorted()
 }
 
-const computeTreeFingerprint = (
-  base: string | undefined,
-  files: ReadonlyArray<string>,
-  cwd = root,
-): string => {
+const computeTreeFingerprint = (base: string | undefined, files: ReadonlyArray<string>): string => {
   const hash = createHash('sha256')
 
   hash.update(`bun:${Bun.version}\n`)
 
-  hash.update(`base:${base === undefined ? 'none' : git(['rev-parse', base], cwd).trim()}\n`)
+  hash.update(`base:${base === undefined ? 'none' : git(['rev-parse', base]).trim()}\n`)
 
-  hash.update(`head:${git(['rev-parse', 'HEAD'], cwd).trim()}\n`)
+  hash.update(`head:${git(['rev-parse', 'HEAD']).trim()}\n`)
 
-  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall', '-z'], cwd)}\n`)
+  hash.update(`status:\n${git(['status', '--porcelain=v1', '-uall', '-z'])}\n`)
 
   for (const file of files) {
     hash.update(`file:${file}\0`)
 
-    const absolute = join(cwd, file)
+    const absolute = join(root, file)
 
     if (existsSync(absolute)) {
       hash.update(readFileSync(absolute))

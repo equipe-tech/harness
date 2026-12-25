@@ -3,10 +3,11 @@ import { basename } from 'node:path'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
-import type { SavedThread, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 import type { FileSystem, Scope } from 'effect'
 
+import type { PlacedThread } from './checkout-registration.ts'
 import { branchExists, git } from './git-checkout.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import { placementError } from './thread-startup.ts'
@@ -29,8 +30,6 @@ const linkedCheckout = Effect.fnUntraced(
   },
   Effect.orElseSucceed(() => false),
 )
-
-type PlacedThread = SavedThread & { readonly id: ThreadId }
 
 const selectedBranch = (checkout: Checkout) => {
   if (checkout._tag === 'NewWorktree') {

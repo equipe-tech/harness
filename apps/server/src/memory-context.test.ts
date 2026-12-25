@@ -53,8 +53,7 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
       ),
     )
 
-    const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
-    const { memory } = catalog
+    const { memory } = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
     const loop = Context.get(services, AgentLoop)
     const store = Context.get(services, ThreadStore)
 
@@ -70,7 +69,7 @@ const runtime = (provider: ReturnType<typeof scriptedProvider>) =>
           ),
         )
 
-    return { store, id, memory, catalog, cwd, save, send, database }
+    return { store, id, memory, cwd, save, send, database }
   })
 
 const compactOrders = (store: ThreadStore['Service'], id: ThreadId) =>

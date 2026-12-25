@@ -11,18 +11,9 @@ import { git, localBranches, readCheckout } from './git-checkout.ts'
 import { makeRenameBranch, renameAutomaticBranch } from './rename-branch.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
-import { waitingForName } from './worktree-placement.fixture.ts'
+import { commit, waitingForName } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
 import { archivedCheckout } from './worktree-storage-inspection.ts'
-
-const commit = [
-  '-c',
-  'user.name=Fixture',
-  '-c',
-  'user.email=test@example.com',
-  'commit',
-  '--allow-empty',
-]
 
 const scenario = Effect.gen(function* () {
   const { fs, directory, database, cwd: project } = yield* threadProject
@@ -30,7 +21,7 @@ const scenario = Effect.gen(function* () {
 
   yield* git(project, ['init', '--quiet', '--initial-branch=main'])
 
-  yield* git(project, [...commit, '-m', 'Base'])
+  yield* git(project, [...commit, '--allow-empty', '-m', 'Base'])
 
   const services = yield* Layer.build(
     worktreeReclaimLayer(() => root).pipe(
@@ -80,7 +71,7 @@ const scenario = Effect.gen(function* () {
       ),
     )
 
-  const thread = { project, cwd: path }
+  const thread = { id: owner, project, cwd: path }
 
   const archive = archivedCheckout(fs, thread).pipe(
     Effect.flatMap((identity) => catalog.archives.archive(owner, 1, identity)),
@@ -153,7 +144,7 @@ test('does not roll back a renamed ref that gained a commit during the catalog w
           branches: {
             ...catalog.branches,
             rename: (cwd, _token, name) =>
-              git(cwd, [...commit, '-m', 'Intervening commit']).pipe(
+              git(cwd, [...commit, '--allow-empty', '-m', 'Intervening commit']).pipe(
                 Effect.orDie,
                 Effect.andThen(catalog.branches.rename(cwd, 'wrong-token', name)),
               ),
@@ -193,7 +184,7 @@ test('renames one automatic branch in place and restores its commit without taki
 
       const archived = yield* localBranches(project)
 
-      yield* git(project, [...commit, '-m', 'New base'])
+      yield* git(project, [...commit, '--allow-empty', '-m', 'New base'])
 
       yield* git(project, ['branch', 'fix/login'])
 
@@ -250,7 +241,7 @@ test('rejects other threads, invalid names, local collisions and a switched chec
 test.each([
   ['published', ['update-ref', 'refs/remotes/origin/chore/investigate', 'HEAD']],
   ['configured', ['config', 'branch.chore/investigate.remote', 'origin']],
-  ['committed', [...commit, '-m', 'Keep this commit']],
+  ['committed', [...commit, '--allow-empty', '-m', 'Keep this commit']],
   ['unverifiable', ['reflog', 'expire', '--expire=all', 'refs/heads/chore/investigate']],
 ] as const)('preserves the branch on rename and reclaim when it is %s', async (_, change) => {
   const result = await run(

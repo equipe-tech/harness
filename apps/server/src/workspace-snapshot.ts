@@ -1,4 +1,4 @@
-import type { WorkspaceSnapshotData } from '@harness/agent-loop/thread-database'
+import type { WorkspaceSnapshotData, WorkspaceThreadRow } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus, settledThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RecordedAt, ThreadSequence } from '@harness/contracts/thread-event'
@@ -7,6 +7,8 @@ import type { ThreadSummary, Workspace, WorkspaceError } from '@harness/contract
 import { Effect, Order, Schema } from 'effect'
 
 import type { MeterSources } from './workspace-meters.ts'
+import { makeRowSummaries } from './workspace-row-summaries.ts'
+import type { ProjectedSummary, StatusEvidence } from './workspace-row-summaries.ts'
 import { EventRow } from './workspace-thread-rows.ts'
 import type { ActiveEventRow } from './workspace-thread-rows.ts'
 import {
@@ -39,12 +41,14 @@ type ProjectedThreadRow = typeof ProjectedThreadRow.Type
 
 export type ActiveThreadTarget = Pick<ProjectedThreadRow, 'id' | 'readSequence'>
 
-export type ActiveThreadActivity = SummaryStatus & Omit<ActiveEventRow, 'id' | 'runEvents'>
+export type ActiveThreadActivity = SummaryStatus &
+  Omit<ActiveEventRow, 'id' | 'runEvents'> & { readonly evidence?: StatusEvidence }
 
-const activityOf = (row: ActiveEventRow, status: SummaryStatus) =>
+const activityOf = (row: ActiveEventRow, status: SummaryStatus, evidence?: StatusEvidence) =>
   [
     row.id,
     {
+      ...(evidence && { evidence }),
       status: status.status,
       alert: status.alert,
       runStartedAt: status.runStartedAt,
@@ -77,14 +81,14 @@ export const resolveActiveRows = <R, E>(
         const history = (yield* decodeLifecycle(row.runEvents)).map(toEvent)
         const target = { id: row.id, readSequence }
 
-        if (continuouslyOwned(row.id)) {
-          return activityOf(row, (yield* statusOf(target, history, true)).status)
-        }
-
         const saved = projectThreadStatus(history, readSequence, false)
 
         if (saved.runId === undefined || saved.status === 'Waiting') {
-          return activityOf(row, saved)
+          return activityOf(row, saved, 'History')
+        }
+
+        if (continuouslyOwned(row.id)) {
+          return activityOf(row, (yield* statusOf(target, history, true)).status, 'LocalOwner')
         }
 
         const liveBefore = yield* isLive(row.id)
@@ -95,7 +99,9 @@ export const resolveActiveRows = <R, E>(
             ? history
             : (yield* decodeLifecycle(current.runEvents)).map(toEvent)
 
-        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status)
+        const evidence = saved.status === 'Running' && latest === history ? 'History' : undefined
+
+        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status, evidence)
       }).pipe(
         Effect.orElseSucceed(() =>
           activityOf(row, { status: 'Failed', alert: null, runStartedAt: null }),
@@ -109,7 +115,7 @@ const decodeProjectedRows = Schema.decodeUnknownEffect(Schema.Array(ProjectedThr
 
 const decodeStarts = Schema.decodeUnknownEffect(Schema.Array(ThreadStart))
 
-const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
+export const threadOrder = Order.Struct({ project: Order.String, id: Order.String })
 
 const isSettled = (row: ProjectedThreadRow): boolean =>
   row.settledKind === 'Done' || row.settledKind === 'Idle'
@@ -133,28 +139,16 @@ const activeSummary = (
     ? toProjectedSummary(sources, row, { status: 'Failed', alert: null, runStartedAt: null })
     : toProjectedSummary(sources, { ...row, ...activity }, activity, activity.derivedTitle)
 
-const assembleSummaries = (
-  sources: MeterSources,
-  rows: ReadonlyArray<ProjectedThreadRow>,
-  active: ReadonlyMap<ThreadId, ActiveThreadActivity>,
-): Array<ThreadSummary> =>
-  rows.map((row) =>
-    isSettled(row) ? settledSummary(sources, row) : activeSummary(sources, row, active.get(row.id)),
-  )
+type ResolveActive<R> = (
+  targets: ReadonlyArray<ActiveThreadTarget>,
+) => Effect.Effect<ReadonlyMap<ThreadId, ActiveThreadActivity>, WorkspaceError, R>
 
-export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
+const projectRows = Effect.fnUntraced(function* <R>(
   sources: MeterSources,
-  snapshot: WorkspaceSnapshotData,
-  resolveActive: (
-    targets: ReadonlyArray<ActiveThreadTarget>,
-  ) => Effect.Effect<ReadonlyMap<ThreadId, ActiveThreadActivity>, WorkspaceError, R>,
-): Effect.fn.Return<
-  { readonly workspace: Workspace; readonly cacheable: boolean },
-  WorkspaceError,
-  R
-> {
-  const rows = yield* decodeProjectedRows(snapshot.rows).pipe(Effect.mapError(unavailable))
-
+  saved: ReadonlyArray<WorkspaceThreadRow>,
+  resolveActive: ResolveActive<R>,
+) {
+  const rows = yield* decodeProjectedRows(saved).pipe(Effect.mapError(unavailable))
   const activeTargets = rows.filter((row) => !isSettled(row))
 
   const active =
@@ -162,7 +156,31 @@ export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
       ? new Map<ThreadId, ActiveThreadActivity>()
       : yield* resolveActive(activeTargets)
 
-  const saved = assembleSummaries(sources, rows, active)
+  return new Map(
+    rows.map((row): [string, ProjectedSummary] => {
+      const activity = active.get(row.id)
+
+      return [
+        row.id,
+        isSettled(row)
+          ? { summary: settledSummary(sources, row), evidence: 'History' }
+          : { summary: activeSummary(sources, row, activity), evidence: activity?.evidence },
+      ]
+    }),
+  )
+})
+
+export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
+  sources: MeterSources,
+  snapshot: WorkspaceSnapshotData,
+  resolveActive: ResolveActive<R>,
+  summarize = makeRowSummaries(),
+): Effect.fn.Return<
+  { readonly workspace: Workspace; readonly cacheable: boolean },
+  WorkspaceError,
+  R
+> {
+  const saved = yield* summarize(snapshot.rows, (rows) => projectRows(sources, rows, resolveActive))
 
   const starts =
     snapshot.starts.length === 0
@@ -178,6 +196,6 @@ export const projectWorkspaceSnapshot = Effect.fnUntraced(function* <R>(
 
   return {
     workspace,
-    cacheable: activeTargets.length === 0 && starts.length === 0,
+    cacheable: starts.length === 0 && snapshot.rows.every((row) => row.settledKind !== 'Active'),
   }
 })

@@ -2,13 +2,13 @@ import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { DeleteBackgroundCommand } from './app-background.ts'
-import { blankEditor, issued, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChangeCoordination } from './settings/components/CoordinationSection.ts'
@@ -34,17 +34,8 @@ const second: ThreadSummary = {
   title: 'Draft release notes',
 }
 
-const settled = {
-  sequence: 0,
-  runStartedAt: null,
-  timeline: [],
-  model: 'gpt-6.2-sol',
-  thinking: 'medium',
-  speed: 'standard',
-}
-
-const firstDetail: ThreadDetail = { ...first, ...settled }
-const secondDetail: ThreadDetail = { ...second, ...settled }
+const firstDetail = threadDetail(first)
+const secondDetail = threadDetail(second)
 
 const scene = threadScene({ threads: [first, second], preview: false })
 
@@ -256,7 +247,7 @@ test('steps from the ends of the visible list while the Inbox covers a thread in
   const covered = () =>
     Story.start(AppNoDeps, { selected: filed.id })
       .loaded('workspace', { threads: [filed, first, second], preview: false })
-      .loaded('thread', { ...filed, ...settled })
+      .loaded('thread', threadDetail(filed))
       .send(AppMessage.OpenedInbox())
 
   covered()

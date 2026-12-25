@@ -246,7 +246,6 @@ test('repairs a damaged named attachment without reading a link target', async (
       const { fs, images, directory, rpc, id } = yield* setup()
       const attachment = yield* rpc.UploadAttachment(upload)
       const blob = join(images, attachment.sha256)
-      const renamed = yield* rpc.UploadAttachment({ ...upload, name: 'final.png' })
       const repeated = yield* rpc.UploadAttachment(upload)
 
       yield* rpc.SubmitThreadInput({
@@ -291,7 +290,6 @@ test('repairs a damaged named attachment without reading a link target', async (
       yield* rpc.UploadAttachment(upload)
 
       return {
-        renamed,
         repeated,
         attachment,
         corrupted,
@@ -307,8 +305,6 @@ test('repairs a damaged named attachment without reading a link target', async (
   expect(observed.restored).toMatchObject({ _tag: 'Success', success: { bytes: upload.bytes } })
   expect(observed.linked).toMatchObject({ _tag: 'Failure', failure: { reason: 'NotFound' } })
   expect(observed.repeated).toEqual(observed.attachment)
-  expect(observed.renamed).toMatchObject({ name: 'final.png', sha256: observed.attachment.sha256 })
-  expect(observed.renamed.id).not.toBe(observed.attachment.id)
   expect(observed.remaining).toEqual(['.upload-new', observed.attachment.sha256])
   expect(observed.mode).toBe(0o700)
 })

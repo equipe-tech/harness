@@ -5,7 +5,7 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Context, Effect, Layer } from 'effect'
 
 import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { threadProject } from './scenario.test-utils.ts'
+import { createThread, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
@@ -65,15 +65,7 @@ export const projectPair = Effect.gen(function* () {
   const { database, cwd, id: source, directory } = yield* threadProject
   const policy = makeCoordination(database)
 
-  const target = yield* ThreadCatalog.use((catalog) =>
-    catalog.create({
-      cwd,
-      systemPrompt: 'Target.',
-      model: 'stub',
-      thinking: 'low',
-      speed: 'standard',
-    }),
-  ).pipe(Effect.provide(threadCatalogLayer(database)))
+  const target = yield* createThread(database, cwd)
 
   yield* policy.set({ project: cwd, change: { _tag: 'Grant', field: 'enabled', checked: true } })
 

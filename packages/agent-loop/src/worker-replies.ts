@@ -4,7 +4,6 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option } from 'effect'
 
 import { appendHistory } from './history-lineage.ts'
-import { captureOutput } from './retained-output.ts'
 import { isolatedTask, withTaskResult } from './task-checkouts.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
 import { projectCallReply } from './task-delegation.ts'
@@ -12,7 +11,7 @@ import type { WorkerReply } from './task-delegation.ts'
 import { projectOpenTasks } from './thread-status.ts'
 import type { DelegatedTask, WorkerCall } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
-import { RetainToolOutput } from './tool-output.ts'
+import { settleToolCall } from './tool-pipeline.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 
 type Unstarted = { readonly _tag: 'Unstarted'; readonly outcome: ToolOutcome }
@@ -22,17 +21,13 @@ const unstarted = (message: string): Unstarted => ({
   outcome: { _tag: 'Failed', message },
 })
 
-const replyEvents = (
+const taskEvent = (
   { runId, toolCallId }: DelegatedTask,
-  call: WorkerCall,
   reply: WorkerReply | Unstarted,
-  outcome: ToolOutcome,
-): ReadonlyArray<ThreadEventData> => [
+): ThreadEventData =>
   reply._tag === 'Asked'
     ? { _tag: 'TaskAsked', runId, toolCallId, questions: reply.questions }
-    : { _tag: 'TaskFinished', runId, toolCallId },
-  { _tag: 'ToolCallFinished', runId, toolCallId: call.toolCallId, outcome },
-]
+    : { _tag: 'TaskFinished', runId, toolCallId }
 
 type CollectedReply = {
   readonly threadId: ThreadId
@@ -47,23 +42,17 @@ const commitWorkerReply = Effect.fnUntraced(function* (
   checkouts: TaskCheckouts | undefined,
   { threadId, task, call, reply }: CollectedReply,
 ) {
-  const output = captureOutput()
-
   const finished =
     reply._tag === 'Stopped'
       ? yield* withTaskResult(checkouts, threadId, task, reply.outcome)
       : { outcome: reply.outcome, confirm: Effect.void }
 
-  const outcome = yield* project(finished.outcome, {
-    threadId,
-    runId: call.runId,
-    toolCallId: call.toolCallId,
-  }).pipe(Effect.provideService(RetainToolOutput, output.retain))
-
-  const saved = yield* store.appendBatch(
-    threadId,
-    replyEvents(task, call, reply, outcome),
-    output.forOutcome(outcome),
+  const saved = yield* settleToolCall(
+    store,
+    project,
+    { threadId, runId: call.runId, toolCallId: call.toolCallId },
+    finished.outcome,
+    [taskEvent(task, reply)],
   )
 
   yield* finished.confirm

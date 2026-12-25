@@ -186,14 +186,7 @@ const failure = ({ reason, path }: Extract<Model['activity'], { _tag: 'Failed' }
       return 'This workspace is read-only.'
     case 'DeletionChanged':
     case 'WorktreeConflict':
-    case 'WorktreeMissing':
-    case 'NotFound':
       return 'The worktree changed. Review the latest storage report before trying again.'
-    case 'UncommittedChanges':
-      return 'Local changes prevented cleanup.'
-    case 'Busy':
-    case 'OpenRun':
-      return 'The workspace is busy. Try again later.'
     default:
       return path !== null
         ? 'Could not confirm cleanup. Check the worktree and event history before trying again.'
@@ -260,7 +253,6 @@ export const StoragePageNoDeps = Html.component({
     report: {
       query: GetStorage,
       args: ({ props }) => (props.live ? {} : undefined),
-      dropPrevious: true,
       restore: false,
       onChange: () => StoragePageMessage.ChangedReport(),
     },

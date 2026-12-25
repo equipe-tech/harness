@@ -2,8 +2,9 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
@@ -27,15 +28,8 @@ export const runTimed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const failure = (result: Result.Result<unknown, unknown>) =>
   Result.isFailure(result) ? result.failure : undefined
 
-export const threadProject = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-' })
-  const database = join(directory, 'threads.sqlite')
-  const cwd = join(directory, 'project')
-
-  yield* fs.makeDirectory(cwd)
-
-  const id = yield* Effect.flatMap(ThreadCatalog, (catalog) =>
+export const createThread = (database: string, cwd: string) =>
+  Effect.flatMap(ThreadCatalog, (catalog) =>
     catalog.create({
       cwd,
       systemPrompt: 'Fixture system prompt.',
@@ -44,6 +38,16 @@ export const threadProject = Effect.gen(function* () {
       speed: 'standard',
     }),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
+
+export const threadProject = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-' })
+  const database = join(directory, 'threads.sqlite')
+  const cwd = join(directory, 'project')
+
+  yield* fs.makeDirectory(cwd)
+
+  const id = yield* createThread(database, cwd)
 
   return { fs, directory, database, cwd, id }
 })
@@ -96,11 +100,6 @@ export const teamProvider = (
   return { ...scriptedProvider(Array.from({ length: 24 }, () => route)), turns, worker }
 }
 
-export const savedThreadEvents = (database: string, id: ThreadId) =>
-  Effect.flatMap(ThreadStore, (store) => store.read(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-  )
-
 export const resultOf = (request: ModelRequest, toolCallId: string) => {
   const found = request.messages.find(
     (message) => message._tag === 'ToolResult' && message.toolCallId === toolCallId,
@@ -135,3 +134,18 @@ export const runShell = (command: string, cwd: string) =>
 
     return { code: await child.exited, stderr: await child.stderr.text() }
   })
+
+export const startedInput = (
+  inputId: InputId,
+  runId: RunId,
+): readonly [ThreadEventData, ThreadEventData] => [
+  {
+    _tag: 'InputQueued',
+    inputId,
+    text: 'Start',
+    delivery: 'Interrupt',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', inputId, runId },
+]

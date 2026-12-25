@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { Option, Schema } from 'effect'
 
 import { isContextOverflowText, isCreditsRejectionText } from '../src/claude-episode.ts'
+import { probeModel, streamReply } from './stream-reply.ts'
 
-const model = 'claude-haiku-4-5-20251001'
 const reset = String(Math.floor(Date.now() / 1000) + 7200)
 
 const apiError =
@@ -12,29 +12,8 @@ const apiError =
   () =>
     Response.json({ type: 'error', error: { type, message } }, { status, headers })
 
-const malformedStream = () => {
-  const events = [
-    {
-      type: 'message_start',
-      message: {
-        id: 'msg_probe',
-        type: 'message',
-        role: 'assistant',
-        model,
-        content: [],
-        stop_reason: null,
-        stop_sequence: null,
-        usage: { input_tokens: 5, output_tokens: 0 },
-      },
-    },
-    { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } },
-  ]
-
-  return new Response(
-    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
-    { headers: { 'content-type': 'text/event-stream' } },
-  )
-}
+const malformedStream = () =>
+  streamReply([{ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }])
 
 type Probe =
   | { readonly response: () => Response; readonly subscription?: true }
@@ -208,7 +187,7 @@ const observe = async (name: string, probe: Probe) => {
   if (probe === 'dead-proxy') {
     const proxy = 'http://127.0.0.1:9'
 
-    return observeResult(name, model, {
+    return observeResult(name, probeModel, {
       HTTP_PROXY: proxy,
       HTTPS_PROXY: proxy,
       http_proxy: proxy,
@@ -237,7 +216,7 @@ const observe = async (name: string, probe: Probe) => {
   try {
     await observeResult(
       name,
-      model,
+      probeModel,
       {
         ANTHROPIC_BASE_URL: server.url.origin,
         NO_PROXY: '127.0.0.1',

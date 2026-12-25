@@ -2,23 +2,15 @@ import { Effect, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { paintVariables, Variables } from '#components/StyleVariables'
+
 import { backdropFrames } from '../backdrop-frames.ts'
 import { DitherSettings } from '../background-dither.ts'
 import { backgroundVariables } from '../background.ts'
 import type { Background } from '../background.ts'
 import { ditheredImage } from '../dithered-images.ts'
 
-const Variables = Schema.Record(Schema.String, Schema.String)
-
-type Variables = typeof Variables.Type
-
 const Dither = Schema.NullOr(DitherSettings)
-
-const paintVariables = (node: HTMLElement, variables: Variables) => {
-  for (const [name, value] of Object.entries(variables)) {
-    node.style.setProperty(name, value)
-  }
-}
 
 const PaintBackdrop = Mount.make(
   'PaintBackdrop',

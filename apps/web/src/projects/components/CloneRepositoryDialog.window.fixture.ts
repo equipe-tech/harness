@@ -1,4 +1,4 @@
-import { Effect, Stream } from 'effect'
+import { Effect, Layer, Stream } from 'effect'
 import { BrowserHost } from 'effect/ui/html'
 
 import { dialog, repository } from './CloneRepositoryDialog.test-utils.ts'
@@ -16,8 +16,4 @@ const fixture = dialog(
     }),
 )
 
-Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(fixture, {}, document.body)
-
-  yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+BrowserHost.mount(fixture, {}, document.body).pipe(Layer.launch, Effect.runFork)

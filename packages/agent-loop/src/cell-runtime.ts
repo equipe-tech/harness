@@ -272,27 +272,14 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
   const begin = ({ wasm, tools, ...rest }: WorkerStart) => {
     const shared = shareTools(tools)
 
-    if (session !== undefined) {
-      if (lease.configure(wasm, shared.id)) {
-        worker.postMessage({ _tag: 'Configure', wasm, catalog: shared.id, tools: shared.tools })
-      }
-
-      worker.postMessage({
-        _tag: 'Start',
-        session,
-        catalog: shared.id,
-        interrupt: flag.buffer,
-        ...rest,
-      })
-
-      return
+    if (session !== undefined && lease.configure(wasm, shared.id)) {
+      post({ _tag: 'Configure', wasm, catalog: shared.id, tools: shared.tools })
     }
 
     post({
       _tag: 'Start',
-      wasm,
       interrupt: flag.buffer,
-      tools: shared.tools,
+      ...(session === undefined ? { wasm, tools: shared.tools } : { catalog: shared.id }),
       ...rest,
     })
   }

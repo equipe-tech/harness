@@ -10,6 +10,7 @@ import { repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests, PullRequestHostFailure } from './github-pull-requests.ts'
 import type { PullRequestObservations } from './github-pull-requests.ts'
 import type { PullRequestAudience } from './pull-request-audience.ts'
+import type { ObserveQuery } from './pull-request-lookup.ts'
 import type { PullRequestRepositories, Repository } from './pull-request-repositories.ts'
 import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-request-schedule.ts'
 import type { ReadState } from './pull-request-schedule.ts'
@@ -21,11 +22,6 @@ import type { ThreadCheckout } from './thread-checkouts.ts'
 import { linkable } from './thread-pull-requests.ts'
 
 export type Merge = NonNullable<ThreadEnvironment['merge']> & { readonly repository: string }
-
-type Query = {
-  readonly branches: ReadonlyArray<string>
-  readonly numbers: ReadonlyArray<number>
-}
 
 type Sources = {
   readonly store: PullRequestStore
@@ -222,7 +218,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
   const apply = Effect.fnUntraced(function* (
     state: Repository,
-    query: Query,
+    query: ObserveQuery,
     epoch: number,
     result: PullRequestObservations,
   ) {
@@ -252,7 +248,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     audience.publish()
   })
 
-  const observe = Effect.fnUntraced(function* (state: Repository, query: Query) {
+  const observe = Effect.fnUntraced(function* (state: Repository, query: ObserveQuery) {
     const held = limited(yield* Clock.currentTimeMillis)
 
     if (held !== null) {

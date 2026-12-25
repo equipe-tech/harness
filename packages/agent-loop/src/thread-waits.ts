@@ -5,13 +5,12 @@ import { Effect, Result } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
 import { appendHistory } from './history-lineage.ts'
-import { captureOutput } from './retained-output.ts'
 import { threadWaitReplies } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import { pendingInput, userStartedRun } from './thread-projections.ts'
 import { waitsForRun } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
-import { RetainToolOutput } from './tool-output.ts'
+import { settleToolCall } from './tool-pipeline.ts'
 import type { ToolOutcomeProjection } from './tool-pipeline.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
@@ -33,23 +32,10 @@ const finishWait = Effect.fnUntraced(function* (
   service: ThreadCoordination['Service'] | undefined,
   request: string,
 ) {
-  const { threadId, runId, toolCallId } = identity
   const result = yield* Effect.result(threadWaitReplies(service, identity, request))
 
-  const append = Effect.fnUntraced(function* (reply: ToolOutcome, guard?: AppendGuard) {
-    const output = captureOutput()
-
-    const outcome = yield* project(reply, identity).pipe(
-      Effect.provideService(RetainToolOutput, output.retain),
-    )
-
-    return yield* store.appendBatch(
-      threadId,
-      [{ _tag: 'ToolCallFinished', runId, toolCallId, outcome }],
-      output.forOutcome(outcome),
-      guard,
-    )
-  })
+  const append = (reply: ToolOutcome, guard?: AppendGuard) =>
+    settleToolCall(store, project, identity, reply, [], guard)
 
   if (Result.isFailure(result)) {
     return yield* append({ _tag: 'Failed', message: result.failure.message })

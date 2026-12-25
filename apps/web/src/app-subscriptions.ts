@@ -16,7 +16,7 @@ import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
@@ -46,19 +46,13 @@ const threadSteps = [
   { key: 'ArrowDown', step: 'Next' },
 ] as const
 
-type SubscriptionScope = {
-  readonly model: AppModel
-  readonly props: { readonly selected: AppModel['selected'] }
-  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
-}
-
-const commandThread = ({ model, props, queries }: SubscriptionScope) => {
+const commandThread = ({ model, props, queries }: AppScope) => {
   const id = model.composing ? undefined : selectedId(queries.workspace, model, props.selected)
 
   return id === undefined || startingThread(queries, id) ? undefined : id
 }
 
-const escapeShortcut = ({ model, props, queries }: SubscriptionScope) => {
+const escapeShortcut = ({ model, props, queries }: AppScope) => {
   const state = { ...model, selected: selectedId(queries.workspace, model, props.selected) ?? null }
   const message = escapeMessage(state, composerThread(queries.workspace, queries.thread, state))
 
@@ -73,7 +67,7 @@ const escapeShortcut = ({ model, props, queries }: SubscriptionScope) => {
       ]
 }
 
-const stepsThreads = ({ model, props, queries }: SubscriptionScope) =>
+const stepsThreads = ({ model, props, queries }: AppScope) =>
   model.deletion === null &&
   model.projectSource === null &&
   shownMergePrompt({

@@ -38,11 +38,7 @@ const firstRun = (s: SyntheticScenario) => {
     delivery: 'Interrupt',
   })
 
-  const opening = s.open(run, { accept: [request] })
-
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(run, { accept: [request] })
 
   const yielding = s.open(run)
 
@@ -92,13 +88,7 @@ const firstRun = (s: SyntheticScenario) => {
 
   s.mark()
 
-  const resumed = s.open(run)
-
-  s.work(resumed)
-
-  s.end(resumed)
-
-  s.steps(run, 18)
+  s.steps(run, 19)
 
   const showing = s.open(run)
 
@@ -124,13 +114,7 @@ const firstRun = (s: SyntheticScenario) => {
 }
 
 const secondHalf = (s: SyntheticScenario, run: ReturnType<typeof s.run>, later: InputId) => {
-  const resumed = s.open(run)
-
-  s.work(resumed)
-
-  s.end(resumed)
-
-  s.steps(run, 36)
+  s.steps(run, 37)
 
   s.useModel('claude-opus-5-5')
 
@@ -145,11 +129,8 @@ const secondHalf = (s: SyntheticScenario, run: ReturnType<typeof s.run>, later: 
   s.finish(run)
 
   const next = s.run()
-  const opening = s.open(next, { accept: [later] })
 
-  s.work(opening)
-
-  s.end(opening)
+  s.respond(next, { accept: [later] })
 
   for (let index = 0; index < 8; index += 1) {
     const response = s.open(next)
