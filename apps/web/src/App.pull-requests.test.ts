@@ -7,6 +7,7 @@ import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-r
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Dialog, DialogEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -684,6 +685,30 @@ test('closes a sending merge dialog only while the connection is lost', () => {
   view.resolve(SendPullRequestMerge, 'Merged')
 
   expect(view.model.pullRequests.notice).toEqual({ id, text: 'Merged.' })
+})
+
+test('cancels a sending merge from the dialog once the connection is lost', () => {
+  const dialog = HtmlLocator.role('alertdialog')
+  const cancel = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Cancel' }))
+  const pressedCancel = DialogEvents.RequestedClose({ reason: 'close-press' })
+
+  opened()
+    .subscription(environmentKey, received(environment()))
+    .mounted(ReturnFocus)
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
+    .keepPending(SendPullRequestMerge)
+    .expect(cancel)
+    .toBeDisabled()
+    .childEmit(Dialog, 'pull-request-merge', pressedCancel)
+    .expect(dialog)
+    .toExist()
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .expect(cancel)
+    .toBeDisabled(false)
+    .childEmit(Dialog, 'pull-request-merge', pressedCancel)
+    .expect(dialog)
+    .toHaveCount(0)
 })
 
 test('ignores a focus request for a thread that is no longer selected', () => {
