@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { beforeAll, expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { Effect } from 'effect'
@@ -52,52 +52,49 @@ const recorder = `(() => {
   }
 })()`
 
+const load = (name: string, openPage: ReturnType<typeof sharedBrowserPage>) =>
+  Effect.gen(function* () {
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      workspace: previewWorkspace,
+      folders: previewProjectFolders,
+    })
+
+    return yield* Effect.promise(async () => {
+      const page = await openPage(1280, 800)
+
+      await page.navigate(new URL('/?thread=case-worked', url).href)
+
+      const found = await waitFor(
+        page,
+        "document.querySelector('.code-block .syntax-keyword')",
+        10_000,
+      )
+
+      if (!found) {
+        process.stdout.write(`PROBE ${name} false ${await page.evaluate<string>(state)}\n`)
+      }
+
+      return found
+    })
+  }).pipe(Effect.scoped)
+
 export const probeHighlight = (name: string) => {
   const openPage = sharedBrowserPage()
 
-  test(`probe ${name}`, () =>
+  beforeAll(async () => {
+    const page = await openPage(1280, 800)
+
+    await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: recorder })
+  })
+
+  test.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])(`probe ${name} load %d`, () =>
     Effect.gen(function* () {
-      const start = performance.now()
-      const marks: Record<string, number> = {}
+      const colored = yield* load(name, openPage)
 
-      const mark = (step: string) => {
-        marks[step] = Math.round(performance.now() - start)
-      }
-
-      const { url } = yield* serveWorkspace({
-        port: 0,
-        workspace: previewWorkspace,
-        folders: previewProjectFolders,
-      })
-
-      mark('served')
-
-      const colored = yield* Effect.promise(async () => {
-        const page = await openPage(1280, 800)
-
-        mark('opened')
-
-        await page.cdp('Page.addScriptToEvaluateOnNewDocument', { source: recorder })
-
-        await page.navigate(new URL('/?thread=case-worked', url).href)
-
-        mark('navigated')
-
-        const found = await waitFor(
-          page,
-          "document.querySelector('.code-block .syntax-keyword')",
-          10_000,
-        )
-
-        mark('waited')
-
-        const seen = await page.evaluate<string>(state)
-
-        process.stdout.write(`PROBE ${name} ${found} ${JSON.stringify(marks)} ${seen}\n`)
-
-        return found
-      })
+      process.stdout.write(`PROBE ${name} load ${colored}\n`)
 
       expect(colored).toBe(true)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+    }).pipe(Effect.provide(BunServices.layer), Effect.runPromise),
+  )
 }
