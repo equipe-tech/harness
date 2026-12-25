@@ -1,6 +1,6 @@
 type ButtonLook = {
   readonly variant?: 'primary' | 'secondary' | 'ghost' | 'link' | 'destructive'
-  readonly size?: 'xs' | 'sm' | 'md' | 'lg'
+  readonly size?: 'xs' | 'sm'
   readonly iconOnly?: boolean
 }
 
