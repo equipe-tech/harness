@@ -718,7 +718,7 @@ A thread that the CLI creates is a coordinator, like a thread from the browser.
 
 ## Rendering
 
-Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for live thread views through `WorkspaceLiveRpc`.
+Same-origin HTTP carries workspace reads and commands through `WorkspaceRpc`. WebSocket carries `WatchWorkspace` for the sidebar and `WatchThread` for live thread views through `WorkspaceLiveRpc`. The server compresses each WebSocket message of 16 KiB or more when the client supports it. Smaller messages, which carry most live updates, stay uncompressed.
 The server projects the thread history into a timeline of messages, work blocks, and run stops. A work block groups the reasoning, tool calls, retries, and compactions between two messages, and stays open while its run can still add steps.
 The browser centers the first recorded message time above the timeline. Later messages show their time with their actions when available. A long user prompt shows a preview with a Show more button. Copy prompt copies the full original text, even when the preview is collapsed.
 The browser renders assistant text, including streamed text, as Markdown through `effect/ui/html` `MarkdownParser.parseMarkdownLenient` and `Markdown.viewBlocks`. Raw HTML, islands, and other unsupported syntax stay as text. Web links open in a new tab. Remote images remain links and do not contact their hosts.
