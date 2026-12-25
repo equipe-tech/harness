@@ -5,6 +5,7 @@ import { ThreadId } from './ids.ts'
 import {
   CommitId,
   MergeMethod,
+  NodeId,
   PullRequest,
   PullRequestError,
   PullRequestTarget,
@@ -14,8 +15,6 @@ import { WorkspaceError } from './workspace-error.ts'
 export const pullRequestTextLimit = 60_000
 
 const PullRequestText = Schema.NonEmptyString.check(Schema.isMaxLength(pullRequestTextLimit))
-
-const NodeId = Schema.String.check(Schema.isPattern(/^[\w=-]{1,200}$/u))
 
 const Login = Schema.String.check(Schema.isPattern(/^[\w-]{1,100}$/u))
 
@@ -61,6 +60,7 @@ export const PullRequestDetail = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       state: Schema.Literals(['Approved', 'ChangesRequested', 'Requested']),
+      commit: Schema.optionalKey(CommitId),
     }),
   ),
   suggested: Schema.Array(Login),
@@ -72,6 +72,7 @@ export const PullRequestDetail = Schema.Struct({
   canAutoMerge: Schema.Boolean,
   canReopen: Schema.Boolean,
   canDeleteBranch: Schema.Boolean,
+  avatars: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 
 export type PullRequestDetail = typeof PullRequestDetail.Type

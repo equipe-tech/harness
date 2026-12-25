@@ -111,17 +111,50 @@ test('reports the latest run of each check instead of a run that was replaced', 
 
   expect(found[0]?.checkRuns).toEqual([
     {
+      id: 'CR_validate',
       name: 'CI / validate',
       state: 'Passing',
       url: 'https://github.com/team/app/runs/validate',
       seconds: 0,
     },
     {
+      id: 'CR_diagnose',
       name: 'CI / diagnose',
       state: 'Skipped',
       url: 'https://github.com/team/app/runs/diagnose',
       seconds: 0,
     },
+  ])
+})
+
+test('says why a check that did not pass has no result', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(
+          1,
+          checks([
+            run('cancelled', 'CANCELLED', '2026-12-01T10:00:00Z'),
+            run('approval', 'ACTION_REQUIRED', '2026-12-01T10:00:00Z'),
+            run('failed', 'FAILURE', '2026-12-01T10:00:00Z'),
+            { ...run('queued', null, '2026-12-01T10:00:00Z'), status: 'QUEUED' },
+            { ...run('running', null, '2026-12-01T10:00:00Z'), status: 'IN_PROGRESS' },
+          ]),
+        ),
+      ]),
+    },
+  })
+
+  const result = await observe(state, { numbers: [1] })
+
+  expect(
+    result.pullRequests.get(1)?.checkRuns.map((check) => [check.name, check.state, check.reason]),
+  ).toEqual([
+    ['CI / cancelled', 'Failing', 'Cancelled'],
+    ['CI / approval', 'Failing', 'ActionRequired'],
+    ['CI / failed', 'Failing', undefined],
+    ['CI / queued', 'Pending', 'Queued'],
+    ['CI / running', 'Pending', undefined],
   ])
 })
 

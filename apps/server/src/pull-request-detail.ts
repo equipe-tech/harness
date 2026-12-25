@@ -1,46 +1,52 @@
-import { PullRequestError } from '@harness/contracts/pull-request'
+import { CommitId, PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Effect, Schema } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
+import { gitHubActor } from './github-actor.ts'
 import type { GitHubTransport } from './github-graphql.ts'
 import { decodedReply } from './github-graphql.ts'
 import type { PullRequestReader } from './pull-request-lookup.ts'
 
-const commentFields = 'id author { login } body createdAt'
+const actorFields = 'login avatarUrl(size: 40)'
+
+const commentFields = `id author { ${actorFields} } body createdAt`
 
 const detailQuery = `query($owner: String!, $name: String!, $number: Int!, $head: String!) {
   rateLimit { resetAt }
   repository(owner: $owner, name: $name) {
     autoMergeAllowed
     pullRequest(number: $number) {
-      author { login } createdAt body mergedAt mergedBy { login }
+      author { ${actorFields} } createdAt body mergedAt mergedBy { ${actorFields} }
       autoMergeRequest { mergeMethod } viewerCanEnableAutoMerge viewerCanReopen
       headRef { id }
       baseRef { compare(headRef: $head) { behindBy } }
-      latestOpinionatedReviews(first: 50) { nodes { author { login } state } }
+      latestOpinionatedReviews(first: 50) { nodes { author { ${actorFields} } state commit { oid } } }
       reviewRequests(first: 50) { nodes { requestedReviewer {
-        ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug }
+        ... on User { ${actorFields} } ... on Bot { ${actorFields} }
+        ... on Mannequin { ${actorFields} } ... on Team { slug }
       } } }
       suggestedReviewers { reviewer { login } }
       comments(last: 50) { totalCount nodes { ${commentFields} } }
-      reviews(last: 50) { totalCount nodes { id author { login } body state submittedAt } }
+      reviews(last: 50) { totalCount nodes { id author { ${actorFields} } body state submittedAt } }
       reviewThreads(last: 100) { totalCount nodes {
         id path line originalLine isResolved isOutdated
         comments(first: 20) { totalCount nodes { ${commentFields} } }
       } }
       commits(last: 50) { totalCount nodes { commit {
-        oid messageHeadline committedDate author { name user { login } }
+        oid messageHeadline committedDate author { name user { ${actorFields} } }
       } } }
       timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) {
-        nodes { ... on ClosedEvent { actor { login } createdAt } }
+        nodes { ... on ClosedEvent { actor { ${actorFields} } createdAt } }
       }
     }
   }
 }`
 
-const Actor = Schema.NullOr(Schema.Struct({ login: Schema.String }))
+const Actor = Schema.NullOr(
+  Schema.Struct({ login: Schema.String, avatarUrl: Schema.optionalKey(Schema.String) }),
+)
 
 const nodes = <S extends Schema.Top>(node: S) => Schema.Struct({ nodes: Schema.Array(node) })
 
@@ -68,7 +74,13 @@ const DetailNode = Schema.Struct({
     Schema.Struct({ compare: Schema.NullOr(Schema.Struct({ behindBy: Schema.Natural })) }),
   ),
   latestOpinionatedReviews: Schema.NullOr(
-    nodes(Schema.Struct({ author: Actor, state: Schema.String })),
+    nodes(
+      Schema.Struct({
+        author: Actor,
+        state: Schema.String,
+        commit: Schema.NullOr(Schema.Struct({ oid: CommitId })),
+      }),
+    ),
   ),
   reviewRequests: Schema.NullOr(
     nodes(
@@ -76,6 +88,7 @@ const DetailNode = Schema.Struct({
         requestedReviewer: Schema.NullOr(
           Schema.Struct({
             login: Schema.optionalKey(Schema.String),
+            avatarUrl: Schema.optionalKey(Schema.String),
             slug: Schema.optionalKey(Schema.String),
           }),
         ),
@@ -211,10 +224,12 @@ const activityOf = (node: DetailNode) => {
 type Reviewer = PullRequestDetail['reviewers'][number]
 
 const decidedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
-  (node.latestOpinionatedReviews?.nodes ?? []).flatMap(({ author, state }) => {
+  (node.latestOpinionatedReviews?.nodes ?? []).flatMap(({ author, state, commit }) => {
     const decided = opinion(state)
 
-    return author === null || decided === undefined ? [] : [{ name: author.login, state: decided }]
+    return author === null || decided === undefined
+      ? []
+      : [{ name: author.login, state: decided, ...(commit && { commit: commit.oid }) }]
   })
 
 const requestedReviewers = (node: DetailNode): ReadonlyArray<Reviewer> =>
@@ -229,6 +244,39 @@ const reviewersOf = (node: DetailNode) => [
     [...decidedReviewers(node), ...requestedReviewers(node)].map((found) => [found.name, found]),
   ).values(),
 ]
+
+const actorsOf = (node: DetailNode): ReadonlyArray<typeof Actor.Type | undefined> => [
+  node.author,
+  node.mergedBy,
+  ...(node.latestOpinionatedReviews?.nodes ?? []).map(({ author }) => author),
+  ...node.comments.nodes.map(({ author }) => author),
+  ...node.reviews.nodes.map(({ author }) => author),
+  ...node.reviewThreads.nodes.flatMap((thread) =>
+    thread.comments.nodes.map(({ author }) => author),
+  ),
+  ...node.commits.nodes.map(({ commit }) => commit.author?.user),
+  ...node.timelineItems.nodes.map(({ actor }) => actor),
+]
+
+const avatarsOf = (node: DetailNode) => {
+  const requested = (node.reviewRequests?.nodes ?? []).map(({ requestedReviewer }) => ({
+    login: requestedReviewer?.login,
+    avatarUrl: requestedReviewer?.avatarUrl,
+  }))
+
+  return Object.fromEntries(
+    [...actorsOf(node), ...requested].flatMap((actor) => {
+      const { login, avatarUrl } = actor ?? {}
+
+      const url =
+        login === undefined || avatarUrl === undefined
+          ? null
+          : gitHubActor(login, avatarUrl).avatarUrl
+
+      return login === undefined || url === null ? [] : [[login, url]]
+    }),
+  )
+}
 
 const endOf = (node: DetailNode, { state }: PullRequest): PullRequestDetail['ended'] => {
   if (state === 'Merged' && node.mergedAt !== null) {
@@ -251,7 +299,8 @@ const deletable = (node: DetailNode, pullRequest: PullRequest, defaultBranch: st
   repositoryKey(pullRequest.headRepository) === repositoryKey(pullRequest)
 
 export const pullRequestDetails =
-  (transport: GitHubTransport, reader: PullRequestReader) => (target: PullRequestTarget) =>
+  (transport: Pick<GitHubTransport, 'graphql'>, reader: Pick<PullRequestReader, 'observe'>) =>
+  (target: PullRequestTarget) =>
     Effect.gen(function* () {
       const { owner, name, number } = target
       const observed = yield* reader.observe({ owner, name }, { branches: [], numbers: [number] })
@@ -291,5 +340,6 @@ export const pullRequestDetails =
         canAutoMerge: autoMergeAllowed && node.viewerCanEnableAutoMerge,
         canReopen: node.viewerCanReopen,
         canDeleteBranch: deletable(node, pullRequest, observed.defaultBranch),
+        avatars: avatarsOf(node),
       } satisfies PullRequestDetail
     })

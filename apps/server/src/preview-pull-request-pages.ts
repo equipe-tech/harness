@@ -7,7 +7,7 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 
-const minute = 60 * 1000
+import { minute } from './preview-pull-request.ts'
 
 const totalsPatch = `@@ -12,5 +12,9 @@
  export function expiredLogs(logs, now) {
@@ -180,8 +180,12 @@ const conversation = (
   at,
 })
 
-const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail => {
-  const { state, title, head, unresolved } = pullRequest
+const previewDetail = (
+  pullRequest: PullRequest,
+  now: number,
+  changes: Partial<PullRequestDetail> = {},
+): PullRequestDetail => {
+  const { state, title, head, unresolved, merge } = pullRequest
   const ended = state === 'Merged' || state === 'Closed'
 
   return {
@@ -244,9 +248,10 @@ const previewDetail = (pullRequest: PullRequest, now: number): PullRequestDetail
     ],
     omitted: false,
     autoMerge: null,
-    canAutoMerge: state === 'Open',
+    canAutoMerge: state === 'Open' && merge !== 'Clean',
     canReopen: state === 'Closed',
     canDeleteBranch: state === 'Merged',
+    ...changes,
   }
 }
 
@@ -267,7 +272,11 @@ const shownLayer = (found: PullRequest, number: number): PullRequest | undefined
       }
 }
 
-export const previewPages = (pullRequests: ReadonlyArray<PullRequest>, now: number) => {
+export const previewPages = (
+  pullRequests: ReadonlyArray<PullRequest>,
+  now: number,
+  details: ReadonlyMap<string, Partial<PullRequestDetail>>,
+) => {
   const find = (target: PullRequestTarget) => {
     const held = pullRequests.filter((candidate) => sameRepository(candidate, target))
 
@@ -282,7 +291,7 @@ export const previewPages = (pullRequests: ReadonlyArray<PullRequest>, now: numb
 
   return {
     detail: ({ target }: { readonly target: PullRequestTarget }) =>
-      Effect.map(find(target), (found) => previewDetail(found, now)),
+      Effect.map(find(target), (found) => previewDetail(found, now, details.get(found.url))),
     files: ({ target }: { readonly target: PullRequestTarget }) =>
       Effect.map(find(target), ({ head, base }) => previewFiles(head, base)),
     checkoutFiles: () => Effect.succeed(previewFiles(null, 'next')),

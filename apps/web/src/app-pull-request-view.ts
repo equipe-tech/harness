@@ -16,6 +16,7 @@ import { diffView } from './workspace/components/DiffView.ts'
 import type { DiffActions } from './workspace/components/DiffView.ts'
 import { verdictControls } from './workspace/components/PullRequestControls.ts'
 import { pullRequestList } from './workspace/components/PullRequestList.ts'
+import { autoMergeSwitch } from './workspace/components/PullRequestMerge.ts'
 import { missingPullRequest, pullRequestPage } from './workspace/components/PullRequestPage.ts'
 import { loadFailure } from './workspace/components/PullRequestSection.ts'
 import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
@@ -45,6 +46,12 @@ const pageActions = (
   edited: (slot, text) => AppMessage.EditedPageText({ slot, text }),
   helped: (conversation) =>
     AppMessage.RequestedConversationHelp({ id, conversation, newInputId: newInputId() }),
+  fixed: (pullRequest, check) =>
+    AppMessage.RequestedCheckFix({ id, pullRequest, check, newInputId: newInputId() }),
+  toggledChecks: (open) => AppMessage.ToggledPageChecks({ open }),
+  filtered: (filter) => AppMessage.PickedActivityFilter({ filter }),
+  toggledOlder: (open) => AppMessage.ToggledOlderActivity({ open }),
+  focused: (entry) => AppMessage.FocusedActivityEntry({ entry }),
   openedList: AppMessage.ReturnedToPullRequests(),
   openedChanges: AppMessage.OpenedPullRequestView({ view: 'Changes' }),
   openedDiff: (path) => AppMessage.OpenedConversationDiff({ path }),
@@ -225,11 +232,22 @@ const tabFacts = (
   }
 }
 
-const barOf = (h: H, view: PageView, actions: PageActions<typeof AppMessage.Type>) => ({
-  url: view.linked.pullRequest.url,
+const barOf = (
+  h: H,
+  view: PageView,
+  changes: boolean,
+  actions: PageActions<typeof AppMessage.Type>,
+) => ({
+  url: changes ? view.linked.pullRequest.url : undefined,
   stack: stackPopover(h, view, actions),
   refresh: view.live ? actions.refreshed : undefined,
-  controls: view.wide && verdictControls(h, view, actions),
+  controls:
+    view.wide &&
+    changes &&
+    h.div
+      .key('controls')
+      .class('page-bar')
+      .children(autoMergeSwitch(h, view, actions), verdictControls(h, view, actions)),
 })
 
 export const pullRequestTabs = (
@@ -251,6 +269,7 @@ export const pullRequestTabs = (
   const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
   const view = shown && pageView(scope, shown)
   const actions = pageActions(id, project, workspace.value.preview)
+  const changes = state.workerPanel.view === 'Changes'
   const listing = listsPullRequests(state, id)
 
   const pullsBody = () =>
@@ -261,10 +280,7 @@ export const pullRequestTabs = (
   return {
     ...tabFacts(view, shown, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
-    bar: view && !listing ? barOf(h, view, actions) : undefined,
-    body: () =>
-      state.workerPanel.view === 'Changes'
-        ? diffBody(h, scope, view, shown !== undefined)
-        : pullsBody(),
+    bar: view && !listing ? barOf(h, view, changes, actions) : undefined,
+    body: () => (changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody()),
   }
 }

@@ -121,6 +121,21 @@ export const linePrompt = (
   )
 }
 
+const checkQuery =
+  'query($id: ID!) { node(id: $id) { ... on CheckRun { name title detailsUrl } ... on StatusContext { context description targetUrl } } }'
+
+export const checkPrompt = (pullRequest: PullRequest, check: string) =>
+  fitted(
+    [
+      `Fix the failing check ${quoted(check)} of ${named(pullRequest)}.`,
+      branches(pullRequest),
+      'That is its GitHub node. Read its name, its result and the address of its log with:',
+      `\`gh api graphql -f id=${check} -f query='${checkQuery}'\``,
+      'Read the log, fix the cause, verify locally and push. Leave the other checks alone.',
+    ],
+    [safety, untrusted],
+  )
+
 export const conversationPrompt = (
   pullRequest: PullRequest,
   { id, path, line, comments }: Extract<PullRequestActivity, { readonly _tag: 'Conversation' }>,

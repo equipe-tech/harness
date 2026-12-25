@@ -19,7 +19,7 @@ export type PullRequestTabs<M, R = never> = {
   readonly opened: (view: typeof PullRequestView.Type) => M
   readonly bar:
     | {
-        readonly url: string
+        readonly url: string | undefined
         readonly stack: View.Content<M, R> | undefined
         readonly refresh: M | undefined
         readonly controls: View.Content<M, R> | false
@@ -95,16 +95,17 @@ export const pullRequestBar = <M, R>(
     (refresh === undefined ? refreshButton : refreshButton.on('click', refresh)).children(
       icon(h, 'retry'),
     ),
-    h.a
-      .key('github')
-      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({
-        ...outbound,
-        href: url,
-        'aria-label': 'Open on GitHub',
-        title: 'Open on GitHub',
-      })
-      .children(gitHubMark(h)),
+    url !== undefined &&
+      h.a
+        .key('github')
+        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+        .attrs({
+          ...outbound,
+          href: url,
+          'aria-label': 'Open on GitHub',
+          title: 'Open on GitHub',
+        })
+        .children(gitHubMark(h)),
     controls,
   ]
 }

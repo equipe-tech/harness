@@ -9,12 +9,13 @@ import { AsyncResult } from 'effect/reactivity'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
+import { Menu } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
@@ -264,7 +265,7 @@ test('opens the remaining pull request when the selected one is unlinked', () =>
 
 const pill = HtmlLocator.role('button', { name: 'Open pull request #236: Blocked by #227' })
 
-const pageScene = () =>
+const pageScene = (value?: ReturnType<typeof environment>) =>
   threadScene(workspace)(thread)
     .expectMount(blankEditor)
     .subscription(
@@ -277,7 +278,7 @@ const pageScene = () =>
     .expectMount(PanelWidth({ width: 420 }))
     .expect(pill)
     .toBeAbsent()
-    .subscription('thread-environment:"alpha",0,0', received())
+    .subscription('thread-environment:"alpha",0,0', received(value))
 
 test('swaps to the blocking layer and never shows the previous detail', () => {
   pageScene()
@@ -461,6 +462,232 @@ test('posts a comment once while its first request is pending', () => {
   const view = page().send(post).keepPending(SendPullRequestChange).send(post)
 
   expect(view.pending).toHaveLength(1)
+})
+
+const autoMergeSwitch = Locator.inside(panel, HtmlLocator.role('switch', { name: 'Auto-merge' }))
+
+const autoMergeWrite = (method: 'Squash' | null) =>
+  issued(
+    SendPullRequestChange.make({
+      id,
+      target,
+      change: { _tag: 'AutoMerge', method, head: commit('a') },
+    }),
+  )
+
+test('turns off the auto-merge that GitHub accepted before the page is read again', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), canAutoMerge: true })
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite('Squash'))
+    .resolve(SendPullRequestChange, Component.noop)
+    .keepPending('pullRequestDetail')
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'true')
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+})
+
+test('turns auto-merge on again right after GitHub accepted turning it off', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), autoMerge })
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+    .resolve(SendPullRequestChange, Component.noop)
+    .keepPending('pullRequestDetail')
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'false')
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite('Squash'))
+})
+
+test('takes a newer read over the auto-merge that GitHub accepted before it', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 5 }), canAutoMerge: true })
+    .click(autoMergeSwitch)
+    .resolve(SendPullRequestChange, Component.noop)
+    .loaded('pullRequestDetail', { ...detailOf({ observedAt: 6 }), canAutoMerge: true })
+    .expect(autoMergeSwitch)
+    .toHaveAttribute('aria-checked', 'false')
+})
+
+test('turns off auto-merge from the maximized changes', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), autoMerge })
+    .click(HtmlLocator.role('button', { name: 'Maximize the environment panel' }))
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u })))
+    .loaded('diffFiles', files)
+    .click(autoMergeSwitch)
+    .expectExact(autoMergeWrite(null))
+})
+
+const activityRegion = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
+
+const inActivity = (role: 'button' | 'textbox', name: string | RegExp) =>
+  Locator.inside(activityRegion, HtmlLocator.role(role, { name }))
+
+test('replies from the merge panel to a conversation that the commits filter hides', () => {
+  const reviewed = linked({ review: 'ChangesRequested', unresolved: 1 })
+  const entry = inActivity('button', /ayla/u)
+
+  pageScene(environment({ pullRequests: [reviewed] }))
+    .loaded(
+      'pullRequestDetail',
+      pullRequestDetail(reviewed, {
+        activity: [...commitRun(9, 1), conversation('PRRT_1', 'ayla', 'round before?')],
+      }),
+    )
+    .childEmit(Menu, 'activity-filter', { _tag: 'Picked', value: 'Commits' })
+    .expect(entry)
+    .toBeAbsent()
+    .click(
+      Locator.inside(
+        Locator.inside(panel, HtmlLocator.role('region', { name: 'Merge' })),
+        HtmlLocator.role('button', { name: 'Reply' }),
+      ),
+    )
+    .resolve(HtmlCommand.Focus, { found: true })
+    .expect(entry)
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(inActivity('textbox', 'Reply'))
+    .toExist()
+})
+
+const remarks = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    _tag: 'Comment' as const,
+    id: `IC_${from - index}`,
+    author: 'ayla',
+    body: `Remark ${from - index}`,
+    at: from - index,
+  }))
+
+test('keeps the control that shows older activity after it is used', () => {
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(12, 12) })
+    .click(inActivity('button', 'Show 5 older'))
+    .expect(inActivity('button', /Remark 1\D/u))
+    .toExist()
+    .expect(inActivity('button', 'Show fewer'))
+    .toHaveAttribute('aria-expanded', 'true')
+})
+
+test('keeps the focused entry on the page when a newer one arrives', () => {
+  const oldest = inActivity('button', /Remark 5\D/u)
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(12, 12) })
+    .fire(oldest, 'focusin')
+    .loaded('pullRequestDetail', { ...detailOf(), activity: remarks(13, 13) })
+    .expect(oldest)
+    .toExist()
+    .fire(inActivity('button', /Remark 13\D/u), 'focusin')
+    .expect(oldest)
+    .toBeAbsent()
+})
+
+test('turns off auto-merge from its switch', () => {
+  const autoMerge = { method: 'Squash' as const }
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), autoMerge })
+    .click(Locator.inside(panel, HtmlLocator.role('switch', { name: 'Auto-merge' })))
+    .expectExact(
+      issued(
+        SendPullRequestChange.make({
+          id,
+          target,
+          change: { _tag: 'AutoMerge', method: null, head: commit('a') },
+        }),
+      ),
+    )
+})
+
+const sameNamed = [
+  { id: 'CR_job', name: 'CI / lint', state: 'Failing', url: 'https://ci.test/job' },
+  { id: 'SC_status', name: 'CI / lint', state: 'Failing', url: 'https://ci.test/status' },
+  { id: 'CR_build', name: 'build', state: 'Passing', url: null },
+] as const
+
+test('asks the agent to fix the picked check of two with one name', () => {
+  const view = page()
+    .send(received(environment({ pullRequests: [linked({ checkRuns: sameNamed })] })))
+    .send(AppMessage.RequestedCheckFix({ id, pullRequest: key, check: 'SC_status', newInputId }))
+
+  const text = view.model.drafts[id]?.message.text ?? ''
+
+  expect(text).toStartWith('Fix the failing check `SC_status` of pull request #236')
+
+  expect(text).toContain('gh api graphql -f id=SC_status')
+
+  expect(text).not.toMatch(/lint|ci\.test/u)
+})
+
+test.each([
+  [
+    'a check that passed',
+    'CR_build',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed })] }),
+    false,
+  ],
+  [
+    'a check that a new run replaced',
+    'CR_gone',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed })] }),
+    false,
+  ],
+  [
+    'a merged pull request',
+    'CR_job',
+    environment({ pullRequests: [linked({ checkRuns: sameNamed, state: 'Merged' })] }),
+    false,
+  ],
+  ['a checkout that failed to update', 'CR_job', null, true],
+] as const)('sends no request to fix %s', (_, check, value, failed) => {
+  const view = page()
+    .send(received(environment({ pullRequests: [linked({ checkRuns: sameNamed })] })))
+    .send(AppMessage.ReceivedEnvironment({ id, value, failed }))
+    .send(AppMessage.RequestedCheckFix({ id, pullRequest: key, check, newInputId }))
+
+  expect(view.model.drafts[id]?.message.text ?? '').toBe('')
+})
+
+const branchUpdate = Locator.inside(
+  Locator.inside(panel, HtmlLocator.role('region', { name: 'Branch' })),
+  HtmlLocator.role('button', { name: 'Update branch' }),
+)
+
+const behindPage = (change: Partial<PullRequest>) => {
+  const subject = linked(change)
+
+  return pageScene(environment({ pullRequests: [subject] })).loaded(
+    'pullRequestDetail',
+    pullRequestDetail(subject, { behindBy: 3 }),
+  )
+}
+
+test('keeps the update of a branch disabled while its checkout is not verified', () => {
+  behindPage({})
+    .expect(branchUpdate)
+    .toHaveAttribute('disabled', false)
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      AppMessage.ReceivedEnvironment({ id, value: null, failed: true }),
+    )
+    .expect(branchUpdate)
+    .toBeDisabled()
+})
+
+test('says that a queued pull request is behind without an update', () => {
+  behindPage({ usesQueue: true, queue: { position: 1 } })
+    .expect(Locator.inside(panel, Locator.text('3 commits behind main')))
+    .toExist()
+    .expect(branchUpdate)
+    .toBeAbsent()
 })
 
 test('sends a line comment to the agent without a GitHub post', () => {

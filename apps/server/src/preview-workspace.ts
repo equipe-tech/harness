@@ -14,6 +14,7 @@ import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewDossier, previewDossierHistory, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
+import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWorkers } from './thread-workers.ts'
@@ -113,6 +114,9 @@ const threads = [
     ),
     archivedAt: previewTime - 120 * hour,
   },
+  ...pullRequestCases(previewTime).map(({ id, title }) =>
+    thread(id, 'pull-request-cases', title, 'Claude', 'Idle', previewTime - 3 * hour),
+  ),
   ...cases.map(({ id, title, status, events, coordinator, project = 'transcript-cases' }) => {
     const { runStartedAt } = projectThreadStatus(events, 0, true)
 

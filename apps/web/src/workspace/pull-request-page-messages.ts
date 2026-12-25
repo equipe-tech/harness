@@ -3,7 +3,7 @@ import { PullRequestTarget } from '@harness/contracts/pull-request'
 import { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { Schema } from 'effect'
 
-import { LineRange, PagePopoverChoice } from './pull-request-page.ts'
+import { ActivityFilter, LineRange, PagePopoverChoice } from './pull-request-page.ts'
 import { PullRequestView } from './worker-panel.ts'
 
 const LinePost = Schema.Struct({
@@ -20,6 +20,16 @@ export const pullRequestPageMessages = {
   MissedListedRow: {},
   ShownPullRequest: { id: ThreadId, target: PullRequestTarget },
   ChangedPagePopover: { popover: PagePopoverChoice },
+  ToggledPageChecks: { open: Schema.Boolean },
+  PickedActivityFilter: { filter: ActivityFilter },
+  ToggledOlderActivity: { open: Schema.Boolean },
+  FocusedActivityEntry: { entry: Schema.NullOr(Schema.String) },
+  RequestedCheckFix: {
+    id: ThreadId,
+    pullRequest: Schema.String,
+    check: Schema.String,
+    newInputId: InputId,
+  },
   PickedDiffFile: { path: Schema.String },
   OpenedConversationDiff: { path: Schema.String },
   ShownMoreLines: { path: Schema.String },

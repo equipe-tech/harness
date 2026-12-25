@@ -1,6 +1,7 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { PullRequestTarget } from '@harness/contracts/pull-request'
 import type { PullRequestChange, PullRequestDetail } from '@harness/contracts/pull-request-detail'
+import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -14,6 +15,7 @@ import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-requ
 import { requestFailure } from './workspace/pull-request-failure.ts'
 import { LineField, ListedRow, PullsTab, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
+  actionSlot,
   lineSlot,
   markedViewed,
   openedPage,
@@ -111,6 +113,16 @@ const accepted = (page: PullRequestPage, slot: string, change: PullRequestChange
   }
 }
 
+const confirmedAutoMerge = ($: Update, slot: string, change: PullRequestChange) => {
+  const detail = Option.getOrUndefined(AsyncResult.value($.queries.pullRequestDetail))
+
+  return change._tag === 'AutoMerge' &&
+    detail !== undefined &&
+    actionSlot(pullRequestKey(detail.pullRequest)) === slot
+    ? { slot, method: change.method, observedAt: detail.pullRequest.observedAt }
+    : $.model.pullRequests.page.autoMerge
+}
+
 const reverted = (page: PullRequestPage, slot: string, change: PullRequestChange) =>
   change._tag === 'View' ? settledViewed(page, slot, change.path, true, change.viewed) : page
 
@@ -118,7 +130,9 @@ const settled = AppDef.update('SettledPullRequestChange', ($, { slot, sequence, 
   paged($, (page) => {
     const next = settledChange(page, sequence, error)
 
-    return error === null ? accepted(next, slot, change) : reverted(next, slot, change)
+    return error === null
+      ? { ...accepted(next, slot, change), autoMerge: confirmedAutoMerge($, slot, change) }
+      : reverted(next, slot, change)
   }),
 )
 
@@ -273,6 +287,26 @@ export const pullRequestPageUpdates = {
   ),
   ChangedPagePopover: AppDef.update('ChangedPagePopover', ($, { popover }) =>
     paged($, (page) => ({ ...page, popover })),
+  ),
+  ToggledPageChecks: AppDef.update('ToggledPageChecks', ($, { open }) =>
+    paged($, (page) => ({ ...page, checks: open })),
+  ),
+  PickedActivityFilter: AppDef.update('PickedActivityFilter', ($, { filter }) =>
+    paged($, (page) => ({
+      ...page,
+      activity: filter,
+      older: false,
+      focused: null,
+      popover: null,
+    })),
+  ),
+  ToggledOlderActivity: AppDef.update('ToggledOlderActivity', ($, { open }) =>
+    paged($, (page) => ({ ...page, older: open })),
+  ),
+  FocusedActivityEntry: AppDef.update('FocusedActivityEntry', ($, { entry }) =>
+    $.model.pullRequests.page.focused === entry
+      ? $.model
+      : paged($, (page) => ({ ...page, focused: entry })),
   ),
   PickedDiffFile: AppDef.update('PickedDiffFile', ($, { path }) => pickedFile($, path)),
   OpenedConversationDiff: AppDef.update('OpenedConversationDiff', ($, { path }) =>
