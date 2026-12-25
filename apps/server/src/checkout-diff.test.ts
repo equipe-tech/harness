@@ -73,3 +73,60 @@ test('compares committed, local and untracked work with the default branch', () 
       ])
     }),
   ))
+
+test('keeps every patch with its own file when a tracked file was rewritten with the same content', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-diff-' })
+      const cwd = yield* repository(join(root, 'project'))
+      const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
+      const quoted = 'say "ação"\t\\ \u007f.txt'
+
+      yield* git(cwd, ['config', 'core.fileMode', 'true'])
+
+      yield* git(cwd, ['config', 'diff.noprefix', 'true'])
+
+      for (const name of ['a.txt', 'b.txt', 'c.sh', quoted]) {
+        yield* write(name, 'same\n')
+      }
+
+      yield* git(cwd, ['add', '.'])
+
+      yield* commit(cwd, 'files')
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+
+      yield* write('a.txt', 'same\n')
+
+      yield* fs.utimes(join(cwd, 'a.txt'), 1, 1)
+
+      yield* write('b.txt', 'changed\n')
+
+      yield* fs.chmod(join(cwd, 'c.sh'), 0o755)
+
+      yield* write(quoted, 'quoted\n')
+
+      const { files, total } = yield* readCheckoutDiff(cwd, 'origin', undefined)
+
+      expect(files).toEqual([
+        {
+          path: 'b.txt',
+          state: 'Modified',
+          additions: 1,
+          deletions: 1,
+          patch: '@@ -1 +1 @@\n-same\n+changed',
+        },
+        { path: 'c.sh', state: 'Modified', additions: 0, deletions: 0, patch: null },
+        {
+          path: quoted,
+          state: 'Modified',
+          additions: 1,
+          deletions: 1,
+          patch: '@@ -1 +1 @@\n-same\n+quoted',
+        },
+      ])
+
+      expect(total).toBe(3)
+    }),
+  ))

@@ -11,7 +11,11 @@ const patchLimit = 400_000
 const totalPatchLimit = 2_000_000
 
 const diffArguments = [
+  '-c',
+  'core.quotePath=false',
   'diff',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
   '--no-ext-diff',
   '--no-textconv',
   '--no-color',
@@ -71,24 +75,51 @@ const rawFiles = (listed: string) => {
   return files
 }
 
+const escapeCharacter = (character: string) => {
+  const code = character.charCodeAt(0)
+
+  if (character === '"' || character === '\\') {
+    return `\\${character}`
+  }
+
+  return code > 0x7f ? character : `\\${'abtnvfr'[code - 7] ?? code.toString(8).padStart(3, '0')}`
+}
+
+const headerPath = (path: string) => {
+  const escaped = path.replaceAll(/["\\\p{Cc}]/gu, escapeCharacter)
+
+  return escaped === path ? path : `"${escaped}"`
+}
+
+const patchesByHeader = (patches: string) =>
+  new Map(
+    patches
+      .split(/(?<=\n)(?=diff --git )/u)
+      .map((patch) => [patch.slice(0, patch.indexOf('\n')), patch] as const),
+  )
+
 const parseDiff = (output: string): ReadonlyArray<DiffFile> => {
   const [listed = '', ...rest] = output.split('\0\0')
-  const patches = rest.join('\0\0').split(/^(?=diff --git )/mu)
-  let next = 0
+  const patches = patchesByHeader(rest.join('\0\0'))
 
-  return rawFiles(listed).map(({ status, from, path }) => {
-    const replaced = status === 'T'
-    const patch = replaced ? null : hunksOf(patches[next] ?? '')
+  return rawFiles(listed).flatMap(({ status, from, path }) => {
+    const section = patches.get(`diff --git ${headerPath(`a/${from}`)} ${headerPath(`b/${path}`)}`)
 
-    next += replaced ? 2 : 1
-
-    return {
-      path,
-      ...(status === 'R' && { previousPath: from }),
-      state: stateOf(status),
-      ...countsOf(patch),
-      patch,
+    if (status === 'M' && section === undefined) {
+      return []
     }
+
+    const patch = status === 'T' || section === undefined ? null : hunksOf(section)
+
+    return [
+      {
+        path,
+        ...(status === 'R' && { previousPath: from }),
+        state: stateOf(status),
+        ...countsOf(patch),
+        patch,
+      },
+    ]
   })
 }
 
