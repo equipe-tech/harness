@@ -20,13 +20,7 @@ import { AppNoDeps } from './App.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
-import {
-  commentSlot,
-  entryOpen,
-  lineSlot,
-  replySlot,
-  viewedSlot,
-} from './workspace/pull-request-page.ts'
+import { commentSlot, entryOpen, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import {
   badge,
   commit,
@@ -316,24 +310,27 @@ test('opens a folded conversation to reply and drops the reply when it folds aga
   expect(view.model.pullRequests.page.texts['reply:PRRT_1']).toBe('Done')
 })
 
+const conversation = (thread: string, author: string, body: string, omitted = 0) => ({
+  _tag: 'Conversation' as const,
+  id: thread,
+  path: 'src/totals.ts',
+  line: 14,
+  resolved: false,
+  outdated: false,
+  comments: [{ id: `${thread}-first`, author, body, at: 0 }] as const,
+  omitted,
+  at: 0,
+})
+
 test.each([
   [1, 'and 1 more reply'],
   [2, 'and 2 more replies'],
 ])('labels a count of %d omitted thread replies', (omitted, note) => {
-  const conversation = {
-    _tag: 'Conversation' as const,
-    id: 'PRRT_1',
-    path: 'src/totals.ts',
-    line: 14,
-    resolved: false,
-    outdated: false,
-    comments: [{ id: 'c', author: 'ayla', body: 'round before?', at: 0 }] as const,
-    omitted,
-    at: 0,
-  }
-
   pageScene()
-    .loaded('pullRequestDetail', { ...detailOf(), activity: [conversation] })
+    .loaded('pullRequestDetail', {
+      ...detailOf(),
+      activity: [conversation('PRRT_1', 'ayla', 'round before?', omitted)],
+    })
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: /round before/u })))
     .expect(Locator.inside(panel, Locator.text(note, { exact: true })))
     .toExist()
@@ -390,32 +387,38 @@ test('keeps an open run of commits open when a push drops its oldest commit from
 })
 
 test('keeps a newer reply open when a folded one finishes posting', () => {
-  const view = page()
-    .send(AppMessage.OpenedReply({ conversation: 'PRRT_1' }))
+  const activity = Locator.inside(panel, HtmlLocator.role('region', { name: 'Activity' }))
+  const entry = (name: RegExp) => Locator.inside(activity, HtmlLocator.role('button', { name }))
+  const reply = Locator.inside(activity, HtmlLocator.role('button', { name: 'Reply' }))
+  const editor = Locator.inside(activity, HtmlLocator.role('textbox', { name: 'Reply' }))
+
+  const conversations = [
+    conversation('PRRT_1', 'ayla', 'round before?'),
+    conversation('PRRT_2', 'bruno', 'rename this?'),
+  ]
+
+  pageScene()
+    .loaded('pullRequestDetail', { ...detailOf(), activity: conversations })
+    .click(entry(/ayla/u))
+    .click(reply)
     .resolve(HtmlCommand.Focus, { found: true })
-    .send(AppMessage.EditedPageText({ slot: replySlot('PRRT_1'), text: 'First' }))
-    .send(
-      AppMessage.RequestedPullRequestChange({
-        id,
-        target,
-        slot: replySlot('PRRT_1'),
-        change: { _tag: 'Reply', conversation: 'PRRT_1', body: 'First' },
-      }),
-    )
+    .type(editor, 'First')
+    .click(reply)
     .keepPending(SendPullRequestChange)
-    .send(AppMessage.ToggledActivityEntry({ entries: ['PRRT_1'], open: false }))
-    .send(AppMessage.OpenedReply({ conversation: 'PRRT_2' }))
+    .click(entry(/ayla/u))
+    .expect(editor)
+    .toBeAbsent()
+    .click(entry(/bruno/u))
+    .click(reply)
     .resolve(HtmlCommand.Focus, { found: true })
-    .send(AppMessage.EditedPageText({ slot: replySlot('PRRT_2'), text: 'Second' }))
+    .type(editor, 'Second')
     .resolve(SendPullRequestChange, Component.noop)
-
-  const shown = view.model.pullRequests.page
-
-  expect(shown.reply).toBe('PRRT_2')
-
-  expect(shown.texts).toEqual({ [replySlot('PRRT_2')]: 'Second' })
-
-  expect(entryOpen(shown, ['PRRT_1'])).toBe(false)
+    .expect(entry(/ayla/u))
+    .toHaveAttribute('aria-expanded', 'false')
+    .expect(entry(/bruno/u))
+    .toHaveAttribute('aria-expanded', 'true')
+    .expect(editor)
+    .toHaveValue('Second')
 })
 
 test('keeps a comment that GitHub refused and clears it once it is posted', () => {
