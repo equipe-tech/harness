@@ -35,7 +35,7 @@ export const responseTools = Effect.fnUntraced(function* (
   const work = base.workTools(registry)
 
   const bind = (catalog: typeof base, tools: ToolRegistry['Service']) => {
-    const nested = makeToolPipeline(store, tools, directories, undefined, !models)
+    const { execute } = makeToolPipeline(store, tools, directories, undefined, !models)
 
     const pipeline = (
       threadId: ThreadId,
@@ -47,11 +47,11 @@ export const responseTools = Effect.fnUntraced(function* (
 
       const direct = ToolRegistry.make(
         codeModeTools(cells, owner, history, catalog, render, (call, project) =>
-          nested(threadId, run, call, project, pendingInterrupt(control, run)),
+          execute(threadId, run, call, project, pendingInterrupt(control, run)),
         ),
       )
 
-      return makeToolPipeline(store, direct, directories, catalog.directCallError)
+      return makeToolPipeline(store, direct, directories, catalog.directCallError).open
     }
 
     return { tools: models ? catalog.coordinator : catalog.worker, pipeline }

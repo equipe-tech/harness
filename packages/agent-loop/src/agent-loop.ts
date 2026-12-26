@@ -176,7 +176,7 @@ export class AgentLoop extends Context.Service<
               waitingForThread: waitsForRun(history, run.id).length > 0,
               stop,
               ...attempt,
-              executeCall: pipeline(threadId, run, history, control),
+              openCall: pipeline(threadId, run, history, control),
             }
 
             control.phase = phase

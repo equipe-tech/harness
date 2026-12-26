@@ -842,7 +842,7 @@ const commandPipeline = (...additionalTools: Array<Tool>) =>
         store,
         ToolRegistry.make([...tools, ...additionalTools]),
         directories,
-      ),
+      ).execute,
       run: { id: context.runId, lock, cancel },
     }
   })

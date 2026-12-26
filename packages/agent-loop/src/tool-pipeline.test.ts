@@ -16,8 +16,9 @@ import {
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { toolCall } from './agent-loop.fixture.ts'
+import { testTool, toolCall } from './agent-loop.fixture.ts'
 import { makeResponseRunner } from './run-response.ts'
+import type { Streaming } from './run-response.ts'
 import { ThreadStore, ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
@@ -69,11 +70,9 @@ test('returns an oversized result unchanged and writes no file when the call has
       const directory = yield* fs.makeTempDirectoryScoped()
       const registry = ToolRegistry.make([yielding(() => Effect.succeed(content))])
 
-      const result = yield* makeToolPipeline(store, registry, directories)(
-        thread,
-        run,
-        invocation,
-      ).pipe(Effect.provide(ToolOutputSpill.layer(directory)))
+      const result = yield* makeToolPipeline(store, registry, directories)
+        .execute(thread, run, invocation)
+        .pipe(Effect.provide(ToolOutputSpill.layer(directory)))
 
       return { result, files: yield* fs.readDirectory(directory) }
     }).pipe(Effect.provide(BunServices.layer)),
@@ -89,7 +88,7 @@ test('cancels a queued yield-enabled call while the exclusive lock stays held', 
       const prepared = yield* Deferred.make<void>()
       const tool = yielding(() => Effect.die('Queued call must not start'))
 
-      const execute = makeToolPipeline(
+      const { execute } = makeToolPipeline(
         store,
         ToolRegistry.make([
           {
@@ -146,7 +145,7 @@ test('cancels preparation before the commit boundary', async () => {
         }),
       )
 
-      const execute = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
       const call = yield* Effect.forkScoped(execute(thread, run, invocation))
 
       yield* Deferred.await(preparing)
@@ -178,7 +177,7 @@ test('returns the committed result and tells the tool it was cancelled', async (
         }),
       )
 
-      const execute = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
       const call = yield* Effect.forkScoped(execute(thread, run, invocation, undefined, stop))
 
       yield* Deferred.await(committed)
@@ -229,7 +228,7 @@ test('discards an unpublished resource when recording the tool result fails', as
             : store.append(threadId, event),
       })
 
-      const execute = makeToolPipeline(failingStore, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(failingStore, ToolRegistry.make([tool]), directories)
       const result = yield* Effect.result(execute(thread, run, invocation))
 
       return { result, released: resource.size === 0 }
@@ -244,13 +243,50 @@ test('discards an unpublished resource when recording the tool result fails', as
   expect(released).toBe(true)
 })
 
+const streaming = (
+  { run, directories, store }: Effect.Success<typeof setup>,
+  registry: ToolRegistry['Service'],
+  gate: Semaphore.Semaphore,
+  stop: Deferred.Deferred<void>,
+): Streaming => {
+  const { open } = makeToolPipeline(store, registry, directories)
+  const done = Deferred.makeUnsafe<void>()
+
+  return {
+    _tag: 'Streaming',
+    run: { ...run, done, callIds: new Set<ToolCallId>() },
+    gate,
+    pendingWorkers: new Set<ThreadId>(),
+    waitingForThread: false,
+    stop,
+    compactedForOverflow: false,
+    withheldForRejection: false,
+    retries: 0,
+    startAt: 0,
+    openCall: open,
+    refresh: Effect.die('unexpected refresh'),
+    request: {
+      threadId: thread,
+      runId: run.id,
+      responseId: ResponseId.make('response'),
+      model: 'fixture',
+      systemPrompt: 'Fixture',
+      thinking: 'off',
+      speed: 'standard',
+      account: Option.none(),
+      messages: [],
+      tools: registry.definitions,
+    },
+  }
+}
+
 test('keeps provider EOF visible when a settling interrupt yields a tool', async () => {
   const { settled, events } = await runPipelineTest(
     Effect.gen(function* () {
-      const { store, run, directories } = yield* setup
+      const fixture = yield* setup
+      const { store } = fixture
       const stop = yield* Deferred.make<void>()
       const committed = yield* Deferred.make<void>()
-      const done = yield* Deferred.make<void>()
 
       const tool = yielding((control) =>
         control
@@ -259,7 +295,6 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
       )
 
       const registry = ToolRegistry.make([tool])
-      const execute = makeToolPipeline(store, registry, directories)
 
       const { streamResponse: runner } = makeResponseRunner(
         store,
@@ -275,32 +310,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
       )
 
       const settled = yield* runner(
-        {
-          _tag: 'Streaming',
-          run: { ...run, done, callIds: new Set() },
-          gate: Semaphore.makeUnsafe(1),
-          pendingWorkers: new Set(),
-          waitingForThread: false,
-          stop,
-          compactedForOverflow: false,
-          withheldForRejection: false,
-          retries: 0,
-          startAt: 0,
-          executeCall: execute,
-          refresh: Effect.die('unexpected refresh'),
-          request: {
-            threadId: thread,
-            runId: run.id,
-            responseId: ResponseId.make('response'),
-            model: 'fixture',
-            systemPrompt: 'Fixture',
-            thinking: 'off',
-            speed: 'standard',
-            account: Option.none(),
-            messages: [],
-            tools: registry.definitions,
-          },
-        },
+        streaming(fixture, registry, Semaphore.makeUnsafe(1), stop),
         Deferred.succeed(stop, undefined).pipe(Effect.asVoid),
       )
 
@@ -314,4 +324,88 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
     _tag: 'ToolCallFinished',
     outcome: { _tag: 'Completed', content: 'Interrupt' },
   })
+})
+
+test('a partial receipt cannot release a tool even when both rows are durable', async () => {
+  const result = await runPipelineTest(
+    Effect.gen(function* () {
+      const { store, run, directories } = yield* setup
+      const stop = yield* Deferred.make<void>()
+      const responseId = ResponseId.make('response')
+      let ran = false
+
+      const tool = testTool('yielding', {
+        lockMode: 'none',
+        run: () => Effect.sync(() => (ran = true)),
+      })
+
+      const { open } = makeToolPipeline(
+        ThreadStore.of({
+          ...store,
+          appendBatch: (id, events) =>
+            Effect.map(store.appendBatch(id, events), (rows) => rows.slice(0, 1)),
+        }),
+        ToolRegistry.make([tool]),
+        directories,
+      )
+
+      const failure = yield* Effect.flip(
+        Effect.flatten(
+          open(
+            thread,
+            run,
+            { ...invocation, _tag: 'ToolCall' },
+            responseId,
+            Effect.succeed,
+            stop,
+            Semaphore.makeUnsafe(1),
+          ),
+        ),
+      )
+
+      return { failure, ran, events: (yield* store.read(thread)).map(({ _tag }) => _tag) }
+    }),
+  )
+
+  expect(result.failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
+  expect(result.ran).toBe(false)
+  expect(result.events).toEqual(['ItemCompleted', 'ToolCallStarted'])
+})
+
+test('an unknown direct call leaves the gate available while persisting its item', async () => {
+  const observed = await runPipelineTest(
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const gate = Semaphore.makeUnsafe(1)
+      const permits: Array<boolean> = []
+
+      const store = ThreadStore.of({
+        ...fixture.store,
+        append: (id, event) =>
+          Effect.gen(function* () {
+            if (event._tag === 'ItemCompleted') {
+              permits.push(Option.isSome(yield* gate.withPermitsIfAvailable(1)(Effect.void)))
+            }
+
+            return yield* fixture.store.append(id, event)
+          }),
+      })
+
+      const { streamResponse } = makeResponseRunner(
+        store,
+        { models: [], stream: () => Stream.make(toolCall('missing')) },
+        Effect.succeed,
+        () => Effect.void,
+      )
+
+      yield* streamResponse(
+        streaming({ ...fixture, store }, ToolRegistry.make([]), gate, Deferred.makeUnsafe<void>()),
+        Effect.void,
+      )
+
+      return permits
+    }),
+  )
+
+  expect(observed).toEqual([true])
 })

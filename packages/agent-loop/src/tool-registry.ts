@@ -1,6 +1,6 @@
 import type { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { CellDelivery } from '@harness/contracts/thread-event'
-import { Context, Data, Effect, Layer, Option, Schema, SchemaIssue } from 'effect'
+import { Context, Data, Effect, Exit, Layer, Option, Schema, SchemaIssue } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 export type ToolOutput = Schema.Json
@@ -86,10 +86,10 @@ export type Tool = {
   readonly readOnly?: boolean
   readonly yieldOnStop?: boolean
   readonly fileOperations: (input: Schema.Json, nested?: boolean) => ReadonlyArray<FileOperation>
-  readonly prepare: (
-    input: Schema.Json,
-    nested?: boolean,
-  ) => Effect.Effect<ToolExecution, ToolFailure>
+  readonly prepare: {
+    (input: Schema.Json, nested?: boolean): Effect.Effect<ToolExecution, ToolFailure>
+    readonly immediate?: (input: Schema.Json) => Option.Option<ToolExecution>
+  }
 }
 
 type DefinitionInput<A, O = never> = {
@@ -143,6 +143,9 @@ type RunTool<A, O extends ToolOutput> = (
   stop?: ToolStop,
 ) => Effect.Effect<O, ToolFailure | ToolStopped>
 
+const resolved = <A, E>(effect: Effect.Effect<A, E>): effect is Exit.Exit<A, E> =>
+  Exit.isExit(effect)
+
 export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec<A, O>) => {
   const {
     name,
@@ -171,12 +174,13 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
         })
       : []
 
-  const bind = (run: RunTool<A, O>): Tool => ({
-    definition,
-    readOnly,
-    yieldOnStop,
-    fileOperations: operations,
-    prepare: (input, nested) =>
+  const bind = (run: RunTool<A, O>): Tool => {
+    const execution = (args: A): ToolExecution => ({
+      lockMode: typeof lockMode === 'function' ? lockMode(args) : lockMode,
+      run: (context, stop) => run(args, context, stop),
+    })
+
+    const prepare = (input: Schema.Json, nested?: boolean) =>
       decode(scriptInput(input, nested)).pipe(
         Effect.mapError(
           (error) =>
@@ -184,12 +188,22 @@ export const compileTool = <A, O extends ToolOutput = ToolOutput>(spec: ToolSpec
               message: `Invalid arguments for ${name}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
             }),
         ),
-        Effect.map((args): ToolExecution => ({
-          lockMode: typeof lockMode === 'function' ? lockMode(args) : lockMode,
-          run: (context, stop) => run(args, context, stop),
-        })),
-      ),
-  })
+        Effect.map(execution),
+      )
+
+    if (lockMode === 'none') {
+      const inspect = Option.liftThrowable(decode)
+
+      prepare.immediate = (input: Schema.Json) =>
+        Option.flatMap(inspect(input), (result) =>
+          resolved(result) && Exit.isSuccess(result)
+            ? Option.some(execution(result.value))
+            : Option.none(),
+        )
+    }
+
+    return { definition, readOnly, yieldOnStop, fileOperations: operations, prepare }
+  }
 
   return { definition, bind, fileOperations: operations }
 }

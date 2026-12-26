@@ -47,7 +47,7 @@ export type Streaming = {
   readonly retries: number
   readonly startAt: number
   readonly coordination?: ThreadCoordination['Service'] | undefined
-  readonly executeCall: ReturnType<typeof makeToolPipeline>
+  readonly openCall: ReturnType<typeof makeToolPipeline>['open']
 }
 
 type ToolFiber = Fiber.Fiber<void, ThreadStoreError>
@@ -131,7 +131,7 @@ export const makeResponseRunner = (
   })
 
   const closeItem = (
-    { run, request, stop, executeCall }: Streaming,
+    { run, request, stop, openCall, gate }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
     stages: ReadonlyMap<string, CallStage>,
@@ -146,32 +146,33 @@ export const makeResponseRunner = (
         })
       }
 
-      yield* store.append(threadId, { _tag: 'ItemCompleted', runId, responseId, item })
+      const closed = { _tag: 'ItemCompleted', runId, responseId, item } as const
 
       if (item._tag !== 'ToolCall') {
+        yield* store.append(threadId, closed)
+
         return Option.none<ToolFiber>()
       }
 
-      const { toolCallId, name, arguments: args } = item
-
-      run.callIds.add(toolCallId)
-
+      const { toolCallId, name } = item
       const stage = stages.get(name)
 
       if (stage !== undefined) {
+        yield* store.append(threadId, closed)
+
+        run.callIds.add(toolCallId)
+
         yield* stage(item)
 
         return Option.none<ToolFiber>()
       }
 
+      const execution = yield* openCall(threadId, run, item, responseId, project, stop, gate)
+
+      run.callIds.add(toolCallId)
+
       return Option.some(
-        yield* Effect.forkIn(
-          executeCall(threadId, run, { toolCallId, name, arguments: args }, project, stop).pipe(
-            Effect.asVoid,
-          ),
-          scope,
-          { startImmediately: true },
-        ),
+        yield* Effect.forkIn(Effect.asVoid(execution), scope, { startImmediately: true }),
       )
     })
 
