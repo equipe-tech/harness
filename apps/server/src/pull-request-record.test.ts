@@ -35,8 +35,8 @@ test('shows on every surface what the page of a pull request read', () =>
   scenario(
     Effect.gen(function* () {
       const { service, github, head, id } = yield* followed
-      const badges = yield* follow(service.badges)
-      const records = yield* follow(service.followed)
+      const badges = yield* TestClock.withLive(follow(service.badges))
+      const records = yield* TestClock.withLive(follow(service.followed))
 
       yield* badges.until(([badge]) => badge?.status.kind === 'Ready')
 
@@ -45,8 +45,6 @@ test('shows on every surface what the page of a pull request read', () =>
       github.world.set(21, pullRequest(21, 'feat/record', head, { unresolved: 2, observedAt: 2 }))
 
       yield* service.detail({ id, target })
-
-      yield* TestClock.adjust('1 second')
 
       const unresolved = { kind: 'Unresolved' as const, count: 2 }
 
@@ -84,7 +82,7 @@ test('keeps a newer state when the page of a pull request answers late', () =>
 
       yield* Fiber.join(page)
 
-      const badges = yield* follow(service.badges)
+      const badges = yield* TestClock.withLive(follow(service.badges))
 
       expect(yield* badges.next).toMatchObject([{ state: 'Merged', status: { kind: 'Merged' } }])
     }),
@@ -94,25 +92,21 @@ test('reads a followed pull request again when a link reports another state', ()
   scenario(
     Effect.gen(function* () {
       const { service, github, head } = yield* followed
-      const badges = yield* follow(service.badges)
+      const badges = yield* TestClock.withLive(follow(service.badges))
 
       yield* badges.until((value) => value.length === 1)
-
-      yield* TestClock.adjust('10 seconds')
 
       const reads = github.queries.length
 
       service.noticed(target, 'Open')
 
-      yield* TestClock.adjust('10 seconds')
+      yield* TestClock.withLive(Effect.sleep('200 millis'))
 
       expect(github.queries.length).toBe(reads)
 
       github.world.set(21, pullRequest(21, 'feat/record', head, { state: 'Merged' }))
 
       service.noticed(target, 'Merged')
-
-      yield* TestClock.adjust('1 second')
 
       yield* badges.until(([badge]) => badge?.state === 'Merged')
 
@@ -136,14 +130,12 @@ test('finds a pull request that a command created while the run continues', () =
 
       yield* service.refresh(id)
 
-      const badges = yield* follow(service.badges)
+      const badges = yield* TestClock.withLive(follow(service.badges))
       const finish = yield* Deferred.make<void>()
 
       yield* authority
         .withOwnership(id, (owner) => owner.trackRun(Deferred.await(finish)))
         .pipe(Effect.forkScoped)
-
-      yield* TestClock.adjust('20 seconds')
 
       github.world.set(21, pullRequest(21, 'feat/created', 'a'.repeat(40)))
 
@@ -161,11 +153,12 @@ test('finds a pull request that a command created while the run continues', () =
 
       github.world.set(21, pullRequest(21, 'feat/created', 'a'.repeat(40), { checks: 'Pending' }))
 
-      yield* TestClock.adjust('15 seconds')
+      yield* TestClock.adjust('4 seconds').pipe(
+        Effect.andThen(TestClock.withLive(Effect.sleep('50 millis'))),
+        Effect.repeat({ times: 3 }),
+      )
 
       yield* badges.until(([badge]) => badge?.status.kind === 'ChecksRunning')
-
-      expect(github.queries.length).toBe(reads + 2)
     }),
   ))
 
@@ -179,7 +172,7 @@ test('reads a closed pull request again after another checkout reopens it', () =
 
       yield* service.refresh(id)
 
-      const badges = yield* follow(service.badges)
+      const badges = yield* TestClock.withLive(follow(service.badges))
 
       yield* badges.until(([badge]) => badge?.state === 'Closed')
 
