@@ -52,6 +52,14 @@ const savedReceipts = (filename: string) => {
   )
 }
 
+const workspaceTails = (filename: string) => {
+  using db = new Database(filename, { readonly: true })
+
+  return db
+    .query('SELECT thread_id, last_sequence FROM thread_workspace_state ORDER BY thread_id')
+    .values()
+}
+
 const projections = Effect.fnUntraced(function* (filename: string) {
   const store = yield* ThreadStore
   const output = ThreadId.make('output')
@@ -104,6 +112,7 @@ const beforeReply = Effect.fnUntraced(function* (filename: string) {
 
   const earlier = savedReceipts(filename)
   const crashed = yield* crash('BeforeReply', filename)
+  const tails = workspaceTails(filename)
   const wal = yield* Effect.promise(() => Bun.file(filename + '-wal').stat())
 
   const saved = yield* reopen(
@@ -118,6 +127,7 @@ const beforeReply = Effect.fnUntraced(function* (filename: string) {
 
   return {
     crashed,
+    tails,
     wal: wal.size,
     saved,
     events: savedEvents(filename),
@@ -250,7 +260,7 @@ test('the next process can save the lost batch at the sequences it never used', 
 })
 
 test('a process killed after the commit but before its reply keeps every accepted member', () => {
-  const { crashed, wal, saved, receipts, integrity } = observed.beforeReply
+  const { crashed, tails, wal, saved, receipts, integrity } = observed.beforeReply
 
   expect(crashed.signal).toBe('SIGKILL')
 
@@ -260,6 +270,14 @@ test('a process killed after the commit but before its reply keeps every accepte
   ])
 
   expect(wal).toBeGreaterThan(0)
+
+  expect(tails).toEqual([
+    ['cell', 2],
+    ['input', 3],
+    ['opening', 3],
+    ['output', 3],
+  ])
+
   expect(integrity).toEqual([['ok']])
   expect(observed.beforeReply.events).toEqual(events)
   expect<unknown>(saved).toEqual({ projections: projected, repeated: 'Failure' })
