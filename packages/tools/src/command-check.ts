@@ -1,4 +1,4 @@
-import type { ToolFailure } from '@harness/agent-loop/tool-registry'
+import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Effect } from 'effect'
 import type { Result, Semaphore } from 'effect'
 
@@ -29,7 +29,10 @@ export const runCheck = (
       ),
       ({ exited }) =>
         Effect.map(
-          Effect.promise(() => exited),
+          Effect.tryPromise({
+            try: () => exited,
+            catch: () => new ToolFailure({ message: 'Could not collect the output of the check.' }),
+          }),
           (exit) => ({ exitCode: exitCode(exit), output: output.trim() }),
         ),
       (process) =>
