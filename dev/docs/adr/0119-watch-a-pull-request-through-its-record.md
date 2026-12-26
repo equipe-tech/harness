@@ -18,7 +18,7 @@ ADR-0116 keeps one record per pull request and one status rule. ADR-0117 keeps a
 
 ### The target
 
-The agent passes a number and, for another repository, its name. Without a number, the target is the one open pull request of the branch that the thread has checked out. No match or several matches is an error that says what to pass. The pull request does not need a link to the thread, and the watch does not create one, because links decide what the sidebar shows and when a thread completes.
+The agent passes a number and, for another repository, its name. Without a number, the target is the one open pull request of the branch that the thread has checked out. That branch read ignores the links of the thread, so a dismissed link does not hide the target. No match or several matches is an error that says what to pass. `start` needs an answer from GitHub and never falls back to a saved record. The pull request does not need a link to the thread, and the watch itself does not create one, because links decide what the sidebar shows and when a thread completes.
 
 ### The two conditions
 
@@ -35,21 +35,21 @@ A review has no condition of its own. The record has a review decision and a cou
 
 ### When a read counts
 
-1. Only a read that GitHub answered after the watch started, or after the restart that continued it, counts. A merge is final and always counts.
+1. Only a read that GitHub answered after the watch started, or after the restart that continued it, counts. A read after the deadline does not count either. A merge is final and always counts.
 2. A result belongs to one head. A new head starts the judgment again.
-3. A head without checks is never finished. The checks of a commit other than the head are ignored.
-4. A merge or a close ends the watch at once. Every other end must hold in two reads of the same head that are at least 20 seconds apart. This covers a push that GitHub has not processed, a workflow whose next job has not started, and the moment between the end of the queue and the merge.
+3. A head without checks is never finished. Neither is a list of checks that Harness could not read completely. The checks of a commit other than the head are ignored. Jobs with the same name count apart when their app, workflow or event differs.
+4. A merge or a close ends the watch at once. Every other end must hold in two reads of the same head that are at least 20 seconds apart, and each kind of blocker is confirmed on its own. A read through a stack above does not count, because it brings no list of checks. This covers a push that GitHub has not processed, a workflow whose next job has not started, and the moment between the end of the queue and the merge.
 5. The time at which GitHub last removed the pull request from its queue tells that it left. The row keeps the value from the start, so a removal during a restart is not lost.
 
 ### The reads
 
-An active watch is an audience for its own pull request. The schedule of ADR-0116 reads it every 30 seconds, also without a connected client, and the reads after a command start for it. The other pull requests keep the slow schedule. Limits, backoff and grouping by repository apply as before. While GitHub cannot be read, the watch waits. If it times out in that state, the outcome says so.
+An active watch is an audience for its own pull request. The schedule of ADR-0116 reads it every 30 seconds, also without a connected client, and the reads after a command of the watching thread, or of a checkout of the same repository, include it. The followed records include it too, so the link in the tray needs no read of its own. A watch follows a repository that is renamed. The other pull requests keep the slow schedule. Limits, backoff and grouping by repository apply as before. While GitHub cannot be read, the watch waits. If it times out in that state, the outcome says so.
 
 A saved record is written only when it changed. That write is marked as one that cannot touch a thread history, so it keeps the resident histories of [ADR-0114](0114-scope-thread-authority-to-the-local-server.md).
 
 ### The outcome
 
-The outcome holds the reason, the pull request, the condition, the head that was judged, the status, and the number and names of failed checks. It keeps at most 20 names of 120 characters. The follow-up note has only values that Harness validates: the repository, the number, the head, the reason and the status. Names of checks come from GitHub, so the agent reads them through `output`.
+The outcome holds the reason, the pull request, the condition, the head that was judged, the status, and the number and names of failed checks. It keeps at most 20 names of 120 characters. The follow-up note has only values that Harness validates: the repository, the number, the head, the reason and the status. Names of checks come from GitHub, so the results of `start` and `list` leave them out too, and the agent reads them through `output`.
 
 ## The exception
 
@@ -73,7 +73,7 @@ There is one exception. When an agent starts a watch, the state of that pull req
 
 ## Consequences
 
-A success arrives up to one read later than on GitHub. A repository without checks holds a `checks` watch until its timeout. After a restart, a blocker that went away and came back while no read saw the change counts as known.
+A success arrives up to one read later than on GitHub. A repository without checks, or a head with more checks than the five pages that Harness reads, holds a `checks` watch until its timeout. After a restart, a blocker that went away and came back while no read saw the change counts as known.
 
 An older build cannot read a row of this kind and does not continue any saved watch while one exists. It can read the histories, because the outcome uses an optional field.
 
