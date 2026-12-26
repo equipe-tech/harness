@@ -66,7 +66,8 @@ const rewrite = (
     const store = yield* KeyValueStore.KeyValueStore
     const older = KeyValueStore.toSchemaStore(store, previousPreferences)
 
-    yield* SavePreferences.make({ colors }).effect
+    yield* SavePreferences.make({ colors, windowOpacity: 74, reduceMotion: 'On', accent: 'Purple' })
+      .effect
 
     const raw = Option.getOrThrow(yield* older.get(key))
 
@@ -153,3 +154,55 @@ test.each([
     expect(result.restored.colors).toMatchObject(saved)
   },
 )
+
+test('a legacy System switch restores the active Day and Night choices and glass settings', async () => {
+  const restored = await rewrite({ ...defaultThemes, dark: 'Dracula', system: pair }, (raw) => ({
+    ...raw,
+    theme: 'System',
+  }))
+
+  expect(restored).toMatchObject({
+    theme: 'System',
+    colors: { light: 'GitHub Light', dark: 'Graphite Dark' },
+    accent: 'Purple',
+    windowOpacity: 74,
+    reduceMotion: 'On',
+  })
+
+  expect(restored.colors.system).toBeUndefined()
+})
+
+test('another reader sees the last committed theme while an action-only write is pending', async () => {
+  const result = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    yield* SavePreferences.make({ colors: pear() }).effect.pipe(
+      Effect.provide(SavePreferences.layer),
+    )
+
+    let seen: string | undefined
+
+    yield* SavePreferences.make({ colors: pear('#abcdef') }).effect.pipe(
+      Effect.provide(SavePreferences.layer),
+      Effect.provideService(KeyValueStore.KeyValueStore, {
+        ...store,
+        set: (name, value) =>
+          Effect.gen(function* () {
+            if (name === key) {
+              const visible = yield* loadPreferences.pipe(
+                Effect.provideService(KeyValueStore.KeyValueStore, store),
+              )
+
+              seen = visible.colors.custom[0]?.dark.action
+            }
+
+            yield* store.set(name, value)
+          }),
+      }),
+    )
+
+    return { seen, final: (yield* loadPreferences).colors.custom[0]?.dark.action }
+  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+
+  expect(result).toEqual({ seen: '#44cc66', final: '#abcdef' })
+})

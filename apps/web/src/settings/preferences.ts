@@ -114,18 +114,29 @@ export const checkoutDefaults = ({
 const preferencesKey = 'harness/preferences'
 const soundKey = 'harness/completion-sound'
 
+const StoredPreferences = Preferences.mapFields((fields) => ({
+  ...fields,
+  accent: Schema.optionalKey(Accent),
+  reduceMotion: Schema.optionalKey(ReduceMotion),
+  windowOpacity: Schema.optionalKey(WindowOpacity),
+  appearanceRevision: Schema.optionalKey(Schema.String),
+}))
+
 const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
-  const preferences = KeyValueStore.toSchemaStore(store, Preferences)
+  const preferences = KeyValueStore.toSchemaStore(store, StoredPreferences)
   const themes = themeCompatibility(store)
 
-  const saved = preferences.get(preferencesKey).pipe(
-    Effect.map(Option.getOrElse(() => defaultPreferences)),
-    Effect.catchTag('SchemaError', () => Effect.succeed(defaultPreferences)),
-  )
+  const saved = Effect.gen(function* () {
+    const base = yield* preferences.get(preferencesKey).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.catchTag('SchemaError', () => Effect.succeed(undefined)),
+    )
+
+    return base ? yield* themes.restore(base, defaultPreferences) : defaultPreferences
+  })
 
   const read = Effect.gen(function* () {
-    const base = yield* saved
-    const settings = { ...base, colors: yield* themes.restore(base.colors) }
+    const settings = yield* saved
 
     if (settings.completionSound !== 'Chime') {
       return settings
@@ -137,7 +148,8 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   })
 
   const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
-    const next = { ...(yield* saved), ...changes }
+    const previous = yield* saved
+    const next = { ...previous, ...changes }
 
     const extra = isExtraSound(next.completionSound)
 
@@ -145,14 +157,12 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
       yield* store.set(soundKey, next.completionSound)
     }
 
-    const persist = (colors: ThemeLibrary) =>
+    yield* themes.save(previous, next, (compatible) =>
       preferences.set(preferencesKey, {
-        ...next,
-        colors,
+        ...compatible,
         completionSound: extra ? 'Chime' : next.completionSound,
-      })
-
-    yield* changes.colors ? themes.save(changes.colors, persist) : persist(next.colors)
+      }),
+    )
 
     if (!extra && (changes.completionSound !== undefined || next.completionSound !== 'Chime')) {
       yield* store.remove(soundKey)
