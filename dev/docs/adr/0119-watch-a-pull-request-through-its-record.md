@@ -18,7 +18,7 @@ ADR-0116 keeps one record per pull request and one status rule. ADR-0117 keeps a
 
 ### The target
 
-The agent passes a number and, for another repository, its name. Without a number, the target is the one open pull request of the branch that the thread has checked out. That branch read ignores the links of the thread, so a dismissed link does not hide the target. No match or several matches is an error that says what to pass. `start` needs an answer from GitHub and never falls back to a saved record. The pull request does not need a link to the thread, and the watch itself does not create one, because links decide what the sidebar shows and when a thread completes.
+The agent passes a number and, for another repository, its name. Without a number, the target is the one open pull request of the branch that the thread has checked out. That branch read ignores the links of the thread, so a dismissed link does not hide the target. No match or several matches is an error that says what to pass. `start` needs an answer from GitHub and never falls back to a saved record. The pull request does not need a link to the thread, and the watch does not create a manual one, because links decide what the sidebar shows and when a thread completes. The branch read is the same read that the schedule makes. It can therefore record the automatic links of the branch, also when `start` then refuses several matches. A dismissed link stays dismissed.
 
 ### The two conditions
 
@@ -39,11 +39,12 @@ A review has no condition of its own. The record has a review decision and a cou
 2. A result belongs to one head. A new head starts the judgment again.
 3. A head without checks is never finished. Neither is a list of checks that Harness could not read completely. The checks of a commit other than the head are ignored. Jobs with the same name count apart when their app, workflow or event differs.
 4. A merge or a close ends the watch at once. Every other end must hold in two reads of the same head that are at least 20 seconds apart, and each kind of blocker is confirmed on its own. A read through a stack above does not count, because it brings no list of checks. This covers a push that GitHub has not processed, a workflow whose next job has not started, and the moment between the end of the queue and the merge.
-5. The time at which GitHub last removed the pull request from its queue tells that it left. The row keeps the value from the start, so a removal during a restart is not lost.
+5. A changed set of checks or of their results starts the confirmation again.
+6. The time at which GitHub last removed the pull request from its queue tells that it left. The row keeps the value from the start, so a removal during a restart is not lost.
 
 ### The reads
 
-An active watch is an audience for its own pull request. The schedule of ADR-0116 reads it every 30 seconds, also without a connected client, and the reads after a command of the watching thread, or of a checkout of the same repository, include it. The followed records include it too, so the link in the tray needs no read of its own. A watch follows a repository that is renamed. The other pull requests keep the slow schedule. Limits, backoff and grouping by repository apply as before. While GitHub cannot be read, the watch waits. If it times out in that state, the outcome says so.
+An active watch is an audience for its own pull request. The schedule of ADR-0116 reads it every 30 seconds, also without a connected client, and the reads after a command of the watching thread, or of a checkout of the same repository, include it. The followed records include it too, so the link in the tray needs no read of its own. A watch follows a repository that is renamed. It keeps the GitHub ID of the pull request, so another one that later gets the same name and number never ends it. The other pull requests keep their own schedule, so a read that only a watch needs does not bring them forward. Limits, backoff and grouping by repository apply as before. While GitHub cannot be read, the watch waits. If it times out in that state, the outcome says so.
 
 A saved record is written only when it changed. That write is marked as one that cannot touch a thread history, so it keeps the resident histories of [ADR-0114](0114-scope-thread-authority-to-the-local-server.md).
 
