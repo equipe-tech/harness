@@ -4,7 +4,11 @@ import { browserDataStore } from '../../../dev/scripts/browser-profile.test-util
 
 export const browserPage = (width?: number, height?: number) =>
   new Bun.WebView({
-    backend: { type: 'chrome', url: false },
+    backend: {
+      type: 'chrome',
+      url: false,
+      argv: ['--disable-background-networking', '--disable-component-update'],
+    },
     dataStore: browserDataStore(),
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
