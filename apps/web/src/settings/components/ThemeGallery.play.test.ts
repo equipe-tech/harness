@@ -8,7 +8,7 @@ import { defaultPreferences } from '../preferences.ts'
 import { builtInThemes } from '../theme-colors.ts'
 import { ThemeGallery } from './ThemeGallery.ts'
 
-const props = { image: null, reading: false, failure: null }
+const props = { image: null, operation: 'Idle' as const, failure: null }
 const opacity = HtmlLocator.role('slider', { name: 'Window opacity' })
 const scheme = '(prefers-color-scheme: dark)'
 const host = Layer.merge(TestHost.layer(), TestMediaQueries.layer)
@@ -45,8 +45,14 @@ test('System enables glass only at night and offers the saved night theme during
   ])
 })
 
-test('reviewing a replacement does not apply it until saved and switches to its appearance', async () => {
-  const existing = { ...builtInThemes[0], name: 'Foam', appearance: 'light' } as const
+const importFoam = async (appearance: 'light' | 'dark') => {
+  const existing = {
+    ...builtInThemes[0],
+    name: 'Foam',
+    appearance,
+    dark: { ...builtInThemes[0].dark, canvas: '#112233' },
+  }
+
   const colors = { ...defaultPreferences.colors, custom: [existing] }
   const preferences = { ...defaultPreferences, colors }
 
@@ -68,6 +74,12 @@ test('reviewing a replacement does not apply it until saved and switches to its 
 
     return play.root.emitted
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+
+  return events
+}
+
+test('reviewing a replacement does not apply it until saved and switches to its appearance', async () => {
+  const events = await importFoam('light')
 
   expect(events).toMatchObject([
     {
@@ -96,5 +108,39 @@ test('identifies the invalid theme key without leaving the import dialog', async
     yield* play.expect(Locator.text('Use #RRGGBB or #RRGGBBAA for colors.window.')).toExist()
 
     expect(play.root.emitted).toEqual([])
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('a same-name light import preserves the dark theme and selects a new copy', async () => {
+  expect(await importFoam('dark')).toMatchObject([
+    {
+      _tag: 'RequestedPreferences',
+      preferences: {
+        theme: 'Light',
+        colors: {
+          light: 'Foam copy',
+          custom: [
+            { name: 'Foam', appearance: 'dark', dark: { canvas: '#112233' } },
+            { name: 'Foam copy', appearance: 'light', light: { canvas: '#ffeedd' } },
+          ],
+        },
+      },
+    },
+  ])
+})
+
+test('a wallpaper can be replaced during a save but not during removal', async () => {
+  await Effect.gen(function* () {
+    const current = { ...props, preferences: defaultPreferences, image: new Blob(['image']) }
+    const play = yield* HtmlPlay.make(ThemeGallery, { ...current, operation: 'Saving' })
+    const picker = Locator.attr('aria-label', 'Change background')
+
+    yield* play.expect(picker).toBeDisabled(false)
+
+    yield* play.expect(HtmlLocator.role('button', { name: 'Remove background' })).toBeDisabled()
+
+    play.root.setProps({ ...current, operation: 'Removing' })
+
+    yield* play.expect(picker).toBeDisabled()
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })

@@ -6,6 +6,7 @@ import { makeRadioGroup } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
+import type { WallpaperOperation } from '../background-image.ts'
 import type { Preferences } from '../preferences.ts'
 import { Accent, swatches } from '../theme-accent.ts'
 import { selectedTheme } from '../theme-library.ts'
@@ -114,7 +115,7 @@ const accentRow = <M>(h: Html.H<M>, preferences: Preferences, picked: (accent: A
 const imageRow = <M>(
   h: Html.H<M>,
   image: Blob | null,
-  saving: boolean,
+  operation: typeof WallpaperOperation.Type,
   chosen: (files: ReadonlyArray<File>) => M,
   remove: M,
 ) => {
@@ -124,7 +125,11 @@ const imageRow = <M>(
   return h.div.class('settings-row').children(
     rowText(h, 'Background image', 'Shown behind New chat'),
     h.div.class('settings-row-control background-actions').children(
-      saving && h.span.class('settings-row-detail').attr('role', 'status').children('Saving…'),
+      operation !== 'Idle' &&
+        h.span
+          .class('settings-row-detail')
+          .attr('role', 'status')
+          .children(operation + '…'),
       h.label
         .class(action)
         .attr('title', image === null ? label : filename)
@@ -137,7 +142,7 @@ const imageRow = <M>(
               accept: 'image/png,image/jpeg,image/webp,image/gif',
               'aria-label': label,
             })
-            .disabled(saving)
+            .disabled(operation === 'Removing')
             .value('')
             .on('change', ({ files }) => chosen(files)),
         ),
@@ -145,7 +150,7 @@ const imageRow = <M>(
         h.button
           .class(action)
           .attrs({ type: 'button', 'aria-label': 'Remove background' })
-          .disabled(saving)
+          .disabled(operation !== 'Idle')
           .on('click', remove)
           .children('Remove'),
     ),
@@ -155,7 +160,7 @@ const imageRow = <M>(
 type Controls<M> = {
   readonly preferences: Preferences
   readonly image: Blob | null
-  readonly reading: boolean
+  readonly operation: typeof WallpaperOperation.Type
   readonly failure: string | null
   readonly dark: boolean
   readonly chosen: (files: ReadonlyArray<File>) => M
@@ -167,7 +172,7 @@ type Controls<M> = {
 }
 
 export const themeControls = <M>(h: Html.H<M>, controls: Controls<M>) => {
-  const { preferences, dark, image, reading, failure } = controls
+  const { preferences, dark, image, operation, failure } = controls
 
   const detail = nativeGlass()
     ? 'Lower lets more of the desktop show through the glass'
@@ -186,7 +191,7 @@ export const themeControls = <M>(h: Html.H<M>, controls: Controls<M>) => {
           .on('click', controls.switchToDark)
           .children('Switch to dark'),
     }),
-    imageRow(h, image, reading, controls.chosen, controls.remove),
+    imageRow(h, image, operation, controls.chosen, controls.remove),
     failure !== null &&
       h.p.class('settings-row settings-row-error').attr('role', 'alert').children(failure),
     h.div

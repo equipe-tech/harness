@@ -127,7 +127,9 @@
 [data-glass] .sheet[data-backdrop='thread'] > .backdrop {
   display: none;
 }
-[data-glass] :is(.sheet:not([data-backdrop='']), .worker-panel) :is(.composer, .composer-raised),
+[data-glass]
+  :is(.sheet:not(.settings-sheet, [data-backdrop='']), .worker-panel)
+  :is(.composer, .composer-raised),
 [data-glass] :is(.question-card, .question-field) {
   background: var(--glass-surface);
 }

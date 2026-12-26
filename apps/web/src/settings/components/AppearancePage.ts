@@ -12,6 +12,7 @@ import {
   BackgroundImageFailure,
   RemoveBackgroundImage,
   SaveBackgroundImage,
+  WallpaperOperation,
 } from '../background-image.ts'
 import {
   BackgroundEffect,
@@ -90,7 +91,7 @@ const AppearancePageModel = Schema.Struct({
   widthMenu: Schema.Boolean,
   workDisplayMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
-  reading: Schema.Boolean,
+  operation: WallpaperOperation,
   failure: Schema.NullOr(BackgroundImageFailure),
   crop: Schema.NullOr(Framing),
   sheetRatio: Schema.Number,
@@ -205,7 +206,7 @@ export const AppearancePageNoDeps = Html.component({
     widthMenu: false,
     workDisplayMenu: false,
     effectMenu: false,
-    reading: false,
+    operation: 'Idle',
     failure: null,
     crop: null,
     sheetRatio: 16 / 9,
@@ -228,9 +229,9 @@ export const AppearancePageNoDeps = Html.component({
     ChangedAppearance: ($, { preferences }) =>
       $.emit(AppearancePageEvents.RequestedPreferences({ preferences })),
     ChoseImage: ($, { files: [file] }) =>
-      file === undefined
+      file === undefined || $.model.operation === 'Removing'
         ? $.model
-        : $.evolve({ reading: true, failure: null }).run(
+        : $.evolve({ operation: 'Saving', failure: null }).run(
             SaveBackgroundImage.make({ file }).pipe(
               Command.match({
                 onSuccess: (image) => AppearancePageMessage.SavedImage({ image }),
@@ -239,14 +240,14 @@ export const AppearancePageNoDeps = Html.component({
             ),
           ),
     SavedImage: ($, { image }) =>
-      $.evolve({ reading: false, crop: null })
+      $.evolve({ operation: 'Idle', crop: null })
         .emit(AppearancePageEvents.ChangedImage({ image }))
         .emit(withBackground($.props.preferences, framingOf(defaultBackground))),
-    FailedImage: ($, { reason }) => $.evolve({ reading: false, failure: reason }),
+    FailedImage: ($, { reason }) => $.evolve({ operation: 'Idle', failure: reason }),
     ClickedRemoveImage: ($) =>
-      $.model.reading
+      $.model.operation !== 'Idle'
         ? $.model
-        : $.evolve({ reading: true, failure: null }).run(
+        : $.evolve({ operation: 'Removing', failure: null }).run(
             RemoveBackgroundImage.make().pipe(
               Command.match({
                 onSuccess: () => AppearancePageMessage.RemovedImage(),
@@ -255,7 +256,7 @@ export const AppearancePageNoDeps = Html.component({
             ),
           ),
     RemovedImage: ($) =>
-      $.evolve({ reading: false, crop: null }).emit(
+      $.evolve({ operation: 'Idle', crop: null }).emit(
         AppearancePageEvents.ChangedImage({ image: null }),
       ),
     ChangedEffectMenu: ($, { open }) => $.evolve({ effectMenu: open }),
@@ -291,7 +292,7 @@ export const AppearancePageNoDeps = Html.component({
           props: {
             preferences,
             image,
-            reading: model.reading,
+            operation: model.operation,
             failure: model.failure === null ? null : failureText[model.failure],
           },
           onEmit: {
@@ -330,7 +331,7 @@ export const AppearancePageNoDeps = Html.component({
                   h.button
                     .class(buttonClass({ variant: 'secondary', size: 'xs' }))
                     .attr('type', 'button')
-                    .disabled(model.reading)
+                    .disabled(model.operation !== 'Idle')
                     .on('click', AppearancePageMessage.OpenedCrop())
                     .children(icon(h, 'crop'), 'Crop background'),
                 ),

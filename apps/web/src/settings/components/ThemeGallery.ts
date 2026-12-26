@@ -6,6 +6,7 @@ import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
+import { WallpaperOperation } from '../background-image.ts'
 import { Preferences } from '../preferences.ts'
 import { Accent } from '../theme-accent.ts'
 import { builtInThemes, ColorMode, ColorTheme } from '../theme-colors.ts'
@@ -242,7 +243,7 @@ export const ThemeGallery = Html.component({
   props: Schema.Struct({
     preferences: Preferences,
     image: Schema.NullOr(Schema.instanceOf(Blob)),
-    reading: Schema.Boolean,
+    operation: WallpaperOperation,
     failure: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
@@ -372,7 +373,7 @@ export const ThemeGallery = Html.component({
     ClosedPanel: ($) => $.evolve({ panel: null }),
   },
   view: (h, model) => {
-    const { preferences, image, reading, failure } = h.props
+    const { preferences, image, operation, failure } = h.props
     const { theme, colors } = preferences
     const themes = [...builtInThemes, ...colors.custom]
     const mode = activeMode(preferences, model.dark)
@@ -400,7 +401,7 @@ export const ThemeGallery = Html.component({
             ...themeControls(h, {
               preferences,
               image,
-              reading,
+              operation,
               failure,
               dark: mode === 'dark',
               chosen: (files) => ThemeGalleryMessage.ChoseImage({ files }),

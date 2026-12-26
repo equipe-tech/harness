@@ -1,0 +1,19 @@
+import { expect, test } from 'bun:test'
+
+import { serveBrowserFixture, waitFor } from '../browser.test-utils.ts'
+
+const openPage = serveBrowserFixture(import.meta.resolve('./background-image.fixture.ts'))
+
+test('saving a wallpaper preserves its name and the legacy JPEG through reload', async () => {
+  const page = await openPage()
+
+  expect(await waitFor(page, '!!document.body.dataset.wallpaper')).toBe(true)
+
+  const result = await page.evaluate<{ saved: string; restored: string }>(
+    'JSON.parse(document.body.dataset.wallpaper)',
+  )
+
+  expect(result).toMatchObject({ name: 'céu; mar, 1.png', type: 'image/jpeg', legacy: true })
+  expect(result.saved).toStartWith('ffd8ff')
+  expect(result.restored).toEqual(result.saved)
+})
