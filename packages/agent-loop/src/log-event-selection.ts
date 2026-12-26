@@ -1,4 +1,5 @@
 import type { CellId, RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { cellLifecycle } from './cell-commit.ts'
@@ -42,18 +43,38 @@ export const runStart = (
   ), 1)`
 }
 
-export const cellStart = (
+const cellEvents = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const indexes = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'thread_events'
+      AND name IN ('thread_events_cell_lifecycle_case', 'thread_events_cell_lifecycle')
+  `
+
+  if (indexes.some(({ name }) => name === 'thread_events_cell_lifecycle_case')) {
+    return sql`thread_events INDEXED BY thread_events_cell_lifecycle_case WHERE ${sql.literal(cellLifecycle)}`
+  }
+
+  if (indexes.length > 0) {
+    return sql`thread_events INDEXED BY thread_events_cell_lifecycle
+      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+        IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END`
+  }
+
+  return sql`thread_events WHERE ${sql.literal(cellLifecycle)}`
+})
+
+export const cellStart = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   runs: ReadonlySet<RunId>,
   cells: ReadonlySet<CellId>,
   through: number,
-) => sql`(
-  SELECT CASE WHEN COUNT(DISTINCT json_extract(payload, '$.cellId')) = ${cells.size}
-    THEN MIN(sequence) ELSE 1 END
-  FROM thread_events INDEXED BY thread_events_cell_lifecycle_case
-  WHERE thread_id = ${id} AND ${sql.literal(cellLifecycle)} AND sequence < ${through}
-    AND json_extract(payload, '$.runId') IN (SELECT value FROM json_each(${JSON.stringify([...runs])}))
-    AND COALESCE(json_extract(payload, '$.cellId'), '') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
-    AND json_extract(payload, '$._tag') = 'CellStarted'
-)`
+) {
+  return sql`(
+    SELECT CASE WHEN COUNT(DISTINCT json_extract(payload, '$.cellId')) = ${cells.size}
+      THEN MIN(sequence) ELSE 1 END
+    FROM ${yield* cellEvents(sql)} AND thread_id = ${id} AND sequence < ${through}
+      AND json_extract(payload, '$.runId') IN (SELECT value FROM json_each(${JSON.stringify([...runs])}))
+      AND COALESCE(json_extract(payload, '$.cellId'), '') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
+      AND json_extract(payload, '$._tag') = 'CellStarted'
+  )`
+})

@@ -140,6 +140,41 @@ const sequences = Effect.map((events: ReadonlyArray<{ readonly sequence: number 
   events.map(({ sequence }) => sequence),
 )
 
+test('reads saved cell evidence before the event store replaces the earlier index', () =>
+  run((sql) =>
+    Effect.gen(function* () {
+      yield* Effect.forEach(
+        [first.exec, first.started, first.recall, first.finished],
+        (event) => eventWriter(sql)(id, event),
+        { discard: true },
+      )
+
+      yield* sql`DROP INDEX thread_events_cell_lifecycle_case`
+
+      const evidence = readSavedLog(sql, id, { from: 4, through: 4 })
+
+      expect(yield* sequences(evidence)).toEqual([1, 2, 3, 4])
+
+      yield* sql`CREATE INDEX thread_events_cell_lifecycle ON thread_events
+        (thread_id, json_extract(payload, '$.runId'), COALESCE(json_extract(payload, '$.cellId'), ''))
+        WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+          IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END`
+
+      const { transformer, plans } = recordPlans()
+
+      expect(
+        yield* sequences(
+          evidence.pipe(Effect.provideService(Statement.CurrentTransformer, transformer)),
+        ),
+      ).toEqual([1, 2, 3, 4])
+
+      const plan = yield* plans(sql)
+
+      expect(threadScans(plan)).toEqual([])
+      expect(plan.join('\n')).toContain('USING INDEX thread_events_cell_lifecycle (')
+    }),
+  ))
+
 test('reads calls from the start of their run and records from their own index', () =>
   run((sql) =>
     Effect.gen(function* () {

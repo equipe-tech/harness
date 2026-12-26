@@ -138,7 +138,7 @@ const toolMetadata = Effect.fnUntraced(function* (
   }
 
   const nested = yield* read(sql`
-    sequence >= ${cellStart(sql, id, runs, cells, through)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
+    sequence >= ${yield* cellStart(sql, id, runs, cells, through)} AND sequence < ${through} AND CASE WHEN json_valid(payload) THEN
       json_extract(payload, '$._tag') = 'ToolCallStarted'
       AND json_extract(payload, '$.nested.name') = ${recallToolName}
       AND json_extract(payload, '$.nested.cellId') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
