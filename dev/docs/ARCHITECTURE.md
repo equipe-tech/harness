@@ -484,7 +484,7 @@ The Dither effect redraws the image on a grid of 1640 cells divided by the dithe
 
 ### Input attachments
 
-Each [run](../../packages/thread-runtime/src/run-storage.ts) opens its attachment store on first use. That open checks the directory and cleans up abandoned uploads. A run that handles no attachments skips the directory scan. The store uses the database and lifetime of the run, even when a tool first calls it from a shorter scope.
+The [thread environment](../../packages/thread-runtime/src/run-storage.ts) opens its attachment store on first use and shares it across runs for that database. Opening an existing store checks the directory and removes abandoned upload directories older than an hour. Later saves, including cell images, repeat the sweep at most once an hour per store. A failed sweep can retry on the next save. Runs without attachments do not scan the directory.
 
 The server keeps a private attachment store next to the thread database. The store publishes bytes by SHA-256 and registers an attachment ID derived from the name and digest. The thread history carries metadata, not bytes. The workspace reader serves `GetThreadAttachment` through its read-only database connection. It checks that the requested thread references an attachment, then verifies the stored bytes against the digest before it returns them. It refuses the store when the store directory is a link or belongs to another user, or when another user can replace a directory above it. The read never migrates the database or repairs the store, so the read-only preview serves sample images too.
 

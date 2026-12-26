@@ -74,6 +74,50 @@ test('a run retries quota storage after a failed open and keeps later limits vis
     Effect.runPromise,
   ))
 
+test('a later cell image sweeps abandoned uploads without reopening the attachment store', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const directory = `${filename}.attachments`
+    const stage = join(directory, '.upload-stale')
+    const recent = join(directory, '.upload-recent')
+
+    yield* fs.makeDirectory(stage, { recursive: true })
+
+    yield* fs.utimes(stage, new Date(0), new Date(0))
+
+    yield* TestClock.setTime(30 * 60 * 1000)
+
+    const context = yield* Layer.build(attachmentStorage(filename))
+    const attachments = Context.get(context, AttachmentStore)
+    const saved = yield* attachments.saveCellImage(image)
+
+    expect(yield* fs.exists(stage)).toBe(true)
+
+    yield* TestClock.adjust('45 minutes')
+
+    yield* attachments.saveCellImage(image)
+
+    expect(yield* fs.exists(stage)).toBe(true)
+
+    yield* TestClock.adjust('15 minutes')
+
+    yield* fs.makeDirectory(recent)
+
+    const now = new Date(90 * 60 * 1000)
+
+    yield* fs.utimes(recent, now, now)
+
+    expect(yield* attachments.saveCellImage(image)).toEqual(saved)
+    expect(yield* fs.exists(stage)).toBe(false)
+    expect(yield* fs.exists(recent)).toBe(true)
+    expect(yield* attachments.read(saved)).toEqual(image.bytes)
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.runPromise,
+  ))
+
 test('attachments recover in the same environment after a failed open and after losing their table', () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
