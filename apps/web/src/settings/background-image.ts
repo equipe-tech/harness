@@ -1,4 +1,4 @@
-import { Effect, Equal, Result, Schema } from 'effect'
+import { Effect, Equal, Option, Result, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
@@ -23,7 +23,10 @@ const maxPixels = 40_000_000
 
 const quality = 0.85
 
-const dataUrlPattern = /^data:(image\/[a-z+.-]+);base64,([A-Za-z0-9+/=]+)$/u
+const decodeName = Schema.decodeOption(Schema.StringFromUriComponent)
+const encodeName = Schema.encodeSync(Schema.StringFromUriComponent)
+
+const dataUrlPattern = /^data:(image\/[a-z+.-]+)(?:;name=([^;]*))?;base64,([A-Za-z0-9+/=]+)$/u
 
 const imageBlob = (dataUrl: string) => {
   const match = dataUrlPattern.exec(dataUrl)
@@ -32,12 +35,16 @@ const imageBlob = (dataUrl: string) => {
     return null
   }
 
-  const [, type = 'image/jpeg', encoded = ''] = match
+  const [, type = 'image/jpeg', name = '', encoded = ''] = match
   const bytes = Base64.decodeLenient(encoded)
 
-  return Result.isSuccess(bytes)
-    ? Equal.byReferenceUnsafe(new Blob([new Uint8Array(bytes.success)], { type }))
-    : null
+  if (Result.isFailure(bytes)) {
+    return null
+  }
+
+  const filename = Option.getOrElse(decodeName(name), () => '')
+
+  return Equal.byReferenceUnsafe(new File([new Uint8Array(bytes.success)], filename, { type }))
 }
 
 export const loadBackgroundImage = Effect.gen(function* () {
@@ -113,9 +120,11 @@ const storedImage = (store: KeyValueStore.KeyValueStore, file: File) =>
 
     const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(Effect.mapError(unreadable))
 
-    yield* store.set(imageKey, dataUrl).pipe(Effect.mapError(() => 'Unstorable' as const))
+    const named = dataUrl.replace(';base64,', () => `;name=${encodeName(file.name)};base64,`)
 
-    return blob
+    yield* store.set(imageKey, named).pipe(Effect.mapError(() => 'Unstorable' as const))
+
+    return Equal.byReferenceUnsafe(new File([blob], file.name, { type: blob.type }))
   })
 
 export class SaveBackgroundImage extends Command.Service<SaveBackgroundImage>()(

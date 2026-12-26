@@ -1,3 +1,5 @@
+import { reducedMotion } from '../settings/window-appearance.ts'
+
 const cancelGlideEvent = 'harness:cancel-timeline-glide'
 const navigatingAttribute = 'data-navigating'
 
@@ -63,7 +65,7 @@ export const timelineGlide = (
     start: (top: number, finish: () => void): ScrollBehavior => {
       cancelTimelineGlide(timeline)
 
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (reducedMotion(timeline.ownerDocument.documentElement)) {
         return 'instant'
       }
 

@@ -1,4 +1,4 @@
-import type { Palette } from './theme-colors.ts'
+import type { ColorMode, Palette } from './theme-colors.ts'
 
 export type PresetColors = Pick<
   Palette,
@@ -166,5 +166,96 @@ export const themePresets: ReadonlyArray<Preset> = [
       string: ['#426534', '#bccd93'],
       entity: ['#79488e', '#d8b2e8'],
     },
+  },
+]
+
+type SinglePreset = Pick<
+  Palette,
+  'canvas' | 'accent' | 'text' | 'keyword' | 'string' | 'entity'
+> & {
+  readonly name: string
+  readonly appearance: ColorMode
+}
+
+export const singlePresets: ReadonlyArray<SinglePreset> = [
+  {
+    name: 'Graphite Light',
+    appearance: 'light',
+    canvas: '#fafafa',
+    text: '#202024',
+    accent: '#202024',
+    keyword: '#792bb0',
+    string: '#166346',
+    entity: '#2562a0',
+  },
+  {
+    name: 'GitHub Light',
+    appearance: 'light',
+    canvas: '#ffffff',
+    text: '#1f2328',
+    accent: '#0969da',
+    keyword: '#cf222e',
+    string: '#0a3069',
+    entity: '#6639ba',
+  },
+  {
+    name: 'Solarized Light',
+    appearance: 'light',
+    canvas: '#fdf6e3',
+    text: '#475e64',
+    accent: '#2176b5',
+    keyword: '#859900',
+    string: '#2aa198',
+    entity: '#268bd2',
+  },
+  {
+    name: 'Graphite Dark',
+    appearance: 'dark',
+    canvas: '#121212',
+    text: '#ebebeb',
+    accent: '#ebebeb',
+    keyword: '#d2a4ff',
+    string: '#8cd5ad',
+    entity: '#92bdf1',
+  },
+  {
+    name: 'One Dark',
+    appearance: 'dark',
+    canvas: '#282c34',
+    text: '#c8ced9',
+    accent: '#61afef',
+    keyword: '#c678dd',
+    string: '#98c379',
+    entity: '#61afef',
+  },
+  {
+    name: 'Rosé Pine',
+    appearance: 'dark',
+    canvas: '#191724',
+    text: '#e0def4',
+    accent: '#ebbcba',
+    keyword: '#c4a7e7',
+    string: '#f6c177',
+    entity: '#9ccfd8',
+  },
+  {
+    name: 'Tokyo Night',
+    appearance: 'dark',
+    canvas: '#1a1b26',
+    text: '#c0caf5',
+    accent: '#7aa2f7',
+    keyword: '#bb9af7',
+    string: '#9ece6a',
+    entity: '#7dcfff',
+  },
+  {
+    name: 'Dracula',
+    appearance: 'dark',
+    canvas: '#282a36',
+    text: '#f8f8f2',
+    accent: '#bd93f9',
+    keyword: '#ff79c6',
+    string: '#f1fa8c',
+    entity: '#50fa7b',
   },
 ]

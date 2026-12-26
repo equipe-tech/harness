@@ -59,7 +59,7 @@ import {
   savedPreferences,
   settingsLayer,
 } from './app-settings.ts'
-import { railResizer, shellClass, sidebarScrim, workerDock } from './app-shell.ts'
+import { railResizer, shellClass, sidebarScrim, windowWallpaper, workerDock } from './app-shell.ts'
 import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
@@ -412,6 +412,7 @@ export const AppNoDeps = AppDef.make({
       .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
+        windowWallpaper(h, model),
         h.div
           .class('desktop-rail-header')
           .children(brandMark(h), h.span.class('desktop-rail-name').children('Harness')),

@@ -6,7 +6,6 @@ import { makeSelect } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
 import { styleVariables } from '#components/StyleVariables'
 
 import {
@@ -22,14 +21,12 @@ import {
   ditherLevels,
 } from '../background.ts'
 import type { Background } from '../background.ts'
-import { ChatWidth, Preferences, Theme, WorkDisplay } from '../preferences.ts'
-import { ThemeLibrary } from '../theme-library.ts'
+import { ChatWidth, Preferences, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { rangeRow } from './RangeRow.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
 import { ThemeGallery } from './ThemeGallery.ts'
-import { themeSection } from './ThemeSection.ts'
 import { workDisplaySection } from './WorkDisplaySection.ts'
 
 const EffectSelect = makeSelect({ value: BackgroundEffect })
@@ -68,8 +65,7 @@ export const AppearancePageEvents = UiSchema.TaggedEnum({
 })
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
-  PickedTheme: { theme: Theme },
-  ChangedColors: { colors: ThemeLibrary },
+  ChangedAppearance: { preferences: Preferences },
   ChangedWidthMenu: { open: Schema.Boolean },
   PickedChatWidth: { chatWidth: ChatWidth },
   ChangedWorkDisplayMenu: { open: Schema.Boolean },
@@ -110,58 +106,6 @@ const failureText: Record<BackgroundImageFailure, string> = {
   Unstorable: 'The browser could not store that image. Choose a smaller one.',
   RemovalFailed: 'The browser could not remove the saved image. Try again.',
 }
-
-const imageInput = (h: H, label: string, glyph: IconName, disabled: boolean) =>
-  h.label
-    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attr('title', label)
-    .children(
-      icon(h, glyph),
-      h.span.class('visually-hidden').children(label),
-      h.input
-        .attrs({ type: 'file', accept: 'image/*' })
-        .disabled(disabled)
-        .class('visually-hidden')
-        .value('')
-        .on('change', ({ files }) => AppearancePageMessage.ChoseImage({ files })),
-    )
-
-const imageRow = (h: H, image: Blob | null, reading: boolean) =>
-  h.div.class('settings-row').children(
-    h.span.class('settings-row-title').children('Dashboard background'),
-    h.div.class('settings-row-control background-actions').children(
-      reading && h.span.class('settings-row-detail').attr('role', 'status').children('Saving…'),
-      image !== null &&
-        h.span
-          .class('background-thumbnail')
-          .onMount(paintBackdrop(defaultBackground, image))
-          .attr('aria-hidden', 'true'),
-      image !== null &&
-        h.button
-          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-          .attrs({ type: 'button', 'aria-label': 'Crop background', title: 'Crop background' })
-          .disabled(reading)
-          .on('click', AppearancePageMessage.OpenedCrop())
-          .children(icon(h, 'crop')),
-      imageInput(
-        h,
-        image === null ? 'Choose background' : 'Change background',
-        image === null ? 'plus' : 'imageEdit',
-        h.isRunning(RemoveBackgroundImage),
-      ),
-      image !== null &&
-        h.button
-          .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-          .attrs({
-            type: 'button',
-            'aria-label': 'Remove background',
-            title: 'Remove background',
-          })
-          .disabled(reading)
-          .on('click', AppearancePageMessage.ClickedRemoveImage())
-          .children(icon(h, 'trash')),
-    ),
-  )
 
 const previewComposer = (h: H) =>
   h.div
@@ -281,18 +225,8 @@ export const AppearancePageNoDeps = Html.component({
           preferences: { ...$.props.preferences, workDisplay },
         }),
       ),
-    PickedTheme: ($, { theme }) =>
-      $.emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, theme },
-        }),
-      ),
-    ChangedColors: ($, { colors }) =>
-      $.emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, colors },
-        }),
-      ),
+    ChangedAppearance: ($, { preferences }) =>
+      $.emit(AppearancePageEvents.RequestedPreferences({ preferences })),
     ChoseImage: ($, { files: [file] }) =>
       file === undefined
         ? $.model
@@ -353,11 +287,18 @@ export const AppearancePageNoDeps = Html.component({
       )
       .children(
         h.h1.class('settings-title').children('Appearance'),
-        themeSection(h, preferences.theme, (theme) => AppearancePageMessage.PickedTheme({ theme })),
         ThemeGallery(h, {
-          props: { theme: preferences.theme, colors: preferences.colors },
+          props: {
+            preferences,
+            image,
+            reading: model.reading,
+            failure: model.failure === null ? null : failureText[model.failure],
+          },
           onEmit: {
-            RequestedColors: ({ colors }) => AppearancePageMessage.ChangedColors({ colors }),
+            RequestedPreferences: ({ preferences }) =>
+              AppearancePageMessage.ChangedAppearance({ preferences }),
+            ChoseImage: ({ files }) => AppearancePageMessage.ChoseImage({ files }),
+            RequestedRemoval: () => AppearancePageMessage.ClickedRemoveImage(),
           },
         }),
         h.div.class('settings-rows').children(
@@ -383,12 +324,16 @@ export const AppearancePageNoDeps = Html.component({
               .attr('id', 'settings-background')
               .children('Background'),
             h.div.class('settings-rows').children(
-              imageRow(h, image, model.reading),
-              model.failure !== null &&
-                h.p
-                  .class('settings-row settings-row-error')
-                  .attr('role', 'alert')
-                  .children(failureText[model.failure]),
+              image !== null &&
+                h.div.class('settings-row').children(
+                  h.span.class('settings-row-title').children('Framing'),
+                  h.button
+                    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+                    .attr('type', 'button')
+                    .disabled(model.reading)
+                    .on('click', AppearancePageMessage.OpenedCrop())
+                    .children(icon(h, 'crop'), 'Crop background'),
+                ),
               settingsSelectRow(h, 'Background effect', EffectSelect, {
                 key: 'background-effect',
                 open: model.effectMenu,

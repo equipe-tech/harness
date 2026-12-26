@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
-import { sharedBrowserPage } from './browser.test-utils.ts'
+import { sharedBrowserPage, waitFor } from './browser.test-utils.ts'
 
 let server: Bun.Server<undefined>
 const openPage = sharedBrowserPage()
@@ -29,6 +29,12 @@ beforeAll(async () => {
     port: 0,
     routes: {
       '/': new Response('<div id="app"></div>', { headers: { 'Content-Type': 'text/html' } }),
+      '/appearance': new Response(
+        '<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/styles.css"><div id="app"></div>',
+        { headers: { 'Content-Type': 'text/html' } },
+      ),
+      '/tokens.css': new Response(Bun.file(new URL('./tokens.css', import.meta.url))),
+      '/styles.css': new Response(Bun.file(new URL('./styles.css', import.meta.url))),
       '/locked': new Response('Locked'),
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
       '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
@@ -189,6 +195,67 @@ test('a tokenless tab can save but cannot delete the draft of a newly paired ses
   )
 
   expect(result).toEqual(['preview prompt', 'InvalidStateError', '/locked', 'paired prompt'])
+})
+
+test('follows live changes to system glass and motion without losing accent or opacity', async () => {
+  const page = await openPage()
+
+  const scheme = (dark: boolean) =>
+    page.cdp('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' },
+        { name: 'prefers-reduced-motion', value: dark ? 'reduce' : 'no-preference' },
+      ],
+    })
+
+  const transparent = () =>
+    page.evaluate(`['.shell', 'main.sheet'].map(selector =>
+    getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgba(0, 0, 0, 0)')`)
+
+  await scheme(false)
+
+  await page.navigate(new URL('/appearance', server.url).href)
+
+  await page.evaluate(`(async () => {
+    localStorage.clear()
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'System', systemNotifications: false, completionSound: 'None', accent: 'Purple', windowOpacity: 74,
+    }))
+    await import('/main.js')
+  })()`)
+
+  expect(await waitFor(page, "document.querySelector('main') !== null")).toBe(true)
+
+  expect(await transparent()).toEqual([true, false])
+
+  await scheme(true)
+
+  expect(
+    await waitFor(page, "document.documentElement.matches('[data-glass][data-reduced-motion]')"),
+  ).toBe(true)
+
+  expect(await transparent()).toEqual([false, true])
+
+  await scheme(false)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches(':not([data-glass], [data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  expect(await transparent()).toEqual([true, false])
+
+  expect(
+    await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection'].map(
+    name => document.documentElement.style.getPropertyValue(name))`),
+  ).toEqual([
+    '74%',
+    'light-dark(#8e4ec6, #8e4ec6)',
+    'light-dark(#1e1e1e, #e8e8e8)',
+    'light-dark(#fcfcfc, #1d1d1d)',
+  ])
 })
 
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {

@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { RegExp as Pattern } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -27,6 +28,7 @@ import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly search?: string | null
   readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly dragProjects?: ReadonlySet<string>
@@ -303,6 +305,18 @@ const rowDetail = <M>(
   )
 }
 
+const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
+  const query = search?.trim()
+
+  if (!query) {
+    return title
+  }
+
+  const match = new RegExp('(' + Pattern.escape(query) + ')', 'iu')
+
+  return title.split(match).map((part, index) => (index % 2 === 1 ? h.mark.children(part) : part))
+}
+
 const rowContent = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -311,9 +325,10 @@ const rowContent = <M>(
   detail: string | null,
   badge: PullRequestBadge | undefined,
   triaged: boolean,
+  search: ThreadRowState['search'],
 ) => [
   triaged ? threadStatus(h, thread.status) : providerIcon(h, thread.provider),
-  h.span.class('thread-title').children(rowTitle(thread, tree)),
+  h.span.class('thread-title').children(highlightedTitle(h, rowTitle(thread, tree), search)),
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
   !tree && !triaged && projectAvatar(h, thread.projectName),
@@ -338,6 +353,7 @@ const listedRow = <M>(
   badge: PullRequestBadge | undefined,
   archiveCompleted: M | undefined,
   triaged: boolean,
+  search: ThreadRowState['search'],
 ) => {
   const title = rowTitle(thread, tree)
 
@@ -369,7 +385,7 @@ const listedRow = <M>(
           title: `${title} (${described})`,
         })
         .on('click', activateRow(thread, actions, pick))
-        .children(rowContent(h, thread, tree, age, detail, badge, triaged)),
+        .children(rowContent(h, thread, tree, age, detail, badge, triaged, search)),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
         rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted),
@@ -412,4 +428,5 @@ export const threadRow = <M>(
         state.pullRequestBadges[thread.id],
         archiveCompletedGroup(thread, state, actions),
         state.inboxTexts !== undefined,
+        state.search,
       )

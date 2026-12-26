@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 
 import { ColorTheme, generatePalette } from './theme-colors.ts'
 import { parseThemeFile, serializeThemeFile } from './theme-file.ts'
@@ -98,10 +98,56 @@ test('honors an explicit VS Code mode over inferred brightness', () => {
   expect(theme?.theme.dark.canvas).not.toBe('#112233')
 })
 
+test('maps Zoes glass colors over the window and gives the accent priority over theme roles', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      name: ' Tide ',
+      appearance: 'dark',
+      accent: '#ffb22440',
+      colors: {
+        window: '#102030d9',
+        canvas: '#00000000',
+        surface: '#ffffff80',
+        'text.2': '#aaccee',
+        'accent.ring': '#000000',
+        'syntax.function': '#dd88ff',
+        'chat.bubble': '#002244',
+        unknown: 'url(external)',
+      },
+    }),
+  )
+
+  expect(imported).toMatchObject({
+    singleMode: 'dark',
+    theme: {
+      name: 'Tide',
+      dark: {
+        canvas: '#102030',
+        surface: '#889098',
+        textMuted: '#aaccee',
+        accent: '#ffb224',
+        accentForeground: '#000000',
+        focus: '#ffb224',
+        entity: '#dd88ff',
+        messageSurface: '#002244',
+      },
+    },
+  })
+})
+
+test('keeps a single-appearance theme in its original mode through export and reimport', () => {
+  const imported = parseThemeFile('{"name":"Fog","appearance":"light","colors":{"text":"#121314"}}')
+
+  expect(imported?.theme.light.accent).toBe('#121314')
+  expect(imported && parseThemeFile(serializeThemeFile(imported.theme))).toEqual(imported)
+})
+
 const t3 = { version: 1, name: 'Ink', appearance: 'light', colors: { canvas: '#fff' } }
 
 test.each([
   ['broken JSON', '{'],
+  ['an invalid Zoes accent', '{"name":"A","appearance":"dark","accent":"#fff"}'],
+  ['an invalid Zoes surface', '{"name":"A","appearance":"dark","colors":{"surface":"var(--bg)"}}'],
   ['a CSS variable', JSON.stringify({ ...native, dark: { ...native.dark, text: 'var(--text)' } })],
   ['an unknown T3 version', JSON.stringify({ ...t3, version: 2 })],
   ['a duplicate mode', JSON.stringify({ ...t3, variants: { light: t3.colors } })],
@@ -114,4 +160,42 @@ test.each([
   ],
 ])('rejects %s rather than returning a partial theme', (_, text) => {
   expect(parseThemeFile(text)).toBeNull()
+})
+
+test('older Harness themes keep their previous action and foreground in both modes', () => {
+  const withoutActions = (colors: typeof native.dark) =>
+    Struct.omit(colors, ['action', 'actionForeground'])
+
+  const file = parseThemeFile(
+    JSON.stringify({
+      name: 'Legacy',
+      dark: withoutActions(native.dark),
+      light: withoutActions(native.light),
+    }),
+  )
+
+  expect(file?.theme).toMatchObject({
+    dark: { action: '#22ddff', actionForeground: '#000000' },
+    light: { action: '#b13400', actionForeground: '#ffffff' },
+  })
+})
+
+test('T3 action and selected sidebar colors stay separate from focus on reimport', () => {
+  const file = parseThemeFile(
+    JSON.stringify({
+      name: 'Cove',
+      version: 1,
+      appearance: 'dark',
+      colors: { accent: '#00ffff', messageAction: '#883344', sidebarRowSelected: '#234567' },
+    }),
+  )
+
+  expect(file?.theme.dark).toMatchObject({
+    action: '#883344',
+    actionForeground: '#ffffff',
+    accent: '#00ffff',
+    sidebarSelection: '#234567',
+  })
+
+  expect(file && parseThemeFile(serializeThemeFile(file.theme))?.theme).toEqual(file?.theme)
 })

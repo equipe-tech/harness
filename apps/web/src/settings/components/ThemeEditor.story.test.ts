@@ -91,3 +91,30 @@ test('reopening a saved theme keeps advanced edits when regenerating from a new 
     { _tag: 'Saved', theme: { dark: { keyword: '#1199ee', accent: '#abcdef' } } },
   ])
 })
+
+test('an advanced action and selected row survive a simple accent edit with readable button text', () => {
+  const story = Story.start(ThemeEditor, { seed, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.PickedEditing({ editing: 'advanced' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'action', value: '#ffff00' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'action', value: '#551188' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'sidebarSelection', value: '#333333' }))
+    .send(Message.PickedEditing({ editing: 'simple' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#feca21' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: {
+          accent: '#feca21',
+          action: '#551188',
+          actionForeground: '#ffffff',
+          sidebarSelection: '#333333',
+        },
+      },
+    },
+  ])
+})

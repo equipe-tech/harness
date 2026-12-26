@@ -13,11 +13,23 @@ import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import { paintBackdrop } from './settings/components/Backdrop.ts'
+import { nativeGlass } from './settings/window-appearance.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
 import { workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+
+export const windowWallpaper = (h: H, { backgroundImage, preferences }: AppModel) =>
+  backgroundImage !== null &&
+  !nativeGlass() &&
+  preferences.theme !== 'Light' &&
+  preferences.windowOpacity < 100 &&
+  h.div
+    .class('window-wallpaper')
+    .attr('aria-hidden', 'true')
+    .onMount(paintBackdrop({ ...preferences.background, effect: 'None' }, backgroundImage))
 
 export const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
   'shell',

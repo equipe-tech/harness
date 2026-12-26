@@ -6,9 +6,11 @@ import { Background, defaultBackground } from './background.ts'
 import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
+import { Accent, accentPalette, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
 import { defaultUsage, UsagePreferences } from './usage-preferences.ts'
+import { applyWindow, nativeGlass, ReduceMotion, WindowOpacity } from './window-appearance.ts'
 
 export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
@@ -39,6 +41,9 @@ const defaultWorkDisplay = 'Summary'
 
 export const Preferences = Schema.Struct({
   theme: Theme,
+  accent: Accent.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Theme' as const))),
+  windowOpacity: WindowOpacity.pipe(Schema.withDecodingDefaultKey(Effect.succeed(85))),
+  reduceMotion: ReduceMotion.pipe(Schema.withDecodingDefaultKey(Effect.succeed('System' as const))),
   colors: ThemeLibrary.pipe(
     Schema.catchDecoding(() => Effect.succeed(Option.some(defaultThemes))),
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
@@ -78,6 +83,9 @@ export const notificationPreferences = (
 
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
+  accent: 'Theme',
+  windowOpacity: 85,
+  reduceMotion: 'System',
   colors: defaultThemes,
   chatWidth: defaultChatWidth,
   inAppNotifications: false,
@@ -157,19 +165,40 @@ export const notificationChanges = (keys: Stream.Stream<string | null>) =>
     Stream.map(notificationPreferences),
   )
 
-const appearance = { theme: Theme, colors: ThemeLibrary }
+const appearance = {
+  theme: Theme,
+  colors: ThemeLibrary,
+  accent: Accent,
+  windowOpacity: WindowOpacity,
+  reduceMotion: ReduceMotion,
+}
+
+export const themeSettings = (preferences: Preferences) =>
+  Struct.pick(preferences, Struct.keys(appearance))
 
 export const applyTheme = (
   root: HTMLElement,
-  { theme, colors }: Pick<Preferences, 'theme' | 'colors'>,
+  { theme, colors, accent, reduceMotion, windowOpacity }: ReturnType<typeof themeSettings>,
 ) => {
   root.dataset['theme'] = theme.toLowerCase()
 
-  const variables = themeVariables(
-    selectedTheme(colors, 'light').light,
-    selectedTheme(colors, 'dark').dark,
-    colors.contrast,
-  )
+  root.dataset['motion'] = reduceMotion
+
+  root.toggleAttribute('data-native-glass', nativeGlass())
+
+  root.toggleAttribute('data-custom-accent', accent !== 'Theme')
+
+  root.style.setProperty('--window-opacity', windowOpacity + '%')
+
+  applyWindow(root)
+
+  const palette = (mode: 'light' | 'dark') => {
+    const base = selectedTheme(colors, mode)[mode]
+
+    return accent === 'Theme' ? base : accentPalette(base, swatches[accent])
+  }
+
+  const variables = themeVariables(palette('light'), palette('dark'), colors.contrast)
 
   for (const property of themeProperties) {
     root.style.setProperty(property, variables[property] ?? '')

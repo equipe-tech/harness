@@ -4,9 +4,11 @@ import { builtInThemes } from './theme-colors.ts'
 import {
   availableName,
   defaultThemes,
+  fixedTheme,
   removeTheme,
   saveTheme,
   selectedTheme,
+  systemThemes,
 } from './theme-library.ts'
 
 const ink = { ...builtInThemes[0], name: 'Ink' }
@@ -39,4 +41,15 @@ test('adding and deleting a dark theme leaves the independent light choice and c
     contrast: 112,
     custom: [ink],
   })
+})
+
+test('returning to System restores both choices and follows renamed and deleted themes', () => {
+  const day = { ...ink, name: 'Paper' }
+  const paired = { ...defaultThemes, light: 'Paper', dark: 'Ink', custom: [ink, day] }
+  const fixed = fixedTheme(fixedTheme(paired, 'dark', 'Dracula'), 'light', 'GitHub Light')
+  const renamed = saveTheme(fixed, 'light', 'Paper', { ...day, name: 'Snow' })
+  const removed = removeTheme(renamed, 'Ink')
+
+  expect(systemThemes(fixed)).toMatchObject({ light: 'Paper', dark: 'Ink' })
+  expect(systemThemes(removed)).toMatchObject({ light: 'Snow', dark: 'Harness' })
 })

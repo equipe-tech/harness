@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Array } from 'effect'
 
+import { accentPalette } from './theme-accent.ts'
 import { builtInThemes, generatePalette, themeVariables } from './theme-colors.ts'
 
 const harness = Array.getUnsafe(builtInThemes, 0)
@@ -33,7 +34,8 @@ test('keeps untouched edges and states translucent when editing either mode', ()
 
   expect(variables).toMatchObject({
     '--ink-text': 'light-dark(#121212, #eeeeee)',
-    '--control-primary': 'light-dark(#1e1e1e, #bada55)',
+    '--ink-primary': 'light-dark(#121212, #bada55)',
+    '--control-primary': 'light-dark(#1e1e1e, #e8e8e8)',
     '--surface-frame': 'light-dark(#123456, #0a0a0a)',
     '--edge-default': 'light-dark(#abcdef, oklch(1 0 0 / 0.05))',
     '--state-hover': 'light-dark(oklch(0 0 0 / 0.04), #112233)',
@@ -67,4 +69,25 @@ test('draws a border on the line from canvas to text as translucent text, like t
   expect(themeVariables(light, { ...night, border: '#401414' }, 100)['--edge-default']).toBe(
     'light-dark(oklch(0 0 0 / 0.06), #401414)',
   )
+})
+
+test('the quick accent changes focus and selection without recoloring actions, sidebar or status', () => {
+  const changed = accentPalette(dark, '#8e4ec6')
+
+  expect(changed).toMatchObject({
+    accent: '#8e4ec6',
+    focus: '#8e4ec6',
+    selection: '#2a1d35',
+    sidebarSelection: '#1d1d1d',
+    action: '#e8e8e8',
+    actionForeground: '#1e1e1e',
+    success: '#43a84c',
+    error: '#f4514f',
+  })
+
+  expect(themeVariables(light, changed)).toMatchObject({
+    '--ink-primary': 'light-dark(#121212, #8e4ec6)',
+    '--control-primary': 'light-dark(#1e1e1e, #e8e8e8)',
+    '--control-on-primary': 'light-dark(#ffffff, #1e1e1e)',
+  })
 })

@@ -14,6 +14,7 @@ type SelectOptions<V extends string, M> = {
   readonly open: boolean
   readonly value: V
   readonly items: ReadonlyArray<SelectItem<V>>
+  readonly groupLabel?: (value: V) => string | undefined
   readonly preview?: (value: V) => View.Content<M, never>
   readonly picked: (value: V) => M
   readonly changedOpen: (open: boolean) => M
@@ -31,6 +32,7 @@ export const settingsSelect = <V extends string, M>(
     value,
     items,
     preview,
+    groupLabel,
     picked,
     changedOpen,
   }: SelectOptions<V, M>,
@@ -70,20 +72,30 @@ export const settingsSelect = <V extends string, M>(
           ),
         parts.positioner(h.div.class('menu-positioner')).children(
           parts.popup(h.div.class('menu settings-select-menu')).children(
-            items.map((item) =>
-              parts
-                .item({
-                  element: h.div.key(item.value).class('menu-item'),
-                  value: item.value,
-                })
-                .children(
-                  open && preview?.(item.value),
-                  parts.itemText(h.div.class('truncate')).children(item.label),
-                  parts
-                    .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
-                    ?.children(icon(h, 'check')),
-                ),
-            ),
+            items.flatMap((item) => {
+              const label = groupLabel?.(item.value)
+
+              return [
+                label &&
+                  h.div
+                    .key('group-' + label)
+                    .class('menu-group-label')
+                    .attr('aria-hidden', 'true')
+                    .children(label),
+                parts
+                  .item({
+                    element: h.div.key(item.value).class('menu-item'),
+                    value: item.value,
+                  })
+                  .children(
+                    open && preview?.(item.value),
+                    parts.itemText(h.div.class('truncate')).children(item.label),
+                    parts
+                      .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
+                      ?.children(icon(h, 'check')),
+                  ),
+              ]
+            }),
           ),
         ),
       ),
