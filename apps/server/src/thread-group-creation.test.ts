@@ -6,10 +6,12 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { watchThread } from './thread-watch.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { placement } from './worktree-placement.fixture.ts'
 
@@ -125,6 +127,53 @@ test('places a reserved chat in the renamed group and never undoes a later ungro
       expect(yield* create).toBe(id)
       expect((yield* pending.detail).archivedAt).toBeNumber()
       expect(pending.provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  ))
+
+test('an open reserved chat shows a group rename without waiting for the database check', () =>
+  run(
+    Effect.gen(function* () {
+      const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
+      const { coordination, execution, project, group, id, reader } = pending
+
+      yield* Effect.gen(function* () {
+        const pull = yield* Stream.toPull(
+          watchThread(reader, execution, id, { metadata: true, patches: makeTimelineBases() }),
+        )
+
+        expect(yield* pull).toMatchObject([
+          {
+            _tag: 'Detail',
+            thread: { id, starting: true, sequence: 0, group: { id: group, name: 'API' } },
+          },
+        ])
+
+        yield* coordination.group({
+          action: 'rename',
+          project,
+          group,
+          name: 'Server',
+          icon: 'bolt',
+        })
+
+        execution.changes.publishGroups()
+
+        expect(yield* pull).toMatchObject([
+          {
+            _tag: 'Patch',
+            from: 0,
+            thread: {
+              id,
+              starting: true,
+              sequence: 0,
+              group: { id: group, name: 'Server', icon: 'bolt' },
+            },
+            timeline: [],
+          },
+        ])
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
+
+      yield* pending.finish
     }),
   ))
 
