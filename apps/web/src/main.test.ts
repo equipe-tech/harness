@@ -200,11 +200,11 @@ test('a tokenless tab can save but cannot delete the draft of a newly paired ses
 test('follows live changes to system glass and motion without losing accent or opacity', async () => {
   const page = await openPage()
 
-  const scheme = (dark: boolean) =>
+  const media = (dark: boolean, reduce = false) =>
     page.cdp('Emulation.setEmulatedMedia', {
       features: [
         { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' },
-        { name: 'prefers-reduced-motion', value: dark ? 'reduce' : 'no-preference' },
+        { name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' },
       ],
     })
 
@@ -212,7 +212,7 @@ test('follows live changes to system glass and motion without losing accent or o
     page.evaluate(`['.shell', 'main.sheet'].map(selector =>
     getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgba(0, 0, 0, 0)')`)
 
-  await scheme(false)
+  await media(false)
 
   await page.navigate(new URL('/appearance', server.url).href)
 
@@ -228,7 +228,16 @@ test('follows live changes to system glass and motion without losing accent or o
 
   expect(await transparent()).toEqual([true, false])
 
-  await scheme(true)
+  await media(true)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches('[data-glass]:not([data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  await media(true, true)
 
   expect(
     await waitFor(page, "document.documentElement.matches('[data-glass][data-reduced-motion]')"),
@@ -236,7 +245,16 @@ test('follows live changes to system glass and motion without losing accent or o
 
   expect(await transparent()).toEqual([false, true])
 
-  await scheme(false)
+  await media(true)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches('[data-glass]:not([data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  await media(false)
 
   expect(
     await waitFor(
