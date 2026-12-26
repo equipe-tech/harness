@@ -14,18 +14,49 @@ export type RepositoryQueries = Pick<
   'github' | 'repositories' | 'matches' | 'organizations'
 >
 
+const gitHubPage = /^(?:https?:\/\/)?github\.com\/([^?#\s\\]*)(?:[?#]\S*)?$/u
+
+const siteSection =
+  /^(?:apps|collections|explore|features|login|marketplace|new|organizations|orgs|search|settings|sponsors|topics|users)$/u
+
+const repositorySection =
+  /^(?:actions|blame|blob|branch|branches|commit|commits|compare|discussions|issues|pull|pulls|raw|releases|tags|tree|wiki)$/u
+
+const emptyOrDotSegment = /^(?:\.|%2e){0,2}$/u
+
+const repositoryPath = (input: string) => {
+  const page = gitHubPage.exec(input)?.[1]
+
+  if (page === undefined) {
+    return input.replace(/^(?:ssh:\/\/git@github\.com\/|git@github\.com:)/u, '').replace(/\/$/u, '')
+  }
+
+  const parts = page.replace(/\/$/u, '').split('/')
+  const [owner = '', , section] = parts
+
+  if (
+    siteSection.test(owner) ||
+    (section !== undefined && !repositorySection.test(section)) ||
+    parts.some((part) => emptyOrDotSegment.test(part))
+  ) {
+    return undefined
+  }
+
+  return parts.slice(0, 2).join('/')
+}
+
 export const searchText = (search: string) => {
   const input = search.trim().toLowerCase()
+  const path = repositoryPath(input)?.replace(/\.git$/u, '')
 
-  const path = input
-    .replace(/^(?:(?:https?:\/\/|ssh:\/\/git@)?github\.com\/|git@github\.com:)/u, '')
-    .replace(/\/$/u, '')
-    .replace(/\.git$/u, '')
-
-  return isGitHubRepositoryPath(path) ? path : input
+  return path !== undefined && isGitHubRepositoryPath(path) ? path : input
 }
 
 const searchFor = (text: string, owner: string | null) => {
+  if (text.startsWith('github.com/')) {
+    return undefined
+  }
+
   if (isGitHubRepositoryPath(text)) {
     return owner === null || text.startsWith(`${owner.toLowerCase()}/`) ? text : undefined
   }
