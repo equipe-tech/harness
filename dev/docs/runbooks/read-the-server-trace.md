@@ -42,12 +42,14 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
 ## Find why a thread request failed
 
-A request that the server closes because of an error leaves one `ThreadRequest.failed` span with the request ID, the sender in `threadId`, the target and the reason code:
+A request that the server closes because it could not place or deliver it leaves one `ThreadRequest.failed` span with the request ID, the sender in `threadId`, the target and the reason code:
 
 ```sh
 trace="${HARNESS_DATABASE:-$HOME/.harness/threads.sqlite}.trace.ndjson"
 jq -c 'select(.name == "ThreadRequest.failed") | {startedAt, attributes}' "$trace"
 ```
+
+A request whose recipient accepted it and then failed also closes as `failed`, but has no span and no reason. Read the run of the recipient thread instead.
 
 A start that the server refused at the call has no request and no span. Its reason is in the tool result of the sending thread.
 
