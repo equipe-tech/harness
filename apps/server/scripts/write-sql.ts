@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { Console, Effect, FileSystem, Schema } from 'effect'
@@ -96,6 +96,11 @@ const replay = Command.make(
 
     const trace = loadTrace(path)
 
+    const volume = {
+      directory: dirname(yield* fs.realPath(root)),
+      device: String((yield* fs.stat(root)).dev),
+    }
+
     const result = yield* Effect.promise(() =>
       replayTrace(trace, join(root, 'replay.sqlite'), { arm, ...settings }),
     )
@@ -107,6 +112,7 @@ const replay = Command.make(
       block,
       position,
       settings,
+      volume,
       engine: engine(),
       ...result,
     })

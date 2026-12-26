@@ -29,7 +29,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    SEED="$WORK/agent-loop-code-mode-2-threads-$THREADS.sqlite"
    ```
 
-2. Record the workload. The capture forwards every argument to the benchmark. Omit `--resume` to start from empty threads.
+2. Record the workload. Pass `--turns` explicitly. The capture forwards every argument to the benchmark. Use a fresh output path on a local filesystem that supports hard links. The capture publishes the closed trace only if that path is still free. Omit `--resume` to start from empty threads.
 
    ```sh
    TRACE="$WORK/writer-$THREADS.trace"
@@ -37,7 +37,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
      --threads "$THREADS" --turns 20 --resume "$SEED" > "$WORK/capture-$THREADS.ndjson"
    ```
 
-   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. The capture includes Append, Query and Values after setup, except for explicit WAL checkpoints. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Ignore the timings that the benchmark prints during a capture.
+   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. The capture includes Append, Query and Values after setup, except for explicit WAL checkpoints. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Cell completion uses the decision in the writer receipt, not a later read of the stop flag. An append group error prevents publication. Ignore the timings that the benchmark prints during a capture.
 
 3. List the indexes and triggers that the database really has.
 
@@ -73,7 +73,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    bun apps/server/scripts/write-sql.ts summarize "$WORK/statements.ndjson"
    ```
 
-   The summary requires all 36 planned runs, one trace and one set of settings.
+   The summary requires all 36 planned runs, one trace and one set of settings. Keep the same checkout, replay directory and device throughout. `volume` records the resolved parent directory and device even when `--directory` is omitted. Do not mix output from different script versions.
 
 6. To isolate syncs or rollbacks, run another pass with its own output file.
 
@@ -98,7 +98,7 @@ Each contrast is a difference inside one block, reported as the median, minimum 
 
 ## Read the measures
 
-`cold` covers the first turn of every thread and the start of the process. Use `warm` for comparisons.
+`cold` covers the recorded requests through the first completed turn on every thread. Timers exclude process startup and replay setup. Use `warm` for comparisons.
 
 | Measure | Covers |
 | --- | --- |
@@ -107,9 +107,9 @@ Each contrast is a difference inside one block, reported as the median, minimum 
 | `transaction` | `begin` through `COMMIT` |
 | `begin` | `BEGIN IMMEDIATE` and its two busy timeout pragmas |
 | `max` | `SELECT MAX(sequence)` for one member |
-| `insert` | One event insert with its index updates and triggers |
+| `insert` | One attempted event insert, including index updates, triggers and failed attempts |
 | `savepoint`, `release` | The savepoint of one member. A group with one member has none |
-| `rollback_to` | The undo of one member, only under `rollback` |
+| `rollback_to` | The undo of one member after rejection or an injected fault |
 | `commit` | `COMMIT`. With `--checkpoint auto` it includes automatic checkpoints |
 | `checkpoint` | A passive checkpoint after the commit that passes 1,000 WAL frames, only with `split` |
 | `auxiliary` | Cell, guard and retained output statements |
@@ -119,11 +119,12 @@ Each contrast is a difference inside one block, reported as the median, minimum 
 - `wal_frames` counts pages written to the WAL. It does not depend on time, so it is the most stable comparison.
 - `--checkpoint none` leaves every frame in the WAL. Compare it with `split` to see how a checkpoint affects later commits. The first commit after a checkpoint restarts the WAL and syncs its header.
 - `--synchronous default` keeps the level that SQLite gives the writer. `pragmas` reports it. The other levels are diagnostic and change durability.
-- `--rollbacks N` repeats the last N shared groups after the replay and injects a failure after the last insert of each member. The writer code then rolls back to its savepoint. Recorded traffic rarely contains a rollback, so this cost has no real frequency.
+- With `--probe statements`, `inserts` counts attempts, failures among those attempts and submitted events skipped before insertion. A successful insert may still roll back.
+- `--rollbacks N` reuses up to N of the last groups with at least two committed members without cell operations or guards. It repeats those members after the replay and faults each after its own last successful insert. The writer rolls back to its savepoint. The summary separates the injected workload, sample counts and timing contrasts under `rollback`. It is null when disabled and reports zero groups if none qualify. Do not infer a real rollback frequency from injected faults.
 
 ## Verify
 
-Every replay compares its append replies and the final content of every table with the recording. It fails when an arm saves other events, or when an arm with triggers leaves any table different. `equivalence` lists the tables that arms without triggers leave stale.
+On the closed disposable copy, setup restores the recorded schema version after applying the arm. This preserves the guard used by recorded history checkpoint writes. Every replay compares its append outcomes and committed receipts and the final content of every table with the recording. It fails when an arm saves other events, or when an arm with triggers leaves any table different. `equivalence` lists the tables that arms without triggers leave stale.
 
 State these limits with every result:
 
@@ -144,7 +145,10 @@ Each replay deletes its database when it ends. The capture and the census never 
 | `The benchmark ended without a writer trace` | The benchmark failed, or the writer did not close | Read the error above the message and capture again |
 | `already exists` | A capture never replaces a file | Choose another path for `WRITE_SQL_CAPTURE` |
 | `The trace needs a second turn` | The capture has only the first turn of a thread | Capture with `--threads` and at least `--turns 1` |
+| `The capture asked for` | The recorded workload ended early | Check thread count and successful turn endings before repeating the capture |
+| `The replay did not keep the recorded schema version` | The schema cookie differs after setup | Check the SQLite build and the disposable copy |
+| `The rollback probe did not reach its own failure` | A member failed before the injection | Inspect the rejected member and its constraints |
 | `replay is not equivalent` | The checkout, Bun or SQLite differs from the capture, or another connection wrote during it | Capture again from this checkout |
 | `Timed N event inserts` | The writer changed its insert statement | Update the statement patterns in [observed-database.ts](../../../apps/server/scripts/write-sql/observed-database.ts) |
 | `Expected the 36 planned runs` | A pass stopped or two passes share a file | Start the pass again with a new file |
-| `mix traces, settings, engines or pragmas` | Runs from different setups share a file | Keep one file for each trace and set of flags |
+| `mix traces, settings, engines, pragmas or replay volumes` | Runs from different setups share a file | Keep one file for each trace and set of flags |

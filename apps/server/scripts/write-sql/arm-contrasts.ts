@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Record, Schema } from 'effect'
 
 import { percentile, round } from '../agent-loop-turn-metrics.ts'
 import { balancedBlocks } from './balanced-blocks.ts'
@@ -6,8 +6,20 @@ import type { Run } from './balanced-blocks.ts'
 import { arms } from './thread-event-schema.ts'
 import type { Arm } from './thread-event-schema.ts'
 
+const Measures = Schema.Record(
+  Schema.String,
+  Schema.Struct({ count: Schema.Natural, total_ms: Schema.Finite }),
+)
+
 const Phase = Schema.Struct({
-  measures: Schema.Record(Schema.String, Schema.Struct({ total_ms: Schema.Number })),
+  measures: Measures,
+  inserts: Schema.NullOr(
+    Schema.Struct({
+      attempted: Schema.Natural,
+      failed: Schema.Natural,
+      skipped: Schema.Natural,
+    }),
+  ),
   wal_frames: Schema.NullOr(Schema.Number),
 })
 
@@ -17,6 +29,15 @@ const Line = Schema.Struct({
   block: Schema.Int,
   position: Schema.Int,
   settings: Schema.Json,
+  volume: Schema.Struct({ directory: Schema.NonEmptyString, device: Schema.NonEmptyString }),
+  rollback: Schema.NullOr(
+    Schema.Struct({
+      groups: Schema.Natural,
+      members: Schema.Natural,
+      events: Schema.Natural,
+      measures: Measures,
+    }),
+  ),
   engine: Schema.Json,
   pragmas: Schema.Json,
   workload: Schema.Json,
@@ -61,13 +82,13 @@ const requireComplete = (lines: ReadonlyArray<Line>) => {
   }
 
   const identities = new Set(
-    lines.map(({ trace, settings, engine, pragmas, workload }) =>
-      JSON.stringify({ trace, settings, engine, pragmas, workload }),
+    lines.map(({ trace, settings, engine, pragmas, workload, volume }) =>
+      JSON.stringify({ trace, settings, engine, pragmas, workload, volume }),
     ),
   )
 
   if (identities.size !== 1) {
-    throw new Error('The runs mix traces, settings, engines or pragmas')
+    throw new Error('The runs mix traces, settings, engines, pragmas or replay volumes')
   }
 }
 
@@ -97,6 +118,42 @@ const compare = (lines: ReadonlyArray<Line>, value: (line: Line) => number) => {
   }
 }
 
+const totals = (lines: ReadonlyArray<Line>, pick: (line: Line) => typeof Measures.Type) => {
+  const keys = new Set(lines.flatMap((line) => Object.keys(pick(line))))
+
+  return Object.fromEntries(
+    Array.from(keys, (key) => [key, compare(lines, (line) => pick(line)[key]?.total_ms ?? 0)]),
+  )
+}
+
+const rollbackWork = ({ rollback }: Line) => {
+  if (!rollback) {
+    return null
+  }
+
+  const { groups, members, events, measures } = rollback
+  const counts = Record.map(measures, ({ count }) => count)
+
+  if ((counts.rollback_to ?? 0) !== members) {
+    throw new Error('Incomplete rollback samples')
+  }
+
+  return { groups, members, events, counts }
+}
+
+const rollbackComparison = (lines: ReadonlyArray<Line>) => {
+  const work = lines.map(rollbackWork)
+  const [first] = work
+
+  if (!work.every((row) => Bun.deepEquals(row, first))) {
+    throw new Error('The runs mix rollback workloads')
+  }
+
+  return first
+    ? { ...first, total_ms: totals(lines, (line) => line.rollback?.measures ?? {}) }
+    : null
+}
+
 export const summarizeRuns = (text: string) => {
   const lines = text
     .split('\n')
@@ -108,16 +165,16 @@ export const summarizeRuns = (text: string) => {
   const [first] = lines
 
   const phase = (name: 'cold' | 'warm') => {
-    const measures = new Set(lines.flatMap((line) => Object.keys(line.phases[name].measures)))
     const frames = lines.every((line) => line.phases[name].wal_frames !== null)
+    const inserts = lines.map((line) => line.phases[name].inserts)
+
+    if (!inserts.every((row) => Bun.deepEquals(row, inserts[0]))) {
+      throw new Error('The runs mix insert workloads')
+    }
 
     return {
-      total_ms: Object.fromEntries(
-        Array.from(measures, (measure) => [
-          measure,
-          compare(lines, (line) => line.phases[name].measures[measure]?.total_ms ?? 0),
-        ]),
-      ),
+      inserts: inserts[0],
+      total_ms: totals(lines, (line) => line.phases[name].measures),
       wal_frames: frames ? compare(lines, (line) => line.phases[name].wal_frames ?? 0) : null,
     }
   }
@@ -125,6 +182,8 @@ export const summarizeRuns = (text: string) => {
   return {
     trace: first?.trace,
     settings: first?.settings,
+    volume: first?.volume,
+    rollback: rollbackComparison(lines),
     engine: first?.engine,
     pragmas: first?.pragmas,
     workload: first?.workload,

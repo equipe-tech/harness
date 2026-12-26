@@ -17,8 +17,12 @@ const runs = balancedBlocks()
 const lines = runs.map(({ block, position, arm }) => {
   const phase = {
     measures: {
-      insert: { total_ms: insertMs[arm] + block * 1000 + (arm === 'neither' ? block : 0) },
+      insert: {
+        count: 1,
+        total_ms: insertMs[arm] + block * 1000 + (arm === 'neither' ? block : 0),
+      },
     },
+    inserts: { attempted: 1, failed: 0, skipped: 0 },
     wal_frames: null,
   }
 
@@ -28,6 +32,8 @@ const lines = runs.map(({ block, position, arm }) => {
     block,
     position,
     settings: {},
+    volume: { directory: '/tmp', device: '1' },
+    rollback: null,
     engine: {},
     pragmas: {},
     workload: {},
@@ -76,4 +82,41 @@ test('a missing run or a second trace stops the summary', () => {
   expect(() =>
     summarizeRuns(text(lines.map((line, index) => (index === 0 ? { ...line, trace: 'b' } : line)))),
   ).toThrow('mix traces')
+})
+
+test('an identical path on a different storage device invalidates the block', () => {
+  const mixed = lines.map((line, i) =>
+    i === 0 ? { ...line, volume: { ...line.volume, device: '2' } } : line,
+  )
+
+  expect(() => summarizeRuns(text(mixed))).toThrow('volume')
+})
+
+test('rollback samples stay separate from normal replay and cannot disappear from one arm', () => {
+  const injected = lines.map((line) => ({
+    ...line,
+    settings: { rollbacks: 1 },
+    rollback: {
+      groups: 1,
+      members: 2,
+      events: 3,
+      measures: { rollback_to: { count: 2, total_ms: line.arm === 'product' ? 4 : 5 } },
+    },
+  }))
+
+  expect(summarizeRuns(text(injected))).toMatchObject({
+    rollback: {
+      groups: 1,
+      members: 2,
+      events: 3,
+      counts: { rollback_to: 2 },
+      total_ms: { rollback_to: { arms: { product: 4 }, contrasts: { noise: { median: 1 } } } },
+    },
+  })
+
+  expect(summarizeRuns(text(lines))).toHaveProperty('rollback', null)
+
+  const partial = injected.map((line, i) => (i === 0 ? { ...line, rollback: null } : line))
+
+  expect(() => summarizeRuns(text(partial))).toThrow('rollback')
 })
