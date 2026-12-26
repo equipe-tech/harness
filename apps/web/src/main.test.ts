@@ -247,6 +247,20 @@ test('follows live changes to system glass and motion without losing accent or o
 
   expect(
     await page.evaluate(`(() => {
+    const bubble = document.createElement('div')
+    bubble.className = 'message-user'
+    bubble.style.setProperty('--theme-message-surface', '#ffffff')
+    bubble.style.setProperty('--theme-message-foreground', '#000000')
+    document.querySelector('main.sheet').append(bubble)
+    const style = getComputedStyle(bubble)
+    const pair = [style.backgroundColor,style.color]
+    bubble.remove()
+    return pair
+  })()`),
+  ).toEqual(['rgb(255, 255, 255)', 'rgb(0, 0, 0)'])
+
+  expect(
+    await page.evaluate(`(() => {
     const ctx = document.createElement('canvas').getContext('2d')
     ctx.fillStyle = getComputedStyle(document.querySelector('.shell')).backgroundColor
     ctx.fillRect(0, 0, 1, 1)

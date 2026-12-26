@@ -117,16 +117,6 @@
 [data-glass] .settings-page .settings-row-error {
   color: var(--control-destructive-ink);
 }
-[data-glass] :is(.message-user, .message-pending) {
-  background: color-mix(
-    in srgb,
-    var(--theme-message-surface, var(--control-secondary)) 22%,
-    color-mix(in srgb, var(--ink-text) 12%, transparent)
-  );
-}
-[data-glass] .sheet[data-backdrop='thread'] > .backdrop {
-  display: none;
-}
 [data-glass]
   :is(.sheet:not(.settings-sheet, [data-backdrop='']), .worker-panel)
   :is(.composer, .composer-raised),
@@ -2119,11 +2109,9 @@ textarea:focus-visible {
   white-space: pre-wrap;
   line-height: 1.55;
 }
-.message-pending {
-  color: var(--ink-text-muted);
-}
+.message-pending,
 .user-message[data-queued] .message-user {
-  color: var(--ink-text-muted);
+  color: var(--theme-message-foreground, var(--ink-text-muted));
 }
 .message-queued {
   color: var(--ink-text-muted);

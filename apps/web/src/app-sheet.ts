@@ -349,10 +349,10 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
 
 const arrives = ({ arrival, inboxOpen }: AppModel) => arrival !== null && !inboxOpen
 
-const threadWallpaper = ({ preferences, systemDark, backgroundImage }: AppModel) =>
+export const usesGlass = ({ preferences, systemDark }: AppModel) =>
   glassEnabled(preferences.theme.toLowerCase(), preferences.windowOpacity, systemDark ?? true)
-    ? null
-    : backgroundImage
+
+const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
 
 export const sheet = (
   h: H,

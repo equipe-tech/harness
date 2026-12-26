@@ -8,7 +8,7 @@ import { workerActions } from './app-activity.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
-import { openThread } from './app-sheet.ts'
+import { isComposing, openThread, usesGlass } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -21,15 +21,28 @@ import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
 import { workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
 
-export const windowWallpaper = (h: H, { backgroundImage, preferences }: AppModel) =>
-  backgroundImage !== null &&
+const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: boolean) =>
+  !maximized &&
+  !state.inboxOpen &&
+  state.settings === null &&
+  isComposing(workspace, state.composing, state.selected)
+
+export const windowWallpaper = (
+  h: H,
+  workspace: WorkspaceResult,
+  state: AppModel,
+  maximized: boolean,
+) =>
+  state.backgroundImage !== null &&
   !nativeGlass() &&
-  preferences.theme !== 'Light' &&
-  preferences.windowOpacity < 100 &&
+  usesGlass(state) &&
+  !showingNewChat(workspace, state, maximized) &&
   h.div
     .class('window-wallpaper')
     .attr('aria-hidden', 'true')
-    .onMount(paintBackdrop({ ...preferences.background, effect: 'None' }, backgroundImage))
+    .onMount(
+      paintBackdrop({ ...state.preferences.background, effect: 'None' }, state.backgroundImage),
+    )
 
 export const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
   'shell',

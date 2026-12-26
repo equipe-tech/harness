@@ -60,7 +60,11 @@ const client = workspaceHttp(requests).pipe(
 )
 
 const live = <A>(value: A) => Stream.concat(Stream.succeed(value), Stream.never)
-const protocol = workspaceProtocol(live({ threads: [thread], preview: false }), () => live(thread))
+const home = document.body.hasAttribute('data-home')
+
+const protocol = workspaceProtocol(live({ threads: home ? [] : [thread], preview: false }), () =>
+  live(thread),
+)
 
 Effect.gen(function* () {
   const initialBackground = document.body.hasAttribute('data-wallpaper')
@@ -70,11 +74,12 @@ Effect.gen(function* () {
   yield* BrowserHost.mountEffect(
     App,
     {
-      selected: thread.id,
+      selected: home ? null : thread.id,
       initialBackground,
-      initialPreferences: initialBackground
-        ? { ...defaultPreferences, theme: 'System' }
-        : defaultPreferences,
+      initialPreferences:
+        initialBackground && !home
+          ? { ...defaultPreferences, theme: 'System' }
+          : defaultPreferences,
     },
     document.body,
   )
