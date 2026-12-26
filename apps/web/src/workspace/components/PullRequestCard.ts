@@ -1,5 +1,10 @@
 import { activePullRequest, blockingLayer } from '@harness/contracts/pull-request'
-import type { LinkedPullRequest, PullRequest } from '@harness/contracts/pull-request'
+import type {
+  LinkedPullRequest,
+  PullRequest,
+  PullRequestStatus,
+} from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -47,42 +52,71 @@ const reviewFact = (pullRequest: PullRequest): CardFact | undefined => {
     : { tone: needsReply(pullRequest) ? 'Waiting' : reviewTones[review], text }
 }
 
-const leadingFacts = ({ pullRequest, restack }: LinkedPullRequest): ReadonlyArray<CardFact> => {
-  const { merge, base } = pullRequest
+const shownBeside: ReadonlySet<PullRequestStatus['kind']> = new Set([
+  'Draft',
+  'Ready',
+  'ChecksFailing',
+  'ChecksCancelled',
+  'ApprovalNeeded',
+])
 
-  return [
-    ...(restack === null ? [] : [restackLook]),
-    ...(merge === 'Conflict' ? [{ tone: 'Failed' as const, text: `Conflicts with ${base}` }] : []),
-  ]
+const leadingFact = (
+  pullRequest: PullRequest,
+  waiting: string | undefined,
+): CardFact | undefined => {
+  const status = pullRequestStatus(pullRequest)
+  const { tone, text } = statusLook(status)
+
+  switch (status.kind) {
+    case 'Conflict':
+      return { tone, text: `Conflicts with ${pullRequest.base}` }
+    case 'Behind':
+      return { tone, text: `Behind ${pullRequest.base}` }
+    case 'ChangesRequested':
+    case 'Unresolved':
+      return reviewFact(pullRequest)
+    default:
+      return shownBeside.has(status.kind) ? undefined : { tone, text: waiting ?? text }
+  }
 }
 
-const placeFacts = (pullRequest: PullRequest): ReadonlyArray<CardFact> => {
+const supportingTexts = (
+  pullRequest: PullRequest,
+  waiting: string | undefined,
+): ReadonlyArray<string> => {
   const { merge, base } = pullRequest
   const blocker = blockingLayer(pullRequest)
+  const review = reviewFact(pullRequest)?.text
 
   return [
-    ...(blocker ? [statusLook({ kind: 'BlockedBelow', blocker: blocker.number })] : []),
-    ...(merge === 'Behind' ? [{ tone: 'Waiting' as const, text: `Behind ${base}` }] : []),
-  ]
+    needsReply(pullRequest) && review,
+    blocker !== undefined && statusLook({ kind: 'BlockedBelow', blocker: blocker.number }).text,
+    merge === 'Behind' && `Behind ${base}`,
+    waiting,
+    review,
+  ].filter((text) => text !== undefined && text !== false)
 }
 
 const facts = (linked: LinkedPullRequest, waiting: string | undefined): ReadonlyArray<CardFact> => {
-  const { pullRequest } = linked
+  const { pullRequest, restack } = linked
 
   if (!activePullRequest(pullRequest)) {
     return []
   }
 
-  const review = reviewFact(pullRequest)
-  const reviews = review === undefined || review.text === waiting ? [] : [review]
-  const urgent = needsReply(pullRequest)
+  const lead = leadingFact(pullRequest, waiting)
+
+  const leading = [restack === null ? undefined : restackLook, lead].filter(
+    (fact) => fact !== undefined,
+  )
+
+  const texts = new Set(supportingTexts(pullRequest, waiting))
 
   return [
-    ...leadingFacts(linked),
-    ...(urgent ? reviews : []),
-    ...placeFacts(pullRequest),
-    ...(waiting === undefined ? [] : [{ tone: 'Quiet' as const, text: waiting }]),
-    ...(urgent ? [] : reviews),
+    ...leading,
+    ...[...texts].flatMap((text) =>
+      text === lead?.text ? [] : [{ tone: 'Quiet' as const, text }],
+    ),
   ]
 }
 

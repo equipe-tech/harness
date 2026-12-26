@@ -89,5 +89,5 @@ export const stackLayerStatus = (
   const index = stack?.layers.findIndex(({ number }) => number === layer.number) ?? -1
   const placed = stack === null || index < 0 ? null : { ...stack, position: index + 1 }
 
-  return pullRequestStatus({ ...layer, checkRuns: [], queue: null, usesQueue, stack: placed })
+  return pullRequestStatus({ checkRuns: [], queue: null, ...layer, usesQueue, stack: placed })
 }

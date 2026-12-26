@@ -322,7 +322,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background)),
-          WatchPullRequests: () => pullRequests.badges,
+          WatchPullRequests: () => pullRequests.legacyBadges,
+          WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,
           WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
           WatchThread: ({ id }, { headers }) => {

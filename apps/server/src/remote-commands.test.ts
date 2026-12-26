@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Stream } from 'effect'
 
 import {
@@ -9,7 +9,7 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { remoteReach } from './remote-commands.ts'
+import { commandCheckout, remoteReach } from './remote-commands.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
 
@@ -32,6 +32,25 @@ const commands: ReadonlyArray<readonly [string, ReturnType<typeof remoteReach>]>
 
 test.each(commands)('knows what a command can change on GitHub: %s', (command, reach) => {
   expect(remoteReach(command)).toBe(reach)
+})
+
+test('reads a long command without a write in one pass', () => {
+  expect(remoteReach('gh pr api '.repeat(50_000))).toBeUndefined()
+})
+
+test.each([
+  ['the project of its directory', '/work/other/packages/app', 'other'],
+  ['its thread when no checkout holds the directory', '/tmp/clone', 'issuer'],
+  ['its thread beside a directory with a longer name', '/work/other-copy', 'issuer'],
+])('places a command in %s', (_, cwd, expected) => {
+  const rows = [
+    { id: ThreadId.make('issuer'), cwd: '/work/app' },
+    { id: ThreadId.make('other'), cwd: '/work/other' },
+  ]
+
+  const command = { thread: ThreadId.make('issuer'), cwd, reach: 'Project' as const }
+
+  expect(commandCheckout(command, rows)?.id).toBe(ThreadId.make(expected))
 })
 
 test('reports a push from a code mode cell after its background command ends', () =>

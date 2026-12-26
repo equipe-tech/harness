@@ -3,9 +3,12 @@ import { Effect, Schema, Stream } from 'effect'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { followedRecords } from '../followed-records.ts'
 import { PullRequestWatch } from '../services/WorkspaceClient.ts'
 
-export const FollowedRecords = Schema.NullOr(Schema.Array(FollowedPullRequest))
+export const FollowedRecords = Schema.NullOr(
+  Schema.Struct({ byKey: Schema.Record(Schema.String, FollowedPullRequest) }),
+)
 
 const FollowedPullRequestsMessage = UiSchema.TaggedEnum({
   ReceivedRecords: { records: Schema.Array(FollowedPullRequest) },
@@ -20,7 +23,7 @@ export const FollowedPullRequests = Html.component({
 }).make({
   init: () => ({ records: null }),
   update: {
-    ReceivedRecords: ($, { records }) => $.evolve({ records: () => records }),
+    ReceivedRecords: ($, { records }) => $.evolve({ records: () => followedRecords(records) }),
   },
   subscriptions: ({ props: { generation } }) => [
     generation !== null &&
@@ -34,6 +37,8 @@ export const FollowedPullRequests = Html.component({
   parts: () => ({}),
 })
 
+const nothingFollowed = followedRecords([])
+
 export const FollowedReader = Html.component({
   name: 'FollowedReader',
   model: Schema.Struct({}),
@@ -42,5 +47,7 @@ export const FollowedReader = Html.component({
 }).make({
   init: () => ({}),
   update: {},
-  parts: ({ reads: { followed } }) => ({ followed: followed === undefined ? [] : followed }),
+  parts: ({ reads: { followed } }) => ({
+    followed: followed === undefined ? nothingFollowed : followed,
+  }),
 })

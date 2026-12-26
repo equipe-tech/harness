@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 import { Rpc } from 'effect/rpc'
 
 import { GitHubRemote } from './github-links.ts'
@@ -40,6 +40,8 @@ const PullRequestCheck = Schema.Struct({
 
 export type PullRequestCheck = typeof PullRequestCheck.Type
 
+const PullRequestQueue = Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) }))
+
 export const PullRequestLayer = Schema.Struct({
   number: PullRequestNumber,
   title: Schema.String,
@@ -52,6 +54,9 @@ export const PullRequestLayer = Schema.Struct({
   review: Schema.Literals(['None', 'Required', 'ChangesRequested', 'Approved']),
   unresolved: Schema.Natural,
   merge: Schema.Literals(['Unknown', 'Clean', 'Conflict', 'Behind', 'Blocked']),
+  checkRuns: Schema.optionalKey(Schema.Array(PullRequestCheck)),
+  queue: Schema.optionalKey(PullRequestQueue),
+  observedAt: Schema.optionalKey(Schema.Number),
 })
 
 export type PullRequestLayer = typeof PullRequestLayer.Type
@@ -78,7 +83,7 @@ export const PullRequest = Schema.Struct({
   mergedAt: Schema.optionalKey(Schema.Natural),
   observedAt: Schema.Number,
   stack: Schema.NullOr(PullRequestStack),
-  queue: Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) })),
+  queue: PullRequestQueue,
   usesQueue: Schema.Boolean,
   canMerge: Schema.Boolean,
   methods: Schema.Array(MergeMethod),
@@ -117,6 +122,7 @@ export const FollowedPullRequest = Schema.Struct({
   title: Schema.String,
   state: PullRequestState,
   status: PullRequestStatus,
+  stale: Schema.Boolean,
   diff: Schema.optionalKey(Schema.Struct({ additions: Schema.Natural, deletions: Schema.Natural })),
 })
 
@@ -135,6 +141,20 @@ export const PullRequestBadge = Schema.Struct({
 })
 
 export type PullRequestBadge = typeof PullRequestBadge.Type
+
+export const LegacyPullRequestBadge = Schema.Struct({
+  ...Struct.omit(PullRequestBadge.fields, ['status']),
+  checks: ChecksState,
+  attention: Schema.NullOr(Schema.Literals(['Conflict', 'Checks', 'Review', 'Below'])),
+  review: PullRequestLayer.fields.review,
+  merge: PullRequestLayer.fields.merge,
+  failing: Schema.Natural,
+  running: Schema.Natural,
+  passed: Schema.Natural,
+  blocker: Schema.NullOr(PullRequestNumber),
+})
+
+export type LegacyPullRequestBadge = typeof LegacyPullRequestBadge.Type
 
 export const CheckoutChanges = Schema.Struct({
   files: Schema.Array(
@@ -243,6 +263,11 @@ export const pullRequestRpcs = [
 
 export const pullRequestLiveRpcs = [
   Rpc.make('WatchPullRequests', {
+    success: Schema.Array(LegacyPullRequestBadge),
+    error: WorkspaceError,
+    stream: true,
+  }),
+  Rpc.make('WatchPullRequestStatuses', {
     success: Schema.Array(PullRequestBadge),
     error: WorkspaceError,
     stream: true,

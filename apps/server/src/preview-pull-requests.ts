@@ -231,8 +231,8 @@ export const previewPullRequests = (previewTime: number) => {
           badgeOf(id, pullRequests, hold !== null),
         ),
         fixtures,
-        environments.flatMap(({ pullRequests }) =>
-          pullRequests.map((entry) => followedPullRequest(entry.pullRequest)),
+        environments.flatMap(({ pullRequests, hold }) =>
+          pullRequests.map((entry) => followedPullRequest(entry.pullRequest, hold !== null)),
         ),
       ),
     ),

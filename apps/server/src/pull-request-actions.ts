@@ -97,7 +97,7 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
     )
 
   const detail = (subject: LinkChange) =>
-    reading(subject, sync.record(subject.target, github.detail(subject.target)))
+    reading(subject, sync.record(github.detail(subject.target)))
 
   const files = (subject: LinkChange) => reading(subject, github.files(subject.target))
 

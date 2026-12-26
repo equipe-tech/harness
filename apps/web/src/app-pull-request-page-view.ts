@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
   LinkedPullRequest,
+  PullRequest,
   PullRequestError,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -38,6 +39,25 @@ export type PageScope = {
 export const failedQuery = <A, E>(result: AsyncResult.AsyncResult<A, E>) =>
   AsyncResult.isFailure(result) && !result.waiting
 
+const newestLayer = (read: PullRequest, holder: PullRequest | undefined): PullRequest => {
+  const layer = holder?.stack?.layers.find(({ number }) => number === read.number)
+
+  if (holder === undefined || layer === undefined) {
+    return read
+  }
+
+  const { observedAt = holder.observedAt } = layer
+
+  return observedAt > read.observedAt
+    ? {
+        ...read,
+        checkRuns: layer.checks === read.checks ? read.checkRuns : [],
+        ...layer,
+        observedAt,
+      }
+    : read
+}
+
 const layerOf = (
   state: AppModel,
   id: ThreadId,
@@ -57,7 +77,7 @@ const layerOf = (
     detail?.pullRequest && {
       source: holder?.source ?? 'Manual',
       current: false,
-      pullRequest: detail.pullRequest,
+      pullRequest: newestLayer(detail.pullRequest, holder?.pullRequest),
       restack: null,
       layerThreads: holder?.layerThreads ?? [],
     }

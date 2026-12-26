@@ -314,7 +314,7 @@ const followed = <A, B>(
 const pullRequestWatch = (open: OpenWatch) =>
   Layer.succeed(PullRequestWatch, {
     badges: followed(
-      open((client, headers) => client.WatchPullRequests(undefined, { headers })),
+      open((client, headers) => client.WatchPullRequestStatuses(undefined, { headers })),
       Stream.empty,
     ),
     followed: followed(

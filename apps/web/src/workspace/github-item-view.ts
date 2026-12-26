@@ -6,7 +6,6 @@ import type { IconName } from '#components/Icon'
 
 import { stateIcons, stateNames, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
-import { pullRequestKey } from './pull-request-state.ts'
 
 type Item = GitHubPreview['item']
 
@@ -18,6 +17,7 @@ type ItemView = {
   readonly icon: IconName
   readonly tone: Tone
   readonly status: { readonly tone: Tone; readonly text: string; readonly alerts: boolean }
+  readonly stale?: boolean
 }
 
 const quietly = (tone: Tone, text: string) => ({ tone, text, alerts: false })
@@ -112,19 +112,6 @@ export const newestItem = (
   return moved ? { item: preview.item, pull: null } : { item, pull }
 }
 
-export const followedItem = (
-  followed: ReadonlyArray<FollowedPullRequest> | null,
-  target: GitHubTarget | undefined,
-) => {
-  if (target?._tag !== 'Item') {
-    return undefined
-  }
-
-  const key = pullRequestKey(target).toLowerCase()
-
-  return followed?.find((candidate) => pullRequestKey(candidate).toLowerCase() === key)
-}
-
 export type ShownItem = {
   readonly item: Item
   readonly view: ItemView | undefined
@@ -136,11 +123,11 @@ export const shownItem = (
   newest: ReturnType<typeof newestItem>,
 ): ShownItem | undefined => {
   if (followed !== undefined) {
-    const { number, state, status, diff } = followed
+    const { number, state, status, stale, diff } = followed
 
     return {
       item: { _tag: 'PullRequest', number, state },
-      view: statusView(state, status),
+      view: { ...statusView(state, status), stale },
       diff,
     }
   }

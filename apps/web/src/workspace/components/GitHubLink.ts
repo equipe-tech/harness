@@ -11,14 +11,8 @@ import { PreviewCard } from 'effect/ui/kit'
 import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
-import {
-  followedItem,
-  movedStatus,
-  newestItem,
-  openedPreview,
-  shownItem,
-  withItem,
-} from '../github-item-view.ts'
+import { followedItem } from '../followed-records.ts'
+import { movedStatus, newestItem, openedPreview, shownItem, withItem } from '../github-item-view.ts'
 import { linkFace, namesLocalRepository } from '../github-link-label.ts'
 import {
   GitHubReference,

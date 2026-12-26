@@ -11,6 +11,7 @@ import { actionSlot, changeOf, sendingChange } from './pull-request-page.ts'
 import type { ActivityFilter, PagePopover, PullRequestPage } from './pull-request-page.ts'
 import { methodFor, pullRequestKey } from './pull-request-state.ts'
 import type { PullRequestRequest } from './pull-request-state.ts'
+import { mergeStep } from './pull-request-verdict.ts'
 import type { Step, Verdict } from './pull-request-verdict.ts'
 import { elsewhereMessage, isBusy } from './pull-request-view.ts'
 import type { PullRequestActions } from './pull-request-view.ts'
@@ -77,8 +78,7 @@ export const actionFailure = (view: PageView) => {
 const requestBusy = ({ requests, key }: PageView, kind: PullRequestRequest['kind']) =>
   isBusy(requests.find((request) => request.pullRequest === key && request.kind === kind)?.status)
 
-export const mergesNow = ({ verdict }: PageView) =>
-  verdict.steps.some(({ step }) => step._tag === 'Merge' || step._tag === 'MergeOnGitHub')
+export const mergesNow = ({ verdict }: PageView) => mergeStep(verdict) !== undefined
 
 export const sendingAction = ({ page, key }: PageView) => sendingChange(page, actionSlot(key))
 

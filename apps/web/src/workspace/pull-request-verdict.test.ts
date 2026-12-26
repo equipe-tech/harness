@@ -227,6 +227,20 @@ test.each([
     ['1 unresolved comment', 'Lands #235 and #236', ['Send to agent', 'Merge stack · 2']],
   ],
   [
+    'unresolved comments on a draft',
+    seen({ state: 'Draft', unresolved: 1 }, { detail: commented('Round it') }),
+    [
+      '1 unresolved comment',
+      'totals.ts:14 · “Round it”',
+      ['Send to agent', 'Reply', 'Ready for review'],
+    ],
+  ],
+  [
+    'unresolved comments on a branch behind its base',
+    seen({ merge: 'Behind', unresolved: 1 }),
+    ['1 unresolved comment', '', ['Send to agent', 'Update branch']],
+  ],
+  [
     'a layer below that merged',
     seen({}, { link: { restack: 'BelowMerged' } }),
     [

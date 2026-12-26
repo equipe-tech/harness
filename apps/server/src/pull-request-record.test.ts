@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 
+import type { PullRequest } from '@harness/contracts/pull-request'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { PullRequestHostFailure } from './github-pull-requests.ts'
 import {
   fakeGitHub,
   follow,
@@ -56,6 +58,7 @@ test('shows on every surface what the page of a pull request read', () =>
           title: 'Change 21',
           state: 'Open',
           status: unresolved,
+          stale: false,
           diff: { additions: 1, deletions: 0 },
         },
       ])
@@ -80,7 +83,9 @@ test('keeps a newer state when the page of a pull request answers late', () =>
 
       yield* Deferred.succeed(slow.released, undefined)
 
-      yield* Fiber.join(page)
+      const read = yield* Fiber.join(page)
+
+      expect(read.pullRequest.state).toBe('Merged')
 
       const badges = yield* TestClock.withLive(follow(service.badges))
 
@@ -141,11 +146,19 @@ test('finds a pull request that a command created while the run continues', () =
 
       const reads = github.queries.length
 
-      for (const thread of [sibling, sibling, sibling]) {
-        remoteCommands.ended({ thread, cwd: project, reach: 'OpenInProject' })
-      }
+      remoteCommands.ended({ thread: sibling, cwd: project, reach: 'OpenInProject' })
 
-      yield* TestClock.adjust('2 seconds')
+      yield* TestClock.adjust('600 millis')
+
+      remoteCommands.ended({ thread: id, cwd, reach: 'Checkout' })
+
+      yield* TestClock.adjust('600 millis')
+
+      yield* TestClock.withLive(Effect.sleep('200 millis'))
+
+      expect(github.queries.length).toBe(reads)
+
+      yield* TestClock.adjust('400 millis')
 
       yield* badges.until((value) => value.some(({ id: badged }) => badged === id))
 
@@ -183,5 +196,167 @@ test('reads a closed pull request again after another checkout reopens it', () =
       yield* TestClock.adjust('2 seconds')
 
       expect(yield* badges.next).toMatchObject([{ state: 'Open' }])
+    }),
+  ))
+
+const layerOf = ({
+  owner: _owner,
+  name: _name,
+  checkRuns: _checkRuns,
+  queue: _queue,
+  observedAt: _observedAt,
+  ...layer
+}: PullRequest) => layer
+
+const stackedOn = (below: PullRequest, top: PullRequest): PullRequest => ({
+  ...top,
+  stack: {
+    source: 'Native',
+    base: 'main',
+    position: 2,
+    layers: [layerOf(below), layerOf(top)],
+  },
+})
+
+test('shows what the page of a layer without a thread read, and reads it after a hover', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { service, github, head, id } = yield* followed
+      const below = pullRequest(20, 'feat/below', head)
+      const top = pullRequest(21, 'feat/record', head)
+
+      github.world.set(21, stackedOn(below, top))
+
+      yield* service.refresh(id)
+
+      const records = yield* TestClock.withLive(follow(service.followed))
+
+      yield* records.until(([layer]) => layer?.number === 20 && layer.status.kind === 'Ready')
+
+      github.world.set(
+        20,
+        pullRequest(20, 'feat/below', head, {
+          checks: 'Failing',
+          checkRuns: [{ name: 'deploy', state: 'Failing', url: null, reason: 'ActionRequired' }],
+          observedAt: 2,
+        }),
+      )
+
+      yield* service.detail({ id, target: { ...target, number: 20 } })
+
+      expect((yield* records.next)[0]).toMatchObject({
+        number: 20,
+        status: { kind: 'ApprovalNeeded', count: 1 },
+      })
+
+      github.world.set(
+        21,
+        stackedOn({ ...below, state: 'Merged' }, { ...top, observedAt: 3, updatedAt: 99 }),
+      )
+
+      service.noticed({ ...target, number: 20 }, 'Merged')
+
+      yield* records.until(([layer]) => layer?.state === 'Merged')
+    }),
+  ))
+
+test('updates the thread of a layer when the stack above it was read later', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { service, github, head, project, thread, id } = yield* followed
+      const cwd = yield* worktree(project, 'feat/below')
+
+      yield* push(cwd, 'feat/below')
+
+      const lower = yield* thread(cwd)
+      const below = pullRequest(20, 'feat/below', head)
+      const top = pullRequest(21, 'feat/record', head)
+
+      github.world.set(20, below)
+
+      yield* service.refresh(lower)
+
+      const badges = yield* TestClock.withLive(follow(service.badges))
+      const records = yield* TestClock.withLive(follow(service.followed))
+
+      yield* badges.until((all) => all.some((badge) => badge.id === lower && badge.number === 20))
+
+      github.world.set(21, stackedOn({ ...below, state: 'Merged' }, { ...top, observedAt: 2 }))
+
+      yield* service.refresh(id)
+
+      yield* badges.until((all) =>
+        all.some((badge) => badge.id === lower && badge.status.kind === 'Merged'),
+      )
+
+      yield* records.until(([layer]) => layer?.number === 20 && layer.state === 'Merged')
+    }),
+  ))
+
+test('keeps the limit of GitHub after a page that loaded, and marks the last known state', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { service, github, id } = yield* followed
+      const slow = yield* gate
+
+      github.behavior.detailing = slow.wait
+
+      const page = yield* service.detail({ id, target }).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(slow.entered)
+
+      github.behavior.observing = Effect.fail(
+        new PullRequestHostFailure({ hold: { reason: 'RateLimited', until: null } }),
+      )
+
+      yield* Effect.result(service.refresh(id))
+
+      yield* Deferred.succeed(slow.released, undefined)
+
+      yield* Fiber.join(page)
+
+      const badges = yield* TestClock.withLive(follow(service.badges))
+      const records = yield* TestClock.withLive(follow(service.followed))
+
+      expect(yield* badges.next).toMatchObject([{ number: 21, stale: true }])
+
+      expect(yield* records.next).toMatchObject([{ number: 21, stale: true }])
+    }),
+  ))
+
+test('keeps the badges that an open tab of an older version reads', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { service, github, head, id } = yield* followed
+
+      github.world.set(
+        21,
+        pullRequest(21, 'feat/record', head, {
+          checks: 'Failing',
+          checkRuns: [{ name: 'test', state: 'Failing', url: null }],
+        }),
+      )
+
+      yield* service.refresh(id)
+
+      const badges = yield* TestClock.withLive(follow(service.legacyBadges))
+
+      expect(yield* badges.next).toEqual([
+        {
+          id,
+          number: 21,
+          state: 'Open',
+          checks: 'Failing',
+          attention: 'Checks',
+          review: 'None',
+          merge: 'Clean',
+          failing: 1,
+          running: 0,
+          passed: 0,
+          blocker: null,
+          stale: false,
+          others: 0,
+        },
+      ])
     }),
   ))

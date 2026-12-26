@@ -8,7 +8,7 @@ import { pullRequestStatus, stackLayerStatus } from '@harness/contracts/pull-req
 import { counted, listed } from './count-label.ts'
 import { restackLook, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
-import { landingNumbers } from './pull-request-verdict.ts'
+import { landingNumbers, mergeStep } from './pull-request-verdict.ts'
 import type { Verdict } from './pull-request-verdict.ts'
 
 type LayerStatus = { readonly tone: Tone; readonly text: string }
@@ -40,14 +40,14 @@ export const layerStatus = (
 
 export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdict) => {
   const { stack } = pullRequest
-  const [last] = verdict.steps.slice(-1)
+  const step = mergeStep(verdict) ?? verdict.steps[0]
 
   if (verdict.title !== null || stack === null) {
     return {
       tone: verdict.tone,
       title: verdict.title ?? 'Ready to merge',
       note: verdict.note,
-      step: verdict.steps[0],
+      step,
     }
   }
 
@@ -59,6 +59,6 @@ export const stackSummary = ({ pullRequest }: LinkedPullRequest, verdict: Verdic
       `targets ${stack.base}`,
       `merging here lands ${listed(landingNumbers(pullRequest))}`,
     ].join(' · '),
-    step: last,
+    step,
   }
 }

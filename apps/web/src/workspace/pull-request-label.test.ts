@@ -54,6 +54,13 @@ const cases: ReadonlyArray<readonly [Partial<PullRequest>, ReturnType<typeof sta
     { text: '1 check awaiting approval', tone: 'Waiting', dot: 'Attention' },
   ],
   [
+    {
+      checks: 'Failing',
+      checkRuns: [run('a', 'Failing', 'Cancelled'), run('b', 'Failing', 'Cancelled')],
+    },
+    { text: '2 checks cancelled', tone: 'Failed', dot: 'Attention' },
+  ],
+  [
     { checks: 'Pending', stack: below({ checks: 'Failing' }) },
     { text: 'Blocked by #235', tone: 'Waiting', dot: 'Attention' },
   ],
@@ -90,7 +97,8 @@ test.each(cases)('shows the same status in the list, a link and the page: %#', (
   const { owner, name, number, title, state } = pullRequest
   const status = pullRequestStatus(pullRequest)
 
-  const link = shownItem({ owner, name, number, title, state, status }, undefined)?.view?.status
+  const link = shownItem({ owner, name, number, title, state, status, stale: false }, undefined)
+    ?.view?.status
 
   const page = pullRequestVerdict({
     linked: subject,

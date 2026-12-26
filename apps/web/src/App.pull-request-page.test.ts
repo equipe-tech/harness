@@ -690,6 +690,23 @@ test('keeps the update of a branch disabled while its checkout is not verified',
     .toBeDisabled()
 })
 
+test('shows a layer that merged after its page was read as merged', () => {
+  const layers = [layer(227, { state: 'Merged', observedAt: 5 }), layer(236)] as const
+
+  pageScene()
+    .loaded('pullRequestDetail', detailOf({ stack }))
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Open #227' })))
+    .loaded('pullRequestDetail', detailOf({ number: 227, observedAt: 3 }))
+    .expect(Locator.inside(panel, Locator.text('Merged into main')))
+    .toBeAbsent()
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      received(environment({ pullRequests: [linked({ stack: { ...stack, layers } })] })),
+    )
+    .expect(Locator.inside(panel, Locator.text('Merged into main')))
+    .toExist()
+})
+
 test('says that a queued pull request is behind without an update', () => {
   behindPage({ usesQueue: true, queue: { position: 1 } })
     .expect(Locator.inside(panel, Locator.text('3 commits behind main')))

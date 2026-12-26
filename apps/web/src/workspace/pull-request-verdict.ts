@@ -65,6 +65,9 @@ type Conversation = Extract<ActivityGroup, { _tag: 'Conversation' }>
 
 const quoteLength = 80
 
+export const mergeStep = ({ steps }: Verdict) =>
+  steps.find(({ step }) => step._tag === 'Merge' || step._tag === 'MergeOnGitHub')
+
 export const placeLabel = ({ path, line }: Pick<Conversation, 'path' | 'line'>) =>
   line === null ? path : `${path}:${line}`
 
@@ -335,12 +338,27 @@ const ready = (scope: VerdictScope): Holding =>
     ? { title: null, ...landing(scope) }
     : { title: 'You cannot merge this pull request', note: '', steps: [] }
 
+const besideReview = (
+  scope: VerdictScope,
+  held: PullRequestStatus['kind'],
+): ReadonlyArray<VerdictStep> => {
+  if (held === 'Draft') {
+    return draft(scope).steps.map((step) => ({ ...step, look: 'secondary' }))
+  }
+
+  return held === 'Behind' && scope.linked.current
+    ? behind(scope).steps.map((step) => ({ ...step, look: 'secondary' }))
+    : []
+}
+
 const unresolved = (scope: VerdictScope): Holding => {
   const { pullRequest } = scope.linked
   const rest = pullRequestStatus({ ...pullRequest, unresolved: 0 })
 
   if (rest.kind !== 'Ready' || !pullRequest.canMerge) {
-    return reviewed(scope)
+    const { note, steps } = reviewed(scope)
+
+    return { note, steps: [...steps, ...besideReview(scope, rest.kind)] }
   }
 
   const { note, steps } = landing(scope)

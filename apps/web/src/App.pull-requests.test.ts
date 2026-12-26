@@ -893,3 +893,19 @@ test('names a required review while the checks still run', () => {
     .expect(Locator.inside(section, Locator.text('Review required')))
     .toExist()
 })
+
+test('leads the card with the status that every other view shows', () => {
+  const pullRequests = [linked({ merge: 'Behind', usesQueue: true, queue: { position: 2 } })]
+
+  opened()
+    .subscription(environmentKey, received(environment({ pullRequests })))
+    .expect(
+      Locator.inside(
+        section,
+        Locator.and(Locator.attr('data-tone', 'Waiting'), Locator.text('In the merge queue')),
+      ),
+    )
+    .toExist()
+    .expect(Locator.inside(section, Locator.text('Behind main')))
+    .toExist()
+})

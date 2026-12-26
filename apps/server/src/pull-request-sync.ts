@@ -1,7 +1,6 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestHold, PullRequestTarget } from '@harness/contracts/pull-request'
-import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Effect, FiberMap } from 'effect'
 
 import type { ExecutionActivity } from './execution-count.ts'
@@ -59,19 +58,25 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
   })
 
   const startReread = yield* FiberMap.makeRuntime<never, string>()
+  const rereading = new Map<string, Map<string, RemoteCommand>>()
 
   const commandEnded = (command: RemoteCommand) => {
+    const project = checkouts.projectOf(command)
+    const ended = rereading.get(project) ?? new Map<string, RemoteCommand>()
+
+    rereading.set(project, ended.set(JSON.stringify(command), command))
+
     startReread(
-      JSON.stringify(command),
+      project,
       Effect.forEach(
         rereadDelays,
         (delay) =>
           Effect.andThen(
             Effect.sleep(delay),
-            Effect.sync(() => checkouts.commandEnded(command)),
+            Effect.sync(() => checkouts.commandsEnded(ended.values())),
           ),
         { discard: true },
-      ),
+      ).pipe(Effect.andThen(Effect.sync(() => rereading.delete(project)))),
     )
   }
 
@@ -106,10 +111,7 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     run,
     refresh,
     commandEnded,
-    record: <E>(
-      target: PullRequestTarget,
-      read: Effect.Effect<PullRequestDetail, E>,
-    ): Effect.Effect<PullRequestDetail, E> => reads.record(repositories.state(target), read),
+    record: reads.record,
     lookup: (target: PullRequestTarget) => reads.lookup(repositories.state(target), target.number),
     discover: (repository: GitHubRemote) => {
       const state = repositories.state(repository)
