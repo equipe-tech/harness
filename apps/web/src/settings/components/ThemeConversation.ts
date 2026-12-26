@@ -25,7 +25,7 @@ const conversation = <M>(h: Html.H<M>) =>
     .class('theme-sample-chat')
     .children(
       h.div.class('theme-sample-message').children('Greet returning users'),
-      h.div.children('Updated the greeting.'),
+      h.div.children('Updated the ', h.mark.children('greeting'), '.'),
       h.code.children(
         h.span.class('theme-sample-keyword').children('const '),
         h.span.class('theme-sample-variable').children('title'),

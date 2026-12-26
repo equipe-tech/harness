@@ -45,3 +45,24 @@ test('reaches the remeasured bottom at the first scrollend of a virtualized jump
 
   expect(firstEnd).toEqual({ top: 2200, bottom: 2200 })
 })
+
+test('jumps immediately when the saved motion choice overrides an animated OS', async () => {
+  const page = await openPage({ reducedMotion: 'no-preference' })
+
+  expect(await waitFor(page, "!document.querySelector('.jump-latest').inert")).toBe(true)
+
+  const jump = await page.evaluate(`(async () => {
+    document.documentElement.dataset.motion = 'On'
+    const timeline = document.querySelector('.timeline')
+    const changes = []
+    const observer = new MutationObserver(records => changes.push(...records))
+    observer.observe(timeline, { attributes: true, attributeFilter: ['data-navigating'] })
+    const done = new Promise(resolve => timeline.addEventListener('scroll', resolve, { once: true }))
+    document.querySelector('.jump-latest-button').click()
+    await done
+    observer.disconnect()
+    return [timeline.scrollTop, changes.length]
+  })()`)
+
+  expect(jump).toEqual([1800, 0])
+})

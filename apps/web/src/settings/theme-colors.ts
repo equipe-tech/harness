@@ -1,8 +1,9 @@
-import { Record, Schema, Struct } from 'effect'
+import { Record, Schema, SchemaGetter, Struct } from 'effect'
 import { Hex } from 'effect/encoding'
 
 import { byte, contrastRatio, luminance, mix, readable, strongestInk } from './rgb-color.ts'
-import { themePresets } from './theme-presets.ts'
+import { actionColors } from './theme-accent.ts'
+import { singlePresets, themePresets } from './theme-presets.ts'
 import type { PresetColors } from './theme-presets.ts'
 
 export const ColorMode = Schema.Literals(['light', 'dark'])
@@ -29,6 +30,8 @@ export const ColorRole = Schema.Literals([
   'focus',
   'accent',
   'accentForeground',
+  'action',
+  'actionForeground',
   'secondary',
   'hover',
   'selection',
@@ -62,14 +65,26 @@ export const Palette = Schema.Struct(Struct.Record(ColorRole.literals, HexColor)
 
 export type Palette = typeof Palette.Type
 
+const StoredPalette = Schema.Struct({
+  ...Palette.fields,
+  action: Schema.optionalKey(HexColor),
+  actionForeground: Schema.optionalKey(HexColor),
+}).pipe(
+  Schema.decodeTo(Palette, {
+    decode: SchemaGetter.transform((colors) => ({ ...colors, ...actionColors(colors) })),
+    encode: SchemaGetter.passthrough(),
+  }),
+)
+
 const Overrides = Schema.UniqueArray(
   ColorRole.check(Schema.makeFilter((role) => role !== 'canvas' && role !== 'accent')),
 )
 
 export const ColorTheme = Schema.Struct({
   name: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(48)),
-  light: Palette,
-  dark: Palette,
+  light: StoredPalette,
+  dark: StoredPalette,
+  appearance: Schema.optionalKey(ColorMode),
   overrides: Schema.optionalKey(Schema.Struct({ light: Overrides, dark: Overrides })),
 })
 
@@ -95,6 +110,8 @@ const harnessColors: Record<ColorRole, readonly [light: string, dark: string]> =
   focus: ['#686868', '#a4a4a4'],
   accent: ['#1e1e1e', '#e8e8e8'],
   accentForeground: ['#ffffff', '#1e1e1e'],
+  action: ['#1e1e1e', '#e8e8e8'],
+  actionForeground: ['#ffffff', '#1e1e1e'],
   secondary: ['#fcfcfc', '#1d1d1d'],
   hover: ['#eaeaea', '#1d1d1d'],
   selection: ['#e5e5e5', '#242424'],
@@ -131,6 +148,7 @@ export const hasLowContrast = (palette: Palette) =>
   contrastRatio(palette.text, palette.surface) < 4.5 ||
   contrastRatio(palette.sidebarText, palette.sidebar) < 4.5 ||
   contrastRatio(palette.accentForeground, palette.accent) < 4.5 ||
+  contrastRatio(palette.actionForeground, palette.action) < 4.5 ||
   contrastRatio(palette.messageForeground, palette.messageSurface) < 4.5 ||
   contrastRatio(palette.codeForeground, palette.codeBackground) < 4.5
 
@@ -165,7 +183,7 @@ export const generatePalette = (mode: ColorMode, base: string, primary: string):
     sidebarText: readable(text, sidebar),
     sidebarMuted: muted(sidebar),
     sidebarHover: tint(ink, 0.1),
-    sidebarSelection: tint(highlight, 0.19),
+    sidebarSelection: mix(sidebar, ink, 0.095),
     surface,
     surfaceRaised: tint('#ffffff', paper === '#ffffff' ? 0.65 : 0.1),
     overlay: tint('#ffffff', paper === '#ffffff' ? 0.85 : 0.06),
@@ -179,6 +197,8 @@ export const generatePalette = (mode: ColorMode, base: string, primary: string):
     focus: readable(primary, base, 3),
     accent: primary,
     accentForeground: strongestInk(primary),
+    action: primary,
+    actionForeground: strongestInk(primary),
     secondary: tint(ink, 0.06),
     hover: tint(highlight, 0.07),
     selection: tint(highlight, 0.15),
@@ -230,6 +250,8 @@ const presetPalette = (mode: ColorMode, colors: PresetColors): Palette => {
     placeholder: textMuted,
     focus: readable(accent, surface, 3),
     accentForeground: readable(contrastInk, accent),
+    action: accent,
+    actionForeground: readable(contrastInk, accent),
     secondary,
     hover: mix(surface, text, 0.05),
     selection: colors.sidebarSelection,
@@ -253,6 +275,23 @@ const presetPalette = (mode: ColorMode, colors: PresetColors): Palette => {
 
 export const builtInThemes: readonly [ColorTheme, ...Array<ColorTheme>] = [
   harness,
+  ...singlePresets.map(({ name, appearance, canvas, accent, text, keyword, string, entity }) => {
+    const generated = generatePalette(appearance, canvas, accent)
+
+    const palette = presetPalette(appearance, {
+      ...generated,
+      text,
+      keyword,
+      string,
+      entity,
+      textMuted: mix(canvas, text, 0.7),
+      sidebar: mix(canvas, '#000000', 0.04),
+      sidebarSelection: mix(canvas, text, 0.095),
+      surfaceRaised: mix(canvas, '#ffffff', 0.1),
+    })
+
+    return ColorTheme.make({ ...harness, name, appearance, [appearance]: palette })
+  }),
   ...themePresets.map(({ name, colors }) =>
     ColorTheme.make({
       name,
@@ -315,8 +354,8 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
   }
 
   const syntax = (role: ColorRole) => ink(palette[role], palette.codeBackground)
-  const primary = palette.accent
-  const onPrimary = ink(palette.accentForeground, primary)
+  const primary = palette.action
+  const onPrimary = ink(palette.actionForeground, primary)
   const border = palette.border
   const share = edgeShare(palette)
 
@@ -342,7 +381,7 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
     '--ink-text-muted': ink(palette.textMuted),
     '--ink-text-faint': ink(palette.textFaint),
     '--ink-primary': original('accent', '#121212', '#eeeeee'),
-    '--ink-on-primary': ink(original('accentForeground', '#fcfcfc', '#111111'), primary),
+    '--ink-on-primary': ink(original('accentForeground', '#fcfcfc', '#111111'), palette.accent),
     '--edge-default': edge(
       original('border', 'oklch(0 0 0 / 0.06)', 'oklch(1 0 0 / 0.05)', line(1, border)),
     ),
@@ -361,10 +400,10 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
     '--control-placeholder': ink(palette.placeholder, palette.input),
     '--control-primary': primary,
     '--control-primary-hover': original(
-      'accent',
+      'action',
       '#2e2e2e',
       '#f2f2f2',
-      mix(primary, strongestInk(palette.accentForeground), 0.12),
+      mix(primary, strongestInk(palette.actionForeground), 0.12),
     ),
     '--control-on-primary': onPrimary,
     '--control-secondary': palette.secondary,

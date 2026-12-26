@@ -4,6 +4,7 @@ import { Array } from 'effect'
 import { Story } from 'effect/ui/testing'
 
 import { builtInThemes } from '../theme-colors.ts'
+import { parseThemeFile } from '../theme-file.ts'
 import { ThemeEditor, ThemeEditorMessage as Message } from './ThemeEditor.ts'
 
 const seed = { ...Array.getUnsafe(builtInThemes, 0), name: 'Pine' }
@@ -89,5 +90,97 @@ test('reopening a saved theme keeps advanced edits when regenerating from a new 
 
   expect(story.current.emitted).toMatchObject([
     { _tag: 'Saved', theme: { dark: { keyword: '#1199ee', accent: '#abcdef' } } },
+  ])
+})
+
+test('an advanced action and selected row survive a simple accent edit with readable button text', () => {
+  const story = Story.start(ThemeEditor, { seed, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.PickedEditing({ editing: 'advanced' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'action', value: '#ffff00' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'action', value: '#551188' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'sidebarSelection', value: '#333333' }))
+    .send(Message.PickedEditing({ editing: 'simple' }))
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#feca21' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: {
+          accent: '#feca21',
+          action: '#551188',
+          actionForeground: '#ffffff',
+          sidebarSelection: '#333333',
+        },
+      },
+    },
+  ])
+})
+
+test('a simple accent edit preserves the imported action pair in each T3 variant', () => {
+  const file = parseThemeFile(
+    JSON.stringify({
+      name: 'Lagoon',
+      version: 1,
+      appearance: 'dark',
+      colors: { messageAction: '#782f48', messageActionForeground: '#ffffff' },
+      variants: { light: { messageAction: '#bdeeff', messageActionForeground: '#171717' } },
+    }),
+  )
+
+  if (!file) {
+    throw new Error('Expected a T3 theme')
+  }
+
+  const story = Story.start(ThemeEditor, { seed: file.theme, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#aaff55' }))
+    .send(Message.PickedMode({ mode: 'light' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'accent', value: '#771144' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: { action: '#782f48', actionForeground: '#ffffff', accent: '#aaff55' },
+        light: { action: '#bdeeff', actionForeground: '#171717', accent: '#771144' },
+      },
+    },
+  ])
+})
+
+test('a marker-free Harness import retains independent actions but still derives linked actions', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      ...seed,
+      dark: { ...seed.dark, action: '#aaaaaa', actionForeground: '#101010' },
+    }),
+  )
+
+  if (!imported) {
+    throw new Error('Expected the Harness theme to load')
+  }
+
+  const story = Story.start(ThemeEditor, { seed: imported.theme, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#ff8800' }))
+    .send(Message.PickedMode({ mode: 'light' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'accent', value: '#5522ee' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: { accent: '#ff8800', action: '#aaaaaa', actionForeground: '#101010' },
+        light: { accent: '#5522ee', action: '#5522ee', actionForeground: '#ffffff' },
+      },
+    },
   ])
 })

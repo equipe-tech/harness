@@ -7,6 +7,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { BrowserHost } from 'effect/ui/html'
 
 import { App } from './App.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -59,10 +60,29 @@ const client = workspaceHttp(requests).pipe(
 )
 
 const live = <A>(value: A) => Stream.concat(Stream.succeed(value), Stream.never)
-const protocol = workspaceProtocol(live({ threads: [thread], preview: false }), () => live(thread))
+const home = document.body.hasAttribute('data-home')
+
+const protocol = workspaceProtocol(live({ threads: home ? [] : [thread], preview: false }), () =>
+  live(thread),
+)
 
 Effect.gen(function* () {
-  yield* BrowserHost.mountEffect(App, { selected: thread.id }, document.body)
+  const initialBackground = document.body.hasAttribute('data-wallpaper')
+    ? new Blob(['wallpaper'])
+    : null
+
+  yield* BrowserHost.mountEffect(
+    App,
+    {
+      selected: home ? null : thread.id,
+      initialBackground,
+      initialPreferences:
+        initialBackground && !home
+          ? { ...defaultPreferences, theme: 'System' }
+          : defaultPreferences,
+    },
+    document.body,
+  )
 
   return yield* Effect.never
 }).pipe(

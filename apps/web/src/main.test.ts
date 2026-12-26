@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
-import { sharedBrowserPage } from './browser.test-utils.ts'
+import { sharedBrowserPage, waitFor } from './browser.test-utils.ts'
 
 let server: Bun.Server<undefined>
 const openPage = sharedBrowserPage()
@@ -29,6 +29,12 @@ beforeAll(async () => {
     port: 0,
     routes: {
       '/': new Response('<div id="app"></div>', { headers: { 'Content-Type': 'text/html' } }),
+      '/appearance': new Response(
+        '<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/styles.css"><div id="app"></div>',
+        { headers: { 'Content-Type': 'text/html' } },
+      ),
+      '/tokens.css': new Response(Bun.file(new URL('./tokens.css', import.meta.url))),
+      '/styles.css': new Response(Bun.file(new URL('./styles.css', import.meta.url))),
       '/locked': new Response('Locked'),
       '/main.js': new Response(bundle, { headers: { 'Content-Type': 'text/javascript' } }),
       '/access.js': new Response(access, { headers: { 'Content-Type': 'text/javascript' } }),
@@ -191,6 +197,103 @@ test('a tokenless tab can save but cannot delete the draft of a newly paired ses
   expect(result).toEqual(['preview prompt', 'InvalidStateError', '/locked', 'paired prompt'])
 })
 
+test('follows live changes to system glass and motion without losing accent or opacity', async () => {
+  const page = await openPage()
+
+  const media = (dark: boolean, reduce = false) =>
+    page.cdp('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' },
+        { name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' },
+      ],
+    })
+
+  const transparent = () =>
+    page.evaluate(`['.shell', 'main.sheet'].map(selector =>
+    getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgba(0, 0, 0, 0)')`)
+
+  await media(false)
+
+  await page.navigate(new URL('/appearance', server.url).href)
+
+  await page.evaluate(`(async () => {
+    localStorage.clear()
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'System', systemNotifications: false, completionSound: 'None', accent: 'Purple', windowOpacity: 74,
+    }))
+    await import('/main.js')
+  })()`)
+
+  expect(await waitFor(page, "document.querySelector('main') !== null")).toBe(true)
+
+  expect(await transparent()).toEqual([true, false])
+
+  await media(true)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches('[data-glass]:not([data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  await media(true, true)
+
+  expect(
+    await waitFor(page, "document.documentElement.matches('[data-glass][data-reduced-motion]')"),
+  ).toBe(true)
+
+  expect(await transparent()).toEqual([false, true])
+
+  expect(
+    await page.evaluate(`(() => {
+    const bubble = document.createElement('div')
+    bubble.className = 'message-user'
+    bubble.style.setProperty('--theme-message-surface', '#ffffff')
+    bubble.style.setProperty('--theme-message-foreground', '#000000')
+    document.querySelector('main.sheet').append(bubble)
+    const style = getComputedStyle(bubble)
+    const pair = [style.backgroundColor,style.color]
+    bubble.remove()
+    return pair
+  })()`),
+  ).toEqual(['rgb(255, 255, 255)', 'rgb(0, 0, 0)'])
+
+  expect(
+    await page.evaluate(`(() => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.fillStyle = getComputedStyle(document.querySelector('.shell')).backgroundColor
+    ctx.fillRect(0, 0, 1, 1)
+    return ctx.getImageData(0, 0, 1, 1).data[3]
+  })()`),
+  ).toBe(189)
+
+  await media(true)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches('[data-glass]:not([data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  await media(false)
+
+  expect(
+    await waitFor(
+      page,
+      "document.documentElement.matches(':not([data-glass], [data-reduced-motion])')",
+    ),
+  ).toBe(true)
+
+  expect(await transparent()).toEqual([true, false])
+
+  expect(
+    await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection', '--status-running'].map(
+    name => document.documentElement.style.getPropertyValue(name))`),
+  ).toEqual(['74%', 'light-dark(#8e4ec6, #8e4ec6)', '', '', ''])
+})
+
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {
   const page = await openPage(360)
 
@@ -204,7 +307,10 @@ test('restores the local wallpaper after the first paint without a workspace sna
     let mountedFrames = 0
     const check = () => {
       const sheet = document.querySelector('main')
-      if (sheet?.hasAttribute('data-backdrop')) return resolve(mountedFrames >= 2)
+      const wallpaper = document.querySelector('.window-wallpaper')
+      if (wallpaper?.style.getPropertyValue('--backdrop-image')) {
+        return resolve(mountedFrames >= 2 && !sheet.querySelector('.backdrop'))
+      }
       if (performance.now() > deadline) return resolve(false)
       if (sheet && mountedFrames++ === 0) deadline = performance.now() + 3000
       requestAnimationFrame(check)
@@ -238,4 +344,32 @@ test('direct pairing isolates pending drafts even when two databases share threa
   })()`)
 
   expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
+
+test('an explicit Off restores wallpaper transitions when the OS reduces motion', async () => {
+  const page = await openPage()
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+
+  await page.navigate(new URL('/appearance', server.url).href)
+
+  await page.evaluate(`(async () => {
+    localStorage.clear()
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'Light', systemNotifications: false, completionSound: 'None', reduceMotion: 'Off',
+    }))
+    localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
+    await import('/main.js')
+  })()`)
+
+  expect(await waitFor(page, "!!document.querySelector('main.sheet .backdrop-overlay')")).toBe(true)
+
+  expect(
+    await page.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('main.sheet .backdrop-overlay'))
+    return [style.transitionProperty, style.transitionDuration]
+  })()`),
+  ).toEqual(['opacity', '0.2s'])
 })

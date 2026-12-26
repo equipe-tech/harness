@@ -27,6 +27,7 @@ import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 
 export type ThreadRowState = {
+  readonly search?: string | null
   readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly dragProjects?: ReadonlySet<string>
@@ -303,6 +304,63 @@ const rowDetail = <M>(
   )
 }
 
+const titleOffsets = (title: string) => {
+  const offsets: Array<{ start: number; end: number }> = []
+  let start = 0
+
+  for (const letter of title) {
+    for (let i = 0; i < letter.toLowerCase().length; i += 1) {
+      offsets.push({ start, end: start + letter.length })
+    }
+
+    start += letter.length
+  }
+
+  return offsets
+}
+
+const matchRanges = (title: string, query: string) => {
+  const folded = title.toLowerCase()
+  const offsets = folded.length === title.length ? [] : titleOffsets(title)
+  const ranges: Array<{ start: number; end: number }> = []
+
+  for (
+    let index = folded.indexOf(query);
+    index !== -1;
+    index = folded.indexOf(query, index + query.length)
+  ) {
+    const start = offsets[index]?.start ?? index
+    const end = offsets[index + query.length - 1]?.end ?? index + query.length
+
+    const previous = ranges.at(-1)
+
+    if (previous && previous.end > start) {
+      previous.end = end
+    } else {
+      ranges.push({ start, end })
+    }
+  }
+
+  return ranges
+}
+
+const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
+  const query = search?.trim().toLowerCase()
+
+  if (!query) {
+    return title
+  }
+
+  const ranges = matchRanges(title, query)
+
+  const pieces = ranges.flatMap(({ start, end }, i) => [
+    title.slice(ranges[i - 1]?.end ?? 0, start),
+    h.mark.children(title.slice(start, end)),
+  ])
+
+  return [...pieces, title.slice(ranges.at(-1)?.end ?? 0)]
+}
+
 const rowContent = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -311,9 +369,10 @@ const rowContent = <M>(
   detail: string | null,
   badge: PullRequestBadge | undefined,
   triaged: boolean,
+  search: ThreadRowState['search'],
 ) => [
   triaged ? threadStatus(h, thread.status) : providerIcon(h, thread.provider),
-  h.span.class('thread-title').children(rowTitle(thread, tree)),
+  h.span.class('thread-title').children(highlightedTitle(h, rowTitle(thread, tree), search)),
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
   !tree && !triaged && projectAvatar(h, thread.projectName),
@@ -338,6 +397,7 @@ const listedRow = <M>(
   badge: PullRequestBadge | undefined,
   archiveCompleted: M | undefined,
   triaged: boolean,
+  search: ThreadRowState['search'],
 ) => {
   const title = rowTitle(thread, tree)
 
@@ -369,7 +429,7 @@ const listedRow = <M>(
           title: `${title} (${described})`,
         })
         .on('click', activateRow(thread, actions, pick))
-        .children(rowContent(h, thread, tree, age, detail, badge, triaged)),
+        .children(rowContent(h, thread, tree, age, detail, badge, triaged, search)),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
         rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted),
@@ -412,4 +472,5 @@ export const threadRow = <M>(
         state.pullRequestBadges[thread.id],
         archiveCompletedGroup(thread, state, actions),
         state.inboxTexts !== undefined,
+        state.search,
       )
