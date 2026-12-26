@@ -381,6 +381,38 @@ test('a paused run learns about the lost command when the user continues it', ()
     }),
   ))
 
+test('reading the result of a finished command ends its wait before the run ends', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        () =>
+          Stream.make<ReadonlyArray<ProviderEvent>>(
+            exec(
+              'read',
+              `const { id } = await tools.background_command({ action: "start", name: "Deploy", command: "true", completion: "resume" })
+              let job
+              do { job = await tools.background_command({ action: "output", id }) } while (job.status === "running")`,
+            ),
+            responseEnded('ToolUse'),
+          ),
+        () => Stream.never,
+      ])
+
+      const server = yield* serve(database, provider)
+
+      yield* server.submit({ id, inputId: InputId.make('start'), text: 'Deploy.' })
+
+      yield* pollUntil(
+        Effect.sync(() => provider.requests.length),
+        (count) => count === 2,
+      )
+
+      expect(yield* savedRows(database, id)).toEqual([])
+    }),
+  ))
+
 test('repairing the event trigger keeps the saved waits', () =>
   run(
     Effect.gen(function* () {

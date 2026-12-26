@@ -298,6 +298,14 @@ export const makeCommandTools = Effect.gen(function* () {
         }
 
         if (command.finishedAt !== undefined) {
+          yield* store
+            .acknowledgeWait(threadId, id)
+            .pipe(
+              Effect.mapError(
+                () => new ToolFailure({ message: 'Could not record that the result was read.' }),
+              ),
+            )
+
           background.acknowledge(threadId, id)
         }
 

@@ -6,6 +6,7 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { savedWaits } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
@@ -83,6 +84,10 @@ export class ThreadStore extends Context.Service<
       lastOutput?: RetainedOutput,
       unless?: AppendGuard,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+    readonly acknowledgeWait: (
+      threadId: ThreadId,
+      id: number,
+    ) => Effect.Effect<void, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
@@ -351,6 +356,10 @@ const makeStore = (
     append: (threadId, event, output) =>
       commit(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
     appendBatch: commit,
+    acknowledgeWait: (threadId, id) =>
+      savedWaits(database?.writer.sql ?? sql)
+        .acknowledge(threadId, id)
+        .pipe(Effect.mapError(appendError)),
     read,
     readForSequence: (threadId, sequence) =>
       (database

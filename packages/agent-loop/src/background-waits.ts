@@ -123,6 +123,10 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
       WHERE thread_id = ${id} ORDER BY id
     `,
   }),
+  acknowledge: (thread: ThreadId, id: number) =>
+    Effect.asVoid(
+      sql`DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id} AND input_id IS NULL`,
+    ),
   abandon: (thread: ThreadId, inputId: InputId) =>
     Effect.asVoid(
       sql`DELETE FROM background_waits WHERE thread_id = ${thread} AND input_id = ${inputId}`,
