@@ -100,11 +100,12 @@ const race = async (action: 'Cancel' | 'Interrupt', when: 'before' | 'after') =>
             : Effect.asVoid(loop.submit(thread, 'Change.', 'Interrupt', change)),
         )
 
-        const reason = yield* control.requested
+        const failed = Fiber.join(stopping).pipe(Effect.andThen(Effect.never))
+        const reason = yield* Effect.raceFirst(control.requested, failed)
         const stopped = yield* store.read(thread)
 
         if (action === 'Interrupt') {
-          yield* Deferred.await(resumed)
+          yield* Effect.raceFirst(Deferred.await(resumed), failed)
         }
 
         const repeat = yield* Effect.forkScoped(submit, { startImmediately: true })

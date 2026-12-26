@@ -104,7 +104,12 @@ const recover = Effect.gen(function* () {
     const follow = execution.follow({ id, after: 6, resume: true })
     const continuing = yield* Effect.forkChild(Stream.runCollect(follow))
 
-    yield* Deferred.await(entered)
+    yield* Effect.raceFirst(
+      Deferred.await(entered),
+      Fiber.join(continuing).pipe(
+        Effect.andThen(Effect.die('Follow ended before the provider request.')),
+      ),
+    )
 
     const atRequest = yield* savedEvents(database, id)
     const during = yield* retry
