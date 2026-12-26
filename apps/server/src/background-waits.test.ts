@@ -1,16 +1,21 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { savedWaits } from '@harness/agent-loop/background-waits'
+import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Exit, Scope, Stream } from 'effect'
+import {
+  makeThreadAuthority,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Effect, Exit, Queue, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
@@ -18,6 +23,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { makeBackgroundCompletions } from './background-completions.ts'
 import {
   failure,
   pollUntil,
@@ -28,6 +34,7 @@ import {
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -78,6 +85,34 @@ const append = (database: string, id: ThreadId, events: ReadonlyArray<ThreadEven
   Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
     Effect.provide(ThreadStore.sqlite(database)),
   )
+
+const watches = <A, E>(
+  database: string,
+  use: (saved: ReturnType<typeof savedWatches>) => Effect.Effect<A, E>,
+) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => use(savedWatches(sql))).pipe(
+    Effect.provide(threadDatabaseWriter(database)),
+  )
+
+const met = { result: 'met', output: 'saved version 7', exitCode: 0, finishedAt: 2 } as const
+
+const saveWatch = (database: string, threadId: ThreadId, command: string) => {
+  const id = 900_100
+
+  return watches(database, (saved) =>
+    saved.save({
+      threadId,
+      id,
+      runId: origin,
+      name: 'Release',
+      watch: {
+        target: { kind: 'check', command, interval: 60 },
+        startedAt: 1,
+        deadline: 4_000_000_000_000,
+      },
+    }),
+  ).pipe(Effect.as(id))
+}
 
 const deploy = 900_001
 const origin = RunId.make('origin')
@@ -457,6 +492,112 @@ test('repairing the event trigger keeps the saved waits', () =>
         { name: 'Deploy' },
         { name: 'Smoke tests' },
       ])
+    }),
+  ))
+
+test('delivers a watch that settles while another completion is being saved', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, waitedDeploy)
+
+      yield* saveWatch(database, id, 'true')
+
+      const sessions = yield* CommandSessions
+      const submitted = yield* Queue.unbounded<InputId>()
+      const changes = makeThreadChanges()
+      let settled = false
+
+      using external = new Database(database)
+
+      const completions = yield* makeBackgroundCompletions(database, sessions.background, {
+        authority: yield* makeThreadAuthority,
+        owned: () => false,
+        submit: ({ inputId }) => {
+          const runId = RunId.make(inputId)
+
+          return append(database, id, [
+            { _tag: 'InputAccepted', inputId, runId },
+            { _tag: 'RunEnded', runId },
+          ]).pipe(Effect.orDie, Effect.andThen(Queue.offer(submitted, inputId)))
+        },
+        withdraw: () => Effect.void,
+        changes: {
+          ...changes,
+          publish: (...change) => {
+            changes.publish(...change)
+
+            if (!settled) {
+              settled = true
+
+              external.run(
+                "UPDATE background_waits SET ready = 1, watch = json_set(watch, '$.outcome', json(?)) WHERE watch IS NOT NULL",
+                [JSON.stringify(met)],
+              )
+
+              completions.recover(id)
+            }
+          },
+        },
+      })
+
+      yield* Queue.take(submitted)
+
+      const second = yield* Queue.take(submitted).pipe(Effect.timeout('5 seconds'))
+
+      const queued = tagged(yield* savedEvents(database, id), 'InputQueued')
+
+      expect(queued.find(({ inputId }) => inputId === second)?.background).toMatchObject([
+        { name: 'Release', watch: { result: 'met' } },
+      ])
+    }).pipe(Effect.provide(CommandSessions.layer)),
+  ))
+
+test('continues once with a watch result that was saved before the restart', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, startedInput(InputId.make('first'), origin))
+
+      const watch = yield* saveWatch(database, id, 'true')
+
+      yield* append(database, id, [{ _tag: 'RunEnded', runId: origin }])
+
+      yield* watches(database, (saved) => saved.settle(id, watch, met))
+
+      expect(tagged(yield* savedEvents(database, id), 'InputQueued')).toHaveLength(1)
+
+      const provider = scriptedProvider([reply('Released.')])
+
+      yield* serve(database, provider)
+
+      const events = yield* runsEnded(database, id, 2)
+      const [, followUp, ...others] = tagged(events, 'InputQueued')
+
+      expect(others).toEqual([])
+
+      expect(followUp?.background).toEqual([
+        {
+          id: watch,
+          name: 'Release',
+          status: 'completed',
+          exitCode: 0,
+          watch: { result: 'met', output: 'saved version 7' },
+        },
+      ])
+
+      expect(tagged(events, 'CommandSessionClosed')).toMatchObject([
+        { sessionId: watch, background: { name: 'Release', status: 'completed', exitCode: 0 } },
+      ])
+
+      expect(
+        tagged(events, 'InputAccepted').filter(({ inputId }) => inputId === followUp?.inputId),
+      ).toHaveLength(1)
+
+      expect(yield* savedRows(database, id)).toEqual([])
+      expect(provider.requests).toHaveLength(1)
     }),
   ))
 

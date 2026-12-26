@@ -84,14 +84,14 @@ export const makeBackgroundCompletions = (
 
       commands.delivered(id, done)
 
-      if (!held) {
-        recovering.delete(id)
+      if (held) {
+        recovering.add(id)
       }
 
       return inputId
     }, access)
 
-    const commit = Effect.fnUntraced(function* (id: ThreadId) {
+    const settle = Effect.fnUntraced(function* (id: ThreadId) {
       const thread = yield* storedThread(database, id)
 
       if (Option.isSome(thread) && thread.value.archivedAt === null) {
@@ -100,10 +100,15 @@ export const makeBackgroundCompletions = (
 
       commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
 
-      recovering.delete(id)
-
       return undefined
     })
+
+    const commit = (id: ThreadId) =>
+      Effect.suspend(() => {
+        recovering.delete(id)
+
+        return settle(id)
+      }).pipe(Effect.onError(() => Effect.sync(() => recovering.add(id))))
 
     const backoff = Schedule.min([
       Schedule.exponential('100 millis'),
