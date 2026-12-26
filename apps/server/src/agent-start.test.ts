@@ -792,7 +792,18 @@ test('keeps the remote of the call when another remote with a longer name appear
 
       yield* git(other, [...commit, '--quiet', '--allow-empty', '-m', 'Other'])
 
-      yield* git(project, ['remote', 'add', 'team/fork', other])
+      yield* git(project, ['config', 'remote.team/fork.url', other])
+
+      yield* git(project, [
+        'config',
+        'remote.team/fork.fetch',
+        '+refs/heads/*:refs/remotes/team/fork/*',
+      ])
+
+      expect((yield* git(project, ['remote'])).split('\n').toSorted()).toEqual([
+        'team',
+        'team/fork',
+      ])
 
       expect(yield* creation.fetchAgentBase(target, checked)).toEqual(
         Option.some(yield* git(project, ['rev-parse', 'main'])),
