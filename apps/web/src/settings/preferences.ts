@@ -116,9 +116,10 @@ export const checkoutDefaults = ({
 
 const preferencesKey = 'harness/preferences'
 const soundKey = 'harness/completion-sound'
+const attentionKey = 'harness/attention-only'
 
 const StoredPreferences = Preferences.mapFields((fields) => ({
-  ...fields,
+  ...Struct.omit(fields, ['attentionOnly']),
   accent: Schema.optionalKey(Accent),
   reduceMotion: Schema.optionalKey(ReduceMotion),
   windowOpacity: Schema.optionalKey(WindowOpacity),
@@ -135,7 +136,11 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
       Effect.catchTag('SchemaError', () => Effect.succeed(undefined)),
     )
 
-    return base ? yield* themes.restore(base, defaultPreferences) : defaultPreferences
+    const attentionOnly = (yield* store.get(attentionKey)) === 'true'
+
+    return base
+      ? yield* themes.restore({ ...base, attentionOnly }, defaultPreferences)
+      : { ...defaultPreferences, attentionOnly }
   })
 
   const read = Effect.gen(function* () {
@@ -151,6 +156,14 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   })
 
   const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
+    if (changes.attentionOnly !== undefined) {
+      yield* changes.attentionOnly ? store.set(attentionKey, 'true') : store.remove(attentionKey)
+
+      if (Struct.keys(changes).length === 1) {
+        return
+      }
+    }
+
     const previous = yield* saved
     const next = { ...previous, ...changes }
 
@@ -183,7 +196,9 @@ export const loadPreferences = Effect.flatten(preferenceReader)
 
 export const notificationChanges = (keys: Stream.Stream<string | null>) =>
   keys.pipe(
-    Stream.filter((key) => key === preferencesKey || key === soundKey || key === null),
+    Stream.filter(
+      (key) => key === preferencesKey || key === soundKey || key === attentionKey || key === null,
+    ),
     Stream.mapEffect(() => loadPreferences),
     Stream.map(notificationPreferences),
   )

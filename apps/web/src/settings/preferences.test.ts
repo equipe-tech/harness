@@ -37,6 +37,7 @@ test('an older tab can edit settings without resetting preferences or losing the
     yield* SavePreferences.make({
       theme: 'Light',
       systemNotifications: true,
+      attentionOnly: true,
       completionSound: 'Glass',
     }).effect
 
@@ -69,10 +70,16 @@ test('an older tab can edit settings without resetting preferences or losing the
   expect(result.edited).toMatchObject({
     theme: 'System',
     systemNotifications: true,
+    attentionOnly: true,
     completionSound: 'Glass',
   })
 
-  expect(result.muted).toMatchObject({ chatWidth: 'Wide', completionSound: 'None' })
+  expect(result.muted).toMatchObject({
+    chatWidth: 'Wide',
+    completionSound: 'None',
+    attentionOnly: true,
+  })
+
   expect(result.restored.completionSound).toBe('Chime')
 })
 
@@ -117,10 +124,11 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
         systemNotifications: false,
         notificationContent: 'Private',
         inAppNotifications: true,
-        attentionOnly: true,
         completionSound: 'None',
       }),
     )
+
+    yield* SavePreferences.make({ attentionOnly: true }).effect
 
     yield* edit.effect
 
@@ -149,7 +157,6 @@ test('sync ignores other keys and resets only notification preferences on storag
       JSON.stringify({
         theme: 'Light',
         systemNotifications: true,
-        attentionOnly: true,
         completionSound: 'Ping',
       }),
     )
@@ -157,6 +164,14 @@ test('sync ignores other keys and resets only notification preferences on storag
     const saved = yield* Stream.runCollect(
       notificationChanges(Stream.make('harness/drafts/x', 'harness/preferences')),
     )
+
+    yield* SavePreferences.make({ attentionOnly: true }).effect
+
+    const muted = yield* Stream.runCollect(
+      notificationChanges(Stream.make('harness/attention-only')),
+    )
+
+    yield* SavePreferences.make({ attentionOnly: false }).effect
 
     yield* store.set(
       'harness/preferences',
@@ -173,10 +188,20 @@ test('sync ignores other keys and resets only notification preferences on storag
 
     const cleared = yield* Stream.runCollect(notificationChanges(Stream.make(null)))
 
-    return [...saved, ...sound, ...cleared]
-  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+    return [...saved, ...muted, ...sound, ...cleared]
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
 
   expect(changes).toEqual([
+    {
+      inAppNotifications: false,
+      systemNotifications: true,
+      attentionOnly: false,
+      notificationContent: 'Private',
+      completionSound: 'Ping',
+    },
     {
       inAppNotifications: false,
       systemNotifications: true,

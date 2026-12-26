@@ -8,6 +8,7 @@ import { Toaster } from 'effect/ui/kit'
 import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../workspace/services/WorkspaceClient.ts'
 import { AnnounceThread } from './announce-thread.ts'
+import { SavePreferences } from './preferences.ts'
 import { AnnounceQuota } from './quota-alerts.ts'
 import { NotificationHost } from './system-notifications.ts'
 
@@ -82,7 +83,7 @@ test.each([
 
       yield* Deferred.await(requested)
 
-      yield* store.set('harness/preferences', JSON.stringify({ ...enabled, ...changes }))
+      yield* SavePreferences.make(changes).effect
 
       yield* Deferred.succeed(release, undefined)
 
@@ -90,7 +91,7 @@ test.each([
 
       expect(posted).toEqual([])
 
-      yield* store.set('harness/preferences', JSON.stringify(enabled))
+      yield* SavePreferences.make({ attentionOnly: false, notificationContent: 'Preview' }).effect
 
       yield* preview.effect
     }).pipe(
@@ -99,7 +100,7 @@ test.each([
       ),
     )
   }).pipe(
-    Effect.provide(KeyValueStore.layerMemory),
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
@@ -113,7 +114,9 @@ test('quota alerts require a readable, enabled system channel at delivery', asyn
   await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
 
-    yield* store.set('harness/preferences', JSON.stringify({ ...enabled, attentionOnly: true }))
+    yield* store.set('harness/preferences', JSON.stringify(enabled))
+
+    yield* SavePreferences.make({ attentionOnly: true }).effect
 
     yield* quota('enabled')
 
@@ -133,7 +136,7 @@ test('quota alerts require a readable, enabled system channel at delivery', asyn
     yield* quota('removed')
   }).pipe(
     Effect.provide(AnnounceQuota.layer.pipe(Layer.provide([Toaster.layer, recordingHost(posted)]))),
-    Effect.provide(KeyValueStore.layerMemory),
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
     Effect.runPromise,
   )
 
