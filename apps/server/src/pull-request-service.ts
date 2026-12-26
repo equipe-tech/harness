@@ -86,7 +86,12 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     )
 
     const followed = Effect.map(Clock.currentTimeMillis, (now) =>
-      followedPullRequests(sync.checkouts.list(), sync.store, (entry) => stale([entry], now)),
+      followedPullRequests(
+        sync.checkouts.list(),
+        [...sync.audience.awaited()].map(sync.canonical),
+        sync.store,
+        (entry) => stale([entry], now),
+      ),
     )
 
     const published = <A, E>(compose: Effect.Effect<A, E>) =>

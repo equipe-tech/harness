@@ -12,7 +12,7 @@ import type {
   PullRequestWait,
   WatchOutcome,
 } from '@harness/contracts/thread-watch'
-import { Clock, Deferred, Effect, Option, Queue, String as Str, Struct } from 'effect'
+import { Clock, Deferred, Effect, Equal, Option, Queue, String as Str, Struct } from 'effect'
 import type { Scope } from 'effect'
 
 import { judgePullRequest } from './pull-request-judgment.ts'
@@ -33,9 +33,11 @@ export type PullRequestFeed = {
     now: number,
   ) => {
     readonly pullRequest: PullRequest | undefined
+    readonly partial: boolean
     readonly hold: PullRequestHold | null
   }
   readonly follow: (
+    thread: ThreadId,
     target: PullRequestTarget,
     changed: () => void,
   ) => Effect.Effect<void, never, Scope.Scope>
@@ -93,6 +95,7 @@ export const readingLog = (reading: PullRequestReading) => {
 }
 
 type Wait = {
+  readonly thread: ThreadId
   readonly target: PullRequestWait
   readonly since: number
   readonly deadline: number
@@ -109,9 +112,17 @@ const ended = (
   finishedAt,
 })
 
+const freshSince = (since: number, pullRequest: PullRequest | undefined) =>
+  pullRequest && (pullRequest.state === 'Merged' || pullRequest.observedAt >= since)
+    ? pullRequest
+    : undefined
+
+const settles = ({ state, observedAt }: PullRequest, partial: boolean, deadline: number) =>
+  state === 'Merged' || (observedAt <= deadline && (state === 'Closed' || !partial))
+
 export const awaitPullRequest = (
   feeds: Deferred.Deferred<PullRequestFeed>,
-  { target, since, deadline }: Wait,
+  { thread, target, since, deadline }: Wait,
   progressed: (reading: PullRequestReading) => void,
 ) =>
   Effect.gen(function* () {
@@ -126,22 +137,20 @@ export const awaitPullRequest = (
     const feed = connected.value
     const changes = yield* Queue.sliding<void>(1)
 
-    yield* feed.follow(target, () => {
+    yield* feed.follow(thread, target, () => {
       Queue.offerUnsafe(changes, undefined)
     })
 
     let judgment: Judgment = { known: target.known }
+    let last: PullRequestReading | undefined
 
     while (true) {
       const now = yield* Clock.currentTimeMillis
-      const { pullRequest, hold } = feed.read(target, now)
+      const { pullRequest, partial, hold } = feed.read(target, now)
 
-      const current =
-        pullRequest && (pullRequest.state === 'Merged' || pullRequest.observedAt >= since)
-          ? pullRequest
-          : undefined
+      const current = freshSince(since, pullRequest)
 
-      if (current) {
+      if (current && settles(current, partial, deadline)) {
         const judged = judgePullRequest(target.until, judgment, current)
 
         judgment = judged.judgment
@@ -159,7 +168,11 @@ export const awaitPullRequest = (
         return ended(reading, 'timedOut', now)
       }
 
-      progressed(reading)
+      if (!Equal.equals(reading, last)) {
+        last = reading
+
+        progressed(reading)
+      }
 
       yield* Queue.take(changes).pipe(Effect.timeoutOption(yield* remaining))
     }

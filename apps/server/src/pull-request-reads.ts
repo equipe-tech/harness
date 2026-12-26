@@ -19,7 +19,13 @@ import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-reque
 import type { ReadState } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
-import { awaitedTarget, branchKey, combinedTarget, readTargets } from './pull-request-targets.ts'
+import {
+  awaitedTarget,
+  branchKey,
+  combinedTarget,
+  commandKeys,
+  readTargets,
+} from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
@@ -67,6 +73,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const requests = new Map<string, 'Auto'>()
   const mergeTimes = new Set<string>()
   const floors = new Map<string, number>()
+  const partial = new Set<string>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
   const lapses = new Set<number>()
@@ -154,6 +161,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
       floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
 
+      partial.delete(key)
+
       readAt.set(key, yield* Clock.currentTimeMillis)
 
       return true
@@ -182,6 +191,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         })
 
         floors.set(key, epoch)
+
+        partial.add(key)
 
         if (!unchanged) {
           requests.getOrInsert(key, 'Auto')
@@ -440,8 +451,9 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     merges,
     failed,
     limit: limited,
-    lookup: (state: Repository, number: number) =>
-      state.lock.withPermit(observe(state, { branches: [], numbers: [number] })),
+    partial: (target: PullRequestTarget) => partial.has(pullRequestKey(target)),
+    lookup: (state: Repository, query: ObserveQuery) =>
+      state.lock.withPermit(observe(state, query)),
     discover: (state: Repository) =>
       state.lock.withPermit(
         observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
@@ -449,10 +461,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     record,
     noticed,
     want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
-      for (const { key, facts } of readTargets(checkout, store)) {
-        if (reach !== 'OpenInProject' || !facts.ended) {
-          requests.getOrInsert(key, 'Auto')
-        }
+      for (const key of commandKeys(checkout, store, audience.awaited(), reach)) {
+        requests.getOrInsert(key, 'Auto')
       }
     },
     requestMergeTime: (id: ThreadId) => {

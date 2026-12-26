@@ -76,7 +76,7 @@ const watchedPullRequest = <M>(
 
   return gitHubLink(h, `${place}-pull-request-${id}`, {
     thread,
-    text: `#${number}`,
+    text: `${owner}/${name}#${number}`,
     source: { _tag: 'Url', url },
   })
 }

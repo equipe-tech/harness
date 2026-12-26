@@ -80,14 +80,18 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     )
   }
 
-  const refresh = Effect.fnUntraced(function* (id: ThreadId) {
+  const rescan = Effect.fnUntraced(function* (id: ThreadId) {
     const { project } = yield* checkouts.row(id)
 
     checkouts.forget(project)
 
     yield* checkouts.scan.pipe(Effect.mapError(unavailable))
 
-    const found = checkouts.find(id)
+    return checkouts.find(id)
+  })
+
+  const refresh = Effect.fnUntraced(function* (id: ThreadId) {
+    const found = yield* rescan(id)
 
     if (found === undefined) {
       return
@@ -109,10 +113,19 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     checkouts,
     reads,
     run,
+    rescan,
     refresh,
     commandEnded,
     record: reads.record,
-    lookup: (target: PullRequestTarget) => reads.lookup(repositories.state(target), target.number),
+    canonical: ({ number, ...repository }: PullRequestTarget): PullRequestTarget => {
+      const { owner, name } = repositories.find(repository)?.canonical ?? repository
+
+      return { owner, name, number }
+    },
+    lookup: (target: PullRequestTarget) =>
+      reads.lookup(repositories.state(target), { branches: [], numbers: [target.number] }),
+    lookupBranch: (repository: GitHubRemote, branch: string) =>
+      reads.lookup(repositories.state(repository), { branches: [branch], numbers: [] }),
     discover: (repository: GitHubRemote) => {
       const state = repositories.state(repository)
 

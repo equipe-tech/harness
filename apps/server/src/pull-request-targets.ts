@@ -3,8 +3,10 @@ import { activePullRequest } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 
 import { repositoryKey } from './checkout-refs.ts'
+import type { Awaited } from './pull-request-audience.ts'
 import type { ReadFacts } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 import type { SavedPullRequests } from './thread-pull-requests.ts'
 
@@ -114,5 +116,24 @@ export const readTargets = (
       branch: head.headBranch,
       facts: factsOf(checkout, known, ended),
     },
+  ]
+}
+
+export const commandKeys = (
+  checkout: ThreadCheckout,
+  saved: SavedPullRequests,
+  awaited: ReadonlySet<Awaited>,
+  reach: RemoteCommand['reach'],
+) => {
+  const { id, head } = checkout
+  const repository = head?.repository && repositoryKey(head.repository)
+
+  return [
+    ...readTargets(checkout, saved).flatMap(({ key, facts }) =>
+      reach === 'OpenInProject' && facts.ended ? [] : [key],
+    ),
+    ...[...awaited].flatMap((target) =>
+      target.thread === id || repositoryKey(target) === repository ? [pullRequestKey(target)] : [],
+    ),
   ]
 }

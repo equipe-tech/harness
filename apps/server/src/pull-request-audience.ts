@@ -7,12 +7,14 @@ import { makeInbox } from './thread-changes.ts'
 
 type Inbox = Effect.Success<typeof makeInbox>
 
+export type Awaited = PullRequestTarget & { readonly thread: ThreadId }
+
 export const makePullRequestAudience = Effect.gen(function* () {
   const latch = yield* Latch.make()
   const subscribers = new Set<Inbox>()
   const listeners = new Set<() => void>()
   const watched = new Map<ThreadId, number>()
-  const awaited = new Set<PullRequestTarget>()
+  const awaited = new Set<Awaited>()
   let scanWanted = false
 
   const publish = () => {
@@ -75,17 +77,24 @@ export const makePullRequestAudience = Effect.gen(function* () {
     },
     connected: () => subscribers.size > 0,
     watched: (): ReadonlyMap<ThreadId, number> => watched,
-    awaited: (): ReadonlySet<PullRequestTarget> => awaited,
-    awaiting: (target: PullRequestTarget) => {
-      const entry = { ...target }
+    awaited: (): ReadonlySet<Awaited> => awaited,
+    awaiting: (thread: ThreadId, { owner, name, number }: PullRequestTarget) => {
+      const entry = { thread, owner, name, number }
 
       return Effect.acquireRelease(
         Effect.sync(() => {
           awaited.add(entry)
 
+          publish()
+
           wake()
         }),
-        () => Effect.sync(() => awaited.delete(entry)),
+        () =>
+          Effect.sync(() => {
+            awaited.delete(entry)
+
+            publish()
+          }),
       )
     },
     subscribe: (watching?: ThreadId) =>

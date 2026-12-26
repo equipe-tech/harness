@@ -86,7 +86,7 @@ const activeWatch = ({ id, name, watch, last, reading }: Active): ActiveWatch =>
         id,
         name,
         deadline,
-        pullRequest: reading ?? readingOf(target),
+        pullRequest: Struct.omit(reading ?? readingOf(target), ['failedChecks']),
         ...(target.until === 'merged' && {
           blockers: target.known.blockers.map(({ kind }) => kind),
         }),
@@ -126,6 +126,9 @@ const checkOutcome = ({
   ...(pullRequest ? { pullRequest } : { output: output ?? '' }),
   ...(exitCode !== undefined && { exitCode }),
 })
+
+const activeOutcome = ({ watch: { target }, last, reading }: Active) =>
+  target.kind === 'check' ? checkOutcome(last) : { pullRequest: reading ?? readingOf(target) }
 
 const endedWatch = (database: string, thread: ThreadId, id: number) =>
   Effect.gen(function* () {
@@ -231,8 +234,10 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
     })
 
     const waitForPullRequest = (watch: PendingWatch, target: PullRequestWait, since: number) =>
-      awaitPullRequest(feeds, { target, since, deadline: watch.watch.deadline }, (reading) =>
-        progress({ ...watch, reading }),
+      awaitPullRequest(
+        feeds,
+        { thread: watch.threadId, target, since, deadline: watch.watch.deadline },
+        (reading) => progress({ ...watch, reading }),
       ).pipe(Effect.flatMap((outcome) => finish(watch, outcome)))
 
     const poll = Effect.fnUntraced(function* (thread: ThreadId, id: number, since: number) {
@@ -392,7 +397,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
           return watch?.threadId === thread
             ? {
                 state: 'active' as const,
-                ...(watch.reading ? { pullRequest: watch.reading } : checkOutcome(watch.last)),
+                ...activeOutcome(watch),
               }
             : yield* endedWatch(database, thread, id)
         }),
