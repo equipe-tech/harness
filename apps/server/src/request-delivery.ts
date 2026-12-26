@@ -5,7 +5,7 @@ import {
   isQueuedInput,
   submittedInput,
 } from '@harness/agent-loop/thread-projections'
-import { requestOutcome, requestWaited } from '@harness/agent-loop/thread-requests'
+import { requestWaited } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -25,6 +25,8 @@ import {
   recordedRequest,
 } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
+import { nextProgress, observeRequest } from './request-progress.ts'
+import type { ObservedRequest } from './request-progress.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadCreation } from './thread-creation.ts'
 
@@ -218,7 +220,7 @@ export const makeRequestDelivery = (
 
   const admit = Effect.fnUntraced(function* (
     delivery: Delivery,
-    events: ReadonlyArray<ThreadEvent>,
+    { events, state }: ObservedRequest,
   ) {
     const {
       source,
@@ -231,9 +233,9 @@ export const makeRequestDelivery = (
 
     const authorize = Effect.as(policy.access(source, target), { coordination: { source, target } })
 
-    if (Option.isSome(inputRun(events, request))) {
+    if (state._tag === 'Running') {
       if (delivery.recover) {
-        yield* resumeAcceptedAgent(target, request, authorize)
+        yield* resumeAcceptedAgent(target, state.inputId, authorize)
 
         delivery.recover = false
       }
@@ -241,7 +243,7 @@ export const makeRequestDelivery = (
       return
     }
 
-    if (idle(events)) {
+    if (state._tag === 'Queued' && idle(events)) {
       yield* submitAgent(
         target,
         request,
@@ -253,30 +255,19 @@ export const makeRequestDelivery = (
   })
 
   const progress = Effect.fnUntraced(function* (
-    { source, intent: { request } }: Delivery,
-    events: ReadonlyArray<ThreadEvent>,
-    state: 'waiting' | 'pending',
+    { source, intent }: Delivery,
+    observed: ObservedRequest,
   ) {
-    const targetRun = Option.getOrUndefined(inputRun(events, request))
-
-    if (!targetRun) {
-      return
-    }
-
     const history = yield* store.read(source)
-    const status = state === 'waiting' ? 'waiting' : 'running'
+    const next = nextProgress(intent, history, observed)
 
-    const prior = history.findLast(
-      (event) => event._tag === 'ThreadRequestProgress' && event.request === request,
-    )
-
-    if (prior?._tag !== 'ThreadRequestProgress' || prior.status !== status) {
-      yield* store.append(source, { _tag: 'ThreadRequestProgress', request, status, targetRun })
+    if (next) {
+      yield* store.append(source, next)
 
       changes.publish(source, 'Durable')
     }
 
-    return status === 'waiting' && waitingForAgent(history) && waitFor(history, request)
+    return waitingForAgent(history) && waitFor(history, intent.request)
   })
 
   const inspect = Effect.fnUntraced(function* (delivery: Delivery) {
@@ -285,26 +276,24 @@ export const makeRequestDelivery = (
 
     yield* prepare(delivery)
 
-    const events = yield* store.read(target)
-    const prior = submittedInput(events, request)
+    const observed = yield* observeRequest(store, target, request)
+    const { events, state } = observed
 
-    if (!bound(prior, source, request)) {
+    if (!bound(submittedInput(events, request), source, request)) {
       return yield* denied()
     }
 
-    const state = requestOutcome(intent, events)
-
-    if (typeof state === 'object') {
+    if (state._tag === 'ThreadRequestClosed') {
       return yield* close(delivery, state)
     }
 
-    const wake = yield* progress(delivery, events, state)
+    const parked = yield* progress(delivery, observed)
 
-    if (state === 'pending') {
-      yield* admit(delivery, events)
+    if (state._tag === 'Running' && state.asking) {
+      return parked
     }
 
-    return wake
+    return yield* admit(delivery, observed)
   })
 
   const notify = Effect.fnUntraced(function* (

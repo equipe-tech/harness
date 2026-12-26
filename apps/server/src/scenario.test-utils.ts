@@ -4,7 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import {
   ThreadCatalog,
@@ -157,6 +157,11 @@ export const runShell = (command: string, cwd: string) =>
 
 export const reply = (text: string) => () =>
   Stream.make<ReadonlyArray<ProviderEvent>>(assistantText(text), responseEnded())
+
+export const tagged = <Tag extends ThreadEvent['_tag']>(
+  events: ReadonlyArray<ThreadEvent>,
+  tag: Tag,
+) => events.filter((event): event is Extract<ThreadEvent, { _tag: Tag }> => event._tag === tag)
 
 export const startedInput = (
   inputId: InputId,

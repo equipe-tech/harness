@@ -329,7 +329,7 @@ An agent that delegates tasks to workers, answers their questions, and continues
 _Avoid_: Orchestrator, parent, lead
 
 **Thread request**:
-Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It does not transfer control of either thread.
+Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. It does not transfer control of either thread.
 
 **Thread group**:
 A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.

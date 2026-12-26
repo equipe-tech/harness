@@ -3,8 +3,8 @@ import type { RunFailure } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
+import { recordRunEnd } from './run-end.ts'
 import { CommandSessionClosureError } from './run-recovery.ts'
-import { recordRunEnd } from './task-delegation.ts'
 import { activeRun, replayDecision } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 
@@ -22,21 +22,26 @@ export const endOnFailure = Effect.fnUntraced(function* (
   runId: RunId,
   error: ProviderError,
 ) {
-  switch (error.reason) {
-    case 'AccountChanged':
-      yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
+  const accountChanged = error.reason === 'AccountChanged'
 
-      break
-    case 'BillingRestricted':
-    case 'OutputLimitReached':
-      break
-    default:
-      return false
+  if (
+    !accountChanged &&
+    error.reason !== 'BillingRestricted' &&
+    error.reason !== 'OutputLimitReached'
+  ) {
+    return false
   }
 
   const history = yield* store.readForRun(threadId)
 
-  yield* recordRunEnd(store, threadId, runId, history, recordedRunFailure(error))
+  yield* recordRunEnd(
+    store,
+    threadId,
+    runId,
+    history,
+    recordedRunFailure(error),
+    accountChanged ? [{ _tag: 'ProviderAccountChanged', runId }] : [],
+  )
 
   return true
 })
