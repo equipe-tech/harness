@@ -13,7 +13,7 @@ export const browserLaunch = () => {
     return { dataStore: 'ephemeral' as const }
   }
 
-  directory ??= mkdtempSync(join(tmpdir(), 'harness-chrome-'))
+  directory ??= mkdtempSync(join(tmpdir(), 'chrome-'))
 
   return { dataStore: { directory }, path: launcher }
 }

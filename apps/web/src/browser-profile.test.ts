@@ -11,7 +11,7 @@ let profileRemains: boolean
 let remaining: Array<string>
 
 beforeAll(async () => {
-  await using scratch = await mkdtempDisposable(join(tmpdir(), 'browser-profile-'))
+  await using scratch = await mkdtempDisposable(join(tmpdir(), 'direct-'))
 
   const fixture = join(scratch.path, 'direct.test.ts')
   const browser = import.meta.resolve('./browser.test-utils.ts')
@@ -41,7 +41,7 @@ beforeAll(async () => {
     detached: true,
     env: { ...process.env, TMPDIR: scratch.path, MAC_CHROMIUM_TMPDIR: scratch.path },
     stdout: 'ignore',
-    stderr: 'ignore',
+    stderr: 'pipe',
   })
 
   const deadline = setTimeout(() => {
@@ -52,10 +52,18 @@ beforeAll(async () => {
     }
   }, 30_000)
 
+  let output: string
+
   try {
+    output = await new Response(child.stderr).text()
+
     exitCode = await child.exited
   } finally {
     clearTimeout(deadline)
+  }
+
+  if (!(await Bun.file(marker).exists())) {
+    throw new Error(output)
   }
 
   const profile = await Bun.file(marker).text()
