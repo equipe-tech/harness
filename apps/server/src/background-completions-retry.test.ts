@@ -165,7 +165,21 @@ test('retries a busy start with the saved input until the loop accepts it exactl
         () => Stream.make(assistantText('Done.'), responseEnded()),
       ])
 
+      using db = new Database(database)
+
+      db.run(
+        "INSERT INTO background_waits (thread_id, id, run_id, name) VALUES ('gone', 1, 'r', 'w')",
+      )
+
       const execution = yield* TestClock.withLive(serve(database, provider))
+
+      yield* TestClock.withLive(
+        pollUntil(
+          Effect.sync(() => db.query('SELECT 1 FROM background_waits').all()),
+          (rows) => rows.length === 0,
+        ),
+      )
+
       const runId = RunId.make('origin')
       const tries: Array<InputId> = []
       const accepted = yield* Deferred.make<InputId>()
