@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Layer } from 'effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
@@ -107,6 +107,60 @@ test('saves the shown limit again after another window changed it', async () => 
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
   expect(saved).toBe(16)
+})
+
+test('keeps a newer draft when an earlier save finishes and drops a failed one on Escape', async () => {
+  const release = Deferred.makeUnsafe<void>()
+  const sent: Array<number> = []
+  let saved = 16
+
+  const section = sectionFor(
+    () => saved,
+    (limit) =>
+      Effect.gen(function* () {
+        sent.push(limit)
+
+        if (limit === 12) {
+          return yield* new WorkspaceError({ reason: 'Unavailable' })
+        }
+
+        yield* Deferred.await(release)
+
+        saved = limit
+
+        return limit
+      }),
+  )
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(section, { live: true })
+
+    yield* play.type(field, '11')
+
+    yield* play.click(save)
+
+    yield* play.type(field, '12')
+
+    yield* play.expect(save).toBeDisabled()
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* play.expect(save).toBeDisabled(false)
+
+    yield* play.expect(field).toHaveValue('12')
+
+    yield* play.click(save)
+
+    yield* play.expect(alert).toHaveCount(1)
+
+    yield* play.keydown(field, 'Escape')
+
+    yield* play.expect(alert).toHaveCount(0)
+
+    yield* play.expect(field).toHaveValue('11')
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+
+  expect(sent).toEqual([11, 12])
 })
 
 test('explains that a server without the setting is outdated', async () => {

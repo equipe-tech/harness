@@ -123,7 +123,11 @@ export const WorkerLimitSectionNoDeps = Html.component({
         draft: text,
         save: $.model.save._tag === 'Saving' ? $.model.save : SettingSave.Idle(),
       }),
-    ResetLimit: ($) => $.evolve({ draft: null }),
+    ResetLimit: ($) =>
+      $.evolve({
+        draft: null,
+        save: $.model.save._tag === 'Failed' ? SettingSave.Idle() : $.model.save,
+      }),
     RequestedSave: ($) => {
       const { draft, save } = $.model
       const limit = draft === null ? undefined : parsedLimit(draft)

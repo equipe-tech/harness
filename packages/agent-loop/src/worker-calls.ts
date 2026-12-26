@@ -63,17 +63,20 @@ export const workerCallStages = ({
 
   const sendsTo = (worker: ThreadId) => staged().some((call) => call.worker === worker)
 
-  const limitRefusal = Effect.map(taskLimit, (limit) => {
-    if (pending.size + staged().length < limit) {
-      return undefined
-    }
+  const limitRefusal = taskLimit.pipe(
+    Effect.map((limit) => {
+      if (pending.size + staged().length < limit) {
+        return undefined
+      }
 
-    const calls = limit === 1 ? '1 worker call' : `${limit} worker calls`
+      const calls = limit === 1 ? '1 worker call' : `${limit} worker calls`
 
-    return pending.size === 0
-      ? `One response can make at most ${calls}. Make the rest after these return.`
-      : `At most ${calls} can be pending at once. Make the rest after these return.`
-  })
+      return pending.size === 0
+        ? `One response can make at most ${calls}. Make the rest after these return.`
+        : `At most ${calls} can be pending at once. Make the rest after these return.`
+    }),
+    Effect.catch(({ message }) => Effect.succeed(message)),
+  )
 
   const task = ({ toolCallId, arguments: args }: StagedCall) =>
     Effect.gen(function* () {

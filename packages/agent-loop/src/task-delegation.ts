@@ -22,14 +22,15 @@ import {
 } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import { toolDefinition } from './tool-registry.ts'
+import type { ToolFailure } from './tool-registry.ts'
 import { messageInputId, taskInputId } from './worker-input-id.ts'
 
 export class TaskDelegation extends Context.Service<
   TaskDelegation,
-  { readonly taskLimit: Effect.Effect<number>; readonly checkouts?: TaskCheckouts }
+  { readonly taskLimit: Effect.Effect<number, ToolFailure>; readonly checkouts?: TaskCheckouts }
 >()('@harness/agent-loop/TaskDelegation') {
   static readonly layer = (
-    taskLimit: Effect.Effect<number> = Effect.succeed(defaultWorkerLimit),
+    taskLimit: Effect.Effect<number, ToolFailure> = Effect.succeed(defaultWorkerLimit),
     checkouts?: TaskCheckouts,
   ) => Layer.succeed(TaskDelegation, { taskLimit, ...(checkouts && { checkouts }) })
 }

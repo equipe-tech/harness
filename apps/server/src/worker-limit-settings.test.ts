@@ -25,6 +25,9 @@ const limitsOf = (database: string) =>
 
 const delegate = (task: string) => Stream.make(toolCall('delegate', task, { task }))
 
+const message = (id: string, worker: string) =>
+  Stream.make(toolCall('message_worker', id, { worker, text: 'Continue.' }))
+
 test('applies each limit change to the next worker call, also within one response', async () => {
   await run(
     Effect.gen(function* () {
@@ -47,16 +50,17 @@ test('applies each limit change to the next worker call, also within one respons
               Stream.concat(Stream.make(responseEnded('ToolUse'))),
             ),
           () =>
-            Stream.make(
-              toolCall('message_worker', 'message', {
-                worker: provider.worker('first'),
-                text: 'Continue.',
-              }),
-              responseEnded('ToolUse'),
+            message('message', provider.worker('first')).pipe(
+              Stream.concat(change(2)),
+              Stream.concat(message('retry', provider.worker('first'))),
+              Stream.concat(Stream.make(responseEnded('ToolUse'))),
             ),
           capture(settled),
         ],
-        { first: [() => Stream.make(assistantText('Done.'), responseEnded())] },
+        {
+          first: [() => Stream.make(assistantText('Done.'), responseEnded())],
+          'Continue.': [() => Stream.make(assistantText('Continued.'), responseEnded())],
+        },
       )
 
       yield* limits.set(1)
@@ -83,6 +87,11 @@ test('applies each limit change to the next worker call, also within one respons
         _tag: 'Failed',
         message: 'At most 1 worker call can be pending at once. Make the rest after these return.',
       })
+
+      expect(resultOf(request, 'retry')?.outcome).toMatchObject({
+        _tag: 'Completed',
+        content: expect.stringContaining('Continued.'),
+      })
     }),
   )
 })
@@ -108,6 +117,41 @@ test('uses the default for an invalid saved limit and lets the user replace it',
       yield* limits.set(4)
 
       expect(yield* limits.get).toBe(4)
+    }),
+  )
+})
+
+test('refuses a worker call instead of assuming the default when the limit cannot be read', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      using db = new Database(database)
+      const settled = Deferred.makeUnsafe<ModelRequest>()
+
+      const breakSettings = Stream.fromEffect(
+        Effect.sync(() => db.run('ALTER TABLE workspace_settings RENAME TO moved_settings')),
+      ).pipe(Stream.drain)
+
+      const provider = teamProvider(
+        [
+          () =>
+            breakSettings.pipe(
+              Stream.concat(delegate('unread')),
+              Stream.concat(Stream.make(responseEnded('ToolUse'))),
+            ),
+          capture(settled),
+        ],
+        {},
+      )
+
+      const execution = yield* serve(database, provider)
+
+      yield* execution.submit({ id, inputId: InputId.make('start'), text: 'Split the work.' })
+
+      expect(resultOf(yield* Deferred.await(settled), 'unread')?.outcome).toEqual({
+        _tag: 'Failed',
+        message: 'Could not read the worker limit. Try this call again.',
+      })
     }),
   )
 })

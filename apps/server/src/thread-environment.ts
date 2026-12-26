@@ -1,8 +1,8 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
+import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
-import { defaultWorkerLimit } from '@harness/contracts/worker-limit'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
@@ -73,7 +73,9 @@ export const makeThreadEnvironment = <E>(
 
     const workerLimit = readWorkerLimit(database).pipe(
       Effect.tapError((error) => Effect.logWarning('Could not read the worker limit', error)),
-      Effect.orElseSucceed(() => defaultWorkerLimit),
+      Effect.mapError(
+        () => new ToolFailure({ message: 'Could not read the worker limit. Try this call again.' }),
+      ),
     )
 
     const delegates = Context.merge(
