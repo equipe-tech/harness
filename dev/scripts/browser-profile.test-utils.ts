@@ -1,8 +1,9 @@
 import { afterAll } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 let directory: string | undefined
 
@@ -18,24 +19,58 @@ export const browserLaunch = () => {
   return { dataStore: { directory }, path: launcher }
 }
 
-const matchesBrowser = async (command: ReadonlyArray<string>, profile: string) => {
-  const literal = profile.replaceAll(/[\\^$.*+?()[\]{}|]/gu, String.raw`\$&`)
-  const pattern = `user-data-dir=${literal}( |$)`
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && 'code' in error && error.code === code
 
-  const code = await Bun.spawn([...command, '-f', pattern], { stdout: 'ignore' }).exited
+const readBrowserGroup = async (profile: string) => {
+  try {
+    return Number(await readFile(join(profile, 'browser.pid'), 'utf8'))
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) {
+      return undefined
+    }
 
-  if (code > 1) {
-    throw new Error(`${command.join(' ')} failed with exit code ${code}`)
+    throw error
   }
+}
 
-  return code === 0
+const killGroup = (group: number) => {
+  try {
+    return process.kill(-group, 'SIGKILL')
+  } catch (error) {
+    if (hasCode(error, 'ESRCH')) {
+      return false
+    }
+
+    if (hasCode(error, 'EPERM')) {
+      return true
+    }
+
+    throw error
+  }
 }
 
 const stopBrowser = async (profile: string) => {
+  const group = await readBrowserGroup(profile)
+
   Bun.WebView.closeAll()
 
-  while (await matchesBrowser(['pgrep'], profile)) {
-    await matchesBrowser(['pkill', '-KILL'], profile)
+  if (group === undefined) {
+    return
+  }
+
+  if (!Number.isSafeInteger(group) || group <= 1) {
+    throw new Error(`Chrome has no valid process group in ${profile}`)
+  }
+
+  const signal = AbortSignal.timeout(10_000)
+
+  while (killGroup(group)) {
+    if (signal.aborted) {
+      throw new Error(`Chrome process group ${group} is still running`)
+    }
+
+    await setTimeout(10)
   }
 }
 
