@@ -43,7 +43,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived')) = 3
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group')) = 4
     `.pipe(Effect.map((rows) => rows.length > 0))
 
     if (!(yield* schemaReady)) {
@@ -137,6 +137,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* sql`CREATE INDEX IF NOT EXISTS threads_coordinator ON threads (coordinator) WHERE coordinator IS NOT NULL`
 
           yield* sql`CREATE INDEX IF NOT EXISTS threads_project_cwd_archived ON threads (project, cwd, archived_at)`
+
+          yield* sql`CREATE INDEX IF NOT EXISTS threads_group ON threads (json_extract(thread_group, '$.id')) WHERE json_valid(thread_group)`
         }),
       )
     }
