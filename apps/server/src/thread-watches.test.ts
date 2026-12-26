@@ -321,6 +321,12 @@ const outcomes = [
     checks: [0, 60, 120, 150],
   },
   {
+    name: 'a success in the last check at the timeout counts',
+    results: [1, 1, 1, 0],
+    result: 'met',
+    checks: [0, 60, 120, 150],
+  },
+  {
     name: 'five broken checks in a row back off and end',
     results: ['missing', 127, 126, 'missing', 'missing'],
     timeout: 7200,

@@ -24,7 +24,7 @@ The `background_waits` table holds one row for each thing that will continue a c
 
 1. A trigger adds the row in the transaction that records `CommandSessionOpened` for a `resume` command. `notify` and `silent` commands never get a row, so a development server does not hold a thread.
 2. The row becomes ready when its originating run ends successfully. If that run fails or is cancelled, the row is deleted, because it can never continue the thread.
-3. The follow-up input claims the row, and accepting or withdrawing that input deletes it. The wait therefore has no gap in which the thread looks finished, and a follow-up that was saved but never submitted is found again after a restart.
+3. The follow-up input claims the row, and accepting or withdrawing that input deletes it. Reading the result of a finished command also deletes its row, so a restart does not report it again. Harness withdraws a follow-up that cannot start, for example because the checkout is gone. The wait therefore has no gap in which the thread looks finished, and a follow-up that was saved but never submitted is found again after a restart.
 4. Archive and deletion remove the rows of the thread.
 
 ### The status
@@ -45,7 +45,7 @@ The usual rules apply. The originating run and the latest run must have ended su
 
 ### The external wait
 
-`watch` is a tool for coordinators. `start` saves a row and returns, `list` shows the watches of the thread, and `cancel` deletes the row. The row carries a tagged `kind`. This decision ships only `check`, a short command that the server runs in the checkout until it succeeds.
+`watch` is a tool for coordinators. `start` saves a row and returns, `list` shows the watches of the thread, `output` returns the last check, and `cancel` deletes the row and interrupts a running check. The row carries a tagged `kind`. This decision ships only `check`, a short command that the server runs in the checkout until it succeeds.
 
 | Result of one check | Meaning |
 | --- | --- |
@@ -54,14 +54,14 @@ The usual rules apply. The originating run and the latest run must have ended su
 | Exit 126 or 127, no start, no checkout, or 60 seconds without an exit | The check is broken. The next one waits twice as long. The fifth in a row fails the watch |
 | Any other exit | Not yet |
 
-A watch requires a timeout of up to seven days. The interval is 10 seconds to one hour, and one minute by default. A thread has up to eight watches. The outcome takes the same path as the exit of a `resume` command, including its closure event and its follow-up. The outcome is saved on the row before delivery, so a restart cannot lose or repeat it. A restart continues each watch from its row with its original deadline. A check that is not successful yet writes nothing, so the count of broken checks starts again after a restart.
+A watch requires a timeout of up to seven days. The interval is 10 seconds to one hour, and one minute by default. A thread has up to eight watches. The outcome takes the same path as the exit of a `resume` command, including its closure event and its follow-up. The outcome is saved on the row before delivery, so a restart cannot lose or repeat it. The follow-up note carries the result and the exit code but never the output, because external text must not arrive with the authority of a user message. The agent reads it through `output`. The last check starts at the deadline at the latest and may use its full 60 seconds, and its success counts. A condition that holds is more useful to the agent than a timeout. A restart continues each watch from its row with its original deadline. A check that is not successful yet writes nothing, so the count of broken checks starts again after a restart.
 
 ## Invariants
 
 - One row causes at most one accepted follow-up.
 - A process that ran a `resume` command never starts again without a new tool call.
 - A check never takes the run lock, thread ownership or a database transaction while it runs.
-- A missing checkout ends a watch. It never causes a run that fails and repeats.
+- A check runs only in the checkout that the thread would accept for a run. A missing or replaced one counts as a broken check and ends the watch. It never causes a run that fails and repeats.
 
 ## Alternatives considered
 
@@ -80,7 +80,7 @@ A check runs with the permissions of the server and beside other work in the che
 
 The outcome of a [thread request](0107-coordinate-independent-threads-through-requests.md) is still the first stop of its run. A recipient that ends its run to wait reports that answer.
 
-An older build ignores the table. It shows the thread as Done and checks no watch, and it can delete the row of a lost command. The events use existing shapes with optional fields, so it can open the histories. The next open by this build continues from the rows.
+An older build ignores the table. It shows the thread as Done and checks no watch, and it can delete the row of a lost command. If it archives a thread, this build drops the waits of that thread at its next start. The events use existing shapes with optional fields, so it can open the histories. The next open by this build continues from the rows.
 
 A pull request kind needs its own decision about which state ends the watch.
 
