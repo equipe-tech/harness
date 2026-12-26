@@ -143,17 +143,19 @@ const sequences = Effect.map((events: ReadonlyArray<{ readonly sequence: number 
 test('reads saved cell evidence before the event store replaces the earlier index', () =>
   run((sql) =>
     Effect.gen(function* () {
+      yield* sql`DROP INDEX thread_events_cell_lifecycle_case`
+
+      yield* sql`INSERT INTO thread_events (thread_id, sequence, payload) VALUES (${id}, 1, 'not json')`
+
       yield* Effect.forEach(
         [first.exec, first.started, first.recall, first.finished],
         (event) => eventWriter(sql)(id, event),
         { discard: true },
       )
 
-      yield* sql`DROP INDEX thread_events_cell_lifecycle_case`
+      const evidence = readSavedLog(sql, id, { from: 5, through: 5 })
 
-      const evidence = readSavedLog(sql, id, { from: 4, through: 4 })
-
-      expect(yield* sequences(evidence)).toEqual([1, 2, 3, 4])
+      expect(yield* sequences(evidence)).toEqual([2, 3, 4, 5])
 
       yield* sql`CREATE INDEX thread_events_cell_lifecycle ON thread_events
         (thread_id, json_extract(payload, '$.runId'), COALESCE(json_extract(payload, '$.cellId'), ''))
@@ -166,7 +168,7 @@ test('reads saved cell evidence before the event store replaces the earlier inde
         yield* sequences(
           evidence.pipe(Effect.provideService(Statement.CurrentTransformer, transformer)),
         ),
-      ).toEqual([1, 2, 3, 4])
+      ).toEqual([2, 3, 4, 5])
 
       const plan = yield* plans(sql)
 
