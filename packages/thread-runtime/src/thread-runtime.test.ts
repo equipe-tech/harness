@@ -17,6 +17,7 @@ import {
   responseEnded,
   scriptedProvider,
   stop,
+  toolCall,
 } from '../../agent-loop/src/agent-loop.fixture.ts'
 import { delayedReply } from '../../agent-loop/src/database-reply.fixture.ts'
 import { RunObserver } from './run-observation.ts'
@@ -249,7 +250,7 @@ test.each([
         const id = ThreadId.make('cancelling')
         const ready = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
-        const sent = yield* Deferred.make<void>()
+        const decoding = yield* Deferred.make<void>()
 
         const provider = scriptedProvider([
           () =>
@@ -259,9 +260,13 @@ test.each([
 
                 yield* Deferred.await(release)
 
-                yield* Deferred.succeed(sent, undefined)
+                return toolCall('exec', 'late', {
+                  get code() {
+                    Deferred.doneUnsafe(decoding, Effect.void)
 
-                return exec('late', 'text(42)')
+                    return 'text(42)'
+                  },
+                })
               }),
             ),
           stop,
@@ -289,7 +294,7 @@ test.each([
 
         yield* Deferred.succeed(release, undefined)
 
-        yield* Deferred.await(sent).pipe(Effect.ensuring(Effect.sync(cancelled)))
+        yield* Deferred.await(decoding).pipe(Effect.ensuring(Effect.sync(cancelled)))
 
         yield* Fiber.join(cancelling)
 
