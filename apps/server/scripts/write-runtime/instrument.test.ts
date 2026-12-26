@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import { Array as Arr, Effect, FileSystem } from 'effect'
+import { Array as Arr, Effect, Exit, FileSystem } from 'effect'
 
 import type { AppendWrite } from '../../../../packages/agent-loop/src/database-protocol.ts'
 import type { appendEvents as append } from '../../../../packages/agent-loop/src/database-worker-append.ts'
@@ -74,11 +74,16 @@ const fixture = Effect.gen(function* () {
 
   yield* Effect.promise(wp.flush)
 
-  const raw = yield* fs.readFileString(join(directory, 'worker-3.json'))
+  const output = join(directory, 'worker-3.json')
+  const mode = (yield* fs.stat(output)).mode & 0o777
+  const raw = yield* fs.readFileString(output)
+  const repeated = yield* Effect.exit(Effect.tryPromise(wp.flush))
   const trace: unknown = JSON.parse(raw)
 
   return {
     body,
+    mode,
+    repeated,
     results,
     trace,
     rows,
@@ -189,4 +194,9 @@ test('a stale wait guard skips sequence and insert work until a refreshed retry'
 
   expect(observed.trace).not.toHaveProperty('requests.1.members.0.savepointSpan')
   expect(observed.trace).not.toHaveProperty('requests.1.members.0.releaseSpan')
+})
+
+test('worker traces are private and a repeated flush cannot overwrite the file', () => {
+  expect(observed.mode).toBe(0o600)
+  expect(Exit.isFailure(observed.repeated)).toBe(true)
 })

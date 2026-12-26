@@ -20,7 +20,7 @@ Use this procedure to locate time spent in the [agent loop](read-the-server-trac
    cd "$work/tree"
    ```
 
-2. Set `PHASE3A_RAW` to a fresh absolute path for each invocation. The benchmark creates it if missing and refuses nonempty directories. Start with a smoke run. Explicitly set `--turns`; without it single-thread mode may run thousands of turns.
+2. Set `PHASE3A_RAW` to a new absolute path under a private directory you own, such as `$work` above. The benchmark requires a Unix user ID, creates the trace directory with mode 0700 and writes new files with mode 0600. It refuses existing destinations, even empty directories or symbolic links. Start with a smoke run. Explicitly set `--turns`; without it single-thread mode may run thousands of turns.
 
    ```sh
    PHASE3A_RAW="$work/source" bun apps/server/scripts/benchmark-agent-loop.ts \
