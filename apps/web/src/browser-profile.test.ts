@@ -22,13 +22,14 @@ beforeAll(async () => {
     `import { test } from 'bun:test'
     import { realpath } from 'node:fs/promises'
     import { dirname } from 'node:path'
-    import { sharedBrowserPage } from ${JSON.stringify(browser)}
+    import { sharedBrowserPage, waitFor } from ${JSON.stringify(browser)}
 
     const open = sharedBrowserPage()
 
     test('failed browser test', async () => {
       const page = await open()
       await page.navigate('chrome://version/')
+      await waitFor(page, 'document.getElementById("profile_path").textContent')
       const path = await page.evaluate('document.getElementById("profile_path").textContent')
       await Bun.write(${JSON.stringify(marker)}, dirname(await realpath(path)))
       throw new Error('intentional failure')
