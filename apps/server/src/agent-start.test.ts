@@ -171,6 +171,7 @@ test('refuses a start that cannot work at the call and records no request', () =
             start('taken', { base: 'next', branch: 'fix/taken' }),
             start('nested', { base: 'next', branch: 'fix/taken/more' }),
             start('model', { base: 'next', model: 'missing' }),
+            start('current-model', { checkout: 'current', model: 'missing' }),
             responseEnded('ToolUse'),
           ),
       ])
@@ -201,10 +202,12 @@ test('refuses a start that cannot work at the call and records no request', () =
 
       expect(refusal('nested')).toMatchObject({ _tag: 'Failed' })
 
-      expect(refusal('model')).toMatchObject({
-        _tag: 'Failed',
-        message: 'No model has the ID missing. Set model to one of: stub. No thread was started.',
-      })
+      for (const call of ['model', 'current-model']) {
+        expect(refusal(call)).toMatchObject({
+          _tag: 'Failed',
+          message: 'No model has the ID missing. Set model to one of: stub. No thread was started.',
+        })
+      }
 
       expect(events.filter((event) => event._tag === 'ThreadRequested')).toEqual([])
     }),
