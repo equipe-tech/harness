@@ -171,6 +171,14 @@ const vsCodeColors = (colors: typeof VSCode.Type.colors): Overrides => ({
   progress: colors['progressBar.background'],
 })
 
+const colorBase = (role: ColorRole, canvas: string, colors: Partial<Palette>) => {
+  if (role === 'actionForeground') {
+    return colors.action ?? colors.accent ?? canvas
+  }
+
+  return canvas
+}
+
 const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): Palette | null => {
   const canvas = parseColor(colors.canvas ?? fallback.canvas, fallback.canvas)
 
@@ -187,7 +195,7 @@ const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): P
       continue
     }
 
-    const color = role === 'canvas' ? canvas : parseColor(value, canvas)
+    const color = role === 'canvas' ? canvas : parseColor(value, colorBase(role, canvas, overrides))
 
     if (!color) {
       return null

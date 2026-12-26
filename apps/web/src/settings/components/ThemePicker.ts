@@ -121,34 +121,28 @@ const titles = { Theme: 'Theme', light: 'Day', dark: 'Night' }
 
 const themeChoices = (colors: ThemeLibrary, only: ColorMode | null) => {
   const modes = only ? [only] : ColorMode.literals
-  const labels = new Map<string, string>()
 
-  const choices = modes.flatMap((mode) => {
-    const entries = choicesFor(builtInThemes, mode, !only)
+  const choices = modes.flatMap((mode) =>
+    choicesFor(builtInThemes, mode, !only).map((choice) => ({
+      ...choice,
+      group: Str.capitalize(mode),
+    })),
+  )
 
-    if (entries[0]) {
-      labels.set(entries[0].value, Str.capitalize(mode))
-    }
+  const custom = modes.flatMap((mode) =>
+    choicesFor(colors.custom, mode, !only).map((choice) => ({ ...choice, group: 'Custom' })),
+  )
 
-    return entries
-  })
-
-  const custom = modes.flatMap((mode) => choicesFor(colors.custom, mode, !only))
-
-  if (custom[0]) {
-    labels.set(custom[0].value, 'Custom')
-  }
-
-  return { choices: [...choices, ...custom], labels }
+  return [...choices, ...custom]
 }
 
 const pickerRow = <M>(h: Html.H<M>, options: Picker<M>, only: ColorMode | null) => {
   const { theme, colors, popup, changed, picked, system } = options
   const id = only ?? 'Theme'
   const mode = only ?? (theme === 'Light' ? 'light' : 'dark')
-  const { choices, labels } = themeChoices(colors, only)
+  const choices = themeChoices(colors, only)
   const byValue = new Map(choices.map((choice) => [choice.value, choice]))
-  const items = choices.map(({ value, label }) => ({ value, label }))
+  const items = choices.map(({ value, label, group }) => ({ value, label, group }))
   const current = selectedTheme(colors, mode)
   const pair = systemThemes(colors)
   const value = !only && theme === 'System' ? 'system' : mode + ':' + current.name
@@ -159,7 +153,6 @@ const pickerRow = <M>(h: Html.H<M>, options: Picker<M>, only: ColorMode | null) 
     detail: only ? `While the system is ${only}` : 'System follows light and dark mode',
     value,
     items: only ? items : [{ value: 'system', label: 'System' }, ...items],
-    groupLabel: (key) => labels.get(key),
     open: popup === id,
     changedOpen: (open) => changed(id, open),
     picked: (next) => {

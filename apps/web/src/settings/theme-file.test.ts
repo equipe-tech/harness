@@ -204,3 +204,16 @@ test('T3 action and selected sidebar colors stay separate from focus on reimport
 
   expect(file && parseThemeFile(serializeThemeFile(file.theme))?.theme).toEqual(file?.theme)
 })
+
+test('composites a translucent action foreground over the resolved T3 action fill', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      name: 'Night',
+      appearance: 'dark',
+      version: 1,
+      colors: { canvas: '#000000', messageAction: '#0000ff', messageActionForeground: '#ffffff80' },
+    }),
+  )
+
+  expect(imported?.theme.dark.actionForeground).toBe('#8080ff')
+})

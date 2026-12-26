@@ -144,3 +144,17 @@ test('a wallpaper can be replaced during a save but not during removal', async (
     yield* play.expect(picker).toBeDisabled()
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
+
+test('theme options expose distinct built-in and custom groups to assistive technology', async () => {
+  await Effect.gen(function* () {
+    const custom = [{ ...builtInThemes[0], name: 'Harness Light', appearance: 'light' as const }]
+    const preferences = { ...defaultPreferences, colors: { ...defaultPreferences.colors, custom } }
+    const play = yield* HtmlPlay.make(ThemeGallery, { ...props, preferences })
+
+    yield* play.click(HtmlLocator.role('combobox', { name: 'Theme' }))
+
+    yield* play.expect(HtmlLocator.role('group', { name: 'Light' })).toExist()
+
+    yield* play.expect(HtmlLocator.role('group', { name: 'Custom' })).toExist()
+  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
