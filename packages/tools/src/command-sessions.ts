@@ -21,7 +21,7 @@ import {
 import { makeBackgroundCommands } from './background-commands.ts'
 import type { BackgroundCommands, BackgroundStart } from './background-commands.ts'
 import { runCheck } from './command-check.ts'
-import type { CheckResult } from './command-check.ts'
+import type { CheckOptions, CheckResult } from './command-check.ts'
 import { CommandOutput } from './command-output.ts'
 import { traceCommandProcess } from './command-process-span.ts'
 import type { RecordLaunch } from './command-process-span.ts'
@@ -106,7 +106,7 @@ export class CommandSessions extends Context.Service<
     readonly check: (
       command: string,
       directory: string,
-      syntaxOnly?: boolean,
+      options?: CheckOptions,
     ) => Effect.Effect<CheckResult, ToolFailure>
     readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
     readonly withIdleCheckout: <A, E>(
@@ -218,7 +218,7 @@ export class CommandSessions extends Context.Service<
         const check = Effect.fnUntraced(function* (
           command: string,
           directory: string,
-          syntaxOnly?: boolean,
+          { syntaxOnly = false, verify = Effect.void }: CheckOptions = {},
         ) {
           const cwd = yield* workingDirectory(directory)
 
@@ -226,15 +226,14 @@ export class CommandSessions extends Context.Service<
             yield* Effect.acquireRelease(reserveDirectory(cwd), (release) => Effect.sync(release))
           }
 
+          yield* verify
+
           const gate = yield* RcMap.get(launches, cwd)
 
           return yield* runCheck(
             (append) =>
               Result.map(
-                launchCommand(
-                  { cmd: command, cwd, syntaxOnly: syntaxOnly === true, ripgrepDirectory, env },
-                  append,
-                ),
+                launchCommand({ cmd: command, cwd, syntaxOnly, ripgrepDirectory, env }, append),
                 (process) => {
                   running.set(process, cwd)
 

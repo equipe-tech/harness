@@ -16,7 +16,11 @@ import { failure, run, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 
-const watchEvents = { settled: () => undefined, changed: () => undefined }
+const watchHost = {
+  settled: () => undefined,
+  changed: () => undefined,
+  verify: () => Effect.void,
+}
 
 test('keeps the model settings and delegation rights of overlapping owners separate', () =>
   run(
@@ -31,7 +35,7 @@ test('keeps the model settings and delegation rights of overlapping owners separ
         database,
         () => provider.layer,
         () => undefined,
-        watchEvents,
+        watchHost,
         directory,
         tools.loop,
       )
@@ -99,7 +103,7 @@ test('releases old directories while active runs and recent visits keep their pr
         database,
         providers,
         () => undefined,
-        watchEvents,
+        watchHost,
         directory,
       )
 
@@ -156,7 +160,7 @@ test('retries a failed provider build on the next run', () =>
         database,
         providers,
         () => undefined,
-        watchEvents,
+        watchHost,
         directory,
       )
 

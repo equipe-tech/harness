@@ -31,7 +31,7 @@ import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import { makeThreadWatches } from './thread-watches.ts'
-import type { WatchEvents } from './thread-watches.ts'
+import type { WatchHost } from './thread-watches.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -39,7 +39,7 @@ export const makeThreadEnvironment = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   observe: RunObserver['Service'],
-  watchEvents: WatchEvents,
+  watchHost: WatchHost,
   home: string,
   runtimeLoop?: RuntimeLoop,
   catalog = threadCatalogLayer(database),
@@ -52,7 +52,7 @@ export const makeThreadEnvironment = <E>(
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
-    const watches = yield* makeThreadWatches(database, sessions.check, watchEvents)
+    const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
     const delegates = Context.merge(
@@ -126,7 +126,7 @@ export const makeThreadEnvironment = <E>(
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(
           Effect.andThen(watches.restart(ids)),
-          Effect.andThen(Effect.sync(() => ids.forEach(watchEvents.settled))),
+          Effect.andThen(Effect.sync(() => ids.forEach(watchHost.settled))),
         ),
     }
   })

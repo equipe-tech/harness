@@ -10,8 +10,10 @@ import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { WatchReport } from '@harness/contracts/thread-watch'
-import type { CommandSessions } from '@harness/tools/command-sessions'
-import { Clock, Deferred, Effect, Exit, Queue, Scope, Stream } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { CommandSessions } from '@harness/tools/command-sessions'
+import { Clock, Deferred, Effect, Exit, Option, Queue, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -21,6 +23,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import {
   failure,
   pollUntil,
@@ -30,8 +33,8 @@ import {
   startedInput,
   threadProject,
 } from './scenario.test-utils.ts'
-import { savedEvents } from './thread-attempt.ts'
-import { makeThreadWatches } from './thread-watches.ts'
+import { savedEvents, storedThread } from './thread-attempt.ts'
+import { makeThreadWatches, verifyCheckout } from './thread-watches.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const startWatch = (command: string) => () =>
@@ -201,6 +204,80 @@ test('rejects a check with invalid syntax without saving a watch', () =>
     }),
   ))
 
+const seedRun = Effect.gen(function* () {
+  const project = yield* threadProject
+  const runId = RunId.make('origin')
+
+  yield* Effect.flatMap(ThreadStore, (store) =>
+    store.appendBatch(project.id, startedInput(InputId.make('first'), runId)),
+  ).pipe(Effect.provide(ThreadStore.sqlite(project.database)))
+
+  const start = (watches: Effect.Success<ReturnType<typeof makeThreadWatches>>, command: string) =>
+    watches.service.start(
+      { action: 'start', kind: 'check', name: 'Release', command, timeout: 600 },
+      {
+        threadId: project.id,
+        runId,
+        toolCallId: ToolCallId.make('call'),
+        workingDirectory: project.cwd,
+      },
+    )
+
+  return { ...project, runId, start }
+})
+
+test('never runs a check in a directory that replaced the saved checkout', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, fs, start } = yield* seedRun
+      const sessions = yield* CommandSessions
+
+      const watches = yield* makeThreadWatches(database, sessions.check, {
+        settled: () => undefined,
+        changed: () => undefined,
+        verify: () => Effect.fail(new WorkspaceError({ reason: 'WorktreeConflict' })),
+      })
+
+      const watch = yield* start(watches, 'touch checked')
+
+      const last = yield* pollUntil(
+        watches.service.output(id, watch.id),
+        (check) => check?.output !== '',
+      ).pipe(Effect.timeout('5 seconds'))
+
+      expect(last).toEqual({
+        state: 'active',
+        output: 'The saved checkout cannot be used (WorktreeConflict).',
+      })
+
+      expect(yield* fs.exists(join(cwd, 'checked'))).toBe(false)
+    }).pipe(Effect.provide(CommandSessions.layer)),
+  ))
+
+test('refuses the saved checkout after another directory takes its place', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, fs, directory } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const recovery = yield* makeCheckoutRecovery(yield* ThreadCatalog, fs, () => directory)
+        const thread = Option.getOrThrow(yield* storedThread(database, id))
+
+        yield* recovery.ensure({ ...thread, id })
+
+        yield* verifyCheckout(database, recovery, id)
+
+        yield* fs.rename(cwd, join(directory, 'moved'))
+
+        yield* fs.makeDirectory(cwd)
+
+        const replaced = yield* Effect.result(verifyCheckout(database, recovery, id))
+
+        expect(failure(replaced)).toMatchObject({ reason: 'WorktreeConflict' })
+      }).pipe(Effect.provide(threadCatalogLayer(database)))
+    }),
+  ))
+
 const outcomes = [
   { name: 'exit 100 ends at once', results: [1, 100], result: 'failed', checks: [0, 60] },
   {
@@ -246,9 +323,9 @@ for (const { name, results, result, checks, timeout = 150 } of outcomes) {
         const settled = yield* Deferred.make<ThreadId>()
         let count = 0
 
-        const check: CommandSessions['Service']['check'] = (_, __, syntaxOnly) =>
+        const check: CommandSessions['Service']['check'] = (_, __, options) =>
           Effect.gen(function* () {
-            if (syntaxOnly) {
+            if (options?.syntaxOnly) {
               return { exitCode: 0, output: '' }
             }
 
@@ -264,6 +341,7 @@ for (const { name, results, result, checks, timeout = 150 } of outcomes) {
         const watches = yield* makeThreadWatches(database, check, {
           settled: (thread) => Deferred.doneUnsafe(settled, Effect.succeed(thread)),
           changed: () => undefined,
+          verify: () => Effect.void,
         })
 
         yield* watches.service.start(

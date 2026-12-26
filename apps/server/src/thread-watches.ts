@@ -6,11 +6,17 @@ import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadWatch, WatchOutcome } from '@harness/contracts/thread-watch'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { ThreadWatches } from '@harness/tools/watch-tool'
 import type { ActiveWatch } from '@harness/tools/watch-tool'
 import { Clock, Effect, FiberMap, FiberSet, Option, Schedule, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
+
+import { storedThread } from './thread-attempt.ts'
+import type { WorktreeReclaim } from './worktree-reclaim.ts'
+
+type CheckoutRecovery = WorktreeReclaim['Service']['recovery']
 
 const second = 1000
 const checkTimeout = 60 * second
@@ -25,9 +31,10 @@ type CheckOutcome = { readonly exitCode?: number; readonly output: string }
 
 type Active = PendingWatch & { last?: CheckOutcome & { readonly at: number } }
 
-export type WatchEvents = {
+export type WatchHost = {
   readonly settled: (thread: ThreadId) => void
   readonly changed: (thread: ThreadId) => void
+  readonly verify: (thread: ThreadId) => Effect.Effect<void, WorkspaceError>
 }
 
 type Listener = (thread: ThreadId, id: number) => void
@@ -133,9 +140,34 @@ const endedWatch = (database: string, thread: ThreadId, id: number) =>
     Effect.mapError(() => new ToolFailure({ message: 'Could not read the watch.' })),
   )
 
+export const verifyCheckout = (
+  database: string,
+  recovery: Pick<CheckoutRecovery, 'inspect'>,
+  id: ThreadId,
+) =>
+  Effect.gen(function* () {
+    const thread = yield* storedThread(database, id)
+
+    if (Option.isNone(thread)) {
+      return yield* new WorkspaceError({ reason: 'NotFound' })
+    }
+
+    const { failure } = yield* recovery.inspect({ ...thread.value, id })
+
+    if (failure !== null) {
+      return yield* new WorkspaceError({ reason: failure })
+    }
+  })
+
+const verified = (host: WatchHost, thread: ThreadId) =>
+  Effect.mapError(
+    host.verify(thread),
+    ({ reason }) => new ToolFailure({ message: `The saved checkout cannot be used (${reason}).` }),
+  )
+
 const unsaved = () => new ToolFailure({ message: 'Could not save the watch.' })
 
-export const makeThreadWatches = (database: string, check: Check, events: WatchEvents) =>
+export const makeThreadWatches = (database: string, check: Check, host: WatchHost) =>
   Effect.gen(function* () {
     const polls = yield* FiberMap.make<number>()
     const fork = yield* FiberSet.makeRuntime()
@@ -157,8 +189,8 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
       }
     }
 
-    const runOnce = (command: string, cwd: string) =>
-      check(command, cwd).pipe(
+    const runOnce = ({ threadId, watch, cwd }: PendingWatch) =>
+      check(watch.target.command, cwd, { verify: verified(host, threadId) }).pipe(
         Effect.timeoutOption(checkTimeout),
         Effect.map(
           Option.getOrElse((): CheckOutcome => ({
@@ -179,8 +211,8 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
           return forget(thread, id)
         }
 
-        const { watch, cwd } = found.value
-        const last = yield* runOnce(watch.target.command, cwd)
+        const { watch } = found.value
+        const last = yield* runOnce(found.value)
         const now = yield* Clock.currentTimeMillis
 
         failures = isBroken(last) ? failures + 1 : 0
@@ -192,7 +224,7 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
 
           forget(thread, id)
 
-          return events.settled(thread)
+          return host.settled(thread)
         }
 
         active.set(id, { ...found.value, last: { ...last, at: now } })
@@ -226,7 +258,7 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
       { threadId, runId, workingDirectory },
     ) {
       const { command, name, kind, interval = defaultInterval, timeout } = request
-      const syntax = yield* check(command, workingDirectory, true)
+      const syntax = yield* check(command, workingDirectory, { syntaxOnly: true })
 
       if (syntax.exitCode !== 0) {
         return yield* new ToolFailure({ message: `Invalid check command: ${syntax.output}` })
@@ -273,7 +305,7 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
 
           forget(thread, id)
 
-          events.changed(thread)
+          host.changed(thread)
         }
 
         return cancelled

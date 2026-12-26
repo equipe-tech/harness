@@ -260,7 +260,7 @@ const turnServices = (
         database,
         providers,
         observe,
-        { settled: () => undefined, changed: () => undefined },
+        { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
         home,
         loop,
       ),

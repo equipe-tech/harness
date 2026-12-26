@@ -7,6 +7,11 @@ import type { CommandProcess } from './command-process.ts'
 
 const outputLimit = 2000
 
+export type CheckOptions = {
+  readonly syntaxOnly?: boolean
+  readonly verify?: Effect.Effect<void, ToolFailure>
+}
+
 export type CheckResult = { readonly exitCode: number; readonly output: string }
 
 export const runCheck = (
