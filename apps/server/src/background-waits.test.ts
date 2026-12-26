@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
@@ -377,6 +378,26 @@ test('a paused run learns about the lost command when the user continues it', ()
       expect(tagged(events, 'InputQueued').filter(({ background }) => background)).toEqual([])
       expect(yield* savedRows(database, id)).toEqual([])
       expect(provider.requests).toHaveLength(1)
+    }),
+  ))
+
+test('repairing the event trigger keeps the saved waits', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* append(database, id, waitedDeploy)
+
+      using external = new Database(database)
+
+      external.run('DROP TRIGGER background_waits_track')
+
+      yield* append(database, id, [opened(deploy + 1, 'Smoke tests', 'resume')])
+
+      expect(yield* savedRows(database, id)).toMatchObject([
+        { name: 'Deploy' },
+        { name: 'Smoke tests' },
+      ])
     }),
   ))
 

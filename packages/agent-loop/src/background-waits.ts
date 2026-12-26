@@ -48,32 +48,33 @@ const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
     END;
   END`
 
-const definitions = [tableSql, triggerSql]
-
-export const backgroundWaitsReady = (sql: SqlClient.SqlClient) =>
+const savedDefinitions = (sql: SqlClient.SqlClient) =>
   Effect.map(
     sql<{ readonly definition: string }>`
       SELECT sql AS definition FROM sqlite_schema WHERE tbl_name IN (${table}, 'thread_events')
         AND name IN (${table}, ${`${table}_track`})
     `,
-    (rows) => {
-      const saved = new Set(rows.map(({ definition }) => definition))
+    (rows) => new Set(rows.map(({ definition }) => definition)),
+  )
 
-      return definitions.every((definition) => saved.has(definition))
-    },
+export const backgroundWaitsReady = (sql: SqlClient.SqlClient) =>
+  Effect.map(savedDefinitions(sql), (saved) =>
+    [tableSql, triggerSql].every((definition) => saved.has(definition)),
   )
 
 export const installBackgroundWaits = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  if (yield* backgroundWaitsReady(sql)) {
-    return
+  const saved = yield* savedDefinitions(sql)
+
+  if (!saved.has(tableSql)) {
+    yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`)
+
+    yield* sql.unsafe(tableSql)
   }
 
-  yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
+  if (!saved.has(triggerSql)) {
+    yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
 
-  yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`)
-
-  for (const definition of definitions) {
-    yield* sql.unsafe(definition)
+    yield* sql.unsafe(triggerSql)
   }
 })
 
