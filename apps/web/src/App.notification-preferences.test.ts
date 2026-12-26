@@ -8,6 +8,39 @@ import { AppNoDeps } from './App.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { defaultPreferences, SavePreferences } from './settings/preferences.ts'
 
+test('a remote completion mute takes effect during an unrelated save but not over a local reversal', () => {
+  const story = Story.start(AppNoDeps, {
+    selected: null,
+    initialPreferences: defaultPreferences,
+  }).keepPending('workspace')
+
+  const mute = AppMessage.SyncedNotifications({
+    notifications: {
+      inAppNotifications: false,
+      systemNotifications: false,
+      attentionOnly: true,
+      notificationContent: 'Private',
+      completionSound: 'None',
+    },
+  })
+
+  const wide = { ...defaultPreferences, chatWidth: 'Wide' } as const
+
+  story
+    .send(AppMessage.ChangedPreferences({ preferences: wide }))
+    .keepPending(SavePreferences)
+    .subscription('pending-notification-preferences', mute)
+
+  expect(story.model.preferences).toMatchObject({ chatWidth: 'Wide', attentionOnly: true })
+
+  story
+    .send(AppMessage.ChangedPreferences({ preferences: wide }))
+    .resolve(SavePreferences, Component.noop)
+    .send(mute)
+
+  expect(story.model.preferences.attentionOnly).toBe(false)
+})
+
 test('a late storage update cannot undo a local privacy edit while its save is queued', () => {
   const story = Story.start(AppNoDeps, {
     selected: null,

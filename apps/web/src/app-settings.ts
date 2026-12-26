@@ -2,6 +2,7 @@ import { Equal, Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
+import { AppDef } from './app-definition.ts'
 import { sidebarToggle } from './app-sheet-header.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -31,6 +32,7 @@ import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
 import {
   ApplyTheme,
+  notificationPreferences,
   SavePreferences,
   savePreferences,
   themeSettings,
@@ -88,20 +90,60 @@ export const pickedSettingsArea = (model: AppModel, area: SettingsArea) => ({
   panelOpen: false,
 })
 
-export const savedPreferences = (previous: Preferences, next: Preferences) => [
-  savePreferences(previous, next).pipe(
-    Command.match({
-      onSuccess: () => AppMessage.SettledPreferences({ saved: true }),
-      onFailure: () => AppMessage.SettledPreferences({ saved: false }),
+export const preferenceUpdates = {
+  ChangedPreferences: AppDef.update('ChangedPreferences', ($, { preferences }) => {
+    const previous = $.model.preferences
+    const editedAttention = previous.attentionOnly !== preferences.attentionOnly
+
+    return $.evolve({
+      preferences,
+      pendingPreferenceSaves: (count) => count + 1,
+      pendingAttentionSaves: (count) => count + Number(editedAttention),
+    }).run(
+      savePreferences(previous, preferences).pipe(
+        Command.match({
+          onSuccess: () => AppMessage.SettledPreferences({ saved: true, editedAttention }),
+          onFailure: () => AppMessage.SettledPreferences({ saved: false, editedAttention }),
+        }),
+      ),
+      ...(previous.systemNotifications && !preferences.systemNotifications
+        ? [Command.interrupt(AnnounceQuota)]
+        : []),
+      ...(Equal.equals(themeSettings(previous), themeSettings(preferences))
+        ? []
+        : [ApplyTheme.make(themeSettings(preferences)).pipe(Command.asNoop)]),
+    )
+  }),
+  SettledPreferences: AppDef.update('SettledPreferences', ($, { saved, editedAttention }) =>
+    $.evolve({
+      preferencesSaved: saved,
+      pendingPreferenceSaves: (count) => count - 1,
+      pendingAttentionSaves: (count) => count - Number(editedAttention),
     }),
   ),
-  ...(previous.systemNotifications && !next.systemNotifications
-    ? [Command.interrupt(AnnounceQuota)]
-    : []),
-  ...(Equal.equals(themeSettings(previous), themeSettings(next))
-    ? []
-    : [ApplyTheme.make(themeSettings(next)).pipe(Command.asNoop)]),
-]
+  SyncedNotifications: AppDef.update('SyncedNotifications', ($, { notifications }) => {
+    const { preferences, pendingPreferenceSaves, pendingAttentionSaves } = $.model
+
+    if (pendingPreferenceSaves > 0) {
+      return pendingAttentionSaves > 0 || preferences.attentionOnly === notifications.attentionOnly
+        ? $.model
+        : $.evolve({ preferences: { ...preferences, attentionOnly: notifications.attentionOnly } })
+    }
+
+    if (Equal.equals(notificationPreferences(preferences), notifications)) {
+      return $.model
+    }
+
+    return $.evolve({ preferences: { ...preferences, ...notifications } }).run(
+      ...(preferences.systemNotifications && !notifications.systemNotifications
+        ? [Command.interrupt(AnnounceQuota)]
+        : []),
+      ...(preferences.completionSound !== 'None' && notifications.completionSound === 'None'
+        ? [PlayCompletionSound.make({ sound: 'None' }).pipe(Command.asNoop)]
+        : []),
+    )
+  }),
+}
 
 export const quotaObservationSubscription = Subscription.make(
   'quota-observations',
