@@ -312,3 +312,33 @@ test('a run parked on its last worker call is read again once and then keeps its
   expect(ended?.status).toBe('Idle')
   expect(ended?.evidence).toBeUndefined()
 })
+
+test('a run that ends between the two activity reads shows the wait of the second read', () => {
+  const running = activityRow({ _tag: 'InputAccepted', inputId: 'input', runId: 'run' })
+
+  const waiting = {
+    ...activityRow(
+      { _tag: 'InputAccepted', inputId: 'input', runId: 'run' },
+      { _tag: 'RunEnded', runId: 'run' },
+    ),
+    waits: ['Deploy'] as const,
+  }
+
+  const found = Effect.runSync(
+    resolveActiveRows(
+      [{ id: local, readSequence: 0 }],
+      [running],
+      () => Effect.succeed(waiting),
+      () => Effect.succeed(false),
+      ({ waits }, history, live) =>
+        Effect.succeed({ status: projectThreadStatus(history, 0, live, waits) }),
+      () => false,
+    ),
+  )
+
+  expect(found.get(local)).toMatchObject({
+    status: 'Running',
+    waitingFor: ['Deploy'],
+    alert: null,
+  })
+})

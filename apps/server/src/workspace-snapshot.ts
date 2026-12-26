@@ -94,6 +94,7 @@ export const resolveActiveRows = <R, E>(
 
         const liveBefore = yield* isLive(row.id)
         const current = yield* findEventActivity(row.id)
+        const refreshed = { ...target, waits: current.waits ?? null }
 
         const latest =
           current.runEvents === row.runEvents
@@ -102,7 +103,11 @@ export const resolveActiveRows = <R, E>(
 
         const evidence = saved.status === 'Running' && latest === history ? 'History' : undefined
 
-        return activityOf(current, (yield* statusOf(target, latest, liveBefore)).status, evidence)
+        return activityOf(
+          current,
+          (yield* statusOf(refreshed, latest, liveBefore)).status,
+          evidence,
+        )
       }).pipe(
         Effect.orElseSucceed(() =>
           activityOf(row, { status: 'Failed', alert: null, runStartedAt: null }),
