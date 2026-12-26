@@ -11,7 +11,12 @@ import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { directoryRows } from './coordination-directory.ts'
-import { invalidMembers as invalid, requireMembers } from './group-members.ts'
+import {
+  confirmsMembers,
+  invalidMembers as invalid,
+  placementGroup,
+  requireMembers,
+} from './group-members.ts'
 import { storedProjects } from './saved-projects.ts'
 import { assignGroup, groupMetadata, healGroups, readGroups } from './thread-groups.ts'
 
@@ -106,7 +111,7 @@ const selectedThreads = Effect.fnUntraced(function* (
 
 const existingGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  { project, group, action, name, expectedName, threads }: typeof GroupThreads.Type,
+  { project, group, action, name, expectedName, threads = [] }: typeof GroupThreads.Type,
 ) {
   const [found] = group ? yield* readGroups(sql, project, group) : []
 
@@ -115,12 +120,9 @@ const existingGroup = Effect.fnUntraced(function* (
   }
 
   if (action === 'ungroup') {
-    const confirmed = new Set(threads)
-
     if (
       (name !== undefined && name !== found.metadata.name) ||
-      confirmed.size !== found.threads.length ||
-      !found.threads.every((id) => confirmed.has(id))
+      !(yield* confirmsMembers(sql, project, found.metadata.id, found.threads, threads))
     ) {
       return yield* invalid()
     }
@@ -326,5 +328,7 @@ export const makeCoordination = (database: string) => {
     started: (source: ThreadId, target: ThreadId) =>
       write((sql) => recordStart(sql, source, target)),
     access: (source: ThreadId, target?: ThreadId) => read((sql) => access(sql, source, target)),
+    checkGroup: (project: string, group: string) =>
+      read((sql) => Effect.asVoid(placementGroup(sql, project, group))),
   }
 }

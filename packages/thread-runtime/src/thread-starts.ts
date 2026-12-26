@@ -5,9 +5,9 @@ import type { SqlClient } from 'effect/sql'
 import { SqlSchema } from 'effect/sql'
 
 import { makeCoordination } from './coordination.ts'
+import { placementGroup } from './group-members.ts'
 import type { storedProjects } from './saved-projects.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
-import { placementGroup } from './thread-placement.ts'
 
 const Start = Schema.Struct({ id: ThreadId, request: Schema.fromJsonString(CreateThread) })
 const sameRequest = Schema.toEquivalence(CreateThread)

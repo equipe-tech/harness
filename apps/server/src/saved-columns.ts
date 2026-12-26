@@ -1,3 +1,4 @@
+import { threadStartGroupSql } from '@harness/agent-loop/thread-start-group'
 import { workspaceWaitIndex } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -48,7 +49,10 @@ export const savedColumns = (
   return {
     project,
     ...projectFields(project),
-    start: projectFields(sql`json_extract(s.request, '$.project')`),
+    start: {
+      ...projectFields(sql`json_extract(s.request, '$.project')`),
+      threadGroup: saved(tables.threads && tables.groups, threadStartGroupSql),
+    },
     resume: tables.resumes
       ? sql`(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)`
       : unset,

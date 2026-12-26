@@ -129,7 +129,7 @@ const threadQueries = (
     execute: (ids) => sql`
       SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
         s.revision,
-        ${columns.start.projectName} AS projectName
+        ${columns.start.projectName} AS projectName, ${columns.start.threadGroup} AS threadGroup
       FROM thread_starts s WHERE ${ids === undefined ? columns.start.listed : sql`s.id IN ${sql.in(ids)}`}
     `,
   })

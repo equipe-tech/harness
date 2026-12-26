@@ -6,11 +6,7 @@ import {
   ProjectChoice,
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import type {
-  NewChat as NewChatData,
-  ProjectCheckout,
-  ThreadSummary,
-} from '@harness/contracts/workspace-rpc'
+import type { NewChat as NewChatData, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 import { Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { UiSchema } from 'effect/ui'
@@ -43,7 +39,7 @@ import type { ChosenModel } from './model-settings.ts'
 import { checkoutChoice, currentCheckout } from './new-chat-checkout.ts'
 import { NewChatDraft, WorktreeName } from './new-chat-draft.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
-import { selectableThread } from './sidebar-selection.ts'
+import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
 import { currentWorkspace } from './workspace-connection.ts'
@@ -213,16 +209,6 @@ type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, Wor
 
 export const confirmedThreads = (workspace: WorkspaceResult) =>
   currentWorkspace(workspace)?.value.threads
-
-export const currentGroup = (
-  threads: ReadonlyArray<ThreadSummary>,
-  project: string | null,
-  group: string,
-) =>
-  threads.find(
-    (thread) =>
-      thread.project === project && thread.group?.id === group && selectableThread(thread),
-  )?.group
 
 export const groupTarget = (
   model: NewChatModel,

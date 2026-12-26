@@ -52,6 +52,12 @@ export const StartThread = Schema.Struct({
       description: 'Name of the new branch. Omit it for an automatic name.',
     }),
   ),
+  group: Schema.optionalKey(
+    ThreadGroup.fields.id.annotate({
+      description:
+        'Create the thread in this existing group from tools.threads. Omit to share the group of this thread.',
+    }),
+  ),
   model: Schema.optionalKey(Schema.NonEmptyString),
   thinking: Schema.optionalKey(Schema.Literals(thinkingLevels)),
   speed: Schema.optionalKey(Schema.Literals(speeds)),

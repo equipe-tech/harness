@@ -292,3 +292,85 @@ test('revoking contact while a target is busy blocks queued delivery and notific
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }),
   ))
+
+const groupedStart = (id: string, group: string) =>
+  toolCall('start_thread', id, {
+    title: 'Contract check',
+    task: 'Test',
+    checkout: 'current',
+    group,
+  })
+
+test('starts a thread directly in the requested group and refuses an unknown one before recording it', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target: peer, policy, project } = yield* projectPair
+
+      const { groups } = yield* policy.group({
+        project,
+        action: 'create',
+        threads: [peer],
+        name: 'Client',
+      })
+
+      const group = groups[0]?.id ?? 'missing'
+
+      const calls: Array<ModelRequest> = []
+
+      const route = (request: ModelRequest) => {
+        if (request.threadId !== source) {
+          return Stream.make(assistantText('Verified.'), responseEnded())
+        }
+
+        calls.push(request)
+
+        if (calls.length === 1) {
+          return Stream.make(
+            groupedStart('unknown', 'missing'),
+            groupedStart('grouped', group),
+            responseEnded('ToolUse'),
+          )
+        }
+
+        return calls.length === 2
+          ? Stream.make(
+              toolCall('wait_thread', 'join', {
+                request: receipt(completed(request, 'grouped')).request,
+              }),
+              responseEnded('ToolUse'),
+            )
+          : Stream.make(assistantText('Done.'), responseEnded())
+      }
+
+      const provider = scriptedProvider(Array.from({ length: 4 }, () => route))
+      const { execution, store } = yield* requestServer(database, directory, provider)
+
+      yield* execution.submit({
+        id: source,
+        inputId: InputId.make('start'),
+        text: 'Create a thread in the Client group.',
+      })
+
+      const history = yield* pollUntil(store.read(source), (events) =>
+        events.some((event) => event._tag === 'RunEnded'),
+      )
+
+      const [, replies] = calls
+
+      if (!replies) {
+        return yield* Effect.die('Missing tool replies')
+      }
+
+      const { thread } = receipt(completed(replies, 'grouped'))
+
+      expect(resultOf(replies, 'unknown')?.outcome).toMatchObject({ _tag: 'Failed' })
+
+      expect(
+        history.flatMap((event) => (event._tag === 'ThreadRequested' ? [event.target] : [])),
+      ).toEqual([thread])
+
+      expect((yield* policy.get(project)).groups).toEqual([
+        { id: group, name: 'Client', threads: [peer, thread].toSorted() },
+      ])
+    }),
+  ))

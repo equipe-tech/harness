@@ -54,6 +54,7 @@ const invalid = () =>
 
 const create = Effect.fnUntraced(function* (
   database: string,
+  policy: Policy,
   source: ThreadId,
   project: string,
   inputId: InputId,
@@ -76,6 +77,21 @@ const create = Effect.fnUntraced(function* (
   }
 
   const thread = found.value
+  const { group } = input
+
+  if (group !== undefined) {
+    yield* policy.checkGroup(project, group).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason === 'InvalidSettings',
+        () =>
+          Effect.fail(
+            new ToolFailure({
+              message: 'Unknown thread group. Use a group ID from tools.threads.',
+            }),
+          ),
+      ),
+    )
+  }
 
   const request = yield* Schema.decodeUnknownEffect(CreateThread)({
     inputId,
@@ -85,6 +101,7 @@ const create = Effect.fnUntraced(function* (
     model: input.model ?? thread.model,
     thinking: input.thinking ?? thread.thinking,
     speed: input.speed ?? thread.speed,
+    ...(group !== undefined && { group }),
   }).pipe(Effect.mapError(invalid))
 
   return {
@@ -125,7 +142,7 @@ export const planRequest = Effect.fnUntraced(function* (
 
   const details =
     name === 'start_thread'
-      ? yield* create(database, source, project, request, args, check)
+      ? yield* create(database, policy, source, project, request, args, check)
       : yield* message(policy, source, request, args)
 
   return {

@@ -1,14 +1,16 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
 import { watchThread } from './thread-watch.ts'
+import { makeTimelineBases } from './timeline-bases.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { placement } from './worktree-placement.fixture.ts'
 
@@ -71,13 +73,39 @@ test('places a reserved chat in the renamed group and never undoes a later ungro
       const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
       const { coordination, project, group, source, id, create, conflict } = pending
 
-      expect((yield* pending.detail).startup?.request.group).toBe(group)
+      const workers = yield* Layer.build(
+        localWorkspace(pending.database, pending.authority).pipe(
+          Layer.provide(threadDatabaseWorkers(pending.database)),
+        ),
+      )
+
+      const readers = [pending.reader, Context.get(workers, WorkspaceReader)]
+
+      const listed = Effect.forEach(readers, (reader) =>
+        Effect.map(
+          reader.readWorkspace(),
+          ({ threads }) => threads.find((thread) => thread.id === id)?.group,
+        ),
+      )
+
+      const original = { id: group, name: 'API' }
+
+      expect(yield* pending.detail).toMatchObject({
+        starting: true,
+        group: original,
+        startup: { request: { group } },
+      })
+
+      expect(yield* listed).toEqual([original, original])
       expect(yield* create).toBe(id)
       expect((yield* conflict).reason).toBe('InvalidInput')
 
       yield* coordination.group({ action: 'rename', project, group, name: 'Server', icon: 'bolt' })
 
-      expect((yield* pending.finish).group).toEqual({ id: group, name: 'Server', icon: 'bolt' })
+      const renamed = { id: group, name: 'Server', icon: 'bolt' } as const
+
+      expect(yield* listed).toEqual([renamed, renamed])
+      expect((yield* pending.finish).group).toEqual(renamed)
 
       yield* Stream.runDrain(pending.execution.follow({ id, after: 0, resume: false }))
 
@@ -98,6 +126,74 @@ test('places a reserved chat in the renamed group and never undoes a later ungro
       expect(yield* create).toBe(id)
       expect((yield* pending.detail).archivedAt).toBeNumber()
       expect(pending.provider.requests.map(({ threadId }) => threadId)).toEqual([id])
+    }),
+  ))
+
+test('an open reserved chat shows a group rename without waiting for the database check', () =>
+  run(
+    Effect.gen(function* () {
+      const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
+      const { coordination, execution, project, group, id, reader } = pending
+
+      yield* Effect.gen(function* () {
+        const pull = yield* Stream.toPull(
+          watchThread(reader, execution, id, { metadata: true, patches: makeTimelineBases() }),
+        )
+
+        expect(yield* pull).toMatchObject([
+          {
+            _tag: 'Detail',
+            thread: { id, starting: true, sequence: 0, group: { id: group, name: 'API' } },
+          },
+        ])
+
+        yield* coordination.group({
+          action: 'rename',
+          project,
+          group,
+          name: 'Server',
+          icon: 'bolt',
+        })
+
+        execution.changes.publishGroups()
+
+        expect(yield* pull).toMatchObject([
+          {
+            _tag: 'Patch',
+            from: 0,
+            thread: {
+              id,
+              starting: true,
+              sequence: 0,
+              group: { id: group, name: 'Server', icon: 'bolt' },
+            },
+            timeline: [],
+          },
+        ])
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
+
+      yield* pending.finish
+    }),
+  ))
+
+test('ungroup accepts a confirmed reservation but not a thread the group never had', () =>
+  run(
+    Effect.gen(function* () {
+      const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
+      const { coordination, project, group, source, id, selection } = pending
+      const ungroup = { ...selection, action: 'ungroup', group } as const
+      const stranger = ThreadId.make('stranger')
+
+      const refused = yield* Effect.flip(
+        coordination.group({ ...ungroup, threads: [source, id, stranger] }),
+      )
+
+      expect(refused.reason).toBe('InvalidSettings')
+
+      expect((yield* coordination.group({ ...ungroup, threads: [source, id] })).groups).toEqual([])
+
+      expect((yield* pending.finish).startup?.failure).toBe('InvalidSettings')
+      expect((yield* coordination.get(project)).groups).toEqual([])
     }),
   ))
 
@@ -235,6 +331,13 @@ test('a failed placement cannot qualify a group but can resume when a member ret
       yield* threads.starts.settle(id, 'Unavailable')
 
       yield* archive.archive(source)
+
+      expect(yield* scenario.reader.GetThread({ id })).toMatchObject({
+        id,
+        starting: true,
+        status: 'Failed',
+        group: { id: group, name: 'API' },
+      })
 
       const other = creation.create({ ...request, inputId: InputId.make('other') })
 

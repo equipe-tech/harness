@@ -6,6 +6,16 @@ import { Schema } from 'effect'
 
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 
+export const currentGroup = (
+  threads: ReadonlyArray<ThreadSummary>,
+  project: string | null,
+  group: string,
+) =>
+  threads.find(
+    (thread) =>
+      thread.project === project && thread.group?.id === group && selectableThread(thread),
+  )?.group
+
 export const completedGroupIds = (
   completed: ReadonlyArray<ThreadSummary>,
   project: string,

@@ -4,9 +4,10 @@ import { join } from 'node:path'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { confirmWorkspaceFrame } from '@harness/contracts/workspace-sync'
 import type { WireWorkspace } from '@harness/contracts/workspace-sync'
+import { makeCoordination } from '@harness/thread-runtime/coordination'
 import {
   ThreadCatalog,
   threadCatalogLayer,
@@ -122,6 +123,58 @@ test('journal replay proves lifecycle-only edits and advances on non-run events'
 
           expect(append.sync?._tag).toBe('Delta')
           expect(append.threads).toMatchObject([{ id: 'two', lifecycle, lifecycleSequence: 8 }])
+        }),
+      )
+    }),
+  ))
+
+test('journal replay carries a group rename to a chat that is still starting in that group', () =>
+  run(
+    Effect.gen(function* () {
+      const { file } = yield* fixture
+
+      yield* withDatabase(
+        file,
+        Effect.gen(function* () {
+          const catalog = yield* ThreadCatalog
+          const coordination = makeCoordination(file)
+          const project = '/project'
+          const threads = [ThreadId.make('one')]
+
+          const { groups } = yield* coordination.group({
+            project,
+            action: 'create',
+            name: 'API',
+            threads,
+          })
+
+          const group = groups[0]?.id ?? 'missing'
+
+          const { id } = yield* catalog.starts
+            .reserve({
+              inputId: InputId.make('start'),
+              text: 'Fix login',
+              project,
+              group,
+              checkout: { _tag: 'Current' },
+              model: 'gpt-6.2-sol',
+              thinking: 'medium',
+              speed: 'standard',
+            })
+            .pipe(Effect.filterOrFail((result) => result._tag === 'Start'))
+
+          const watch = yield* subscribe
+          const initial = yield* watch()
+          const held = yield* confirmWorkspaceFrame(undefined, initial, false)
+
+          yield* coordination.group({ project, action: 'rename', group, name: 'Server' })
+
+          const renamed = yield* watch(header(initial))
+          const recovered = yield* confirmWorkspaceFrame(held, renamed, true)
+          const starting = recovered?.workspace.threads.find((thread) => thread.id === id)
+
+          expect(renamed.sync?._tag).toBe('Delta')
+          expect(starting).toMatchObject({ starting: true, group: { id: group, name: 'Server' } })
         }),
       )
     }),
