@@ -6,6 +6,7 @@ import type { PullRequestChange } from '@harness/contracts/pull-request-detail'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Exit, Fiber, Option, Result } from 'effect'
 
+import { comparisonOf } from './checkout-diff-source.ts'
 import { readCheckoutDiff } from './checkout-diff.ts'
 import { readGitRemotes, repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -102,10 +103,10 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
   const files = (subject: LinkChange) => reading(subject, github.files(subject.target))
 
   const checkoutFiles = Effect.fnUntraced(function* (id: ThreadId) {
-    const { cwd, head } = yield* sync.checkouts.checkout(id)
-    const observed = head?.repository && sync.repositories.find(head.repository)?.defaultBranch
+    const checkout = yield* sync.checkouts.checkout(id)
+    const { remote, observedDefault } = comparisonOf(checkout, sync)
 
-    return yield* readCheckoutDiff(cwd, head?.remote ?? null, observed ?? undefined).pipe(
+    return yield* readCheckoutDiff(checkout.cwd, remote, observedDefault).pipe(
       Effect.mapError(unavailable),
     )
   })

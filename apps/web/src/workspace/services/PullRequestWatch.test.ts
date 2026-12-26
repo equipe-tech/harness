@@ -6,7 +6,8 @@ import type { RpcMessage } from 'effect/rpc'
 import { TestClock } from 'effect/testing'
 
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
-import { PullRequestWatch, workspaceWatches } from './WorkspaceClient.ts'
+import { PullRequestWatch } from './PullRequestWatch.ts'
+import { workspaceWatches } from './WorkspaceClient.ts'
 
 const died = (requestId: string | number, defect: string): RpcMessage.FromServerEncoded => ({
   _tag: 'Exit',

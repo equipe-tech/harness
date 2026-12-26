@@ -31,6 +31,8 @@ export type DiffScope = {
   readonly page: PullRequestPage
   readonly split: boolean
   readonly live: boolean
+  readonly refreshing: boolean
+  readonly staleSelection: boolean
   readonly agent: boolean
   readonly posts: boolean
 }
@@ -63,7 +65,7 @@ const commentControls = <M>(
     h.button
       .class(buttonClass({}))
       .attrs({ type: 'button', 'aria-busy': `${sending}` })
-      .disabled(sending || !live || empty)
+      .disabled(sending || !live || empty || view.refreshing || view.staleSelection)
       .on('click', () => actions.submitted(id))
       .children(agent ? 'Send to agent' : 'Comment on GitHub'),
     h.button
@@ -101,6 +103,12 @@ export const lineComment = <M>(
       })
       .value(text)
       .on('input', ({ value }) => actions.edited(slot, value)),
+    view.staleSelection &&
+      h.p
+        .key('stale')
+        .class('environment-alert')
+        .attr('role', 'status')
+        .children('Changes updated. Select the lines again.'),
     change?.status === 'Failed' &&
       h.p.key('failed').class('environment-alert').attr('role', 'alert').children(change.detail),
     commentControls(h, view, text.trim() === '', actions),

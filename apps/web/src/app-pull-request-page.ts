@@ -9,6 +9,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { delivered, preparedDelivery } from './app-pull-request-agent.ts'
 import { writable } from './app-pull-request-link.ts'
+import { localPatch, selectionMatches } from './app-pull-request-queries.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
@@ -18,6 +19,7 @@ import { LineField, ListedRow, PullsTab, ReplyField } from './workspace/pull-req
 import {
   actionSlot,
   changeOf,
+  clearedDiffSelection,
   failedLine,
   lineSlot,
   markedViewed,
@@ -179,14 +181,28 @@ const clearedLine = ($: Update, slot: string, body: string) =>
   paged($, (page) => {
     const next = withoutText(withoutLineFailure(page, slot), slot, body.trim())
 
-    return currentLineSlot($) === slot ? { ...next, selection: null, alsoPost: false } : next
+    return currentLineSlot($) === slot ? { ...next, ...clearedDiffSelection } : next
   })
+
+const lineSubject = ($: Update, id: ThreadId) => {
+  const shown = shownOf($, id)
+
+  return {
+    shown,
+    slot: lineSlot(id, shown && pullRequestKey(shown.target)),
+    files: shown ? $.queries.diffFiles : $.queries.checkoutFiles,
+    current: selectionMatches($.model, id, $.queries, shown !== undefined),
+  }
+}
 
 const lineDraft = ($: Update, id: ThreadId) => {
   const { page } = $.model.pullRequests
-  const { diffFiles: files } = $.queries
-  const shown = shownOf($, id)
-  const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+  const { shown, slot, files, current } = lineSubject($, id)
+
+  if (!current) {
+    return undefined
+  }
+
   const body = page.texts[slot] ?? ''
 
   const ready =
@@ -397,14 +413,15 @@ export const pullRequestPageUpdates = {
     ),
   ),
   SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
-    const shown = shownOf($, id)
-    const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+    const { shown, slot, current } = lineSubject($, id)
+    const selectedPatch = shown ? null : localPatch($.model, id, $.queries.checkoutFiles, line.path)
 
     return sendingChange($.model.pullRequests.page, slot)
       ? $.model
       : paged($, (page) => ({
           ...withoutLineFailure(page, slot),
-          selection: selectedLines(page.selection, line),
+          selectedPatch,
+          selection: selectedLines(current ? page.selection : null, line),
         })).run(HtmlCommand.focus(LineField, () => Component.noop))
   }),
   ClearedDiffSelection: AppDef.update('ClearedDiffSelection', ($) => {
@@ -412,8 +429,7 @@ export const pullRequestPageUpdates = {
 
     return paged($, (page) => ({
       ...(slot === undefined ? page : withoutLineFailure(page, slot)),
-      selection: null,
-      alsoPost: false,
+      ...clearedDiffSelection,
     }))
   }),
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>

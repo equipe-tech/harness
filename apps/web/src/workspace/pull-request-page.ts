@@ -58,6 +58,13 @@ export const PullRequestPage = Schema.Struct({
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
+  selectedPatch: Schema.NullOr(
+    Schema.Struct({
+      id: ThreadId,
+      cwd: Schema.String,
+      patch: Schema.String,
+    }),
+  ),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
   focused: Schema.NullOr(Schema.String),
@@ -74,6 +81,12 @@ export const PullRequestPage = Schema.Struct({
 
 export type PullRequestPage = typeof PullRequestPage.Type
 
+export const clearedDiffSelection = {
+  selection: null,
+  selectedPatch: null,
+  alsoPost: false,
+}
+
 const unopenedPage = {
   popover: null,
   file: null,
@@ -82,8 +95,7 @@ const unopenedPage = {
   entries: {},
   collapsed: {},
   folders: {},
-  selection: null,
-  alsoPost: false,
+  ...clearedDiffSelection,
   reply: null,
   focused: null,
   checks: false,
