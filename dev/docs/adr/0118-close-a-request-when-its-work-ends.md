@@ -18,12 +18,12 @@ A request follows its bound run and every run that continues it after a [backgro
 
 ### Find the continuation
 
-1. A run that ends successfully records in `RunEnded.waits` the waits that the thread still holds. Each entry has the ID of the wait and the run that started it. The agent loop reads the rows immediately before it appends the event.
+1. A run that ends successfully records in `RunEnded.waits` the waits that the thread still holds. Each entry has the ID of the wait and the run that started it. The append commits only if the rows are still the ones that it records. Otherwise the agent loop reads them again. A cancelled wait and the end of the run therefore have one durable order.
 2. The request is held when at least one of these waits belongs to one of its runs. Waits of other runs do not count.
 3. The follow-up input of a wait already lists the IDs that it reports. The run that accepts an input with an ID of the request is the continuation. Neither order nor text decides it.
 4. The rule repeats for each continuation. The answer is that of the last run, and `targetRun` names it.
 
-If one follow-up reports the waits of two requests, both requests follow that run and get its answer.
+If one follow-up reports the waits of two requests, both requests follow that run and get its answer. The same applies to a wait that a run of the user left behind: the run that continues both gives one answer, and the sender gets it. From then on the request is shared, and its sender can no longer cancel it.
 
 ### Close a request without a continuation
 
@@ -34,6 +34,7 @@ If one follow-up reports the waits of two requests, both requests follow that ru
 | The wait ends while the latest run of the recipient has failed or was cancelled, so Harness does not continue it | `cancelled` |
 | A later run reads the result, stops the command or cancels the watch | `cancelled` |
 | The user sends a message and a run accepts it | `taken_over` |
+| The user answers a question of another run in the recipient | `taken_over` |
 | The recipient is archived or deleted, or collaboration is turned off | `unavailable` |
 | The continuation fails, pauses or is cancelled | That status |
 
@@ -51,7 +52,7 @@ An agent that stops its own command gives up the wait. The `stop` action now del
 
 ### Cancel and limit
 
-- `cancel_thread_request` during the wait stops the commands and cancels the watches that hold the request, under ownership of the recipient. Like every cancellation, it claims that ownership without waiting for it and changes nothing if the claim fails. It releases their rows, so the recipient is not continued. It changes nothing while another run owns the recipient, while a user message is queued, or when a follow-up is already saved.
+- `cancel_thread_request` during the wait stops the commands and cancels the watches that hold the request, under ownership of the recipient. Like every cancellation, it claims that ownership without waiting for it and changes nothing if the claim fails. One transaction checks the access of the sender and deletes the rows, so the recipient is not continued. Only then the commands and checks stop. It changes nothing for a shared request, because the wait or the run also belongs to other work. It also changes nothing while another run owns the recipient, while a user message is queued, or when a follow-up is already saved.
 - A held request keeps its slot in the limits of eight per sender and 32 per project. It is outstanding work, and a wait has a deadline or ends with its command. The sender can cancel the request to free the slot.
 - Wait cycles need no new rule. A run that the user did not start cannot wait for a thread, and a user run in the recipient closes the held request.
 
@@ -74,6 +75,10 @@ An agent that stops its own command gives up the wait. The `stop` action now del
 A sender can stay parked in `wait_thread` as long as the wait lasts, up to seven days for a watch. The run holds no provider, and the user can still stop it. With `notify` the sender ends its run instead.
 
 An open request still prevents the completion of both threads, now also during the wait. The user stops the command or cancels the watch first, or archives the recipient.
+
+A request that shares its work keeps its slot until that work ends, because one sender cannot stop it.
+
+A run that fails because the provider account changed now records the change and its end in one append. A history with only the change closes the request as `failed`.
 
 If the user cancels a watch while the run that started it is still active, the row is gone before the run ends. The request then closes with the answer of that run.
 

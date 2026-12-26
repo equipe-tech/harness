@@ -52,8 +52,11 @@ export const observeRequest = Effect.fnUntraced(function* (
 
 export type ObservedRequest = Effect.Success<ReturnType<typeof observeRequest>>
 
-const sameNames = (left: Progress['waitingFor'], right: Progress['waitingFor']) =>
-  JSON.stringify(left) === JSON.stringify(right)
+const sameProgress = (prior: ThreadEvent | undefined, next: Progress) =>
+  prior?._tag === 'ThreadRequestProgress' &&
+  prior.status === next.status &&
+  prior.targetRun === next.targetRun &&
+  JSON.stringify(prior.waitingFor) === JSON.stringify(next.waitingFor)
 
 export const nextProgress = (
   { request }: ThreadRequest,
@@ -64,21 +67,17 @@ export const nextProgress = (
     return undefined
   }
 
-  const status = state._tag === 'Running' && state.asking ? 'waiting' : 'running'
+  const next: Progress = {
+    _tag: 'ThreadRequestProgress',
+    request,
+    status: state._tag === 'Running' && state.asking ? 'waiting' : 'running',
+    targetRun: state.runId,
+    ...(waitingFor && { waitingFor }),
+  }
 
   const prior = history.findLast(
     (event) => event._tag === 'ThreadRequestProgress' && event.request === request,
   )
 
-  return prior?._tag === 'ThreadRequestProgress' &&
-    prior.status === status &&
-    sameNames(prior.waitingFor, waitingFor)
-    ? undefined
-    : {
-        _tag: 'ThreadRequestProgress',
-        request,
-        status,
-        targetRun: state.runId,
-        ...(waitingFor && { waitingFor }),
-      }
+  return sameProgress(prior, next) ? undefined : next
 }

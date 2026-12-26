@@ -28,6 +28,7 @@ export type AppendReceipt = {
 
 export type AppendGuard =
   | CoordinationGuard
+  | { readonly threadId: ThreadId; readonly waits: ReadonlyArray<number> }
   | {
       readonly threadId: ThreadId
       readonly after: number

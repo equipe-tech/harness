@@ -472,6 +472,10 @@ test('reports a request that a background wait holds open as running and names i
         { requests: [{ request, status: 'running', waitingFor: ['Deploy'] }] },
       ])
 
+      yield* store.acknowledgeWait(target, 1)
+
+      expect((yield* status).threads).toEqual([{ requests: [{ request, status: 'cancelled' }] }])
+
       const next = RunId.make('continuation')
 
       yield* store.appendBatch(target, [

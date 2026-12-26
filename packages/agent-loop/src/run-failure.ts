@@ -22,21 +22,26 @@ export const endOnFailure = Effect.fnUntraced(function* (
   runId: RunId,
   error: ProviderError,
 ) {
-  switch (error.reason) {
-    case 'AccountChanged':
-      yield* store.append(threadId, { _tag: 'ProviderAccountChanged', runId })
+  const accountChanged = error.reason === 'AccountChanged'
 
-      break
-    case 'BillingRestricted':
-    case 'OutputLimitReached':
-      break
-    default:
-      return false
+  if (
+    !accountChanged &&
+    error.reason !== 'BillingRestricted' &&
+    error.reason !== 'OutputLimitReached'
+  ) {
+    return false
   }
 
   const history = yield* store.readForRun(threadId)
 
-  yield* recordRunEnd(store, threadId, runId, history, recordedRunFailure(error))
+  yield* recordRunEnd(
+    store,
+    threadId,
+    runId,
+    history,
+    recordedRunFailure(error),
+    accountChanged ? [{ _tag: 'ProviderAccountChanged', runId }] : [],
+  )
 
   return true
 })

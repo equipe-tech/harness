@@ -189,7 +189,12 @@ const continuedBy = (id: number, runId = nextRun, inputId = nextInput) =>
 test('a run that ends to wait keeps the request open until the run that its own wait starts', () => {
   const history = [accepted, text('Waiting.'), held([1, targetRun], [2, targetRun])]
 
-  expect(collect(...history)).toEqual({ _tag: 'Held', runId: targetRun, waits: [1, 2] })
+  expect(collect(...history)).toEqual({
+    _tag: 'Held',
+    runId: targetRun,
+    waits: [1, 2],
+    shared: false,
+  })
 
   const other = admitted(InputId.make('peer'), otherRun, {
     origin: { thread: ThreadId.make('peer'), request: InputId.make('peer'), kind: 'Request' },
@@ -218,7 +223,12 @@ test('a run that ends to wait keeps the request open until the run that its own 
     { ...held([2, targetRun], [3, RunId.make('foreign')]), runId: nextRun },
   ]
 
-  expect(collect(...again)).toEqual({ _tag: 'Held', runId: nextRun, waits: [2] })
+  expect(collect(...again)).toEqual({
+    _tag: 'Held',
+    runId: nextRun,
+    waits: [2],
+    shared: false,
+  })
 
   const last = RunId.make('last')
 
@@ -231,6 +241,79 @@ test('a run that ends to wait keeps the request open until the run that its own 
       text('Later work', last),
     ),
   ).toEqual({ ...closed, targetRun: last, status: 'completed', answer: 'Shipped.' })
+})
+
+test('two requests follow the one run that reports the waits of both and stay marked as shared', () => {
+  const other = InputId.make('second')
+  const shared = RunId.make('shared')
+
+  const waiting = [
+    accepted,
+    held([1, targetRun]),
+    ...admitted(other, otherRun, {
+      origin: { thread: ThreadId.make('peer'), request: other, kind: 'Request' },
+    }),
+    { ...held([1, targetRun], [2, otherRun]), runId: otherRun },
+    ...admitted(nextInput, shared, {
+      background: [
+        { id: 2, status: 'completed' },
+        { id: 1, status: 'completed' },
+      ],
+    }),
+  ] as const
+
+  const finishing = [...waiting, text('Shipped.', shared), { ...ended, runId: shared }]
+  const holding = [...waiting, { ...held([3, shared]), runId: shared }]
+
+  for (const id of [request, other]) {
+    expect(followRequest(id, sequenced(waiting))).toMatchObject({ runId: shared, shared: true })
+
+    expect(followRequest(id, sequenced(holding))).toEqual({
+      _tag: 'Held',
+      runId: shared,
+      waits: [3],
+      shared: true,
+    })
+
+    expect(followRequest(id, sequenced(finishing))).toEqual({
+      _tag: 'ThreadRequestClosed',
+      request: id,
+      targetRun: shared,
+      status: 'completed',
+      answer: 'Shipped.',
+    })
+  }
+})
+
+test('an answer of the user to another run during the wait takes the request over', () => {
+  expect(
+    collect(
+      accepted,
+      held([1, targetRun]),
+      ...admitted(InputId.make('peer'), otherRun, {
+        origin: { thread: ThreadId.make('peer'), request: InputId.make('peer'), kind: 'Request' },
+      }),
+      {
+        _tag: 'QuestionAnswered',
+        runId: otherRun,
+        toolCallId,
+        inputId: InputId.make('human'),
+        text: 'Secret',
+      },
+      ...continuedBy(1),
+      text('Private response', nextRun),
+      { ...ended, runId: nextRun },
+    ),
+  ).toEqual({ ...closed, status: 'taken_over' })
+})
+
+test('a saved account change without its run end closes the request as failed', () => {
+  expect(
+    collect(accepted, held([1, targetRun]), ...continuedBy(1), {
+      _tag: 'ProviderAccountChanged',
+      runId: nextRun,
+    }),
+  ).toEqual({ ...closed, targetRun: nextRun, status: 'failed' })
 })
 
 test('waits of other runs do not hold a request open', () => {

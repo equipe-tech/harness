@@ -182,6 +182,7 @@ const exclusiveRequestRun = (events: ReadonlyArray<ThreadEvent>, request: InputI
   const state = followRequest(request, events)
 
   return state._tag === 'Running' &&
+    !state.shared &&
     state.runId === projectThreadRun(events).runId &&
     exclusiveAgentRun(events, state.inputId, state.runId)
     ? state.runId

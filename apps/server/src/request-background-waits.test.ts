@@ -3,10 +3,13 @@ import { join } from 'node:path'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
+import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -16,8 +19,10 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { observeRequest } from './request-progress.ts'
+import { nextProgress, observeRequest } from './request-progress.ts'
+import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
 type Turn = (request: ModelRequest) => Stream.Stream<ProviderEvent>
@@ -117,7 +122,11 @@ test('delivers the last answer once after the recipient ends two runs only to wa
 
       yield* touch('tests')
 
-      yield* pollUntil(store.read(target), (events) => tagged(events, 'RunEnded').length === 2)
+      yield* pollUntil(store.read(source), (events) =>
+        tagged(events, 'ThreadRequestProgress').some(
+          ({ waitingFor }) => waitingFor?.includes('Deploy') === true,
+        ),
+      )
 
       yield* touch('deploy')
 
@@ -161,9 +170,17 @@ test('a parked wait returns the answer that follows the background wait', () =>
 
       yield* execution.submit({ id: source, inputId: InputId.make('start'), text: 'Ship.' })
 
-      const held = yield* pollUntil(store.read(source), (events) =>
-        tagged(events, 'ThreadRequestProgress').some(({ waitingFor }) => waitingFor !== undefined),
+      const held = yield* pollUntil(
+        store.read(source),
+        (events) =>
+          tagged(events, 'ThreadRequestProgress').some(
+            ({ waitingFor }) => waitingFor !== undefined,
+          ) &&
+          pendingThreadWaits(events).length === 1 &&
+          !execution.agentBusy(source),
       )
+
+      expect(tagged(held, 'ThreadRequestClosed')).toEqual([])
 
       expect(tagged(held, 'ToolCallFinished').map(({ toolCallId }) => String(toolCallId))).toEqual([
         'message_thread',
@@ -328,30 +345,36 @@ const command = 900_001
 
 const input = { delivery: 'FollowUp', mentions: [], attachments: [], text: '' } as const
 
-const asked = (target: ThreadId): ThreadEventData => ({
-  _tag: 'ThreadRequested',
-  request,
-  target,
-  runId: RunId.make('sending'),
-  toolCallId: ToolCallId.make('ask'),
-  text: '',
-  notify: true,
-})
+const asked = (target: ThreadId) =>
+  ({
+    _tag: 'ThreadRequested',
+    request,
+    target,
+    runId: RunId.make('sending'),
+    toolCallId: ToolCallId.make('ask'),
+    text: '',
+    notify: true,
+  }) as const
 
-const heldRun = (source: ThreadId): ReadonlyArray<ThreadEventData> => [
+const heldRun = (
+  source: ThreadId,
+  inputId = request,
+  runId = bound,
+  id = command,
+): ReadonlyArray<ThreadEventData> => [
   {
     ...input,
     _tag: 'InputQueued',
-    inputId: request,
-    origin: { thread: source, request, kind: 'Request' },
+    inputId,
+    origin: { thread: source, request: inputId, kind: 'Request' },
   },
-  { _tag: 'InputAccepted', inputId: request, runId: bound },
+  { _tag: 'InputAccepted', inputId, runId },
   {
     _tag: 'CommandSessionOpened',
-    runId: bound,
-    sessionId: command,
+    runId,
+    sessionId: id,
     background: {
-      id: command,
+      id,
       name: 'Deploy',
       command: 'true',
       completion: 'resume',
@@ -360,7 +383,7 @@ const heldRun = (source: ThreadId): ReadonlyArray<ThreadEventData> => [
       lastLine: '',
     },
   },
-  { _tag: 'RunEnded', runId: bound, waits: [{ id: command, runId: bound }] },
+  { _tag: 'RunEnded', runId, waits: [{ id, runId }] },
 ]
 
 const followUp = InputId.make('follow-up')
@@ -497,3 +520,116 @@ test('rereads the history before it calls a wait lost, because its continuation 
       }).pipe(Effect.provide(ThreadStore.sqlite(database)))
     }),
   ))
+
+const cancellation = Effect.fnUntraced(function* (database: string) {
+  const stopped: Array<number> = []
+
+  const cancel = makeRequestWaitCancellation(database, {
+    authority: yield* makeThreadAuthority,
+    background: {
+      stop: (_, id) => {
+        stopped.push(id)
+
+        return undefined
+      },
+      acknowledge: () => undefined,
+    },
+    watches: { discard: () => Effect.void },
+    changes: makeThreadChanges(),
+  })
+
+  return { cancel, stopped }
+})
+
+test('a sender cannot cancel the run or the wait that its request shares with another one', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target } = yield* projectPair
+      const { cancel, stopped } = yield* cancellation(database)
+      const last = command + 2
+
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.appendBatch(target, [
+          ...heldRun(source),
+          ...heldRun(ThreadId.make('peer'), otherRequest, otherRun, command + 1),
+          {
+            ...input,
+            _tag: 'InputQueued',
+            inputId: followUp,
+            continuation: true,
+            background: [
+              { id: command, status: 'completed' },
+              { id: command + 1, status: 'completed' },
+            ],
+          },
+          { _tag: 'InputAccepted', inputId: followUp, runId: continued },
+        ])
+
+        expect(yield* cancelSavedAgent(target, { inputId: request, requester: { source } })).toBe(
+          'unchanged',
+        )
+
+        const [, , opened, ended] = heldRun(source, followUp, continued, last)
+
+        yield* store.appendBatch(
+          target,
+          [opened, ended].filter((event) => event !== undefined),
+        )
+
+        expect(yield* cancel(target, request, source)).toBe('unchanged')
+        expect(yield* store.backgroundWaits(target)).toMatchObject([{ id: last }])
+        expect(stopped).toEqual([])
+      }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+    }),
+  ))
+
+test('a sender without access stops nothing and keeps the wait of the recipient', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target, allow } = yield* projectPair
+      const { cancel, stopped } = yield* cancellation(database)
+
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+
+        yield* store.appendBatch(target, heldRun(source))
+
+        yield* allow(false)
+
+        expect(yield* Effect.flip(cancel(target, request, source))).toMatchObject({
+          reason: 'Unauthorized',
+        })
+
+        expect(yield* store.backgroundWaits(target)).toMatchObject([{ id: command }])
+        expect(stopped).toEqual([])
+
+        yield* allow(true)
+
+        expect(yield* cancel(target, request, source)).toBe('cancelled')
+        expect(yield* store.backgroundWaits(target)).toEqual([])
+        expect(stopped).toEqual([command])
+      }).pipe(Effect.provide(ThreadStore.sqlite(database)))
+    }),
+  ))
+
+const held = (runId: RunId) => ({
+  events: [],
+  state: { _tag: 'Held', runId, waits: [command], shared: false } as const,
+  waitingFor: ['Deploy'] as const,
+})
+
+test('records progress when another run waits under the same name', () => {
+  const intent = { ...asked(ThreadId.make('peer')), sequence: 1, recordedAt: null }
+
+  const first = nextProgress(intent, [], held(bound))
+  const history = first ? [{ ...first, sequence: 2, recordedAt: null }] : []
+
+  expect(nextProgress(intent, history, held(bound))).toBeUndefined()
+
+  expect(nextProgress(intent, history, held(continued))).toMatchObject({
+    targetRun: continued,
+    waitingFor: ['Deploy'],
+  })
+})

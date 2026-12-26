@@ -107,7 +107,30 @@ const lifecycle = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target:
   return (yield* decodeEvents(rows)).map(toEvent)
 })
 
-const progressEvents = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target: ThreadId) {
+const receiptEvents = (sql: SqlClient.SqlClient, target: ThreadId) => sql`
+  UNION ALL
+  SELECT sequence, recorded_at AS recordedAt, json_patch('{}', json_object(
+    '_tag', 'InputQueued', 'text', '', 'mentions', json('[]'), 'attachments', json('[]'),
+    'inputId', json_extract(payload, '$.inputId'),
+    'delivery', json_extract(payload, '$.delivery'),
+    'origin', json(json_extract(payload, '$.origin')),
+    'background', json(CASE WHEN json_type(payload, '$.background') = 'array' THEN (
+      SELECT json_group_array(json_object(
+        'id', json_extract(value, '$.id'), 'status', json_extract(value, '$.status')
+      )) FROM json_each(payload, '$.background')
+    ) END)
+  )) AS data
+  FROM thread_events INDEXED BY thread_events_input_receipt
+  WHERE thread_id = ${target} AND ${receiptEvent(sql)}
+    AND json_extract(payload, '$._tag') = 'InputQueued'
+    AND (json_type(payload, '$.origin') = 'object' OR json_type(payload, '$.background') = 'array')
+`
+
+const progressEvents = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  target: ThreadId,
+  receipts: boolean,
+) {
   const tag = sql`json_extract(payload, '$._tag')`
   const waits = workspaceWaitSequences(sql, sql`${target}`, sql`0`, true)
 
@@ -118,11 +141,7 @@ const progressEvents = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, ta
     SELECT sequence, recorded_at AS recordedAt, payload AS data
     FROM thread_events INDEXED BY thread_events_delivery_settled
     WHERE thread_id = ${target} AND ${deliverySettlement(sql)} AND ${tag} = 'InputWithdrawn'
-    UNION ALL
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events INDEXED BY thread_events_input_receipt
-    WHERE thread_id = ${target} AND ${receiptEvent(sql)} AND ${tag} = 'InputQueued'
-      AND (json_type(payload, '$.origin') = 'object' OR json_type(payload, '$.background') = 'array')
+    ${receipts ? receiptEvents(sql, target) : sql``}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, payload AS data
     FROM thread_events WHERE thread_id = ${target} AND sequence IN (${waits})
@@ -183,6 +202,9 @@ const sentRequests = Effect.fnUntraced(function* (
 const liveStatus = (live: ReturnType<typeof projectThreadStatus>, runId: RunId) =>
   live.runId === runId ? live.status.toLowerCase() : 'unavailable'
 
+const heldStatus = (waitingFor: ReturnType<typeof waitNames>) =>
+  waitingFor ? { status: 'running', waitingFor } : { status: 'cancelled' }
+
 const sentProgress = (
   { closed }: Sent,
   input: InputId | undefined,
@@ -202,7 +224,7 @@ const sentProgress = (
     case 'ThreadRequestClosed':
       return { status: state.status }
     case 'Held':
-      return { status: 'running', waitingFor: waitNames(heldWaits(state, waits)) }
+      return heldStatus(waitNames(heldWaits(state, waits)))
     case 'Running':
       return { status: state.asking ? 'waiting' : liveStatus(live, state.runId) }
   }
@@ -252,11 +274,11 @@ const readProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   { id, readSequence }: Entry,
   active: Effect.Effect<boolean>,
-  details: boolean,
+  sent: ReadonlyMap<InputId, Sent> | undefined,
 ) {
   const names = yield* readHeldWaits(sql, id)
 
-  if (!details) {
+  if (!sent) {
     const events = yield* lifecycle(sql, id)
     const live = projectThreadStatus(events, readSequence, false, names)
 
@@ -266,8 +288,14 @@ const readProgress = Effect.fnUntraced(function* (
   }
 
   const before = yield* active
-  const waits = details ? yield* savedWaits(sql).read(id) : []
-  const events = yield* progressEvents(sql, id)
+  const open = Array.from(sent?.values() ?? []).some(({ closed }) => !closed)
+
+  const { waits, events } = yield* sql.withTransaction(
+    Effect.all({
+      waits: open ? savedWaits(sql).read(id) : Effect.succeed([]),
+      events: progressEvents(sql, id, open),
+    }),
+  )
 
   return {
     events,
@@ -307,7 +335,9 @@ const inspect = Effect.fnUntraced(function* (
         Effect.fnUntraced(function* (entry) {
           const active = authority.isLive(entry.id)
 
-          return { entry, ...(yield* readProgress(sql, entry, active, details)) }
+          const requested = sent && (sent.get(entry.id) ?? new Map())
+
+          return { entry, ...(yield* readProgress(sql, entry, active, requested)) }
         }),
         { concurrency: 4 },
       ),

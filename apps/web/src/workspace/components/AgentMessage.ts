@@ -42,6 +42,7 @@ type Exchange = {
   readonly thread: ThreadId | undefined
   readonly states: ReadonlyArray<State>
   readonly failure: string | undefined
+  readonly waits?: string | undefined
   readonly text: string
 }
 
@@ -78,6 +79,7 @@ const exchangeOf = (entry: AgentEntry): Exchange =>
         thread: entry.target,
         states: [requestState(entry)],
         failure: entry.reason && requestFailureText(entry.reason),
+        waits: entry.waitingFor && `Waiting for ${entry.waitingFor.join(', ')}`,
         text: entry.text,
       }
     : receivedExchange(entry)
@@ -149,10 +151,11 @@ const requestDetail = <M>(
   sentAt: number | null,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const { thread, failure, text } = exchange
+  const { thread, failure, waits, text } = exchange
 
   return [
-    failure !== undefined && h.p.class('thread-request-failure').children(failure),
+    failure !== undefined && h.p.class('thread-request-note').children(failure),
+    waits !== undefined && h.p.class('thread-request-note').children(waits),
     text !== '' && requestText(h, sequence, exchange, owner, links),
     h.div.class('thread-request-actions').children(
       threadAction(h, thread, links),

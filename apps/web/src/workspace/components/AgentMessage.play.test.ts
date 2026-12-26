@@ -182,6 +182,10 @@ test('names what the recipient waits for, apart from a question to its user', as
 
     yield* play.expect(Locator.text('Waiting for Deploy and 1 more')).toExist()
 
+    yield* play.click(HtmlLocator.role('button', { name: 'Request to Unavailable thread' }))
+
+    yield* play.expect(Locator.text('Waiting for Deploy, Smoke tests')).toExist()
+
     yield* play.click(HtmlLocator.role('button', { name: 'Receive update' }))
 
     yield* play.expect(Locator.text('Waiting for Deploy and 1 more')).toBeAbsent()

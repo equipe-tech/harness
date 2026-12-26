@@ -6,7 +6,7 @@ import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contract
 import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
-import { savedWaits } from './background-waits.ts'
+import { changedWaitsSql, savedWaits } from './background-waits.ts'
 import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
@@ -292,6 +292,12 @@ const makeStore = (
       return sql
         .unsafe(coordinationAccessSql, coordinationBindings(guard))
         .pipe(Effect.map((rows) => rows.length === 0))
+    }
+
+    if ('waits' in guard) {
+      return sql
+        .unsafe(changedWaitsSql, [JSON.stringify(guard.waits), guard.threadId])
+        .pipe(Effect.map((rows) => rows.length > 0))
     }
 
     const { threadId, after, tags } = guard

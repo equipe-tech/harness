@@ -45,6 +45,8 @@ const stopStatus = (event: ThreadEvent): RequestOutcome['status'] | undefined =>
       return 'cancelled'
     case 'RunPaused':
       return 'paused'
+    case 'ProviderAccountChanged':
+      return 'failed'
     case 'RunEnded':
       return event.failure ? 'failed' : 'completed'
     default:
@@ -57,23 +59,26 @@ type RunningRequest = {
   readonly inputId: InputId
   readonly runId: RunId
   readonly asking: boolean
+  readonly shared: boolean
 }
 
 export type HeldRequest = {
   readonly _tag: 'Held'
   readonly runId: RunId
   readonly waits: ReadonlyArray<number>
+  readonly shared: boolean
 }
 
 type RequestState = RequestOutcome | { readonly _tag: 'Queued' } | RunningRequest | HeldRequest
 
 type Accepted = Extract<ThreadEvent, { _tag: 'InputAccepted' }>
 
-const running = ({ inputId, runId }: Accepted): RunningRequest => ({
+const running = ({ inputId, runId }: Accepted, shared: boolean): RunningRequest => ({
   _tag: 'Running',
   inputId,
   runId,
   asking: false,
+  shared,
 })
 
 const ownWaits = (event: ThreadEvent, runs: ReadonlySet<RunId>) =>
@@ -114,7 +119,7 @@ const followRun = (
   const waits = ownWaits(event, runs)
 
   if (waits.length > 0) {
-    return { _tag: 'Held', runId, waits }
+    return { _tag: 'Held', runId, waits, shared: state.shared }
   }
 
   const answer = finalAnswer(events.slice(0, index), runId)
@@ -128,6 +133,17 @@ const followWait = (
   events: ReadonlyArray<ThreadEvent>,
   event: ThreadEvent,
 ): RequestState => {
+  const takenOver = {
+    _tag: 'ThreadRequestClosed',
+    request,
+    targetRun: state.runId,
+    status: 'taken_over',
+  } as const
+
+  if (event._tag === 'QuestionAnswered') {
+    return takenOver
+  }
+
   if (event._tag !== 'InputAccepted') {
     return state
   }
@@ -136,12 +152,10 @@ const followWait = (
   const { origin, background } = input?._tag === 'InputQueued' ? input : {}
 
   if (background?.some(({ id }) => state.waits.includes(id))) {
-    return running(event)
+    return running(event, state.shared || background.some(({ id }) => !state.waits.includes(id)))
   }
 
-  return origin || background
-    ? state
-    : { _tag: 'ThreadRequestClosed', request, targetRun: state.runId, status: 'taken_over' }
+  return origin || background ? state : takenOver
 }
 
 const followBound = (
@@ -151,7 +165,7 @@ const followBound = (
 ): RequestState => {
   const { inputId: request } = accepted
   const runs = new Set([accepted.runId])
-  let state: RequestState = running(accepted)
+  let state: RequestState = running(accepted, false)
 
   for (let index = start; index < events.length; index += 1) {
     const event = events[index]

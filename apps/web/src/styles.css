@@ -3828,7 +3828,8 @@ textarea:focus-visible {
 .thread-request-body p {
   white-space: pre-line;
 }
-.thread-request-failure {
+.thread-request-note {
+  overflow-wrap: anywhere;
   color: var(--ink-text-muted);
   margin-block-end: var(--space-2);
 }
