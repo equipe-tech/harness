@@ -332,6 +332,13 @@ test('a failed placement cannot qualify a group but can resume when a member ret
 
       yield* archive.archive(source)
 
+      expect(yield* scenario.reader.GetThread({ id })).toMatchObject({
+        id,
+        starting: true,
+        status: 'Failed',
+        group: { id: group, name: 'API' },
+      })
+
       const other = creation.create({ ...request, inputId: InputId.make('other') })
 
       expect((yield* Effect.flip(other)).reason).toBe('InvalidSettings')
