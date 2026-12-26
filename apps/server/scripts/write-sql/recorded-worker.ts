@@ -1,28 +1,32 @@
 import { Database } from 'bun:sqlite'
 
-import { Predicate } from 'effect'
+import { BunFileSystem } from '@effect/platform-bun'
+import { Cause, Effect, Predicate } from 'effect'
 
 import type {
+  AppendResult,
   AppendWrite,
   WorkerInbound,
   WorkerRequest,
   WorkerResponse,
 } from '../../../../packages/agent-loop/src/database-protocol.ts'
+import { splitPhases } from './trace-phases.ts'
 import { appendOutcome, saveTrace, tableDigests } from './writer-trace.ts'
 import type { TraceStep, TraceWrite } from './writer-trace.ts'
 
 type Reply = Extract<WorkerResponse, { readonly id: number }>
 
-const portableWrite = (write: AppendWrite): TraceWrite => {
+const portableWrite = (write: AppendWrite, result: AppendResult | undefined): TraceWrite => {
   const { cell, ...rest } = write
 
   if (cell?._tag !== 'Commit') {
     return cell === undefined ? rest : { ...rest, cell }
   }
 
-  const { stop, ...commit } = cell
+  const receipt = result?._tag === 'Committed' ? result.receipts[0]?.cell : undefined
+  const stopped = receipt?._tag === 'Ended' && receipt.event.status === 'Interrupted'
 
-  return { ...rest, cell: { ...commit, stopped: Atomics.load(new Int32Array(stop), 0) !== 0 } }
+  return { ...rest, cell: { _tag: 'Commit', writes: cell.writes, stopped } }
 }
 
 const readDatabase = <A>(filename: string, read: (db: Database) => A) => {
@@ -34,10 +38,14 @@ const readDatabase = <A>(filename: string, read: (db: Database) => A) => {
 const traceStep = (request: WorkerRequest, reply: Reply): TraceStep | undefined => {
   switch (request._tag) {
     case 'Append':
+      if (reply._tag !== 'Append' || reply.value.length !== request.group.length) {
+        return undefined
+      }
+
       return {
         _tag: 'Append',
-        group: request.group.map(portableWrite),
-        outcomes: reply._tag === 'Append' ? reply.value.map(appendOutcome) : [],
+        group: request.group.map((write, index) => portableWrite(write, reply.value[index])),
+        outcomes: reply.value.map(appendOutcome),
       }
     case 'Query':
     case 'Values': {
@@ -53,10 +61,11 @@ const traceStep = (request: WorkerRequest, reply: Reply): TraceStep | undefined 
 const movesCheckpoint = (request: WorkerRequest) =>
   request._tag === 'Query' && /^\s*PRAGMA\s+wal_checkpoint/iu.test(request.text)
 
-const makeRecording = (filename: string, output: string) => {
+export const makeRecording = (filename: string, output: string) => {
   const pending = new Map<number, WorkerRequest>()
   const steps: Array<TraceStep> = []
   let start: Uint8Array | undefined
+  let failedGroup = false
 
   const requireIdle = () => {
     if (pending.size > 0) {
@@ -64,18 +73,25 @@ const makeRecording = (filename: string, output: string) => {
     }
   }
 
+  const publish = Effect.gen(function* () {
+    requireIdle()
+
+    if (failedGroup) {
+      throw new Error('Cannot capture a trace: an append group failed')
+    }
+
+    if (!start) {
+      throw new Error('The writer closed without an append')
+    }
+
+    splitPhases(steps, Bun.argv.slice(2))
+
+    yield* saveTrace(output, { start, steps, tables: readDatabase(filename, tableDigests) })
+  })
+
   return {
-    sent: (request: WorkerRequest) => {
-      if (request._tag === 'Close') {
-        requireIdle()
-
-        if (start !== undefined) {
-          saveTrace(output, { start, steps, tables: readDatabase(filename, tableDigests) })
-        }
-
-        return
-      }
-
+    publish,
+    sent: (request: Exclude<WorkerRequest, { readonly _tag: 'Close' }>) => {
       if (request._tag === 'Append' && start === undefined) {
         requireIdle()
 
@@ -96,6 +112,8 @@ const makeRecording = (filename: string, output: string) => {
 
       if (step !== undefined) {
         steps.push(step)
+      } else if (request?._tag === 'Append') {
+        failedGroup = true
       }
     },
   }
@@ -113,6 +131,7 @@ export const recordedWorker = (output: string) => {
   let writers = 0
 
   return class RecordedWorker extends Worker {
+    static published = false
     private recording: ReturnType<typeof makeRecording> | undefined
 
     override postMessage(
@@ -120,7 +139,13 @@ export const recordedWorker = (output: string) => {
       options?: Array<Bun.Transferable> | Bun.StructuredSerializeOptions,
     ) {
       if (isInbound(message)) {
-        this.record(message)
+        if (message._tag !== 'Close') {
+          this.record(message)
+        } else if (this.recording) {
+          this.finish(this.recording, message)
+
+          return
+        }
       }
 
       if (Array.isArray(options)) {
@@ -130,7 +155,27 @@ export const recordedWorker = (output: string) => {
       }
     }
 
-    private record(message: WorkerInbound) {
+    private finish(
+      recording: ReturnType<typeof makeRecording>,
+      message: Extract<WorkerRequest, { readonly _tag: 'Close' }>,
+    ) {
+      const close = Effect.matchCause(recording.publish, {
+        onFailure: (cause) => {
+          process.stderr.write(Cause.pretty(cause) + '\n')
+        },
+        onSuccess: () => {
+          RecordedWorker.published = true
+        },
+      })
+
+      close.pipe(
+        Effect.andThen(Effect.sync(() => super.postMessage(message))),
+        Effect.provide(BunFileSystem.layer),
+        Effect.runFork,
+      )
+    }
+
+    private record(message: Exclude<WorkerInbound, { readonly _tag: 'Close' }>) {
       const filename = writerFile(message)
 
       if (filename !== undefined) {

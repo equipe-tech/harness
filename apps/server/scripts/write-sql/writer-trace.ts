@@ -1,7 +1,8 @@
 import { deserialize, serialize } from 'bun:jsc'
 import { Database } from 'bun:sqlite'
+import { dirname, join } from 'node:path'
 
-import { Predicate, Schema } from 'effect'
+import { Effect, FileSystem, Predicate, Schema } from 'effect'
 
 import type {
   AppendResult,
@@ -65,16 +66,7 @@ const isTrace = (value: unknown): value is ReadonlyArray<TraceStep> =>
 const traceId = (start: Uint8Array, steps: Uint8Array) =>
   new Bun.CryptoHasher('sha256').update(start).update(steps).digest('hex')
 
-export const saveTrace = (
-  path: string,
-  {
-    start,
-    steps,
-    tables,
-  }: Pick<WriterTrace, 'start' | 'steps'> & {
-    readonly tables: Readonly<Record<string, string>>
-  },
-) => {
+const writeTrace = (path: string, { start, steps, tables }: Capture) => {
   using db = new Database(path)
 
   const body = serialize(steps, { binaryType: 'nodebuffer' })
@@ -96,6 +88,25 @@ export const saveTrace = (
     db.run('INSERT INTO writer_trace VALUES (?, ?, ?)', [manifest, start, body])
   })()
 }
+
+type Capture = Pick<WriterTrace, 'start' | 'steps'> & {
+  readonly tables: Readonly<Record<string, string>>
+}
+
+export const saveTrace = Effect.fnUntraced(function* (path: string, capture: Capture) {
+  const fs = yield* FileSystem.FileSystem
+
+  const directory = yield* fs.makeTempDirectoryScoped({
+    directory: dirname(path),
+    prefix: '.writer-trace-',
+  })
+
+  const staged = join(directory, 'trace.sqlite')
+
+  writeTrace(staged, capture)
+
+  yield* fs.link(staged, path)
+}, Effect.scoped)
 
 export const loadTrace = (path: string): WriterTrace => {
   using db = new Database(path, { readonly: true })
