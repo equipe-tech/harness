@@ -83,7 +83,7 @@ const direct = [
   ),
   threadTool(
     'cancel_thread_request',
-    'Withdraw your queued request or request cancellation of its run. A requested cancellation is not a confirmed stop.',
+    'Withdraw your queued request, or request cancellation of its run or of the background waits that hold it open. A requested cancellation is not a confirmed stop.',
     WaitThread,
   ),
 ]
@@ -129,7 +129,7 @@ const nested = [
   ),
   threadTool(
     'thread_status',
-    'Check thread state and request progress without conversation text. Includes lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
+    'Check thread state and request progress without conversation text. A running request with waitingFor ended its run and continues after those background waits. Includes lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
     ThreadStatus,
   ),
   threadTool(

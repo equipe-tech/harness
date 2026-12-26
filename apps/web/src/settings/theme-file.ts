@@ -1,5 +1,6 @@
 import { Option, Predicate, Record, Schema } from 'effect'
 
+import { actionColors } from './theme-accent.ts'
 import {
   builtInThemes,
   ColorMode,
@@ -8,6 +9,7 @@ import {
   generatePalette,
   Palette,
 } from './theme-colors.ts'
+import { importZoes, ZoesTheme } from './zoes-theme.ts'
 
 const T3Colors = Schema.Record(Schema.String, Schema.String)
 const Name = Schema.Trim.pipe(Schema.decodeTo(ColorTheme.fields.name))
@@ -36,7 +38,7 @@ const VSCode = Schema.Struct({
 })
 
 const decodeFile = Schema.decodeOption(
-  Schema.fromJsonString(Schema.Union([ColorTheme, T3, VSCode])),
+  Schema.fromJsonString(Schema.Union([ColorTheme, T3, ZoesTheme, VSCode])),
 )
 
 const encodeFile = Schema.encodeSync(Schema.fromJsonString(ColorTheme, { space: 2 }))
@@ -121,6 +123,8 @@ const t3Keys: Partial<Record<ColorRole, string>> = {
   textFaint: 'iconMuted',
   hover: 'toolbarControlHover',
   selection: 'accentSurface',
+  action: 'messageAction',
+  actionForeground: 'messageActionForeground',
 }
 
 const syntaxKeys: Partial<Record<ColorRole, string>> = {
@@ -167,6 +171,19 @@ const vsCodeColors = (colors: typeof VSCode.Type.colors): Overrides => ({
   progress: colors['progressBar.background'],
 })
 
+const colorBase = (
+  role: ColorRole,
+  canvas: string,
+  colors: Partial<Palette>,
+  fallback: Palette,
+) => {
+  if (role === 'actionForeground') {
+    return colors.action ?? colors.accent ?? fallback.accent
+  }
+
+  return canvas
+}
+
 const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): Palette | null => {
   const canvas = parseColor(colors.canvas ?? fallback.canvas, fallback.canvas)
 
@@ -183,7 +200,8 @@ const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): P
       continue
     }
 
-    const color = role === 'canvas' ? canvas : parseColor(value, canvas)
+    const color =
+      role === 'canvas' ? canvas : parseColor(value, colorBase(role, canvas, overrides, fallback))
 
     if (!color) {
       return null
@@ -196,11 +214,24 @@ const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): P
     return null
   }
 
-  return { ...generatePalette(mode, canvas, overrides.accent ?? fallback.accent), ...overrides }
+  const generated = generatePalette(mode, canvas, overrides.accent ?? fallback.accent)
+
+  return {
+    ...generated,
+    ...overrides,
+    ...actionColors({
+      accent: generated.accent,
+      accentForeground: generated.accentForeground,
+      ...overrides,
+    }),
+  }
 }
 
+const t3Colors = (file: typeof T3.Type, mode: ColorMode) =>
+  mode === file.appearance ? file.colors : file.variants?.[mode]
+
 const t3Palette = (file: typeof T3.Type, mode: ColorMode, fallback: Palette) => {
-  const colors = mode === file.appearance ? file.colors : file.variants?.[mode]
+  const colors = t3Colors(file, mode)
 
   if (!colors) {
     return fallback
@@ -238,9 +269,17 @@ const importVSCode = (file: typeof VSCode.Type, defaults: ColorTheme): ImportedT
   const palette = importPalette(mode, defaults[mode], colors)
 
   return palette
-    ? { theme: { ...defaults, name: file.name ?? 'Imported', [mode]: palette }, singleMode: mode }
+    ? {
+        theme: { ...defaults, name: file.name ?? 'Imported', appearance: mode, [mode]: palette },
+        singleMode: mode,
+      }
     : null
 }
+
+const actionOverrides = (colors: typeof T3.Type.colors | undefined) =>
+  (['action', 'actionForeground'] as const).filter(
+    (role) => colors?.[t3Keys[role] ?? role] !== undefined || colors?.[role] !== undefined,
+  )
 
 const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | null => {
   const opposite = file.appearance === 'dark' ? 'light' : 'dark'
@@ -256,10 +295,42 @@ const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | n
     return null
   }
 
-  return {
-    theme: { name: file.name, light, dark },
-    singleMode: file.variants?.[opposite] ? null : file.appearance,
+  const singleMode = file.variants?.[opposite] ? null : file.appearance
+
+  const overrides = {
+    light: actionOverrides(t3Colors(file, 'light')),
+    dark: actionOverrides(t3Colors(file, 'dark')),
   }
+
+  return {
+    theme: {
+      name: file.name,
+      light,
+      dark,
+      ...(singleMode && { appearance: singleMode }),
+      ...(overrides.light.length + overrides.dark.length > 0 && { overrides }),
+    },
+    singleMode,
+  }
+}
+
+const independentActions = (palette: Palette): ReadonlyArray<ColorRole> => {
+  if (palette.action !== palette.accent) {
+    return ['action', 'actionForeground']
+  }
+
+  return palette.actionForeground === palette.accentForeground ? [] : ['actionForeground']
+}
+
+const nativeTheme = (theme: ColorTheme) => {
+  if (theme.overrides) {
+    return theme
+  }
+
+  const light = independentActions(theme.light)
+  const dark = independentActions(theme.dark)
+
+  return light.length + dark.length > 0 ? { ...theme, overrides: { light, dark } } : theme
 }
 
 export const parseThemeFile = (text: string): ImportedTheme | null => {
@@ -269,13 +340,17 @@ export const parseThemeFile = (text: string): ImportedTheme | null => {
     return null
   }
 
-  if ('light' in file) {
-    return { theme: file, singleMode: null }
+  if ('light' in file && file.light !== undefined) {
+    return { theme: nativeTheme(file), singleMode: file.appearance ?? null }
   }
 
   const defaults = builtInThemes[0]
 
-  return 'version' in file ? importT3(file, defaults) : importVSCode(file, defaults)
+  if ('version' in file && file.version === 1) {
+    return importT3(file, defaults)
+  }
+
+  return file.appearance === undefined ? importVSCode(file, defaults) : importZoes(file)
 }
 
 export const serializeThemeFile = (theme: ColorTheme): string => encodeFile(theme)

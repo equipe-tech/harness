@@ -7,6 +7,7 @@ import { Clock, Effect, FileSystem, Layer } from 'effect'
 
 import {
   checks,
+  commit,
   offline,
   pull,
   reply,
@@ -16,16 +17,17 @@ import {
   world,
 } from './github-pull-requests.test-utils.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
+import type { ObserveQuery } from './pull-request-lookup.ts'
 
 const app = { owner: 'team', name: 'app' }
 
 const observe = (
   state: Parameters<typeof withGitHub>[0],
-  query: { readonly branches?: ReadonlyArray<string>; readonly numbers?: ReadonlyArray<number> },
+  query: Partial<ObserveQuery>,
   target = app,
 ) =>
   withGitHub(state, ({ service }) =>
-    service.observe(target, { branches: query.branches ?? [], numbers: query.numbers ?? [] }),
+    service.observe(target, { branches: [], numbers: [], ...query }),
   )
 
 const layers = (found: PullRequest | undefined) =>
@@ -218,6 +220,99 @@ test('claims neither success nor progress when checks remain after five pages', 
   expect(result.pullRequests.get(1)?.checkRuns).toHaveLength(5)
 })
 
+test('leaves out the checks of a commit that is not the head', async () => {
+  const passed = checks([run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')])
+
+  const of = (oid: string) => ({
+    commits: { nodes: passed.commits.nodes.map((node) => ({ commit: { ...node.commit, oid } })) },
+  })
+
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, of(commit(1))), pull(2, of(commit(1)))]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1, 2] })
+
+  expect(pullRequests.get(1)).toMatchObject({ checks: 'Passing', checkRuns: [{}] })
+  expect(pullRequests.get(2)).toMatchObject({ checks: 'None', checkRuns: [] })
+})
+
+const jobOf = (state: string | null, at: string, id: string, event: string) => ({
+  ...run('test', state, at),
+  checkSuite: {
+    app: { slug: 'github-actions' },
+    workflowRun: { event, workflow: { id, name: 'CI' } },
+  },
+})
+
+test('keeps the jobs of workflows and events that share their names', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(
+          1,
+          checks([
+            jobOf('FAILURE', '2026-12-01T10:00:00Z', 'W_1', 'push'),
+            jobOf('SUCCESS', '2026-12-01T10:05:00Z', 'W_1', 'push'),
+            jobOf('FAILURE', '2026-12-01T10:01:00Z', 'W_2', 'push'),
+            jobOf('SKIPPED', '2026-12-01T10:02:00Z', 'W_1', 'pull_request'),
+          ]),
+        ),
+      ]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1] })
+
+  expect(pullRequests.get(1)?.checkRuns.map((check) => check.state)).toEqual([
+    'Passing',
+    'Failing',
+    'Skipped',
+  ])
+})
+
+test('does not read later pages with the cursor of another commit', async () => {
+  const paged = checks([run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')], [])
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, {
+          ...paged,
+          commits: {
+            nodes: paged.commits.nodes.map((node) => ({
+              commit: { ...node.commit, oid: commit(2) },
+            })),
+          },
+        }),
+      ]),
+    },
+  })
+
+  const queries = await withGitHub(state, ({ service, calls }) =>
+    Effect.andThen(service.observe(app, { branches: [], numbers: [1] }), calls),
+  )
+
+  expect(JSON.stringify(queries)).not.toContain('object(oid:')
+})
+
+test('reports when the merge queue last removed a pull request', async () => {
+  const removed = { timelineItems: { nodes: [{ createdAt: '2026-01-01T00:00:01Z' }] } }
+
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, removed), pull(2, { timelineItems: { nodes: [] } })]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1, 2] })
+
+  expect(pullRequests.get(1)?.dequeuedAt).toBe(1_767_225_601_000)
+  expect(pullRequests.get(2)?.dequeuedAt).toBeUndefined()
+})
+
 test('shows a native stack from the trunk with the state of each lower layer', async () => {
   const state = world({
     repositories: {
@@ -367,6 +462,64 @@ test('finds the open pull request of the fork behind newer ones with the same br
   expect(result.branches.get('feat/x')?.map(({ owner, number }) => [owner, number])).toEqual([
     ['team', 1],
   ])
+})
+
+test('finds every open pull request of a branch when it must be the only one', async () => {
+  const closed = [2, 3, 4, 5].map((number) =>
+    pull(number, { headRefName: 'feat/x', state: 'CLOSED' }),
+  )
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(6, { headRefName: 'feat/x' }),
+        ...closed,
+        pull(1, { headRefName: 'feat/x' }),
+      ]),
+    },
+  })
+
+  const { branches } = await observe(state, { branches: ['feat/x'], everyOpen: true })
+
+  const open = branches.get('feat/x')?.filter((found) => found.state === 'Open')
+
+  expect(open?.map(({ number }) => number).toSorted()).toEqual([1, 6])
+})
+
+test('gives no match for a branch with more open pull requests than it reads when it must be the only one', async () => {
+  const others = Array.from({ length: 1000 }, (_, index) => fromFork(index + 2, `other${index}`))
+
+  const state = world({
+    repositories: {
+      'me/app': repository([], { parent: 'team/app' }),
+      'team/app': repository([fromFork(1, 'me'), ...others]),
+    },
+  })
+
+  const target = { owner: 'me', name: 'app' }
+
+  const unique = await observe(state, { branches: ['feat/x'], everyOpen: true }, target)
+
+  const shown = await observe(state, { branches: ['feat/x'] }, target)
+
+  expect(unique.branches.get('feat/x')).toBeUndefined()
+  expect(shown.branches.get('feat/x')?.map(({ number }) => number)).toEqual([1])
+})
+
+test('marks the list of checks as incomplete when one cannot be read', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, checks([passing('lint'), { __typename: 'Unknown' }]))]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1] })
+
+  expect(pullRequests.get(1)).toMatchObject({
+    id: 'PR_1',
+    checksIncomplete: true,
+    checkRuns: [{ name: 'CI / lint', state: 'Passing' }],
+  })
 })
 
 test('keeps the pull requests that resolve when another number does not', async () => {

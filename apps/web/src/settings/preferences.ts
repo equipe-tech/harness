@@ -6,9 +6,12 @@ import { Background, defaultBackground } from './background.ts'
 import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
+import { Accent, accentPalette, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
+import { themeCompatibility } from './theme-compatibility.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
 import { defaultUsage, UsagePreferences } from './usage-preferences.ts'
+import { applyWindow, nativeGlass, ReduceMotion, WindowOpacity } from './window-appearance.ts'
 
 export const Theme = Schema.Literals(['System', 'Light', 'Dark'])
 
@@ -39,6 +42,9 @@ const defaultWorkDisplay = 'Summary'
 
 export const Preferences = Schema.Struct({
   theme: Theme,
+  accent: Accent.pipe(Schema.withDecodingDefaultKey(Effect.succeed('Theme' as const))),
+  windowOpacity: WindowOpacity.pipe(Schema.withDecodingDefaultKey(Effect.succeed(85))),
+  reduceMotion: ReduceMotion.pipe(Schema.withDecodingDefaultKey(Effect.succeed('System' as const))),
   colors: ThemeLibrary.pipe(
     Schema.catchDecoding(() => Effect.succeed(Option.some(defaultThemes))),
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
@@ -78,6 +84,9 @@ export const notificationPreferences = (
 
 export const defaultPreferences: Preferences = {
   theme: 'Dark',
+  accent: 'Theme',
+  windowOpacity: 85,
+  reduceMotion: 'System',
   colors: defaultThemes,
   chatWidth: defaultChatWidth,
   inAppNotifications: false,
@@ -105,13 +114,26 @@ export const checkoutDefaults = ({
 const preferencesKey = 'harness/preferences'
 const soundKey = 'harness/completion-sound'
 
-const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
-  const preferences = KeyValueStore.toSchemaStore(store, Preferences)
+const StoredPreferences = Preferences.mapFields((fields) => ({
+  ...fields,
+  accent: Schema.optionalKey(Accent),
+  reduceMotion: Schema.optionalKey(ReduceMotion),
+  windowOpacity: Schema.optionalKey(WindowOpacity),
+  appearanceRevision: Schema.optionalKey(Schema.String),
+}))
 
-  const saved = preferences.get(preferencesKey).pipe(
-    Effect.map(Option.getOrElse(() => defaultPreferences)),
-    Effect.catchTag('SchemaError', () => Effect.succeed(defaultPreferences)),
-  )
+const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
+  const preferences = KeyValueStore.toSchemaStore(store, StoredPreferences)
+  const themes = themeCompatibility(store)
+
+  const saved = Effect.gen(function* () {
+    const base = yield* preferences.get(preferencesKey).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.catchTag('SchemaError', () => Effect.succeed(undefined)),
+    )
+
+    return base ? yield* themes.restore(base, defaultPreferences) : defaultPreferences
+  })
 
   const read = Effect.gen(function* () {
     const settings = yield* saved
@@ -126,18 +148,24 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   })
 
   const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
-    const next = { ...(yield* saved), ...changes }
+    const previous = yield* saved
+    const next = { ...previous, ...changes }
 
-    if (isExtraSound(next.completionSound)) {
+    const extra = isExtraSound(next.completionSound)
+
+    if (extra) {
       yield* store.set(soundKey, next.completionSound)
+    }
 
-      yield* preferences.set(preferencesKey, { ...next, completionSound: 'Chime' })
-    } else {
-      yield* preferences.set(preferencesKey, next)
+    yield* themes.save(previous, next, (compatible) =>
+      preferences.set(preferencesKey, {
+        ...compatible,
+        completionSound: extra ? 'Chime' : next.completionSound,
+      }),
+    )
 
-      if (changes.completionSound !== undefined || next.completionSound !== 'Chime') {
-        yield* store.remove(soundKey)
-      }
+    if (!extra && (changes.completionSound !== undefined || next.completionSound !== 'Chime')) {
+      yield* store.remove(soundKey)
     }
   })
 
@@ -157,19 +185,51 @@ export const notificationChanges = (keys: Stream.Stream<string | null>) =>
     Stream.map(notificationPreferences),
   )
 
-const appearance = { theme: Theme, colors: ThemeLibrary }
+const appearance = {
+  theme: Theme,
+  colors: ThemeLibrary,
+  accent: Accent,
+  windowOpacity: WindowOpacity,
+  reduceMotion: ReduceMotion,
+}
+
+export const themeSettings = (preferences: Preferences) =>
+  Struct.pick(preferences, Struct.keys(appearance))
 
 export const applyTheme = (
   root: HTMLElement,
-  { theme, colors }: Pick<Preferences, 'theme' | 'colors'>,
+  { theme, colors, accent, reduceMotion, windowOpacity }: ReturnType<typeof themeSettings>,
 ) => {
   root.dataset['theme'] = theme.toLowerCase()
 
-  const variables = themeVariables(
-    selectedTheme(colors, 'light').light,
-    selectedTheme(colors, 'dark').dark,
-    colors.contrast,
-  )
+  root.dataset['motion'] = reduceMotion
+
+  root.toggleAttribute('data-native-glass', nativeGlass())
+
+  root.toggleAttribute('data-custom-accent', accent !== 'Theme')
+
+  root.style.setProperty('--window-opacity', windowOpacity + '%')
+
+  applyWindow(root)
+
+  const light = selectedTheme(colors, 'light').light
+  const dark = selectedTheme(colors, 'dark').dark
+  const variables = themeVariables(light, dark, colors.contrast)
+
+  if (accent !== 'Theme') {
+    const color = swatches[accent]
+
+    const tokens = themeVariables(
+      accentPalette(light, color),
+      accentPalette(dark, color),
+      colors.contrast,
+    )
+
+    Object.assign(
+      variables,
+      Struct.pick(tokens, ['--ink-primary', '--ink-on-primary', '--control-focus-ring']),
+    )
+  }
 
   for (const property of themeProperties) {
     root.style.setProperty(property, variables[property] ?? '')

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 
 type Span = [number, number]
 
-type Statement = 'maxSequence' | 'savepoint' | 'rollback' | 'release' | 'cell'
+type Statement = 'guard' | 'maxSequence' | 'savepoint' | 'rollback' | 'release' | 'cell'
 
 type Member = {
   thread: string

@@ -8,6 +8,7 @@ export type ReadFacts = {
   readonly urgent: boolean
   readonly activeAt: number | null
   readonly ended: boolean
+  readonly awaited?: true
 }
 
 export type ReadRequest = 'Auto' | 'Manual'
@@ -27,6 +28,10 @@ export type Backoff = {
 export const settled: Backoff = { failures: 0, retryAt: 0, hold: null }
 
 const interval = (facts: ReadFacts, connected: boolean, now: number) => {
+  if (facts.awaited) {
+    return 30 * second
+  }
+
   if (facts.ended) {
     return null
   }
@@ -52,7 +57,7 @@ export const readDue = (
     return true
   }
 
-  if (request === 'Manual' || (request === 'Auto' && connected)) {
+  if (request === 'Manual' || (request === 'Auto' && (connected || facts.awaited))) {
     return true
   }
 

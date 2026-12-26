@@ -413,6 +413,87 @@ test('merges undelivered and closed sender requests with live progress without d
     }),
   ))
 
+const opened = (sessionId: number, name: string, run: RunId) =>
+  ({
+    _tag: 'CommandSessionOpened',
+    runId: run,
+    sessionId,
+    background: {
+      id: sessionId,
+      name,
+      command: 'true',
+      completion: 'resume',
+      status: 'running',
+      startedAt: 1,
+      lastLine: '',
+    },
+  }) as const
+
+test('reports a request that a background wait holds open as running and names its own wait', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, call, store } = yield* fixture
+      const request = InputId.make('pending')
+      const runId = RunId.make('recipient')
+      const followUp = InputId.make('follow-up')
+      const input = { delivery: 'FollowUp', attachments: [], mentions: [], text: '' } as const
+
+      yield* store.append(source, {
+        _tag: 'ThreadRequested',
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('send'),
+        request,
+        target,
+        text: 'Private task',
+        notify: false,
+      })
+
+      yield* store.appendBatch(target, [
+        {
+          ...input,
+          _tag: 'InputQueued',
+          inputId: request,
+          origin: { thread: source, request, kind: 'Request' },
+        },
+        { _tag: 'InputAccepted', inputId: request, runId },
+        opened(1, 'Deploy', runId),
+        opened(2, 'Private job', RunId.make('earlier')),
+        { _tag: 'RunEnded', runId, waits: [{ id: 1, runId }] },
+      ])
+
+      const status = Effect.map(
+        call('thread_status', { threads: [target] }),
+        Schema.decodeUnknownSync(
+          Schema.Struct({ threads: Schema.Array(Schema.Struct({ requests: Schema.Json })) }),
+        ),
+      )
+
+      expect((yield* status).threads).toEqual([
+        { requests: [{ request, status: 'running', waitingFor: ['Deploy'] }] },
+      ])
+
+      yield* store.acknowledgeWait(target, 1)
+
+      expect((yield* status).threads).toEqual([{ requests: [{ request, status: 'cancelled' }] }])
+
+      const next = RunId.make('continuation')
+
+      yield* store.appendBatch(target, [
+        {
+          ...input,
+          _tag: 'InputQueued',
+          inputId: followUp,
+          continuation: true,
+          background: [{ id: 1, status: 'completed' }],
+        },
+        { _tag: 'InputAccepted', inputId: followUp, runId: next },
+        { _tag: 'RunEnded', runId: next },
+      ])
+
+      expect((yield* status).threads).toEqual([{ requests: [{ request, status: 'completed' }] }])
+    }),
+  ))
+
 test('reports a thread that is placed during the read once, from its own row', () =>
   run(
     Effect.gen(function* () {

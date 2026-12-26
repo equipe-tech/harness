@@ -69,7 +69,7 @@
 }
 
 .thread-item:has(> .thread-pick[data-selecting][aria-pressed='true']) > .thread-row {
-  background: var(--state-selected);
+  background: var(--theme-sidebar-selection, var(--state-selected));
 }
 
 .thread-item:has(> .thread-pick[data-selecting][aria-pressed='false'])

@@ -1,6 +1,6 @@
 import { ThreadCoordination, WaitThread } from '@harness/agent-loop/thread-coordination'
 import { userStartedRun } from '@harness/agent-loop/thread-projections'
-import { requestOutcome } from '@harness/agent-loop/thread-requests'
+import { followRequest } from '@harness/agent-loop/thread-requests'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -70,7 +70,9 @@ const waitForRequest = Effect.fnUntraced(function* (
     }
   }
 
-  if (requestOutcome(intent, yield* store.read(target)) === 'waiting') {
+  const state = followRequest(intent.request, yield* store.read(target))
+
+  if (state._tag === 'Running' && state.asking) {
     yield* policy.access(source, target)
 
     return {
@@ -128,7 +130,8 @@ const makeSubmissions = (
 
       if (!capacity(active, source, project)) {
         return yield* new ToolFailure({
-          message: 'Too many outstanding thread requests. Wait for work to finish.',
+          message:
+            'Too many outstanding thread requests. Wait for work to finish or cancel a request.',
         })
       }
 

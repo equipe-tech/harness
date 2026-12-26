@@ -1,7 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
-import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
@@ -20,7 +20,6 @@ import {
   waitsForRun,
 } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
-import type { ThreadStore } from './thread-store.ts'
 import { toolDefinition } from './tool-registry.ts'
 import { messageInputId, taskInputId } from './worker-input-id.ts'
 
@@ -470,15 +469,3 @@ export const closeOpenTasks = (
   runId: RunId,
 ): ReadonlyArray<ThreadEventData> =>
   projectOpenTasks(events, runId).flatMap((task) => closeTask(runId, task))
-
-export const recordRunEnd = (
-  store: ThreadStore['Service'],
-  threadId: ThreadId,
-  runId: RunId,
-  history: ReadonlyArray<ThreadEvent>,
-  failure?: RunFailure,
-) =>
-  store.appendBatch(threadId, [
-    ...closeOpenTasks(history, runId),
-    failure ? { _tag: 'RunEnded', runId, failure } : { _tag: 'RunEnded', runId },
-  ])

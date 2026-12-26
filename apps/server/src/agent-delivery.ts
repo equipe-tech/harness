@@ -161,7 +161,7 @@ const recoverable = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   const input = submittedInput(events, inputId)
   const { runId } = projectThreadRun(events)
 
-  if (!runId || input?._tag !== 'InputQueued' || !input.origin) {
+  if (!runId || input?._tag !== 'InputQueued' || !(input.origin ?? input.background)) {
     return false
   }
 

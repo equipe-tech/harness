@@ -2,11 +2,29 @@ import type { InputId } from '@harness/contracts/ids'
 import { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 
 type Update = Extract<ThreadEvent, { _tag: 'ThreadRequestProgress' | 'ThreadRequestClosed' }>
 
 const terminal = Schema.is(ThreadEventData.cases.ThreadRequestClosed.fields.status)
+
+type Request = Extract<TimelineEntry, { _tag: 'ThreadRequest' }>
+
+const updated = (entry: Request, latest: Update): Request => {
+  const waitingFor = latest._tag === 'ThreadRequestProgress' ? latest.waitingFor : undefined
+  const reason = latest._tag === 'ThreadRequestClosed' ? latest.reason : undefined
+
+  if (latest.status === entry.status && waitingFor === entry.waitingFor) {
+    return entry
+  }
+
+  return {
+    ...Struct.omit(entry, ['waitingFor']),
+    status: latest.status,
+    ...(reason && { reason }),
+    ...(waitingFor && { waitingFor }),
+  }
+}
 
 export const timelineRequests = () => {
   const updates = new Map<InputId, Update>()
@@ -24,13 +42,7 @@ export const timelineRequests = () => {
 
     const latest = updates.get(entry.request)
 
-    if (latest === undefined || latest.status === entry.status) {
-      return entry
-    }
-
-    return latest._tag === 'ThreadRequestClosed' && latest.reason !== undefined
-      ? { ...entry, status: latest.status, reason: latest.reason }
-      : { ...entry, status: latest.status }
+    return latest === undefined ? entry : updated(entry, latest)
   }
 
   const project = (entries: ReadonlyArray<TimelineEntry>) =>

@@ -33,6 +33,7 @@ type Placed = {
 export type ObserveQuery = {
   readonly branches: ReadonlyArray<string>
   readonly numbers: ReadonlyArray<number>
+  readonly everyOpen?: true
 }
 
 const roundLimit = 50
@@ -163,12 +164,21 @@ export const pullRequestReader = (transport: GitHubTransport) => {
 
   const completeBranches = branchPages(transport)
 
-  const branchLookup = (repository: GitHubRemote, wants: PullRequestWants, owner: string) =>
+  const branchLookup = (
+    repository: GitHubRemote,
+    wants: PullRequestWants,
+    owner: string,
+    everyOpen = false,
+  ) =>
     Effect.gen(function* () {
       const found = yield* lookup(repository, wants)
 
-      const results = yield* completeBranches(repository, found.results, owner, (numbers) =>
-        lookup(repository, { numbers }).pipe(Effect.map((more) => recordsFor(more, 'numbers'))),
+      const results = yield* completeBranches(
+        repository,
+        found.results,
+        { owner, everyOpen },
+        (numbers) =>
+          lookup(repository, { numbers }).pipe(Effect.map((more) => recordsFor(more, 'numbers'))),
       )
 
       return { settings: found.settings, results } satisfies Found
@@ -205,10 +215,11 @@ export const pullRequestReader = (transport: GitHubTransport) => {
     parent: GitHubRemote | null,
     branches: ReadonlyArray<string>,
     owner: string,
+    everyOpen: boolean | undefined,
   ) =>
     parent === null || branches.length === 0
       ? Effect.succeedNone
-      : branchLookup(parent, { branches }, owner).pipe(
+      : branchLookup(parent, { branches }, owner, everyOpen).pipe(
           Effect.map((found) => Option.some({ repository: parent, found })),
           Effect.catchIf(
             (failure) => failure.hold.reason === 'Refused',
@@ -255,9 +266,16 @@ export const pullRequestReader = (transport: GitHubTransport) => {
         repository,
         { branches, numbers, bases: branches },
         repository.owner,
+        query.everyOpen,
       )
 
-      const upstream = yield* forkParent(primary.settings.parent, branches, repository.owner)
+      const upstream = yield* forkParent(
+        primary.settings.parent,
+        branches,
+        repository.owner,
+        query.everyOpen,
+      )
+
       const observedAt = yield* Clock.currentTimeMillis
       const owned = ownedBy(repository.owner)
 

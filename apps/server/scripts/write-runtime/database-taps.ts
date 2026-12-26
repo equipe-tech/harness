@@ -6,8 +6,9 @@ const values = 'return statement.values(...toSqlBindings(params))'
 
 export const databaseTaps = {
   'packages/agent-loop/src/database-worker-append.ts': {
-    hash: 'b4dae1f4875786f4c1150939999e39602903725a00bc6c88688c61a2fa42efa7',
+    hash: 'e361da4c69756791b6085f6abb629f2cdb03756375eec1b4a40c9da307c2f49a',
     edits: [
+      statement('guard', 'superseded(db, guard)'),
       statement('cell', 'applyCell(db, write)'),
       statement(
         'maxSequence',
@@ -78,6 +79,15 @@ export const databaseTaps = {
   'packages/agent-loop/src/database-pool.ts': {
     hash: '3ab274ee4d85f5839fab01b368b6a217f5841c2afea1ebb35285fedc71c2a7a7',
     edits: [
+      [
+        'import { makeLookupBorrower, statementConnection }',
+        'import { makeLookupBorrower, statementConnection, WriterOperation }',
+      ],
+      [
+        'readonly ? lease : Effect.andThen(barrier, lease),',
+        `readonly ? lease : Effect.tap(Effect.andThen(barrier, lease), (worker) =>
+      Effect.map(WriterOperation, (operation) => hp.writerOperation(worker.probe, operation))),`,
+      ],
       [
         'worker.postMessage(init)',
         `const probe = hp.ticket(readonly)

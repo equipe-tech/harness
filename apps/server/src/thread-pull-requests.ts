@@ -43,7 +43,7 @@ const rankOf = (link: SavedLink, pullRequest: PullRequest, branch: string | null
   return link.source === 'Manual' ? 1 : 2
 }
 
-const pushesTo = (
+export const pushesTo = (
   { head }: ThreadCheckout,
   { branch, headRepository }: Pick<PullRequestLayer, 'branch' | 'headRepository'>,
 ) =>
@@ -195,14 +195,17 @@ const followedLayers = (
 
 export const followedPullRequests = (
   checkouts: ReadonlyArray<ThreadCheckout>,
+  awaited: ReadonlyArray<PullRequestTarget>,
   saved: SavedPullRequests,
   isStale: (pullRequest: PullRequest) => boolean,
 ): ReadonlyArray<FollowedPullRequest> => {
-  const pullRequests = checkouts
+  const linked = checkouts
     .filter(({ coordinator, archivedAt }) => coordinator === null && archivedAt === null)
     .flatMap(({ id }) => [...saved.links(id).values()])
     .filter(({ dismissed }) => dismissed === 0)
-    .flatMap((link) => currentPullRequest(link, saved) ?? [])
+
+  const pullRequests = [...linked, ...awaited]
+    .flatMap((target) => currentPullRequest(target, saved) ?? [])
     .toSorted((left, right) => left.observedAt - right.observedAt)
 
   const records = [

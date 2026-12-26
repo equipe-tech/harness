@@ -129,6 +129,7 @@ On the closed disposable copy, setup restores the recorded schema version after 
 State these limits with every result:
 
 - Arms without triggers stop maintaining the workspace state and journal. They do less work than any correct product, so their difference is an upper bound for a trigger change.
+- An arm without triggers may not replay a run that ends while it holds background waits. If the replay depends on a trigger to populate `background_waits`, the append guard can supersede a recorded commit. The replay must stop as not equivalent. Capture a workload without background waits for these arms.
 - Arms without JSON indexes make indexed reads scan the thread. The product also reads through those indexes outside the writer. A replay does not measure that cost.
 - The replay sends requests without pauses, readers, worker messages or model work. It keeps the recorded groups, but a faster writer would form other groups.
 - Dropped indexes leave free pages that later inserts reuse. `layout` reports them.

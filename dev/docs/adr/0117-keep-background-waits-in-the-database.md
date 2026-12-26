@@ -89,3 +89,7 @@ A pull request kind needs its own decision about which state ends the watch.
 - [`background-waits.ts`](../../../packages/agent-loop/src/background-waits.ts), [`background-completions.ts`](../../../apps/server/src/background-completions.ts) and [`thread-watches.ts`](../../../apps/server/src/thread-watches.ts)
 - [Recovery and status tests](../../../apps/server/src/background-waits.test.ts) and [watch tests](../../../apps/server/src/thread-watches.test.ts)
 - Design references, without copied code: T3 Code at [`d6e549bf`](https://github.com/pingdotgg/t3code/blob/d6e549bf57fb933d6e63f26f59e8d1a106d47e3e/apps/server/src/orchestration-v2/RestartBackgroundNote.ts) for the restart note, and Eta at [`9b4202b7`](https://github.com/0xfe-project/eta/blob/9b4202b7ebdde8a1bd5d337567f26567c8c0ad8b/apps/eta/src/watches/scheduler.ts) for rows that survive restarts, ends that only one finisher wins, and failures that back off. Both use the MIT license.
+
+## Notes
+
+- 2026-12-25: [ADR-0118](0118-close-a-request-when-its-work-ends.md) changes the consequence for thread requests. A recipient that ends its run to wait keeps the request open. The `stop` action of the agent deletes the row of its command at once.

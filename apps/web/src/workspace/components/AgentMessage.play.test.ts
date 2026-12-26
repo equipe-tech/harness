@@ -163,6 +163,37 @@ test('reads files of a result from the thread that wrote it and only after a cli
   }).pipe(Effect.scoped, Effect.provide(platform(network)), Effect.runPromise)
 })
 
+test('names what the recipient waits for, apart from a question to its user', async () => {
+  const sent = {
+    _tag: 'ThreadRequest',
+    sequence: 1,
+    request: InputId.make('release'),
+    target: ThreadId.make('client'),
+    text: 'Release the client',
+    sentAt: null,
+    status: 'running',
+    waitingFor: ['Deploy', 'Smoke tests'],
+  } as const
+
+  const { waitingFor: _, ...asking } = { ...sent, status: 'waiting' } as const
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Timeline, { updates: [detail([sent]), detail([asking])] })
+
+    yield* play.expect(Locator.text('Waiting for Deploy and 1 more')).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Request to Unavailable thread' }))
+
+    yield* play.expect(Locator.text('Waiting for Deploy, Smoke tests')).toExist()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Receive update' }))
+
+    yield* play.expect(Locator.text('Waiting for Deploy and 1 more')).toBeAbsent()
+
+    yield* play.expect(Locator.text('Waiting')).toExist()
+  }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
+})
+
 test('shows why a request failed to its sender, collapsed and expanded', async () => {
   const reason = 'The base branch is not on its remote.'
   const request = InputId.make('start')

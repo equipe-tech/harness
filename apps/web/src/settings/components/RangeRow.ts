@@ -1,3 +1,4 @@
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { styleVariables } from '#components/StyleVariables'
@@ -17,17 +18,27 @@ export const rangeRow = <M>(
   range: Range,
   value: number,
   moved: (value: number) => M,
+  options?: { readonly disabled: boolean; readonly detail: string; readonly action: View.Input<M> },
 ) =>
   h.div
     .key(id)
     .class('settings-row')
     .children(
-      h.label.class('settings-row-title').attr('for', id).children(range.label),
+      h.div.class('settings-row-text').children(
+        h.label.class('settings-row-title').attr('for', id).children(range.label),
+        options &&
+          h.span
+            .class('settings-row-detail')
+            .attr('id', id + '-detail')
+            .children(options.detail, ' ', options.action),
+      ),
       h.div.class('settings-row-control').children(
         h.input
           .class('range')
+          .disabled(options?.disabled ?? false)
           .attrs({
             id,
+            'aria-describedby': options ? id + '-detail' : undefined,
             type: 'range',
             min: `${range.min}`,
             max: `${range.max}`,

@@ -1,49 +1,76 @@
 import { afterAll } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
-import { lstat, readlink, rm, rmdir, unlink } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 let directory: string | undefined
 
-export const browserDataStore = () => {
+const launcher = join(import.meta.dirname, 'launch-chrome.sh')
+
+export const browserLaunch = () => {
   if (process.env.HARNESS_TEST_TMPDIR === tmpdir()) {
-    return 'ephemeral'
+    return { dataStore: 'ephemeral' as const }
   }
 
-  directory ??= mkdtempSync(join(tmpdir(), 'harness-chrome-'))
+  directory ??= mkdtempSync(join(tmpdir(), 'chrome-'))
 
-  return { directory }
+  return { dataStore: { directory }, path: launcher }
 }
 
-const removeBrowserSocket = async (profile: string) => {
-  const socket = await readlink(join(profile, 'SingletonSocket'))
+const hasCode = (error: unknown, code: string) =>
+  error instanceof Error && 'code' in error && error.code === code
 
-  if (basename(socket) !== 'SingletonSocket') {
+const readBrowserGroup = async (profile: string) => {
+  try {
+    return Number(await readFile(join(profile, 'browser.pid'), 'utf8'))
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) {
+      return undefined
+    }
+
+    throw error
+  }
+}
+
+const killGroup = (group: number) => {
+  try {
+    return process.kill(-group, 'SIGKILL')
+  } catch (error) {
+    if (hasCode(error, 'ESRCH')) {
+      return false
+    }
+
+    if (hasCode(error, 'EPERM')) {
+      return true
+    }
+
+    throw error
+  }
+}
+
+const stopBrowser = async (profile: string) => {
+  const group = await readBrowserGroup(profile)
+
+  Bun.WebView.closeAll()
+
+  if (group === undefined) {
     return
   }
 
-  const parent = dirname(socket)
-
-  if (
-    dirname(parent) !== dirname(profile) ||
-    !/^(?:com\.google\.Chrome|org\.chromium\.Chromium)\.[a-zA-Z0-9]{6}$/u.test(basename(parent)) ||
-    !(await lstat(parent)).isDirectory() ||
-    !(await lstat(socket)).isSocket()
-  ) {
-    return
+  if (!Number.isSafeInteger(group) || group <= 1) {
+    throw new Error(`Chrome has no valid process group in ${profile}`)
   }
 
-  const cookie = join(parent, 'SingletonCookie')
+  const signal = AbortSignal.timeout(10_000)
 
-  const expected = await readlink(join(profile, 'SingletonCookie'))
+  while (killGroup(group)) {
+    if (signal.aborted) {
+      throw new Error(`Chrome process group ${group} is still running`)
+    }
 
-  if ((await readlink(cookie)) === expected) {
-    await unlink(socket)
-
-    await unlink(cookie)
-
-    await rmdir(parent)
+    await setTimeout(10)
   }
 }
 
@@ -52,17 +79,11 @@ afterAll(async () => {
     return
   }
 
-  Bun.WebView.closeAll()
-
   try {
-    await removeBrowserSocket(directory)
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
-      throw error
-    }
+    await stopBrowser(directory)
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 10 })
 
     directory = undefined
   }
-})
+}, 20_000)

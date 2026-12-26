@@ -5,69 +5,41 @@ import { makeSelect } from 'effect/ui/kit'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
+import { styleVariables } from '#components/StyleVariables'
 
 import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
-import { ColorMode } from '../theme-colors.ts'
+import type { Theme } from '../preferences.ts'
+import { builtInThemes, ColorMode } from '../theme-colors.ts'
 import type { ColorTheme, Palette } from '../theme-colors.ts'
-import { settingsSelect } from './SettingsSelect.ts'
+import { selectedTheme, systemThemes } from '../theme-library.ts'
+import type { ThemeLibrary } from '../theme-library.ts'
+import { settingsSelectRow } from './SettingsSelect.ts'
 
 const Palettes = makeSelect({ value: Schema.String })
+const Chip = styleVariables('ThemeChip')
 
-const thumbnail = <M>(h: Html.H<M>, colors: Palette) =>
-  h.svg
-    .class('theme-thumbnail')
-    .attrs({ viewBox: '0 0 64 40', 'aria-hidden': 'true' })
-    .children(
-      h.rect.attrs({ width: '64', height: '40', fill: colors.sidebar }),
-      h.rect.attrs({ x: '17', y: '2', width: '45', height: '36', rx: '3', fill: colors.canvas }),
-      h.path.attrs({
-        d: 'M4 7h8M4 18h8M4 22h6',
-        stroke: colors.sidebarMuted,
-        'stroke-width': '1.6',
-        'stroke-linecap': 'round',
+export const themeChip = <M>(h: Html.H<M>, colors: Palette) =>
+  h.span
+    .class('theme-chip')
+    .attr('aria-hidden', 'true')
+    .onMount(
+      Chip({
+        variables: {
+          '--chip-fill': colors.canvas,
+          '--chip-text': colors.text,
+          '--chip-accent': colors.accent,
+        },
       }),
-      h.rect.attrs({
-        x: '2',
-        y: '10',
-        width: '13',
-        height: '5',
-        rx: '2',
-        fill: colors.sidebarSelection,
-      }),
-      h.path.attrs({
-        d: 'M4 12.5h7',
-        stroke: colors.accent,
-        'stroke-width': '2',
-        'stroke-linecap': 'round',
-      }),
-      h.rect.attrs({
-        x: '36',
-        y: '6',
-        width: '21',
-        height: '7',
-        rx: '3',
-        fill: colors.messageSurface,
-      }),
-      h.path.attrs({
-        d: 'M40 9.5h13',
-        stroke: colors.messageForeground,
-        opacity: '0.6',
-        'stroke-linecap': 'round',
-      }),
-      h.path.attrs({
-        d: 'M23 18h25M23 22h17',
-        stroke: colors.textMuted,
-        'stroke-width': '1.8',
-        'stroke-linecap': 'round',
-      }),
-      h.rect.attrs({ x: '21', y: '27', width: '37', height: '8', rx: '4', fill: colors.input }),
-      h.rect.attrs({ x: '50', y: '28', width: '6', height: '6', rx: '3', fill: colors.accent }),
     )
+    .children('Aa')
 
-export const ThemePopup = Schema.Struct({
-  mode: ColorMode,
-  kind: Schema.Literals(['Palette', 'Actions']),
-})
+export const ThemePopup = Schema.Literals([
+  'Theme',
+  'light',
+  'dark',
+  'light-actions',
+  'dark-actions',
+])
 
 const actionIcons = {
   Edit: 'pen',
@@ -80,27 +52,39 @@ const actionIcons = {
 
 export type ThemeAction<M> = { readonly label: keyof typeof actionIcons; readonly message: M }
 
-type Picker<M> = {
-  readonly mode: ColorMode
-  readonly selected: ColorTheme
-  readonly themes: ReadonlyArray<ColorTheme>
+type Popup<M> = {
   readonly popup: typeof ThemePopup.Type | null
   readonly changed: (popup: typeof ThemePopup.Type, open: boolean) => M
-  readonly picked: (name: string) => M
-  readonly actions: ReadonlyArray<ThemeAction<M>>
 }
 
-const themeActions = <M>(h: Html.H<M>, { mode, selected, popup, changed, actions }: Picker<M>) =>
+export const themeActions = <M>(
+  h: Html.H<M>,
+  {
+    mode,
+    selected,
+    popup,
+    changed,
+    actions,
+  }: Popup<M> & {
+    readonly mode: ColorMode
+    readonly selected: ColorTheme
+    readonly actions: ReadonlyArray<ThemeAction<M>>
+  },
+) =>
   choiceMenu(h, {
     key: `${mode}-theme-actions`,
     id: `${mode}-theme-actions`,
-    open: popup?.mode === mode && popup.kind === 'Actions',
+    open: popup === `${mode}-actions`,
     label: `Options for ${mode} theme: ${selected.name}`,
-    look: buttonClass({ variant: 'ghost', iconOnly: true }),
+    look: buttonClass({ variant: 'secondary', size: 'xs' }),
     wrapperClass: 'theme-actions',
     menuClass: 'theme-actions-menu',
     sideOffset: 6,
-    content: icon(h, 'more'),
+    content: [
+      themeChip(h, selected[mode]),
+      h.span.class('truncate').children(selected.name),
+      icon(h, 'more'),
+    ],
     choices: actions.map(({ label, message }) => ({
       value: label,
       label,
@@ -108,34 +92,96 @@ const themeActions = <M>(h: Html.H<M>, { mode, selected, popup, changed, actions
       message,
       danger: label === 'Delete theme',
     })),
-    changed: (open) => changed({ mode, kind: 'Actions' }, open),
+    changed: (open) => changed(`${mode}-actions`, open),
   })
 
-export const themePicker = <M>(h: Html.H<M>, options: Picker<M>) => {
-  const { mode, selected, themes, popup, picked, changed } = options
-  const id = `${mode}-theme`
-  const palettes = new Map(themes.map((theme) => [theme.name, theme[mode]]))
-
-  return h.div
-    .key(id)
-    .class('settings-row theme-picker')
-    .children(
-      h.span
-        .class('settings-row-title')
-        .attr('id', id)
-        .children(`${Str.capitalize(mode)} theme`),
-      h.div.class('settings-row-control').children(
-        settingsSelect(h, Palettes, {
-          key: id,
-          labelledBy: id,
-          value: selected.name,
-          items: themes.map(({ name }) => ({ value: name, label: name })),
-          open: popup?.mode === mode && popup.kind === 'Palette',
-          picked,
-          changedOpen: (open) => changed({ mode, kind: 'Palette' }, open),
-          preview: (name) => thumbnail(h, palettes.get(name) ?? selected[mode]),
-        }),
-        themeActions(h, options),
-      ),
-    )
+type Picker<M> = Popup<M> & {
+  readonly theme: Theme
+  readonly colors: ThemeLibrary
+  readonly picked: (mode: ColorMode, name: string, fixed: boolean) => M
+  readonly system: M
 }
+
+const choicesFor = (themes: ReadonlyArray<ColorTheme>, mode: ColorMode, both: boolean) =>
+  themes.flatMap((theme) =>
+    theme.appearance && theme.appearance !== mode
+      ? []
+      : [
+          {
+            value: mode + ':' + theme.name,
+            label: both && !theme.appearance ? theme.name + ' ' + Str.capitalize(mode) : theme.name,
+            name: theme.name,
+            mode,
+            palette: theme[mode],
+          },
+        ],
+  )
+
+const titles = { Theme: 'Theme', light: 'Day', dark: 'Night' }
+
+const themeChoices = (colors: ThemeLibrary, only: ColorMode | null) => {
+  const modes = only ? [only] : ColorMode.literals
+
+  const choices = modes.flatMap((mode) =>
+    choicesFor(builtInThemes, mode, !only).map((choice) => ({
+      ...choice,
+      group: Str.capitalize(mode),
+    })),
+  )
+
+  const custom = modes.flatMap((mode) =>
+    choicesFor(colors.custom, mode, !only).map((choice) => ({ ...choice, group: 'Custom' })),
+  )
+
+  return [...choices, ...custom]
+}
+
+const pickerRow = <M>(h: Html.H<M>, options: Picker<M>, only: ColorMode | null) => {
+  const { theme, colors, popup, changed, picked, system } = options
+  const id = only ?? 'Theme'
+  const mode = only ?? (theme === 'Light' ? 'light' : 'dark')
+  const choices = themeChoices(colors, only)
+  const byValue = new Map(choices.map((choice) => [choice.value, choice]))
+  const items = choices.map(({ value, label, group }) => ({ value, label, group }))
+  const current = selectedTheme(colors, mode)
+  const pair = systemThemes(colors)
+  const value = !only && theme === 'System' ? 'system' : mode + ':' + current.name
+  const title = titles[id]
+
+  return settingsSelectRow(h, title, Palettes, {
+    key: 'theme-' + id,
+    detail: only ? `While the system is ${only}` : 'System follows light and dark mode',
+    value,
+    items: only ? items : [{ value: 'system', label: 'System' }, ...items],
+    open: popup === id,
+    changedOpen: (open) => changed(id, open),
+    picked: (next) => {
+      const choice = byValue.get(next)
+
+      return choice ? picked(choice.mode, choice.name, only === null) : system
+    },
+    preview: (key) => {
+      const choice = byValue.get(key)
+
+      return choice
+        ? themeChip(h, choice.palette)
+        : h.span
+            .class('theme-chip theme-chip-system')
+            .attr('aria-hidden', 'true')
+            .onMount(
+              Chip({
+                variables: {
+                  '--chip-day': selectedTheme(pair, 'light').light.canvas,
+                  '--chip-night': selectedTheme(pair, 'dark').dark.canvas,
+                },
+              }),
+            )
+    },
+  })
+}
+
+export const themePicker = <M>(h: Html.H<M>, options: Picker<M>) => [
+  pickerRow(h, options, null),
+  options.theme === 'System' && pickerRow(h, options, 'light'),
+  options.theme === 'System' && pickerRow(h, options, 'dark'),
+]

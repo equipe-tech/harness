@@ -1,3 +1,4 @@
+import { release } from 'node:os'
 import { join } from 'node:path'
 
 import { Config, Effect, Schema } from 'effect'
@@ -68,6 +69,13 @@ const request = (action = 'connect') => {
   }
 }
 
+const acrylic = process.platform === 'win32' && Number(release().split('.')[2]) >= 22_621
+
+const browserFeatures = [
+  (process.platform === 'darwin' || acrylic) && 'HarnessGlass',
+  controls && 'HarnessServiceControls',
+].filter(Boolean)
+
 const openWindow = () => {
   const placement = windowPlacement(
     smoke ? null : app.getPath('userData'),
@@ -81,11 +89,15 @@ const openWindow = () => {
     minHeight: 400,
     show: false,
     ...(process.platform === 'darwin' && {
+      backgroundColor: '#00000000',
+      vibrancy: 'under-window',
+      visualEffectState: 'active',
       enableLargerThanScreen: smoke,
       titleBarStyle: 'hidden',
       titleBarOverlay: true,
       trafficLightPosition: { x: 18, y: 18 },
     }),
+    ...(acrylic && { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -102,9 +114,7 @@ const openWindow = () => {
 
   window.on('close', () => placement.capture(window))
 
-  if (controls) {
-    contents.setUserAgent(`${contents.getUserAgent()} HarnessServiceControls`)
-  }
+  contents.setUserAgent([contents.getUserAgent(), ...browserFeatures].join(' '))
 
   contents.once('render-process-gone', fail)
 

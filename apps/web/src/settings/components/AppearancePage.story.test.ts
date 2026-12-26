@@ -34,7 +34,7 @@ test('only clears the wallpaper after the browser accepts removal', () => {
 
   expect(story.current.emitted).toEqual([])
   expect(story.model.failure).toBe('RemovalFailed')
-  expect(story.model.reading).toBe(false)
+  expect(story.model.operation).toBe('Idle')
 
   story.send(AppearancePageMessage.ClickedRemoveImage())
 

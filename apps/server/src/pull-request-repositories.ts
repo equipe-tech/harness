@@ -45,6 +45,18 @@ export const makePullRequestRepositories = () => {
     return created
   }
 
+  const renamed = (queried: Repository, current: GitHubRemote) => {
+    state(current).canonical = current
+
+    queried.canonical = current
+  }
+
+  const canonical = (repository: GitHubRemote): GitHubRemote => {
+    const next = find(repository)?.canonical ?? repository
+
+    return repositoryKey(next) === repositoryKey(repository) ? next : canonical(next)
+  }
+
   const holdOf = (
     repositories: ReadonlyArray<GitHubRemote | null | undefined>,
     now: number,
@@ -60,7 +72,7 @@ export const makePullRequestRepositories = () => {
     return null
   }
 
-  return { state, find, holdOf }
+  return { state, find, renamed, canonical, holdOf }
 }
 
 export type PullRequestRepositories = ReturnType<typeof makePullRequestRepositories>
