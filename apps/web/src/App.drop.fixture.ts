@@ -1,6 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import { AttachmentId } from '@harness/contracts/input-attachment'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -29,11 +30,17 @@ const thread: ThreadDetail = {
   imageInput: true,
 }
 
-const requests = workspaceRequests('GetProviderUsage', 'MarkThreadRead', 'UploadAttachment')
+const requests = workspaceRequests(
+  'GetNewChat',
+  'GetProviderUsage',
+  'MarkThreadRead',
+  'UploadAttachment',
+)
 
 const client = workspaceHttp(requests).pipe(
   Layer.provide(
     requests.toLayer({
+      GetNewChat: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
       GetProviderUsage: () => Effect.succeed({ accounts: [] }),
       MarkThreadRead: () => Effect.void,
       UploadAttachment: ({ name, bytes }) =>
