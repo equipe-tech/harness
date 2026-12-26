@@ -9,7 +9,8 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { agentLoopWorkers, makeAppendCounter, saveSnapshot } from './agent-loop-database.ts'
+import { makeAppendCounter } from './agent-loop-counter.ts'
+import { agentLoopWorkers, saveSnapshot } from './agent-loop-database.ts'
 import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import { historyOf, seedDatabase } from './thread-history-workload.ts'
 

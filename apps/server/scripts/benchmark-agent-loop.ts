@@ -17,13 +17,13 @@ import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
 import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
 import type { Group } from './agent-loop-concurrency.ts'
+import { makeAppendCounter } from './agent-loop-counter.ts'
 import {
   adoptSnapshot,
   agentLoopWorkers,
   databaseBytes,
   emptyThreadState,
   eventTriggers,
-  makeAppendCounter,
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'

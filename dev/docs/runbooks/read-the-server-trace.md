@@ -260,13 +260,17 @@ The call checkpoint runs `Bun.gc(true)` between two calls, so `heap_used_mb` and
 
 A turn that pauses, fails a tool call, ends with a failure, overflows the window, sends a request count other than two, or returns different tool text stops the benchmark with the turn number. Compare checkouts from the same snapshot, on the same machine, Bun version and load, without other builds, and run each twice.
 
-Use each checkout’s own benchmark when comparing file locks with in-memory thread authority or durable with resident catalogs. To align the read counters alone, copy only `agent-loop-database.ts` and `history-statement-counter.ts` into the disposable base. Keep the same marks, inputs, workers and windows. The two versions have different ownership APIs.
+Keep each checkout's own benchmark entry point, worker setup, thread lookup and runtime. Copying the whole benchmark to a durable base would import resident APIs that the base does not have. Match the inputs, event boundaries and windows. Compare append counts only when both writers return one grouped `Append` reply per transaction with a receipt for each committed event.
 
-Before copying the benchmark to an older checkout with the same ownership API, verify that its writer returns one grouped `Append` reply per append transaction with a receipt for each committed event. The benchmark checks receipts before emitting any checkpoint. Without compatible replies it cannot report timing or history metrics either. For a compatible checkout, prepare a disposable copy of the base.
+To align just the read counters with a base that already measures reader replies, set `BASE` to a disposable checkout with its own dependencies. From the head checkout run:
 
-1. Copy `apps/server/scripts/benchmark-agent-loop.ts`, `apps/server/scripts/benchmark-memory.ts`, the `apps/server/scripts/agent-loop-*.ts` files, `apps/server/scripts/history-statement-counter.ts` and `apps/desktop/scripts/server-bundle.ts` to the same paths in the copy.
-2. Check the exports in the base's `packages/thread-runtime/src/project-prompt.ts`. If it exports `projectPrompt` instead of `makeProjectPrompt`, import `{ projectPrompt }` from `@harness/thread-runtime/project-prompt` in the copied `benchmark-agent-loop.ts` and remove the line `const projectPrompt = yield* makeProjectPrompt`. Keep both checkouts' runtime code intact.
-3. Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in the copy. Check for `start` and a `checkpoint` with positive `append_commits` and `committed_events`.
+```sh
+cp apps/server/scripts/agent-loop-counter.ts apps/server/scripts/history-statement-counter.ts "$BASE/apps/server/scripts/"
+```
+
+In the base's `apps/server/scripts/benchmark-agent-loop.ts`, move only `makeAppendCounter` out of the `./agent-loop-database.ts` import and import it from `./agent-loop-counter.ts` instead. Leave `agentLoopWorkers` and `saveSnapshot` in the original import. If the base already imports the counter separately, no edit is needed. Do not copy production modules.
+
+Run `bun apps/server/scripts/benchmark-agent-loop.ts --tool simulated --turns 1` in both checkouts. Check for `start` and a `checkpoint` with positive `append_commits`, `committed_events` and `reader_query_round_trips`. If the base does not observe the same worker replies, do not compare its counters.
 
 `event_triggers` lists the triggers active after the store opens and runs migrations. A newer snapshot carries the history revision triggers. Before you resume it on a checkout without the history cache, drop the `history_revision_*` triggers and the `thread_history_revisions` table from a copy. A snapshot checkpoint truncates the WAL, so compare WAL sizes only between runs that both use or both skip `--snapshot-dir`. To find the code that grows with the history, add `--cpu-prof-md` after `bun` on a resumed run. Keep the JSON and machine conditions in the issue or pull request, not the repository.
 
@@ -343,7 +347,7 @@ The report marks the end of the batch with `measurementEnd` set to `counted-runs
 - `cpuMs` covers the batch through idle. `initialBytes`, `active.heldBytes` and `settledBytes` include heap usage (`heapUsed`) and [process memory](#compare-process-memory) (`rss` and `peakRss`) in bytes. `finalListMs` and validation of the saved events follow idle.
 - A successful run requires a matching receipt, one provider request with the expected latest user message and five ordered events linked to the correct input and run for every thread. If a run exits between receipt and provider arrival, the benchmark releases the other replies and identifies the missing thread. Any rejection skips the active reads, reports counts by reason and sets a failing exit status. Rejected threads must stay idle with no provider requests or events.
 
-For a native comparison, copy `benchmark-thread-submissions.ts`, `thread-submission-batch.ts`, `benchmark-memory.ts`, `agent-loop-tools.ts`, `agent-loop-turn-metrics.ts` and `agent-loop-workload.ts` into the same script directory in a disposable copy of the base. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
+For a native comparison, use each checkout's own submission benchmark and worker setup. A durable base does not export the resident worker factory. Compile in both checkouts using the [concurrent workload command](#measure-concurrent-threads-on-one-server-database) with `benchmark-thread-submissions` as the entry point and output name. Pass the flags above to each executable.
 
 ### Compare model context projections
 
