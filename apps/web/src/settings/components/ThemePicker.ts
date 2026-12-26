@@ -11,7 +11,7 @@ import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
 import type { Theme } from '../preferences.ts'
 import { builtInThemes, ColorMode } from '../theme-colors.ts'
 import type { ColorTheme, Palette } from '../theme-colors.ts'
-import { selectedTheme } from '../theme-library.ts'
+import { selectedTheme, systemThemes } from '../theme-library.ts'
 import type { ThemeLibrary } from '../theme-library.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 
@@ -150,6 +150,7 @@ const pickerRow = <M>(h: Html.H<M>, options: Picker<M>, only: ColorMode | null) 
   const byValue = new Map(choices.map((choice) => [choice.value, choice]))
   const items = choices.map(({ value, label }) => ({ value, label }))
   const current = selectedTheme(colors, mode)
+  const pair = systemThemes(colors)
   const value = !only && theme === 'System' ? 'system' : mode + ':' + current.name
   const title = titles[id]
 
@@ -177,8 +178,8 @@ const pickerRow = <M>(h: Html.H<M>, options: Picker<M>, only: ColorMode | null) 
             .onMount(
               Chip({
                 variables: {
-                  '--chip-day': selectedTheme(colors, 'light').light.canvas,
-                  '--chip-night': selectedTheme(colors, 'dark').dark.canvas,
+                  '--chip-day': selectedTheme(pair, 'light').light.canvas,
+                  '--chip-night': selectedTheme(pair, 'dark').dark.canvas,
                 },
               }),
             )

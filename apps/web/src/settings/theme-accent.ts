@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-import { mix, readable, strongestInk } from './rgb-color.ts'
+import { readable, strongestInk } from './rgb-color.ts'
 import type { Palette } from './theme-colors.ts'
 
 export const Accent = Schema.Literals([
@@ -31,7 +31,6 @@ export const accentPalette = (palette: Palette, accent: string): Palette => ({
   accent,
   accentForeground: strongestInk(accent),
   focus: readable(accent, palette.canvas, 3),
-  selection: mix(palette.canvas, accent, 0.2),
 })
 
 type ActionPalette = Pick<Palette, 'accent' | 'accentForeground'> &

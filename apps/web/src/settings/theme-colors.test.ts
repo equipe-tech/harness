@@ -71,13 +71,13 @@ test('draws a border on the line from canvas to text as translucent text, like t
   )
 })
 
-test('the quick accent changes focus and selection without recoloring actions, sidebar or status', () => {
+test('the quick accent leaves pressed, selected, action, sidebar and status colors alone', () => {
   const changed = accentPalette(dark, '#8e4ec6')
 
   expect(changed).toMatchObject({
     accent: '#8e4ec6',
     focus: '#8e4ec6',
-    selection: '#2a1d35',
+    selection: '#242424',
     sidebarSelection: '#1d1d1d',
     action: '#e8e8e8',
     actionForeground: '#1e1e1e',
@@ -87,6 +87,8 @@ test('the quick accent changes focus and selection without recoloring actions, s
 
   expect(themeVariables(light, changed)).toMatchObject({
     '--ink-primary': 'light-dark(#121212, #8e4ec6)',
+    '--state-selected': 'light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08))',
+    '--state-press': 'light-dark(oklch(0 0 0 / 0.09), oklch(1 0 0 / 0.12))',
     '--control-primary': 'light-dark(#1e1e1e, #e8e8e8)',
     '--control-on-primary': 'light-dark(#ffffff, #1e1e1e)',
   })
