@@ -47,6 +47,7 @@ import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { webAssetResponse } from './web-asset.ts'
 import { browserAssets, staticAssets } from './web-assets.ts'
+import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -234,6 +235,7 @@ type ServeOptions = {
   readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
+  readonly workerLimit?: Layer.Layer<WorkerLimitStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
   readonly status?: Layer.Layer<ServerStatusReader, never, ThreadExecution>
@@ -267,6 +269,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
+    workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
     repositories:
@@ -339,6 +342,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.naming,
         layers.memory,
         layers.threadGroups,
+        layers.workerLimit,
         accounts,
         github,
         repositories,

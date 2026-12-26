@@ -63,12 +63,17 @@ export const workerCallStages = ({
 
   const sendsTo = (worker: ThreadId) => staged().some((call) => call.worker === worker)
 
-  const atCapacity = () => pending.size + staged().length >= taskLimit
+  const limitRefusal = Effect.map(taskLimit, (limit) => {
+    if (pending.size + staged().length < limit) {
+      return undefined
+    }
 
-  const workerCallLimit = () =>
-    pending.size === 0
-      ? `One response can make at most ${taskLimit} worker calls. Make the rest after these return.`
-      : `At most ${taskLimit} worker calls can be pending at once. Make the rest after these return.`
+    const calls = limit === 1 ? '1 worker call' : `${limit} worker calls`
+
+    return pending.size === 0
+      ? `One response can make at most ${calls}. Make the rest after these return.`
+      : `At most ${calls} can be pending at once. Make the rest after these return.`
+  })
 
   const task = ({ toolCallId, arguments: args }: StagedCall) =>
     Effect.gen(function* () {
@@ -78,8 +83,10 @@ export const workerCallStages = ({
         return yield* refuse(toolCallId, decoded.failure)
       }
 
-      if (atCapacity()) {
-        return yield* refuse(toolCallId, workerCallLimit())
+      const overLimit = yield* limitRefusal
+
+      if (overLimit !== undefined) {
+        return yield* refuse(toolCallId, overLimit)
       }
 
       const planned = yield* Effect.result(plan(request, decoded.success))
@@ -121,8 +128,10 @@ export const workerCallStages = ({
         )
       }
 
-      if (atCapacity()) {
-        return yield* refuse(toolCallId, workerCallLimit())
+      const overLimit = yield* limitRefusal
+
+      if (overLimit !== undefined) {
+        return yield* refuse(toolCallId, overLimit)
       }
 
       const event = workerMessageEvent(yield* store.readForRun(request.threadId), {

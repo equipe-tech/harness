@@ -61,6 +61,7 @@ import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
+import { workerLimitRpcs } from './worker-limit.ts'
 import { WorkerProfile } from './worker-profile.ts'
 import { WorkspaceError } from './workspace-error.ts'
 import { ThreadFailure, ThreadSummary, WireWorkspace } from './workspace-sync.ts'
@@ -285,6 +286,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
   ...lifecycleRpcs,
   ...memoryRpcs,
+  ...workerLimitRpcs,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
     success: ProjectGroups,

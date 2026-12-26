@@ -70,6 +70,7 @@ import { automaticThreadTitle } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
+import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
@@ -313,6 +314,7 @@ const serve = Effect.fnUntraced(function* (
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
+    workerLimit: WorkerLimitStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
