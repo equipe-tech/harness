@@ -92,7 +92,7 @@ export const testCommand = (args: ReadonlyArray<string>) => [
 const spawnTests = (args: ReadonlyArray<string>, extraEnv: Readonly<Record<string, string>>) =>
   Bun.spawn(testCommand(args), {
     cwd: root,
-    env: { ...process.env, ...extraEnv },
+    env: { ...process.env, ...extraEnv, HARNESS_TEST_TMPDIR: extraEnv.TMPDIR },
     stdio: ['inherit', 'inherit', 'inherit'],
   }).exited
 

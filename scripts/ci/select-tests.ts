@@ -47,7 +47,7 @@ const fileRules: ReadonlyArray<FileRule> = [
     why: 'shard duration weights',
   },
   {
-    pattern: /^dev\/scripts\/test-(?:environment|timeout)\.ts$/u,
+    pattern: /^dev\/scripts\/(?:test-environment|test-timeout|browser-profile\.test-utils)\.ts$/u,
     suites: allSuites,
     why: 'global test preloads',
   },
