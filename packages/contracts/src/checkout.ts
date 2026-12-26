@@ -26,6 +26,9 @@ export const Checkout = Schema.TaggedUnion({
     base: Schema.NonEmptyString,
     name: Schema.optionalKey(BranchName),
     fromRemote: Schema.optionalKey(Schema.Boolean),
+    source: Schema.optionalKey(
+      Schema.Struct({ remote: Schema.NonEmptyString, branch: Schema.NonEmptyString }),
+    ),
   },
   Worktree: { path: Schema.NonEmptyString },
   BranchWorktree: { branch: BranchName, repository: Schema.optionalKey(GitHubRemote) },

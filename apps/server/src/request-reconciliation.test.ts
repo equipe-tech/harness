@@ -55,6 +55,7 @@ test('a failed resume cannot use its own ownership hint to bypass retry backoff'
       yield* makeRequestTracker(database, store, makeCoordination(database), {
         changes,
         agentBusy: () => false,
+        fetchBase: () => Effect.succeedNone,
         place: () => Effect.die('Unexpected placement'),
         cancelAgent: () => Effect.die('Unexpected cancellation'),
         submitAgent: () => Effect.die('Unexpected submission'),
@@ -267,6 +268,7 @@ test('startup reads the complete history only of senders with unfinished or unre
         {
           changes: makeThreadChanges(),
           agentBusy: () => true,
+          fetchBase: () => Effect.succeedNone,
           place: () => Effect.never,
           cancelAgent: () => Effect.never,
           submitAgent: () => Effect.never,

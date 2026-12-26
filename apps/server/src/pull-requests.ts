@@ -1,5 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
+  FollowedPullRequest,
+  LegacyPullRequestBadge,
   MergeOutcome,
   MergePullRequest,
   PullRequest,
@@ -24,6 +26,9 @@ export class PullRequests extends Context.Service<
   PullRequests,
   {
     readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
+    readonly legacyBadges: Stream.Stream<ReadonlyArray<LegacyPullRequestBadge>, WorkspaceError>
+    readonly followed: Stream.Stream<ReadonlyArray<FollowedPullRequest>, WorkspaceError>
+    readonly noticed: (target: PullRequestTarget, state: PullRequest['state']) => void
     readonly completionReady: (
       id: ThreadId,
       checkout: {
@@ -61,9 +66,13 @@ export class PullRequests extends Context.Service<
   static readonly readOnly = (
     badges: ReadonlyArray<PullRequestBadge> = [],
     environments: ReadonlyMap<string, ThreadEnvironment> = new Map(),
+    followed: ReadonlyArray<FollowedPullRequest> = [],
   ) =>
     Layer.succeed(PullRequests, {
       badges: Stream.concat(Stream.make(badges), Stream.never),
+      legacyBadges: Stream.concat(Stream.make([]), Stream.never),
+      followed: Stream.concat(Stream.make(followed), Stream.never),
+      noticed: () => undefined,
       completionReady: () => false,
       requestMergeTime: () => undefined,
       watch: (id) => {

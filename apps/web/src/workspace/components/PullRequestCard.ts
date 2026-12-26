@@ -1,15 +1,19 @@
 import { activePullRequest, blockingLayer } from '@harness/contracts/pull-request'
-import type { LinkedPullRequest, PullRequest } from '@harness/contracts/pull-request'
+import type {
+  LinkedPullRequest,
+  PullRequest,
+  PullRequestStatus,
+} from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { counted } from '../count-label.ts'
-import { waitingForReview } from '../pull-request-action.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
-import { stateNames } from '../pull-request-label.ts'
+import { restackLook, stateNames, statusLook } from '../pull-request-label.ts'
+import type { Tone } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
-import type { Tone } from '../pull-request-verdict.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
 import { outbound } from './ExternalLink.ts'
 import { pullRequestChecks } from './PullRequestChecks.ts'
@@ -33,50 +37,87 @@ const reviewTones = {
   Approved: 'Ready',
 } as const
 
-const reviewFact = (
-  { review, unresolved }: PullRequest,
-  waiting: string | undefined,
-): CardFact | undefined => {
-  const text = [
-    review === 'Required' && waiting === waitingForReview ? undefined : reviewNames[review],
-    unresolved > 0 && counted(unresolved, 'unresolved comment'),
-  ]
+const needsReply = ({ review, unresolved }: PullRequest) =>
+  review === 'ChangesRequested' || unresolved > 0
+
+const reviewFact = (pullRequest: PullRequest): CardFact | undefined => {
+  const { review, unresolved } = pullRequest
+
+  const text = [reviewNames[review], unresolved > 0 && counted(unresolved, 'unresolved comment')]
     .filter(Boolean)
     .join(' · ')
 
-  return text === '' ? undefined : { tone: unresolved > 0 ? 'Waiting' : reviewTones[review], text }
+  return text === ''
+    ? undefined
+    : { tone: needsReply(pullRequest) ? 'Waiting' : reviewTones[review], text }
 }
 
-const mergeFacts = ({ merge, base }: PullRequest): CardFact | undefined => {
-  if (merge === 'Conflict') {
-    return { tone: 'Failed', text: `Has conflicts with ${base}` }
-  }
+const shownBeside: ReadonlySet<PullRequestStatus['kind']> = new Set([
+  'Draft',
+  'Ready',
+  'ChecksFailing',
+  'ChecksCancelled',
+  'ApprovalNeeded',
+])
 
-  return merge === 'Behind' ? { tone: 'Waiting', text: `Behind ${base}` } : undefined
-}
-
-const restackTexts = {
-  BelowMerged: 'A layer below was merged',
-  BelowMoved: 'A layer below moved',
-}
-
-const facts = (
-  { pullRequest, restack }: LinkedPullRequest,
+const leadingFact = (
+  pullRequest: PullRequest,
   waiting: string | undefined,
-): ReadonlyArray<CardFact> => {
+): CardFact | undefined => {
+  const status = pullRequestStatus(pullRequest)
+  const { tone, text } = statusLook(status)
+
+  switch (status.kind) {
+    case 'Conflict':
+      return { tone, text: `Conflicts with ${pullRequest.base}` }
+    case 'Behind':
+      return { tone, text: `Behind ${pullRequest.base}` }
+    case 'ChangesRequested':
+    case 'Unresolved':
+      return reviewFact(pullRequest)
+    default:
+      return shownBeside.has(status.kind) ? undefined : { tone, text: waiting ?? text }
+  }
+}
+
+const supportingTexts = (
+  pullRequest: PullRequest,
+  waiting: string | undefined,
+): ReadonlyArray<string> => {
+  const { merge, base } = pullRequest
+  const blocker = blockingLayer(pullRequest)
+  const review = reviewFact(pullRequest)?.text
+
+  return [
+    needsReply(pullRequest) && review,
+    blocker !== undefined && statusLook({ kind: 'BlockedBelow', blocker: blocker.number }).text,
+    merge === 'Behind' && `Behind ${base}`,
+    waiting,
+    review,
+  ].filter((text) => text !== undefined && text !== false)
+}
+
+const facts = (linked: LinkedPullRequest, waiting: string | undefined): ReadonlyArray<CardFact> => {
+  const { pullRequest, restack } = linked
+
   if (!activePullRequest(pullRequest)) {
     return []
   }
 
-  const blocker = blockingLayer(pullRequest)
+  const lead = leadingFact(pullRequest, waiting)
+
+  const leading = [restack === null ? undefined : restackLook, lead].filter(
+    (fact) => fact !== undefined,
+  )
+
+  const texts = new Set(supportingTexts(pullRequest, waiting))
 
   return [
-    restack === null ? undefined : { tone: 'Progress' as const, text: restackTexts[restack] },
-    mergeFacts(pullRequest),
-    blocker && { tone: 'Failed' as const, text: `Blocked by #${blocker.number}` },
-    reviewFact(pullRequest, waiting),
-    waiting === undefined ? undefined : { tone: 'Quiet' as const, text: waiting },
-  ].filter((fact) => fact !== undefined)
+    ...leading,
+    ...[...texts].flatMap((text) =>
+      text === lead?.text ? [] : [{ tone: 'Quiet' as const, text }],
+    ),
+  ]
 }
 
 const factLine = <M>(h: Html.H<M>, shown: ReadonlyArray<CardFact>) =>

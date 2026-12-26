@@ -91,7 +91,7 @@ test.each([
       { checks: 'Pending', checkRuns: [...passed, check('d', 'Pending'), check('e', 'Pending')] },
       { detail: { autoMerge: { method: 'Squash' } } },
     ),
-    ['3 of 5 checks passed', 'Merges once checks pass', []],
+    ['Checks running', '3 of 5 checks passed · Merges once checks pass', []],
   ],
   [
     'requested changes',
@@ -99,11 +99,7 @@ test.each([
       { review: 'ChangesRequested', unresolved: 1 },
       { detail: commented('round before\nor after?') },
     ),
-    [
-      '1 review asks for changes',
-      'totals.ts:14 · “round before or after?”',
-      ['Send to agent', 'Reply'],
-    ],
+    ['Changes requested', 'totals.ts:14 · “round before or after?”', ['Send to agent', 'Reply']],
   ],
   [
     'a long comment cut inside an emoji',
@@ -111,11 +107,7 @@ test.each([
       { review: 'ChangesRequested', unresolved: 1 },
       { detail: commented(`${'a'.repeat(79)}🚀`) },
     ),
-    [
-      '1 review asks for changes',
-      `totals.ts:14 · “${'a'.repeat(79)}…”`,
-      ['Send to agent', 'Reply'],
-    ],
+    ['Changes requested', `totals.ts:14 · “${'a'.repeat(79)}…”`, ['Send to agent', 'Reply']],
   ],
   [
     'conflicts',
@@ -132,11 +124,7 @@ test.each([
       { review: 'ChangesRequested', unresolved: 1 },
       { detail: commented('<!-- finding -->\n**Round** the total once') },
     ),
-    [
-      '1 review asks for changes',
-      'totals.ts:14 · “Round the total once”',
-      ['Send to agent', 'Reply'],
-    ],
+    ['Changes requested', 'totals.ts:14 · “Round the total once”', ['Send to agent', 'Reply']],
   ],
   [
     'conflicts, failing checks and requested changes together',
@@ -170,7 +158,7 @@ test.each([
       checks: 'Pending',
       checkRuns: [...passed, { ...check('deploy', 'Pending'), reason: 'Queued' }],
     }),
-    ['3 of 4 checks passed', '1 check queued', []],
+    ['Checks running', '3 of 4 checks passed · 1 check queued', []],
   ],
   [
     'checks that run while another waits in the queue',
@@ -182,7 +170,7 @@ test.each([
         { ...check('deploy', 'Pending'), reason: 'Queued' },
       ],
     }),
-    ['3 of 5 checks passed', '1 check running, 1 queued', []],
+    ['Checks running', '3 of 5 checks passed · 1 check running, 1 queued', []],
   ],
   [
     'a workflow that needs approval',
@@ -200,7 +188,7 @@ test.each([
   [
     'a stack blocked below',
     seen({ stack: stack({ checks: 'Failing' }) }),
-    ['Stack needs attention', '#235 has failing checks. #236 lands only after it.', ['Open #235']],
+    ['Blocked by #235', '#235 has failing checks. #236 lands only after it.', ['Open #235']],
   ],
   [
     'a draft',
@@ -210,7 +198,7 @@ test.each([
   [
     'a required review',
     seen({ review: 'Required', merge: 'Blocked', checkRuns: passed }),
-    ['Waiting for an approving review', '3 checks passed', ['Request review']],
+    ['Review required', '3 checks passed', ['Request review']],
   ],
   [
     'a merged stack',
@@ -236,7 +224,21 @@ test.each([
   [
     'a merge that lands two layers',
     seen({ unresolved: 1, stack: stack({}) }),
-    [null, 'Lands #235 and #236', ['Send to agent', 'Merge stack · 2']],
+    ['1 unresolved comment', 'Lands #235 and #236', ['Send to agent', 'Merge stack · 2']],
+  ],
+  [
+    'unresolved comments on a draft',
+    seen({ state: 'Draft', unresolved: 1 }, { detail: commented('Round it') }),
+    [
+      '1 unresolved comment',
+      'totals.ts:14 · “Round it”',
+      ['Send to agent', 'Reply', 'Ready for review'],
+    ],
+  ],
+  [
+    'unresolved comments on a branch behind its base',
+    seen({ merge: 'Behind', unresolved: 1 }),
+    ['1 unresolved comment', '', ['Send to agent', 'Update branch']],
   ],
   [
     'a layer below that merged',

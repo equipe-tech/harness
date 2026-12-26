@@ -18,11 +18,12 @@ import {
 } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Schema, Stream } from 'effect'
+import { Data, Effect, Option, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { ThreadArchive } from './thread-archive.ts'
@@ -42,6 +43,8 @@ const unavailable = () =>
   new ToolFailure({ message: 'Thread operation unavailable or not permitted.' })
 
 type Coordination = ReturnType<typeof makeCoordination>
+
+class DirectoryChanged extends Data.TaggedError('DirectoryChanged') {}
 
 type Entry = Effect.Success<ReturnType<Coordination['directory']>>[number]
 
@@ -72,6 +75,7 @@ const select = Effect.fnUntraced(function* (
 
     return {
       selected: input.status ? matches : matches.slice(0, count),
+      missing: new Array<ThreadId>(),
       status: input.status,
       count,
     }
@@ -81,11 +85,13 @@ const select = Effect.fnUntraced(function* (
   const ids = new Set(threads)
   const selected = entries.filter((entry) => ids.has(entry.id))
 
-  if (selected.length !== ids.size || ids.size > limit) {
+  if (ids.size > limit) {
     return yield* unavailable()
   }
 
-  return { selected, status: undefined, count: limit }
+  selected.forEach(({ id }) => ids.delete(id))
+
+  return { selected, missing: Array.from(ids), status: undefined, count: limit }
 })
 
 const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
@@ -132,23 +138,23 @@ const progressEvents = Effect.fnUntraced(function* (
 
 type Sent = {
   readonly intent: ThreadRequest
-  closed?: RequestOutcome['status']
+  closed?: RequestOutcome
 }
 
 const sentRequests = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
-  targets: ReadonlyArray<Entry>,
+  targets: ReadonlyArray<ThreadId>,
 ) {
   const sent = new Map<ThreadId, Map<InputId, Sent>>()
   const byRequest = new Map<InputId, Sent>()
 
   const rows = yield* sql`
     SELECT sequence, recorded_at AS recordedAt,
-      json_set(json_remove(payload, '$.create', '$.title'), '$.text', '') AS data
+      json_set(json_remove(payload, '$.create'), '$.text', '') AS data
     FROM thread_events INDEXED BY thread_events_requests WHERE thread_id = ${source}
       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
-      AND json_extract(payload, '$.target') IN ${sql.in(targets.map(({ id }) => id))}
+      AND json_extract(payload, '$.target') IN ${sql.in(targets)}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, json_remove(payload, '$.answer') AS data
     FROM thread_events INDEXED BY thread_events_delivery_settled
@@ -170,7 +176,7 @@ const sentRequests = Effect.fnUntraced(function* (
       const item = byRequest.get(event.request)
 
       if (item) {
-        item.closed ??= event.status
+        item.closed ??= event
       }
     }
   }
@@ -185,7 +191,7 @@ const sentStatus = (
   live: ReturnType<typeof projectThreadStatus>,
 ) => {
   if (closed || input === undefined) {
-    return closed ?? 'queued'
+    return closed?.status ?? 'queued'
   }
 
   const outcome = requestOutcome({ ...intent, request: input }, events)
@@ -199,6 +205,9 @@ const sentStatus = (
     onSome: (runId) => (live.runId === runId ? live.status.toLowerCase() : 'unavailable'),
   })
 }
+
+const failureOf = ({ closed }: Sent) =>
+  closed?.reason && { reason: requestFailureText(closed.reason) }
 
 const requests = (
   events: ReadonlyArray<ThreadEvent>,
@@ -218,8 +227,23 @@ const requests = (
     .map(([request, item]) => ({
       request,
       status: sentStatus(item, deliveries.get(request), events, live),
+      ...failureOf(item),
     }))
 }
+
+const unplacedStarts = (
+  missing: ReadonlyArray<ThreadId>,
+  sent: ReadonlyMap<ThreadId, ReadonlyMap<InputId, Sent>>,
+) =>
+  missing.flatMap((id) =>
+    Array.from(sent.get(id) ?? [])
+      .filter(([, { intent, closed }]) => intent.title !== undefined && !closed?.targetRun)
+      .map(([request, item]) => ({
+        id,
+        status: 'Unavailable',
+        requests: [{ request, status: item.closed?.status ?? 'queued', ...failureOf(item) }],
+      })),
+  )
 
 const readProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -256,19 +280,23 @@ const inspect = Effect.fnUntraced(function* (
   name: string,
   args: Schema.Json,
 ) {
-  const { selected, status, count } = yield* select(
+  const { selected, missing, status, count } = yield* select(
     yield* coordination.directory(source),
     name,
     args,
   )
 
-  if (!selected.length) {
+  if (!selected.length && !missing.length) {
     return JSON.stringify({ threads: [] })
   }
 
-  const progress = yield* Effect.gen(function* () {
+  const { progress, starts, unknown } = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const details = name === 'thread_status'
+    const targets = [...selected.map(({ id }) => id), ...missing]
+    const sent = details ? yield* sentRequests(sql, source, targets) : undefined
+    const starts = unplacedStarts(missing, sent ?? new Map())
+    const placed = yield* sql`SELECT 1 FROM threads WHERE ${sql.in('id', missing)} LIMIT 1`
 
     const found = yield* Stream.fromIterable(selected).pipe(
       Stream.mapEffect(
@@ -284,9 +312,7 @@ const inspect = Effect.fnUntraced(function* (
       Stream.runCollect,
     )
 
-    const sent = details ? yield* sentRequests(sql, source, selected) : undefined
-
-    return found.map(({ entry, events, live }) => {
+    const progress = found.map(({ entry, events, live }) => {
       const state = {
         status: live.status,
         ...(live.waitingFor && { waitingFor: live.waitingFor }),
@@ -295,9 +321,24 @@ const inspect = Effect.fnUntraced(function* (
 
       return [entry.id, { state, observed: entry.observed }] as const
     })
+
+    return { progress, starts, unknown: placed.length > 0 || starts.length !== missing.length }
   }).pipe(Effect.provide(threadDatabaseReader(database)))
 
-  const { selected: latest } = yield* select(yield* coordination.directory(source), name, args)
+  const { selected: latest, missing: absent } = yield* select(
+    yield* coordination.directory(source),
+    name,
+    args,
+  )
+
+  if (absent.length !== missing.length || absent.some((id) => !missing.includes(id))) {
+    return yield* new DirectoryChanged()
+  }
+
+  if (unknown) {
+    return yield* unavailable()
+  }
+
   const byId = new Map(progress)
 
   const threads = latest.flatMap(({ id, location, pinned, title, group, readOnly }) => {
@@ -325,7 +366,7 @@ const inspect = Effect.fnUntraced(function* (
     ]
   })
 
-  return JSON.stringify({ threads })
+  return JSON.stringify({ threads: [...threads, ...starts] })
 })
 
 export const makeCoordinationOperations = (
@@ -379,7 +420,9 @@ export const makeCoordinationOperations = (
     switch (name) {
       case 'threads':
       case 'thread_status':
-        return yield* inspect(database, authority, coordination, source, name, args)
+        return yield* inspect(database, authority, coordination, source, name, args).pipe(
+          Effect.retry({ times: 3, while: ({ _tag }) => _tag === 'DirectoryChanged' }),
+        )
       case 'group_threads': {
         const affected = yield* coordination.manageGroup(source, yield* groupInput(args))
 

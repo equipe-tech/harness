@@ -69,14 +69,16 @@ const watchedThread = ({ model, props, queries }: AppScope) => {
     : id
 }
 
-export const pullRequestSubscriptions = (scope: AppScope) => {
-  const { workspace } = scope.queries
+export const watchGeneration = (workspace: AppScope['queries']['workspace']) =>
+  AsyncResult.isSuccess(workspace) ? (workspace.value.reconnectGeneration ?? 0) : null
 
-  if (!AsyncResult.isSuccess(workspace)) {
+export const pullRequestSubscriptions = (scope: AppScope) => {
+  const generation = watchGeneration(scope.queries.workspace)
+
+  if (generation === null) {
     return []
   }
 
-  const generation = workspace.value.reconnectGeneration ?? 0
   const id = watchedThread(scope)
 
   return [

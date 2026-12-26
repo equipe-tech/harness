@@ -120,6 +120,9 @@ _Avoid_: Sandbox, workspace
 **Linked pull request**:
 A pull request that Harness shows on a thread, because the thread's branch is its head or because a person linked it.
 
+**Pull request status**:
+The one condition that Harness names for a pull request, such as a conflict or a failed check. Every view shows the same one.
+
 **Pull request stack**:
 A chain of pull requests in which each one targets the branch of the one below it. Each pull request in it is a layer.
 _Avoid_: Train, chain

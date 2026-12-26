@@ -9,11 +9,11 @@ type Update = Extract<ThreadEvent, { _tag: 'ThreadRequestProgress' | 'ThreadRequ
 const terminal = Schema.is(ThreadEventData.cases.ThreadRequestClosed.fields.status)
 
 export const timelineRequests = () => {
-  const statuses = new Map<InputId, Update['status']>()
+  const updates = new Map<InputId, Update>()
 
-  const update = ({ request, status }: Update) => {
-    if (!terminal(statuses.get(request))) {
-      statuses.set(request, status)
+  const update = (event: Update) => {
+    if (!terminal(updates.get(event.request)?.status)) {
+      updates.set(event.request, event)
     }
   }
 
@@ -22,13 +22,19 @@ export const timelineRequests = () => {
       return entry
     }
 
-    const status = statuses.get(entry.request)
+    const latest = updates.get(entry.request)
 
-    return status && status !== entry.status ? { ...entry, status } : entry
+    if (latest === undefined || latest.status === entry.status) {
+      return entry
+    }
+
+    return latest._tag === 'ThreadRequestClosed' && latest.reason !== undefined
+      ? { ...entry, status: latest.status, reason: latest.reason }
+      : { ...entry, status: latest.status }
   }
 
   const project = (entries: ReadonlyArray<TimelineEntry>) =>
-    statuses.size === 0 ? entries : entries.map(apply)
+    updates.size === 0 ? entries : entries.map(apply)
 
   return { update, project }
 }

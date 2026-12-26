@@ -25,6 +25,7 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import {
   failure,
   pollUntil,
@@ -41,8 +42,8 @@ import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 type Server = Effect.Success<ReturnType<typeof serve>>
 
-const start = (name: string, completion: string) =>
-  `await tools.background_command({ action: "start", name: "${name}", command: "exec tail -f /dev/null", completion: "${completion}" })`
+const start = (name: string, completion: string, command = 'exec tail -f /dev/null') =>
+  `await tools.background_command({ action: "start", name: "${name}", command: "${command}", completion: "${completion}" })`
 
 const startJobs =
   (...jobs: ReadonlyArray<string>) =>
@@ -350,6 +351,39 @@ test('continues the agent when a checkout repair closes the command it waited fo
 
       expect(notes(provider, 2).join('\n')).toContain('lost background command "Deploy"')
       expect(yield* savedRows(database, id)).toEqual([])
+    }),
+  ))
+
+test('a resume command that pushes reports its end once and then continues the agent', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, fs } = yield* threadProject
+
+      const provider = scriptedProvider([
+        startJobs(start('Push', 'resume', 'until test -e go; do sleep 0.05; done; : git push')),
+        reply('Started.'),
+        reply('Pushed.'),
+      ])
+
+      const server = yield* serve(database, provider)
+      const ended: Array<RemoteCommand> = []
+
+      server.remoteCommands.subscribe((command) => ended.push(command))
+
+      yield* server.submit({ id, inputId: InputId.make('start'), text: 'Push.' })
+
+      yield* runsEnded(database, id, 1)
+
+      expect((yield* read(database, id, server)).detail).toMatchObject({ waitingFor: ['Push'] })
+      expect(ended).toEqual([])
+
+      yield* fs.writeFileString(join(cwd, 'go'), '')
+
+      yield* runsEnded(database, id, 2)
+
+      expect(ended).toMatchObject([{ thread: id, reach: 'Checkout' }])
+      expect(yield* savedRows(database, id)).toEqual([])
+      expect((yield* read(database, id, server)).detail).toMatchObject({ status: 'Done' })
     }),
   ))
 

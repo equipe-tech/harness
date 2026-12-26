@@ -81,7 +81,7 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
   services: DeliveryServices,
 ) {
   const active = new Map<string, Delivery>()
-  const { cancel, reconcile } = makeRequestDelivery(store, policy, services)
+  const { cancel, prefetch, reconcile } = makeRequestDelivery(store, policy, services)
   const work = yield* Semaphore.make(4)
   const queue = yield* Queue.unbounded<Delivery>()
   const scope = yield* Effect.scope
@@ -104,7 +104,8 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
 
     const inbox = yield* services.changes.subscribeWorkspace(() => false, [source, target])
 
-    const step = work.withPermit(entry.gate.withPermit(reconcile(entry))).pipe(
+    const step = prefetch(entry).pipe(
+      Effect.andThen(work.withPermit(entry.gate.withPermit(reconcile(entry)))),
       Effect.tapError((error) =>
         error._tag === 'WorkspaceError' && error.reason === 'Busy'
           ? Effect.void

@@ -65,3 +65,4 @@ The agent does not wake by itself when a check fails or a review arrives. That a
 ## Notes
 
 - 2026-12-24: [ADR-0108](0108-complete-and-snooze-threads-without-archiving-them.md) uses saved observations for optional thread completion. A sweep can request a missing merge time for a manual link without resuming regular polling of ended pull requests. Completion never archives the thread.
+- 2026-12-25: [ADR-0116](0116-show-one-record-and-status-per-pull-request.md) makes the saved observation the record that every view shows, and adds reads after commands that change a pull request.

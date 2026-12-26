@@ -24,6 +24,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import {
   failure,
   pollUntil,
@@ -185,6 +186,30 @@ test('cancelling the run that started a watch removes it before its next check',
       ).pipe(Effect.timeout('5 seconds'))
 
       expect(yield* statusOf(database, id, server)).toMatchObject({ status: 'Idle' })
+    }),
+  ))
+
+test('a check never asks for a pull request reread, even when its command names a push', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        startWatch(': git push'),
+        reply('Waiting.'),
+        reply('Released.'),
+      ])
+
+      const server = yield* serve(database, provider)
+      const heard: Array<RemoteCommand> = []
+
+      server.remoteCommands.subscribe((command) => heard.push(command))
+
+      yield* server.submit({ id, inputId: InputId.make('start'), text: 'Release.' })
+
+      yield* pollUntil(savedEvents(database, id), (events) => ended(events) === 2)
+
+      expect(heard).toEqual([])
     }),
   ))
 

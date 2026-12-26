@@ -29,6 +29,7 @@ import type { Scope } from 'effect'
 
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
+import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import { makeThreadWatches } from './thread-watches.ts'
 import type { WatchHost } from './thread-watches.ts'
@@ -48,7 +49,20 @@ export const makeThreadEnvironment = <E>(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const { checkout, reserveCommand } = makeCheckoutAccess(fs)
-    const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
+    const remoteCommands = makeRemoteCommands()
+
+    const commands = CommandSessions.layerWithEnvironment(undefined, (cwd, command) =>
+      Effect.map(reserveCommand(cwd), (release) => () => {
+        release()
+
+        const reach = command && remoteReach(command.cmd)
+
+        if (command && reach) {
+          remoteCommands.ended({ thread: command.threadId, cwd, reach })
+        }
+      }),
+    )
+
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
@@ -119,6 +133,7 @@ export const makeThreadEnvironment = <E>(
       checkout,
       background: sessions.background,
       watches,
+      remoteCommands,
       workingDirectory,
       runtime,
       taskWorktrees,

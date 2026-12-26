@@ -1,7 +1,7 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestHold, PullRequestTarget } from '@harness/contracts/pull-request'
-import { Effect } from 'effect'
+import { Effect, FiberMap } from 'effect'
 
 import type { ExecutionActivity } from './execution-count.ts'
 import { makeFollowedCheckouts } from './followed-checkouts.ts'
@@ -9,7 +9,10 @@ import { makePullRequestAudience } from './pull-request-audience.ts'
 import { makePullRequestReads } from './pull-request-reads.ts'
 import { makePullRequestRepositories } from './pull-request-repositories.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import { unavailable } from './workspace-unavailable.ts'
+
+const rereadDelays = ['1 second', '14 seconds'] as const
 
 export const makePullRequestSync = Effect.fnUntraced(function* (
   database: string,
@@ -24,8 +27,8 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     repositories,
     audience,
     activity,
-    moved: (checkout) => {
-      reads.want(checkout)
+    moved: (checkout, reach) => {
+      reads.want(checkout, reach)
     },
   })
 
@@ -53,6 +56,29 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
       yield* audience.rest('5 seconds')
     }
   })
+
+  const startReread = yield* FiberMap.makeRuntime<never, string>()
+  const rereading = new Map<string, Map<string, RemoteCommand>>()
+
+  const commandEnded = (command: RemoteCommand) => {
+    const project = checkouts.projectOf(command)
+    const ended = rereading.get(project) ?? new Map<string, RemoteCommand>()
+
+    rereading.set(project, ended.set(JSON.stringify(command), command))
+
+    startReread(
+      project,
+      Effect.forEach(
+        rereadDelays,
+        (delay) =>
+          Effect.andThen(
+            Effect.sleep(delay),
+            Effect.sync(() => checkouts.commandsEnded(ended.values())),
+          ),
+        { discard: true },
+      ).pipe(Effect.andThen(Effect.sync(() => rereading.delete(project)))),
+    )
+  }
 
   const refresh = Effect.fnUntraced(function* (id: ThreadId) {
     const { project } = yield* checkouts.row(id)
@@ -84,6 +110,8 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     reads,
     run,
     refresh,
+    commandEnded,
+    record: reads.record,
     lookup: (target: PullRequestTarget) => reads.lookup(repositories.state(target), target.number),
     discover: (repository: GitHubRemote) => {
       const state = repositories.state(repository)

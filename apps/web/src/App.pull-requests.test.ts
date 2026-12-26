@@ -76,12 +76,17 @@ const opened = () =>
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badgeOf(id, { attention: 'Below', stack: { position: 3, size: 3 } })],
+        badges: [
+          badgeOf(id, {
+            status: { kind: 'BlockedBelow', blocker: 227 },
+            stack: { position: 3, size: 3 },
+          }),
+        ],
       }),
     )
     .click(
       HtmlLocator.role('button', {
-        name: 'Open environment: PR #236, open, 3 of 3 in stack, blocked by a layer below',
+        name: 'Open environment: PR #236, open, 3 of 3 in stack, blocked by #227',
       }),
     )
     .expectMount(PanelWidth({ width: 420 }))
@@ -91,10 +96,7 @@ test('shows a badge from the stream in the row and the title bar before the pane
 
   view
     .expect(
-      Locator.inside(
-        sidebar,
-        Locator.text('PR #236, open, 3 of 3 in stack, blocked by a layer below'),
-      ),
+      Locator.inside(sidebar, Locator.text('PR #236, open, 3 of 3 in stack, blocked by #227')),
     )
     .toExist()
     .expect(Locator.inside(section, Locator.text('Checking pull requests…')))
@@ -171,7 +173,10 @@ test('keeps the object of an unchanged badge when another one changes', () => {
 
   view.send(
     AppMessage.ReceivedPullRequestBadges({
-      badges: [badgeOf(id), badgeOf(other, { number: 7, checks: 'Failing' })],
+      badges: [
+        badgeOf(id),
+        badgeOf(other, { number: 7, status: { kind: 'ChecksFailing', count: 1 } }),
+      ],
     }),
   )
 
@@ -469,7 +474,7 @@ test('reads but offers no write in a preview workspace', () => {
         badges: [badgeOf(id)],
       }),
     )
-    .click(HtmlLocator.role('button', { name: 'Open environment: PR #236, open' }))
+    .click(HtmlLocator.role('button', { name: 'Open environment: PR #236, open, ready' }))
     .expectMount(PanelWidth({ width: 420 }))
     .subscription(environmentKey, received(environment()))
 
@@ -883,8 +888,24 @@ test('names a required review while the checks still run', () => {
   const view = opened().subscription(environmentKey, received(environment({ pullRequests })))
 
   view
-    .expect(Locator.inside(section, Locator.text('Checks are running')))
+    .expect(Locator.inside(section, Locator.text('Checks running')))
     .toExist()
     .expect(Locator.inside(section, Locator.text('Review required')))
+    .toExist()
+})
+
+test('leads the card with the status that every other view shows', () => {
+  const pullRequests = [linked({ merge: 'Behind', usesQueue: true, queue: { position: 2 } })]
+
+  opened()
+    .subscription(environmentKey, received(environment({ pullRequests })))
+    .expect(
+      Locator.inside(
+        section,
+        Locator.and(Locator.attr('data-tone', 'Waiting'), Locator.text('In the merge queue')),
+      ),
+    )
+    .toExist()
+    .expect(Locator.inside(section, Locator.text('Behind main')))
     .toExist()
 })

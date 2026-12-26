@@ -47,6 +47,7 @@ const cancellation = Effect.gen(function* () {
     resumeAcceptedAgent,
     agentBusy,
     cancelAgent,
+    fetchBase: () => Effect.succeedNone,
     place: () => Effect.die('Unexpected placement'),
   }
 

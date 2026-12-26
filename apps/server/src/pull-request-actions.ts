@@ -96,7 +96,8 @@ export const makePullRequestActions = Effect.fnUntraced(function* (sync: PullReq
       Effect.catchTag('PullRequestHostFailure', (failure) => hostFailed(subject.target, failure)),
     )
 
-  const detail = (subject: LinkChange) => reading(subject, github.detail(subject.target))
+  const detail = (subject: LinkChange) =>
+    reading(subject, sync.record(github.detail(subject.target)))
 
   const files = (subject: LinkChange) => reading(subject, github.files(subject.target))
 

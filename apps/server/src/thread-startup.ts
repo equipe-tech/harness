@@ -3,12 +3,15 @@ import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Equal, Exit, Schedule } from 'effect'
+import type { Option } from 'effect'
 
 import { rejection } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type AgentStart = { readonly source: ThreadId; readonly target: ThreadId; readonly title: string }
+
+export type AgentBase = Effect.Effect<Option.Option<string>, WorkspaceError>
 
 type PendingCreation = {
   readonly request: CreateThread
@@ -36,6 +39,7 @@ export const threadStartup = Effect.fnUntraced(function* (
     request: CreateThread,
     agent: AgentStart,
     reservation: AgentReservation,
+    base: AgentBase | undefined,
   ) => Effect.Effect<void, WorkspaceError>,
 ) {
   const scope = yield* Effect.scope
@@ -89,7 +93,11 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   const pending = new Map<InputId, PendingCreation>()
 
-  const startAgent = Effect.fnUntraced(function* (request: CreateThread, agent: AgentStart) {
+  const startAgent = Effect.fnUntraced(function* (
+    request: CreateThread,
+    agent: AgentStart,
+    base: AgentBase | undefined,
+  ) {
     const { target } = agent
 
     if (request.checkout._tag === 'Branch' || request.checkout._tag === 'BranchWorktree') {
@@ -104,7 +112,7 @@ export const threadStartup = Effect.fnUntraced(function* (
       })
     }
 
-    yield* place(request, agent, reserved)
+    yield* place(request, agent, reserved, base)
 
     if (reserved.allocation !== null) {
       yield* starts.finishAllocation(target, reserved.allocation).pipe(Effect.mapError(unavailable))
@@ -126,7 +134,7 @@ export const threadStartup = Effect.fnUntraced(function* (
         )
       : check(starts.hasOrigin(request.inputId)).pipe(Effect.andThen(submit(request)))
 
-  const create = (request: CreateThread, agent?: AgentStart) =>
+  const create = (request: CreateThread, agent?: AgentStart, base?: AgentBase) =>
     Effect.uninterruptibleMask((restore) => {
       const current = pending.get(request.inputId)
 
@@ -140,7 +148,7 @@ export const threadStartup = Effect.fnUntraced(function* (
 
       pending.set(request.inputId, { request, agent, done })
 
-      return restore(agent ? startAgent(request, agent) : start(request)).pipe(
+      return restore(agent ? startAgent(request, agent, base) : start(request)).pipe(
         Effect.onExit((exit) => {
           pending.delete(request.inputId)
 
@@ -151,8 +159,13 @@ export const threadStartup = Effect.fnUntraced(function* (
 
   return {
     create: (request: CreateThread) => create(request),
-    placeAgent: (target: ThreadId, request: CreateThread, title: string, source: ThreadId) =>
-      create(request, { source, target, title }).pipe(Effect.asVoid),
+    placeAgent: (
+      target: ThreadId,
+      request: CreateThread,
+      title: string,
+      source: ThreadId,
+      base?: AgentBase,
+    ) => create(request, { source, target, title }, base).pipe(Effect.asVoid),
     ensureReady: (id: ThreadId) => check(starts.includes(id)),
   }
 })

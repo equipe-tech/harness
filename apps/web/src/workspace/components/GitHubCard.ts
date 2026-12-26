@@ -1,13 +1,13 @@
-import type { GitHubItemStatus, GitHubPreview } from '@harness/contracts/github-links'
+import type { GitHubPreview } from '@harness/contracts/github-links'
 import type { Html } from 'effect/ui/html'
 
 import { pushedLabel } from '../../projects/repository-list.ts'
-import { itemView } from '../github-item-view.ts'
+import type { ShownItem } from '../github-item-view.ts'
 import { referenceMark } from './GitHubReferenceAnchor.ts'
 
 type Entry = GitHubPreview['entry']
 
-type Pull = GitHubItemStatus['pull']
+type Diff = ShownItem['diff']
 
 const actions: Record<Entry['action'], string> = {
   Opened: 'opened',
@@ -20,10 +20,12 @@ const actions: Record<Entry['action'], string> = {
 
 const separator = <M>(h: Html.H<M>) => h.span.attr('aria-hidden', 'true').children('·')
 
-const cardHeader = <M>(h: Html.H<M>, { repository, item }: GitHubPreview, pull: Pull) => {
-  const view = itemView(item, pull)
-
-  return h.div
+const cardHeader = <M>(
+  h: Html.H<M>,
+  { repository, item }: GitHubPreview,
+  view: ShownItem['view'],
+) =>
+  h.div
     .class('github-card-header')
     .children(
       referenceMark(h, view, 'commit'),
@@ -35,7 +37,6 @@ const cardHeader = <M>(h: Html.H<M>, { repository, item }: GitHubPreview, pull: 
           .attr('data-tone', view.status.tone)
           .children(view.status.text),
     )
-}
 
 const avatar = <M>(h: Html.H<M>, author: Entry['author']) =>
   author?.avatarUrl === null || author?.avatarUrl === undefined
@@ -44,7 +45,7 @@ const avatar = <M>(h: Html.H<M>, author: Entry['author']) =>
         .class('github-avatar')
         .attrs({ src: author.avatarUrl, alt: '', referrerpolicy: 'no-referrer' })
 
-const cardAuthor = <M>(h: Html.H<M>, { entry, checkedAt }: GitHubPreview, pull: Pull) =>
+const cardAuthor = <M>(h: Html.H<M>, { entry, checkedAt }: GitHubPreview, diff?: Diff) =>
   h.div
     .class('github-card-author')
     .children(
@@ -55,9 +56,9 @@ const cardAuthor = <M>(h: Html.H<M>, { entry, checkedAt }: GitHubPreview, pull: 
       h.time
         .attr('datetime', new Date(entry.at).toISOString())
         .children(pushedLabel(entry.at, checkedAt)),
-      pull !== null && [
-        h.span.class('diff-added').children(`+${pull.additions}`),
-        h.span.class('diff-removed').children(`−${pull.deletions}`),
+      diff !== undefined && [
+        h.span.class('diff-added').children(`+${diff.additions}`),
+        h.span.class('diff-removed').children(`−${diff.deletions}`),
       ],
     )
 
@@ -67,17 +68,21 @@ const cardText = <M>(h: Html.H<M>, { entry }: GitHubPreview) =>
     .class(entry.action === 'Opened' || entry.action === 'Committed' ? 'github-card-title' : '')
     .children(entry.text)
 
-const cardContent = <M>(h: Html.H<M>, preview: GitHubPreview, pull: Pull) =>
+const cardContent = <M>(h: Html.H<M>, preview: GitHubPreview, shown: ShownItem | undefined) =>
   preview.entry.action === 'Opened' || preview.entry.action === 'Committed'
-    ? [cardHeader(h, preview, pull), cardText(h, preview), cardAuthor(h, preview, pull)]
-    : [cardHeader(h, preview, pull), cardAuthor(h, preview, null), cardText(h, preview)]
+    ? [
+        cardHeader(h, preview, shown?.view),
+        cardText(h, preview),
+        cardAuthor(h, preview, shown?.diff),
+      ]
+    : [cardHeader(h, preview, shown?.view), cardAuthor(h, preview), cardText(h, preview)]
 
 export const gitHubCard = <M>(
   h: Html.H<M>,
   preview: GitHubPreview | undefined,
-  pull: Pull | undefined,
+  shown: ShownItem | undefined,
   failure: string | false,
 ) =>
   preview === undefined
     ? [h.p.class('github-card-status').children(failure === false ? 'Loading…' : failure)]
-    : cardContent(h, preview, pull ?? null)
+    : cardContent(h, preview, shown)

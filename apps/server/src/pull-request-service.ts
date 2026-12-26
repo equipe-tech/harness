@@ -1,9 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { PullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Cause, Clock, Effect, Layer, RcMap, Stream } from 'effect'
 
 import type { ExecutionActivity } from './execution-count.ts'
+import { legacyBadge } from './legacy-pull-request-badge.ts'
 import { makePullRequestActions } from './pull-request-actions.ts'
 import { makeCheckoutWatches } from './pull-request-checkout-watch.ts'
 import { pullRequestKey } from './pull-request-store.ts'
@@ -15,6 +16,7 @@ import type { ThreadCheckout } from './thread-checkouts.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import {
   badgeOf,
+  followedPullRequests,
   landedCheckout,
   layerThreads,
   shownMerge,
@@ -53,26 +55,39 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
 
     yield* Effect.forkScoped(sync.run)
 
+    yield* Effect.acquireRelease(
+      Effect.sync(() => execution.remoteCommands.subscribe(sync.commandEnded)),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    )
+
     const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0], now: number) =>
       (repositories.some(Boolean) ? sync.reads.limit(now) : null) ??
       sync.repositories.holdOf(repositories, now)
 
-    const badges = Effect.map(Clock.currentTimeMillis, (now): ReadonlyArray<PullRequestBadge> =>
+    const stale = (pullRequests: ReadonlyArray<PullRequest>, now: number) =>
+      holdOf(pullRequests, now) !== null
+
+    const badged = Effect.map(Clock.currentTimeMillis, (now) =>
       sync.checkouts
         .list()
         .filter(({ coordinator }) => coordinator === null)
         .toSorted((left, right) => left.id.localeCompare(right.id))
         .flatMap((checkout) => {
           const shown = shownPullRequests(checkout, sync.store)
+          const pullRequests = shown.map(({ pullRequest }) => pullRequest)
 
-          const hold = holdOf(
-            shown.map(({ pullRequest }) => pullRequest),
-            now,
+          return badgeOf(checkout.id, shown, stale(pullRequests, now)).flatMap((badge) =>
+            pullRequests.slice(0, 1).map((pullRequest) => ({ badge, pullRequest })),
           )
-
-          return badgeOf(checkout.id, shown, hold !== null)
         }),
     )
+
+    const followed = Effect.map(Clock.currentTimeMillis, (now) =>
+      followedPullRequests(sync.checkouts.list(), sync.store, (entry) => stale([entry], now)),
+    )
+
+    const published = <A, E>(compose: Effect.Effect<A, E>) =>
+      Stream.unwrap(Effect.flatMap(sync.audience.subscribe(), (inbox) => follow(inbox, compose)))
 
     const environment = (id: ThreadId, watch: Effect.Success<ReturnType<typeof session>>) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {
@@ -114,9 +129,14 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     const session = (id: ThreadId) => RcMap.get(watches, id)
 
     return {
-      badges: Stream.unwrap(
-        sync.audience.subscribe().pipe(Effect.flatMap((inbox) => follow(inbox, badges))),
+      badges: published(Effect.map(badged, (entries) => entries.map(({ badge }) => badge))),
+      legacyBadges: published(
+        Effect.map(badged, (entries) =>
+          entries.map(({ badge, pullRequest }) => legacyBadge(badge, pullRequest)),
+        ),
       ),
+      followed: published(followed),
+      noticed: sync.reads.noticed,
       requestMergeTime: sync.reads.requestMergeTime,
       completionReady: (id, expected, snapshots, now) => {
         const checkout = sync.checkouts.find(id)

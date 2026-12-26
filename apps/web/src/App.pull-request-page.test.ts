@@ -122,7 +122,10 @@ test('groups a stack in the pull request list and opens an entry from it', () =>
 
   const pullRequests = [
     linked({ stack }),
-    linked({ number: 227, stack: { ...stack, position: 1 } }, { current: false }),
+    linked(
+      { number: 227, checks: 'Failing', stack: { ...stack, position: 1 } },
+      { current: false },
+    ),
     linked({ number: 90, state: 'Merged' }, { source: 'Manual', current: false }),
   ]
 
@@ -271,7 +274,12 @@ const pageScene = (value?: ReturnType<typeof environment>) =>
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badge({ attention: 'Below', blocker: 227, stack: { position: 3, size: 3 } })],
+        badges: [
+          badge({
+            status: { kind: 'BlockedBelow', blocker: 227 },
+            stack: { position: 3, size: 3 },
+          }),
+        ],
       }),
     )
     .click(pill)
@@ -680,6 +688,23 @@ test('keeps the update of a branch disabled while its checkout is not verified',
     )
     .expect(branchUpdate)
     .toBeDisabled()
+})
+
+test('shows a layer that merged after its page was read as merged', () => {
+  const layers = [layer(227, { state: 'Merged', observedAt: 5 }), layer(236)] as const
+
+  pageScene()
+    .loaded('pullRequestDetail', detailOf({ stack }))
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Open #227' })))
+    .loaded('pullRequestDetail', detailOf({ number: 227, observedAt: 3 }))
+    .expect(Locator.inside(panel, Locator.text('Merged into main')))
+    .toBeAbsent()
+    .subscription(
+      'thread-environment:"alpha",0,0',
+      received(environment({ pullRequests: [linked({ stack: { ...stack, layers } })] })),
+    )
+    .expect(Locator.inside(panel, Locator.text('Merged into main')))
+    .toExist()
 })
 
 test('says that a queued pull request is behind without an update', () => {

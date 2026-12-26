@@ -41,8 +41,17 @@ export const StartThread = Schema.Struct({
   title: ThreadGroup.fields.name,
   task: Schema.NonEmptyString,
   checkout: Schema.Literals(['current', 'new']),
-  base: Schema.optionalKey(Schema.NonEmptyString),
-  branch: Schema.optionalKey(Schema.NonEmptyString),
+  base: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        'Required for a new worktree. A local branch such as main, used as it is, or a remote branch such as origin/main, fetched first.',
+    }),
+  ),
+  branch: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description: 'Name of the new branch. Omit it for an automatic name.',
+    }),
+  ),
   group: Schema.optionalKey(
     ThreadGroup.fields.id.annotate({
       description:
@@ -64,7 +73,7 @@ export const MessageThread = Schema.Struct({
 const direct = [
   threadTool(
     'start_thread',
-    'Start an independent conversation in this project. Share the current checkout or create a new worktree from base. Returns a request receipt without waiting.',
+    'Start an independent conversation in this project. Share the current checkout or create a new worktree from base. Returns a receipt without waiting. Queued does not mean started: the outcome reports a start that fails later.',
     StartThread,
   ),
   threadTool(

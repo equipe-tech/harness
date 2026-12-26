@@ -3,8 +3,10 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { Effect, Option, Redacted } from 'effect'
 
 import { fetchCheckoutBranch } from './checkout-fetch.ts'
+import type { PublishFetch } from './checkout-fetch.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
-import { git, refExists } from './git-checkout.ts'
+import type { GitRefs, GitRemotes } from './checkout-refs.ts'
+import { branchExists, git, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
@@ -13,17 +15,54 @@ type BaseSource = { readonly remote: string; readonly branch: string }
 
 type CommittedBase = { readonly namespace: BranchNamespace; readonly branch: string }
 
+export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | undefined => {
+  const [remote] = Array.from(remotes.keys())
+    .filter((candidate) => name.startsWith(`${candidate}/`))
+    .toSorted((left, right) => right.length - left.length)
+
+  return remote === undefined ? undefined : { remote, branch: name.slice(remote.length + 1) }
+}
+
+const sourceOf = (base: string, refs: GitRefs, remotes: GitRemotes): BaseSource | undefined => {
+  const local = refs.branches.get(base)
+
+  if (local === undefined) {
+    return undefined
+  }
+
+  const { upstream } = local
+
+  if (upstream !== undefined && remotes.has(upstream.remote)) {
+    return { remote: upstream.remote, branch: upstream.branch }
+  }
+
+  const fallback = defaultRemote(remotes)
+
+  return remotes.has(fallback) ? { remote: fallback, branch: base } : undefined
+}
+
+const repositoryRefs = (project: string) =>
+  Effect.all([readGitRefs(project), readGitRemotes(project)])
+
+const baseSource = (project: string, { base, source }: NewWorktree) =>
+  Effect.map(repositoryRefs(project), ([refs, remotes]) => {
+    if (source === undefined) {
+      return sourceOf(base, refs, remotes)
+    }
+
+    return remotes.has(source.remote) ? source : undefined
+  })
+
 export const baseSources = (project: string) =>
-  Effect.all([readGitRefs(project), readGitRemotes(project)]).pipe(
+  repositoryRefs(project).pipe(
     Effect.map(([refs, remotes]) => {
-      const fallback = defaultRemote(remotes)
       const sources = new Map<string, BaseSource>()
 
-      for (const [base, { upstream }] of refs.branches) {
-        if (upstream !== undefined && remotes.has(upstream.remote)) {
-          sources.set(base, { remote: upstream.remote, branch: upstream.branch })
-        } else if (remotes.has(fallback)) {
-          sources.set(base, { remote: fallback, branch: base })
+      for (const base of refs.branches.keys()) {
+        const source = sourceOf(base, refs, remotes)
+
+        if (source !== undefined) {
+          sources.set(base, source)
         }
       }
 
@@ -31,15 +70,19 @@ export const baseSources = (project: string) =>
     }),
   )
 
-export const committedBase = (project: string, { base, fromRemote }: NewWorktree) =>
+export const baseExists = (project: string, { base, source }: NewWorktree) =>
+  source === undefined ? branchExists(project, base) : Effect.succeed(true)
+
+export const committedBase = (project: string, checkout: NewWorktree) =>
   Effect.gen(function* () {
+    const { base, fromRemote } = checkout
     const local: CommittedBase = { namespace: 'refs/heads', branch: base }
 
     if (fromRemote !== true) {
       return local
     }
 
-    const source = (yield* baseSources(project)).get(base)
+    const source = yield* baseSource(project, checkout)
 
     if (source === undefined) {
       return local
@@ -53,32 +96,31 @@ export const committedBase = (project: string, { base, fromRemote }: NewWorktree
     return (yield* refExists(project, `${cached.namespace}/${cached.branch}`)) ? cached : local
   }).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
-export const fetchBase = (project: string, checkout: Checkout) =>
+export const fetchBase = (project: string, checkout: Checkout, publish?: PublishFetch) =>
   Effect.gen(function* () {
     if (checkout._tag !== 'NewWorktree' || checkout.fromRemote !== true) {
       return Option.none<string>()
     }
 
-    const source = (yield* baseSources(project).pipe(
+    const found = yield* baseSource(project, checkout).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-    )).get(checkout.base)
+    )
 
-    if (source === undefined) {
+    if (found === undefined) {
       return yield* new WorkspaceError({ reason: 'RemoteMissing' })
     }
 
-    const { remote, branch } = source
+    const { remote, branch } = found
 
     const url = yield* git(project, ['remote', 'get-url', remote]).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
     )
 
-    const commit = yield* fetchCheckoutBranch(project, branch, {
-      remote,
-      url: Redacted.make(url),
-    }).pipe(
+    const source = { remote, url: Redacted.make(url) }
+
+    const commit = yield* fetchCheckoutBranch(project, branch, source, publish).pipe(
       Effect.mapError((error) =>
-        error.reason === 'RemoteBranchMissing'
+        error.reason === 'RemoteBranchMissing' && checkout.source === undefined
           ? new WorkspaceError({ reason: 'RemoteMissing' })
           : error,
       ),
@@ -86,3 +128,26 @@ export const fetchBase = (project: string, checkout: Checkout) =>
 
     return Option.some(commit)
   })
+
+export const startCommit = Effect.fnUntraced(function* (
+  project: string,
+  checkout: NewWorktree,
+  fetched: Effect.Effect<Option.Option<string>, WorkspaceError>,
+  missing: () => WorkspaceError,
+) {
+  if (!(yield* baseExists(project, checkout))) {
+    return yield* missing()
+  }
+
+  const commit = yield* fetched
+
+  if (Option.isSome(commit)) {
+    return commit.value
+  }
+
+  if (checkout.source !== undefined) {
+    return yield* new WorkspaceError({ reason: 'Unavailable' })
+  }
+
+  return yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${checkout.base}`])
+})

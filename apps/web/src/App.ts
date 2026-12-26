@@ -50,7 +50,7 @@ import {
 import { pullRequestActionUpdates } from './app-pull-request-actions.ts'
 import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
-import { pullRequestWatchUpdates } from './app-pull-request-watch.ts'
+import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
@@ -83,6 +83,7 @@ import { AnnounceQuota } from './settings/quota-alerts.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
+import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -406,7 +407,7 @@ export const AppNoDeps = AppDef.make({
 
     const maximized = dock !== undefined && model.workerPanel.maximized
 
-    return h.div
+    const shell = h.div
       .class(...shellClass(dock !== undefined, model))
       .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
       .onMount(RailWidth({ width: model.rail.width }))
@@ -446,6 +447,12 @@ export const AppNoDeps = AppDef.make({
             (key) => AppMessage.DismissedAlert({ key }),
           ),
       )
+
+    return FollowedPullRequests(h, {
+      key: 'followed-pull-requests',
+      props: { generation: watchGeneration(workspace) },
+      view: () => shell,
+    })
   },
 })
 

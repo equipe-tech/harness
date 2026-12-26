@@ -61,6 +61,10 @@ const cases = [
   ...previewDossierHistory(previewTime),
 ]
 
+const pullRequestHistories = new Map(
+  pullRequestCases(previewTime).map(({ id, events }) => [id, events] as const),
+)
+
 const dossierEvents = withPreviewUsage(previewDossier(previewTime))
 
 const threads = [
@@ -184,6 +188,17 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
       sequence: found.events.length,
       ...found.detail,
       ...(found.detail?.meters && { meters: { ...found.detail.meters, quota: previewQuota } }),
+    }
+  }
+
+  const history = pullRequestHistories.get(summary.id)
+
+  if (history) {
+    return {
+      ...threadDetail,
+      ...projectWork(history),
+      ...projectWorkers(history),
+      sequence: history.length,
     }
   }
 

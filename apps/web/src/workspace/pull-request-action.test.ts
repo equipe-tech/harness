@@ -94,21 +94,21 @@ const cases: ReadonlyArray<readonly [string, ActionScope, string]> = [
     'Open #227',
   ],
   [
-    'pending checks before the queue',
+    'the queue before pending checks',
     of(linked({ checks: 'Pending', queue: { position: 2 } })),
-    'Checks are running',
+    'In the merge queue, position 2',
   ],
   [
     'pending checks of a layer that lands too',
     of(linked({ stack: stack('Native', layer(227, { checks: 'Pending' })) })),
-    'Checks are running',
+    'Checks running',
   ],
   [
     'a queued pull request',
     of(linked({ queue: { position: 2 } })),
     'In the merge queue, position 2',
   ],
-  ['a required review', of(linked({ review: 'Required', merge: 'Blocked' })), 'Waiting for review'],
+  ['a required review', of(linked({ review: 'Required', merge: 'Blocked' })), 'Review required'],
   ['a blocking rule', of(linked({ merge: 'Blocked' })), 'Blocked by repository rules'],
   [
     'an unknown merge state',

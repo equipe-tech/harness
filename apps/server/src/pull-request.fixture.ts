@@ -7,6 +7,7 @@ import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
   ThreadCatalog,
@@ -105,7 +106,27 @@ export const pullRequest = (
   ...changes,
 })
 
+const pullRequestDetail = (found: PullRequest): PullRequestDetail => ({
+  pullRequest: found,
+  author: null,
+  createdAt: 0,
+  body: '',
+  ended: null,
+  behindBy: 0,
+  reviewers: [],
+  suggested: [],
+  comments: 0,
+  openConversations: 0,
+  activity: [],
+  omitted: false,
+  autoMerge: null,
+  canAutoMerge: false,
+  canReopen: false,
+  canDeleteBranch: false,
+})
+
 type Behavior = {
+  detailing: Effect.Effect<void, PullRequestHostFailure>
   observing: Effect.Effect<void, PullRequestHostFailure>
   merging: Effect.Effect<MergeStart, PullRequestHostFailure>
 }
@@ -120,6 +141,7 @@ export const fakeGitHub = () => {
   const changes: Array<unknown> = []
 
   const behavior: Behavior = {
+    detailing: Effect.void,
     observing: Effect.void,
     merging: Effect.succeed({ outcome: 'Merged' }),
   }
@@ -155,7 +177,14 @@ export const fakeGitHub = () => {
 
         return Effect.as(behavior.observing, answer)
       }),
-    detail: () => Effect.die('Unexpected detail read'),
+    detail: ({ number }) =>
+      Effect.fromNullishOr(world.get(number)).pipe(
+        Effect.mapError(
+          () => new PullRequestError({ reason: 'Refused', detail: 'No such pull request.' }),
+        ),
+        Effect.tap(() => behavior.detailing),
+        Effect.map(pullRequestDetail),
+      ),
     files: () => Effect.die('Unexpected file read'),
     change: (target, change) =>
       Effect.sync(() => {
@@ -249,6 +278,7 @@ export const start = Effect.fnUntraced(function* (
   return {
     service: Context.get(context, PullRequests),
     changes: Context.get(context, ThreadExecution).changes,
+    remoteCommands: Context.get(context, ThreadExecution).remoteCommands,
   }
 })
 

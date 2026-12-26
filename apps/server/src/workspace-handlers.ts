@@ -1,3 +1,4 @@
+import type { GitHubPreview, GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
@@ -112,6 +113,15 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
 
+        const noticeItem = (
+          { owner, name }: GitHubRemote,
+          item: GitHubPreview['item'] | undefined,
+        ) => {
+          if (item?._tag === 'PullRequest') {
+            pullRequests.noticed({ owner, name, number: item.number }, item.state)
+          }
+        }
+
         const createThread = (request: CreateThread) =>
           creation.create(request).pipe(
             Effect.tap((id) => folders.restoreThreadProject(id)),
@@ -224,8 +234,20 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           CheckGitHubProjectOrigin: repositories.checkOrigin,
           ListGitHubOrganizations: listForGitHubLogin(github.status, repositories.organizations),
           GetThreadGitHubRemote: ({ id }) => previews.remote(id),
-          GetGitHubItems: ({ items }) => previews.items(items),
-          GetGitHubPreview: previews.preview,
+          GetGitHubItems: ({ items }) =>
+            previews
+              .items(items)
+              .pipe(
+                Effect.tap((found) =>
+                  Effect.sync(() =>
+                    items.forEach((target, index) => noticeItem(target, found[index]?.item)),
+                  ),
+                ),
+              ),
+          GetGitHubPreview: (target) =>
+            previews
+              .preview(target)
+              .pipe(Effect.tap(({ item }) => Effect.sync(() => noticeItem(target, item)))),
           RefreshThreadEnvironment: ({ id }) => pullRequests.refresh(id),
           LinkPullRequest: pullRequests.link,
           UnlinkPullRequest: pullRequests.unlink,
@@ -307,7 +329,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
-          WatchPullRequests: () => pullRequests.badges,
+          WatchPullRequests: () => pullRequests.legacyBadges,
+          WatchPullRequestStatuses: () => pullRequests.badges,
+          WatchFollowedPullRequests: () => pullRequests.followed,
           WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
           WatchThread: ({ id }, { headers }) => {
             const frames = watchThread(watches, execution, id, {
