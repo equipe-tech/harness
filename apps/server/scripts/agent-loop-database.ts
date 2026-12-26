@@ -6,6 +6,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 
 import type { WorkerResponse } from '../../../packages/agent-loop/src/database-protocol.ts'
+import { WriterOperation } from '../../../packages/agent-loop/src/database-statements.ts'
 
 export const makeAppendCounter = () => {
   let events = 0
@@ -249,11 +250,13 @@ export const saveSnapshot = (database: string, directory: string, name: string) 
       return yield* Effect.die(new Error('The database workers are not running'))
     }
 
-    const [result] = yield* server.writer.sql.unsafe<{
-      busy: number
-      log: number
-      checkpointed: number
-    }>('PRAGMA wal_checkpoint(TRUNCATE)')
+    const [result] = yield* server.writer.sql
+      .unsafe<{
+        busy: number
+        log: number
+        checkpointed: number
+      }>('PRAGMA wal_checkpoint(TRUNCATE)')
+      .pipe(Effect.provideService(WriterOperation, 'Checkpoint'))
 
     if (result === undefined || result.busy !== 0) {
       return yield* Effect.die(new Error(`WAL checkpoint was busy: ${JSON.stringify(result)}`))

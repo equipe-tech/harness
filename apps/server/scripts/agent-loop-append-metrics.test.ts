@@ -9,7 +9,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { agentLoopWorkers, makeAppendCounter } from './agent-loop-database.ts'
+import { agentLoopWorkers, makeAppendCounter, saveSnapshot } from './agent-loop-database.ts'
 import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import { historyOf, seedDatabase } from './thread-history-workload.ts'
 
@@ -150,6 +150,18 @@ test('a warm benchmark run renews its history and checks new input without visit
         const warm = counter.measureReads()
 
         yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('two') })
+
+        const copy = yield* saveSnapshot(
+          filename,
+          yield* fs.makeTempDirectoryScoped(),
+          'warm.sqlite',
+        )
+
+        using snapshot = new Database(copy, { readwrite: true })
+
+        expect(snapshot.query('SELECT MAX(sequence) AS last FROM thread_events').get()).toEqual({
+          last: 2,
+        })
 
         yield* TestClock.adjust('4 minutes')
 
