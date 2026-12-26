@@ -9,6 +9,7 @@ import { callKey } from './cell-collection.ts'
 import { clipExcerpt } from './event-text.ts'
 import { lastAssistantText } from './task-delegation.ts'
 import { decodeThreadWait, waitThreadName } from './thread-coordination.ts'
+import { submittedInput } from './thread-projections.ts'
 
 export type ThreadRequest = Extract<ThreadEvent, { _tag: 'ThreadRequested' }>
 
@@ -51,68 +52,160 @@ const stopStatus = (event: ThreadEvent): RequestOutcome['status'] | undefined =>
   }
 }
 
-const boundOutcome = (
-  accepted: Extract<ThreadEvent, { _tag: 'InputAccepted' }>,
+type RunningRequest = {
+  readonly _tag: 'Running'
+  readonly inputId: InputId
+  readonly runId: RunId
+  readonly asking: boolean
+}
+
+export type HeldRequest = {
+  readonly _tag: 'Held'
+  readonly runId: RunId
+  readonly waits: ReadonlyArray<number>
+}
+
+type RequestState = RequestOutcome | { readonly _tag: 'Queued' } | RunningRequest | HeldRequest
+
+type Accepted = Extract<ThreadEvent, { _tag: 'InputAccepted' }>
+
+const running = ({ inputId, runId }: Accepted): RunningRequest => ({
+  _tag: 'Running',
+  inputId,
+  runId,
+  asking: false,
+})
+
+const ownWaits = (event: ThreadEvent, runs: ReadonlySet<RunId>) =>
+  event._tag === 'RunEnded'
+    ? (event.waits ?? []).flatMap(({ id, runId }) => (runs.has(runId) ? [id] : []))
+    : []
+
+const followRun = (
+  state: RunningRequest,
+  request: InputId,
   events: ReadonlyArray<ThreadEvent>,
-): RequestOutcome | 'waiting' | 'pending' => {
-  const { inputId: request, runId: targetRun } = accepted
-  const bound = { _tag: 'ThreadRequestClosed', request, targetRun } as const
-  let waiting = false
+  index: number,
+  event: ThreadEvent,
+  runs: ReadonlySet<RunId>,
+): RequestState => {
+  const { runId } = state
 
-  for (const [index, event] of events.entries()) {
-    if (!('runId' in event) || event.runId !== targetRun) {
-      continue
-    }
+  if (!('runId' in event) || event.runId !== runId) {
+    return state
+  }
 
-    if (event._tag === 'QuestionAsked') {
-      waiting = true
-    }
+  if (event._tag === 'QuestionAsked') {
+    return { ...state, asking: true }
+  }
 
-    const status = stopStatus(event)
+  const status = stopStatus(event)
 
-    if (status) {
-      const closed = { ...bound, status }
+  if (!status) {
+    return state
+  }
 
-      if (status !== 'completed') {
-        return closed
+  const closed = { _tag: 'ThreadRequestClosed', request, targetRun: runId, status } as const
+
+  if (status !== 'completed') {
+    return closed
+  }
+
+  const waits = ownWaits(event, runs)
+
+  if (waits.length > 0) {
+    return { _tag: 'Held', runId, waits }
+  }
+
+  const answer = finalAnswer(events.slice(0, index), runId)
+
+  return answer ? { ...closed, answer } : closed
+}
+
+const followWait = (
+  state: HeldRequest,
+  request: InputId,
+  events: ReadonlyArray<ThreadEvent>,
+  event: ThreadEvent,
+): RequestState => {
+  if (event._tag !== 'InputAccepted') {
+    return state
+  }
+
+  const input = submittedInput(events, event.inputId)
+  const { origin, background } = input?._tag === 'InputQueued' ? input : {}
+
+  if (background?.some(({ id }) => state.waits.includes(id))) {
+    return running(event)
+  }
+
+  return origin || background
+    ? state
+    : { _tag: 'ThreadRequestClosed', request, targetRun: state.runId, status: 'taken_over' }
+}
+
+const followBound = (
+  accepted: Accepted,
+  events: ReadonlyArray<ThreadEvent>,
+  start: number,
+): RequestState => {
+  const { inputId: request } = accepted
+  const runs = new Set([accepted.runId])
+  let state: RequestState = running(accepted)
+
+  for (let index = start; index < events.length; index += 1) {
+    const event = events[index]
+
+    if (event && state._tag === 'Running') {
+      state = followRun(state, request, events, index, event, runs)
+    } else if (event && state._tag === 'Held') {
+      state = followWait(state, request, events, event)
+
+      if (state._tag === 'Running') {
+        runs.add(state.runId)
       }
-
-      const answer = finalAnswer(events.slice(0, index), targetRun)
-
-      return answer ? { ...closed, answer } : closed
+    } else {
+      break
     }
   }
 
-  return waiting ? 'waiting' : 'pending'
+  return state
 }
 
-export const requestOutcome = (
-  { request }: ThreadRequest,
+export const followRequest = (
+  request: InputId,
   events: ReadonlyArray<ThreadEvent>,
-): RequestOutcome | 'waiting' | 'pending' => {
-  const bound = events.find(
+): RequestState => {
+  const index = events.findIndex(
     (event) =>
       (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') &&
       event.inputId === request,
   )
+
+  const bound = events[index]
 
   if (bound?._tag === 'InputWithdrawn') {
     return { _tag: 'ThreadRequestClosed', request, status: 'cancelled' }
   }
 
   if (bound?._tag !== 'InputAccepted') {
-    return 'pending'
+    return { _tag: 'Queued' }
   }
 
-  const targetRun = bound.runId
+  const { runId: targetRun } = bound
   const first = events.find((event) => event._tag === 'InputAccepted' && event.runId === targetRun)
 
-  if (first !== bound) {
-    return { _tag: 'ThreadRequestClosed', request, targetRun, status: 'taken_over' }
-  }
-
-  return boundOutcome(bound, events.slice(events.indexOf(bound) + 1))
+  return first === bound
+    ? followBound(bound, events, index + 1)
+    : { _tag: 'ThreadRequestClosed', request, targetRun, status: 'taken_over' }
 }
+
+export const lostWait = (request: InputId, { runId }: HeldRequest): RequestOutcome => ({
+  _tag: 'ThreadRequestClosed',
+  request,
+  targetRun: runId,
+  status: 'cancelled',
+})
 
 const decodeResult = Schema.decodeUnknownOption(
   Schema.fromJsonString(

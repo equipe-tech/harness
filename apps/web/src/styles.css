@@ -3810,7 +3810,9 @@ textarea:focus-visible {
 }
 .thread-request-state {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
   align-items: center;
   gap: var(--space-1);
   color: var(--ink-text-muted);

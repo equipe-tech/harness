@@ -97,6 +97,54 @@ test('each appended event projects the same timeline as a full read', () => {
   }
 })
 
+test('a request names what its recipient waits for only while that wait lasts', () => {
+  const request = InputId.make('check')
+  const target = ThreadId.make('client')
+  const targetRun = RunId.make('target-run')
+
+  const progress = {
+    _tag: 'ThreadRequestProgress',
+    request,
+    targetRun,
+    status: 'running',
+  } as const
+
+  const saved: ReadonlyArray<ThreadEventData> = [
+    ...turn(firstRun, 'Verify'),
+    {
+      _tag: 'ThreadRequested',
+      runId: firstRun,
+      toolCallId: script,
+      request,
+      target,
+      text: 'Check',
+      notify: true,
+    },
+    ...answer(firstRun),
+    ...turn(secondRun, 'Continue'),
+    { ...progress, waitingFor: ['Deploy'] },
+    ...answer(secondRun),
+    ...turn(thirdRun, 'Continue again'),
+    progress,
+  ]
+
+  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
+    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
+  )
+
+  const project = makeTimelineProjection()
+
+  const row = (end: number) =>
+    project(history.slice(0, end)).timeline.find((entry) => entry._tag === 'ThreadRequest')
+
+  const waiting = saved.findIndex((event) => event._tag === 'ThreadRequestProgress') + 1
+
+  expect(row(waiting)).toMatchObject({ status: 'running', waitingFor: ['Deploy'] })
+  expect(row(saved.length - 1)).toMatchObject({ waitingFor: ['Deploy'] })
+  expect(row(saved.length)).toMatchObject({ status: 'running' })
+  expect(row(saved.length)).not.toHaveProperty('waitingFor')
+})
+
 test('late progress and closure patch only the original request across compaction and sealed runs', () => {
   const target = ThreadId.make('client')
   const request = InputId.make('check')

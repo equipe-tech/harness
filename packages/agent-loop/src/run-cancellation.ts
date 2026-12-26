@@ -15,6 +15,7 @@ import {
   recoveryEvents,
   submittedInput,
 } from './thread-projections.ts'
+import { followRequest } from './thread-requests.ts'
 import { projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -177,6 +178,16 @@ export const exclusiveAgentRun = (
   )
 }
 
+const exclusiveRequestRun = (events: ReadonlyArray<ThreadEvent>, request: InputId) => {
+  const state = followRequest(request, events)
+
+  return state._tag === 'Running' &&
+    state.runId === projectThreadRun(events).runId &&
+    exclusiveAgentRun(events, state.inputId, state.runId)
+    ? state.runId
+    : undefined
+}
+
 export type AgentRequester = {
   readonly source: ThreadId
   readonly queuedOnly?: boolean
@@ -234,11 +245,9 @@ const agentCancellationTarget = Effect.fnUntraced(function* (
     return saved.length ? 'withdrawn' : 'denied'
   }
 
-  const { runId } = projectThreadRun(events)
+  const runId = queuedOnly ? undefined : exclusiveRequestRun(events, inputId)
 
-  return !queuedOnly && runId && exclusiveAgentRun(events, inputId, runId)
-    ? { runId, source }
-    : 'unchanged'
+  return runId === undefined ? 'unchanged' : { runId, source }
 })
 
 type LiveOwner = {

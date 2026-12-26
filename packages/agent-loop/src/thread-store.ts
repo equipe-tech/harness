@@ -7,6 +7,7 @@ import { Array as Arr, Context, Effect, Function, Layer, Predicate, Schema } fro
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { savedWaits } from './background-waits.ts'
+import type { SavedWait } from './background-waits.ts'
 import { storedCells } from './cell-persistence.ts'
 import type { CellPersistence } from './cell-persistence.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
@@ -89,6 +90,9 @@ export class ThreadStore extends Context.Service<
       threadId: ThreadId,
       id: number,
     ) => Effect.Effect<void, ThreadStoreError>
+    readonly backgroundWaits: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<SavedWait>, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
@@ -363,6 +367,7 @@ const makeStore = (
       savedWaits(database?.writer.sql ?? sql)
         .acknowledge(threadId, id)
         .pipe(Effect.mapError(appendError)),
+    backgroundWaits: (threadId) => savedWaits(sql).read(threadId).pipe(Effect.mapError(readError)),
     read,
     readForSequence: (threadId, sequence) =>
       (database

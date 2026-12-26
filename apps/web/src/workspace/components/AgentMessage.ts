@@ -8,6 +8,7 @@ import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { requestOutcome } from '../request-outcome.ts'
+import { waitText } from '../thread-summary.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
@@ -63,13 +64,19 @@ const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
   }
 }
 
+const requestState = (entry: Request): State => {
+  const state = states[entry.status]
+
+  return { ...state, label: waitText(entry) ?? state.label }
+}
+
 const exchangeOf = (entry: AgentEntry): Exchange =>
   entry._tag === 'ThreadRequest'
     ? {
         kind: 'Request to',
         outbound: true,
         thread: entry.target,
-        states: [states[entry.status]],
+        states: [requestState(entry)],
         failure: entry.reason && requestFailureText(entry.reason),
         text: entry.text,
       }
@@ -202,7 +209,7 @@ export const agentMessage = <M>(
                 .key(label)
                 .class('thread-request-state')
                 .attr('role', 'status')
-                .children(threadStatus(h, glyph), label),
+                .children(threadStatus(h, glyph), h.span.class('truncate').children(label)),
             ),
             icon(h, expanded ? 'chevronUp' : 'chevronDown'),
           ),

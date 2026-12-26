@@ -3,8 +3,8 @@ import type { RunFailure } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import type { ProviderError } from './model-provider.ts'
+import { recordRunEnd } from './run-end.ts'
 import { CommandSessionClosureError } from './run-recovery.ts'
-import { recordRunEnd } from './task-delegation.ts'
 import { activeRun, replayDecision } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
 

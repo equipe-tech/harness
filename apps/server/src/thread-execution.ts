@@ -49,6 +49,7 @@ import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { makeRemoteCommands } from './remote-commands.ts'
 import type { RemoteCommands } from './remote-commands.ts'
+import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
@@ -351,6 +352,13 @@ export const threadExecutionLayer = <E>(
         ownershipChanged,
       })
 
+      const cancelRequestWaits = makeRequestWaitCancellation(database, {
+        authority,
+        background: environment.background,
+        watches: environment.watches,
+        changes,
+      })
+
       const agentBusy = (id: ThreadId) => attempts.has(id) || owners.has(id)
 
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
@@ -442,6 +450,10 @@ export const threadExecutionLayer = <E>(
 
               if (result === 'denied') {
                 return yield* new WorkspaceError({ reason: 'Unauthorized' })
+              }
+
+              if (result === 'unchanged' && requester && !requester.queuedOnly) {
+                return yield* cancelRequestWaits(id, inputId, requester.source)
               }
 
               if (typeof result === 'string') {

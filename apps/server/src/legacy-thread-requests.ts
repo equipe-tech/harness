@@ -18,10 +18,11 @@ const requestEvents = new Set<ThreadEvent['_tag']>([
 
 const legacyEntry = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag === 'ThreadRequest') {
-    const { sequence, request, target, text, sentAt, status, reason } = entry
+    const { sequence, request, target, text, sentAt, status, reason, waitingFor } = entry
     const thread = JSON.stringify(target)
     const id = JSON.stringify(request)
-    const state = status.replace('_', ' ')
+    const waits = waitingFor === undefined ? '' : `, waiting for ${waitingFor.join(', ')}`
+    const state = status.replace('_', ' ') + waits
     const outcome = reason === undefined ? state : `${state} - ${requestFailureText(reason)}`
 
     return {
