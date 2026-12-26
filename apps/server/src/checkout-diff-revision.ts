@@ -1,72 +1,108 @@
-import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { platform } from 'node:os'
 
 import { Effect } from 'effect'
 
+import type { readCheckoutSnapshot } from './checkout-changes.ts'
 import {
   checkoutRoot,
   diffBase,
   listedFiles,
+  rawFiles,
+  trackedArguments,
   untrackedPatches,
   untrackedPaths,
+  untrackedSlots,
 } from './checkout-diff-source.ts'
-import type { Comparison } from './checkout-diff-source.ts'
-import type { GitRefs } from './checkout-refs.ts'
+import type { Comparison, RawFile } from './checkout-diff-source.ts'
+import { readGitRefs } from './checkout-refs.ts'
 import { readGitOutput } from './git-read.ts'
 import { jsonDigest } from './json-digest.ts'
+import { checkoutMetadata } from './no-follow-file.ts'
 
-const fileStamp = (path: string) =>
-  Effect.tryPromise(() => lstat(path, { bigint: true })).pipe(
-    Effect.map(({ dev, ino, mode, size, mtimeNs, ctimeNs }) =>
-      [dev, ino, mode, size, mtimeNs, ctimeNs].join(':'),
-    ),
+type Snapshot = NonNullable<Effect.Success<ReturnType<typeof readCheckoutSnapshot>>>
+
+const fileStamp = (root: string, path: string) =>
+  Effect.gen(function* () {
+    const file = yield* checkoutMetadata(root, path)
+    const stat = yield* Effect.tryPromise(() => file.stat({ bigint: true }))
+    const { dev, ino, mode, size, mtimeNs, ctimeNs } = stat
+
+    if (stat.isDirectory()) {
+      const directory =
+        platform() === 'darwin' ? `/.vol/${dev}/${ino}` : `/proc/${process.pid}/fd/${file.fd}`
+
+      return yield* readGitOutput(directory, ['rev-parse', '--verify', 'HEAD'])
+    }
+
+    return [dev, ino, mode, size, mtimeNs, ctimeNs].join(':')
+  }).pipe(
+    Effect.scoped,
     Effect.orElseSucceed(() => null),
   )
 
-const trackedPaths = (root: string, commit: string, paths: ReadonlyArray<string>) => {
-  if (paths.length <= listedFiles) {
-    return Effect.succeed(paths)
-  }
+const attributes = (root: string, paths: ReadonlyArray<string>) =>
+  paths.length === 0
+    ? Effect.succeed('')
+    : readGitOutput(
+        root,
+        [
+          'check-attr',
+          '-z',
+          '--stdin',
+          'diff',
+          'text',
+          'eol',
+          'filter',
+          'working-tree-encoding',
+          'ident',
+        ],
+        'latin1',
+        Buffer.from(`${paths.join('\0')}\0`, 'latin1'),
+      )
 
-  const changed = new Set(paths)
+const trackedFiles = (root: string, commit: string) =>
+  readGitOutput(
+    root,
+    [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--submodule=short',
+      ...trackedArguments,
+      '--no-abbrev',
+      '-z',
+      commit,
+      '--',
+    ],
+    'latin1',
+  ).pipe(Effect.map(rawFiles))
 
-  return readGitOutput(root, [
-    'diff',
-    '--no-ext-diff',
-    '--no-textconv',
-    '--find-renames',
-    '--diff-filter=ACDMRT',
-    '--name-only',
-    '-z',
-    commit,
-    '--',
-  ]).pipe(
-    Effect.map((names) =>
-      names
-        .split('\0')
-        .slice(0, listedFiles)
-        .filter((path) => changed.has(path)),
+const unstaged = ({ record, status }: RawFile) =>
+  status !== 'D' && /^0+$/u.test(record.split(' ')[3] ?? '')
+
+export const checkoutDiffRevision = (cwd: string, comparison: Comparison, snapshot: Snapshot) =>
+  Effect.gen(function* () {
+    const { base: head } = snapshot
+    const refs = snapshot.refs ?? (yield* readGitRefs(cwd))
+    const base = yield* diffBase(cwd, refs, comparison, head)
+    const root = yield* checkoutRoot(cwd)
+    const tracked = yield* trackedFiles(root, base.commit)
+    const untracked = yield* untrackedPaths(root, 'latin1')
+    const visible = tracked.slice(0, listedFiles)
+    const drafts = untracked.slice(0, Math.min(untrackedPatches, untrackedSlots(tracked.length)))
+    const paths = [...visible.filter(unstaged).map((file) => file.path), ...drafts]
+    const effective = yield* attributes(root, [...visible.map((file) => file.path), ...drafts])
+    const stamps = yield* Effect.forEach(paths, (path) => fileStamp(root, path), { concurrency: 8 })
+
+    return jsonDigest([root, head, base, tracked.length, visible, untracked, effective, stamps])
+  }).pipe(
+    Effect.orElseSucceed(() =>
+      jsonDigest([
+        snapshot.base,
+        snapshot.changes.files,
+        snapshot.changes.total,
+        snapshot.changes.additions,
+        snapshot.changes.deletions,
+      ]),
     ),
   )
-}
-
-export const checkoutDiffRevision = Effect.fnUntraced(function* (
-  cwd: string,
-  refs: GitRefs,
-  comparison: Comparison,
-  head: string,
-  status: string,
-  worktree: ReadonlyArray<string>,
-) {
-  const base = yield* diffBase(cwd, refs, comparison, head)
-  const root = yield* checkoutRoot(cwd)
-  const untracked = yield* untrackedPaths(root)
-  const tracked = yield* trackedPaths(root, base.commit, worktree)
-  const paths = [...tracked, ...untracked.slice(0, untrackedPatches)]
-
-  const stamps = yield* Effect.forEach(paths, (path) => fileStamp(join(root, path)), {
-    concurrency: 8,
-  })
-
-  return jsonDigest([root, head, base, status, untracked, tracked, stamps])
-})

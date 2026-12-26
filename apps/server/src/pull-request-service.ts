@@ -111,7 +111,7 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
 
         const shown = checkout.coordinator === null ? shownPullRequests(checkout, sync.store) : []
 
-        const { changes, restack } = watch.view()
+        const { changes, restack, diffRevision, cwd } = watch.view(watchDiff)
         const checkouts = sync.checkouts.list()
 
         return Effect.succeed({
@@ -121,7 +121,8 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
           branch: checkout.branch,
           repository: checkout.head?.repository ?? null,
           changes: unlandedChanges(changes, shown),
-          diffRevision: watchDiff && shown.length === 0 ? (changes?.diffRevision ?? null) : null,
+          diffRevision:
+            watchDiff && shown.length === 0 && cwd === checkout.cwd ? diffRevision : null,
           pullRequests: shown.map(({ source, current, pullRequest }, index) => ({
             source,
             current,

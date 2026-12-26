@@ -10,13 +10,18 @@ const readFlags = constants.O_RDONLY | constants.O_NONBLOCK
 const linuxDirectoryFlags = constants.O_DIRECTORY | constants.O_NOFOLLOW | linuxDirectoryPath
 const linuxFileFlags = constants.O_NOFOLLOW | readFlags
 
-const openFromRoot = async (path: string) => {
+const childPath = (fd: number, name: string) =>
+  Buffer.concat([Buffer.from(`/proc/self/fd/${fd}/`), Buffer.from(name, 'latin1')])
+
+const openFromRoot = async (path: string, metadata = false) => {
   if (!path.startsWith('/') || resolve(path) !== path || path === '/') {
     throw new Error('Expected a normalized absolute file path')
   }
 
   if (platform() === 'darwin') {
-    return open(path, readFlags | darwinNoFollowAny)
+    const flags = metadata ? constants.O_SYMLINK : 0
+
+    return open(Buffer.from(path, 'latin1'), readFlags | darwinNoFollowAny | flags)
   }
 
   if (platform() !== 'linux') {
@@ -29,12 +34,14 @@ const openFromRoot = async (path: string) => {
     for (const name of dirname(path).split('/').filter(Boolean)) {
       const parent = directory
 
-      directory = await open(`/proc/self/fd/${parent.fd}/${name}`, linuxDirectoryFlags)
+      directory = await open(childPath(parent.fd, name), linuxDirectoryFlags)
 
       await parent.close()
     }
 
-    return await open(`/proc/self/fd/${directory.fd}/${basename(path)}`, linuxFileFlags)
+    const flags = metadata ? constants.O_NOFOLLOW | linuxDirectoryPath : linuxFileFlags
+
+    return await open(childPath(directory.fd, basename(path)), flags)
   } finally {
     await directory.close()
   }
@@ -42,7 +49,13 @@ const openFromRoot = async (path: string) => {
 
 export const openNoFollow = (path: string) =>
   Effect.acquireRelease(
-    Effect.tryPromise(() => openFromRoot(path)),
+    Effect.tryPromise(() => openFromRoot(Buffer.from(path).toString('latin1'))),
+    (file) => Effect.promise(() => file.close()),
+  )
+
+export const checkoutMetadata = (root: string, path: string) =>
+  Effect.acquireRelease(
+    Effect.tryPromise(() => openFromRoot(`${Buffer.from(root).toString('latin1')}/${path}`, true)),
     (file) => Effect.promise(() => file.close()),
   )
 

@@ -5,9 +5,13 @@ import {
   checkoutRoot,
   diffBase,
   listedFiles,
+  rawFiles,
+  trackedArguments,
+  untrackedSlots,
   untrackedPatches,
   untrackedPaths,
 } from './checkout-diff-source.ts'
+import type { RawFile } from './checkout-diff-source.ts'
 import { readGitRefs } from './checkout-refs.ts'
 import { readGit, readGitOutput } from './git-read.ts'
 
@@ -58,25 +62,6 @@ const stateOf = (status: string): DiffFile['state'] => {
     default:
       return 'Modified'
   }
-}
-
-type RawFile = { readonly status: string; readonly from: string; readonly path: string }
-
-const rawFiles = (listed: string) => {
-  const records = listed.split('\0')
-  const files: Array<RawFile> = []
-
-  for (let index = 0; index + 1 < records.length;) {
-    const [record = '', from = '', to = ''] = records.slice(index, index + 3)
-    const status = record.split(' ')[4]?.[0] ?? ''
-    const moved = status === 'R' || status === 'C'
-
-    files.push({ status, from, path: moved ? to : from })
-
-    index += moved ? 3 : 2
-  }
-
-  return files
 }
 
 const escapeCharacter = (character: string) => {
@@ -173,22 +158,13 @@ export const readCheckoutDiff = (
     const tracked = parseDiff(
       yield* readGitOutput(
         root,
-        [
-          ...diffArguments,
-          '--diff-filter=ACDMRT',
-          '--find-renames',
-          '--raw',
-          '--patch',
-          '-z',
-          commit,
-          '--',
-        ],
+        [...diffArguments, ...trackedArguments, '--patch', '-z', commit, '--'],
         'latin1',
       ),
     )
 
     const paths = yield* untrackedPaths(root)
-    const room = Math.max(0, listedFiles - tracked.length)
+    const room = untrackedSlots(tracked.length)
 
     const untracked = yield* Effect.forEach(
       paths.slice(0, room),

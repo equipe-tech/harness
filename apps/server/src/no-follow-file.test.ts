@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { Effect, FileSystem, Result } from 'effect'
 
-import { openNoFollow, readFilePrefix } from './no-follow-file.ts'
+import { checkoutMetadata, openNoFollow, readFilePrefix } from './no-follow-file.ts'
 import { run } from './scenario.test-utils.ts'
 
 test('rejects a parent replaced by a symlink at open and keeps a previous handle pinned', async () => {
@@ -30,15 +30,17 @@ test('rejects a parent replaced by a symlink at open and keeps a previous handle
       yield* fs.symlink(outside, parent)
 
       const replaced = yield* Effect.result(openNoFollow(target))
+      const metadata = yield* Effect.result(checkoutMetadata(root, 'folder/report.txt'))
 
       return {
         refused: Result.isFailure(replaced),
+        outside: Result.isFailure(metadata),
         content: yield* Effect.promise(() => pinned.readFile('utf8')),
       }
     }),
   )
 
-  expect(result).toEqual({ refused: true, content: 'original' })
+  expect(result).toEqual({ refused: true, outside: true, content: 'original' })
 })
 
 test('stops at the byte limit even across short reads', async () => {

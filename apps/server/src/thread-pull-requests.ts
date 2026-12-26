@@ -139,7 +139,7 @@ export const unlandedChanges = (
     return null
   }
 
-  const { commit, diffRevision: _, ...changes } = read
+  const { commit, ...changes } = read
 
   const merged = shown.some(({ current, pullRequest }) => landed(commit, current, pullRequest))
 

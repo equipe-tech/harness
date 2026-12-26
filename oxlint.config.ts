@@ -188,7 +188,6 @@ export default {
     {
       files: [
         'packages/tools/src/patch-files/patch-plan.ts',
-        'apps/server/src/checkout-diff-revision.ts',
         'apps/server/src/server-vitals.ts',
         'apps/server/src/no-follow-file.ts',
       ],
