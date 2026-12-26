@@ -1,15 +1,17 @@
-import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { CellDelivery, ThreadEventData } from '@harness/contracts/thread-event'
-import type { ToolOutcome } from '@harness/contracts/turn-item'
+import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
 import { captureOutput } from './retained-output.ts'
+import { ThreadStoreError } from './thread-store-error.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
 import { ToolStopped } from './tool-registry.ts'
 import type {
+  Tool,
   ToolCallIdentity,
   ToolFailure,
   ToolLockMode,
@@ -54,6 +56,10 @@ export const settleToolCall = Effect.fnUntraced(function* (
   )
 })
 
+type DirectCall = Extract<TurnItem, { _tag: 'ToolCall' }>
+
+type PreparedCall = Effect.Success<ReturnType<Tool['prepare']>>
+
 type ToolRun = {
   readonly id: RunId
   readonly lock: TxReentrantLock.TxReentrantLock
@@ -89,6 +95,7 @@ export const makeToolPipeline = (
     stop: Deferred.Deferred<void>,
     onDiscard: (discard: Effect.Effect<void>) => void,
     deliverCell: (delivery: CellDelivery) => void,
+    opened?: PreparedCall,
   ) {
     const { threadId, runId, toolCallId } = identity
     const cancelled: ToolOutcome = { _tag: 'Cancelled' }
@@ -154,11 +161,16 @@ export const makeToolPipeline = (
         }
       : undefined
 
-    const work = tool.value.prepare(call.arguments, identity.nested !== undefined).pipe(
+    const prepared = opened
+      ? Effect.succeed(opened)
+      : Effect.suspend(() => tool.value.prepare(call.arguments, identity.nested !== undefined))
+
+    const work = prepared.pipe(
       Effect.flatMap((invoke) => {
-        const started = identity.nested
-          ? Effect.void
-          : store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
+        const started =
+          opened || identity.nested
+            ? Effect.void
+            : store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
 
         const execution = started.pipe(
           Effect.andThen(Effect.suspend(() => directories.forThread(threadId))),
@@ -199,12 +211,13 @@ export const makeToolPipeline = (
     )
   })
 
-  return (
+  const dispatch = (
     threadId: ThreadId,
     run: ToolRun,
     call: ToolInvocation,
     project?: ToolOutcomeProjection,
     stop: Deferred.Deferred<void> = run.cancel,
+    opened?: PreparedCall,
   ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -241,6 +254,7 @@ export const makeToolPipeline = (
                 (delivery) => {
                   cellDelivery = delivery
                 },
+                opened,
               ),
             ),
           )
@@ -292,4 +306,54 @@ export const makeToolPipeline = (
         },
       }),
     )
+
+  const execute = (
+    threadId: ThreadId,
+    run: ToolRun,
+    call: ToolInvocation,
+    project?: ToolOutcomeProjection,
+    stop?: Deferred.Deferred<void>,
+  ) => dispatch(threadId, run, call, project, stop)
+
+  const open = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    run: ToolRun,
+    item: DirectCall,
+    responseId: ResponseId,
+    project: ToolOutcomeProjection,
+    stop: Deferred.Deferred<void>,
+  ) {
+    const { toolCallId, name, arguments: args } = item
+    const call = { toolCallId, name, arguments: args }
+    const closed = { _tag: 'ItemCompleted', runId: run.id, responseId, item } as const
+    const tool = Option.getOrUndefined(registry.get(name))
+    const prepared = tool?.prepare.immediate?.(args)
+
+    if (
+      prepared &&
+      Option.isSome(prepared) &&
+      prepared.value.lockMode === 'none' &&
+      !Deferred.isDoneUnsafe(run.cancel)
+    ) {
+      const saved = yield* store.appendBatch(threadId, [
+        closed,
+        { _tag: 'ToolCallStarted', runId: run.id, toolCallId },
+      ])
+
+      if (saved.length !== 2) {
+        return yield* new ThreadStoreError({
+          operation: 'append',
+          cause: 'Incomplete tool opening',
+        })
+      }
+
+      return dispatch(threadId, run, call, project, stop, prepared.value)
+    }
+
+    yield* store.append(threadId, closed)
+
+    return execute(threadId, run, call, project, stop)
+  })
+
+  return { execute, open }
 }

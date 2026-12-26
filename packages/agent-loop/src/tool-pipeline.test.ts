@@ -69,11 +69,9 @@ test('returns an oversized result unchanged and writes no file when the call has
       const directory = yield* fs.makeTempDirectoryScoped()
       const registry = ToolRegistry.make([yielding(() => Effect.succeed(content))])
 
-      const result = yield* makeToolPipeline(store, registry, directories)(
-        thread,
-        run,
-        invocation,
-      ).pipe(Effect.provide(ToolOutputSpill.layer(directory)))
+      const result = yield* makeToolPipeline(store, registry, directories)
+        .execute(thread, run, invocation)
+        .pipe(Effect.provide(ToolOutputSpill.layer(directory)))
 
       return { result, files: yield* fs.readDirectory(directory) }
     }).pipe(Effect.provide(BunServices.layer)),
@@ -89,7 +87,7 @@ test('cancels a queued yield-enabled call while the exclusive lock stays held', 
       const prepared = yield* Deferred.make<void>()
       const tool = yielding(() => Effect.die('Queued call must not start'))
 
-      const execute = makeToolPipeline(
+      const { execute } = makeToolPipeline(
         store,
         ToolRegistry.make([
           {
@@ -146,7 +144,7 @@ test('cancels preparation before the commit boundary', async () => {
         }),
       )
 
-      const execute = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
       const call = yield* Effect.forkScoped(execute(thread, run, invocation))
 
       yield* Deferred.await(preparing)
@@ -178,7 +176,7 @@ test('returns the committed result and tells the tool it was cancelled', async (
         }),
       )
 
-      const execute = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(store, ToolRegistry.make([tool]), directories)
       const call = yield* Effect.forkScoped(execute(thread, run, invocation, undefined, stop))
 
       yield* Deferred.await(committed)
@@ -229,7 +227,7 @@ test('discards an unpublished resource when recording the tool result fails', as
             : store.append(threadId, event),
       })
 
-      const execute = makeToolPipeline(failingStore, ToolRegistry.make([tool]), directories)
+      const { execute } = makeToolPipeline(failingStore, ToolRegistry.make([tool]), directories)
       const result = yield* Effect.result(execute(thread, run, invocation))
 
       return { result, released: resource.size === 0 }
@@ -259,7 +257,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
       )
 
       const registry = ToolRegistry.make([tool])
-      const execute = makeToolPipeline(store, registry, directories)
+      const { open } = makeToolPipeline(store, registry, directories)
 
       const { streamResponse: runner } = makeResponseRunner(
         store,
@@ -286,7 +284,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           withheldForRejection: false,
           retries: 0,
           startAt: 0,
-          executeCall: execute,
+          openCall: open,
           refresh: Effect.die('unexpected refresh'),
           request: {
             threadId: thread,

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-02
 
-**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) amends response completion and recovery.
+**Status:** Accepted. [ADR-0057](0057-recover-from-committed-response-decisions.md) amends response completion and recovery. The separate transaction rule in decision 9 is superseded for eligible direct calls by [ADR-0120](0120-commit-a-direct-call-with-its-start.md).
 
 ## Context
 
