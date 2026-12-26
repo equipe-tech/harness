@@ -8,9 +8,11 @@ import { Effect, FileSystem } from 'effect'
 
 import { openEventDatabase } from './event-schema.ts'
 import { replacedTaskTriggers } from './open-task-runs.ts'
-import { threadDatabaseWorkers } from './thread-database.ts'
+import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { storedTagIn } from './thread-event-filters.ts'
-import { readOpenTaskRuns } from './thread-store.ts'
+import { readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
+import { open as openCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
+import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const currentIndexes = [
   'thread_events_cell_lifecycle_case',
@@ -129,9 +131,7 @@ const upgradeInline = Effect.fnUntraced(function* (filename: string) {
   return inspect(db).indexes
 })
 
-const readEarlier = Effect.fnUntraced(function* (filename: string) {
-  using db = new Database(filename)
-
+const saveEarlier = (db: Database) => {
   db.run(`CREATE TABLE thread_events (thread_id TEXT NOT NULL,
     sequence INTEGER NOT NULL CHECK (sequence > 0), payload TEXT NOT NULL, recorded_at INTEGER,
     output_zstd BLOB, PRIMARY KEY (thread_id, sequence)) WITHOUT ROWID`)
@@ -139,6 +139,12 @@ const readEarlier = Effect.fnUntraced(function* (filename: string) {
   db.exec(earlierIndexes)
 
   saveEvents(db)
+}
+
+const readEarlier = Effect.fnUntraced(function* (filename: string) {
+  using db = new Database(filename)
+
+  saveEarlier(db)
 
   return yield* readOpenTaskRuns(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)))
 })
@@ -242,6 +248,87 @@ test('a failed upgrade leaves the earlier schema for the next open', () => {
 test('a database with only the earlier indexes still reports its open tasks', () => {
   expect(observed.earlier).toEqual([{ threadId: ThreadId.make('open'), sequence: 2 }])
 })
+
+test('a database that cannot upgrade still reports the progress of one worker', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      using db = new Database(filename)
+
+      saveEarlier(db)
+
+      db.run(`INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+        ('worker', 1, '{"_tag":"QuestionAsked"}'),
+        ('worker', 2, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
+
+      const progress = yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
+
+        if (!database) {
+          return yield* Effect.die('Missing server database')
+        }
+
+        yield* database.writer.sql`PRAGMA query_only = ON`
+
+        return yield* readTaskProgress(filename, [ThreadId.make('worker')])
+      }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+
+      expect(progress).toEqual([{ threadId: ThreadId.make('worker'), sequence: 1 }])
+
+      expect(
+        db.query("SELECT name FROM sqlite_schema WHERE type = 'index' ORDER BY name").values(),
+      ).toEqual([
+        ['thread_events_cell_lifecycle'],
+        ['thread_events_delivery_settled'],
+        ['thread_events_worker_progress'],
+      ])
+    }),
+  ))
+
+test('removing earlier indexes ends the saved workspace cursor and starts one that resumes', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const previous = yield* Effect.gen(function* () {
+        const database = yield* serverDatabase(filename)
+
+        if (!database) {
+          return yield* Effect.die('Missing server database')
+        }
+
+        using db = new Database(filename)
+
+        db.exec(earlierIndexes)
+
+        yield* installWorkspaceJournal(database.writer.sql)
+
+        const saved = yield* database.workspaceChanges()
+
+        return saved?.cursor ?? (yield* Effect.die('Missing workspace cursor'))
+      }).pipe(
+        Effect.provide(ThreadStore.sqlite(filename)),
+        Effect.provide(threadDatabaseWorkers(filename)),
+      )
+
+      yield* openCatalog(filename, (read, db) =>
+        Effect.gen(function* () {
+          const reset = yield* read(previous)
+
+          if (!reset) {
+            return yield* Effect.die('Missing workspace cursor')
+          }
+
+          expect(inspect(db).indexes).toEqual(currentIndexes)
+
+          expect(reset).toEqual({
+            cursor: { epoch: expect.any(String), sequence: 0 },
+            changes: null,
+          })
+
+          expect(reset.cursor.epoch).not.toBe(previous.epoch)
+          expect(yield* read(reset.cursor)).toEqual({ cursor: reset.cursor, changes: [] })
+        }),
+      )
+    }),
+  ))
 
 test('an append builds no temporary table to check the replaced indexes', () => {
   expect(observed.temporary).toEqual([0, 0, 0])
