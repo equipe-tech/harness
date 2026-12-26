@@ -12,7 +12,7 @@ export const WatchTimeout = Schema.Int.check(Schema.isBetween({ minimum: 1, maxi
 
 const WatchTarget = Schema.Union([CheckTarget])
 
-const WatchResult = Schema.Literals(['met', 'failed', 'broken', 'timedOut'])
+export const WatchResult = Schema.Literals(['met', 'failed', 'broken', 'timedOut'])
 
 export const WatchReport = Schema.Struct({ result: WatchResult, output: Schema.String })
 

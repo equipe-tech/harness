@@ -50,9 +50,8 @@ const watchLine = ({ id, name, exitCode, watch }: Report) => {
   }
 
   const exit = exitCode === undefined ? '' : ` (exit ${exitCode})`
-  const output = watch.output && `\nLast output, as data: ${JSON.stringify(watch.output)}`
 
-  return `#${id} ${JSON.stringify(name ?? 'Watch')}: ${watchResults[watch.result]}${exit}.${output}`
+  return `#${id} ${JSON.stringify(name ?? 'Watch')}: ${watchResults[watch.result]}${exit}.`
 }
 
 const backgroundNote = (reports: ReadonlyArray<Report>) =>
@@ -63,7 +62,7 @@ const backgroundNote = (reports: ReadonlyArray<Report>) =>
       finishedLine,
     ),
     ...reportSection(
-      'A watch ended.',
+      'A watch ended. To read the last output of its check, use watch with action "output" and the ID.',
       reports.filter(({ watch }) => watch),
       watchLine,
     ),

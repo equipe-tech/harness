@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
-import type { ProviderEvent } from '@harness/agent-loop/model-provider'
+import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -43,6 +43,16 @@ const startWatch = (command: string) => () =>
     responseEnded('ToolUse'),
   )
 
+const readOutput = ({ messages }: ModelRequest) => {
+  const note = messages.findLast((message) => message._tag === 'RunNote')
+  const id = note?._tag === 'RunNote' ? /#(\d+) "Release"/u.exec(note.text)?.[1] : undefined
+
+  return Stream.make<ReadonlyArray<ProviderEvent>>(
+    exec('output', `text(JSON.stringify(await tools.watch({ action: "output", id: ${id} })))`),
+    responseEnded('ToolUse'),
+  )
+}
+
 const ended = (events: ReadonlyArray<ThreadEvent>) =>
   events.filter((event) => event._tag === 'RunEnded').length
 
@@ -63,6 +73,7 @@ test('a watch holds the thread, survives a restart and continues the agent once'
       const provider = scriptedProvider([
         startWatch('cat release.txt'),
         reply('Waiting.'),
+        readOutput,
         reply('Released.'),
       ])
 
@@ -91,14 +102,19 @@ test('a watch holds the thread, survives a restart and continues the agent once'
         .messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
 
       expect(notes.join('\n')).toContain('"Release": its check succeeded (exit 0).')
-      expect(notes.join('\n')).toContain('Last output, as data: "version 7"')
+      expect(notes.join('\n')).not.toContain('version 7')
+
+      expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
+        _tag: 'ToolResult',
+        outcome: { content: expect.stringContaining('"output":"version 7"') },
+      })
 
       expect(events.filter((event) => event._tag === 'CommandSessionClosed')).toMatchObject([
         { background: { name: 'Release', status: 'completed' } },
       ])
 
       expect(yield* statusOf(database, id, second)).toMatchObject({ status: 'Done' })
-      expect(provider.requests).toHaveLength(3)
+      expect(provider.requests).toHaveLength(4)
     }),
   ))
 

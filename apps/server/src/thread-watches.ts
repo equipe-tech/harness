@@ -1,6 +1,7 @@
-import { savedWatches } from '@harness/agent-loop/background-waits'
+import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
 import type { PendingWatch } from '@harness/agent-loop/background-waits'
-import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -100,6 +101,37 @@ const savedStore =
     Effect.flatMap(SqlClient.SqlClient, (sql) => use(savedWatches(sql))).pipe(
       Effect.provide(threadDatabaseWriter(database)),
     )
+
+const checkOutcome = ({ exitCode, output }: CheckOutcome = { output: '' }) => ({
+  output,
+  ...(exitCode !== undefined && { exitCode }),
+})
+
+const endedWatch = (database: string, thread: ThreadId, id: number) =>
+  Effect.gen(function* () {
+    const rows = yield* savedWaits(yield* SqlClient.SqlClient).read(thread)
+    const saved = rows.find((row) => row.id === id)?.watch?.outcome
+
+    if (saved) {
+      return { state: saved.result, ...checkOutcome(saved) }
+    }
+
+    const events = yield* ThreadStore.use((store) => store.read(thread))
+
+    const report = events
+      .flatMap((event) => (event._tag === 'InputQueued' ? (event.background ?? []) : []))
+      .find((entry) => entry.id === id)
+
+    return report?.watch
+      ? {
+          state: report.watch.result,
+          ...checkOutcome({ ...report, output: report.watch.output }),
+        }
+      : undefined
+  }).pipe(
+    Effect.provide([ThreadStore.sqlite(database), threadDatabaseReader(database)]),
+    Effect.mapError(() => new ToolFailure({ message: 'Could not read the watch.' })),
+  )
 
 const unsaved = () => new ToolFailure({ message: 'Could not save the watch.' })
 
@@ -250,6 +282,14 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
     const service = ThreadWatches.of({
       start,
       active: (thread) => list(thread).map(activeWatch),
+      output: (thread, id) =>
+        Effect.gen(function* () {
+          const watch = active.get(id)
+
+          return watch?.threadId === thread
+            ? { state: 'active' as const, ...checkOutcome(watch.last) }
+            : yield* endedWatch(database, thread, id)
+        }),
       cancel: (thread, id) => cancel(thread, id),
     })
 
