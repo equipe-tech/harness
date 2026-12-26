@@ -16,7 +16,6 @@ import { App } from './App.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { badge, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { PullRequestWatch } from './workspace/services/PullRequestWatch.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const id = ThreadId.make('alpha')
@@ -67,7 +66,11 @@ const mount = Effect.gen(function* () {
   )
 
   const watches = workspaceWatches(
-    workspaceProtocol(live({ preview: false, threads: [detail] }), () => live(detail)),
+    workspaceProtocol(live({ preview: false, threads: [detail] }), () => live(detail), undefined, {
+      badges: live([badge({ status: { kind: 'ChecksFailing', count: 1 } })]),
+      environment: (_, watchDiff = false) =>
+        Stream.fromQueue(environments).pipe(Stream.onStart(Queue.offer(interests, watchDiff))),
+    }),
     { token: () => undefined, lock: () => undefined },
   )
 
@@ -76,12 +79,6 @@ const mount = Effect.gen(function* () {
       Layer.mergeAll(
         client,
         watches,
-        Layer.succeed(PullRequestWatch, {
-          badges: live([badge({ status: { kind: 'ChecksFailing', count: 1 } })]),
-          followed: live([]),
-          environment: (_, watchDiff = false) =>
-            Stream.fromQueue(environments).pipe(Stream.onStart(Queue.offer(interests, watchDiff))),
-        }),
         RememberThread.toLayer(() => Effect.void),
         KeyValueStore.layerMemory,
       ),
@@ -146,6 +143,7 @@ const patch = (path: string, text: string): DiffFiles => ({
 test('refreshes only the open local diff and keeps the line draft through superseded reads', async () => {
   await Effect.gen(function* () {
     const { play, environments, interests, reads } = yield* mount
+    const send = HtmlLocator.role('button', { name: 'Send to agent' })
     const editor = HtmlLocator.role('textbox', { name: 'Comment on the selected lines' })
 
     yield* play.click(HtmlLocator.role('button', { name: /^Open environment/u }))
@@ -158,11 +156,19 @@ test('refreshes only the open local diff and keeps the line draft through supers
 
     expect(yield* Queue.take(interests)).toBe(true)
 
+    yield* TestHost.settle
+
+    expect(yield* Queue.size(reads)).toBe(1)
+
+    const initial = yield* Queue.take(reads)
+
     yield* Queue.offer(environments, local('first', 'first.ts'))
 
     yield* TestHost.settle
 
     yield* Deferred.succeed(yield* Queue.take(reads), patch('first.ts', 'original'))
+
+    yield* Deferred.succeed(initial, patch('first.ts', 'outdated'))
 
     yield* play.expect(Locator.text('original')).toExist()
 
@@ -178,13 +184,19 @@ test('refreshes only the open local diff and keeps the line draft through supers
 
     yield* play.type(editor, 'check this')
 
+    yield* play.expect(send).toBeDisabled(false)
+
     yield* Queue.offer(environments, local('intermediate', 'second.ts'))
 
     yield* TestHost.settle
 
     const slow = yield* Queue.take(reads)
 
-    yield* play.expect(editor).toHaveValue('check this')
+    yield* play.expect(send).toBeDisabled()
+
+    yield* play.type(editor, 'check this too')
+
+    yield* play.expect(editor).toHaveValue('check this too')
 
     yield* Queue.offer(environments, local('latest', 'second.ts'))
 
@@ -202,9 +214,17 @@ test('refreshes only the open local diff and keeps the line draft through supers
 
     yield* play.expect(Locator.text('current')).toExist()
 
-    yield* play.expect(editor).toHaveValue('check this')
+    yield* play.expect(editor).toHaveValue('check this too')
 
     expect(yield* Queue.size(reads)).toBe(0)
+
+    yield* play.expect(send).toBeDisabled()
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Comment on new line 1' }))
+
+    yield* play.expect(send).toBeDisabled(false)
+
+    yield* play.expect(editor).toHaveValue('check this too')
 
     yield* play.click(HtmlLocator.role('button', { name: 'Overview' }))
 

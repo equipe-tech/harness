@@ -9,6 +9,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { delivered } from './app-pull-request-agent.ts'
 import { writable } from './app-pull-request-link.ts'
+import { localPatch, selectionMatches } from './app-pull-request-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
 import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-request-commands.ts'
@@ -159,18 +160,32 @@ const requestedHelp = AppDef.update(
 )
 
 const clearedLine = ($: Update, slot: string, body: string) =>
-  paged($, (page) => ({ ...withoutText(page, slot, body), selection: null, alsoPost: false }))
+  paged($, (page) => ({
+    ...withoutText(page, slot, body),
+    selection: null,
+    selectedPatch: null,
+    alsoPost: false,
+  }))
 
 const lineSubject = ($: Update, id: ThreadId) => {
   const shown = shownOf($, id)
 
-  return { shown, slot: lineSlot(id, shown && pullRequestKey(shown.target)) }
+  return {
+    shown,
+    slot: lineSlot(id, shown && pullRequestKey(shown.target)),
+    files: shown ? $.queries.diffFiles : $.queries.checkoutFiles,
+    current: selectionMatches($.model, id, $.queries, shown !== undefined),
+  }
 }
 
 const lineDraft = ($: Update, id: ThreadId) => {
   const { page } = $.model.pullRequests
-  const { shown, slot } = lineSubject($, id)
-  const files = shown ? $.queries.diffFiles : $.queries.checkoutFiles
+  const { shown, slot, files, current } = lineSubject($, id)
+
+  if (!current) {
+    return undefined
+  }
+
   const body = page.texts[slot]?.trim() ?? ''
 
   const ready = writable($, id) && body !== '' && !sendingChange(page, slot) && !files.waiting
@@ -346,16 +361,19 @@ export const pullRequestPageUpdates = {
     ),
   ),
   SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
-    const { slot } = lineSubject($, id)
+    const { shown, slot, current } = lineSubject($, id)
+    const selectedPatch = shown ? null : localPatch($.model, id, $.queries.checkoutFiles, line.path)
 
     return sendingChange($.model.pullRequests.page, slot)
       ? $.model
-      : paged($, (page) => ({ ...page, selection: selectedLines(page.selection, line) })).run(
-          HtmlCommand.focus(LineField, () => Component.noop),
-        )
+      : paged($, (page) => ({
+          ...page,
+          selectedPatch,
+          selection: selectedLines(current ? page.selection : null, line),
+        })).run(HtmlCommand.focus(LineField, () => Component.noop))
   }),
   ClearedDiffSelection: AppDef.update('ClearedDiffSelection', ($) =>
-    paged($, (page) => ({ ...page, selection: null, alsoPost: false })),
+    paged($, (page) => ({ ...page, selection: null, selectedPatch: null, alsoPost: false })),
   ),
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
     paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),

@@ -1,6 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { AsyncResult } from 'effect/reactivity'
 
+import type { PageQueries } from './app-pull-request-page-view.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { coversThread } from './workspace/inbox.ts'
@@ -69,7 +70,44 @@ export const checkoutArgs = (scope: Scope, id: ThreadId | undefined) => {
 
   const environment = environmentOf(scope.model.pullRequests, id)?.value
 
-  return environment?.checked && environment.changes !== null && environment.diffRevision !== null
+  return environment?.checked && environment.changes !== null
     ? { id, cwd: environment.cwd }
     : undefined
+}
+
+export const localPatch = (
+  model: AppModel,
+  id: ThreadId,
+  files: PageQueries['checkoutFiles'],
+  path: string,
+) => {
+  const cwd = environmentOf(model.pullRequests, id)?.value?.cwd
+
+  const patch = AsyncResult.isSuccess(files)
+    ? files.value.files.find((file) => file.path === path)?.patch
+    : undefined
+
+  return cwd !== undefined && patch ? { id, cwd, patch } : null
+}
+
+export const selectionMatches = (
+  model: AppModel,
+  id: ThreadId,
+  queries: Pick<PageQueries, 'checkoutFiles'>,
+  shown: boolean,
+) => {
+  const { selection, selectedPatch } = model.pullRequests.page
+
+  if (shown || selection === null) {
+    return selectedPatch === null
+  }
+
+  const current = localPatch(model, id, queries.checkoutFiles, selection.path)
+
+  return (
+    current !== null &&
+    selectedPatch?.id === id &&
+    selectedPatch.cwd === current.cwd &&
+    selectedPatch.patch === current.patch
+  )
 }

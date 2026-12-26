@@ -55,6 +55,13 @@ export const PullRequestPage = Schema.Struct({
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
+  selectedPatch: Schema.NullOr(
+    Schema.Struct({
+      id: ThreadId,
+      cwd: Schema.String,
+      patch: Schema.String,
+    }),
+  ),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
   focused: Schema.NullOr(Schema.String),
@@ -80,6 +87,7 @@ const unopenedPage = {
   collapsed: {},
   folders: {},
   selection: null,
+  selectedPatch: null,
   alsoPost: false,
   reply: null,
   focused: null,
