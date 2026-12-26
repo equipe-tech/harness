@@ -127,6 +127,49 @@ test('journal replay proves lifecycle-only edits and advances on non-run events'
     }),
   ))
 
+test('cancelling the last watch replays the thread as finished without a thread event', () =>
+  run(
+    Effect.gen(function* () {
+      const { file } = yield* fixture
+      using external = new Database(file)
+
+      external.run(`INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+        ('two', 1, '{"_tag":"InputAccepted","inputId":"input","runId":"run"}'),
+        ('two', 2, '{"_tag":"RunEnded","runId":"run"}')`)
+
+      external.run(`INSERT INTO background_waits (thread_id, id, run_id, name, ready)
+        VALUES ('two', 900100, 'run', 'Deploy', 1)`)
+
+      yield* withDatabase(
+        file,
+        Effect.gen(function* () {
+          const watch = yield* subscribe
+          const waiting = yield* watch()
+          const held = yield* confirmWorkspaceFrame(undefined, waiting, false)
+          const before = waiting.threads.find(({ id }) => id === 'two')
+
+          expect(before).toMatchObject({ status: 'Running', waitingFor: ['Deploy'] })
+
+          external.run("DELETE FROM background_waits WHERE thread_id = 'two'")
+
+          const edit = yield* watch(header(waiting))
+
+          expect(edit.sync?._tag).toBe('Delta')
+
+          expect(edit.threads).toMatchObject([
+            { id: 'two', status: 'Done', lifecycleSequence: before?.lifecycleSequence },
+          ])
+
+          expect(edit.threads[0]).not.toHaveProperty('waitingFor')
+
+          const applied = yield* confirmWorkspaceFrame(held, edit, true)
+
+          expect(applied?.workspace.threads.find(({ id }) => id === 'two')?.status).toBe('Done')
+        }),
+      )
+    }),
+  ))
+
 test('a restarted reader confirms an unchanged list and consolidates offline edits beyond a stale shared replay', () =>
   run(
     Effect.gen(function* () {

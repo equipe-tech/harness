@@ -226,6 +226,40 @@ const seedRun = Effect.gen(function* () {
   return { ...project, runId, start }
 })
 
+test('cancelling a watch interrupts the check that is running', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, start } = yield* seedRun
+      const started = yield* Deferred.make<void>()
+      const settled: Array<ThreadId> = []
+      let released = 0
+
+      const watches = yield* makeThreadWatches(
+        database,
+        (_, __, options) =>
+          options?.syntaxOnly
+            ? Effect.succeed({ exitCode: 0, output: '' })
+            : Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Effect.sync(() => released++)),
+              ),
+        {
+          settled: (thread) => settled.push(thread),
+          changed: () => undefined,
+          verify: () => Effect.void,
+        },
+      )
+
+      const watch = yield* start(watches, 'true')
+
+      yield* Deferred.await(started)
+
+      expect(yield* watches.service.cancel(id, watch.id)).toBe(true)
+      expect(released).toBe(1)
+      expect(settled).toEqual([])
+    }),
+  ))
+
 test('never runs a check in a directory that replaced the saved checkout', () =>
   run(
     Effect.gen(function* () {
