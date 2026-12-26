@@ -6910,6 +6910,7 @@ textarea:focus-visible {
     inline-size: 1.7cap;
     block-size: 1.7cap;
     flex: none;
+    overflow: visible;
   }
   @container rail-header (max-width: 76px) {
     .desktop-rail-name {
