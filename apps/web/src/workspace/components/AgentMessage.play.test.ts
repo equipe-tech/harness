@@ -175,7 +175,7 @@ test('shows why a request failed to its sender, collapsed and expanded', async (
     text: 'Fix the login form',
     sentAt: null,
     status: 'failed',
-    reason: 'RemoteMissing',
+    reason: 'RemoteBranchMissing',
   } as const
 
   const outcome = {

@@ -252,7 +252,9 @@ test('a start that fails after its receipt tells the sender and the log why', ()
         'does not confirm that the thread started',
       )
 
-      expect(closed(events)).toMatchObject([{ request, status: 'failed', reason: 'RemoteMissing' }])
+      expect(closed(events)).toMatchObject([
+        { request, status: 'failed', reason: 'RemoteBranchMissing' },
+      ])
 
       expect(completed(provider.requestAt(2), 'join')).toBe(
         JSON.stringify({ thread, request, status: 'failed', reason }),
@@ -272,7 +274,13 @@ test('a start that fails after its receipt tells the sender and the log why', ()
 
       expect(logs).toContainEqual([
         'A thread request closed without a result.',
-        { threadId: source, request, target: thread, status: 'failed', reason: 'RemoteMissing' },
+        {
+          threadId: source,
+          request,
+          target: thread,
+          status: 'failed',
+          reason: 'RemoteBranchMissing',
+        },
       ])
 
       expect(yield* catalog.find(thread)).toEqual(Option.none())
@@ -284,8 +292,9 @@ test('a start that fails after its receipt tells the sender and the log why', ()
 
 const remoteCheckout = {
   _tag: 'NewWorktree',
-  base: 'refs/remotes/origin/main',
+  base: 'origin/main',
   fromRemote: true,
+  source: { remote: 'origin', branch: 'main' },
 } as const
 
 const decodeTrace = Schema.decodeUnknownSync(TraceLine)
@@ -331,7 +340,11 @@ const trackedStarts = Effect.fnUntraced(function* (
       create: {
         inputId: request,
         project,
-        checkout: { _tag: 'NewWorktree', base: 'refs/remotes/origin/next', fromRemote: true },
+        checkout: {
+          ...remoteCheckout,
+          base: 'origin/next',
+          source: { remote: 'origin', branch: 'next' },
+        },
         text: id,
         model: 'stub',
         thinking: 'low',
@@ -603,7 +616,11 @@ test('a restart delivers a saved start without fetching its base again', () =>
       const create = {
         inputId: request,
         project,
-        checkout: { _tag: 'NewWorktree', base: 'refs/remotes/origin/next', fromRemote: true },
+        checkout: {
+          ...remoteCheckout,
+          base: 'origin/next',
+          source: { remote: 'origin', branch: 'next' },
+        },
         text: 'Continue.',
         model: 'stub',
         thinking: 'low',
@@ -747,6 +764,42 @@ test('keeps the remote branch of the call when a local branch with its name appe
       const { cwd } = Option.getOrThrow(yield* threads.find(target))
 
       expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(wanted)
+    }),
+  ))
+
+test('keeps the remote of the call when another remote with a longer name appears later', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, project, request } = yield* placement()
+      const target = ThreadId.make('recipient')
+      const other = join(project, 'other')
+
+      yield* git(project, ['branch', 'fork/feature'])
+
+      yield* git(project, ['remote', 'add', 'team', project])
+
+      yield* git(project, ['update-ref', 'refs/remotes/team/fork/feature', 'main'])
+
+      const checked = yield* creation.checkAgent({
+        ...request,
+        checkout: { _tag: 'NewWorktree', base: 'team/fork/feature' },
+      })
+
+      yield* git(project, ['init', '--quiet', '--initial-branch=feature', other])
+
+      yield* git(other, [...commit, '--quiet', '--allow-empty', '-m', 'Other'])
+
+      yield* git(project, ['remote', 'add', 'team/fork', other])
+
+      expect(yield* creation.fetchAgentBase(target, checked)).toEqual(
+        Option.some(yield* git(project, ['rev-parse', 'main'])),
+      )
+
+      yield* git(project, ['remote', 'remove', 'team'])
+
+      expect((yield* creation.fetchAgentBase(target, checked).pipe(Effect.flip)).reason).toBe(
+        'RemoteMissing',
+      )
     }),
   ))
 

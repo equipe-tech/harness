@@ -237,6 +237,73 @@ test('starts a new worktree from the fetched remote base and leaves the local ba
   )
 })
 
+test('refuses a base that is deleted while its remote branch is fetched', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, creation, request } = yield* scenario
+      const fs = yield* FileSystem.FileSystem
+      const transport = join(dirname(project), 'delete-base')
+      const origin = yield* git(project, ['remote', 'get-url', 'origin'])
+
+      yield* git(project, ['branch', 'release'])
+
+      yield* git(project, ['push', '--quiet', 'origin', 'release'])
+
+      yield* fs.writeFileString(
+        transport,
+        `#!/bin/sh\ngit -C '${project}' update-ref -d refs/heads/release\nexec git upload-pack '${origin}'\n`,
+        { mode: 0o755 },
+      )
+
+      yield* git(project, ['config', 'protocol.ext.allow', 'always'])
+
+      yield* git(project, ['remote', 'set-url', 'origin', `ext::${transport}`])
+
+      const refused = yield* creation
+        .create({
+          ...request,
+          inputId: InputId.make('deleted-base'),
+          checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+        })
+        .pipe(Effect.flip)
+
+      expect(refused).toMatchObject({ reason: 'InvalidSettings' })
+      expect(yield* localBranches(project)).toEqual(['main'])
+    }),
+  )
+})
+
+test('fetches the upstream of a local branch that is named like a tracking ref', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, commitFile, creation, request, threads } = yield* scenario
+      const base = 'refs/remotes/origin/main'
+
+      yield* git(project, ['branch', 'release'])
+
+      const release = yield* commitFile('release', 'release.txt', 'from release')
+
+      yield* git(project, ['push', '--quiet', 'origin', 'main', 'release'])
+
+      yield* git(project, ['update-ref', `refs/heads/${base}`, 'refs/heads/main'])
+
+      yield* git(project, ['config', `branch.${base}.remote`, 'origin'])
+
+      yield* git(project, ['config', `branch.${base}.merge`, 'refs/heads/release'])
+
+      const id = yield* creation.create({
+        ...request,
+        inputId: InputId.make('tracking-name'),
+        checkout: { _tag: 'NewWorktree', base, fromRemote: true },
+      })
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(id))
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(release)
+    }),
+  )
+})
+
 test('starts from the upstream of the base, and offers no source when the remote is ambiguous', async () => {
   await run(
     Effect.gen(function* () {

@@ -6,7 +6,8 @@ const failures: Partial<Record<WorkspaceError['reason'], string>> = {
   BranchNameConflict: 'The branch name conflicts with an existing branch.',
   InvalidSettings: 'The model, its settings or the project instructions are not available.',
   NotFound: 'The project, checkout or thread no longer exists.',
-  RemoteMissing: 'The base branch is not on its remote.',
+  RemoteBranchMissing: 'The base branch is not on its remote.',
+  RemoteMissing: 'The project no longer has the Git remote of the base branch.',
   RemoteUnavailable: 'The base branch could not be fetched from its remote.',
   Unauthorized: 'Thread coordination is off or no longer allows this request.',
 }

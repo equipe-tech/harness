@@ -172,7 +172,7 @@ export const threadCreationLayer = <E>(
           if (choice._tag === 'NewWorktree') {
             const created = yield* allocateWorktree({
               ...choice,
-              start: startCommit(project, choice.base, baseCommit, () =>
+              start: startCommit(project, choice, baseCommit, () =>
                 missingBase(allocation !== undefined),
               ),
               allocation,
@@ -281,7 +281,7 @@ export const threadCreationLayer = <E>(
           const { project, checkout: choice } = request
 
           const baseCommit = yield* Effect.gen(function* () {
-            if (choice._tag === 'NewWorktree' && !(yield* baseExists(project, choice.base))) {
+            if (choice._tag === 'NewWorktree' && !(yield* baseExists(project, choice))) {
               return yield* missingBase(agent !== undefined)
             }
 

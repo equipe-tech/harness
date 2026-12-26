@@ -80,7 +80,7 @@ test('starts a worktree at the selected local branch tip when an older tag has t
         root,
         start: startCommit(
           project,
-          'release',
+          { _tag: 'NewWorktree', base: 'release' },
           Effect.succeedNone,
           () => new WorkspaceError({ reason: 'BranchMissing' }),
         ),

@@ -15,10 +15,6 @@ type BaseSource = { readonly remote: string; readonly branch: string }
 
 type CommittedBase = { readonly namespace: BranchNamespace; readonly branch: string }
 
-const trackingPrefix = 'refs/remotes/'
-
-export const trackingBase = (name: string) => `${trackingPrefix}${name}`
-
 export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | undefined => {
   const [remote] = Array.from(remotes.keys())
     .filter((candidate) => name.startsWith(`${candidate}/`))
@@ -28,10 +24,6 @@ export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | un
 }
 
 const sourceOf = (base: string, refs: GitRefs, remotes: GitRemotes): BaseSource | undefined => {
-  if (base.startsWith(trackingPrefix)) {
-    return remoteBranch(base.slice(trackingPrefix.length), remotes)
-  }
-
   const local = refs.branches.get(base)
 
   if (local === undefined) {
@@ -52,8 +44,14 @@ const sourceOf = (base: string, refs: GitRefs, remotes: GitRemotes): BaseSource 
 const repositoryRefs = (project: string) =>
   Effect.all([readGitRefs(project), readGitRemotes(project)])
 
-const baseSource = (project: string, base: string) =>
-  Effect.map(repositoryRefs(project), ([refs, remotes]) => sourceOf(base, refs, remotes))
+const baseSource = (project: string, { base, source }: NewWorktree) =>
+  Effect.map(repositoryRefs(project), ([refs, remotes]) => {
+    if (source === undefined) {
+      return sourceOf(base, refs, remotes)
+    }
+
+    return remotes.has(source.remote) ? source : undefined
+  })
 
 export const baseSources = (project: string) =>
   repositoryRefs(project).pipe(
@@ -72,18 +70,19 @@ export const baseSources = (project: string) =>
     }),
   )
 
-export const baseExists = (project: string, base: string) =>
-  base.startsWith(trackingPrefix) ? Effect.succeed(true) : branchExists(project, base)
+export const baseExists = (project: string, { base, source }: NewWorktree) =>
+  source === undefined ? branchExists(project, base) : Effect.succeed(true)
 
-export const committedBase = (project: string, { base, fromRemote }: NewWorktree) =>
+export const committedBase = (project: string, checkout: NewWorktree) =>
   Effect.gen(function* () {
+    const { base, fromRemote } = checkout
     const local: CommittedBase = { namespace: 'refs/heads', branch: base }
 
     if (fromRemote !== true) {
       return local
     }
 
-    const source = yield* baseSource(project, base)
+    const source = yield* baseSource(project, checkout)
 
     if (source === undefined) {
       return local
@@ -103,7 +102,7 @@ export const fetchBase = (project: string, checkout: Checkout, publish?: Publish
       return Option.none<string>()
     }
 
-    const found = yield* baseSource(project, checkout.base).pipe(
+    const found = yield* baseSource(project, checkout).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
     )
 
@@ -121,7 +120,7 @@ export const fetchBase = (project: string, checkout: Checkout, publish?: Publish
 
     const commit = yield* fetchCheckoutBranch(project, branch, source, publish).pipe(
       Effect.mapError((error) =>
-        error.reason === 'RemoteBranchMissing'
+        error.reason === 'RemoteBranchMissing' && checkout.source === undefined
           ? new WorkspaceError({ reason: 'RemoteMissing' })
           : error,
       ),
@@ -132,19 +131,23 @@ export const fetchBase = (project: string, checkout: Checkout, publish?: Publish
 
 export const startCommit = Effect.fnUntraced(function* (
   project: string,
-  base: string,
+  checkout: NewWorktree,
   fetched: Effect.Effect<Option.Option<string>, WorkspaceError>,
   missing: () => WorkspaceError,
 ) {
+  if (!(yield* baseExists(project, checkout))) {
+    return yield* missing()
+  }
+
   const commit = yield* fetched
 
   if (Option.isSome(commit)) {
     return commit.value
   }
 
-  if (!(yield* branchExists(project, base))) {
-    return yield* missing()
+  if (checkout.source !== undefined) {
+    return yield* new WorkspaceError({ reason: 'Unavailable' })
   }
 
-  return yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${base}`])
+  return yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${checkout.base}`])
 })

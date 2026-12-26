@@ -8,7 +8,7 @@ import { Effect, Layer } from 'effect'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { provisionalBranch } from './git-checkout.ts'
-import { remoteBranch, trackingBase } from './remote-base.ts'
+import { remoteBranch } from './remote-base.ts'
 import { branchCandidates } from './worktree-allocation.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
@@ -47,8 +47,9 @@ const checkWorktree = Effect.fnUntraced(function* (
   )
 
   const local = refs.branches.has(base)
+  const source = !local && refs.tracking.has(base) ? remoteBranch(base, remotes) : undefined
 
-  if (!local && !(refs.tracking.has(base) && remoteBranch(base, remotes))) {
+  if (!local && source === undefined) {
     return yield* unknownBase(base, refs, remotes)
   }
 
@@ -66,7 +67,7 @@ const checkWorktree = Effect.fnUntraced(function* (
     ),
   )
 
-  return local ? checkout : { ...checkout, base: trackingBase(base), fromRemote: true }
+  return source === undefined ? checkout : { ...checkout, fromRemote: true, source }
 })
 
 const checkAgentStart = Effect.fnUntraced(function* (request: CreateThread) {
