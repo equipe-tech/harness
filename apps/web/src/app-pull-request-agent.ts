@@ -83,13 +83,7 @@ const refusal = (draft: ThreadDraft) => {
 
 const revealedComposer = (id: ThreadId) => ($: Update) => shownComposer($).run(focusLater(id))
 
-export const delivered = (
-  $: Update,
-  id: ThreadId,
-  prompt: string,
-  newInputId: InputId,
-  accepted: (next: Update) => ReturnType<typeof shownComposer> = revealedComposer(id),
-) => {
+export const preparedDelivery = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
   const draft = $.model.drafts[id] ?? blankDraft
 
   const detail = composerThread($.queries.workspace, $.queries.thread, {
@@ -98,36 +92,55 @@ export const delivered = (
   })
 
   if (repeats(pendingMessage(draft, detail)?.text, prompt)) {
-    return $.model
+    return { error: null }
   }
 
   const refused = refusal(draft)
 
   if (refused !== undefined) {
-    return noticed($, id, refused)
+    return { error: refused }
+  }
+
+  const text = appended(draft, prompt)
+
+  if (text.length > threadInputLength) {
+    return {
+      error:
+        prompt.length > threadInputLength
+          ? 'This comment is too long to send to the agent. Shorten it and try again.'
+          : 'The message draft is too long to add this request.',
+    }
   }
 
   const direct = detail !== undefined && submitsDirectly($, detail, draft)
-  const text = appended(draft, prompt)
-
-  if (!direct && text.length > threadInputLength) {
-    return noticed($, id, 'The message draft is too long to add this request.')
-  }
 
   const written = draft.message.text.includes(prompt)
     ? draft
     : { ...draft, message: { ...draft.message, text }, recall: null }
 
-  return $.combine(
-    ($) => noticed($, id, direct ? 'Sent to the agent.' : 'Added to the message draft.'),
-    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
-    changedDraft($.model, id),
-    ($) =>
-      direct
-        ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
-        : $.model,
-    accepted,
-  )
+  return {
+    send: (accepted: (next: Update) => ReturnType<typeof shownComposer>) =>
+      $.combine(
+        ($) => noticed($, id, direct ? 'Sent to the agent.' : 'Added to the message draft.'),
+        ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
+        changedDraft($.model, id),
+        ($) =>
+          direct
+            ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
+            : $.model,
+        accepted,
+      ),
+  }
+}
+
+export const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+  const delivery = preparedDelivery($, id, prompt, newInputId)
+
+  if (delivery.send === undefined) {
+    return delivery.error === null ? $.model : noticed($, id, delivery.error)
+  }
+
+  return delivery.send(revealedComposer(id))
 }
 
 const targetsCheckout = (

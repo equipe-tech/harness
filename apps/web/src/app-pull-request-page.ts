@@ -7,7 +7,7 @@ import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
-import { delivered } from './app-pull-request-agent.ts'
+import { delivered, preparedDelivery } from './app-pull-request-agent.ts'
 import { writable } from './app-pull-request-link.ts'
 import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
@@ -28,6 +28,7 @@ import {
   settledViewed,
   startedChange,
   toggledEntry,
+  withoutLineFailure,
   withoutText,
 } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
@@ -159,16 +160,21 @@ const requestedHelp = AppDef.update(
 )
 
 const clearedLine = ($: Update, slot: string, body: string) =>
-  paged($, (page) => ({ ...withoutText(page, slot, body), selection: null, alsoPost: false }))
+  paged($, (page) => ({
+    ...withoutText(withoutLineFailure(page, slot), slot, body.trim()),
+    selection: null,
+    alsoPost: false,
+  }))
 
 const lineDraft = ($: Update, id: ThreadId) => {
   const { page } = $.model.pullRequests
   const { diffFiles: files } = $.queries
   const shown = shownOf($, id)
   const slot = lineSlot(id, shown && pullRequestKey(shown.target))
-  const body = page.texts[slot]?.trim() ?? ''
+  const body = page.texts[slot] ?? ''
 
-  const ready = writable($, id) && body !== '' && !sendingChange(page, slot) && !files.waiting
+  const ready =
+    writable($, id) && body.trim() !== '' && !sendingChange(page, slot) && !files.waiting
 
   return ready && page.selection !== null && AsyncResult.isSuccess(files)
     ? { range: page.selection, body, slot, shown, head: files.value.head }
@@ -203,7 +209,7 @@ const postedLine = (
     SendPullRequestChange.make({
       id,
       target,
-      change: { _tag: 'LineComment', ...range, head, body },
+      change: { _tag: 'LineComment', ...range, head, body: body.trim() },
     }).pipe(
       Command.match({
         onSuccess: () => settle(null),
@@ -213,6 +219,25 @@ const postedLine = (
   )
 }
 
+const agentLine = (
+  $: Update,
+  id: ThreadId,
+  newInputId: InputId,
+  { range, body, slot }: Pick<LineDraft, 'range' | 'body' | 'slot'>,
+  target: PullRequestTarget | undefined,
+  post?: () => ReturnType<typeof postedLine>,
+) => {
+  const delivery = preparedDelivery($, id, linePrompt(range, body, target), newInputId)
+
+  if (delivery.send === undefined) {
+    const error = delivery.error ?? 'This request is already pending.'
+
+    return paged($, (page) => settledChange(startedChange(page, slot), page.sequence, error))
+  }
+
+  return post === undefined ? delivery.send((next) => clearedLine(next, slot, body)) : post()
+}
+
 const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId }) => {
   const draft = lineDraft($, id)
 
@@ -220,14 +245,18 @@ const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId
     return $.model
   }
 
-  const { range, body, slot, shown } = draft
-  const deliver = shown === undefined || shown.linked?.current === true
+  const { shown } = draft
 
-  return shown !== undefined && (!deliver || $.model.pullRequests.page.alsoPost)
-    ? postedLine($, id, draft, shown.target, deliver, newInputId)
-    : delivered($, id, linePrompt(range, body, shown?.target), newInputId, (next) =>
-        clearedLine(next, slot, body),
-      )
+  if (shown !== undefined && shown.linked?.current !== true) {
+    return postedLine($, id, draft, shown.target, false, newInputId)
+  }
+
+  const post =
+    shown !== undefined && $.model.pullRequests.page.alsoPost
+      ? () => postedLine($, id, draft, shown.target, true, newInputId)
+      : undefined
+
+  return agentLine($, id, newInputId, draft, shown?.target, post)
 })
 
 const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, error }) => {
@@ -250,9 +279,7 @@ const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, e
     () => next,
     ($) =>
       deliver
-        ? delivered($, id, linePrompt(range, body, target), newInputId, (accepted$) =>
-            clearedLine(accepted$, slot, body),
-          )
+        ? agentLine($, id, newInputId, { range, body, slot }, target)
         : clearedLine($, slot, body),
   )
 })
@@ -371,7 +398,10 @@ export const pullRequestPageUpdates = {
     ),
   ),
   EditedPageText: AppDef.update('EditedPageText', ($, { slot, text }) =>
-    paged($, (page) => ({ ...page, texts: { ...page.texts, [slot]: text } })),
+    paged($, (page) => ({
+      ...withoutLineFailure(page, slot),
+      texts: { ...page.texts, [slot]: text },
+    })),
   ),
   RequestedPullRequestChange: requested,
   SettledPullRequestChange: settled,

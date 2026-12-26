@@ -134,7 +134,10 @@ export const replySlot = (conversation: string) => `reply:${conversation}`
 
 export const resolveSlot = (conversation: string) => `resolve:${conversation}`
 
-export const lineSlot = (id: ThreadId, key: string | undefined) => `line:${id}:${key ?? 'local'}`
+const linePrefix = 'line:'
+
+export const lineSlot = (id: ThreadId, key: string | undefined) =>
+  `${linePrefix}${id}:${key ?? 'local'}`
 
 export const actionSlot = (key: string) => `action:${key}`
 
@@ -171,6 +174,12 @@ export const settledChange = (
             : change,
         ),
 })
+
+export const withoutLineFailure = (page: PullRequestPage, slot: string) => {
+  const change = slot.startsWith(linePrefix) ? changeOf(page, slot) : undefined
+
+  return change?.status === 'Failed' ? settledChange(page, change.sequence, null) : page
+}
 
 export const withoutText = (page: PullRequestPage, slot: string, sent: string): PullRequestPage =>
   page.texts[slot]?.trim() === sent
