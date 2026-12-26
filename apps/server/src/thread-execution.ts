@@ -15,7 +15,7 @@ import type {
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
-import { threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type {
   RuntimeLoop,
   ThreadAuthority,
@@ -59,7 +59,6 @@ import {
   rejection,
   runAttempt,
   savedReceipt,
-  storedThread,
   submitReply,
   threadOf,
 } from './thread-attempt.ts'
@@ -70,6 +69,7 @@ import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
+import { residentThread } from './thread-lookup.ts'
 import { makeTitleObserver } from './thread-naming.ts'
 import type { automaticThreadTitle } from './thread-naming.ts'
 import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
@@ -165,7 +165,11 @@ export const threadExecutionLayer = <E>(
       const storage = yield* serverDatabase(database)
       const changes = makeThreadChanges(yield* Clock.currentTimeMillis, storage?.subscribeHistory)
       const observeTitle = yield* makeTitleObserver(changes, titleOnHandoff)
-      const attempt = runAttempt(database, fs, home)
+      const threads = yield* Layer.build(catalogLayer).pipe(Effect.orDie)
+      const catalog = Context.get(threads, ThreadCatalog)
+      const openCatalog = Layer.succeedContext(threads)
+      const stored = residentThread(catalog)
+      const attempt = runAttempt(database, fs, home, stored)
       const { counted, activeRuns, working } = yield* makeExecutionCount
 
       const observe = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
@@ -186,7 +190,7 @@ export const threadExecutionLayer = <E>(
         observe,
         home,
         runtimeLoop,
-        catalogLayer,
+        openCatalog,
         coordination,
       )
 
@@ -198,7 +202,7 @@ export const threadExecutionLayer = <E>(
       const own = (id: ThreadId, owner: { current: Attempt }, lease: ThreadOwner) =>
         Effect.gen(function* () {
           const first = owner.current
-          const found = yield* storedThread(database, id)
+          const found = yield* stored(id)
 
           if (Option.isNone(found)) {
             return yield* new WorkspaceError({ reason: 'NotFound' })
@@ -325,10 +329,11 @@ export const threadExecutionLayer = <E>(
 
       const { continuation, resume, wake } = makeContinuations(schedule, attempts)
 
-      const submit = makeSubmission(database, attempts, schedule)
+      const submit = makeSubmission(database, stored, attempts, schedule)
 
       const { cancelRun, cancelInput, withdrawInput, cancelAgent } = makeThreadCancellation({
         database,
+        read: catalog.read,
         authority,
         owner: (id) => owners.get(id),
         isRunning: (id) => attempts.has(id),
@@ -339,29 +344,36 @@ export const threadExecutionLayer = <E>(
       const agentBusy = (id: ThreadId) => attempts.has(id) || owners.has(id)
 
       const completions = yield* makeBackgroundCompletions(database, environment.background, {
+        stored,
         authority,
         owned: agentBusy,
         submit,
         changes,
       })
 
-      const tasks = yield* makeDelegatedTasks(database, catalogLayer, {
-        submit: (request, account) =>
-          Effect.map(submit(request, account), ({ inputId }) => inputId),
-        resume,
-        cancel: cancelRun,
-        cancelInput,
-        withdrawInput: (id, inputId) =>
-          withdrawInput(id, inputId).pipe(
-            Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
-          ),
-        isRunning: (id) => attempts.has(id),
-        attemptOf: (id) => attempts.get(id),
-        checkouts: environment.taskWorktrees,
-      })
+      const tasks = yield* makeDelegatedTasks(
+        database,
+        openCatalog,
+        {
+          submit: (request, account) =>
+            Effect.map(submit(request, account), ({ inputId }) => inputId),
+          resume,
+          cancel: cancelRun,
+          cancelInput,
+          withdrawInput: (id, inputId) =>
+            withdrawInput(id, inputId).pipe(
+              Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
+            ),
+          isRunning: (id) => attempts.has(id),
+          attemptOf: (id) => attempts.get(id),
+          checkouts: environment.taskWorktrees,
+        },
+        stored,
+      )
 
       const follow = makeThreadFollow({
         database,
+        stored,
         outputs,
         attempts,
         workingDirectory: checkDirectory,
@@ -370,9 +382,10 @@ export const threadExecutionLayer = <E>(
 
       yield* Effect.forkIn(tasks.watch, scope, { startImmediately: true })
 
-      const updateSettings = threadSettingsUpdate(authority, providers, catalogLayer, fs)
+      const updateSettings = threadSettingsUpdate(authority, providers, openCatalog, fs)
 
       const quotaResumes = yield* makeQuotaResumes(database, quota, {
+        stored,
         authority,
         recovery,
         changes,
@@ -384,7 +397,7 @@ export const threadExecutionLayer = <E>(
         submit: (request, model) => submit(request, undefined, undefined, { model }),
       })
 
-      const submitFromClient = clientSubmission(database, quotaResumes.holds, submit)
+      const submitFromClient = clientSubmission(stored, quotaResumes.holds, submit)
       const submissions = yield* Semaphore.make(64)
 
       const command = Effect.provideService(ReaderPriority, 'Command')
@@ -437,7 +450,9 @@ export const threadExecutionLayer = <E>(
             Effect.map(({ inputId }) => inputId),
           ),
         submitReply: (request, reopen) =>
-          command(submitReply(database, request, reopen, submitFromClient(request), submissions)),
+          command(
+            submitReply(database, stored, request, reopen, submitFromClient(request), submissions),
+          ),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,

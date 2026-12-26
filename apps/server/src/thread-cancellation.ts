@@ -18,8 +18,7 @@ import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { readStoredThread } from '@harness/thread-runtime/thread-runtime'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Queue, Semaphore } from 'effect'
 import type { Cause } from 'effect'
 
@@ -71,6 +70,7 @@ const cancellationError = (error: unknown) =>
 
 export const makeThreadCancellation = <A>(options: {
   readonly database: string
+  readonly read: ThreadCatalog['Service']['read']
   readonly authority: ThreadAuthority
   readonly owner: (id: ThreadId) => RunOwner | undefined
   readonly isRunning: (id: ThreadId) => boolean
@@ -100,7 +100,7 @@ export const makeThreadCancellation = <A>(options: {
   ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const found = yield* readStoredThread(database, id).pipe(Effect.mapError(cancellationError))
+        const found = yield* options.read(id).pipe(Effect.mapError(cancellationError))
 
         if (Option.isNone(found)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })

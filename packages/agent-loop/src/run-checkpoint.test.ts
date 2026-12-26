@@ -9,7 +9,7 @@ import { Effect, Fiber, FileSystem } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { installHistoryRevisions } from './history-revisions.ts'
-import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
+import { serverDatabase, residentDatabaseWorkers } from './thread-database.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
 import { pendingInput, submittedInput } from './thread-projections.ts'
 import { recallEvents } from './thread-recall.ts'
@@ -61,7 +61,7 @@ const sequences = (events: ReadonlyArray<ThreadEvent>) => events.map(({ sequence
 const withStore = <A, E>(database: string, effect: Effect.Effect<A, E, ThreadStore>) =>
   effect.pipe(
     Effect.provide(ThreadStore.sqlite(database)),
-    Effect.provide(threadDatabaseWorkers(database)),
+    Effect.provide(residentDatabaseWorkers(database)),
   )
 
 const cellId = CellId.make('cell')

@@ -24,8 +24,10 @@ import type { Policy } from './request-intent.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
 import { ThreadArchive } from './thread-archive.ts'
+import { storedThread } from './thread-attempt.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 
 const unavailable = () =>
@@ -104,7 +106,7 @@ const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, proje
 }
 
 const makeSubmissions = (
-  database: string,
+  stored: ThreadLookup,
   store: ThreadStore['Service'],
   policy: Policy,
   services: DeliveryServices,
@@ -165,12 +167,12 @@ const makeSubmissions = (
       return receipt(prior)
     }
 
-    return yield* admit(source, yield* planRequest(database, policy, identity, name, args, check))
+    return yield* admit(source, yield* planRequest(stored, policy, identity, name, args, check))
   })
 }
 
 const commands = (
-  database: string,
+  stored: ThreadLookup,
   store: ThreadStore['Service'],
   policy: Policy,
   services: DeliveryServices,
@@ -179,7 +181,7 @@ const commands = (
   operations: ReturnType<typeof makeCoordinationOperations>,
 ) => {
   const { active, cancel } = tracker
-  const submit = makeSubmissions(database, store, policy, services, check, tracker)
+  const submit = makeSubmissions(stored, store, policy, services, check, tracker)
 
   return Effect.fnUntraced(
     function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
@@ -216,6 +218,7 @@ const commands = (
 export const makeThreadRequests = Effect.fnUntraced(function* (
   database: string,
   authority: ThreadAuthority,
+  stored: ThreadLookup = (id) => storedThread(database, id),
 ) {
   const policy = makeCoordination(database)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
@@ -248,7 +251,7 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     yield* Deferred.succeed(
       ready,
-      commands(database, store, policy, services, checkAgent, tracker, operations),
+      commands(stored, store, policy, services, checkAgent, tracker, operations),
     )
   })
 

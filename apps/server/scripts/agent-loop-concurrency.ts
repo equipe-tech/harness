@@ -6,7 +6,8 @@ import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
-import type { AppendCounter, SavedThreadState } from './agent-loop-database.ts'
+import type { AppendCounter } from './agent-loop-counter.ts'
+import type { SavedThreadState } from './agent-loop-database.ts'
 import { agentMemory, makeTurnTimeline, round, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import type { TurnRecord } from './agent-loop-turn-metrics.ts'
 import {

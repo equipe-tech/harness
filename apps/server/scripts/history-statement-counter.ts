@@ -3,7 +3,27 @@ import type { Statement } from 'effect/sql'
 
 export const makeHistoryStatementCounter = () => {
   const counts = { load: 0, restore: 0, tail: 0, full: 0 }
-  const admission = { catalog: 0, receipt: 0 }
+
+  const admission = {
+    catalog: 0,
+    receipt: 0,
+    receipt_absence_probes: 0,
+    receipt_resident_probes: 0,
+  }
+
+  const countAdmission = (query: string) => {
+    if (query.includes('SELECT * FROM threads WHERE id = ?')) {
+      admission.catalog++
+    } else if (query.includes('AS confirmed') && query.includes('thread_history_revisions')) {
+      admission.receipt_resident_probes++
+    } else if (query.includes('thread_events_input_receipt')) {
+      if (query.includes('AS confirmed')) {
+        admission.receipt_absence_probes++
+      } else if (query.includes('WITH receipt AS (')) {
+        admission.receipt++
+      }
+    }
+  }
 
   const transformer: Statement.Transformer = (statement) =>
     Effect.sync(() => {
@@ -22,13 +42,8 @@ export const makeHistoryStatementCounter = () => {
         counts.restore++
       } else if (query.includes('FROM thread_events WHERE thread_id = ? ORDER BY sequence')) {
         counts.full++
-      } else if (query.includes('SELECT * FROM threads WHERE id = ?')) {
-        admission.catalog++
-      } else if (
-        query.includes('WITH receipt AS (') &&
-        query.includes('thread_events_input_receipt')
-      ) {
-        admission.receipt++
+      } else {
+        countAdmission(query)
       }
 
       return statement

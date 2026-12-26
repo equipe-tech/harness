@@ -9,6 +9,7 @@ import { serializeSqlError } from './database-protocol.ts'
 import type { AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
+import type { SavedRow } from './saved-thread-history.ts'
 import { storeEventPayload } from './stored-tool-output.ts'
 
 const maxSequenceSql =
@@ -61,6 +62,7 @@ const insertBatch = (
   let next = row?.maxSeq ?? 0
   const insert = db.query(insertEventSql)
   const receipts: Array<AppendReceipt> = []
+  const rows: Array<SavedRow> = []
 
   for (const { payload, output } of payloads) {
     next += 1
@@ -70,6 +72,10 @@ const insertBatch = (
     const receipt = { sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt }
 
     receipts.push(cell ? { ...receipt, cell } : receipt)
+
+    if (write.returnRows) {
+      rows.push({ ...receipt, payload, output_zstd: output })
+    }
   }
 
   if (retained) {
@@ -80,7 +86,7 @@ const insertBatch = (
     db.query(linkOutput).run(encoded.threadId, next, key, receipt, partial)
   }
 
-  return { _tag: 'Committed', receipts }
+  return { _tag: 'Committed', receipts, rows }
 }
 
 const guardedInsert = (

@@ -6,9 +6,10 @@ import { Deferred, Effect, FileSystem, Option } from 'effect'
 
 import { CellWorkerFactory } from '../../../packages/agent-loop/src/cell-runtime.ts'
 import { makeServerBundle } from '../../desktop/scripts/server-bundle.ts'
-import { attemptReads, runAttempt, storedThread } from '../src/thread-attempt.ts'
+import { attemptReads, runAttempt } from '../src/thread-attempt.ts'
 import type { Attempt } from '../src/thread-attempt.ts'
 import type { makeThreadEnvironment } from '../src/thread-environment.ts'
+import type { ThreadLookup } from '../src/thread-lookup.ts'
 
 export type CellWorkerVariant = 'source' | 'bundled'
 
@@ -40,12 +41,13 @@ export const withCellWorker =
 export type TurnServices = {
   readonly database: string
   readonly authority: ThreadAuthority
+  readonly stored: ThreadLookup
   readonly home: string
   readonly environment: Effect.Success<ReturnType<typeof makeThreadEnvironment>>
 }
 
 export const runTurn = (
-  { database, authority, home, environment }: TurnServices,
+  { database, authority, stored, home, environment }: TurnServices,
   threadId: ThreadId,
   text: string,
   mark: (name: string) => void,
@@ -65,7 +67,7 @@ export const runTurn = (
     const own = Effect.fnUntraced(function* (owner: ThreadOwner) {
       mark('thread_locked')
 
-      const found = yield* storedThread(database, threadId)
+      const found = yield* stored(threadId)
 
       if (Option.isNone(found)) {
         return yield* Effect.die(new Error(`Thread ${threadId} is missing from the catalog`))
@@ -77,7 +79,7 @@ export const runTurn = (
 
       mark('runtime_ready')
 
-      const run = runAttempt(database, fs, home)(attempt, found.value)
+      const run = runAttempt(database, fs, home, stored)(attempt, found.value)
 
       yield* owner.trackRun(
         Effect.andThen(

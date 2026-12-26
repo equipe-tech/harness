@@ -16,6 +16,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { createThread, pollUntil, run, serve, threadProject } from './scenario.test-utils.ts'
+import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
 const nextRetry = TestClock.testClockWith((clock) =>
@@ -47,6 +48,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
       const secondExit = yield* Deferred.make<number>()
 
       yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
         authority: yield* makeThreadAuthority,
         owned: () => false,
         submit: ({ id: thread }) =>
@@ -169,6 +171,7 @@ test('retries a busy start with the saved input until the loop accepts it exactl
       const blocked = yield* Deferred.make<string>()
 
       yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
         authority: execution.authority,
         owned: () => false,
         changes: makeThreadChanges(),

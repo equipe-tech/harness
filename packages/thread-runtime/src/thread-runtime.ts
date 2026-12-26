@@ -4,7 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
 import {
-  batchThreadLookup,
+  serverDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
@@ -21,13 +21,16 @@ import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { makeResidentThreads } from './resident-threads.ts'
 import { observeRun } from './run-observation.ts'
-import { runStorage } from './run-storage.ts'
+import { attachmentStorage, onDemand, quotaStorage } from './run-storage.ts'
 import { workLoop } from './runtime-tools.ts'
 import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
+import { findStoredThread, readStoredThread } from './saved-thread.ts'
+import type { SavedThread } from './saved-thread.ts'
 import { startDate } from './start-date.ts'
 import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
@@ -40,7 +43,8 @@ import { storedThreadDeletions } from './thread-deletions.ts'
 import type { ThreadDeletions } from './thread-deletions.ts'
 import { storedThreadOrganization } from './thread-organization.ts'
 import type { ThreadOrganization } from './thread-organization.ts'
-import { StoredThread, storedThreadPlacement } from './thread-placement.ts'
+import { storedThreadPlacement } from './thread-placement.ts'
+import type { StoredThread as PlacedThread } from './thread-placement.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
@@ -48,23 +52,11 @@ import { storedThreadStarts } from './thread-starts.ts'
 import { storedThreadStorage } from './thread-storage.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
 
-export type StoredThread = typeof StoredThread.Type
+export type StoredThread = typeof PlacedThread.Type
 
-const SavedThread = Schema.Struct({
-  ...StoredThread.fields,
-  coordinator: Schema.NullOr(ThreadId),
-  project: Schema.NullOr(Schema.NonEmptyString),
-  archivedAt: Schema.NullOr(Schema.Natural),
-  readOnly: Schema.BooleanFromBit.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-}).pipe(
-  Schema.encodeKeys({
-    systemPrompt: 'system_prompt',
-    archivedAt: 'archived_at',
-    readOnly: 'read_only',
-  }),
-)
+export { readStoredThread }
 
-export type SavedThread = typeof SavedThread.Type
+export type { SavedThread }
 
 type SettingsError = Effect.Error<ReturnType<ReturnType<typeof storedThreadSettings>['update']>>
 
@@ -103,6 +95,7 @@ export class ThreadCatalog extends Context.Service<
       sequence: number,
     ) => Effect.Effect<boolean, ThreadCatalogError>
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<SavedThread>, ThreadCatalogError>
+    readonly read: (id: ThreadId) => ReturnType<typeof readStoredThread>
     readonly openRunDirectories: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
     readonly ensureSettingsEditable: (
       id: ThreadId,
@@ -154,20 +147,6 @@ const workerColumns = ({
   }
 }
 
-const findStoredThread = (sql: SqlClient.SqlClient) =>
-  SqlSchema.findOneOption({
-    Request: ThreadId,
-    Result: SavedThread,
-    execute: (id) => sql`SELECT * FROM threads WHERE id = ${id}`,
-  })
-
-export const readStoredThread = (filename: string, id: ThreadId) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-
-    return yield* findStoredThread(sql)(id).pipe(batchThreadLookup)
-  }).pipe(Effect.provide(threadDatabaseReader(filename)))
-
 const OpenWorker = Schema.Struct({ worker: ThreadId, coordinator: ThreadId })
 
 export const readOpenWorkers = (filename: string) =>
@@ -204,7 +183,7 @@ export const readOpenWorkers = (filename: string) =>
     })()
   }).pipe(Effect.provide(threadDatabaseReader(filename)))
 
-const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
+const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, resident: boolean) {
   const sql = yield* SqlClient.SqlClient
   const output = yield* ToolOutputSpill
 
@@ -216,16 +195,30 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
     execute: (origin) => sql`SELECT id FROM threads WHERE origin_input = ${origin}`,
   })
 
+  const database = resident ? yield* serverDatabase(filename) : undefined
+
+  const residents = database
+    ? yield* makeResidentThreads({ reader: database.reader, writer: sql })
+    : undefined
+
+  const lookup = residents?.find ?? ((_id, load) => load)
+  const change = residents?.change ?? ((write) => write)
   const find = findStoredThread(sql)
 
   const settings = storedThreadSettings(sql)
   const workspaceSettings = storedWorkspaceSettings(sql)
   const savedProjects = storedProjects(sql)
   const { record, branches } = storedThreadBranches(sql)
+  const storage = storedThreadStorage(sql)
+  const archives = storedThreadArchives(sql)
+  const deletions = storedThreadDeletions(sql, output.purge)
 
   return ThreadCatalog.of({
     starts: storedThreadStarts(sql, savedProjects.includes, filename),
-    storage: storedThreadStorage(sql),
+    storage: {
+      ...storage,
+      reconnect: (request, register) => change(storage.reconnect(request, register), request.id),
+    },
     create: storedThreadPlacement(sql, record),
     prepareWorker: (id, coordinator, task) => {
       const { cwd, systemPrompt, project, ...columns } = workerColumns(task)
@@ -271,21 +264,33 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string) {
     addProject: savedProjects.add,
     markRead: (id, sequence) =>
       markSavedThreadRead(sql, id, sequence).pipe(Effect.mapError(onUpdateError)),
-    find: (id) => find(id).pipe(Effect.mapError(onFindError)),
+    find: (id) => lookup(id, find(id).pipe(Effect.mapError(onFindError)), true),
+    read: (id) => lookup(id, readStoredThread(filename, id)),
     openRunDirectories: settings.openRunDirectories.pipe(Effect.mapError(onFindError)),
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
-    updateSettings: (id, next) => settings.update(id, next).pipe(Effect.mapError(onSettingsError)),
+    updateSettings: (id, next) =>
+      change(settings.update(id, next).pipe(Effect.mapError(onSettingsError)), id),
     memory: storedMemory(sql, savedProjects.includes),
-    archives: storedThreadArchives(sql),
+    archives: {
+      ...archives,
+      archive: (id, at, checkout, condition) =>
+        change(archives.archive(id, at, checkout, condition), id),
+      unarchive: (id) => change(archives.unarchive(id), id),
+      commitRestore: (saved, remember, activate) =>
+        change(archives.commitRestore(saved, remember, activate)),
+    },
     branches,
-    deletions: storedThreadDeletions(sql, output.purge),
+    deletions: {
+      ...deletions,
+      remove: (id, confirmed, discard) => change(deletions.remove(id, confirmed, discard), id),
+    },
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
   })
 })
 
-export const threadCatalogLayer = (filename: string) =>
+export const threadCatalogLayer = (filename: string, mode: 'Durable' | 'Resident' = 'Durable') =>
   Layer.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -295,7 +300,7 @@ export const threadCatalogLayer = (filename: string) =>
 
       yield* fs.chmod(directory, 0o700)
 
-      return Layer.effect(ThreadCatalog, makeThreadCatalog(filename)).pipe(
+      return Layer.effect(ThreadCatalog, makeThreadCatalog(filename, mode === 'Resident')).pipe(
         Layer.provide(ToolOutputSpill.forDatabase(filename)),
         Layer.provide(threadDatabaseWriter(filename)),
       )
@@ -333,19 +338,26 @@ export const runtimeConfiguration = (
   ...(thread.readOnly && { readOnlyTools: true }),
 })
 
-export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop) => {
-  const observe = Layer.build(observeRun.pipe(Layer.provide(ThreadStore.sqlite(filename))))
-  const spill = Layer.build(ToolOutputSpill.forDatabase(filename))
-  const storage = Layer.build(runStorage(filename))
+export const makeThreadRuntime = Effect.fnUntraced(function* (
+  filename: string,
+  loop: RuntimeLoop = workLoop,
+) {
+  const store = yield* onDemand(ThreadStore, ThreadStore.sqlite(filename))
+  const attachments = yield* Layer.build(attachmentStorage(filename))
+  const quota = yield* Layer.build(quotaStorage(filename))
+  const spill = yield* onDemand(ToolOutputSpill, ToolOutputSpill.forDatabase(filename))
 
   return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
-    const observed = yield* observe
+    const observed = yield* Layer.build(observeRun).pipe(
+      Effect.provideService(ThreadStore, yield* store),
+    )
 
     const sessions = Context.make(ThreadStore, Context.get(observed, ThreadStore)).pipe(
       Context.add(CommandSessions, yield* CommandSessions),
     )
 
-    const services = Context.mergeAll(observed, yield* storage, yield* spill).pipe(
+    const services = Context.mergeAll(observed, quota, attachments).pipe(
+      Context.add(ToolOutputSpill, yield* spill),
       Context.add(CommandSessionRecovery, (threadId, open) =>
         Effect.provideContext(closeLostCommandSessions(threadId, open), sessions),
       ),
@@ -355,11 +367,14 @@ export const makeThreadRuntime = (filename: string, loop: RuntimeLoop = workLoop
 
     return Context.add(observed, AgentLoop, yield* Effect.provideContext(loop, services))
   })
-}
+})
 
 export const harnessRuntimeLayer = (
   filename: string,
   cwd: string,
   configuration: typeof ModelSettings.Service,
   loop?: RuntimeLoop,
-) => Layer.effectContext(makeThreadRuntime(filename, loop)(cwd, configuration))
+) =>
+  Layer.effectContext(
+    Effect.flatMap(makeThreadRuntime(filename, loop), (build) => build(cwd, configuration)),
+  )

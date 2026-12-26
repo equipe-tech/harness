@@ -37,6 +37,11 @@ export const RequestPolicy = Context.Reference<{
 
 export type StartDatabaseWorker = (entry: URL, readonly: boolean) => Worker
 
+type WriterActivity = {
+  readonly checkout: Effect.Effect<void, never, Scope.Scope>
+  readonly retiring: () => () => void
+}
+
 type PendingRequest = {
   readonly reply: Deferred.Deferred<WorkerSuccess, SqlError>
   readonly timer: ReturnType<typeof setTimeout>
@@ -76,6 +81,7 @@ const acquire = Effect.fnUntraced(function* (
   startWorker: StartDatabaseWorker,
   monitor: ReturnType<typeof makeProjectionMonitor> | undefined,
   workspaceReads: ReturnType<typeof makeWorkspaceSnapshotReads>,
+  activity: WriterActivity | undefined,
 ) {
   const worker = startWorker(entry, readonly)
   const pending = new Map<number, PendingRequest>()
@@ -96,6 +102,10 @@ const acquire = Effect.fnUntraced(function* (
     closed = true
 
     if (reason === 'Retired') {
+      if (activity && pending.size > 0) {
+        worker.addEventListener('close', activity.retiring(), { once: true })
+      }
+
       worker.unref()
 
       worker.terminate()
@@ -300,6 +310,7 @@ export const databasePool = Effect.fnUntraced(function* (
   startWorker: StartDatabaseWorker = (url) => new Worker(url),
   committed?: (request: AppendInput) => void,
   projectionIntervalMs?: number,
+  activity?: WriterActivity,
 ) {
   const monitor = makeProjectionMonitor(projectionIntervalMs)
   const workspaceReads = makeWorkspaceSnapshotReads()
@@ -313,6 +324,7 @@ export const databasePool = Effect.fnUntraced(function* (
       startWorker,
       readonly ? monitor : undefined,
       workspaceReads,
+      activity,
     ),
   })
 
@@ -337,7 +349,7 @@ export const databasePool = Effect.fnUntraced(function* (
   const sql = yield* SqlClient.make({
     driver: 'sqlite-bun-worker',
     borrower: readonly ? makeLookupBorrower(lease, scope, idle) : undefined,
-    acquirer,
+    acquirer: activity ? Effect.tap(acquirer, () => activity.checkout) : acquirer,
     compiler: Statement.makeCompilerSqlite(),
     spanAttributes: [
       ['db.system.name', 'sqlite'],

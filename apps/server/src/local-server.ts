@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ReportSchemaUpdate } from '@harness/agent-loop/schema-update'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import {
   accessTokenFile,
   ServerState,
@@ -65,6 +65,7 @@ import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
+import { residentThread } from './thread-lookup.ts'
 import { automaticThreadTitle } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
@@ -210,11 +211,12 @@ const serve = Effect.fnUntraced(function* (
           Effect.orElseSucceed(() => []),
         )
 
-  const catalogContext = yield* Layer.build(threadCatalogLayer(database))
+  const catalogContext = yield* Layer.build(threadCatalogLayer(database, 'Resident'))
   const catalog = Layer.succeedContext(catalogContext)
 
+  const threads = Context.get(catalogContext, ThreadCatalog)
   const authority = yield* makeThreadAuthority
-  const requests = yield* makeThreadRequests(database, authority)
+  const requests = yield* makeThreadRequests(database, authority, residentThread(threads))
 
   const namingContext = yield* Layer.build(NamingStore.sqlite(database))
   const naming = Layer.succeedContext(namingContext)
@@ -231,7 +233,6 @@ const serve = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => null),
     )
 
-  const threads = Context.get(catalogContext, ThreadCatalog)
   const titleOnHandoff = automaticThreadTitle(threads.organization, suggest)
 
   const reclaim = yield* Layer.build(
@@ -368,7 +369,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const key = yield* loadSessionKey(database)
 
-          const workers = yield* Layer.build(threadDatabaseWorkers(database))
+          const workers = yield* Layer.build(residentDatabaseWorkers(database))
 
           const server = yield* serve(database, trace, mode, key).pipe(
             Effect.provideContext(workers),

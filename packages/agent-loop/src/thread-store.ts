@@ -12,6 +12,7 @@ import { coordinationAccessSql, coordinationBindings } from './coordination-appe
 import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
+import { receiptSource } from './input-receipt.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
@@ -185,16 +186,18 @@ export const readTaskProgress = (filename: string, threads: ReadonlyArray<Thread
 
 export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inputId: InputId) =>
   Effect.gen(function* () {
-    const { sql } = yield* openEventDatabase(filename)
-
     const key = yield* Schema.encodeEffect(Schema.fromJsonString(InputId))(inputId)
+    const lookup = { threadId, inputId, key }
+    const { sql, receipt } = yield* openEventDatabase(filename, lookup)
+
+    if (receipt) {
+      return receipt
+    }
 
     const rows = yield* sql<SavedRow>`
       WITH receipt AS (
         SELECT sequence, json_extract(payload, '$._tag') AS tag
-        FROM thread_events INDEXED BY thread_events_input_receipt
-        WHERE thread_id = ${threadId} AND ${receiptEvent(sql)}
-          AND json_extract(payload, '$.inputId') = json_extract(${key}, '$')
+        ${receiptSource(sql, lookup)}
         ORDER BY sequence LIMIT 1
       )
       SELECT sequence, payload, output_zstd, recorded_at AS recordedAt FROM thread_events

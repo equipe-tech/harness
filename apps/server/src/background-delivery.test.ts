@@ -8,6 +8,7 @@ import { Context, Effect, Layer, Queue } from 'effect'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
 const heldThread = Effect.gen(function* () {
@@ -19,6 +20,7 @@ const heldThread = Effect.gen(function* () {
   let owned = true
 
   const delivery = yield* makeBackgroundCompletions(database, sessions.background, {
+    stored: (thread) => storedThread(database, thread),
     authority: yield* makeThreadAuthority,
     owned: () => owned,
     submit: ({ id: thread }) => Queue.offer(resumed, thread).pipe(Effect.asVoid),

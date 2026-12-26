@@ -7,7 +7,7 @@ import { SqlClient } from 'effect/sql'
 import { visibleMemory } from './memory-views.ts'
 
 export const readThreadMemory = (sql: SqlClient.SqlClient, id: ThreadId) =>
-  sql.withTransaction(visibleMemory(sql, id)).pipe(Effect.orElseSucceed(() => undefined))
+  visibleMemory(sql, id).pipe(Effect.orElseSucceed(() => undefined))
 
 export const memoryReader = (filename: string) =>
   Layer.succeed(MemoryReader, (caller) =>

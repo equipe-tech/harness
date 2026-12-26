@@ -3,7 +3,12 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { readInputReceiptEvents, readSavedHistory } from '@harness/agent-loop/thread-store'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import {
+  readInputReceiptEvents,
+  readSavedHistory,
+  ThreadStore,
+} from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { readStoredThread, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Layer } from 'effect'
@@ -26,12 +31,65 @@ test('admission counts catalog and receipt lookups even when neither returns a r
 
     yield* readStoredThread(filename, id).pipe(count)
 
-    expect(counter.admissionSnapshot()).toEqual({ catalog: 1, receipt: 0 })
+    expect(counter.admissionSnapshot()).toMatchObject({ catalog: 1, receipt: 0 })
 
     yield* readInputReceiptEvents(filename, id, InputId.make('new')).pipe(count)
 
-    expect(counter.admissionSnapshot()).toEqual({ catalog: 1, receipt: 1 })
+    expect(counter.admissionSnapshot()).toEqual({
+      catalog: 1,
+      receipt: 1,
+      receipt_absence_probes: 0,
+      receipt_resident_probes: 0,
+    })
+
     expect(counter.snapshot()).toEqual({ load: 0, restore: 0, tail: 0, full: 0 })
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
+test('a combined receipt probe counts separately from a durable fallback', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const id = ThreadId.make('measured')
+    const inputId = InputId.make('retry')
+    const counter = makeHistoryStatementCounter()
+    const receipt = readInputReceiptEvents(filename, id, inputId)
+
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        yield* receipt
+
+        yield* store.append(id, {
+          _tag: 'InputQueued',
+          inputId,
+          delivery: 'Interrupt',
+          text: 'Start',
+          attachments: [],
+          mentions: [],
+        })
+
+        yield* receipt
+
+        yield* store.readForRun(id)
+
+        yield* receipt
+      }),
+    ).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(threadDatabaseWorkers(filename)),
+      Effect.provideService(Statement.CurrentTransformer, counter.transformer),
+    )
+
+    expect(counter.admissionSnapshot()).toEqual({
+      catalog: 0,
+      receipt: 1,
+      receipt_absence_probes: 2,
+      receipt_resident_probes: 1,
+    })
   }).pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),

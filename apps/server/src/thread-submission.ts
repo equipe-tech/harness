@@ -4,14 +4,9 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Option } from 'effect'
 
-import {
-  clientInputRejection,
-  joinAttempt,
-  needsAttempt,
-  savedReceipt,
-  storedThread,
-} from './thread-attempt.ts'
+import { clientInputRejection, joinAttempt, needsAttempt, savedReceipt } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 
 type InputOptions = Pick<
   Extract<Attempt, { readonly _tag: 'Input' }>,
@@ -20,7 +15,7 @@ type InputOptions = Pick<
 
 export const clientSubmission =
   <A>(
-    database: string,
+    stored: ThreadLookup,
     holds: (id: ThreadId) => Effect.Effect<boolean, WorkspaceError>,
     submit: (
       request: SubmitThreadInput,
@@ -30,7 +25,7 @@ export const clientSubmission =
     ) => Effect.Effect<A, WorkspaceError>,
   ) =>
   (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
-    storedThread(database, request.id).pipe(
+    stored(request.id).pipe(
       Effect.flatMap((found) => {
         const rejected = clientInputRejection(found)
 
@@ -50,6 +45,7 @@ export const clientSubmission =
 export const makeSubmission =
   (
     database: string,
+    stored: ThreadLookup,
     attempts: ReadonlyMap<ThreadId, Attempt>,
     schedule: (attempt: Attempt) => Effect.Effect<void>,
   ) =>
@@ -61,7 +57,7 @@ export const makeSubmission =
   ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
-        const thread = yield* storedThread(database, request.id)
+        const thread = yield* stored(request.id)
 
         if (Option.isNone(thread)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })
