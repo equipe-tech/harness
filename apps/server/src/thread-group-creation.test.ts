@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
-import { InputId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
@@ -174,6 +173,27 @@ test('an open reserved chat shows a group rename without waiting for the databas
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
 
       yield* pending.finish
+    }),
+  ))
+
+test('ungroup accepts a confirmed reservation but not a thread the group never had', () =>
+  run(
+    Effect.gen(function* () {
+      const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
+      const { coordination, project, group, source, id, selection } = pending
+      const ungroup = { ...selection, action: 'ungroup', group } as const
+      const stranger = ThreadId.make('stranger')
+
+      const refused = yield* Effect.flip(
+        coordination.group({ ...ungroup, threads: [source, id, stranger] }),
+      )
+
+      expect(refused.reason).toBe('InvalidSettings')
+
+      expect((yield* coordination.group({ ...ungroup, threads: [source, id] })).groups).toEqual([])
+
+      expect((yield* pending.finish).startup?.failure).toBe('InvalidSettings')
+      expect((yield* coordination.get(project)).groups).toEqual([])
     }),
   ))
 

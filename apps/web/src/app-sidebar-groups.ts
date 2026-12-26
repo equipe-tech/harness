@@ -216,7 +216,7 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
           mode: 'Ungroup',
           project,
           original,
-          threads: members.filter((row) => !row.starting).map(({ id }) => id),
+          threads: members.map(({ id }) => id),
         },
       })
     default:

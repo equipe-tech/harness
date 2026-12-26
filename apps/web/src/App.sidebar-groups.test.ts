@@ -192,7 +192,7 @@ test('keeps a starting chat in its group without blocking a new chat or an ungro
   expect(
     story().send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'Ungroup' }))
       .model.groupEditor,
-  ).toMatchObject({ mode: 'Ungroup', threads: [completed.id] })
+  ).toMatchObject({ mode: 'Ungroup', threads: [completed.id, starting.id] })
 })
 
 test('replaces the list heading with only the actions that apply to the selected threads', () => {

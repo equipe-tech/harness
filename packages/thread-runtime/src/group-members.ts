@@ -24,6 +24,35 @@ export const requireMembers = Effect.fnUntraced(function* (
   return members
 })
 
+export const confirmsMembers = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  project: string,
+  group: string,
+  members: ReadonlyArray<ThreadId>,
+  threads: ReadonlyArray<ThreadId>,
+) {
+  const confirmed = new Set(threads)
+
+  if (!members.every((id) => confirmed.has(id))) {
+    return false
+  }
+
+  const unplaced = [...confirmed.difference(new Set(members))]
+
+  if (unplaced.length === 0) {
+    return true
+  }
+
+  const reserved = yield* sql`
+    SELECT id FROM thread_starts s WHERE id IN ${sql.in(unplaced)}
+      AND json_extract(request, '$.project') = ${project}
+      AND json_extract(request, '$.group') = ${group}
+      AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = s.id)
+  `
+
+  return reserved.length === unplaced.length
+})
+
 export const placementGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   project: string,
