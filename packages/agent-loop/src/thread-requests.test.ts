@@ -8,7 +8,7 @@ import { compileSummary } from './history-summary.ts'
 import { threadWaitReady } from './thread-coordination.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoveryEvents } from './thread-projections.ts'
-import { requestOutcome, requestWaited } from './thread-requests.ts'
+import { followRequest, requestWaited } from './thread-requests.ts'
 import type { ThreadRequest } from './thread-requests.ts'
 
 const request = InputId.make('check-client')
@@ -41,7 +41,7 @@ const text = (value: string, runId = targetRun, response = responseId): ThreadEv
 })
 
 const collect = (...events: ReadonlyArray<ThreadEventData>) =>
-  requestOutcome(sent, sequenced(events))
+  followRequest(sent.request, sequenced(events))
 
 test('binds only the accepted request and returns the final response, not later work', () => {
   const history = sequenced([
@@ -55,7 +55,7 @@ test('binds only the accepted request and returns the final response, not later 
     { _tag: 'RunCancelled', runId: targetRun },
   ])
 
-  expect(requestOutcome(sent, history)).toEqual({
+  expect(followRequest(sent.request, history)).toEqual({
     ...closed,
     status: 'completed',
     answer: 'Compatible.\n\nTwo tests passed.',
@@ -65,7 +65,7 @@ test('binds only the accepted request and returns the final response, not later 
 test('bounds final text and does not fall back to progress when the final response is empty', () => {
   const long = collect(accepted, text('a'.repeat(20_000)), ended)
 
-  expect(typeof long === 'object' && long.answer?.length).toBe(8000)
+  expect(long._tag === 'ThreadRequestClosed' && long.answer?.length).toBe(8000)
 
   const empty = collect(
     accepted,
@@ -93,7 +93,7 @@ test('distinguishes an unanswered question from a human takeover without forward
     questions: [{ question: 'Private question?', field: 'ShortText', options: [] }],
   }
 
-  expect(collect(accepted, asked)).toBe('waiting')
+  expect(collect(accepted, asked)).toMatchObject({ _tag: 'Running', asking: true })
 
   const answered = collect(
     accepted,
@@ -123,8 +123,13 @@ test('never returns text from a run shared with another input, in either admissi
 test('keeps unrelated stops pending and closes a withdrawal without a run', () => {
   const unrelated = { _tag: 'RunEnded', runId: otherRun } as const
 
-  expect(collect(unrelated)).toBe('pending')
-  expect(collect(accepted, unrelated)).toBe('pending')
+  expect(collect(unrelated)).toEqual({ _tag: 'Queued' })
+
+  expect(collect(accepted, unrelated)).toMatchObject({
+    _tag: 'Running',
+    runId: targetRun,
+    asking: false,
+  })
 
   expect(collect({ _tag: 'InputWithdrawn', inputId: request })).toEqual({
     _tag: 'ThreadRequestClosed',
@@ -150,6 +155,212 @@ test('the first pause, cancellation or failure prevents any later answer from re
   })
 
   expect(stopped({ ...ended, failure })).toEqual({ ...closed, status: 'failed' })
+})
+
+const nextRun = RunId.make('continuation')
+const nextInput = InputId.make('follow-up')
+
+const held = (...waits: ReadonlyArray<readonly [id: number, runId: RunId]>): ThreadEventData => {
+  const [first, ...others] = waits.map(([id, runId]) => ({ id, runId }))
+
+  return first ? { ...ended, waits: [first, ...others] } : ended
+}
+
+const admitted = (
+  inputId: InputId,
+  runId: RunId,
+  source: Pick<Extract<ThreadEventData, { _tag: 'InputQueued' }>, 'origin' | 'background'>,
+): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'InputQueued',
+    inputId,
+    text: '',
+    delivery: 'FollowUp',
+    mentions: [],
+    attachments: [],
+    ...source,
+  },
+  { _tag: 'InputAccepted', inputId, runId },
+]
+
+const continuedBy = (id: number, runId = nextRun, inputId = nextInput) =>
+  admitted(inputId, runId, { background: [{ id, status: 'completed' }] })
+
+test('a run that ends to wait keeps the request open until the run that its own wait starts', () => {
+  const history = [accepted, text('Waiting.'), held([1, targetRun], [2, targetRun])]
+
+  expect(collect(...history)).toEqual({
+    _tag: 'Held',
+    runId: targetRun,
+    waits: [1, 2],
+    shared: false,
+  })
+
+  const other = admitted(InputId.make('peer'), otherRun, {
+    origin: { thread: ThreadId.make('peer'), request: InputId.make('peer'), kind: 'Request' },
+  })
+
+  const unrelated = [
+    ...other,
+    text('Private answer', otherRun),
+    { ...ended, runId: otherRun },
+    ...continuedBy(3, RunId.make('foreign'), InputId.make('foreign')),
+  ]
+
+  expect(collect(...history, ...unrelated)).toMatchObject({ _tag: 'Held', waits: [1, 2] })
+
+  const resumed = [...history, ...unrelated, ...continuedBy(1)]
+
+  expect(collect(...resumed)).toMatchObject({
+    _tag: 'Running',
+    inputId: nextInput,
+    runId: nextRun,
+  })
+
+  const again = [
+    ...resumed,
+    text('Still waiting.', nextRun),
+    { ...held([2, targetRun], [3, RunId.make('foreign')]), runId: nextRun },
+  ]
+
+  expect(collect(...again)).toEqual({
+    _tag: 'Held',
+    runId: nextRun,
+    waits: [2],
+    shared: false,
+  })
+
+  const last = RunId.make('last')
+
+  expect(
+    collect(
+      ...again,
+      ...continuedBy(2, last, InputId.make('last')),
+      text('Shipped.', last),
+      { ...ended, runId: last },
+      text('Later work', last),
+    ),
+  ).toEqual({ ...closed, targetRun: last, status: 'completed', answer: 'Shipped.' })
+})
+
+test('two requests follow the one run that reports the waits of both and stay marked as shared', () => {
+  const other = InputId.make('second')
+  const shared = RunId.make('shared')
+
+  const waiting = [
+    accepted,
+    held([1, targetRun]),
+    ...admitted(other, otherRun, {
+      origin: { thread: ThreadId.make('peer'), request: other, kind: 'Request' },
+    }),
+    { ...held([1, targetRun], [2, otherRun]), runId: otherRun },
+    ...admitted(nextInput, shared, {
+      background: [
+        { id: 2, status: 'completed' },
+        { id: 1, status: 'completed' },
+      ],
+    }),
+  ] as const
+
+  const finishing = [...waiting, text('Shipped.', shared), { ...ended, runId: shared }]
+  const holding = [...waiting, { ...held([3, shared]), runId: shared }]
+
+  for (const id of [request, other]) {
+    expect(followRequest(id, sequenced(waiting))).toMatchObject({ runId: shared, shared: true })
+
+    expect(followRequest(id, sequenced(holding))).toEqual({
+      _tag: 'Held',
+      runId: shared,
+      waits: [3],
+      shared: true,
+    })
+
+    expect(followRequest(id, sequenced(finishing))).toEqual({
+      _tag: 'ThreadRequestClosed',
+      request: id,
+      targetRun: shared,
+      status: 'completed',
+      answer: 'Shipped.',
+    })
+  }
+})
+
+test('an answer of the user to another run during the wait takes the request over', () => {
+  expect(
+    collect(
+      accepted,
+      held([1, targetRun]),
+      ...admitted(InputId.make('peer'), otherRun, {
+        origin: { thread: ThreadId.make('peer'), request: InputId.make('peer'), kind: 'Request' },
+      }),
+      {
+        _tag: 'QuestionAnswered',
+        runId: otherRun,
+        toolCallId,
+        inputId: InputId.make('human'),
+        text: 'Secret',
+      },
+      ...continuedBy(1),
+      text('Private response', nextRun),
+      { ...ended, runId: nextRun },
+    ),
+  ).toEqual({ ...closed, status: 'taken_over' })
+})
+
+test('a saved account change without its run end closes the request as failed', () => {
+  expect(
+    collect(accepted, held([1, targetRun]), ...continuedBy(1), {
+      _tag: 'ProviderAccountChanged',
+      runId: nextRun,
+    }),
+  ).toEqual({ ...closed, targetRun: nextRun, status: 'failed' })
+})
+
+test('waits of other runs do not hold a request open', () => {
+  expect(collect(accepted, text('Done.'), held([1, otherRun]))).toEqual({
+    ...closed,
+    status: 'completed',
+    answer: 'Done.',
+  })
+})
+
+test('a user message during the wait or in the continuation takes the request over', () => {
+  const human = InputId.make('human')
+  const waiting = [accepted, text('Waiting.'), held([1, targetRun])]
+
+  expect(
+    collect(...waiting, ...admitted(human, otherRun, {}), text('Private', otherRun), {
+      ...ended,
+      runId: otherRun,
+    }),
+  ).toEqual({ ...closed, status: 'taken_over' })
+
+  expect(collect(...waiting, ...continuedBy(1), ...admitted(human, nextRun, {}))).toEqual({
+    ...closed,
+    targetRun: nextRun,
+    status: 'taken_over',
+  })
+})
+
+test('a continuation that fails, pauses or is cancelled closes the request with that status', () => {
+  const failure = { reason: 'ProviderFailed', message: 'private failure' } as const
+
+  const stopped = (event: ThreadEventData) =>
+    collect(accepted, held([1, targetRun]), ...continuedBy(1), text('partial', nextRun), event)
+
+  const outcome = { ...closed, targetRun: nextRun }
+
+  expect(stopped({ _tag: 'RunPaused', runId: nextRun, ...failure })).toEqual({
+    ...outcome,
+    status: 'paused',
+  })
+
+  expect(stopped({ _tag: 'RunCancelled', runId: nextRun })).toEqual({
+    ...outcome,
+    status: 'cancelled',
+  })
+
+  expect(stopped({ ...ended, runId: nextRun, failure })).toEqual({ ...outcome, status: 'failed' })
 })
 
 const wait: ThreadEventData = {

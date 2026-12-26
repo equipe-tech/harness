@@ -71,6 +71,9 @@ const BackgroundOutput = Schema.Union([
   ),
 ])
 
+const stoppedByRequest = ({ status, diagnostic }: BackgroundCommand) =>
+  status === 'stopped' || (status === 'stopping' && diagnostic === undefined)
+
 const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
   wall_time_seconds: result.wallTimeSeconds,
   original_token_count: result.originalTokenCount,
@@ -221,6 +224,15 @@ export const makeCommandTools = Effect.gen(function* () {
 
   const background = sessions.background
 
+  const forgetWait = (threadId: ThreadId, id: number) =>
+    store
+      .acknowledgeWait(threadId, id)
+      .pipe(
+        Effect.mapError(
+          () => new ToolFailure({ message: 'Could not record that the wait ended.' }),
+        ),
+      )
+
   const hasBackgroundExit = Effect.fnUntraced(function* (threadId: ThreadId, id: number) {
     if (background.exits.get(threadId)?.has(id)) {
       return true
@@ -281,7 +293,13 @@ export const makeCommandTools = Effect.gen(function* () {
         const unknown = new ToolFailure({ message: `Unknown background command ID ${id}.` })
 
         if (args.action === 'stop') {
-          return background.stop(threadId, id) ?? (yield* unknown)
+          const command = background.stop(threadId, id) ?? (yield* unknown)
+
+          if (stoppedByRequest(command)) {
+            yield* forgetWait(threadId, id)
+          }
+
+          return command
         }
 
         const command = background.list(threadId).find((entry) => entry.id === id)
@@ -298,13 +316,7 @@ export const makeCommandTools = Effect.gen(function* () {
         }
 
         if (command.finishedAt !== undefined) {
-          yield* store
-            .acknowledgeWait(threadId, id)
-            .pipe(
-              Effect.mapError(
-                () => new ToolFailure({ message: 'Could not record that the result was read.' }),
-              ),
-            )
+          yield* forgetWait(threadId, id)
 
           background.acknowledge(threadId, id)
         }

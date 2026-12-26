@@ -85,6 +85,10 @@ export const heldWaitsSql = (threadId: string) =>
     SELECT name FROM ${table} WHERE thread_id = ${threadId} AND ready = 1 ORDER BY name, id
   ) HAVING COUNT(*) > 0)`
 
+export const changedWaitsSql = `SELECT 1 WHERE ? <> (
+  SELECT json_group_array(id) FROM (SELECT id FROM ${table} WHERE thread_id = ? ORDER BY id)
+)`
+
 export const holdsThread = (sql: SqlClient.SqlClient, id: Statement.Fragment) =>
   sql`EXISTS (SELECT 1 FROM background_waits WHERE thread_id = ${id} AND ready = 1)`
 
@@ -127,6 +131,12 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
     Effect.asVoid(
       sql`DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id} AND input_id IS NULL`,
     ),
+  claim: (thread: ThreadId, ids: ReadonlyArray<number>) =>
+    sql<{ readonly id: number }>`
+      DELETE FROM background_waits
+      WHERE thread_id = ${thread} AND id IN ${sql.in(ids)} AND input_id IS NULL
+      RETURNING id
+    `.pipe(Effect.map((rows) => rows.map(({ id }) => id))),
   release: (thread: ThreadId, ids: ReadonlyArray<number>) =>
     ids.length === 0
       ? Effect.void

@@ -370,6 +370,13 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
     const list = (thread: ThreadId) =>
       Array.from(active.values()).filter(({ threadId }) => threadId === thread)
 
+    const discard = (thread: ThreadId, id: number) =>
+      Effect.map(FiberMap.remove(polls, id), () => {
+        forget(thread, id)
+
+        host.changed(thread)
+      })
+
     const cancel = (thread: ThreadId, id: number, startedAt?: number) =>
       Effect.gen(function* () {
         const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
@@ -377,11 +384,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         )
 
         if (cancelled) {
-          yield* FiberMap.remove(polls, id)
-
-          forget(thread, id)
-
-          host.changed(thread)
+          yield* discard(thread, id)
         }
 
         return cancelled
@@ -456,6 +459,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
         return watch?.threadId === thread ? watchLog(watch) : undefined
       },
       cancel,
+      discard,
       subscribe: (listener: Listener) => {
         listeners.add(listener)
 

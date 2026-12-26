@@ -8,7 +8,7 @@ import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import {
   makeThreadAuthority,
@@ -33,6 +33,7 @@ import {
   run,
   serve,
   startedInput,
+  tagged,
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents, storedThread } from './thread-attempt.ts'
@@ -63,9 +64,6 @@ const read = (database: string, id: ThreadId, { authority }: Server) =>
       detail: yield* reader.GetThread({ id }),
     }
   }).pipe(Effect.provide(localWorkspace(database, authority)))
-
-const tagged = <Tag extends ThreadEvent['_tag']>(events: ReadonlyArray<ThreadEvent>, tag: Tag) =>
-  events.filter((event): event is Extract<ThreadEvent, { _tag: Tag }> => event._tag === tag)
 
 const runsEnded = (database: string, id: ThreadId, count: number) =>
   pollUntil(savedEvents(database, id), (events) => tagged(events, 'RunEnded').length === count)
