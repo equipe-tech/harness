@@ -49,7 +49,7 @@ const schemaCookie = (sql: SqlClient.SqlClient) =>
     ([row]) => row?.schema ?? 0,
   )
 
-const recordTurns = (filename: string, output: string) => {
+const recordTurns = (filename: string, output: string, finalCheckpoint = false) => {
   const Recorded = recordedWorker(output)
 
   return Effect.gen(function* () {
@@ -70,6 +70,10 @@ const recordTurns = (filename: string, output: string) => {
       )
 
     const { sql } = database.writer
+
+    if (finalCheckpoint) {
+      yield* sql`CREATE TABLE scratch (body BLOB)`
+    }
 
     yield* sql`CREATE UNIQUE INDEX refuse_repeat ON thread_events (thread_id, recorded_at)
       WHERE instr(payload, 'refused-run') > 0`
@@ -120,6 +124,10 @@ const recordTurns = (filename: string, output: string) => {
         'INSERT INTO thread_history_revisions (thread_id, revision, checkpoint) VALUES (?, 1, ?)',
         [`binding-${index}`, value],
       )
+    }
+
+    if (finalCheckpoint) {
+      yield* sql`INSERT INTO scratch VALUES (zeroblob(1100 * 4096))`
     }
   }).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
@@ -216,7 +224,7 @@ const withRequestedTurns = (recorded: WriterTrace, turns: string): WriterTrace =
   manifest: { ...recorded.manifest, arguments: ['--threads', '2', '--turns', turns] },
 })
 
-const capture = (record: typeof recordTurns | typeof recordReleasedWait) =>
+const capture = (record: typeof recordTurns) =>
   inDirectory((directory) =>
     Effect.gen(function* () {
       const output = join(directory, 'writer.trace')
@@ -229,11 +237,14 @@ const capture = (record: typeof recordTurns | typeof recordReleasedWait) =>
 
 let trace: WriterTrace
 let retried: WriterTrace
+let checkpoint: WriterTrace
 
 beforeAll(async () => {
   trace = await capture(recordTurns)
 
   retried = await capture(recordReleasedWait)
+
+  checkpoint = await capture((filename, output) => recordTurns(filename, output, true))
 }, 35_000)
 
 test('a replay of recorded writer requests rebuilds every table and rolls back only its probe', async () => {
@@ -247,6 +258,21 @@ test('a replay of recorded writer requests rebuilds every table and rolls back o
     largest_group: 2,
     writer_statements: 9,
   })
+})
+
+test('a final writer statement records its committed frames and split checkpoint', async () => {
+  expect(checkpoint.steps.at(-1)).toMatchObject({
+    _tag: 'Query',
+    text: 'INSERT INTO scratch VALUES (zeroblob(1100 * 4096))',
+    failed: false,
+  })
+
+  const { phases, equivalence } = await replay(checkpoint, 'product', 0)
+
+  expect(equivalence).toEqual({ divergent_tables: [], statements_differ: 0 })
+  expect(phases.cold.measures).not.toHaveProperty('checkpoint')
+  expect(phases.warm.measures.checkpoint?.count).toBe(1)
+  expect(phases.warm.wal_frames).toBeGreaterThan(1100)
 })
 
 test('insert timing covers failed attempts and leaves out inserts the writer skipped', async () => {

@@ -5,6 +5,7 @@ import { balancedBlocks } from './balanced-blocks.ts'
 import type { Run } from './balanced-blocks.ts'
 import { arms } from './thread-event-schema.ts'
 import type { Arm } from './thread-event-schema.ts'
+import { probes } from './trace-replay.ts'
 
 const Measures = Schema.Record(
   Schema.String,
@@ -23,12 +24,23 @@ const Phase = Schema.Struct({
   wal_frames: Schema.NullOr(Schema.Number),
 })
 
+const Workload = Schema.StructWithRest(
+  Schema.Struct({
+    groups: Schema.Natural,
+    events: Schema.Natural,
+    writer_statements: Schema.Natural,
+  }),
+  [Schema.Record(Schema.String, Schema.Json)],
+)
+
 const Line = Schema.Struct({
   trace: Schema.String,
   arm: Schema.Literals(arms),
   block: Schema.Int,
   position: Schema.Int,
-  settings: Schema.Json,
+  settings: Schema.StructWithRest(Schema.Struct({ probe: Schema.Literals(probes) }), [
+    Schema.Record(Schema.String, Schema.Json),
+  ]),
   volume: Schema.Struct({ directory: Schema.NonEmptyString, device: Schema.NonEmptyString }),
   rollback: Schema.NullOr(
     Schema.Struct({
@@ -40,7 +52,7 @@ const Line = Schema.Struct({
   ),
   engine: Schema.Json,
   pragmas: Schema.Json,
-  workload: Schema.Json,
+  workload: Schema.Struct({ cold: Workload, warm: Workload }),
   phases: Schema.Struct({ cold: Phase, warm: Phase }),
   equivalence: Schema.Struct({ divergent_tables: Schema.Array(Schema.String) }),
 })
@@ -118,6 +130,48 @@ const compare = (lines: ReadonlyArray<Line>, value: (line: Line) => number) => {
   }
 }
 
+const requireInsertWork = (line: Line, name: 'cold' | 'warm') => {
+  const { events } = line.workload[name]
+  const { inserts } = line.phases[name]
+
+  if (
+    (line.settings.probe === 'statements') !== (inserts !== null) ||
+    (inserts &&
+      (inserts.attempted + inserts.skipped !== events || inserts.failed > inserts.attempted))
+  ) {
+    throw new Error(`Invalid ${name} insert workload for ${runKey(line)}`)
+  }
+
+  return inserts
+}
+
+const requireSamples = (line: Line, name: 'cold' | 'warm', transactions: number) => {
+  const { groups, writer_statements: statements } = line.workload[name]
+  const { measures } = line.phases[name]
+  const inserts = requireInsertWork(line, name)
+
+  if (transactions < 1 || transactions > groups) {
+    throw new Error(`Invalid ${name} transaction count for ${groups} groups`)
+  }
+
+  const expected = {
+    append: groups,
+    statement: statements,
+    begin: transactions,
+    encode: transactions,
+    transaction: transactions,
+    ...(inserts && { insert: inserts.attempted, commit: transactions }),
+  }
+
+  for (const [key, count] of Object.entries(expected)) {
+    const actual = measures[key]?.count ?? 0
+
+    if (actual !== count) {
+      throw new Error(`Expected ${count} ${name} ${key} samples for ${runKey(line)}, got ${actual}`)
+    }
+  }
+}
+
 const totals = (lines: ReadonlyArray<Line>, pick: (line: Line) => typeof Measures.Type) => {
   const keys = new Set(lines.flatMap((line) => Object.keys(pick(line))))
 
@@ -165,6 +219,12 @@ export const summarizeRuns = (text: string) => {
   const [first] = lines
 
   const phase = (name: 'cold' | 'warm') => {
+    const transactions = first?.phases[name].measures.transaction?.count ?? 0
+
+    for (const line of lines) {
+      requireSamples(line, name, transactions)
+    }
+
     const frames = lines.every((line) => line.phases[name].wal_frames !== null)
     const inserts = lines.map((line) => line.phases[name].inserts)
 
