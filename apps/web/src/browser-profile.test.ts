@@ -1,9 +1,13 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { mkdtempDisposable, readdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtempDisposable, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 let exitCode: number
+let profileParent: string
+let scratchPath: string
+let profileRemains: boolean
 let remaining: Array<string>
 
 beforeAll(async () => {
@@ -11,17 +15,22 @@ beforeAll(async () => {
 
   const fixture = join(scratch.path, 'direct.test.ts')
   const browser = import.meta.resolve('./browser.test-utils.ts')
+  const marker = join(scratch.path, 'opened')
 
   await Bun.write(
     fixture,
     `import { test } from 'bun:test'
+    import { realpath } from 'node:fs/promises'
+    import { dirname } from 'node:path'
     import { sharedBrowserPage } from ${JSON.stringify(browser)}
 
     const open = sharedBrowserPage()
 
     test('failed browser test', async () => {
-      await open()
-      await Bun.write(${JSON.stringify(join(scratch.path, 'opened'))}, 'ready')
+      const page = await open()
+      await page.navigate('chrome://version/')
+      const path = await page.evaluate('document.getElementById("profile_path").textContent')
+      await Bun.write(${JSON.stringify(marker)}, dirname(await realpath(path)))
       throw new Error('intentional failure')
     })`,
   )
@@ -48,10 +57,20 @@ beforeAll(async () => {
     clearTimeout(deadline)
   }
 
+  const profile = await Bun.file(marker).text()
+
+  scratchPath = await realpath(scratch.path)
+
+  profileParent = dirname(profile)
+
+  profileRemains = existsSync(profile)
+
   remaining = (await readdir(scratch.path)).toSorted()
 })
 
 test('a failed direct browser test leaves no Chrome profile in its temporary directory', () => {
   expect(exitCode).toBe(1)
+  expect(profileParent).toBe(scratchPath)
+  expect(profileRemains).toBe(false)
   expect(remaining).toEqual(['direct.test.ts', 'opened'])
 })
