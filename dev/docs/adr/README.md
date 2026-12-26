@@ -121,6 +121,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) | Limit thread coordination by rules instead of grants | Accepted |
 | [0114](0114-scope-thread-authority-to-the-local-server.md) | Scope thread authority to the local server | Accepted |
 | [0115](0115-repeat-the-live-claude-prefix-on-import.md) | Repeat the live Claude prefix when a new process imports the history | Accepted |
+| [0117](0117-keep-background-waits-in-the-database.md) | Keep background waits in the database | Accepted |
 
 ## When to write an ADR
 

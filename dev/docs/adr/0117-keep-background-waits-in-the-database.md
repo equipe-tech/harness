@@ -35,7 +35,7 @@ The thread has no open run. It holds no lock, accepts input, and allows every ch
 
 ### After a restart
 
-The server reads the rows when it starts.
+The server reads the rows when it starts. It applies the same rules to a thread when a checkout repair closes its commands.
 
 - A lost command of an eligible coordinator queues one follow-up. The run that accepts it records the closure first, with a note that names the command, says that it was lost, and leaves the choice to run it again to the agent. Harness never runs it again by itself.
 - A finished command whose follow-up was still pending is reported with its saved outcome.
@@ -54,7 +54,7 @@ The usual rules apply. The originating run and the latest run must have ended su
 | Exit 126 or 127, no start, no checkout, or 60 seconds without an exit | The check is broken. The next one waits twice as long. The fifth in a row fails the watch |
 | Any other exit | Not yet |
 
-A watch requires a timeout of up to seven days. The interval is 10 seconds to one hour, and one minute by default. A thread has up to eight watches. The outcome takes the same path as the exit of a `resume` command, including its closure event and its follow-up. The outcome is saved on the row before delivery, so a restart cannot lose or repeat it. A restart continues each watch from its row with its original deadline.
+A watch requires a timeout of up to seven days. The interval is 10 seconds to one hour, and one minute by default. A thread has up to eight watches. The outcome takes the same path as the exit of a `resume` command, including its closure event and its follow-up. The outcome is saved on the row before delivery, so a restart cannot lose or repeat it. A restart continues each watch from its row with its original deadline. A check that is not successful yet writes nothing, so the count of broken checks starts again after a restart.
 
 ## Invariants
 
@@ -80,11 +80,12 @@ A check runs with the permissions of the server and beside other work in the che
 
 The outcome of a [thread request](0107-coordinate-independent-threads-through-requests.md) is still the first stop of its run. A recipient that ends its run to wait reports that answer.
 
-An older build ignores the table. It shows the thread as Done, keeps the rows and checks no watch. The events use existing shapes with optional fields, so it can open the histories. The next open by this build continues from the rows.
+An older build ignores the table. It shows the thread as Done and checks no watch, and it can delete the row of a lost command. The events use existing shapes with optional fields, so it can open the histories. The next open by this build continues from the rows.
 
 A pull request kind needs its own decision about which state ends the watch.
 
 ## References
 
 - [`background-waits.ts`](../../../packages/agent-loop/src/background-waits.ts), [`background-completions.ts`](../../../apps/server/src/background-completions.ts) and [`thread-watches.ts`](../../../apps/server/src/thread-watches.ts)
-- [Recovery and status tests](../../../apps/server/src/background-waits.test.ts)
+- [Recovery and status tests](../../../apps/server/src/background-waits.test.ts) and [watch tests](../../../apps/server/src/thread-watches.test.ts)
+- Design references, without copied code: T3 Code at [`d6e549bf`](https://github.com/pingdotgg/t3code/blob/d6e549bf57fb933d6e63f26f59e8d1a106d47e3e/apps/server/src/orchestration-v2/RestartBackgroundNote.ts) for the restart note, and Eta at [`9b4202b7`](https://github.com/0xfe-project/eta/blob/9b4202b7ebdde8a1bd5d337567f26567c8c0ad8b/apps/eta/src/watches/scheduler.ts) for rows that survive restarts, ends that only one finisher wins, and failures that back off. Both use the MIT license.

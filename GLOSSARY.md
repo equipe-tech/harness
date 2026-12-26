@@ -186,7 +186,15 @@ The questions of one `ask` call. The user answers or dismisses the whole form wi
 _Avoid_: Survey, questionnaire
 
 **Thread status**:
-The thread's current state projected from its history, live run owner, and read sequence. The states are running, waiting, failed, done, and idle.
+The thread's current state projected from its history, live run owner, background waits, and read sequence. The states are running, waiting, failed, done, and idle. A thread with a background wait is running, and waiting means a pending question.
+
+**Background wait**:
+Something that will continue a coordinator after its run ended: a background command with completion `resume`, or a watch.
+_Avoid_: Pending question, thread wait
+
+**Watch**:
+A saved wait for external state. Harness runs its check in the checkout until the check succeeds, can never succeed, or runs out of time.
+_Avoid_: Background command, monitor
 
 **Inbox**:
 The queue of unarchived active coordinators with a pending question, an unseen failure, or an unread result.
