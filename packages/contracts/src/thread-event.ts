@@ -8,6 +8,7 @@ import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
+import { WatchReport } from './thread-watch.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 import { WorkerRole } from './worker-role.ts'
 
@@ -147,6 +148,7 @@ export const ThreadEventData = Schema.Union([
           exitCode: BackgroundCommand.fields.exitCode,
           name: Schema.optionalKey(BackgroundCommand.fields.name),
           lost: Schema.optionalKey(Schema.Literal(true)),
+          watch: Schema.optionalKey(WatchReport),
         }),
       ),
     ),

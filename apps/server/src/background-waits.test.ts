@@ -13,7 +13,6 @@ import { Effect, Exit, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import {
-  assistantText,
   exec,
   responseEnded,
   scriptedProvider,
@@ -21,6 +20,7 @@ import {
 import {
   failure,
   pollUntil,
+  reply,
   run,
   serve,
   startedInput,
@@ -42,9 +42,6 @@ const startJobs =
       exec('start', jobs.join('\n')),
       responseEnded('ToolUse'),
     )
-
-const reply = (text: string) => () =>
-  Stream.make<ReadonlyArray<ProviderEvent>>(assistantText(text), responseEnded())
 
 const read = (database: string, id: ThreadId, { authority }: Server) =>
   Effect.gen(function* () {
@@ -290,6 +287,32 @@ test('reports the saved outcome of a command that finished before the restart', 
 
       expect(notes(provider, 0).join('\n')).toContain(`#${deploy}: error (exit 7)`)
       expect(notes(provider, 0).join('\n')).not.toContain('lost')
+    }),
+  ))
+
+test('continues the agent when a checkout repair closes the command it waited for', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const provider = scriptedProvider([
+        startJobs(start('Deploy', 'resume')),
+        reply('Started.'),
+        reply('Checked the deploy.'),
+      ])
+
+      const server = yield* serve(database, provider)
+
+      yield* server.submit({ id, inputId: InputId.make('start'), text: 'Deploy.' })
+
+      yield* runsEnded(database, id, 1)
+
+      yield* server.closeCommandSessions([id])
+
+      yield* runsEnded(database, id, 2)
+
+      expect(notes(provider, 2).join('\n')).toContain('lost background command "Deploy"')
+      expect(yield* savedRows(database, id)).toEqual([])
     }),
   ))
 

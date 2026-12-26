@@ -17,6 +17,7 @@ import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
+  assistantText,
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
@@ -153,6 +154,9 @@ export const runShell = (command: string, cwd: string) =>
 
     return { code: await child.exited, stderr: await child.stderr.text() }
   })
+
+export const reply = (text: string) => () =>
+  Stream.make<ReadonlyArray<ProviderEvent>>(assistantText(text), responseEnded())
 
 export const startedInput = (
   inputId: InputId,

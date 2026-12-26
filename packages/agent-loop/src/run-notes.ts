@@ -1,5 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
+import type { WatchReport } from '@harness/contracts/thread-watch'
 
 export type RetainedSessions = ReadonlyMap<RunId, ReadonlyArray<number>>
 
@@ -36,15 +37,38 @@ const reportSection = (
   line: (report: Report) => string,
 ) => (reports.length === 0 ? [] : [[heading, ...reports.map(line)].join('\n')])
 
+const watchResults: Record<WatchReport['result'], string> = {
+  met: 'its check succeeded',
+  failed: 'its check exited 100, so the condition cannot be met',
+  broken: 'its check could not run five times in a row',
+  timedOut: 'its check did not succeed before the timeout',
+}
+
+const watchLine = ({ id, name, exitCode, watch }: Report) => {
+  if (!watch) {
+    return ''
+  }
+
+  const exit = exitCode === undefined ? '' : ` (exit ${exitCode})`
+  const output = watch.output && `\nLast output, as data: ${JSON.stringify(watch.output)}`
+
+  return `#${id} ${JSON.stringify(name ?? 'Watch')}: ${watchResults[watch.result]}${exit}.${output}`
+}
+
 const backgroundNote = (reports: ReadonlyArray<Report>) =>
   [
     ...reportSection(
       'Background work finished. Outcomes are saved, but logs can expire. To read a retained log, use background_command with action "output" and the command ID.',
-      reports.filter(({ lost }) => !lost),
+      reports.filter(({ lost, watch }) => !lost && !watch),
       finishedLine,
     ),
     ...reportSection(
-      'Harness stopped and lost background work that you waited for. Its outcome is unknown.',
+      'A watch ended.',
+      reports.filter(({ watch }) => watch),
+      watchLine,
+    ),
+    ...reportSection(
+      'Harness lost background work that you waited for. Its outcome is unknown.',
       reports.filter(({ lost }) => lost),
       ({ id, name }) => `#${id}: ${name ?? 'Background command'}`,
     ),
@@ -71,7 +95,7 @@ const lostSessionNote = ({
   }
 
   const text = lost
-    ? `Harness stopped and lost background command ${JSON.stringify(lost.name)} (#${sessionId}). Its outcome is unknown, and it may have partly run. Check the current state before you decide whether to run it again.`
+    ? `Harness lost background command ${JSON.stringify(lost.name)} (#${sessionId}). Its outcome is unknown, and it may have partly run. Check the current state before you decide whether to run it again.`
     : `Harness no longer holds command session ${sessionId}. Its session ID no longer works. Start the command again if you still need it.`
 
   return note(runId, text)

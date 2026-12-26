@@ -256,7 +256,14 @@ const turnServices = (
       database,
       authority,
       home,
-      environment: yield* makeThreadEnvironment(database, providers, observe, home, loop),
+      environment: yield* makeThreadEnvironment(
+        database,
+        providers,
+        observe,
+        { settled: () => undefined, changed: () => undefined },
+        home,
+        loop,
+      ),
     }
 
     return { threads, services }

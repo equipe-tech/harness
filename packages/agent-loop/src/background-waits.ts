@@ -1,4 +1,6 @@
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { ThreadWatch } from '@harness/contracts/thread-watch'
+import type { WatchOutcome } from '@harness/contracts/thread-watch'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -12,6 +14,7 @@ const tableSql = `CREATE TABLE ${table} (
   name TEXT NOT NULL,
   ready INTEGER NOT NULL DEFAULT 0,
   input_id TEXT,
+  watch TEXT,
   PRIMARY KEY (thread_id, id)
 ) STRICT, WITHOUT ROWID`
 
@@ -99,6 +102,8 @@ const SavedWait = Schema.Struct({
   name: Schema.NonEmptyString,
   ready: Schema.BooleanFromBit,
   inputId: Schema.NullOr(InputId),
+  runId: RunId,
+  watch: Schema.NullOr(Schema.fromJsonString(ThreadWatch)),
 })
 
 export type SavedWait = typeof SavedWait.Type
@@ -113,7 +118,7 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
     Request: ThreadId,
     Result: SavedWait,
     execute: (id) => sql`
-      SELECT id, name, ready, input_id AS inputId FROM background_waits
+      SELECT id, name, ready, input_id AS inputId, run_id AS runId, watch FROM background_waits
       WHERE thread_id = ${id} ORDER BY id
     `,
   }),
@@ -128,6 +133,66 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
           sql`DELETE FROM background_waits WHERE thread_id = ${thread} AND id IN ${sql.in(ids)}`,
         ),
 })
+
+const activeWatchLimit = 8
+
+const PendingWatch = Schema.Struct({
+  threadId: ThreadId,
+  id: Schema.Int,
+  name: Schema.NonEmptyString,
+  cwd: Schema.NonEmptyString,
+  watch: Schema.fromJsonString(ThreadWatch),
+})
+
+export type PendingWatch = typeof PendingWatch.Type
+
+type NewWatch = Pick<PendingWatch, 'threadId' | 'id' | 'name' | 'watch'> & {
+  readonly runId: RunId
+}
+
+export const savedWatches = (sql: SqlClient.SqlClient) => {
+  const pending = sql`watch IS NOT NULL AND json_type(watch, '$.outcome') IS NULL`
+
+  const select = sql`
+    SELECT w.thread_id AS threadId, w.id, w.name, t.cwd, w.watch
+    FROM background_waits w JOIN threads t ON t.id = w.thread_id WHERE ${pending}
+  `
+
+  return {
+    pending: SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: PendingWatch,
+      execute: () => select,
+    })(undefined),
+    find: (thread: ThreadId, id: number) =>
+      SqlSchema.findOneOption({
+        Request: Schema.Void,
+        Result: PendingWatch,
+        execute: () => sql`${select} AND w.thread_id = ${thread} AND w.id = ${id}`,
+      })(undefined),
+    save: ({ threadId, id, runId, name, watch }: NewWatch) =>
+      sql`
+        INSERT INTO background_waits (thread_id, id, run_id, name, watch)
+        SELECT id, ${id}, ${runId}, ${name}, ${JSON.stringify(watch)} FROM threads
+        WHERE id = ${threadId} AND coordinator IS NULL AND archived_at IS NULL
+          AND (
+            SELECT COUNT(*) FROM background_waits WHERE thread_id = ${threadId} AND ${pending}
+          ) < ${activeWatchLimit}
+        RETURNING id
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+    settle: (thread: ThreadId, id: number, outcome: WatchOutcome) =>
+      sql`
+        UPDATE background_waits SET watch = json_set(watch, '$.outcome', json(${JSON.stringify(outcome)}))
+        WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
+        RETURNING id
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+    cancel: (thread: ThreadId, id: number) =>
+      sql`
+        DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
+        RETURNING id
+      `.pipe(Effect.map((rows) => rows.length > 0)),
+  }
+}
 
 export const releaseThreadWaits = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

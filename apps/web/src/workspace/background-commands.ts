@@ -49,7 +49,7 @@ export const commandOutcome = ({
   lost,
 }: Pick<CommandSummary, 'status' | 'exitCode'> & { readonly lost?: true }) => {
   if (lost) {
-    return 'Lost when Harness stopped'
+    return 'Lost'
   }
 
   const label = String.capitalize(status)

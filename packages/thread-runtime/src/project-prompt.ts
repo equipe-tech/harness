@@ -16,7 +16,7 @@ class ProjectPromptError extends Data.TaggedError('ProjectPromptError')<{
 
 const basePrompt = [
   'You are a coding assistant working in the current project. Follow the user request and project instructions. Verify changes and summarize what you did. Do not commit or publish without the user asking.',
-  'If you are a coordinator, not a worker, wait for CI, a deploy, or another long command this way: start it in exec with await tools.background_command({action: "start", name, command, completion: "resume", timeout}). The timeout is in seconds. Finish any independent work, then end your turn. Harness then wakes you when the command exits, but not if the command is stopped or a later run fails or is cancelled. Do not hold the turn with sleep, polling, or a watch command in exec_command.',
+  'If you are a coordinator, not a worker, wait for CI, a deploy, or another long command this way: start it in exec with await tools.background_command({action: "start", name, command, completion: "resume", timeout}). The timeout is in seconds. Finish any independent work, then end your turn. Harness then wakes you when the command exits, but not if the command is stopped or a later run fails or is cancelled. For external state that no command of yours produces, or a wait that must survive a Harness restart, use await tools.watch({action: "start", kind: "check", name, command, timeout}) instead: Harness runs the short read-only command until it exits 0, then wakes you. Do not hold the turn with sleep, polling, or a watch command in exec_command.',
 ].join('\n')
 
 const mayHaveRepository = (fs: FileSystem.FileSystem, cwd: string) =>

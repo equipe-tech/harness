@@ -168,17 +168,21 @@ export const makeBackgroundCompletions = (
       )
     }).pipe(Effect.forever, Effect.forkScoped({ startImmediately: true }))
 
-    const recover = Effect.gen(function* () {
+    const recover = (id: ThreadId) => {
+      recovering.add(id)
+
+      wake(id)
+    }
+
+    const recoverSaved = Effect.gen(function* () {
       yield* ThreadStore
 
       for (const { id } of yield* savedWaits(yield* SqlClient.SqlClient).threads) {
-        recovering.add(id)
-
-        wake(id)
+        recover(id)
       }
     })
 
-    yield* recover.pipe(
+    yield* recoverSaved.pipe(
       access,
       Effect.tapError((error) =>
         Effect.logWarning('Could not read the saved background waits.', { reason: error._tag }),
@@ -187,5 +191,5 @@ export const makeBackgroundCompletions = (
       Effect.forkScoped,
     )
 
-    return { wake }
+    return { wake, recover }
   })

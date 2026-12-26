@@ -5,6 +5,7 @@ import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { InputId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
+import type { WatchOutcome, WatchReport } from '@harness/contracts/thread-watch'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 
 type Commands = Pick<CommandSessions['Service']['background'], 'pending' | 'list'>
@@ -125,7 +126,59 @@ const exitBatch = ({ id, commands, exits, events, coordinator }: Source, waiting
   return { batch, reports, done }
 }
 
-const savedReport = ({ id, name }: SavedWait, events: ReadonlyArray<ThreadEvent>): Reports => {
+const watchDiagnostics = {
+  met: undefined,
+  failed: 'The condition can no longer be met.',
+  broken: 'The check could not run.',
+  timedOut: 'The check did not succeed in time.',
+} satisfies Record<WatchReport['result'], string | undefined>
+
+const watchClosure = ({ id, name, runId, watch }: SavedWait): ReadonlyArray<ThreadEventData> => {
+  if (!watch?.outcome) {
+    return []
+  }
+
+  const { result, exitCode, finishedAt } = watch.outcome
+  const diagnostic = watchDiagnostics[result]
+
+  return [
+    {
+      _tag: 'CommandSessionClosed',
+      runId,
+      sessionId: id,
+      reason: 'Exited',
+      background: {
+        name,
+        completion: 'resume',
+        status: result === 'met' ? 'completed' : 'error',
+        finishedAt,
+        ...(exitCode !== undefined && { exitCode }),
+        ...(diagnostic !== undefined && { diagnostic }),
+      },
+    },
+  ]
+}
+
+const watchReport = (
+  { id, name }: SavedWait,
+  { result, output, exitCode }: WatchOutcome,
+): Reports => [
+  {
+    id,
+    name,
+    status: result === 'met' ? 'completed' : 'error',
+    ...(exitCode !== undefined && { exitCode }),
+    watch: { result, output },
+  },
+]
+
+const savedReport = (wait: SavedWait, events: ReadonlyArray<ThreadEvent>): Reports => {
+  const { id, name, watch } = wait
+
+  if (watch) {
+    return watch.outcome ? watchReport(wait, watch.outcome) : []
+  }
+
   const closed = events.findLast(
     (event) => event._tag === 'CommandSessionClosed' && event.sessionId === id,
   )
@@ -138,7 +191,9 @@ const savedReport = ({ id, name }: SavedWait, events: ReadonlyArray<ThreadEvent>
 const recoverable = ({ id, commands, exits, waits }: Source) => {
   const held = new Set(commands.list(id).map((command) => command.id))
 
-  return waits.filter((wait) => !exits.has(wait.id) && !held.has(wait.id))
+  return waits.filter(
+    ({ id, watch }) => !exits.has(id) && !held.has(id) && (!watch || watch.outcome !== undefined),
+  )
 }
 
 const queuedFollowUp = (waits: ReadonlyArray<SavedWait>, events: ReadonlyArray<ThreadEvent>) => {
@@ -161,7 +216,8 @@ export const completionBatch = (source: Source) => {
   }
 
   const waiting = run.runId !== undefined || pendingInput(events).length > 0
-  const { batch, reports: exited, done } = exitBatch(source, waiting)
+  const { batch: exits, reports: exited, done } = exitBatch(source, waiting)
+  const batch = [...exits, ...(waiting ? [] : recovered.flatMap(watchClosure))]
 
   const reports =
     run.completedSequence === undefined || waiting

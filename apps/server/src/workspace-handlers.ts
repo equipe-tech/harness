@@ -160,7 +160,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             folders.threadOptions(includeAccounts, cwd),
           GetThreadAlertPreviews: reader.GetThreadAlertPreviews,
           DeleteBackgroundCommand: (request) =>
-            deleteBackgroundCommand(live ? execution.background : undefined, request),
+            deleteBackgroundCommand(
+              live ? execution.background : undefined,
+              request,
+              execution.watches,
+            ),
           MarkThreadRead: live
             ? (request) =>
                 reader.MarkThreadRead(request).pipe(Effect.tap(changed(request.id, 'Read')))
@@ -299,7 +303,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             headers[workspaceSyncHeader] === '1'
               ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
               : workspace.watch,
-          ...(reader.background ?? backgroundWatch(execution.background)),
+          ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           WatchPullRequests: () => pullRequests.badges,
           WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
           WatchThread: ({ id }, { headers }) => {

@@ -74,6 +74,7 @@ const recallDescription = (args: Schema.Json): ToolDescription => {
 export const toolTargets = new Map<string, ToolTarget>([
   ['exec_command', described('Command')],
   ['background_command', described('Command')],
+  ['watch', described('Command')],
   ['write_stdin', described('CommandSession')],
   ['read', described('Read', 'path')],
   ['search', described('Search', 'pattern')],

@@ -13,6 +13,7 @@ import {
 import type { RuntimeLoop, SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
+import { ThreadWatches } from '@harness/tools/watch-tool'
 import {
   Context,
   Duration,
@@ -29,6 +30,8 @@ import type { Scope } from 'effect'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
+import { makeThreadWatches } from './thread-watches.ts'
+import type { WatchEvents } from './thread-watches.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -36,6 +39,7 @@ export const makeThreadEnvironment = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   observe: RunObserver['Service'],
+  watchEvents: WatchEvents,
   home: string,
   runtimeLoop?: RuntimeLoop,
   catalog = threadCatalogLayer(database),
@@ -48,6 +52,7 @@ export const makeThreadEnvironment = <E>(
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
+    const watches = yield* makeThreadWatches(database, sessions.check, watchEvents)
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
     const delegates = Context.merge(
@@ -57,9 +62,9 @@ export const makeThreadEnvironment = <E>(
       ),
     )
 
-    const coordinator = coordination
-      ? Context.add(delegates, ThreadCoordination, coordination)
-      : delegates
+    const waits = Context.add(delegates, ThreadWatches, watches.service)
+
+    const coordinator = coordination ? Context.add(waits, ThreadCoordination, coordination) : waits
 
     const build = makeThreadRuntime(database, runtimeLoop)
 
@@ -113,11 +118,15 @@ export const makeThreadEnvironment = <E>(
     return {
       checkout,
       background: sessions.background,
+      watches,
       workingDirectory,
       runtime,
       taskWorktrees,
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
-        Effect.forEach(ids, sessions.closeThread, { discard: true }),
+        Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(
+          Effect.andThen(watches.restart(ids)),
+          Effect.andThen(Effect.sync(() => ids.forEach(watchEvents.settled))),
+        ),
     }
   })

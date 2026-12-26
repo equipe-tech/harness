@@ -11,6 +11,7 @@ import { readOnlyDefinitions, ToolRegistry } from '@harness/agent-loop/tool-regi
 import type { Tool } from '@harness/agent-loop/tool-registry'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { FileMutationLocks } from '@harness/tools/file-mutation-locks'
+import { ThreadWatches, watchToolName } from '@harness/tools/watch-tool'
 import { makeWorkTools } from '@harness/tools/work-tools'
 import { Effect, Layer } from 'effect'
 
@@ -51,9 +52,8 @@ export const runtimeToolDefinitions = (
     const { definitions } = built
     const catalog = codeModeCatalog(definitions, models)
 
-    const worker = renameBranch
-      ? codeModeCatalog(definitions.filter(({ name }) => name !== renameBranch.definition.name))
-      : catalog
+    const reserved = new Set([watchToolName, renameBranch?.definition.name])
+    const worker = codeModeCatalog(definitions.filter(({ name }) => !reserved.has(name)))
 
     return {
       hasRecall: catalog.hasRecall,
@@ -64,7 +64,13 @@ export const runtimeToolDefinitions = (
         Effect.provideServiceEffect(ToolRegistry, registry),
       ),
     }
-  }).pipe(Effect.provide([ThreadStore.sqlite(filename), workToolServices(filename)]))
+  }).pipe(
+    Effect.provide([
+      ThreadStore.sqlite(filename),
+      workToolServices(filename),
+      Layer.succeed(ThreadWatches, ThreadWatches.unavailable),
+    ]),
+  )
 }
 
 export type RuntimeLoop = Effect.Success<ReturnType<typeof runtimeToolDefinitions>>['loop']

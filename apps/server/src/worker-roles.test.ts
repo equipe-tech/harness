@@ -40,6 +40,7 @@ text(JSON.stringify(api()))
 `
 
 const waitScript = `
+text(JSON.stringify(api()).includes('watch') ? 'can watch' : 'cannot watch')
 try {
   const job = await tools.background_command({ action: 'start', command: 'exec tail -f /dev/null', completion: 'resume' })
   text(job.status)
@@ -73,13 +74,13 @@ test('takes the worker role from the thread, not from the input ID, when a comma
   )
 
   expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
-    outcome: { _tag: 'Completed', content: expect.stringContaining('running') },
+    outcome: { _tag: 'Completed', content: expect.stringMatching(/can watch[\s\S]*running/u) },
   })
 
   expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
     outcome: {
       _tag: 'Completed',
-      content: expect.stringContaining('completion "resume" is not available'),
+      content: expect.stringMatching(/cannot watch[\s\S]*completion "resume" is not available/u),
     },
   })
 })

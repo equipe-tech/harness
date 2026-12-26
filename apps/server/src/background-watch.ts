@@ -9,10 +9,23 @@ import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Clock, Effect, Stream, Struct } from 'effect'
 
 import { makeInbox, pace } from './thread-changes.ts'
+import type { WatchList } from './thread-watches.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 type Commands = CommandSessions['Service']['background']
 
 type CommandSource = Pick<Commands, 'list' | 'log' | 'subscribe'>
+
+const subscribeWatches = (
+  watches: WatchList | undefined,
+  { threadId, commandId }: { readonly threadId: ThreadId; readonly commandId: number | undefined },
+  changed: () => void,
+) =>
+  watches?.subscribe((thread, id) => {
+    if (thread === threadId && (commandId === undefined || commandId === id)) {
+      changed()
+    }
+  })
 
 const summaryFields = Struct.keys(CommandSummary.fields)
 
@@ -20,7 +33,10 @@ export const commandSummary = (command: BackgroundCommand): CommandSummary =>
   Struct.pick(command, summaryFields)
 
 const watch = <A>(
-  commands: CommandSource,
+  {
+    commands,
+    watches,
+  }: { readonly commands: CommandSource; readonly watches?: WatchList | undefined },
   id: ThreadId,
   target: number | undefined,
   read: () => A | undefined,
@@ -39,7 +55,17 @@ const watch = <A>(
         { threadId: id, commandId: target },
       )
 
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
+      const unwatch = subscribeWatches(watches, { threadId: id, commandId: target }, () =>
+        inbox.wake('Interactive'),
+      )
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unsubscribe()
+
+          unwatch?.()
+        }),
+      )
 
       inbox.wake('Interactive')
 
@@ -55,31 +81,48 @@ const watch = <A>(
     }),
   )
 
-export const backgroundWatch = (commands: CommandSource | undefined) => ({
+export const backgroundWatch = (commands: CommandSource | undefined, watches?: WatchList) => ({
   WatchBackgroundCommands: ({
     id,
   }: {
     readonly id: ThreadId
   }): Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError> =>
     commands
-      ? watch(commands, id, undefined, () => commands.list(id, 'Web').map(commandSummary))
+      ? watch({ commands, watches }, id, undefined, () => [
+          ...commands.list(id, 'Web').map(commandSummary),
+          ...(watches?.list(id) ?? []),
+        ])
       : Stream.make([]),
   WatchBackgroundLog: ({ id, commandId }: { readonly id: ThreadId; readonly commandId: number }) =>
     commands
-      ? watch(commands, id, commandId, () => commands.log(id, commandId))
+      ? watch(
+          { commands, watches },
+          id,
+          commandId,
+          () => commands.log(id, commandId) ?? watches?.log(id, commandId),
+        )
       : Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
 })
 
 export const deleteBackgroundCommand = (
   commands: Commands | undefined,
   { id, commandId, startedAt }: typeof DeleteBackgroundCommand.payloadSchema.Type,
+  watches?: WatchList,
 ) =>
   Effect.gen(function* () {
     if (!commands) {
       return yield* new WorkspaceError({ reason: 'ReadOnly' })
     }
 
-    if (!commands.dismiss(id, commandId, startedAt)) {
+    if (commands.dismiss(id, commandId, startedAt)) {
+      return
+    }
+
+    const cancelled = yield* (watches?.cancel(id, commandId) ?? Effect.succeed(false)).pipe(
+      Effect.mapError(unavailable),
+    )
+
+    if (!cancelled) {
       return yield* new WorkspaceError({ reason: 'NotFound' })
     }
   })

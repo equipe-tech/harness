@@ -33,6 +33,14 @@ const rowKey = ({ id, startedAt }: CommandSummary) => `${id}-${startedAt}`
 
 const compactIcon = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
+const deleteVerb = (command: CommandSummary) => {
+  if (command.watch) {
+    return 'Cancel watch'
+  }
+
+  return activeCommand(command) ? 'Stop and delete' : 'Delete'
+}
+
 const deleteButton = <M>(
   h: Html.H<M>,
   { list, live }: ListView,
@@ -40,8 +48,8 @@ const deleteButton = <M>(
   actions: WorkerActions<M>,
 ) => {
   const pending = removalState(list, command) === 'Pending'
-  const verb = activeCommand(command) ? 'Stop and delete' : 'Delete'
-  const label = `${verb} ${command.name} (#${command.id})`
+
+  const label = `${deleteVerb(command)} ${command.name} (#${command.id})`
 
   return h.button
     .class(compactIcon)
@@ -178,7 +186,9 @@ export const commandDetail = <M>(
             commandStatus(command),
             commandTime(command, now),
             `#${command.id}`,
-            completionLabels[command.completion],
+            command.watch
+              ? 'Resumes the thread when it ends'
+              : completionLabels[command.completion],
           ]
             .filter(Boolean)
             .join(' · '),
