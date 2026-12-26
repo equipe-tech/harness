@@ -230,18 +230,21 @@ export const decodeTaskProgress = Function.memoize((rows: ReadonlyArray<unknown>
   decodeRows(rows),
 )
 
-export const taskProgress = (
+const hasCompleteProjection = (sql: SqlClient.SqlClient) =>
+  Effect.map(taskProjectionState(sql), (state) => state === 'Ready' || state === 'Replaced')
+
+export const taskProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threads: ReadonlyArray<ThreadId> | null,
-  projected: boolean,
-) => {
-  const query =
+  upgraded: boolean,
+) {
+  const rows =
     threads === null
-      ? sql.unsafe(openTaskRunsSql(projected))
-      : sql.unsafe(threadTaskProgressSql(projected), [JSON.stringify(threads)])
+      ? yield* sql.unsafe(openTaskRunsSql(upgraded || (yield* hasCompleteProjection(sql))))
+      : yield* sql.unsafe(threadTaskProgressSql(upgraded), [JSON.stringify(threads)])
 
-  return Effect.flatMap(query, decodeRows)
-}
+  return yield* decodeRows(rows)
+})
 
 export const projectedTasks = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

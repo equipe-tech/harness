@@ -35,6 +35,16 @@ const earlierIndexes = `
       IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END;
 `
 
+const unknownTriggers = [
+  {
+    name: 'thread_open_task_insert',
+    sql: 'CREATE TRIGGER thread_open_task_insert AFTER INSERT ON thread_events BEGIN SELECT 1; END',
+  },
+]
+
+const recordedTasks = [{ threadId: ThreadId.make('open'), sequence: 2 }]
+const projectedTasks = [...recordedTasks, { threadId: ThreadId.make('projected'), sequence: 1 }]
+
 const events = [
   ['closed', 1, '{"_tag":"TaskDelegated"}'],
   ['closed', 2, '{"_tag":"RunEnded","runId":"run"}'],
@@ -74,17 +84,11 @@ const saveEvents = (db: Database) => {
   }
 }
 
-const upgrade = Effect.fnUntraced(function* (
-  filename: string,
+const restoreEarlier = (
+  db: Database,
   taskTriggers: (typeof replacedTaskTriggers)[number],
   dropped: ReadonlyArray<string>,
-) {
-  yield* open(filename)
-
-  using db = new Database(filename)
-
-  const { triggers } = inspect(db)
-
+) => {
   saveEvents(db)
 
   for (const { name, sql } of taskTriggers) {
@@ -100,6 +104,20 @@ const upgrade = Effect.fnUntraced(function* (
   db.exec(earlierIndexes)
 
   db.run("INSERT INTO thread_open_task_runs VALUES ('projected')")
+}
+
+const upgrade = Effect.fnUntraced(function* (
+  filename: string,
+  taskTriggers: (typeof replacedTaskTriggers)[number],
+  dropped: ReadonlyArray<string>,
+) {
+  yield* open(filename)
+
+  using db = new Database(filename)
+
+  const { triggers } = inspect(db)
+
+  restoreEarlier(db, taskTriggers, dropped)
 
   db.run(`CREATE TRIGGER stop_update BEFORE INSERT ON thread_projection_revisions
     BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
@@ -283,6 +301,63 @@ test('a database that cannot upgrade still reports the progress of one worker', 
       ])
     }),
   ))
+
+test.each([
+  {
+    saved: 'the latest earlier triggers',
+    triggers: replacedTaskTriggers[0],
+    tasks: projectedTasks,
+  },
+  {
+    saved: 'the oldest earlier triggers',
+    triggers: replacedTaskTriggers[1],
+    tasks: projectedTasks,
+  },
+  { saved: 'the current triggers', triggers: [], tasks: projectedTasks },
+  { saved: 'an unknown trigger', triggers: unknownTriggers, tasks: recordedTasks },
+])(
+  'a database that cannot upgrade lists open tasks from its projection only when complete: $saved',
+  ({ triggers, tasks }) =>
+    withCatalog((filename) =>
+      Effect.gen(function* () {
+        yield* open(filename)
+
+        using db = new Database(filename)
+
+        restoreEarlier(db, triggers ?? [], currentIndexes)
+
+        db.run(`INSERT INTO thread_events (thread_id, sequence, payload)
+          VALUES ('projected', 1, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
+
+        const saved = inspect(db)
+
+        const read = yield* Effect.gen(function* () {
+          const database = yield* serverDatabase(filename)
+
+          if (!database) {
+            return yield* Effect.die('Missing server database')
+          }
+
+          yield* database.writer.sql`PRAGMA query_only = ON`
+
+          return {
+            open: yield* readOpenTaskRuns(filename),
+            filtered: yield* readTaskProgress(filename, [
+              ThreadId.make('open'),
+              ThreadId.make('projected'),
+            ]),
+          }
+        }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
+
+        expect(read).toEqual({
+          open: tasks,
+          filtered: [{ threadId: ThreadId.make('open'), sequence: 1 }],
+        })
+
+        expect(inspect(db)).toEqual(saved)
+      }),
+    ),
+)
 
 test('removing earlier indexes ends the saved workspace cursor and starts one that resumes', () =>
   withCatalog((filename) =>
