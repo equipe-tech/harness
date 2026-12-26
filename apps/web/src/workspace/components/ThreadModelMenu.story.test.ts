@@ -142,6 +142,30 @@ test('shows a picked model on the thread and its sidebar row while the change is
   ])
 })
 
+test('keeps the thread quota only while the pick stays on its provider and account', () => {
+  const quota = { window: 'seven_day', observedAt: 1, resetsAt: 2, usedPercent: 61 }
+  const metered: ThreadDetail = { ...thread, account: 'work', meters: { context: 38, quota } }
+
+  const metersAfter = (settings: Parameters<typeof pick>[0]) => {
+    const story = start({ ...props, account: 'work' })
+
+    story.send(pick(settings))
+
+    return Query.applyPatches(
+      story.pending.flatMap(({ command }) => command.optimistic),
+      GetThread,
+      { id, preview: false },
+      metered,
+    ).meters
+  }
+
+  const settings = { thinking: 'high', speed: 'standard', account: 'work' }
+
+  expect(metersAfter({ ...settings, model: 'astra' })).toEqual({ context: 38, quota })
+  expect(metersAfter({ ...settings, model: 'opus' })).toEqual({ context: 38 })
+  expect(metersAfter({ ...settings, model: 'sol', account: 'personal' })).toEqual({ context: 38 })
+})
+
 test('reports the failure of the latest pick only, until its save ends', () => {
   const story = start(props)
 

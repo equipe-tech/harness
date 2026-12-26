@@ -9,6 +9,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
+import { threadUsage } from './workspace/components/ThreadUsage.ts'
 import { workersOpener } from './workspace/components/Workers.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 
@@ -69,6 +70,7 @@ export const sheetHeader = (
       ...sidebarToggles(h, state),
       ...threadTitleBar(h, bar),
       triage,
+      bar.detail && threadUsage(h, bar.detail),
       live && optionsControl(h, state, bar),
       workers &&
         !bar.detail?.starting &&

@@ -1,6 +1,8 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { Quota, quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -26,6 +28,23 @@ export type SettingsFailure = typeof SettingsFailure.Type
 
 const SettingsField = Schema.Literals(['model', 'thinking', 'speed', 'account'])
 
+const metersFor = (
+  { meters, provider, account }: ThreadDetail,
+  next: Pick<ThreadDetail, 'provider' | 'model'> & { readonly account: string | null | undefined },
+) => {
+  if (meters?.quota === undefined) {
+    return meters
+  }
+
+  const { quota, ...rest } = meters
+
+  return next.provider === provider &&
+    (next.account ?? undefined) === account &&
+    quotaAppliesToModel(quota.window, next.model)
+    ? meters
+    : rest
+}
+
 export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>()(
   'workspace/ChangeThreadSettings',
   {
@@ -45,8 +64,9 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
           return value
         }
 
-        const { account: saved, ...thread } = value
+        const { account: saved, meters: _meters, ...thread } = value
         const selected = changed.includes('account') ? account : saved
+        const meters = metersFor(value, { provider, model, account: selected })
 
         return {
           ...thread,
@@ -56,6 +76,7 @@ export class ChangeThreadSettings extends Command.Service<ChangeThreadSettings>(
           thinking,
           speed,
           ...(selected && { account: selected }),
+          ...(meters && { meters }),
         }
       }),
       WatchWorkspace.patch({}, (workspace) => ({
@@ -131,6 +152,7 @@ const ThreadModelMenuDef = Html.component({
     id: ThreadId,
     provider: ThreadSummary.fields.provider,
     ...ModelSettings.fields,
+    quota: Schema.optionalKey(Quota),
     editable: Schema.Boolean,
     open: Schema.Boolean,
     picker: Schema.NullOr(Schema.Array(Schema.String)),
@@ -229,7 +251,7 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
     const { choices } = h.queries
 
     if (!AsyncResult.isSuccess(choices)) {
-      return modelLabel(h, h.props)
+      return modelLabel(h, h.props, h.props.quota)
     }
 
     const accounts = pickerAccounts(choices.value.accounts, h.queries.usage)
@@ -241,6 +263,8 @@ export const ThreadModelMenuNoDeps = ThreadModelMenuDef.make({
       accounts,
       chosen,
       summary: modelSummary({ ...chosen, thinking: h.props.thinking }, h.props.provider),
+      quota: h.props.quota,
+      align: 'end',
       open: h.props.open && h.props.editable,
       search: model.search,
       disabled: !h.props.editable,

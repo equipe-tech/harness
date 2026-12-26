@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from '../../app-scene.test-utils.ts'
-import { threadTitleBar } from './ThreadTitleBar.ts'
+import { threadUsage } from './ThreadUsage.ts'
 
 const Header = Html.component({
   name: 'UsageHeader',
@@ -18,10 +18,7 @@ const Header = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) =>
-    h.header.children(
-      threadTitleBar(h, { title: h.props.title, detail: h.props, summary: undefined }),
-    ),
+  view: (h) => h.header.children(threadUsage(h, h.props)),
 })
 
 const saved = threadDetail({
