@@ -1,0 +1,207 @@
+const statement = (label: string, call: string) =>
+  [call, `wp.statement('${label}', () => ${call})`] as const
+
+const rows = 'return statement.all(...toSqlBindings(params))'
+const values = 'return statement.values(...toSqlBindings(params))'
+
+export const databaseTaps = {
+  'packages/agent-loop/src/database-worker-append.ts': {
+    hash: 'b4dae1f4875786f4c1150939999e39602903725a00bc6c88688c61a2fa42efa7',
+    edits: [
+      statement('cell', 'applyCell(db, write)'),
+      statement(
+        'maxSequence',
+        'db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(encoded.threadId)',
+      ),
+      ['let next = row?.maxSeq ?? 0', 'let next = row?.maxSeq ?? 0\n  wp.maxBefore(next)'],
+      statement(
+        'insert',
+        'insert.run(encoded.threadId, next, payload, encoded.recordedAt, output)',
+      ),
+      statement('savepoint', "db.query('SAVEPOINT append_thread').run()"),
+      statement('rollback', "db.query('ROLLBACK TO append_thread').run()"),
+      statement('release', "db.query('RELEASE append_thread').run()"),
+      [
+        'const members = group.map(prepare)',
+        'const members = wp.prepare(() => group.map(prepare))',
+      ],
+      ['await begin(db)', 'wp.begin()\n  await begin(db)\n  wp.begun()'],
+      [
+        'members.map((member) => saveMember(db, member, members.length > 1))',
+        `members.map((member, index) =>
+      wp.save(group[index]!.threadId, () => saveMember(db, member, members.length > 1)))`,
+      ],
+      ["db.query('COMMIT').run()", "wp.commit(() => db.query('COMMIT').run())"],
+      ["db.run('ROLLBACK')", "wp.rollback(() => db.run('ROLLBACK'))"],
+    ],
+  },
+  'packages/agent-loop/src/database-worker.ts': {
+    hash: '3dfbf7b685963d895645f60452b554308ebaad98c50b018b1f70c4d4e39b2307',
+    edits: [
+      ['attempt += 1', 'wp.retry()\n        attempt += 1'],
+      ['await beginImmediate(db)', 'wp.begin()\n    await beginImmediate(db)\n    wp.begun()'],
+      ['safeIntegers: boolean,\n) => {', 'safeIntegers: boolean,\n) => wp.sql(() => {'],
+      [`${rows}\n}`, `${rows}\n})`],
+      [
+        '): ReadonlyArray<ReadonlyArray<unknown>> => {',
+        '): ReadonlyArray<ReadonlyArray<unknown>> => wp.sql(() => {',
+      ],
+      [`${values}\n}`, `${values}\n})`],
+      [
+        'async (message: WorkerInbound) => {',
+        'async (message: WorkerInbound & { probe?: Parameters<typeof wp.init>[0] }) => {',
+      ],
+      [
+        "if (message._tag === 'Init') {",
+        `if (message._tag === 'Init') {
+    if (!message.probe) throw new Error('Missing worker trace identity')
+    wp.init(message.probe)`,
+      ],
+      [
+        '  try {\n    self.postMessage(await dispatchRequest(message))\n  } catch (error) {',
+        `  wp.start(message.id, message._tag)
+  try {
+    const response = await dispatchRequest(message)
+    wp.finish()
+    if (message._tag === 'Close') await wp.flush()
+    self.postMessage(response)
+  } catch (error) {
+    wp.finish()`,
+      ],
+      [
+        'queue = queue.then(() => handleInbound(event.data))',
+        `if ('id' in event.data) wp.arrive(event.data.id)
+  queue = queue.then(() => handleInbound(event.data))`,
+      ],
+    ],
+  },
+  'packages/agent-loop/src/database-pool.ts': {
+    hash: '3ab274ee4d85f5839fab01b368b6a217f5841c2afea1ebb35285fedc71c2a7a7',
+    edits: [
+      [
+        'worker.postMessage(init)',
+        `const probe = hp.ticket(readonly)
+  worker.postMessage({ ...init, probe: hp.identity(probe.id) })`,
+      ],
+      [
+        'const item = pending.get(response.id)',
+        'hp.ack(probe, response)\n    const item = pending.get(response.id)',
+      ],
+      [
+        'worker.postMessage(request)',
+        `const trace = hp.post(probe, request)
+        worker.postMessage(request)
+        trace.sent = performance.now()`,
+      ],
+      [
+        'connection: statementConnection(rows, values),',
+        'probe, probeWorker: probe.id,\n    connection: statementConnection(rows, values),',
+      ],
+      [
+        'const checkout = (pool: Pool.Pool<WorkerLease, never>) =>',
+        'const checkout = (pool: Pool.Pool<WorkerLease, never>, reader: boolean, admission?: number) =>',
+      ],
+      [
+        'const owner = yield* Effect.scope',
+        'const trace = hp.lease(reader, admission)\n    const owner = yield* Effect.scope',
+      ],
+      [
+        `yield* Scope.addFinalizerExit(scope, () =>
+        lease.closed() ? Pool.invalidate(pool, lease) : Effect.void,
+      )`,
+        `yield* Scope.addFinalizerExit(scope, () => {
+        hp.release(lease.probe)
+        return lease.closed() ? Pool.invalidate(pool, lease) : Effect.void
+      })`,
+      ],
+      ['if (!lease.closed()) {', 'if (!lease.closed()) {\n        hp.acquire(trace, lease.probe)'],
+      [
+        'Effect.andThen(makeReaderAdmission(size), checkout(pool))\n    : checkout(pool)',
+        'Effect.flatMap(makeReaderAdmission(size), (id) => checkout(pool, true, id))\n    : checkout(pool, false)',
+      ],
+    ],
+  },
+  'packages/agent-loop/src/reader-admission.ts': {
+    hash: 'c2bf9c80c3adbc165ab214ec4136b38ba21d6c90cc6912282d3a7fdc3af1ad60',
+    edits: [
+      [
+        'if (available > 0) {',
+        `const trace = hp.admission(priority, policy, queue?.line.size ?? 0, available)
+      if (available > 0) {`,
+      ],
+      [
+        'return yield* new SqlError({',
+        'trace.rejected = performance.now()\n          return yield* new SqlError({',
+      ],
+      [
+        'yield* Effect.addFinalizer(() => release)',
+        `trace.admitted = performance.now()
+      yield* Effect.addFinalizer(() => release)
+      return trace.id`,
+      ],
+    ],
+  },
+  'packages/agent-loop/src/queued-database-checkout.ts': {
+    hash: '2f2c7d0f623e10cd41febe0f61be78cd1eba348028b60f0a627e249efff8be5a',
+    edits: [
+      ['  dispatched: boolean', '  trace: ReturnType<typeof hp.batch>\n  dispatched: boolean'],
+      [
+        'group.dispatched = true',
+        'group.dispatched = true\n      hp.dispatch(group.trace, worker, group.waiting.size)',
+      ],
+      [
+        '    member: Member,\n  ) {',
+        '    member: Member,\n    attempt: ReturnType<typeof hp.enqueue>,\n  ) {',
+      ],
+      [
+        'const active = collecting.get(queue)',
+        `const active = collecting.get(queue)
+    const limit = queue === 'Append' ? hp.cap : maxMembers`,
+      ],
+      ['active.group.waiting.size < maxMembers', 'active.group.waiting.size < limit'],
+      [
+        'active.group.waiting.set(key, member)',
+        'active.group.waiting.set(key, member)\n      active.group.trace.members.push(attempt)',
+      ],
+      [
+        'collecting.delete(queue)\n\n    const group: Group<Member> = { waiting:',
+        `if (active) hp.split(active.group.trace, active.group.waiting.size >= limit, active.group.waiting.has(key))
+    collecting.delete(queue)
+
+    const group: Group<Member> = { trace: hp.batch(queue, attempt), waiting:`,
+      ],
+      [
+        'Effect.ensuring(Effect.sync(() => close(queue, group)))',
+        `Effect.onExit((exit) => Effect.sync(() => {
+      close(queue, group)
+      if (exit._tag === 'Failure') hp.failed(group.trace)
+    }))`,
+      ],
+      [
+        'key: string | Member) => {\n    if (group.dispatched) {\n      return Fiber.await(fiber)',
+        `key: string | Member, attempt: ReturnType<typeof hp.enqueue>) => {
+    if (group.dispatched) {
+      attempt.interruptedAt = performance.now()
+      return Effect.tap(Fiber.await(fiber), () => Effect.sync(() => hp.joined(attempt)))`,
+      ],
+      [
+        'group.waiting.delete(key)',
+        'hp.cancel(group.trace, attempt, group.waiting.size - 1)\n    group.waiting.delete(key)',
+      ],
+      ['cancel(queue, current, key)', 'cancel(queue, current, key, attempt)'],
+      [
+        'const current = yield* checkout(queue, key, member)',
+        `const attempt = hp.enqueue(queue, key, collecting.get(queue)?.group.waiting.size ?? 0)
+        const current = yield* checkout(queue, key, member, attempt)`,
+      ],
+      [
+        'return yield* replies.get(member)',
+        'hp.joined(attempt)\n        return yield* replies.get(member)',
+      ],
+      [
+        'barrier: Effect.sync(() => collecting.clear())',
+        'barrier: Effect.sync(() => { hp.barrier(collecting.values()); collecting.clear() })',
+      ],
+    ],
+  },
+} as const
