@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Fiber, Function } from 'effect'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { Deferred, Effect, Fiber, Function, Semaphore, TxReentrantLock } from 'effect'
 
+import { testTool } from './agent-loop.fixture.ts'
 import { scenario } from './resident-history.fixture.ts'
 import { readInputReceiptEvents } from './thread-store.ts'
+import { makeToolPipeline } from './tool-pipeline.ts'
+import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 const inputId = InputId.make('review')
 
@@ -22,7 +25,7 @@ const admission = (runId: RunId, account: string) => [
   { _tag: 'ProviderAccountBound', runId, account } as const,
 ]
 
-test('losing a shared reply recovers each admission independently and preserves the earlier cancellation guard', () =>
+test('losing a shared reply keeps a direct start durable without dispatch alongside guarded admissions', () =>
   scenario((store, database, delay) =>
     Effect.gen(function* () {
       const cancelled = ThreadId.make('cancelled')
@@ -42,6 +45,34 @@ test('losing a shared reply recovers each admission independently and preserves 
         yield* database.subscribeHistory(id, () => hints.push(id))
       }
 
+      const direct = ThreadId.make('direct')
+      const call = ToolCallId.make('open')
+
+      const run = {
+        id: RunId.make('direct'),
+        lock: yield* TxReentrantLock.make(),
+        cancel: yield* Deferred.make<void>(),
+      }
+
+      let ran = false
+
+      const tool = testTool('work', {
+        lockMode: 'none',
+        run: () => Effect.sync(() => (ran = true)),
+      })
+
+      const { open } = makeToolPipeline(
+        store,
+        ToolRegistry.make([tool]),
+        ToolWorkingDirectory.fixed('/fixture'),
+      )
+
+      yield* store.appendBatch(direct, [queued, { _tag: 'InputAccepted', inputId, runId: run.id }])
+
+      yield* store.readForRun(direct)
+
+      yield* database.subscribeHistory(direct, () => hints.push(direct))
+
       delay.hold('Append')
 
       const fork = Effect.forkChild({ startImmediately: true })
@@ -54,6 +85,20 @@ test('losing a shared reply recovers each admission independently and preserves 
           { _tag: 'InputAccepted', inputId, runId },
           { _tag: 'RunCancelled', runId },
         ]),
+      )
+
+      const opening = yield* start(
+        Effect.flatten(
+          open(
+            direct,
+            run,
+            { _tag: 'ToolCall', name: 'work', arguments: {}, toolCallId: call },
+            ResponseId.make('response'),
+            Effect.succeed,
+            Deferred.makeUnsafe<void>(),
+            Semaphore.makeUnsafe(1),
+          ),
+        ),
       )
 
       const skipped = yield* start(
@@ -80,7 +125,7 @@ test('losing a shared reply recovers each admission independently and preserves 
 
       yield* Fiber.join(blocker)
 
-      const failures = yield* Fiber.joinAll([stopped, skipped, rejected, accepted])
+      const failures = yield* Fiber.joinAll([stopped, opening, skipped, rejected, accepted])
 
       expect(waiting.map((events) => events.map(({ _tag }) => _tag))).toEqual([
         ['InputQueued'],
@@ -94,9 +139,16 @@ test('losing a shared reply recovers each admission independently and preserves 
         'append',
         'append',
         'append',
+        'append',
       ])
 
+      expect(ran).toBe(false)
       expect(hints).toEqual([])
+
+      expect((yield* store.read(direct)).slice(2)).toMatchObject([
+        { sequence: 3, _tag: 'ItemCompleted', item: { toolCallId: call } },
+        { sequence: 4, _tag: 'ToolCallStarted', toolCallId: call },
+      ])
 
       expect(yield* store.read(cancelled)).toMatchObject([
         { sequence: 1, _tag: 'InputQueued', inputId },
