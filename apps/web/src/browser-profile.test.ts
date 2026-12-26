@@ -38,7 +38,7 @@ beforeAll(async () => {
   const child = Bun.spawn([process.execPath, 'test', fixture], {
     cwd: join(import.meta.dirname, '../../..'),
     detached: true,
-    env: { ...process.env, TMPDIR: scratch.path },
+    env: { ...process.env, TMPDIR: scratch.path, MAC_CHROMIUM_TMPDIR: scratch.path },
     stdout: 'ignore',
     stderr: 'ignore',
   })
