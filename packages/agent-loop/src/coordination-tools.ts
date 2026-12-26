@@ -43,6 +43,12 @@ export const StartThread = Schema.Struct({
   checkout: Schema.Literals(['current', 'new']),
   base: Schema.optionalKey(Schema.NonEmptyString),
   branch: Schema.optionalKey(Schema.NonEmptyString),
+  group: Schema.optionalKey(
+    ThreadGroup.fields.id.annotate({
+      description:
+        'Create the thread in this existing group from tools.threads. Omit to share the group of this thread.',
+    }),
+  ),
   model: Schema.optionalKey(Schema.NonEmptyString),
   thinking: Schema.optionalKey(Schema.Literals(thinkingLevels)),
   speed: Schema.optionalKey(Schema.Literals(speeds)),

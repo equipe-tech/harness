@@ -127,3 +127,4 @@ A build that stores groups without icons can open the same database:
 
 - 2026-12-24: [ADR-0108](0108-complete-and-snooze-threads-without-archiving-them.md) adds completion and reopening under the existing management grant. Neither group membership nor contact alone grants those actions. New input can still reach a completed or snoozed recipient under the ordinary delivery rules.
 - 2026-12-25: [ADR-0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) replaces the grants in Authority and limits with one global switch, on by default. Requests, limits, delivery and recovery stay as described here. `EditThreadGroup` replaces the `GroupThreads` RPC.
+- 2026-12-25: `start_thread` accepts the ID of an existing group, so an agent no longer has to start a thread in the group of the sender and then move it. Without the ID, the new thread still joins the group of the sender or starts one with it.

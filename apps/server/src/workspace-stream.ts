@@ -43,7 +43,7 @@ const changedRows = (
   const indices: Array<number> = []
 
   for (const [index, row] of workspace.threads.entries()) {
-    if (missing.delete(row.id)) {
+    if (missing.delete(row.id) || row.starting) {
       threads.push(row)
 
       indices.push(index)
