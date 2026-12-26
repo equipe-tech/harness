@@ -23,6 +23,36 @@ import {
 } from './thread-lifecycle.fixture.ts'
 import { setCollaboration } from './thread-starts.fixture.ts'
 
+test('standalone completion respects queued and withdrawn inputs before the event index upgrade', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, filename, store, change } = yield* fixture
+
+      yield* store.append(id, queued)
+
+      using db = new Database(filename)
+
+      db.exec(`
+        DROP INDEX thread_events_delivery_settled_case;
+        CREATE INDEX thread_events_delivery_settled ON thread_events (thread_id, sequence)
+          WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+            IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END;
+      `)
+
+      expect(yield* Effect.flip(change(complete(id, 1)))).toMatchObject({ reason: 'OpenRun' })
+
+      yield* store.append(id, { _tag: 'InputWithdrawn', inputId })
+
+      expect((yield* change(complete(id, 2))).state).toBe('Completed')
+
+      expect(
+        db
+          .query("SELECT name FROM sqlite_schema WHERE name GLOB 'thread_events_delivery_settled*'")
+          .values(),
+      ).toEqual([['thread_events_delivery_settled']])
+    }),
+  ))
+
 test('keeps queued input, open tasks and paused workers visible until each is settled', () =>
   run(
     Effect.gen(function* () {

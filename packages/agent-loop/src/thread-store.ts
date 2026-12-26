@@ -41,7 +41,7 @@ export {
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 
-export { deliverySettlement, receiptEvent } from './thread-event-filters.ts'
+export { deliverySettlement, receiptEvent, settlementEvents } from './thread-event-filters.ts'
 
 export { latestThreadAccount } from './event-schema.ts'
 

@@ -1,4 +1,5 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { runLifecycleTags } from './thread-status.ts'
@@ -50,3 +51,36 @@ const settledDelivery = storedTagIn([
 ])
 
 export const deliverySettlement = (sql: SqlClient.SqlClient) => sql.literal(settledDelivery)
+
+export const indexedEventSource = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  earlier: 'thread_events_cell_lifecycle' | 'thread_events_delivery_settled',
+  currentFilter: Statement.Fragment,
+  earlierFilter: Statement.Fragment,
+) {
+  const current = `${earlier}_case`
+
+  const indexes = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'thread_events'
+      AND name IN (${current}, ${earlier})
+  `
+
+  if (indexes.some(({ name }) => name === current)) {
+    return sql`thread_events INDEXED BY ${sql(current)} WHERE ${currentFilter}`
+  }
+
+  if (indexes.length > 0) {
+    return sql`thread_events INDEXED BY ${sql(earlier)} WHERE ${earlierFilter}`
+  }
+
+  return sql`thread_events WHERE ${currentFilter}`
+})
+
+export const settlementEvents = (sql: SqlClient.SqlClient) =>
+  indexedEventSource(
+    sql,
+    'thread_events_delivery_settled',
+    deliverySettlement(sql),
+    sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+      IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END`,
+  )

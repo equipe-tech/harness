@@ -1,9 +1,9 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
 import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
 import {
-  deliverySettlement,
   lifecycleEvent,
   readSavedHistory,
+  settlementEvents,
 } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -133,9 +133,7 @@ export const checkCompletion = Effect.fnUntraced(function* (
   }
 
   const settled = sql`(
-    SELECT thread_id, sequence, payload
-    FROM thread_events INDEXED BY thread_events_delivery_settled_case
-    WHERE ${deliverySettlement(sql)}
+    SELECT thread_id, sequence, payload FROM ${yield* settlementEvents(sql)}
   )`
 
   if (
