@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { Effect, Layer, Option, Schema, Stream } from 'effect'
+import { Effect, Layer, Option, Schema, Stream, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
 import {
@@ -9,7 +9,7 @@ import {
   SavePreferences,
   savePreferences,
 } from './preferences.ts'
-import { builtInThemes } from './theme-colors.ts'
+import { builtInThemes, Palette } from './theme-colors.ts'
 import { defaultUsage, usageCards } from './usage-preferences.ts'
 
 const stored = (value: string) =>
@@ -352,4 +352,76 @@ test('keeps live windows unpinned when the stored selection is empty', async () 
 test('moves the default pin to the next live window at reset without a new reading', () => {
   expect(usageCards(accounts, defaultUsage, 499_999).selected).toEqual(['["Codex","lab",300]'])
   expect(usageCards(accounts, defaultUsage, 500_000).selected).toEqual(['["Codex","lab",10080]'])
+})
+
+test('an older tab can rewrite a theme with an action override without losing the library', async () => {
+  const legacyPalette = Schema.Struct(Struct.omit(Palette.fields, ['action', 'actionForeground']))
+  const legacyOverrides = Schema.Array(Schema.Literals(['keyword', 'focus']))
+
+  const previousTheme = Schema.Struct({
+    name: Schema.String,
+    dark: legacyPalette,
+    light: legacyPalette,
+    overrides: Schema.Struct({ light: legacyOverrides, dark: legacyOverrides }),
+  })
+
+  const restored = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const older = KeyValueStore.toSchemaStore(
+      store,
+      Schema.Struct({
+        theme: Schema.String,
+        completionSound: Schema.String,
+        systemNotifications: Schema.Boolean,
+        colors: Schema.Struct({
+          light: Schema.String,
+          dark: Schema.String,
+          contrast: Schema.Number,
+          custom: Schema.Array(previousTheme),
+        }),
+      }),
+    )
+
+    const base = builtInThemes[0]
+
+    yield* SavePreferences.make({
+      colors: {
+        dark: 'Pear',
+        light: 'Harness',
+        contrast: 100,
+        custom: [
+          {
+            ...base,
+            name: 'Pear',
+            dark: { ...base.dark, action: '#44cc66', actionForeground: '#080808' },
+            overrides: { light: [], dark: ['keyword', 'action', 'actionForeground'] },
+          },
+        ],
+      },
+    }).effect
+
+    const raw = Option.getOrThrow(yield* older.get('harness/preferences'))
+
+    yield* older.set('harness/preferences', { ...raw, systemNotifications: true })
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(restored).toMatchObject({
+    systemNotifications: true,
+    colors: {
+      dark: 'Pear',
+      custom: [
+        {
+          name: 'Pear',
+          dark: { action: '#44cc66', actionForeground: '#080808' },
+          overrides: { light: [], dark: ['keyword', 'action', 'actionForeground'] },
+        },
+      ],
+    },
+  })
 })

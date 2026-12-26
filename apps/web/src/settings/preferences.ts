@@ -8,6 +8,7 @@ import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
 import { Accent, accentPalette, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
+import { themeCompatibility } from './theme-compatibility.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
 import { defaultUsage, UsagePreferences } from './usage-preferences.ts'
 import { applyWindow, nativeGlass, ReduceMotion, WindowOpacity } from './window-appearance.ts'
@@ -115,6 +116,7 @@ const soundKey = 'harness/completion-sound'
 
 const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   const preferences = KeyValueStore.toSchemaStore(store, Preferences)
+  const themes = themeCompatibility(store)
 
   const saved = preferences.get(preferencesKey).pipe(
     Effect.map(Option.getOrElse(() => defaultPreferences)),
@@ -122,7 +124,8 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   )
 
   const read = Effect.gen(function* () {
-    const settings = yield* saved
+    const base = yield* saved
+    const settings = { ...base, colors: yield* themes.restore(base.colors) }
 
     if (settings.completionSound !== 'Chime') {
       return settings
@@ -135,6 +138,10 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
 
   const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
     const next = { ...(yield* saved), ...changes }
+
+    if (changes.colors) {
+      next.colors = yield* themes.save(changes.colors)
+    }
 
     if (isExtraSound(next.completionSound)) {
       yield* store.set(soundKey, next.completionSound)
