@@ -5,7 +5,7 @@ import { ThreadSequence } from '@harness/contracts/thread-event'
 import { Effect, Function, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { eventTagCases } from './thread-event-filters.ts'
+import { eventTagCases, storedTagIn } from './thread-event-filters.ts'
 
 const taskTags = ['TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished'] as const
 const stopTags = ['RunEnded', 'RunCancelled'] as const
@@ -13,7 +13,16 @@ const stopTags = ['RunEnded', 'RunCancelled'] as const
 const tasks = taskTags.map((tag) => `'${tag}'`).join(', ')
 const stops = stopTags.map((tag) => `'${tag}'`).join(', ')
 
-const workerProgressPredicate = `
+export const workerProgressIndex = 'thread_events_worker_progress_case'
+
+const workerProgressPredicate = storedTagIn([
+  ...taskTags,
+  'QuestionAsked',
+  ...stopTags,
+  'RunPaused',
+])
+
+const replacedProgressPredicate = `
   CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
     IN (${tasks}, 'QuestionAsked', ${stops}, 'RunPaused') END
 `
@@ -41,7 +50,7 @@ export const threadTaskProgressSql = (projected: boolean) => `
   WITH progress AS MATERIALIZED (
     SELECT worker.value AS threadId, (
       SELECT sequence FROM thread_events
-      ${projected ? 'INDEXED BY thread_events_worker_progress' : ''}
+      ${projected ? `INDEXED BY ${workerProgressIndex}` : ''}
       WHERE thread_id = worker.value AND ${workerProgressPredicate}
       ORDER BY sequence DESC LIMIT 1
     ) AS sequence
@@ -65,24 +74,27 @@ const previousChangesRun = (payload: Payload) => `
     IN (${tasks}, ${stops}) END
 `
 
-const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id', condition: string) => `
+const refreshRun = (id: 'NEW.thread_id' | 'OLD.thread_id', progress: string, condition: string) => `
   DELETE FROM thread_open_task_runs WHERE thread_id = ${id};
   INSERT INTO thread_open_task_runs (thread_id)
   SELECT ${id} WHERE (
     SELECT json_extract(payload, '$._tag') FROM thread_events
-    WHERE thread_id = ${id} AND ${workerProgressPredicate}
+    WHERE thread_id = ${id} AND ${progress}
       AND ${condition}
     ORDER BY sequence DESC LIMIT 1
   ) IN (${tasks});
 `
 
-const taskTriggers = (version: 'Current' | 'Previous'): ReadonlyArray<Definition> => {
-  const change = version === 'Current' ? changesRun : previousChangesRun
-  const indent = ' '.repeat(version === 'Current' ? 6 : 4)
+const taskTriggers = (
+  change: typeof changesRun,
+  progress: string,
+  indentation: number,
+): ReadonlyArray<Definition> => {
+  const indent = ' '.repeat(indentation)
   const inserted = change('NEW.payload')
   const deleted = change('OLD.payload')
-  const refreshNew = refreshRun('NEW.thread_id', change('payload'))
-  const refreshOld = refreshRun('OLD.thread_id', change('payload'))
+  const refreshNew = refreshRun('NEW.thread_id', progress, change('payload'))
+  const refreshOld = refreshRun('OLD.thread_id', progress, change('payload'))
 
   const trigger = (name: string, action: string, condition: string, body: string) => ({
     name,
@@ -103,8 +115,12 @@ ${indent}BEGIN ${body} END`,
   ]
 }
 
-const triggers = taskTriggers('Current')
-export const previousTaskTriggers = taskTriggers('Previous')
+const triggers = taskTriggers(changesRun, workerProgressPredicate, 6)
+
+export const replacedTaskTriggers = [
+  taskTriggers(changesRun, replacedProgressPredicate, 6),
+  taskTriggers(previousChangesRun, replacedProgressPredicate, 4),
+]
 
 const projectionSql = `
   SELECT name, sql FROM sqlite_schema
@@ -112,7 +128,7 @@ const projectionSql = `
     OR (type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggers.map(({ name }) => `'${name}'`).join(', ')}))
 `
 
-type ProjectionState = 'Missing' | 'Partial' | 'Ready'
+type ProjectionState = 'Missing' | 'Partial' | 'Replaced' | 'Ready'
 
 const projectionState = (rows: ReadonlyArray<Definition>): ProjectionState => {
   if (rows.length === 0) {
@@ -124,17 +140,24 @@ const projectionState = (rows: ReadonlyArray<Definition>): ProjectionState => {
   const matches = (expected: ReadonlyArray<Definition>) =>
     expected.every((trigger) => existing.get(trigger.name) === trigger.sql)
 
-  return existing.has('thread_open_task_runs') &&
-    (matches(triggers) || matches(previousTaskTriggers))
-    ? 'Ready'
-    : 'Partial'
+  if (!existing.has('thread_open_task_runs')) {
+    return 'Partial'
+  }
+
+  if (matches(triggers)) {
+    return 'Ready'
+  }
+
+  return replacedTaskTriggers.some(matches) ? 'Replaced' : 'Partial'
 }
 
 export const taskProjectionState = (sql: SqlClient.SqlClient) =>
   sql.unsafe<Definition>(projectionSql).pipe(Effect.map(projectionState))
 
 export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  if ((yield* taskProjectionState(sql)) === 'Ready') {
+  const state = yield* taskProjectionState(sql)
+
+  if (state === 'Ready') {
     return
   }
 
@@ -142,43 +165,55 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
     yield* sql`DROP TRIGGER IF EXISTS ${sql(trigger.name)}`
   }
 
-  yield* sql`DROP TABLE IF EXISTS thread_open_task_runs`
+  if (state !== 'Replaced') {
+    yield* sql`DROP TABLE IF EXISTS thread_open_task_runs`
 
-  yield* sql`
-    CREATE TABLE thread_open_task_runs (thread_id TEXT PRIMARY KEY) WITHOUT ROWID
-  `
+    yield* sql`
+      CREATE TABLE thread_open_task_runs (thread_id TEXT PRIMARY KEY) WITHOUT ROWID
+    `
 
-  yield* sql.unsafe(`INSERT INTO thread_open_task_runs (thread_id) ${openThreads}`)
+    yield* sql.unsafe(`INSERT INTO thread_open_task_runs (thread_id) ${openThreads}`)
+  }
 
   for (const trigger of triggers) {
     yield* sql.unsafe(trigger.sql)
   }
 })
 
-export const workerProgressIndex = 'thread_events_worker_progress'
-
 export const lifecycleIndex = 'thread_events_lifecycle'
+
+const replacedProgressIndex = 'thread_events_worker_progress'
+
+export const replacedIndexes = [
+  replacedProgressIndex,
+  'thread_events_delivery_settled',
+  'thread_events_cell_lifecycle',
+]
 
 type EventIndex = { readonly name: string; readonly outdated: number }
 
+const quoted = (names: ReadonlyArray<string>) => names.map((name) => `'${name}'`).join(', ')
+
 const eventIndexesSql = (names: ReadonlyArray<string>) => `
-  SELECT i.name, i.name IN ('${workerProgressIndex}', '${lifecycleIndex}') AND NOT EXISTS (
+  SELECT i.name, i.name IN (${quoted(replacedIndexes)}) OR (
+    i.name IN ('${workerProgressIndex}', '${lifecycleIndex}') AND NOT EXISTS (
     SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'payload'
+    )
   ) AS outdated
-  FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN (${names.map((name) => `'${name}'`).join(', ')})
+  FROM sqlite_schema i WHERE i.type = 'index' AND i.name IN (${quoted(names)})
 `
 
 export const eventIndexes = (sql: SqlClient.SqlClient, names: ReadonlyArray<string>) =>
   sql.unsafe<EventIndex>(eventIndexesSql(names))
 
-const taskIndexSql = eventIndexesSql([workerProgressIndex])
+const taskIndexSql = eventIndexesSql([workerProgressIndex, replacedProgressIndex])
 
-const taskMode = ([index]: ReadonlyArray<EventIndex>, projection: ProjectionState) => {
-  if (index === undefined && projection === 'Missing') {
+const taskMode = (indexes: ReadonlyArray<EventIndex>, projection: ProjectionState) => {
+  if (indexes.length === 0 && projection === 'Missing') {
     return 'Empty'
   }
 
-  return index && !index.outdated && projection === 'Ready' ? 'Ready' : 'Fallback'
+  return projection === 'Ready' && indexes.some((index) => !index.outdated) ? 'Ready' : 'Fallback'
 }
 
 export const workerTaskMode = (db: Database) =>
@@ -195,18 +230,21 @@ export const decodeTaskProgress = Function.memoize((rows: ReadonlyArray<unknown>
   decodeRows(rows),
 )
 
-export const taskProgress = (
+const hasCompleteProjection = (sql: SqlClient.SqlClient) =>
+  Effect.map(taskProjectionState(sql), (state) => state === 'Ready' || state === 'Replaced')
+
+export const taskProgress = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threads: ReadonlyArray<ThreadId> | null,
-  projected: boolean,
-) => {
-  const query =
+  upgraded: boolean,
+) {
+  const rows =
     threads === null
-      ? sql.unsafe(openTaskRunsSql(projected))
-      : sql.unsafe(threadTaskProgressSql(projected), [JSON.stringify(threads)])
+      ? yield* sql.unsafe(openTaskRunsSql(upgraded || (yield* hasCompleteProjection(sql))))
+      : yield* sql.unsafe(threadTaskProgressSql(upgraded), [JSON.stringify(threads)])
 
-  return Effect.flatMap(query, decodeRows)
-}
+  return yield* decodeRows(rows)
+})
 
 export const projectedTasks = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

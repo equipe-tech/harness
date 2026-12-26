@@ -334,7 +334,9 @@ const replaceOutdatedIndex = Effect.fnUntraced(function* (filename: string) {
   const columns = () => {
     using db = new Database(filename, { readonly: true })
 
-    return db.query("SELECT name FROM pragma_index_info('thread_events_worker_progress')").values()
+    return db
+      .query("SELECT name FROM pragma_index_info('thread_events_worker_progress_case')")
+      .values()
   }
 
   yield* openEventDatabase(filename).pipe(
@@ -344,9 +346,9 @@ const replaceOutdatedIndex = Effect.fnUntraced(function* (filename: string) {
 
   using db = new Database(filename)
 
-  db.run('DROP INDEX thread_events_worker_progress')
+  db.run('DROP INDEX thread_events_worker_progress_case')
 
-  db.run('CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence)')
+  db.run('CREATE INDEX thread_events_worker_progress_case ON thread_events (thread_id, sequence)')
 
   yield* openEventDatabase(filename).pipe(
     Effect.provideService(ReadSavedHistory, () =>
@@ -383,7 +385,11 @@ const scenario = Effect.gen(function* () {
       created: slowOpen(join(directory, 'created.sqlite'), 'release'),
       retried,
       indexes: Effect.forEach(
-        ['thread_events_requests', 'thread_events_workspace_waits', 'thread_events_cell_lifecycle'],
+        [
+          'thread_events_requests',
+          'thread_events_workspace_waits',
+          'thread_events_cell_lifecycle_case',
+        ],
         (name) => readsBefore(directory, 'INDEX', name),
       ),
       trigger: readsBefore(directory, 'TRIGGER', 'thread_cell_values_delete'),
@@ -462,7 +468,7 @@ test('an update that builds an event index first reads the saved history, once',
   expect(observed.indexes).toEqual([
     updated('thread_events_requests'),
     updated('thread_events_workspace_waits'),
-    updated('thread_events_cell_lifecycle'),
+    updated('thread_events_cell_lifecycle_case'),
   ])
 })
 

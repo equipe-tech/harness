@@ -1,10 +1,18 @@
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { runLifecycleTags } from './thread-status.ts'
 
 export const eventTagCases = (tags: ReadonlyArray<ThreadEvent['_tag']>) =>
   tags.map((tag) => `WHEN '${tag}' THEN 1`).join(' ')
+
+export const storedTagIn = (tags: ReadonlyArray<ThreadEvent['_tag']>) => `
+  CASE WHEN json_valid(payload) THEN
+    CASE json_extract(payload, '$._tag') ${eventTagCases(tags)}
+      ELSE CASE WHEN json_extract(payload, '$._tag') IS NOT NULL THEN 0 END END
+  END
+`
 
 export const insertedLifecycle = `
   CASE WHEN json_valid(NEW.payload) THEN
@@ -36,7 +44,43 @@ export const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
-export const deliverySettlement = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END
-`
+const settledDelivery = storedTagIn([
+  'InputWithdrawn',
+  'ThreadRequestClosed',
+  'ThreadNotificationSkipped',
+])
+
+export const deliverySettlement = (sql: SqlClient.SqlClient) => sql.literal(settledDelivery)
+
+export const indexedEventSource = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  earlier: 'thread_events_cell_lifecycle' | 'thread_events_delivery_settled',
+  currentFilter: Statement.Fragment,
+  earlierFilter: Statement.Fragment,
+) {
+  const current = `${earlier}_case`
+
+  const indexes = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'thread_events'
+      AND name IN (${current}, ${earlier})
+  `
+
+  if (indexes.some(({ name }) => name === current)) {
+    return sql`thread_events INDEXED BY ${sql(current)} WHERE ${currentFilter}`
+  }
+
+  if (indexes.length > 0) {
+    return sql`thread_events INDEXED BY ${sql(earlier)} WHERE ${earlierFilter}`
+  }
+
+  return sql`thread_events WHERE ${currentFilter}`
+})
+
+export const settlementEvents = (sql: SqlClient.SqlClient) =>
+  indexedEventSource(
+    sql,
+    'thread_events_delivery_settled',
+    deliverySettlement(sql),
+    sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+      IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END`,
+  )
