@@ -32,7 +32,13 @@ const detailRevision = (
   ...revision,
   ...(detail.lifecycle && { lifecycle: detail.lifecycle }),
   ...(detail.cwd !== undefined && { cwd: detail.cwd }),
-  ...(detail.startup && { start: { ...detail.startup, startedAt: detail.lastActivityAt } }),
+  ...(detail.startup && {
+    start: {
+      ...detail.startup,
+      startedAt: detail.lastActivityAt,
+      group: detail.group ?? null,
+    },
+  }),
   branch: detail.branch ?? null,
   live,
   quota: detail.meters?.quota,

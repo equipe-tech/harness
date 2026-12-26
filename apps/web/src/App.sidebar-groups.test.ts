@@ -179,6 +179,22 @@ const groupScene = (...extra: ReadonlyArray<ThreadSummary>) =>
     .expectMount(blankEditor)
     .expectMount(sidebarDrag([grouped, docs, ...extra], null, AppMessage.DroppedThreads))
 
+test('keeps a starting chat in its group without blocking a new chat or an ungroup', () => {
+  const starting = { ...grouped, id: ThreadId.make('starting'), starting: true as const }
+
+  const story = () =>
+    groupStory().loaded('workspace', { ...workspace, threads: [api, completed, starting] })
+
+  expect(
+    story().send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'New' })).model,
+  ).toMatchObject({ groupError: null, chatProject: project, chatGroup: group.id })
+
+  expect(
+    story().send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'Ungroup' }))
+      .model.groupEditor,
+  ).toMatchObject({ mode: 'Ungroup', threads: [completed.id] })
+})
+
 test('replaces the list heading with only the actions that apply to the selected threads', () => {
   const heading = HtmlLocator.role('heading', { name: 'Projects' })
   const running: ThreadSummary = { ...api, id: ThreadId.make('build'), title: 'Build', pinnedAt: 3 }

@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
-import { Deferred, Effect, Fiber, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
 import { run } from './scenario.test-utils.ts'
@@ -71,13 +72,39 @@ test('places a reserved chat in the renamed group and never undoes a later ungro
       const pending = yield* pendingGroupStart({ _tag: 'NewWorktree', base: 'main' })
       const { coordination, project, group, source, id, create, conflict } = pending
 
-      expect((yield* pending.detail).startup?.request.group).toBe(group)
+      const workers = yield* Layer.build(
+        localWorkspace(pending.database, pending.authority).pipe(
+          Layer.provide(threadDatabaseWorkers(pending.database)),
+        ),
+      )
+
+      const readers = [pending.reader, Context.get(workers, WorkspaceReader)]
+
+      const listed = Effect.forEach(readers, (reader) =>
+        Effect.map(
+          reader.readWorkspace(),
+          ({ threads }) => threads.find((thread) => thread.id === id)?.group,
+        ),
+      )
+
+      const original = { id: group, name: 'API' }
+
+      expect(yield* pending.detail).toMatchObject({
+        starting: true,
+        group: original,
+        startup: { request: { group } },
+      })
+
+      expect(yield* listed).toEqual([original, original])
       expect(yield* create).toBe(id)
       expect((yield* conflict).reason).toBe('InvalidInput')
 
       yield* coordination.group({ action: 'rename', project, group, name: 'Server', icon: 'bolt' })
 
-      expect((yield* pending.finish).group).toEqual({ id: group, name: 'Server', icon: 'bolt' })
+      const renamed = { id: group, name: 'Server', icon: 'bolt' } as const
+
+      expect(yield* listed).toEqual([renamed, renamed])
+      expect((yield* pending.finish).group).toEqual(renamed)
 
       yield* Stream.runDrain(pending.execution.follow({ id, after: 0, resume: false }))
 

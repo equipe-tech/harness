@@ -162,19 +162,19 @@ const groupTarget = (
   )
 
   const [first] = rows
-  const original = first?.group
+  const original = members[0]?.group
 
-  if (!first || !original || (ids && ids.length !== rows.length)) {
+  if (!original || (ids && ids.length !== rows.length)) {
     return undefined
   }
 
-  const selection = {
+  const selection = first && {
     project,
     anchor: first.id,
     expectedMemberships: rows.map(({ id }) => ({ thread: id, group })),
   }
 
-  return { members, original, selection }
+  return { project, members, original, selection }
 }
 
 const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
@@ -190,33 +190,13 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
     return $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
   }
 
-  return applyGroupAction($, workspace, target, pick.action)
-})
+  const { project, members, original, selection } = target
 
-const applyGroupAction = (
-  $: Update,
-  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
-  target: NonNullable<ReturnType<typeof groupTarget>>,
-  action: GroupAction,
-) => {
-  const { members, original, selection } = target
-  const { project } = selection
-  const group = original.id
-
-  if (groupLifecycle(action)) {
-    const ids = selection.expectedMemberships.map(({ thread }) => thread)
-
-    return $.combine(
-      ($) => $.evolve({ ...startPanel, selection }),
-      ($) => lifecycleUpdates.RequestedLifecycle($, AppMessage.RequestedLifecycle({ ids, action })),
-    )
-  }
-
-  switch (action) {
+  switch (pick.action) {
     case 'New':
       return $.combine(
         ($) => $.evolve({ ...startPanel, selection: null }),
-        ($) => startedChat($, AppMessage.StartedChat({ project, group })),
+        ($) => startedChat($, AppMessage.StartedChat({ project, group: original.id })),
       )
     case 'Edit':
       return $.evolve({
@@ -232,8 +212,36 @@ const applyGroupAction = (
     case 'Ungroup':
       return $.evolve({
         ...startPanel,
-        groupEditor: { mode: 'Ungroup', project, original, threads: members.map(({ id }) => id) },
+        groupEditor: {
+          mode: 'Ungroup',
+          project,
+          original,
+          threads: members.filter((row) => !row.starting).map(({ id }) => id),
+        },
       })
+    default:
+      return selection
+        ? applySelectionAction($, workspace, selection, pick.action)
+        : $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
+  }
+})
+
+const applySelectionAction = (
+  $: Update,
+  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
+  selection: SidebarSelection,
+  action: Exclude<GroupAction, 'New' | 'Edit' | 'Ungroup'>,
+) => {
+  if (groupLifecycle(action)) {
+    const ids = selection.expectedMemberships.map(({ thread }) => thread)
+
+    return $.combine(
+      ($) => $.evolve({ ...startPanel, selection }),
+      ($) => lifecycleUpdates.RequestedLifecycle($, AppMessage.RequestedLifecycle({ ids, action })),
+    )
+  }
+
+  switch (action) {
     case 'Select':
       return $.evolve({ ...startPanel, selection })
     case 'Move':
