@@ -1,8 +1,11 @@
 import { join } from 'node:path'
 
+import { BunFileSystem } from '@effect/platform-bun'
+import { Effect, FileSystem } from 'effect'
+
 type Span = [number, number]
 
-type Statement = 'maxSequence' | 'savepoint' | 'rollback' | 'release' | 'cell'
+type Statement = 'guard' | 'maxSequence' | 'savepoint' | 'rollback' | 'release' | 'cell'
 
 type Member = {
   thread: string
@@ -72,7 +75,11 @@ const flush = async () => {
   const { worker, directory } = identity
   const output = { worker, origin, offset, requests }
 
-  await Bun.write(join(directory, `worker-${worker}.json`), JSON.stringify(output))
+  const path = join(directory, `worker-${worker}.json`)
+
+  await FileSystem.FileSystem.use((fs) =>
+    fs.writeFileString(path, JSON.stringify(output), { flag: 'wx', mode: 0o600 }),
+  ).pipe(Effect.provide(BunFileSystem.layer), Effect.runPromise)
 }
 
 const sql = <A>(run: () => A): A => {

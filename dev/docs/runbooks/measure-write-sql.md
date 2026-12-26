@@ -29,7 +29,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    SEED="$WORK/agent-loop-code-mode-2-threads-$THREADS.sqlite"
    ```
 
-2. Record the workload. Pass `--turns` explicitly. The capture forwards every argument to the benchmark. Use a fresh output path on a local filesystem that supports hard links. The capture publishes the closed trace only if that path is still free. Omit `--resume` to start from empty threads.
+2. Record the workload. Pass `--turns` explicitly. The capture forwards every argument to the benchmark. Use a fresh output path on a local filesystem that supports hard links. The capture stages the trace privately until the benchmark exits successfully, then publishes it with mode 0600 only if the path is still free. Omit `--resume` to start from empty threads.
 
    ```sh
    TRACE="$WORK/writer-$THREADS.trace"
@@ -37,7 +37,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
      --threads "$THREADS" --turns 20 --resume "$SEED" > "$WORK/capture-$THREADS.ndjson"
    ```
 
-   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. The capture includes Append, Query and Values after setup, except for explicit WAL checkpoints. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Cell completion uses the decision in the writer receipt, not a later read of the stop flag. An append group error prevents publication. Ignore the timings that the benchmark prints during a capture.
+   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. Version 2 compares each SQLite storage class and value, retaining full integer precision and the bytes of text and blobs. The capture includes Append, Query and Values after setup, except for explicit WAL checkpoints. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Cell completion uses the decision in the writer receipt, not a later read of the stop flag. An append group error prevents publication. Ignore the timings that the benchmark prints during a capture.
 
 3. List the indexes and triggers that the database really has.
 
@@ -45,7 +45,9 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    bun apps/server/scripts/write-sql.ts census "$SEED" > "$WORK/census.json"
    ```
 
-   `counts` separates partial JSON indexes from other indexes, and triggers by the action that fires them. Only insert triggers run on an append. `hinted_by` names the triggers that require an index through `INDEXED BY`. `writes` and `can_fire` come from the trigger text and show possible direct effects, not observed executions. These patterns recognize the fixture schema, including the update branch of its upserts, not arbitrary SQL. Inspect the DDL for indirect effects.
+   `counts` separates partial JSON indexes from other indexes, and triggers by the action that fires them. Of the triggers on `thread_events`, only insert triggers fire directly on an append. The timed insert also includes triggers on other tables. For example, updating an existing `thread_workspace_state` row fires the workspace journal's `AFTER UPDATE` trigger.
+
+   `hinted_by` names the triggers that require an index through `INDEXED BY`. `writes` and `can_fire` come from the trigger text and show possible direct effects, not observed executions. These patterns recognize the fixture schema, including the update branch of its upserts, not arbitrary SQL. Inspect the DDL for indirect effects.
 
 4. Run six balanced blocks. Replace `gate` with the check that the machine is ready. It runs before each replay.
 
@@ -73,7 +75,9 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    bun apps/server/scripts/write-sql.ts summarize "$WORK/statements.ndjson"
    ```
 
-   The summary requires all 36 planned runs, one trace and one set of settings. Keep the same checkout, replay directory and device throughout. `volume` records the resolved parent directory and device even when `--directory` is omitted. Do not mix output from different script versions.
+   The summary requires all 36 planned runs, one trace and one set of settings. Each phase needs one `append` sample per group and one `statement` sample per other writer request. With `--probe statements`, count `insert` samples against attempted inserts, not submitted events. A split checkpoint may run in only some arms.
+
+   Keep the same checkout, replay directory and device throughout. `volume` records the resolved parent directory and device even when `--directory` is omitted. Do not mix output from different script versions.
 
 6. To isolate syncs or rollbacks, run another pass with its own output file.
 
@@ -116,7 +120,7 @@ Each contrast is a difference inside one block, reported as the median, minimum 
 | `statement` | Writer requests that are not appends |
 | `*_prepare` | The statement lookup, or its compilation after a cache miss |
 
-- `wal_frames` counts pages written to the WAL. It does not depend on time, so it is the most stable comparison.
+- `wal_frames` counts committed WAL frames sampled outside transactions. It excludes spills that roll back and does not measure physical writes. With `--checkpoint auto` the count is unavailable (`null`).
 - `--checkpoint none` leaves every frame in the WAL. Compare it with `split` to see how a checkpoint affects later commits. The first commit after a checkpoint restarts the WAL and syncs its header.
 - `--synchronous default` keeps the level that SQLite gives the writer. `pragmas` reports it. The other levels are diagnostic and change durability.
 - With `--probe statements`, `inserts` counts attempts, failures among those attempts and submitted events skipped before insertion. A successful insert may still roll back.
@@ -129,6 +133,7 @@ On the closed disposable copy, setup restores the recorded schema version after 
 State these limits with every result:
 
 - Arms without triggers stop maintaining the workspace state and journal. They do less work than any correct product, so their difference is an upper bound for a trigger change.
+- An arm without triggers may not replay a run that ends while it holds background waits. If the replay depends on a trigger to populate `background_waits`, the append guard can supersede a recorded commit. The replay must stop as not equivalent. Capture a workload without background waits for these arms.
 - Arms without JSON indexes make indexed reads scan the thread. The product also reads through those indexes outside the writer. A replay does not measure that cost.
 - The replay sends requests without pauses, readers, worker messages or model work. It keeps the recorded groups, but a faster writer would form other groups.
 - Dropped indexes leave free pages that later inserts reuse. `layout` reports them.
@@ -143,6 +148,7 @@ Each replay deletes its database when it ends. The capture and the census never 
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | `The benchmark ended without a writer trace` | The benchmark failed, or the writer did not close | Read the error above the message and capture again |
+| `Expected 2` at `["version"]` | The capture predates the typed table digests | Capture again using this checkout |
 | `already exists` | A capture never replaces a file | Choose another path for `WRITE_SQL_CAPTURE` |
 | `The trace needs a second turn` | The capture has only the first turn of a thread | Capture with `--threads` and at least `--turns 1` |
 | `The capture asked for` | The recorded workload ended early | Check thread count and successful turn endings before repeating the capture |

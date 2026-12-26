@@ -1,7 +1,8 @@
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 import { Rpc } from 'effect/rpc'
 
 import { ThreadId } from './ids.ts'
+import { PullRequestTarget } from './pull-request.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
 export const BackgroundCompletion = Schema.Literals(['silent', 'notify', 'resume'])
@@ -17,12 +18,13 @@ export const CommandSummary = Schema.Struct({
   finishedAt: Schema.optionalKey(Schema.Natural),
   exitCode: Schema.optionalKey(Schema.Int),
   watch: Schema.optionalKey(Schema.Literal(true)),
+  pullRequest: Schema.optionalKey(PullRequestTarget),
 })
 
 export type CommandSummary = typeof CommandSummary.Type
 
 export const BackgroundCommand = Schema.Struct({
-  ...CommandSummary.fields,
+  ...Struct.omit(CommandSummary.fields, ['pullRequest']),
   command: Schema.NonEmptyString,
   diagnostic: Schema.optionalKey(Schema.String),
   lastLine: Schema.String,

@@ -39,7 +39,7 @@ export type StatementStep = {
 export type TraceStep = AppendStep | StatementStep
 
 const Manifest = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   id: Schema.String,
   bun: Schema.String,
   sqlite: Schema.String,
@@ -72,7 +72,7 @@ const writeTrace = (path: string, { start, steps, tables }: Capture) => {
   const body = serialize(steps, { binaryType: 'nodebuffer' })
 
   const manifest = Schema.encodeSync(manifestJson)({
-    version: 1,
+    version: 2,
     id: traceId(start, body),
     bun: Bun.version,
     sqlite: db.query<{ id: string }, []>('SELECT sqlite_source_id() AS id').get()?.id ?? '',
@@ -93,7 +93,10 @@ type Capture = Pick<WriterTrace, 'start' | 'steps'> & {
   readonly tables: Readonly<Record<string, string>>
 }
 
-export const saveTrace = Effect.fnUntraced(function* (path: string, capture: Capture) {
+export const publishStaged = Effect.fnUntraced(function* <E, R>(
+  path: string,
+  write: (staged: string) => Effect.Effect<boolean, E, R>,
+) {
   const fs = yield* FileSystem.FileSystem
 
   const directory = yield* fs.makeTempDirectoryScoped({
@@ -102,11 +105,25 @@ export const saveTrace = Effect.fnUntraced(function* (path: string, capture: Cap
   })
 
   const staged = join(directory, 'trace.sqlite')
+  const complete = yield* write(staged)
 
-  writeTrace(staged, capture)
+  if (complete) {
+    yield* fs.chmod(staged, 0o600)
 
-  yield* fs.link(staged, path)
+    yield* fs.link(staged, path)
+  }
+
+  return complete
 }, Effect.scoped)
+
+export const saveTrace = (path: string, capture: Capture) =>
+  publishStaged(path, (staged) =>
+    Effect.sync(() => {
+      writeTrace(staged, capture)
+
+      return true
+    }),
+  )
 
 export const loadTrace = (path: string): WriterTrace => {
   using db = new Database(path, { readonly: true })
@@ -139,10 +156,33 @@ export const openImage = (image: Uint8Array) => {
   return Database.deserialize(copy)
 }
 
-const rowText = (row: ReadonlyArray<unknown>) =>
-  JSON.stringify(row, (_, value: unknown) =>
-    Predicate.isUint8Array(value) ? { blob: Bun.hash.xxHash64(value).toString() } : value,
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`
+
+const typedColumn = (name: string) => {
+  const column = quoted(name)
+
+  return `typeof(${column}), CASE typeof(${column}) WHEN 'text' THEN CAST(${column} AS BLOB) ELSE ${column} END`
+}
+
+const valueText = (value: unknown) => {
+  if (Predicate.isUint8Array(value)) {
+    return Bun.CryptoHasher.hash('sha256', value, 'base64')
+  }
+
+  return Object.is(value, -0) ? '-0' : String(value)
+}
+
+const tableRows = (db: Database, name: string) => {
+  const { columnNames } = db.prepare(`SELECT * FROM ${quoted(name)}`)
+
+  const statement = db.prepare(
+    `SELECT ${columnNames.map(typedColumn).join(', ')} FROM ${quoted(name)}`,
   )
+
+  statement.safeIntegers(true)
+
+  return statement.values().map((row) => JSON.stringify(row.map(valueText)))
+}
 
 export const tableDigests = (db: Database) => {
   const tables = db
@@ -155,9 +195,7 @@ export const tableDigests = (db: Database) => {
     tables.map(({ name }) => {
       const hash = new Bun.CryptoHasher('sha256')
 
-      const rows = db.prepare(`SELECT * FROM "${name}"`).values().map(rowText)
-
-      for (const row of rows.toSorted()) {
+      for (const row of tableRows(db, name).toSorted()) {
         hash.update(row).update('\n')
       }
 

@@ -1,6 +1,6 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
-import type { WatchReport } from '@harness/contracts/thread-watch'
+import type { PullRequestReport, WatchReport } from '@harness/contracts/thread-watch'
 
 export type RetainedSessions = ReadonlyMap<RunId, ReadonlyArray<number>>
 
@@ -54,6 +54,36 @@ const watchLine = ({ id, name, exitCode, watch }: Report) => {
   return `#${id} ${JSON.stringify(name ?? 'Watch')}: ${watchResults[watch.result]}${exit}.`
 }
 
+const pullRequestEnds: Record<PullRequestReport['end'], string> = {
+  merged: 'it merged',
+  closed: 'it closed without merging',
+  leftQueue: 'it left the merge queue without merging',
+  blocked: 'it needs your work before it can go on',
+  checksPassed: 'every check of the head finished and none failed',
+  checksFailed: 'every check of the head finished and some failed',
+  timedOut: 'the timeout passed first',
+}
+
+const pullRequestLine = ({ id, watch }: Report) => {
+  if (!watch?.pullRequest) {
+    return ''
+  }
+
+  const { owner, name, number, until, end, head, status, failed, unreadable } = watch.pullRequest
+
+  const facts = [
+    `until ${until}`,
+    head === undefined ? 'no state was read' : `head ${head}`,
+    ...(status === undefined ? [] : [`status ${status}`]),
+    ...(failed === 0 ? [] : [`failed checks ${failed}`]),
+    ...(unreadable === undefined
+      ? []
+      : [`GitHub could not be read at the end (${unreadable}), so the state can be old`]),
+  ]
+
+  return `#${id} ${owner}/${name}#${number}: ${pullRequestEnds[end]} (${facts.join(', ')}).`
+}
+
 const backgroundNote = (reports: ReadonlyArray<Report>) =>
   [
     ...reportSection(
@@ -63,8 +93,13 @@ const backgroundNote = (reports: ReadonlyArray<Report>) =>
     ),
     ...reportSection(
       'A watch ended. To read the last output of its check, use watch with action "output" and the ID.',
-      reports.filter(({ watch }) => watch),
+      reports.filter(({ watch }) => watch && !watch.pullRequest),
       watchLine,
+    ),
+    ...reportSection(
+      'The watch of a pull request ended. To read the names of failed checks, use watch with action "output" and the ID.',
+      reports.filter(({ watch }) => watch?.pullRequest),
+      pullRequestLine,
     ),
     ...reportSection(
       'Harness lost background work that you waited for. Its outcome is unknown.',

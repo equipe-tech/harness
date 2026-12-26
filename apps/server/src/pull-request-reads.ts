@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type {
   PullRequest,
   PullRequestHold,
+  PullRequestLayer,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -18,7 +19,15 @@ import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-reque
 import type { ReadState } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
-import { branchKey, readTargets } from './pull-request-targets.ts'
+import {
+  awaitedTarget,
+  branchKey,
+  combinedTarget,
+  commandKeys,
+  readTargets,
+  tracksBranch,
+  withSoon,
+} from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
@@ -34,22 +43,10 @@ type Sources = {
   readonly claims: (checkout: ThreadCheckout) => boolean
 }
 
-const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
-
 const unasked: ReadonlySet<string> = new Set()
 
-const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
-  const { archivedAt, coordinator, head } = checkout
-
-  return (
-    archivedAt === null &&
-    coordinator === null &&
-    head?.headBranch === branch &&
-    !head.onDefault &&
-    head.repository !== null &&
-    repositoryKey(head.repository) === state.key
-  )
-}
+const sameChecks = (layer: PullRequestLayer, { checks, head }: PullRequest) =>
+  layer.checks === checks && layer.head === head
 
 export const makePullRequestReads = Effect.fnUntraced(function* ({
   store,
@@ -65,6 +62,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const requests = new Map<string, 'Auto'>()
   const mergeTimes = new Set<string>()
   const floors = new Map<string, number>()
+  const partial = new Set<string>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
   const lapses = new Set<number>()
@@ -94,24 +92,12 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         merge.number === number,
     )
 
-  const combined = (
-    target: ReadTarget,
-    watched: boolean,
-    other: ReadTarget | undefined,
-  ): ReadTarget => {
-    const { facts } = target
-    const known = other?.facts ?? unknown
-
-    return {
-      ...target,
-      facts: {
-        watched: watched || known.watched,
-        urgent: merging(target) || facts.urgent || known.urgent,
-        activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
-        ended: facts.ended && known.ended,
-      },
-    }
-  }
+  const awaited = () =>
+    Array.from(audience.awaited(), ({ thread, owner, name, number }) => ({
+      ...repositories.canonical({ owner, name }),
+      number,
+      thread,
+    }))
 
   const targets = () => {
     const found = new Map<string, ReadTarget>()
@@ -120,8 +106,14 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       const watched = audience.watched().has(checkout.id)
 
       for (const target of readTargets(checkout, store)) {
-        found.set(target.key, combined(target, watched, found.get(target.key)))
+        const { key } = target
+
+        found.set(key, combinedTarget(target, found.get(key), { watched, urgent: merging(target) }))
       }
+    }
+
+    for (const target of awaited()) {
+      found.set(pullRequestKey(target), awaitedTarget(target))
     }
 
     return [...found.values()]
@@ -165,6 +157,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
       floors.set(key, Math.max(epoch, floors.get(key) ?? 0))
 
+      partial.delete(key)
+
       readAt.set(key, yield* Clock.currentTimeMillis)
 
       return true
@@ -183,18 +177,20 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           continue
         }
 
-        const sameChecks = layer.checks === saved.checks
+        const unchanged = sameChecks(layer, saved)
 
         yield* store.observe({
           ...saved,
           ...layer,
-          checkRuns: sameChecks ? saved.checkRuns : [],
+          checkRuns: unchanged ? saved.checkRuns : [],
           observedAt,
         })
 
         floors.set(key, epoch)
 
-        if (!sameChecks) {
+        partial.add(key)
+
+        if (!unchanged) {
           requests.getOrInsert(key, 'Auto')
         }
       }
@@ -299,7 +295,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   ) {
     state.backoff = settled
 
-    state.canonical = result.repository
+    repositories.renamed(state, result.repository)
 
     state.defaultBranch = result.defaultBranch
 
@@ -383,9 +379,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           return yield* new PullRequestHostFailure({ hold: held })
         }
 
-        const selected = mine.filter(
-          (target) =>
-            due.has(target) || readSoon(target.facts, readState(target, asked), connected, now),
+        const selected = withSoon(mine, due, (target) =>
+          readSoon(target.facts, readState(target, asked), connected, now),
         )
 
         for (const { key } of selected) {
@@ -451,8 +446,9 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     merges,
     failed,
     limit: limited,
-    lookup: (state: Repository, number: number) =>
-      state.lock.withPermit(observe(state, { branches: [], numbers: [number] })),
+    partial: (target: PullRequestTarget) => partial.has(pullRequestKey(target)),
+    lookup: (state: Repository, query: ObserveQuery) =>
+      state.lock.withPermit(observe(state, query)),
     discover: (state: Repository) =>
       state.lock.withPermit(
         observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
@@ -460,10 +456,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     record,
     noticed,
     want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
-      for (const { key, facts } of readTargets(checkout, store)) {
-        if (reach !== 'OpenInProject' || !facts.ended) {
-          requests.getOrInsert(key, 'Auto')
-        }
+      for (const key of commandKeys(checkout, store, awaited(), reach)) {
+        requests.getOrInsert(key, 'Auto')
       }
     },
     requestMergeTime: (id: ThreadId) => {

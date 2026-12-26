@@ -71,6 +71,9 @@ const BackgroundOutput = Schema.Union([
   ),
 ])
 
+const stoppedByRequest = ({ status, diagnostic }: BackgroundCommand) =>
+  status === 'stopped' || (status === 'stopping' && diagnostic === undefined)
+
 const toOutput = (result: CommandResult): typeof CommandOutput.Type => ({
   wall_time_seconds: result.wallTimeSeconds,
   original_token_count: result.originalTokenCount,
@@ -157,7 +160,7 @@ const writeTool = compileTool({
 const backgroundCommandTool = compileTool({
   name: 'background_command',
   description:
-    'Run across turns without stdin. Timeout in seconds. Default notify, which does not wake you. For CI, deploys, and other long waits, a coordinator sets completion resume and a timeout, then ends its turn. Harness then wakes it on exit, but not if the command is stopped or a later run fails or is cancelled. Workers cannot use resume. Output snapshots the last 50 KiB/2000 lines.',
+    'Run across turns without stdin. Timeout in seconds. Default notify, which does not wake you. For deploys and other long waits, a coordinator sets completion resume and a timeout, then ends its turn. Harness then wakes it on exit, but not if the command is stopped or a later run fails or is cancelled. Workers cannot use resume. Output snapshots the last 50 KiB/2000 lines.',
   inputSchema: BackgroundInput,
   outputSchema: BackgroundOutput,
   lockMode: ({ action }) => (action === 'start' || action === 'stop' ? 'exclusive' : 'none'),
@@ -221,6 +224,15 @@ export const makeCommandTools = Effect.gen(function* () {
 
   const background = sessions.background
 
+  const forgetWait = (threadId: ThreadId, id: number) =>
+    store
+      .acknowledgeWait(threadId, id)
+      .pipe(
+        Effect.mapError(
+          () => new ToolFailure({ message: 'Could not record that the wait ended.' }),
+        ),
+      )
+
   const hasBackgroundExit = Effect.fnUntraced(function* (threadId: ThreadId, id: number) {
     if (background.exits.get(threadId)?.has(id)) {
       return true
@@ -281,7 +293,13 @@ export const makeCommandTools = Effect.gen(function* () {
         const unknown = new ToolFailure({ message: `Unknown background command ID ${id}.` })
 
         if (args.action === 'stop') {
-          return background.stop(threadId, id) ?? (yield* unknown)
+          const command = background.stop(threadId, id) ?? (yield* unknown)
+
+          if (stoppedByRequest(command)) {
+            yield* forgetWait(threadId, id)
+          }
+
+          return command
         }
 
         const command = background.list(threadId).find((entry) => entry.id === id)
@@ -298,13 +316,7 @@ export const makeCommandTools = Effect.gen(function* () {
         }
 
         if (command.finishedAt !== undefined) {
-          yield* store
-            .acknowledgeWait(threadId, id)
-            .pipe(
-              Effect.mapError(
-                () => new ToolFailure({ message: 'Could not record that the result was read.' }),
-              ),
-            )
+          yield* forgetWait(threadId, id)
 
           background.acknowledge(threadId, id)
         }

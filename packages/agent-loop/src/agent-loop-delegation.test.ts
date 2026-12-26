@@ -42,7 +42,7 @@ const sample = testTool('sample', { lockMode: 'none', run: () => Effect.succeed(
 const withDelegation = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
-) => runWithDelegation(provider, TaskDelegation.layer(2), program, [sample])
+) => runWithDelegation(provider, TaskDelegation.layer(Effect.succeed(2)), program, [sample])
 
 test('parks the run for delegated tasks and continues it with each worker result', async () => {
   const provider = scriptedProvider([

@@ -13,17 +13,26 @@ const insertMs = {
 }
 
 const runs = balancedBlocks()
+const workload = { groups: 2, events: 3, writer_statements: 1 }
+const twice = { count: 2, total_ms: 4 }
+const once = { count: 1, total_ms: 2 }
 
 const lines = runs.map(({ block, position, arm }) => {
   const phase = {
     measures: {
+      append: twice,
+      begin: twice,
+      encode: twice,
+      transaction: twice,
+      commit: twice,
+      statement: once,
       insert: {
-        count: 1,
+        count: 2,
         total_ms: insertMs[arm] + block * 1000 + (arm === 'neither' ? block : 0),
       },
     },
-    inserts: { attempted: 1, failed: 0, skipped: 0 },
-    wal_frames: null,
+    inserts: { attempted: 2, failed: 0, skipped: 1 },
+    wal_frames: 80,
   }
 
   return {
@@ -31,12 +40,12 @@ const lines = runs.map(({ block, position, arm }) => {
     arm,
     block,
     position,
-    settings: {},
+    settings: { probe: 'statements', checkpoint: 'split' },
     volume: { directory: '/tmp', device: '1' },
     rollback: null,
     engine: {},
     pragmas: {},
-    workload: {},
+    workload: { cold: workload, warm: workload },
     phases: { cold: phase, warm: phase },
     equivalence: { divergent_tables: arm === 'neither' ? ['projection'] : [] },
   }
@@ -84,6 +93,74 @@ test('a missing run or a second trace stops the summary', () => {
   ).toThrow('mix traces')
 })
 
+test.each(['append', 'begin', 'encode', 'transaction', 'commit', 'insert'])(
+  'one missing warm %s timing stops the paired contrast',
+  (key) => {
+    const lost = lines.map((line, i) => {
+      const { warm } = line.phases
+      const measures = { ...warm.measures, [key]: undefined }
+
+      return i === 1 ? { ...line, phases: { ...line.phases, warm: { ...warm, measures } } } : line
+    })
+
+    expect(() => summarizeRuns(text(lost))).toThrow(`warm ${key}`)
+  },
+)
+
+test('a uniform shortfall still fails against the recorded cold writer workload', () => {
+  const short = lines.map((line) => ({
+    ...line,
+    workload: { cold: { ...workload, writer_statements: 2 }, warm: workload },
+  }))
+
+  expect(() => summarizeRuns(text(short))).toThrow('cold statement')
+})
+
+test.each([
+  { lost: 'insert totals', inserts: null },
+  { lost: 'skipped events', inserts: { attempted: 2, failed: 0, skipped: 0 } },
+])('the statement probe rejects missing $lost against the recorded event count', ({ inserts }) => {
+  const incomplete = lines.map((line) => ({
+    ...line,
+    phases: { ...line.phases, cold: { ...line.phases.cold, inserts } },
+  }))
+
+  expect(() => summarizeRuns(text(incomplete))).toThrow('cold insert workload')
+})
+
+test('split checkpoints contribute zero in arms that did not reach the threshold', () => {
+  const mixed = lines.map((line) => {
+    const { warm } = line.phases
+    const measured = { ...warm, wal_frames: 1101, measures: { ...warm.measures, checkpoint: once } }
+
+    return line.arm === 'product' ? { ...line, phases: { ...line.phases, warm: measured } } : line
+  })
+
+  expect(summarizeRuns(text(mixed)).warm.total_ms.checkpoint?.contrasts.noise).toMatchObject({
+    median: -2,
+    blocks_above_zero: 0,
+  })
+})
+
+test('transaction probes need no statement samples or transaction for a preflight rejection', () => {
+  const work = { ...workload, writer_statements: 0 }
+
+  const phase = {
+    measures: { append: twice, begin: once, encode: once, transaction: once },
+    wal_frames: null,
+    inserts: null,
+  }
+
+  const coarse = lines.map((line) => ({
+    ...line,
+    settings: { probe: 'transaction', checkpoint: 'auto' },
+    workload: { cold: work, warm: work },
+    phases: { cold: phase, warm: phase },
+  }))
+
+  expect(summarizeRuns(text(coarse)).warm.total_ms.transaction?.arms.product).toBe(2)
+})
+
 test('an identical path on a different storage device invalidates the block', () => {
   const mixed = lines.map((line, i) =>
     i === 0 ? { ...line, volume: { ...line.volume, device: '2' } } : line,
@@ -95,7 +172,7 @@ test('an identical path on a different storage device invalidates the block', ()
 test('rollback samples stay separate from normal replay and cannot disappear from one arm', () => {
   const injected = lines.map((line) => ({
     ...line,
-    settings: { rollbacks: 1 },
+    settings: { ...line.settings, rollbacks: 1 },
     rollback: {
       groups: 1,
       members: 2,

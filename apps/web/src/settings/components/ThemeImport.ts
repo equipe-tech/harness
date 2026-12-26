@@ -7,6 +7,7 @@ import { inputClass } from '#components/Input'
 
 import { ColorMode, ColorTheme } from '../theme-colors.ts'
 import { parseThemeFile } from '../theme-file.ts'
+import { themeFileError } from '../zoes-theme.ts'
 
 const limit = 256 * 1024
 
@@ -86,7 +87,7 @@ export const ThemeImport = Html.component({
       const imported = parseThemeFile($.model.text)
 
       return imported === null
-        ? $.evolve({ error: 'Check the JSON format and color values.' })
+        ? $.evolve({ error: themeFileError($.model.text) })
         : $.emit({ _tag: 'Reviewed', ...imported })
     },
     ClickedCancel: ($) => $.emit({ _tag: 'Cancelled' }),
@@ -96,9 +97,7 @@ export const ThemeImport = Html.component({
       h.div.class('dialog-body').children(
         h.p
           .class('dialog-description')
-          .children(
-            'Choose a Harness, T3 Code or VS Code JSON file, or paste it below. Only colors are imported.',
-          ),
+          .children('Choose a Harness, Zoes, T3 Code or VS Code theme, or paste its JSON below.'),
         h.label.class(buttonClass({ variant: 'secondary' })).children(
           'Choose file',
           h.input

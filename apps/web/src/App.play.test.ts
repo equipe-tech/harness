@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test'
 
-import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type {
+  BackgroundCommand,
+  BackgroundLog,
+  CommandSummary,
+} from '@harness/contracts/background-command'
 import type { InputId } from '@harness/contracts/ids'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { AttachmentUpload, InputAttachment } from '@harness/contracts/input-attachment'
@@ -63,6 +67,7 @@ const requests = workspaceRequests(
   'GetThreadAlertPreviews',
   'GetThreadRules',
   'GetThread',
+  'GetThreadGitHubRemote',
   'GetProviderUsage',
   'GetNewChat',
   'GetProjectCheckout',
@@ -147,6 +152,7 @@ const app = (
         GetThreadRules: () =>
           Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
         GetThread: () => Effect.succeed(snapshot),
+        GetThreadGitHubRemote: () => Effect.succeed({ owner: 'acme', name: 'widgets' }),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
         MarkThreadRead: markRead,
         MarkThreadUnread: (request) => markUnread?.(request) ?? Effect.void,
@@ -401,6 +407,42 @@ test('opens commands from Overview in a closable tab without enabling deletion i
 
     yield* play.expect(HtmlLocator.role('region', { name: 'All workers' })).toExist()
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('links the pull request of a watch in the tray and in the open panel at once', async () => {
+  const watch: CommandSummary = {
+    id: 51,
+    name: '#215 checks',
+    completion: 'resume',
+    status: 'running',
+    startedAt: 0,
+    watch: true,
+    pullRequest: { owner: 'acme', name: 'widgets', number: 215 },
+  }
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        background: {
+          commands: () => liveValue([watch]),
+          log: () => Stream.make({ output: 'acme/widgets#215', truncated: false }),
+        },
+      }),
+      { selected: id },
+    )
+
+    const link = HtmlLocator.role('link', { name: /#215/u })
+
+    yield* play.click(commandBadge)
+
+    yield* play.click(commandButton('View log for #215 checks (#51)'))
+
+    yield* play.expect(link).toHaveCount(2)
+
+    yield* play
+      .expect(Locator.inside(dock, link))
+      .toHaveAttribute('href', 'https://github.com/acme/widgets/pull/215')
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('stays in Overview after the open command disappears and returns', async () => {

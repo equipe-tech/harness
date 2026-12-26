@@ -2,12 +2,14 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { savedWaits } from '@harness/agent-loop/background-waits'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Fiber, FileSystem } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { recordRunEnd } from '../../../../packages/agent-loop/src/run-end.ts'
 import { turnCommits } from '../thread-history-workload.ts'
 import { recordedWorker } from './recorded-worker.ts'
 import type { Arm } from './thread-event-schema.ts'
@@ -47,7 +49,7 @@ const schemaCookie = (sql: SqlClient.SqlClient) =>
     ([row]) => row?.schema ?? 0,
   )
 
-const recordTurns = (filename: string, output: string) => {
+const recordTurns = (filename: string, output: string, finalCheckpoint = false) => {
   const Recorded = recordedWorker(output)
 
   return Effect.gen(function* () {
@@ -68,6 +70,10 @@ const recordTurns = (filename: string, output: string) => {
       )
 
     const { sql } = database.writer
+
+    if (finalCheckpoint) {
+      yield* sql`CREATE TABLE scratch (body BLOB)`
+    }
 
     yield* sql`CREATE UNIQUE INDEX refuse_repeat ON thread_events (thread_id, recorded_at)
       WHERE instr(payload, 'refused-run') > 0`
@@ -119,6 +125,67 @@ const recordTurns = (filename: string, output: string) => {
         [`binding-${index}`, value],
       )
     }
+
+    if (finalCheckpoint) {
+      yield* sql`INSERT INTO scratch VALUES (zeroblob(1100 * 4096))`
+    }
+  }).pipe(
+    Effect.provide(ThreadStore.sqlite(filename)),
+    Effect.provide(threadDatabaseWorkers(filename, (url) => new Recorded(url))),
+  )
+}
+
+const waitingRun = RunId.make('waiting')
+
+const openedWait = (id: number) =>
+  ({
+    _tag: 'CommandSessionOpened',
+    runId: waitingRun,
+    sessionId: id,
+    background: {
+      id,
+      name: 'Deploy',
+      command: 'true',
+      completion: 'resume',
+      status: 'running',
+      startedAt: 1,
+      lastLine: '',
+    },
+  }) as const
+
+const recordReleasedWait = (filename: string, output: string) => {
+  const Recorded = recordedWorker(output)
+  const thread = ThreadId.make('waits')
+
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const database = yield* serverDatabase(filename)
+
+    if (database === undefined) {
+      return yield* Effect.die('Expected a shared writer')
+    }
+
+    yield* recordRunEnd(store, thread, RunId.make('cold'), [])
+
+    yield* store.appendBatch(thread, [openedWait(1), openedWait(2)])
+
+    let released = false
+
+    const racing = ThreadStore.of({
+      ...store,
+      backgroundWaits: (id) =>
+        Effect.tap(store.backgroundWaits(id), () => {
+          const ids = released ? [] : [1]
+
+          released = true
+
+          return savedWaits(database.writer.sql).release(id, ids).pipe(Effect.orDie)
+        }),
+    })
+
+    yield* recordRunEnd(racing, thread, waitingRun, [], undefined, [
+      { _tag: 'ProviderAccountChanged', runId: waitingRun },
+    ])
   }).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new Recorded(url))),
@@ -157,18 +224,27 @@ const withRequestedTurns = (recorded: WriterTrace, turns: string): WriterTrace =
   manifest: { ...recorded.manifest, arguments: ['--threads', '2', '--turns', turns] },
 })
 
-let trace: WriterTrace
-
-beforeAll(async () => {
-  trace = await inDirectory((directory) =>
+const capture = (record: typeof recordTurns) =>
+  inDirectory((directory) =>
     Effect.gen(function* () {
       const output = join(directory, 'writer.trace')
 
-      yield* recordTurns(join(directory, 'threads.sqlite'), output)
+      yield* record(join(directory, 'threads.sqlite'), output)
 
       return loadTrace(output)
     }),
   )
+
+let trace: WriterTrace
+let retried: WriterTrace
+let checkpoint: WriterTrace
+
+beforeAll(async () => {
+  trace = await capture(recordTurns)
+
+  retried = await capture(recordReleasedWait)
+
+  checkpoint = await capture((filename, output) => recordTurns(filename, output, true))
 }, 35_000)
 
 test('a replay of recorded writer requests rebuilds every table and rolls back only its probe', async () => {
@@ -182,6 +258,21 @@ test('a replay of recorded writer requests rebuilds every table and rolls back o
     largest_group: 2,
     writer_statements: 9,
   })
+})
+
+test('a final writer statement records its committed frames and split checkpoint', async () => {
+  expect(checkpoint.steps.at(-1)).toMatchObject({
+    _tag: 'Query',
+    text: 'INSERT INTO scratch VALUES (zeroblob(1100 * 4096))',
+    failed: false,
+  })
+
+  const { phases, equivalence } = await replay(checkpoint, 'product', 0)
+
+  expect(equivalence).toEqual({ divergent_tables: [], statements_differ: 0 })
+  expect(phases.cold.measures).not.toHaveProperty('checkpoint')
+  expect(phases.warm.measures.checkpoint?.count).toBe(1)
+  expect(phases.warm.wal_frames).toBeGreaterThan(1100)
 })
 
 test('insert timing covers failed attempts and leaves out inserts the writer skipped', async () => {
@@ -253,4 +344,25 @@ test('a capture that ended before its requested turns cannot be replayed', async
   await expect(replay(withRequestedTurns(trace, '2'), 'product')).rejects.toThrow(
     'asked for 3 turns on 2 threads',
   )
+})
+
+test('a run end retried after a wait was released replays its guards as one completed turn', async () => {
+  expect(retried.steps.slice(-2)).toMatchObject([
+    { group: [{ unless: { waits: [1, 2] } }], outcomes: [{ _tag: 'Superseded' }] },
+    {
+      group: [{ unless: { waits: [2] } }],
+      outcomes: [{ _tag: 'Committed', receipts: [{ sequence: 4 }, { sequence: 5 }] }],
+    },
+  ])
+
+  const { equivalence, phases } = await replay(
+    { ...retried, manifest: { ...retried.manifest, arguments: ['--turns', '2'] } },
+    'product',
+  )
+
+  expect(equivalence).toEqual({ divergent_tables: [], statements_differ: 0 })
+
+  expect(phases.warm.inserts).toEqual({ attempted: 4, failed: 0, skipped: 2 })
+
+  expect(phases.warm.measures.auxiliary?.count).toBe(2)
 })

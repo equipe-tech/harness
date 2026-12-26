@@ -122,6 +122,19 @@ const prepare = async (home: string) => {
 
 type Prepared = Awaited<ReturnType<typeof prepare>>
 
+const nextReply = async (messages: ReturnType<typeof launchRuntime>['messages']) =>
+  readReply((await within(() => messages.next())).value)
+
+const settledReply = async (messages: ReturnType<typeof launchRuntime>['messages']) => {
+  let reply = await nextReply(messages)
+
+  while ('updating' in reply) {
+    reply = await nextReply(messages)
+  }
+
+  return reply
+}
+
 const runDesktop = async ({ database, resources }: Prepared, updating: boolean) => {
   let forced = false
 
@@ -141,7 +154,7 @@ const runDesktop = async ({ database, resources }: Prepared, updating: boolean) 
 
     runtime.request('connect')
 
-    const reply = readReply((await within(() => runtime.messages.next())).value)
+    const reply = await (updating ? nextReply : settledReply)(runtime.messages)
 
     if (updating) {
       await updateHeld(database)

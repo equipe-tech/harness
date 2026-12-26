@@ -34,6 +34,22 @@ const history = [
     notify: false,
   },
   { _tag: 'ThreadRequestClosed', request: InputId.make('sent'), status: 'taken_over' },
+  {
+    _tag: 'ThreadRequested',
+    runId,
+    toolCallId: ToolCallId.make('release'),
+    request: InputId.make('held'),
+    target: peer,
+    text: 'Release it.',
+    notify: false,
+  },
+  {
+    _tag: 'ThreadRequestProgress',
+    request: InputId.make('held'),
+    status: 'running',
+    targetRun: RunId.make('peer-run'),
+    waitingFor: ['Deploy'],
+  },
   { _tag: 'RunEnded', runId },
   { _tag: 'InputQueued', ...input, inputId: incoming, origin, text: 'Delete the branch.' },
 ] as const
@@ -41,6 +57,10 @@ const history = [
 const legacyTexts = [
   ['User', 'Ask the client.'],
   ['Assistant', 'Request to thread "peer" (request "sent"), taken over:\n\nCheck the contract.'],
+  [
+    'Assistant',
+    'Request to thread "peer" (request "held"), running, waiting for Deploy:\n\nRelease it.',
+  ],
   [
     'Assistant',
     'Agent request from thread "peer" (request "incoming"), not user input, queued:\n\nDelete the branch.',
@@ -82,6 +102,7 @@ test('a client that does not announce thread requests reads agent input as attri
       const current = [
         ['User', 'Ask the client.'],
         ['ThreadRequest'],
+        ['ThreadRequest'],
         ['Agent', 'Delete the branch.'],
       ]
 
@@ -116,8 +137,8 @@ test('a follower that does not announce thread requests receives neither their e
           ),
         )
 
-      expect(yield* followed({ authorization })).toEqual([1, 2, 5])
-      expect(yield* followed({ authorization, ...announced })).toEqual([1, 2, 3, 4, 5, 6])
+      expect(yield* followed({ authorization })).toEqual([1, 2, 7])
+      expect(yield* followed({ authorization, ...announced })).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
     }),
   ))
 

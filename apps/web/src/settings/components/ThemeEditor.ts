@@ -6,6 +6,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 
+import { strongestInk } from '../rgb-color.ts'
 import {
   ColorMode,
   ColorRole,
@@ -78,12 +79,14 @@ const group: Record<ColorRole, string> = {
   textFaint: 'Text',
   input: 'Controls',
   placeholder: 'Controls',
-  focus: 'Controls',
-  accent: 'Controls',
-  accentForeground: 'Controls',
+  focus: 'Accent',
+  accent: 'Accent',
+  accentForeground: 'Accent',
+  action: 'Actions',
+  actionForeground: 'Actions',
   secondary: 'Controls',
   hover: 'Controls',
-  selection: 'Controls',
+  selection: 'Accent',
   messageSurface: 'Conversation',
   messageForeground: 'Conversation',
   codeBackground: 'Conversation',
@@ -116,6 +119,13 @@ const variant = (seed: ColorTheme, mode: ColorMode): typeof Variant.Type => ({
   overrides: Struct.pick(seed[mode], seed.overrides?.[mode] ?? []),
 })
 
+const applyOverrides = (palette: Palette, overrides: Partial<Palette>): Palette => ({
+  ...palette,
+  ...overrides,
+  ...(overrides.action &&
+    !overrides.actionForeground && { actionForeground: strongestInk(overrides.action) }),
+})
+
 const editColor = (model: Model, role: ColorRole, value: string): typeof Variant.Type => {
   const { mode, editing } = model
   const current = model.variants[mode]
@@ -129,7 +139,9 @@ const editColor = (model: Model, role: ColorRole, value: string): typeof Variant
   const palette = { ...current.palette, [role]: color }
 
   if (role !== 'canvas' && role !== 'accent') {
-    return { palette, unfinished, overrides: { ...current.overrides, [role]: color } }
+    const overrides = { ...current.overrides, [role]: color }
+
+    return { palette: applyOverrides(palette, overrides), unfinished, overrides }
   }
 
   const { overrides } = current
@@ -137,7 +149,7 @@ const editColor = (model: Model, role: ColorRole, value: string): typeof Variant
   return {
     palette:
       editing === 'simple'
-        ? { ...generatePalette(mode, palette.canvas, palette.accent), ...overrides }
+        ? applyOverrides(generatePalette(mode, palette.canvas, palette.accent), overrides)
         : palette,
     unfinished,
     overrides,
@@ -322,6 +334,7 @@ export const ThemeEditor = Html.component({
 
       const colors = {
         name: name.trim(),
+        ...($.props.seed.appearance && { appearance: $.props.seed.appearance }),
         light: variants.light.palette,
         dark: variants.dark.palette,
       }
@@ -348,7 +361,7 @@ export const ThemeEditor = Html.component({
             .value(model.name)
             .on('input', ({ value }) => ThemeEditorMessage.EditedName({ name: value }))
             .on('keydown', saveOnEnter, { preventDefault: true }),
-          modeSwitch(h, model.mode),
+          !h.props.seed.appearance && modeSwitch(h, model.mode),
         ),
         themeConversation(h, model.variants[model.mode].palette),
         hasLowContrast(model.variants[model.mode].palette) &&

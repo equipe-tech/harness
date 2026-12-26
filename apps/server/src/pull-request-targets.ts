@@ -1,10 +1,13 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import { activePullRequest } from '@harness/contracts/pull-request'
-import type { PullRequest } from '@harness/contracts/pull-request'
+import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 
 import { repositoryKey } from './checkout-refs.ts'
+import type { Awaited } from './pull-request-audience.ts'
+import type { Repository } from './pull-request-repositories.ts'
 import type { ReadFacts } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 import type { SavedPullRequests } from './thread-pull-requests.ts'
 
@@ -17,6 +20,59 @@ export type ReadTarget = {
 }
 
 export const branchKey = (repository: string, branch: string) => `${repository}|${branch}`
+
+const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
+
+export const combinedTarget = (
+  target: ReadTarget,
+  other: ReadTarget | undefined,
+  { watched, urgent }: Pick<ReadFacts, 'watched' | 'urgent'>,
+): ReadTarget => {
+  const { facts } = target
+  const known = other?.facts ?? unknown
+
+  return {
+    ...target,
+    facts: {
+      watched: watched || known.watched,
+      urgent: urgent || facts.urgent || known.urgent,
+      activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
+      ended: facts.ended && known.ended,
+    },
+  }
+}
+
+export const awaitedTarget = (target: PullRequestTarget): ReadTarget => ({
+  key: pullRequestKey(target),
+  repository: { owner: target.owner, name: target.name },
+  number: target.number,
+  facts: { ...unknown, awaited: true },
+})
+
+export const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
+  const { archivedAt, coordinator, head } = checkout
+
+  return (
+    archivedAt === null &&
+    coordinator === null &&
+    head?.headBranch === branch &&
+    !head.onDefault &&
+    head.repository !== null &&
+    repositoryKey(head.repository) === state.key
+  )
+}
+
+export const withSoon = (
+  targets: ReadonlyArray<ReadTarget>,
+  due: ReadonlySet<ReadTarget>,
+  soon: (target: ReadTarget) => boolean,
+) => {
+  const ordinary = [...due].some(({ facts }) => !facts.awaited)
+
+  return targets.filter(
+    (target) => due.has(target) || ((ordinary || target.facts.awaited) && soon(target)),
+  )
+}
 
 const checking = (pullRequest: PullRequest) =>
   pullRequest.checks === 'Pending' ||
@@ -86,5 +142,24 @@ export const readTargets = (
       branch: head.headBranch,
       facts: factsOf(checkout, known, ended),
     },
+  ]
+}
+
+export const commandKeys = (
+  checkout: ThreadCheckout,
+  saved: SavedPullRequests,
+  awaited: ReadonlyArray<Awaited>,
+  reach: RemoteCommand['reach'],
+) => {
+  const { id, head } = checkout
+  const repository = head?.repository && repositoryKey(head.repository)
+
+  return [
+    ...readTargets(checkout, saved).flatMap(({ key, facts }) =>
+      reach === 'OpenInProject' && facts.ended ? [] : [key],
+    ),
+    ...awaited.flatMap((target) =>
+      target.thread === id || repositoryKey(target) === repository ? [pullRequestKey(target)] : [],
+    ),
   ]
 }

@@ -5,7 +5,7 @@ import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { InputId } from '@harness/contracts/ids'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import type { WatchOutcome, WatchReport } from '@harness/contracts/thread-watch'
+import type { PullRequestReport, WatchOutcome, WatchReport } from '@harness/contracts/thread-watch'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 
 type Commands = Pick<CommandSessions['Service']['background'], 'pending' | 'list'>
@@ -133,13 +133,26 @@ const watchDiagnostics = {
   timedOut: 'The check did not succeed in time.',
 } satisfies Record<WatchReport['result'], string | undefined>
 
+const pullRequestDiagnostics = {
+  merged: undefined,
+  checksPassed: undefined,
+  checksFailed: 'Some checks failed.',
+  closed: 'The pull request closed without merging.',
+  leftQueue: 'The pull request left the merge queue without merging.',
+  blocked: 'The pull request needs changes before it can merge.',
+  timedOut: 'The pull request did not get there in time.',
+} satisfies Record<PullRequestReport['end'], string | undefined>
+
 const watchClosure = ({ id, name, runId, watch }: SavedWait): ReadonlyArray<ThreadEventData> => {
   if (!watch?.outcome) {
     return []
   }
 
-  const { result, exitCode, finishedAt } = watch.outcome
-  const diagnostic = watchDiagnostics[result]
+  const { result, exitCode, finishedAt, pullRequest } = watch.outcome
+
+  const diagnostic = pullRequest
+    ? pullRequestDiagnostics[pullRequest.end]
+    : watchDiagnostics[result]
 
   return [
     {
@@ -161,14 +174,14 @@ const watchClosure = ({ id, name, runId, watch }: SavedWait): ReadonlyArray<Thre
 
 const watchReport = (
   { id, name }: SavedWait,
-  { result, output, exitCode }: WatchOutcome,
+  { result, output, exitCode, pullRequest }: WatchOutcome,
 ): Reports => [
   {
     id,
     name,
     status: result === 'met' ? 'completed' : 'error',
     ...(exitCode !== undefined && { exitCode }),
-    watch: { result, output },
+    watch: { result, output, ...(pullRequest && { pullRequest }) },
   },
 ]
 

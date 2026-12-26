@@ -238,3 +238,51 @@ test('a failed group releases all still-queued lookups without removing a cancel
   expect(batches[0]).not.toHaveProperty('dispatched')
   expect(batches[0]?.members[1]).not.toHaveProperty('failedAt')
 })
+
+test('recording requires a new directory inside a private parent', async () => {
+  const checks = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const parent = yield* fs.makeTempDirectoryScoped()
+    const shared = join(parent, 'shared')
+    const existing = join(parent, 'existing')
+    const link = join(parent, 'link')
+
+    yield* fs.makeDirectory(existing)
+
+    yield* fs.makeDirectory(shared)
+
+    yield* fs.chmod(shared, 0o777)
+
+    yield* fs.symlink(existing, link)
+
+    const open = Effect.fnUntraced(function* (path: string) {
+      const { probe } = yield* staged
+      const env = { PHASE3A_RAW: path }
+
+      return yield* probe.open.pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        Effect.exit,
+        Effect.map(Exit.isSuccess),
+      )
+    })
+
+    const accepted = yield* Effect.forEach([link, existing, join(shared, 'run')], open)
+    const fresh = join(parent, 'fresh')
+
+    return {
+      accepted,
+      linkedFiles: yield* fs.readDirectory(existing),
+      fresh: yield* open(fresh),
+      directoryMode: (yield* fs.stat(fresh)).mode & 0o777,
+      markerMode: (yield* fs.stat(join(fresh, '.recording'))).mode & 0o777,
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(checks).toEqual({
+    accepted: [false, false, false],
+    linkedFiles: [],
+    fresh: true,
+    directoryMode: 0o700,
+    markerMode: 0o600,
+  })
+})

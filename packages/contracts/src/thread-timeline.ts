@@ -78,6 +78,7 @@ export const TimelineEntry = Schema.TaggedUnion({
       ThreadEventData.cases.ThreadRequestClosed.fields.status,
     ]),
     reason: ThreadEventData.cases.ThreadRequestClosed.fields.reason,
+    waitingFor: ThreadEventData.cases.ThreadRequestProgress.fields.waitingFor,
   },
   Message: {
     sequence: ThreadSequence,

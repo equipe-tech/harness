@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
-import { isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
-import { Config, Effect, FileSystem, Schema } from 'effect'
+import { Config, Effect, FileSystem, Option, Schema } from 'effect'
 
 import { makePoolProbe } from './pool-probe.ts'
 import { makeTurnProbe } from './turn-probe.ts'
@@ -40,15 +40,21 @@ const open = Effect.gen(function* () {
 
   const fs = yield* FileSystem.FileSystem
 
-  yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
+  const parent = yield* fs.realPath(dirname(directory))
+  const info = yield* fs.stat(parent)
+  const user = process.getuid?.()
 
-  if ((yield* fs.readDirectory(directory)).length) {
-    throw new Error('PHASE3A_RAW must be empty')
+  if (user === undefined || Option.getOrUndefined(info.uid) !== user || (info.mode & 0o077) !== 0) {
+    throw new Error('PHASE3A_RAW requires a private parent directory owned by the current user')
   }
 
-  yield* fs.writeFileString(join(directory, '.recording'), '', { flag: 'wx' })
+  const path = join(parent, basename(directory))
 
-  recording = config
+  yield* fs.makeDirectory(path, { mode: 0o700 })
+
+  yield* fs.writeFileString(join(path, '.recording'), '', { flag: 'wx', mode: 0o600 })
+
+  recording = { ...config, directory: path }
 })
 
 const durableRows = (database: string, seed: number) => {
@@ -93,7 +99,10 @@ const finish = Effect.fnUntraced(function* (database: string, seed: number) {
     ...snapshot,
   }
 
-  yield* fs.writeFileString(join(directory, 'main.json'), JSON.stringify(result), { flag: 'wx' })
+  yield* fs.writeFileString(join(directory, 'main.json'), JSON.stringify(result), {
+    flag: 'wx',
+    mode: 0o600,
+  })
 
   yield* fs.remove(join(directory, '.recording'))
 })

@@ -70,6 +70,30 @@ test('a refused member does not move the injected failure of the next members', 
   expect(db.query('SELECT count(*) FROM thread_events').values()).toEqual([[0]])
 })
 
+test('a committed member with a waits guard is not repeated', async () => {
+  using db = database()
+
+  const step = group([
+    { thread: 'guarded', count: 2, saved: true },
+    { thread: 'long', count: 3, saved: true },
+    { thread: 'short', count: 1, saved: true },
+  ])
+
+  const guarded: TraceStep =
+    step._tag === 'Append'
+      ? {
+          ...step,
+          group: step.group.map((write) =>
+            write.threadId === 'guarded'
+              ? { ...write, unless: { threadId: write.threadId, waits: [2] } }
+              : write,
+          ),
+        }
+      : step
+
+  expect(await probe(db, guarded)).toMatchObject({ groups: 1, members: 2, events: 4 })
+})
+
 test('a member that fails on its own cannot count as an injected rollback', async () => {
   using db = database()
 

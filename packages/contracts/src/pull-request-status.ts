@@ -70,17 +70,11 @@ const rules: ReadonlyArray<Rule> = [
   (facts) => lands(facts, ({ merge }) => merge === 'Unknown') && { kind: 'CheckingMerge' },
 ]
 
-export const pullRequestStatus = (facts: PullRequestFacts): PullRequestStatus => {
-  for (const rule of rules) {
-    const status = rule(facts)
+export const pullRequestStatuses = (facts: PullRequestFacts): ReadonlyArray<PullRequestStatus> =>
+  rules.flatMap((rule) => rule(facts) || [])
 
-    if (status !== false) {
-      return status
-    }
-  }
-
-  return { kind: 'Ready' }
-}
+export const pullRequestStatus = (facts: PullRequestFacts): PullRequestStatus =>
+  pullRequestStatuses(facts)[0] ?? { kind: 'Ready' }
 
 export const stackLayerStatus = (
   { stack, usesQueue }: Pick<PullRequest, 'stack' | 'usesQueue'>,

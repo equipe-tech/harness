@@ -39,6 +39,16 @@ test('reads at most every ten minutes without a client and never polls ended pul
   ]).toEqual([false, true, false, false, true])
 })
 
+test('reads for the watch of an agent every 30 seconds and after a command without a client', () => {
+  const offline = { connected: false }
+
+  expect([
+    dueAfter({ awaited: true }, 30_000 - 1, offline),
+    dueAfter({ awaited: true, ended: true }, 30_000, offline),
+    dueAfter({ awaited: true }, 1, { connected: false, request: 'Auto' }),
+  ]).toEqual([false, true, true])
+})
+
 test('retries a missing merge time every ten minutes without a client and never delays another request', () => {
   const ended = { ended: true }
 

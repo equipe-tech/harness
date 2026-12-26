@@ -76,7 +76,7 @@ When upgrading Effect, read the release notes, update the `repos.json` pin, and 
 - Run a check on its own, never through `| tail`, `| head` or `| grep`. A pipe replaces the exit code of the check with its own. The tool already limits long output.
 - Every push to a pull request starts CI and can start a new automated review. The work is not finished while either is pending. Wait for both, then fix or answer what they report. Do this after opening a pull request and after every later push, without being asked.
 - After pushing a fix for a review finding, reply on its thread with the commit that fixes it. The automated review does not approve while a finding has no answer.
-- To wait for CI, a coordinator runs `gh pr checks <number> --watch --fail-fast` through `background_command` with `completion: "resume"` and a timeout, then ends its turn. A worker with a shell waits with `write_stdin`. Never poll with `sleep`.
+- To wait for CI, a coordinator uses `watch` with `kind: "pullRequest"` and `until: "checks"`, then ends its turn. If its `watch` tool does not offer that kind, it runs `gh pr checks <number> --watch --fail-fast` through `background_command` with `completion: "resume"` and a timeout instead. A worker with a shell waits with `write_stdin`. Never poll with `sleep`.
 - Read CI failures with `gh run view <id> --log-failed`.
 - Report blocked or failed checks exactly. Never call them green.
 - Deploys, external publication, and production data operations require specific authorization.

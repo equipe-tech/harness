@@ -202,6 +202,9 @@ test('preserves older browser preferences and fills in missing settings', async 
 
   expect(preferences).toEqual({
     theme: 'Light',
+    accent: 'Theme',
+    windowOpacity: 85,
+    reduceMotion: 'System',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
     inAppNotifications: false,

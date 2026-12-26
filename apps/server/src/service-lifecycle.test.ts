@@ -9,6 +9,23 @@ import { manageService, needsServiceUpgrade } from './service-lifecycle.ts'
 import type { ServiceOperation } from './service-lifecycle.ts'
 import { userService } from './service-manager.ts'
 
+const agentLoop = join(import.meta.dir, '../../../packages/agent-loop/src')
+
+const serverFiles = {
+  'harness.js': join(import.meta.dir, '../../cli/src/main.ts'),
+  'database-worker.ts': join(agentLoop, 'database-worker.ts'),
+  'cell-worker.ts': join(agentLoop, 'cell-worker.ts'),
+}
+
+const bundleServer = (outdir: string) =>
+  Effect.promise(() =>
+    Promise.all(
+      Object.entries(serverFiles).map(([naming, entrypoint]) =>
+        Bun.build({ entrypoints: [entrypoint], outdir, target: 'bun', naming }),
+      ),
+    ),
+  )
+
 const lifecycle = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
@@ -16,7 +33,9 @@ const lifecycle = Effect.gen(function* () {
   const env = { HOME: home, HARNESS_DATABASE: database, HARNESS_PORT: '0', PATH: '/usr/bin:/bin' }
 
   const agent = userService('darwin', home, 123, database, home)
-  const entry = join(import.meta.dir, '../../cli/src/main.ts')
+  const entry = join(home, 'harness.js')
+
+  yield* bundleServer(home)
 
   const launch = () =>
     Bun.spawn({
@@ -146,11 +165,9 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
 
   const launched = (yield* manager.inspect).pid
 
-  const released = yield* run('restart').pipe(
-    Effect.timeoutOption('10 seconds'),
-    Effect.map(Option.isSome),
-  )
+  yield* run('restart')
 
+  const relaunched = child?.pid
   const installed = Option.getOrThrow(yield* readServerState(database))
 
   const mismatch = yield* manageService(
@@ -279,8 +296,8 @@ os.execve(args[0], args, agent['EnvironmentVariables'])`,
       outdated,
       current,
     },
-    released,
     launched,
+    relaunched,
     pending: pending._tag,
     sameRegistration: Option.getOrThrow(pendingFile.ino) === Option.getOrThrow(initialFile.ino),
     refusedUpgrade: changed._tag,
@@ -349,7 +366,8 @@ test('install reports a pending start without rewriting the registration or stop
 test('quitting during resume finishes the launch before releasing the lock for another restart', () => {
   expect(observed.launched).toBeGreaterThan(0)
   expect(observed.launched).not.toBe(observed.original)
-  expect(observed.released).toBe(true)
+  expect(observed.relaunched).toBeGreaterThan(0)
+  expect(observed.relaunched).not.toBe(observed.launched)
 })
 
 test('a new service PID without the approved build cannot complete an upgrade', () => {

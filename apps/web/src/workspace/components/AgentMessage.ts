@@ -8,6 +8,7 @@ import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
 import { requestOutcome } from '../request-outcome.ts'
+import { waitText } from '../thread-summary.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
@@ -41,6 +42,7 @@ type Exchange = {
   readonly thread: ThreadId | undefined
   readonly states: ReadonlyArray<State>
   readonly failure: string | undefined
+  readonly waits?: string | undefined
   readonly text: string
 }
 
@@ -63,14 +65,21 @@ const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
   }
 }
 
+const requestState = (entry: Request): State => {
+  const state = states[entry.status]
+
+  return { ...state, label: waitText(entry) ?? state.label }
+}
+
 const exchangeOf = (entry: AgentEntry): Exchange =>
   entry._tag === 'ThreadRequest'
     ? {
         kind: 'Request to',
         outbound: true,
         thread: entry.target,
-        states: [states[entry.status]],
+        states: [requestState(entry)],
         failure: entry.reason && requestFailureText(entry.reason),
+        waits: entry.waitingFor && `Waiting for ${entry.waitingFor.join(', ')}`,
         text: entry.text,
       }
     : receivedExchange(entry)
@@ -142,10 +151,11 @@ const requestDetail = <M>(
   sentAt: number | null,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const { thread, failure, text } = exchange
+  const { thread, failure, waits, text } = exchange
 
   return [
-    failure !== undefined && h.p.class('thread-request-failure').children(failure),
+    failure !== undefined && h.p.class('thread-request-note').children(failure),
+    waits !== undefined && h.p.class('thread-request-note').children(waits),
     text !== '' && requestText(h, sequence, exchange, owner, links),
     h.div.class('thread-request-actions').children(
       threadAction(h, thread, links),
@@ -202,7 +212,7 @@ export const agentMessage = <M>(
                 .key(label)
                 .class('thread-request-state')
                 .attr('role', 'status')
-                .children(threadStatus(h, glyph), label),
+                .children(threadStatus(h, glyph), h.span.class('truncate').children(label)),
             ),
             icon(h, expanded ? 'chevronUp' : 'chevronDown'),
           ),

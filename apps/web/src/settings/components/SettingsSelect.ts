@@ -1,3 +1,4 @@
+import { Array as Arr } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import type { makeSelect, SelectItem } from 'effect/ui/kit'
@@ -6,6 +7,8 @@ import { icon } from '#components/Icon'
 
 type Select<V extends string> = ReturnType<typeof makeSelect<V>>
 
+type SettingsOption<V extends string> = SelectItem<V> & { readonly group?: string }
+
 type SelectOptions<V extends string, M> = {
   readonly key: string
   readonly labelledBy: string
@@ -13,11 +16,16 @@ type SelectOptions<V extends string, M> = {
   readonly disabled?: boolean
   readonly open: boolean
   readonly value: V
-  readonly items: ReadonlyArray<SelectItem<V>>
+  readonly items: ReadonlyArray<SettingsOption<V>>
   readonly preview?: (value: V) => View.Content<M, never>
   readonly picked: (value: V) => M
   readonly changedOpen: (open: boolean) => M
 }
+
+const optionGroups = <V extends string>(
+  items: ReadonlyArray<SettingsOption<V>>,
+): ReadonlyArray<Arr.NonEmptyReadonlyArray<SettingsOption<V>>> =>
+  Arr.isReadonlyArrayNonEmpty(items) ? Arr.groupWith(items, (a, b) => a.group === b.group) : []
 
 export const settingsSelect = <V extends string, M>(
   h: Html.H<M>,
@@ -70,20 +78,35 @@ export const settingsSelect = <V extends string, M>(
           ),
         parts.positioner(h.div.class('menu-positioner')).children(
           parts.popup(h.div.class('menu settings-select-menu')).children(
-            items.map((item) =>
-              parts
-                .item({
-                  element: h.div.key(item.value).class('menu-item'),
-                  value: item.value,
-                })
-                .children(
-                  open && preview?.(item.value),
-                  parts.itemText(h.div.class('truncate')).children(item.label),
-                  parts
-                    .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
-                    ?.children(icon(h, 'check')),
-                ),
-            ),
+            optionGroups(items).flatMap((entries) => {
+              const group = entries[0].group
+
+              const options = entries.map((item) =>
+                parts
+                  .item({
+                    element: h.div.key(item.value).class('menu-item'),
+                    value: item.value,
+                  })
+                  .children(
+                    open && preview?.(item.value),
+                    parts.itemText(h.div.class('truncate')).children(item.label),
+                    parts
+                      .itemIndicator({ element: h.span.class('menu-check'), value: item.value })
+                      ?.children(icon(h, 'check')),
+                  ),
+              )
+
+              return group === undefined
+                ? options
+                : parts
+                    .group({ element: h.div.key('group-' + group), group })
+                    .children(
+                      parts
+                        .groupLabel({ element: h.div.class('menu-group-label'), group })
+                        .children(group),
+                      options,
+                    )
+            }),
           ),
         ),
       ),

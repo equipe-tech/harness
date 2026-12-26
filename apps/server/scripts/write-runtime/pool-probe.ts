@@ -4,6 +4,7 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from '../../../../packages/agent-loop/src/database-protocol.ts'
+import type { WriterOperation } from '../../../../packages/agent-loop/src/database-statements.ts'
 
 type Attempt = {
   id: number
@@ -11,6 +12,7 @@ type Attempt = {
   thread?: string
   turn?: number | undefined
   types?: Array<string>
+  guard?: 'waits' | 'coordination' | 'events'
   requestedRows?: boolean
   enqueued: number
   waiting: number
@@ -39,6 +41,7 @@ type Batch = {
 
 type Lease = {
   reader: boolean
+  writerOperation?: typeof WriterOperation.Service
   admission: number | undefined
   start: number
   acquired?: number
@@ -91,6 +94,12 @@ const identify = (item: Attempt, input: AppendWrite) => {
   )
 
   item.requestedRows = input.returnRows === true
+
+  const guard = input.unless
+
+  if (guard) {
+    item.guard = 'waits' in guard ? 'waits' : 'coordination' in guard ? 'coordination' : 'events'
+  }
 }
 
 const seal = (group: Batch, reason: NonNullable<Batch['close']>) => {
@@ -127,12 +136,16 @@ const recordReceipts = (
       throw new Error('Missing append result')
     }
 
-    item.reply = result._tag
-
     if (result._tag === 'Committed') {
+      if (result.receipts.length !== item.types?.length) {
+        throw new Error('Append receipt count mismatch')
+      }
+
       item.receipts = result.receipts.map(({ sequence, recordedAt }) => [sequence, recordedAt])
       item.rows = result.rows?.length ?? 0
     }
+
+    item.reply = result._tag
   }
 }
 
@@ -390,6 +403,16 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
     }
   }
 
+  const writerOperation = (owner: Ticket, operation: typeof WriterOperation.Service) => {
+    const trace = owner.lease === undefined ? undefined : leases[owner.lease]
+
+    if (!trace || trace.reader || trace.worker !== owner.id) {
+      throw new Error('Missing SQL writer lease')
+    }
+
+    trace.writerOperation = operation
+  }
+
   return {
     ticket,
     enqueue,
@@ -405,6 +428,7 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
     admission,
     lease,
     acquire,
+    writerOperation,
     release,
     poolSnapshot: () => ({
       workers: tickets.length,

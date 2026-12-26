@@ -20,7 +20,7 @@ Use this procedure to locate time spent in the [agent loop](read-the-server-trac
    cd "$work/tree"
    ```
 
-2. Set `PHASE3A_RAW` to a fresh absolute path for each invocation. The benchmark creates it if missing and refuses nonempty directories. Start with a smoke run. Explicitly set `--turns`; without it single-thread mode may run thousands of turns.
+2. Set `PHASE3A_RAW` to a new absolute path under a private directory you own, such as `$work` above. The benchmark requires a Unix user ID, creates the trace directory with mode 0700 and writes new files with mode 0600. It refuses existing destinations, even empty directories or symbolic links. Start with a smoke run. Explicitly set `--turns`; without it single-thread mode may run thousands of turns.
 
    ```sh
    PHASE3A_RAW="$work/source" bun apps/server/scripts/benchmark-agent-loop.ts \
@@ -64,7 +64,11 @@ The tabs are live server watchers, not browser tabs or paint timings. Check watc
 
 Require exit status zero, the expected benchmark phases, `main.json`, one `worker-N.json` for each worker from 1 through `main.workers` and no `.recording` marker. Compare request digests, event counts, seed and window before comparing timings. Keep evidence outside the repository.
 
-When a source hash changes, review the boundary and its anchors in [the stager](../../../apps/server/scripts/write-runtime.ts) and [the tap definitions](../../../apps/server/scripts/write-runtime/instrument.ts) before updating any fingerprint. Recheck clock order, joins, receipts and the control on both sides. Do not disable drift checks.
+On any drift, discard the partial tree. The staging command checks all boundaries and parses each transformed module before writing the manifest. Run it even if the focused tests pass.
+
+- [Transformed modules](../../../apps/server/scripts/write-runtime/instrument.ts) require the exact reviewed bytes and one occurrence of each anchor at its edit step. Review control flow and timing boundaries, not just matching text.
+- [Unmodified dependencies](../../../apps/server/scripts/write-runtime/reviewed-sources.ts) pin the TypeScript syntax, including imports, SQL, types and executable logic. The hash ignores positions, formatting trivia, two display-only protocol row aliases and names re-exported from other modules by the thread store. It retains the sources of those re-exports. The manifest still records the full source bytes by digest. Review the semantic diff and the pinned parser version before accepting a new review hash.
+- Recheck clock order, joins, receipts and a matching untouched control. Never bypass these checks or combine measurements from different revisions.
 
 ### Clock and identity
 
@@ -82,6 +86,8 @@ When a source hash changes, review the boundary and its anchors in [the stager](
 - `cancelledAt` means the member left before dispatch. An interrupted caller after dispatch has `interruptedAt` and waits for the shared reply before `joined`; keep any committed receipts. `failedAt` marks group failure for each remaining member. Do not infer a dispatch from a failed checkout.
 - Split a member's `enqueued..joined` into wait until batch `dispatched`, dispatch to `posted`, outbound IPC through `received`, worker queue through `started`, execution through `finished`, reply delivery through `ack` and caller resumption through `joined`. IPC includes serialization, scheduling and listener work. Reply and resumption gaps can include unrelated host fibers. They do not isolate transport or scheduler overhead. Do not add `posted..sent` again.
 - Separate reader and writer by `message.reader`. `lease` indexes `leases` with `start, acquired, released`; reader `admission` indexes `admissions` with priority, depth, available slots, start and admission or rejection. These waits overlap checkout, not extra time. `sql` contains pairs of text index into `texts` and first recognized fixture thread parameter or null. Worker `sqlSpans` times Query, Values and individual grouped Lookups, including binding and materialization. A thread match can include watcher traffic, so overlap does not imply that the turn waited for a read. Count Lookups once per message for round trips and once per member for statements. Other special requests have inclusive execution time, not a census of SQLite statements.
+- For SQL writes, `leases[message.lease].writerOperation` records the operation at checkout. `Observation` persists pull request state without invalidating resident history. It is not a thread append or an observer event. The field does not label reader or append checkouts.
+- A successful run now reads `background_waits` even when the result is empty. Include the read in query traffic, not history tail checks. With waits, the host member's `guard` is `waits` (other guards: `events`, `coordination`). The worker member's `guardSpan` measures the check, including the query. A changed set yields `Superseded`: no sequence lookup, insert or receipt. A fresh read and append are separate attempts. Count only the committed attempt toward turn coverage. Do not confuse a new attempt with a busy retry of `BEGIN IMMEDIATE`.
 - Worker appends expose `prepareSpan`, `begin..begun`, retry count `retried` when present, `commit..committed` and optional transaction `rollbackSpan`. Inside each member's `start..stop`, use `maxSequenceSpan` and `maxBefore` for the real SELECT, `insertSpans` for inserts including triggers, optional `cellSpan`, and `savepointSpan`, `releaseSpan`, `rollbackSpan` for executed savepoint operations. Missing operations are not samples of zero duration.
 - Count a transaction and IPC exchange only once by worker and ID. For per-thread coverage clip the relevant intervals to the chosen window, merge overlaps and subtract their union for time outside writes. Distinguish a caller's wait for a shared commit from worker busy time. Do not add inclusive parent and child times, or overlapping thread times as wall time.
 

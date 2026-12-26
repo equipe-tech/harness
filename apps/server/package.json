@@ -19,6 +19,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@babel/parser": "8.0.4",
     "@effect/sql-sqlite-bun": "catalog:"
   }
 }

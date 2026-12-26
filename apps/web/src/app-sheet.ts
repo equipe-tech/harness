@@ -19,6 +19,7 @@ import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
+import { glassEnabled } from './settings/window-appearance.ts'
 import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
@@ -348,6 +349,11 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
 
 const arrives = ({ arrival, inboxOpen }: AppModel) => arrival !== null && !inboxOpen
 
+export const usesGlass = ({ preferences, systemDark }: AppModel) =>
+  glassEnabled(preferences.theme.toLowerCase(), preferences.windowOpacity, systemDark ?? true)
+
+const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
+
 export const sheet = (
   h: H,
   workspace: WorkspaceResult,
@@ -368,7 +374,8 @@ export const sheet = (
   const current = thread.waiting ? undefined : detail
   const images = imageControls(workspace, current, state)
   const { background } = state.preferences
-  const image = state.backgroundImage
+
+  const image = threadWallpaper(state)
 
   const { area, overlay } = imageDropArea(h, h.main.class('sheet'), {
     images,

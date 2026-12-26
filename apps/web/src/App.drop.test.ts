@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
@@ -6,16 +6,10 @@ import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 const openPage = serveBrowserFixture(import.meta.resolve('./App.drop.fixture.ts'))
 const composer = "document.querySelector('[data-image-drop] [role=textbox]')"
 
-let page: Bun.WebView
-
-beforeAll(async () => {
-  page = await openPage({ width: 1200 })
-
-  await waitFor(page, composer, 30_000)
-}, 60_000)
-
 test('uploads a second heading drop while the first is pending and removes its thumbnail and chip', async () => {
-  expect(await waitFor(page, composer)).toBe(true)
+  const page = await openPage({ width: 1200 })
+
+  expect(await waitFor(page, composer, 30_000)).toBe(true)
 
   await page.evaluate(`(() => {
     window.uploads = []
@@ -72,4 +66,59 @@ test('uploads a second heading drop while the first is pending and removes its t
   expect(await page.evaluate(images)).toEqual(['first.png'])
 
   expect(await page.evaluate(chips)).toEqual(['first.png'])
+})
+
+const painted = (selector: string) =>
+  `document.querySelector('${selector}')?.style.getPropertyValue('--backdrop-image')`
+
+test('a live switch to dark glass releases the hidden thread wallpaper and restores it in light mode', async () => {
+  const glass = await openPage({ width: 1200, body: '<body data-wallpaper>' })
+
+  const mode = (value: string) =>
+    glass.cdp('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value }],
+    })
+
+  const sheet = painted('main.sheet')
+  const wallpaper = painted('.window-wallpaper')
+  const source = (target: string) => glass.evaluate<string>(`${target}.slice(5,-2)`)
+
+  const released = (url: string) =>
+    glass.evaluate(`fetch(${JSON.stringify(url)}).then(() => false, () => true)`)
+
+  await mode('light')
+
+  expect(await waitFor(glass, `!!${sheet}`)).toBe(true)
+
+  const threadUrl = await source(sheet)
+
+  expect(threadUrl).toStartWith('blob:')
+
+  expect(await released(threadUrl)).toBe(false)
+
+  await mode('dark')
+
+  expect(await waitFor(glass, `!!${wallpaper} && !${sheet}`)).toBe(true)
+
+  expect(await released(threadUrl)).toBe(true)
+
+  const glassUrl = await source(wallpaper)
+
+  await mode('light')
+
+  expect(await waitFor(glass, `!!${sheet} && !document.querySelector('.window-wallpaper')`)).toBe(
+    true,
+  )
+
+  expect(await released(glassUrl)).toBe(true)
+
+  expect(await source(sheet)).not.toBe(threadUrl)
+})
+
+test('New chat paints only the framed wallpaper in a glass window', async () => {
+  const home = await openPage({ width: 1200, body: '<body data-home data-wallpaper>' })
+
+  expect(await waitFor(home, "!!document.querySelector('main.sheet-home .backdrop')")).toBe(true)
+
+  expect(await home.evaluate("document.querySelectorAll('.window-wallpaper').length")).toBe(0)
 })

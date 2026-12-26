@@ -13,7 +13,7 @@ export const isRunning = ({ status, waitingFor }: ThreadSummary) =>
 export const hasOpenRun = (thread: ThreadSummary) =>
   isRunning(thread) || thread.status === 'Waiting'
 
-export const waitText = ({ waitingFor }: ThreadSummary) => {
+export const waitText = ({ waitingFor }: Pick<ThreadSummary, 'waitingFor'>) => {
   if (waitingFor === undefined) {
     return
   }

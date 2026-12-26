@@ -18,12 +18,12 @@ import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
 import type { AgentCancellation, AgentCancellationResult } from './run-cancellation.ts'
+import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
 import { recoverDecision, recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
-import { recordRunEnd } from './task-delegation.ts'
 import {
   closeInterruptedRun,
   idle,

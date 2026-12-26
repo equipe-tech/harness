@@ -170,6 +170,7 @@ export const ThreadEventData = Schema.Union([
     request: InputId,
     status: Schema.Literals(['running', 'waiting']),
     targetRun: RunId,
+    waitingFor: Schema.optionalKey(Schema.NonEmptyArray(BackgroundCommand.fields.name)),
   }),
   Schema.TaggedStruct('ThreadNotificationSkipped', { request: InputId }),
   Schema.TaggedStruct('ThreadRequestClosed', {
@@ -320,7 +321,13 @@ export const ThreadEventData = Schema.Union([
     pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
   }),
   Schema.TaggedStruct('RunCancelled', { runId: RunId }),
-  Schema.TaggedStruct('RunEnded', { runId: RunId, failure: Schema.optionalKey(RunFailure) }),
+  Schema.TaggedStruct('RunEnded', {
+    runId: RunId,
+    failure: Schema.optionalKey(RunFailure),
+    waits: Schema.optionalKey(
+      Schema.NonEmptyArray(Schema.Struct({ id: CommandSessionId, runId: RunId })),
+    ),
+  }),
 ]).pipe(Schema.toTaggedUnion('_tag'))
 
 export type ThreadEventData = typeof ThreadEventData.Type
