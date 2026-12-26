@@ -37,7 +37,8 @@ const withDelegation = <A, E>(
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
   store?: string | Layer.Layer<ThreadStore, ThreadStoreError>,
   taskLimit = 2,
-) => runWithDelegation(provider, TaskDelegation.layer(taskLimit), program, [], store)
+) =>
+  runWithDelegation(provider, TaskDelegation.layer(Effect.succeed(taskLimit)), program, [], store)
 
 const askFolder = () =>
   Stream.make(

@@ -44,6 +44,7 @@ import { ThreadOrganization } from './thread-organization.ts'
 import { sendInParts } from './thread-parts.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
+import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { workspaceFrames } from './workspace-stream.ts'
@@ -98,6 +99,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
+        const workerLimit = yield* WorkerLimitStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
@@ -144,6 +146,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             threadGroups
               .group(request)
               .pipe(Effect.tap(() => Effect.sync(execution.changes.publishGroups))),
+          GetWorkerLimit: () => workerLimit.get,
+          SetWorkerLimit: ({ limit }) => workerLimit.set(limit),
           GetCheckout: ({ id }) => maintenance.inspect(id),
           RepairCheckout: maintenance.repair,
           GetStorage: () => maintenance.storage,

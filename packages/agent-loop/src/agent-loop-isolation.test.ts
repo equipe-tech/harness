@@ -28,7 +28,14 @@ const withDelegation = <A, E>(
   program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
   checkouts?: TaskCheckouts,
   database?: string,
-) => runWithDelegation(provider, TaskDelegation.layer(4, checkouts), program, [], database)
+) =>
+  runWithDelegation(
+    provider,
+    TaskDelegation.layer(Effect.succeed(4), checkouts),
+    program,
+    [],
+    database,
+  )
 
 const recording = () => {
   const snapshots: Array<string> = []

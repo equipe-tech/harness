@@ -4,7 +4,8 @@ import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
-import { Context, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
+import { defaultWorkerLimit } from '@harness/contracts/worker-limit'
+import { Context, Effect, Layer, Option, Result, Schema, SchemaIssue } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
@@ -21,16 +22,17 @@ import {
 } from './thread-status.ts'
 import type { DelegatedTask, OpenTask, WorkerCall } from './thread-status.ts'
 import { toolDefinition } from './tool-registry.ts'
+import type { ToolFailure } from './tool-registry.ts'
 import { messageInputId, taskInputId } from './worker-input-id.ts'
-
-const defaultTaskLimit = 8
 
 export class TaskDelegation extends Context.Service<
   TaskDelegation,
-  { readonly taskLimit: number; readonly checkouts?: TaskCheckouts }
+  { readonly taskLimit: Effect.Effect<number, ToolFailure>; readonly checkouts?: TaskCheckouts }
 >()('@harness/agent-loop/TaskDelegation') {
-  static readonly layer = (taskLimit = defaultTaskLimit, checkouts?: TaskCheckouts) =>
-    Layer.succeed(TaskDelegation, { taskLimit, ...(checkouts && { checkouts }) })
+  static readonly layer = (
+    taskLimit: Effect.Effect<number, ToolFailure> = Effect.succeed(defaultWorkerLimit),
+    checkouts?: TaskCheckouts,
+  ) => Layer.succeed(TaskDelegation, { taskLimit, ...(checkouts && { checkouts }) })
 }
 
 const DelegateArguments = Schema.Struct({
@@ -78,7 +80,7 @@ export const delegateTool = (models: ReadonlyArray<ModelCapability>) =>
   toolDefinition({
     name: delegateToolName,
     description: [
-      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory unless isolate is set. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working.',
+      'Delegate one task to a worker agent and wait for its reply. The worker starts without this conversation, in the same working directory unless isolate is set. The result names the worker. It holds the final message of the worker, or a question that the worker asks before it continues. Answer a question with message_worker. Call delegate several times in one response to run tasks in parallel. Each reply resumes you when it arrives, and the other calls show as still working. The user limits how many worker calls can be pending at once. A call past the limit gets an error that names it. When you need more workers, make the remaining calls as replies arrive.',
       'name sets the role of the worker for all its tasks. worker, the default, has your work tools. readonly can only read, search, find files, and recall. It has no shell, so put any diff it must judge in the task. Other names are agent definitions, .agents/agents/<name>.md in the working directory or ~/.agents/agents. One adds instructions and can set read-only, model, thinking, and speed.',
       'Set isolate when several workers write files at once. Each gets a Git worktree with a snapshot of your checkout, without ignored files such as installed dependencies. Its reply says how to integrate its changes.',
       'The worker uses your model, thinking level, and speed unless you or its role set them. It keeps them for every later message. Models:',

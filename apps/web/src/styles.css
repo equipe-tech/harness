@@ -4948,6 +4948,11 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+.worker-limit {
+  flex: none;
+  width: var(--space-20);
+  font-variant-numeric: tabular-nums;
+}
 .storage-page {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
