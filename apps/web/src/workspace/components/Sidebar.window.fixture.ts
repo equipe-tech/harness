@@ -32,7 +32,7 @@ const filed = (index: number): Partial<ThreadSummary> => {
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
-  title: `Task ${index}`,
+  title: index === 172 ? 'İzmir' : `Task ${index}`,
   project: projects ? `/project/${index}` : '/work',
   projectName: projects ? `Project ${index}` : 'Work',
   provider: 'Codex',

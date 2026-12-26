@@ -224,6 +224,16 @@ test('filters across all threads without losing search focus or expanding the DO
 
   expect(await waitFor(page, `${row(171)}?.querySelector('mark')?.textContent === '71'`)).toBe(true)
 
+  await filter('i')
+
+  expect(await waitFor(page, `${rows} === 1`)).toBe(true)
+
+  expect(
+    await page.evaluate(
+      `Array.from(document.querySelectorAll('.thread-title mark'), mark => mark.textContent)`,
+    ),
+  ).toEqual(['İ', 'i'])
+
   await filter('')
 
   expect(

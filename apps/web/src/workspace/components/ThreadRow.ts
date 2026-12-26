@@ -2,7 +2,6 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { RegExp as Pattern } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -305,16 +304,47 @@ const rowDetail = <M>(
   )
 }
 
+const titleOffsets = (title: string) => {
+  const offsets: Array<{ start: number; end: number }> = []
+  let start = 0
+
+  for (const letter of title) {
+    for (let i = 0; i < letter.toLowerCase().length; i += 1) {
+      offsets.push({ start, end: start + letter.length })
+    }
+
+    start += letter.length
+  }
+
+  return offsets
+}
+
 const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
-  const query = search?.trim()
+  const query = search?.trim().toLowerCase()
 
   if (!query) {
     return title
   }
 
-  const match = new RegExp('(' + Pattern.escape(query) + ')', 'iu')
+  const folded = title.toLowerCase()
+  const offsets = folded.length === title.length ? [] : titleOffsets(title)
+  const pieces = []
+  let cursor = 0
 
-  return title.split(match).map((part, index) => (index % 2 === 1 ? h.mark.children(part) : part))
+  for (
+    let index = folded.indexOf(query);
+    index !== -1;
+    index = folded.indexOf(query, index + query.length)
+  ) {
+    const start = offsets[index]?.start ?? index
+    const end = offsets[index + query.length - 1]?.end ?? index + query.length
+
+    pieces.push(title.slice(cursor, start), h.mark.children(title.slice(start, end)))
+
+    cursor = end
+  }
+
+  return [...pieces, title.slice(cursor)]
 }
 
 const rowContent = <M>(
