@@ -121,26 +121,53 @@ test('a failed upgrade keeps the earlier wait trigger and its pending session un
     }),
   ))
 
+const observeWaitBody = (db: Database) => {
+  const observed = installedTrigger(db).replace(
+    'BEGIN',
+    'BEGIN INSERT INTO wait_body VALUES (NEW.thread_id, NEW.sequence);',
+  )
+
+  db.exec(`
+    CREATE TABLE wait_body (thread_id TEXT, sequence INTEGER);
+    DROP TRIGGER background_waits_track;
+    ${observed};
+  `)
+
+  return db.query('SELECT thread_id, sequence FROM wait_body')
+}
+
 test('a run end skips the wait trigger body when only another thread has a wait', () =>
   withJournal((_read, db) =>
     Effect.sync(() => {
       db.run(startBuild)
 
-      const observed = installedTrigger(db).replace(
-        'BEGIN',
-        'BEGIN INSERT INTO wait_body VALUES (NEW.thread_id);',
-      )
+      const entries = observeWaitBody(db)
 
-      db.exec(`
-        CREATE TABLE wait_body (thread_id TEXT);
-        DROP TRIGGER background_waits_track;
-        ${observed};
+      db.run(`
         INSERT INTO thread_events (thread_id, sequence, payload) VALUES
           ('other', 1, '{"_tag":"RunEnded","runId":"build"}'),
-          ('work', 2, '{"_tag":"RunEnded","runId":"build"}');
+          ('work', 2, '{"_tag":"RunEnded","runId":"build"}')
       `)
 
-      expect(db.query('SELECT thread_id FROM wait_body').values()).toEqual([['work']])
+      expect(entries.values()).toEqual([['work', 2]])
+    }),
+  ))
+
+test('only background input enters the wait trigger body when a session is pending', () =>
+  withJournal((_read, db) =>
+    Effect.sync(() => {
+      db.run(startBuild)
+
+      const entries = observeWaitBody(db)
+
+      db.run(`
+        INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+          ('work', 2, '{"_tag":"InputQueued","inputId":"ordinary"}'),
+          ('work', 3, '{"_tag":"InputQueued","inputId":"next","background":[{"id":7}]}')
+      `)
+
+      expect(entries.values()).toEqual([['work', 3]])
+      expect(db.query('SELECT id, input_id FROM background_waits').values()).toEqual([[7, 'next']])
     }),
   ))
 

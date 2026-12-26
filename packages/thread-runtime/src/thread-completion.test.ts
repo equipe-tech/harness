@@ -135,7 +135,10 @@ test('protects both sides of a request and the sender until the notification is 
     }),
   ))
 
-test('lets the sender complete once an owed notification is skipped', () =>
+test.each([
+  { source: 'the current settlement index', indexes: ['thread_events_delivery_settled_case'] },
+  { source: 'no settlement index', indexes: [] },
+])('lets the sender complete once an owed notification is skipped with $source', ({ indexes }) =>
   run(
     Effect.gen(function* () {
       const { id, filename, peer, store, change } = yield* fixture
@@ -157,15 +160,29 @@ test('lets the sender complete once an owed notification is skipped', () =>
         { _tag: 'ThreadRequestClosed', request, status: 'completed' },
       ])
 
+      using db = new Database(filename)
+
+      if (indexes.length === 0) {
+        db.run('DROP INDEX thread_events_delivery_settled_case')
+      }
+
       expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
 
       yield* store.append(id, { _tag: 'ThreadNotificationSkipped', request })
 
-      yield* change(complete(id, 5))
+      expect((yield* change(complete(id, 5))).state).toBe('Completed')
+
+      expect(
+        db
+          .query("SELECT name FROM sqlite_schema WHERE name GLOB 'thread_events_delivery_settled*'")
+          .values()
+          .flat(),
+      ).toEqual([...indexes])
 
       expect(saved(filename, id)).toMatchObject({ state: 'Completed', reason: 'Manual' })
     }),
-  ))
+  ),
+)
 
 test('a skipped notification already queued blocks completion until its input is withdrawn', () =>
   run(
