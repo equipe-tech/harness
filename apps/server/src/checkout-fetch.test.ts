@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { Effect, FileSystem, Redacted } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Effect, Fiber, FileSystem, Redacted } from 'effect'
 
 import { fetchCheckoutBranch, fetchSource } from './checkout-fetch.ts'
 import { git } from './git-checkout.ts'
@@ -155,6 +156,85 @@ exec git upload-pack '${upstream}'
       expect(yield* git(project, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(
         `refs/remotes/origin/main ${newest}`,
       )
+    }),
+  )
+})
+
+const staleTracking = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const project = yield* fs.makeTempDirectoryScoped()
+  const upstream = join(project, 'upstream')
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main'])
+
+  yield* git(project, ['init', '--quiet', '--initial-branch=main', upstream])
+
+  yield* git(upstream, [...commit, '--allow-empty', '-m', 'First'])
+
+  const source = { remote: 'origin', url: Redacted.make(upstream) }
+  const first = yield* fetchCheckoutBranch(project, 'main', source)
+
+  yield* git(upstream, [...commit, '--allow-empty', '-m', 'Second'])
+
+  return { project, source, first }
+})
+
+test('a denied update keeps the tracking branch at its last commit', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, source, first } = yield* staleTracking
+
+      const denied = yield* fetchCheckoutBranch(project, 'main', source, () =>
+        Effect.fail(new WorkspaceError({ reason: 'Unauthorized' })),
+      ).pipe(Effect.flip)
+
+      expect(denied.reason).toBe('Unauthorized')
+
+      expect(yield* git(project, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(
+        `refs/remotes/origin/main ${first}`,
+      )
+    }),
+  )
+})
+
+const blockTrackingUpdates = Effect.fnUntraced(function* (project: string) {
+  const fs = yield* FileSystem.FileSystem
+  const entered = join(project, 'entered')
+  const release = join(project, 'release')
+
+  yield* Effect.promise(() => Bun.spawn(['mkfifo', entered, release]).exited)
+
+  yield* fs.writeFileString(
+    join(project, '.git', 'hooks', 'reference-transaction'),
+    `#!/bin/sh
+grep -q refs/remotes/ || exit 0
+echo $PPID > '${entered}'
+read line < '${release}'
+`,
+    { mode: 0o755 },
+  )
+
+  yield* Effect.addFinalizer(() =>
+    Effect.ignore(fs.writeFileString(release, 'go\n', { flag: 'r+' })),
+  )
+
+  return fs.readFileString(entered)
+})
+
+test('an interrupted update ends its Git process before the fetch ends', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, source, first } = yield* staleTracking
+      const entered = yield* blockTrackingUpdates(project)
+      const fetch = yield* Effect.forkChild(fetchCheckoutBranch(project, 'main', source))
+      const writer = Number(yield* entered)
+
+      expect(process.kill(writer, 0)).toBe(true)
+
+      yield* Fiber.interrupt(fetch)
+
+      expect(() => process.kill(writer, 0)).toThrow('ESRCH')
+      expect(yield* git(project, ['rev-parse', 'refs/remotes/origin/main'])).toBe(first)
     }),
   )
 })

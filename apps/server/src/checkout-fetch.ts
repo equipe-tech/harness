@@ -4,7 +4,7 @@ import { Effect, Redacted } from 'effect'
 
 import { localGit } from './checkout-repair-path.ts'
 import { git, gitProcess } from './git-checkout.ts'
-import { stopGit } from './git-read.ts'
+import { readGitOutput, stopGit } from './git-read.ts'
 
 export const fetchSource = Effect.fnUntraced(
   function* (project: string) {
@@ -106,7 +106,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
 
     const commit = yield* git(project, ['rev-parse', '--verify', `${fetched}^{commit}`])
 
-    yield* publish(git(project, ['update-ref', '--no-deref', tracking, commit, previous]))
+    yield* publish(readGitOutput(project, ['update-ref', '--no-deref', tracking, commit, previous]))
 
     return commit
   },
