@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { Schema } from 'effect'
+import { UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { workspaceQueries } from './app-queries.ts'
@@ -8,6 +9,10 @@ import { Preferences } from './settings/preferences.ts'
 import { NewChatDraft } from './workspace/new-chat-draft.ts'
 import { SavedDraft } from './workspace/saved-drafts.ts'
 import { ShellLayout } from './workspace/shell-layout.ts'
+
+export const AppEvents = UiSchema.TaggedEnum({
+  FlushedDrafts: { saved: Schema.Boolean },
+})
 
 export const AppDef = Html.component({
   name: 'App',
@@ -23,5 +28,6 @@ export const AppDef = Html.component({
   }),
   model: AppModel,
   message: AppMessage,
+  events: AppEvents,
   queries: workspaceQueries,
 })

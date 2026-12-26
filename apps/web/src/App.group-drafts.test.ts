@@ -12,6 +12,7 @@ import { AppNoDeps, RailWidth } from './App.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveNewChatDraft } from './workspace/saved-drafts.ts'
 
 const alpha = { project: '/atlas', group: 'alpha' }
@@ -72,6 +73,21 @@ const submitted = () =>
     .keepPending(CreateThread)
     .send(AppMessage.StartedChat(beta))
     .send(edit('Beta', beta))
+
+test('desktop close waits for a queued group clear after creation overtakes its save', () => {
+  const story = Story.start(AppNoDeps, { selected: null })
+    .keepPending('workspace')
+    .send(AppMessage.StartedChat(alpha))
+    .send(edit('Alpha', alpha))
+    .send(AppMessage.SubmittedChat({ inputId: request.inputId, request }))
+    .resolve(CreateThread, ThreadId.make('started'))
+    .keepPending(SaveNewChatDraft)
+    .resolve(RememberThread, undefined)
+    .send(AppMessage.RequestedDraftFlush())
+    .resolve(SaveNewChatDraft, Component.noop)
+
+  story.resolve(SaveNewChatDraft, Component.noop).emitted({ _tag: 'FlushedDrafts', saved: true })
+})
 
 test('keeps the submitted draft for a reload until the server accepts, then clears only that draft', () => {
   const story = composing()

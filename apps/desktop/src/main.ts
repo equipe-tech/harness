@@ -13,6 +13,7 @@ import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
+import { windowDrafts } from './window-drafts.ts'
 import { windowPlacement } from './window-state.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
 
@@ -102,7 +103,8 @@ const openWindow = () => {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      ...(updates && { preload: join(app.getAppPath(), 'preload.cjs') }),
+      ...(!smoke && { preload: join(import.meta.dirname, 'preload.cjs') }),
+      additionalArguments: updates ? ['--harness-updates'] : [],
     },
   })
 
@@ -134,6 +136,8 @@ const openWindow = () => {
     active === undefined ? 'Blocked' : destination(active.origin, url)
 
   const trusted = (url: string) => targetOf(url) === 'Workspace'
+
+  const saveDrafts = windowDrafts(window, () => !smoke && trusted(contents.getURL()))
 
   if (app.isPackaged) {
     startUpdates({ window, smoke, workspace: () => (pending ? undefined : active), trusted })
@@ -247,16 +251,40 @@ const openWindow = () => {
 
     autoUpdater.once('before-quit-for-update', beginQuit)
 
-    window.on('close', (event) => {
-      if (!quitting && !isClosing()) {
-        event.preventDefault()
-
-        window.hide()
-      }
-    })
-
     window.once('ready-to-show', () => app.on('activate', restore))
   }
+
+  let closingWindow = false
+
+  window.on('close', (event) => {
+    if (process.platform === 'darwin' && !smoke && !quitting && !isClosing()) {
+      event.preventDefault()
+
+      window.hide()
+
+      void saveDrafts()
+
+      return
+    }
+
+    if (!smoke && trusted(contents.getURL())) {
+      event.preventDefault()
+
+      if (!closingWindow) {
+        quitting = true
+
+        closingWindow = true
+
+        window.hide()
+
+        void saveDrafts().finally(() => {
+          if (!window.isDestroyed()) {
+            window.destroy()
+          }
+        })
+      }
+    }
+  })
 
   window.once('ready-to-show', () => placement.show(window))
 
@@ -279,9 +307,15 @@ const openWindow = () => {
       return
     }
 
+    await saveDrafts()
+
+    if (!canInteract()) {
+      return
+    }
+
     const close = await bindWorkspace(contents.session, link, socket)
 
-    if (isClosing() || window.isDestroyed()) {
+    if (!canInteract()) {
       close()
 
       return
@@ -302,7 +336,7 @@ const openWindow = () => {
         void showProgress(window, 'restart')
       }
     },
-    update: (started) => {
+    update: async (started) => {
       if (!connecting || !canInteract()) {
         return
       }
@@ -310,7 +344,11 @@ const openWindow = () => {
       deadline.update(started)
 
       if (started) {
-        void showProgress(window, 'update')
+        await saveDrafts()
+
+        if (canInteract()) {
+          void showProgress(window, 'update')
+        }
       }
     },
     quit: () => shutdown(false),
@@ -319,10 +357,16 @@ const openWindow = () => {
 
       dialog.showErrorBox('Could not restart the Harness service', message)
     },
-    confirm: (action) => {
+    confirm: async (action) => {
       deadline.end()
 
-      return confirmServiceUpgrade(action)
+      const accepted = await confirmServiceUpgrade(action)
+
+      if (accepted && action === 'restart') {
+        await saveDrafts()
+      }
+
+      return accepted
     },
     request: (action) => {
       if (canInteract()) {

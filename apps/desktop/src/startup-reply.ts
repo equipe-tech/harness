@@ -24,7 +24,7 @@ const readReply = Schema.decodeUnknownSync(
 
 type Startup = {
   readonly waiting: () => void
-  readonly update: (updating: boolean) => void
+  readonly update: (updating: boolean) => Promise<void>
   readonly connect: (connection: Connection) => Promise<void>
   readonly connected: (error: string | undefined) => void
   readonly confirm: (action: 'restart' | 'connect') => Promise<boolean>
