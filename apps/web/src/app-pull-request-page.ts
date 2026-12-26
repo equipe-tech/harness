@@ -9,6 +9,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { delivered, preparedDelivery } from './app-pull-request-agent.ts'
 import { writable } from './app-pull-request-link.ts'
+import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import { rowLimit } from './workspace/diff-lines.ts'
 import { SendPullRequestChange, RefreshEnvironment } from './workspace/pull-request-commands.ts'
@@ -16,6 +17,8 @@ import { requestFailure } from './workspace/pull-request-failure.ts'
 import { LineField, ListedRow, PullsTab, ReplyField } from './workspace/pull-request-page-fields.ts'
 import {
   actionSlot,
+  changeOf,
+  failedLine,
   lineSlot,
   markedViewed,
   openedPage,
@@ -28,6 +31,7 @@ import {
   settledViewed,
   startedChange,
   toggledEntry,
+  toggledPost,
   withoutLineFailure,
   withoutText,
 } from './workspace/pull-request-page.ts'
@@ -159,12 +163,24 @@ const requestedHelp = AppDef.update(
   },
 )
 
+const currentLineSlot = ($: Update) => {
+  const id = selectedId($.queries.workspace, $.model, $.props.selected)
+
+  if (id === undefined) {
+    return undefined
+  }
+
+  const shown = shownOf($, id)
+
+  return lineSlot(id, shown && pullRequestKey(shown.target))
+}
+
 const clearedLine = ($: Update, slot: string, body: string) =>
-  paged($, (page) => ({
-    ...withoutText(withoutLineFailure(page, slot), slot, body.trim()),
-    selection: null,
-    alsoPost: false,
-  }))
+  paged($, (page) => {
+    const next = withoutText(withoutLineFailure(page, slot), slot, body.trim())
+
+    return currentLineSlot($) === slot ? { ...next, selection: null, alsoPost: false } : next
+  })
 
 const lineDraft = ($: Update, id: ThreadId) => {
   const { page } = $.model.pullRequests
@@ -205,7 +221,7 @@ const postedLine = (
       error,
     })
 
-  return paged($, (page) => startedChange(page, slot)).run(
+  return paged($, (page) => startedChange(page, slot, { selection: range, alsoPost: deliver })).run(
     SendPullRequestChange.make({
       id,
       target,
@@ -227,15 +243,21 @@ const agentLine = (
   target: PullRequestTarget | undefined,
   post?: () => ReturnType<typeof postedLine>,
 ) => {
-  const delivery = preparedDelivery($, id, linePrompt(range, body, target), newInputId)
+  const delivery = preparedDelivery($, id, linePrompt(range, body, target), newInputId, 'Line')
+
+  if (post && (delivery.send || delivery.busy)) {
+    return post()
+  }
 
   if (delivery.send === undefined) {
     const error = delivery.error ?? 'This request is already pending.'
 
-    return paged($, (page) => settledChange(startedChange(page, slot), page.sequence, error))
+    return paged($, (page) =>
+      failedLine(page, slot, { selection: range, alsoPost: post !== undefined }, error),
+    )
   }
 
-  return post === undefined ? delivery.send((next) => clearedLine(next, slot, body)) : post()
+  return delivery.send((next) => clearedLine(next, slot, body))
 }
 
 const submittedLine = AppDef.update('SubmittedLineComment', ($, { id, newInputId }) => {
@@ -267,7 +289,11 @@ const settledLine = AppDef.update('SettledLinePost', ($, { id, sequence, post, e
     const current = settledChange(page, sequence, error)
 
     return error === null
-      ? { ...current, revision: current.revision + 1, alsoPost: false }
+      ? {
+          ...current,
+          revision: current.revision + 1,
+          alsoPost: currentLineSlot($) !== slot && current.alsoPost,
+        }
       : current
   })
 
@@ -308,7 +334,10 @@ export const pullRequestPageUpdates = {
         panel.view === 'Changes' ? panel : openedPullRequestView(panel, 'PullRequest'),
       pullRequests: () => ({
         ...$.model.pullRequests,
-        page: openedPage($.model.pullRequests.page, { id, target }),
+        page: {
+          ...openedPage($.model.pullRequests.page, { id, target }),
+          ...changeOf($.model.pullRequests.page, lineSlot(id, pullRequestKey(target)))?.line,
+        },
       }),
     }),
   ),
@@ -373,15 +402,22 @@ export const pullRequestPageUpdates = {
 
     return sendingChange($.model.pullRequests.page, slot)
       ? $.model
-      : paged($, (page) => ({ ...page, selection: selectedLines(page.selection, line) })).run(
-          HtmlCommand.focus(LineField, () => Component.noop),
-        )
+      : paged($, (page) => ({
+          ...withoutLineFailure(page, slot),
+          selection: selectedLines(page.selection, line),
+        })).run(HtmlCommand.focus(LineField, () => Component.noop))
   }),
-  ClearedDiffSelection: AppDef.update('ClearedDiffSelection', ($) =>
-    paged($, (page) => ({ ...page, selection: null, alsoPost: false })),
-  ),
+  ClearedDiffSelection: AppDef.update('ClearedDiffSelection', ($) => {
+    const slot = currentLineSlot($)
+
+    return paged($, (page) => ({
+      ...(slot === undefined ? page : withoutLineFailure(page, slot)),
+      selection: null,
+      alsoPost: false,
+    }))
+  }),
   ToggledGitHubPost: AppDef.update('ToggledGitHubPost', ($) =>
-    paged($, (page) => ({ ...page, alsoPost: !page.alsoPost })),
+    paged($, (page) => toggledPost(page, currentLineSlot($))),
   ),
   ToggledActivityEntry: AppDef.update('ToggledActivityEntry', ($, { entries, open }) =>
     paged($, (page) => toggledEntry(page, entries, open)),

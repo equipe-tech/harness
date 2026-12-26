@@ -50,10 +50,16 @@ const writable = ($: Update, id: ThreadId) =>
   selectedId($.queries.workspace, $.model, $.props.selected) === id &&
   !archivedThread($, id)
 
-const appended = (draft: ThreadDraft, prompt: string) => {
+const withRequest = (draft: ThreadDraft, prompt: string): ThreadDraft => {
   const { text } = draft.message
 
-  return text.trim() === '' ? prompt : `${text.replace(/\n+$/u, '')}\n\n${prompt}`
+  if (text.includes(prompt)) {
+    return draft
+  }
+
+  const appended = text.trim() === '' ? prompt : `${text.replace(/\n+$/u, '')}\n\n${prompt}`
+
+  return { ...draft, message: { ...draft.message, text: appended }, recall: null }
 }
 
 const focusLater = (id: ThreadId) =>
@@ -83,7 +89,13 @@ const refusal = (draft: ThreadDraft) => {
 
 const revealedComposer = (id: ThreadId) => ($: Update) => shownComposer($).run(focusLater(id))
 
-export const preparedDelivery = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+export const preparedDelivery = (
+  $: Update,
+  id: ThreadId,
+  prompt: string,
+  newInputId: InputId,
+  kind: 'Action' | 'Line',
+) => {
   const draft = $.model.drafts[id] ?? blankDraft
 
   const detail = composerThread($.queries.workspace, $.queries.thread, {
@@ -91,19 +103,15 @@ export const preparedDelivery = ($: Update, id: ThreadId, prompt: string, newInp
     selected: id,
   })
 
-  if (repeats(pendingMessage(draft, detail)?.text, prompt)) {
+  const pending = pendingMessage(draft, detail)?.text
+
+  if (kind === 'Line' ? pending?.includes(prompt) : repeats(pending, prompt)) {
     return { error: null }
   }
 
-  const refused = refusal(draft)
+  const written = withRequest(draft, prompt)
 
-  if (refused !== undefined) {
-    return { error: refused }
-  }
-
-  const text = appended(draft, prompt)
-
-  if (text.length > threadInputLength) {
+  if (written.message.text.length > threadInputLength) {
     return {
       error:
         prompt.length > threadInputLength
@@ -112,11 +120,13 @@ export const preparedDelivery = ($: Update, id: ThreadId, prompt: string, newInp
     }
   }
 
-  const direct = detail !== undefined && submitsDirectly($, detail, draft)
+  const refused = refusal(draft)
 
-  const written = draft.message.text.includes(prompt)
-    ? draft
-    : { ...draft, message: { ...draft.message, text }, recall: null }
+  if (refused !== undefined) {
+    return { error: refused, busy: true }
+  }
+
+  const direct = detail !== undefined && submitsDirectly($, detail, draft)
 
   return {
     send: (accepted: (next: Update) => ReturnType<typeof shownComposer>) =>
@@ -134,7 +144,7 @@ export const preparedDelivery = ($: Update, id: ThreadId, prompt: string, newInp
 }
 
 export const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
-  const delivery = preparedDelivery($, id, prompt, newInputId)
+  const delivery = preparedDelivery($, id, prompt, newInputId, 'Action')
 
   if (delivery.send === undefined) {
     return delivery.error === null ? $.model : noticed($, id, delivery.error)
