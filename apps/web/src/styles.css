@@ -6986,12 +6986,10 @@ textarea:focus-visible {
   border-radius: var(--rounded-full);
   background: var(--ink-text-faint);
 }
-.pull-request-dot[data-attention='Conflict'],
-.pull-request-dot[data-attention='Checks'] {
+.pull-request-dot[data-attention='Failed'] {
   background: var(--status-failed);
 }
-.pull-request-dot[data-attention='Review'],
-.pull-request-dot[data-attention='Below'] {
+.pull-request-dot[data-attention='Waiting'] {
   background: var(--status-waiting);
 }
 .environment-section {

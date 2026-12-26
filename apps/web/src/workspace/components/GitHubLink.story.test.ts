@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test'
 
 import type { GitHubItemStatus, GitHubPreview } from '@harness/contracts/github-links'
 import { ThreadId } from '@harness/contracts/ids'
+import type { FollowedPullRequest } from '@harness/contracts/pull-request'
+import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { RecordGitHubItem } from '../record-github-item.ts'
@@ -27,11 +29,41 @@ const preview: GitHubPreview = {
   checkedAt: 20,
 }
 
+const propsWith = (followed: ReadonlyArray<FollowedPullRequest> | null) => ({
+  thread: ThreadId.make('alpha'),
+  text: 'the totals fix',
+  source: { _tag: 'Url' as const, url },
+  followed,
+})
+
+test('shows the record of a followed pull request without a separate read', () => {
+  const followed: ReadonlyArray<FollowedPullRequest> = [
+    {
+      owner: 'Team',
+      name: 'app',
+      number: 7,
+      title: 'Fix totals',
+      state: 'Open',
+      status: { kind: 'Unresolved', count: 2 },
+    },
+  ]
+
+  const links = HtmlScene.start(GitHubLinkNoDeps, propsWith(followed)).all(HtmlLocator.role('link'))
+
+  const reads = (records: typeof followed | null) =>
+    Story.start(GitHubLinkNoDeps, propsWith(records)).queries.status.length
+
+  expect(links.map(({ attrs }) => attrs?.['aria-description'])).toEqual(['2 unresolved comments'])
+
+  expect([reads(followed), reads(null), reads([])]).toEqual([0, 0, 1])
+})
+
 test('records the newer state that a hover reads for every link to the item', () => {
   const link = Story.start(GitHubLinkNoDeps, {
     thread: ThreadId.make('alpha'),
     text: 'the totals fix',
     source: { _tag: 'Url', url },
+    followed: [],
   })
     .loaded('status', target, status)
     .send(GitHubLinkMessage.RequestedOpenCard())

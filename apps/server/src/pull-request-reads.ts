@@ -2,8 +2,10 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type {
   PullRequest,
   PullRequestHold,
+  PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Clock, Effect, Fiber, Result, Semaphore } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
@@ -18,6 +20,7 @@ import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
 import { branchKey, readTargets } from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 import { linkable } from './thread-pull-requests.ts'
 
@@ -168,6 +171,38 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     },
     (effect) => publishing.withPermit(effect),
   )
+
+  const record = <E>(state: Repository, read: Effect.Effect<PullRequestDetail, E>) =>
+    Effect.gen(function* () {
+      const epoch = ++latestEpoch
+      const detail = yield* read
+
+      state.backoff = settled
+
+      yield* observed(detail.pullRequest, epoch).pipe(
+        Effect.catchCause((cause) => Effect.logWarning('Could not save a pull request.', cause)),
+        Effect.uninterruptible,
+      )
+
+      audience.publish()
+
+      return detail
+    })
+
+  const noticed = (target: PullRequestTarget, state: PullRequest['state']) => {
+    const key = pullRequestKey(target)
+    const saved = store.observation(target)
+
+    if (
+      saved !== undefined &&
+      saved.state !== state &&
+      targets().some((followed) => followed.key === key)
+    ) {
+      requests.getOrInsert(key, 'Auto')
+
+      audience.wake()
+    }
+  }
 
   const link = Effect.fnUntraced(function* (
     { id, head }: ThreadCheckout,
@@ -376,9 +411,13 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       state.lock.withPermit(
         observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
       ),
-    want: (checkout: ThreadCheckout) => {
-      for (const { key } of readTargets(checkout, store)) {
-        requests.getOrInsert(key, 'Auto')
+    record,
+    noticed,
+    want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
+      for (const { key, facts } of readTargets(checkout, store)) {
+        if (reach !== 'OpenInProject' || !facts.ended) {
+          requests.getOrInsert(key, 'Auto')
+        }
       }
     },
     requestMergeTime: (id: ThreadId) => {

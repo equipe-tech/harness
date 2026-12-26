@@ -22,10 +22,6 @@ const PullRequestState = Schema.Literals(['Draft', 'Open', 'Merged', 'Closed'])
 
 const ChecksState = Schema.Literals(['None', 'Pending', 'Passing', 'Failing'])
 
-const PullRequestAttention = Schema.Literals(['Conflict', 'Checks', 'Review', 'Below'])
-
-type PullRequestAttention = typeof PullRequestAttention.Type
-
 export const MergeMethod = Schema.Literals(['Merge', 'Squash', 'Rebase'])
 
 export type MergeMethod = typeof MergeMethod.Type
@@ -90,18 +86,47 @@ export const PullRequest = Schema.Struct({
 
 export type PullRequest = typeof PullRequest.Type
 
+export const PullRequestStatus = Schema.Struct({
+  kind: Schema.Literals([
+    'Merged',
+    'Closed',
+    'Conflict',
+    'ChecksFailing',
+    'ChecksCancelled',
+    'ApprovalNeeded',
+    'ChangesRequested',
+    'Unresolved',
+    'Draft',
+    'BlockedBelow',
+    'Queued',
+    'Behind',
+    'ChecksRunning',
+    'ReviewRequired',
+    'BlockedByRules',
+    'CheckingMerge',
+    'Ready',
+  ]),
+  count: Schema.optionalKey(Schema.Natural),
+  blocker: Schema.optionalKey(PullRequestNumber),
+})
+
+export type PullRequestStatus = typeof PullRequestStatus.Type
+
+export const FollowedPullRequest = Schema.Struct({
+  ...PullRequestTarget.fields,
+  title: Schema.String,
+  state: PullRequestState,
+  status: PullRequestStatus,
+  diff: Schema.optionalKey(Schema.Struct({ additions: Schema.Natural, deletions: Schema.Natural })),
+})
+
+export type FollowedPullRequest = typeof FollowedPullRequest.Type
+
 export const PullRequestBadge = Schema.Struct({
   id: ThreadId,
   number: PullRequestNumber,
   state: PullRequestState,
-  checks: ChecksState,
-  attention: Schema.NullOr(PullRequestAttention),
-  review: PullRequestLayer.fields.review,
-  merge: PullRequestLayer.fields.merge,
-  failing: Schema.Natural,
-  running: Schema.Natural,
-  passed: Schema.Natural,
-  blocker: Schema.NullOr(PullRequestNumber),
+  status: PullRequestStatus,
   stale: Schema.Boolean,
   stack: Schema.optionalKey(
     Schema.Struct({ position: PullRequestNumber, size: PullRequestNumber }),
@@ -222,6 +247,11 @@ export const pullRequestLiveRpcs = [
     error: WorkspaceError,
     stream: true,
   }),
+  Rpc.make('WatchFollowedPullRequests', {
+    success: Schema.Array(FollowedPullRequest),
+    error: WorkspaceError,
+    stream: true,
+  }),
   Rpc.make('WatchThreadEnvironment', {
     payload: { id: ThreadId },
     success: ThreadEnvironment,
@@ -233,33 +263,15 @@ export const pullRequestLiveRpcs = [
 export const activePullRequest = ({ state }: Pick<PullRequestLayer, 'state'>) =>
   state === 'Open' || state === 'Draft'
 
-const layerAttention = (
-  layer: Pick<PullRequestLayer, 'state' | 'merge' | 'checks' | 'review' | 'unresolved'>,
-): Exclude<PullRequestAttention, 'Below'> | null => {
-  if (!activePullRequest(layer)) {
-    return null
-  }
-
-  if (layer.merge === 'Conflict') {
-    return 'Conflict'
-  }
-
-  if (layer.checks === 'Failing') {
-    return 'Checks'
-  }
-
-  return layer.review === 'ChangesRequested' || layer.unresolved > 0 ? 'Review' : null
-}
+const layerNeedsWork = ({ state, merge, checks, review, unresolved }: PullRequestLayer) =>
+  state === 'Draft' ||
+  merge === 'Conflict' ||
+  checks === 'Failing' ||
+  review === 'ChangesRequested' ||
+  unresolved > 0
 
 export const openLayersBelow = ({ stack }: Pick<PullRequest, 'stack'>) =>
   stack === null ? [] : stack.layers.slice(0, stack.position - 1).filter(activePullRequest)
 
 export const blockingLayer = (pullRequest: Pick<PullRequest, 'stack'>) =>
-  openLayersBelow(pullRequest).find(
-    (layer) => layer.state === 'Draft' || layerAttention(layer) !== null,
-  )
-
-export const pullRequestAttention = (pullRequest: PullRequest): PullRequestAttention | null =>
-  activePullRequest(pullRequest)
-    ? (layerAttention(pullRequest) ?? (blockingLayer(pullRequest) === undefined ? null : 'Below'))
-    : null
+  openLayersBelow(pullRequest).find(layerNeedsWork)

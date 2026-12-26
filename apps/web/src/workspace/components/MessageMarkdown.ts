@@ -13,7 +13,7 @@ import { linkReference } from '../message-links.ts'
 import { threadLinkTarget } from '../thread-reference-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
-import { GitHubLink } from './GitHubLink.ts'
+import { gitHubLink } from './GitHubLink.ts'
 import { MarkdownTable } from './MarkdownTable.ts'
 import { MathFormula } from './MathFormula.ts'
 import { MermaidBlock } from './MermaidBlock.ts'
@@ -76,9 +76,10 @@ const linkView = <M>(
     const title = Option.getOrUndefined(link.title)
 
     if (reference !== undefined || isGitHubUrl(link.url)) {
-      return GitHubLink(h, {
+      return gitHubLink(
+        h,
         key,
-        props: {
+        {
           thread,
           title,
           text: plainText(link.content),
@@ -87,8 +88,8 @@ const linkView = <M>(
               ? { _tag: 'Url', url: link.url }
               : { _tag: 'Reference', reference },
         },
-        slots: { label: content },
-      })
+        content,
+      )
     }
 
     const linked = origins[origin].threads ? threadLinkTarget(link.url) : undefined

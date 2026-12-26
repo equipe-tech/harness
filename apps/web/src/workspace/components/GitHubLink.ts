@@ -4,13 +4,21 @@ import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
+import type { View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { PreviewCard } from 'effect/ui/kit'
 
 import { GetGitHubItem } from '../../queries/GetGitHubItem.ts'
 import { GetGitHubPreview } from '../../queries/GetGitHubPreview.ts'
 import { GetThreadGitHubRemote } from '../../queries/GetThreadGitHubRemote.ts'
-import { itemView, movedStatus, newestItem, openedPreview, withItem } from '../github-item-view.ts'
+import {
+  followedItem,
+  movedStatus,
+  newestItem,
+  openedPreview,
+  shownItem,
+  withItem,
+} from '../github-item-view.ts'
 import { linkFace, namesLocalRepository } from '../github-link-label.ts'
 import {
   GitHubReference,
@@ -21,6 +29,7 @@ import {
 } from '../github-links.ts'
 import { RecordGitHubItem } from '../record-github-item.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { FollowedReader, FollowedRecords } from './FollowedPullRequests.ts'
 import { gitHubCard } from './GitHubCard.ts'
 import { referenceAnchor } from './GitHubReferenceAnchor.ts'
 
@@ -87,11 +96,6 @@ const loaded = <A, E>(
     : undefined
 }
 
-const shownView = (
-  { verified }: ReturnType<typeof faceOf>,
-  newest: ReturnType<typeof newestItem>,
-) => (verified && newest !== undefined ? itemView(newest.item, newest.pull) : undefined)
-
 export const GitHubLinkNoDeps = Html.component({
   name: 'GitHubLink',
   props: Schema.Struct({
@@ -99,6 +103,7 @@ export const GitHubLinkNoDeps = Html.component({
     text: Schema.String,
     title: Schema.optional(Schema.String),
     source: GitHubLinkSource,
+    followed: FollowedRecords,
   }),
   slots: ['label'],
   model: Schema.Struct({ open: Schema.Boolean }),
@@ -111,8 +116,13 @@ export const GitHubLinkNoDeps = Html.component({
     status: {
       queryMany: GetGitHubItem,
       debounce: '400 millis',
-      args: ({ props, queries }) =>
-        statusTargets(resolvedLink(props.source, queries.remote)?.target),
+      args: ({ props, queries }) => {
+        const target = resolvedLink(props.source, queries.remote)?.target
+
+        return props.followed === null || followedItem(props.followed, target) !== undefined
+          ? []
+          : statusTargets(target)
+      },
       onChange: () => GitHubLinkMessage.ReadItem(),
     },
     preview: {
@@ -152,11 +162,16 @@ export const GitHubLinkNoDeps = Html.component({
     const { url, target } = link
     const status = loaded(h.queries.status)
     const fetched = loaded(h.queries.preview)
-    const newest = newestItem(status, fetched)
+    const shown = shownItem(followedItem(h.props.followed, target), newestItem(status, fetched))
 
     const anchor = referenceAnchor(
       h,
-      { ...link, view: shownView(face, newest), title: h.props.title, chip: face.chip },
+      {
+        ...link,
+        view: face.verified ? shown?.view : undefined,
+        title: h.props.title,
+        chip: face.chip,
+      },
       label,
     )
 
@@ -167,12 +182,7 @@ export const GitHubLinkNoDeps = Html.component({
     const preview = fetched ?? openedPreview(target, status)
     const failed = h.queries.preview.some(({ result }) => AsyncResult.isFailure(result))
 
-    const card = gitHubCard(
-      h,
-      preview && withItem(preview, newest?.item),
-      newest?.pull,
-      failed && url,
-    )
+    const card = gitHubCard(h, preview && withItem(preview, shown?.item), shown, failed && url)
 
     return PreviewCard(h, {
       key: 'preview',
@@ -201,7 +211,7 @@ export const GitHubLinkNoDeps = Html.component({
   },
 })
 
-export const GitHubLink = GitHubLinkNoDeps.pipe(
+const GitHubLink = GitHubLinkNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       GetThreadGitHubRemote.layer,
@@ -211,3 +221,17 @@ export const GitHubLink = GitHubLinkNoDeps.pipe(
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )
+
+type LinkProps = Omit<Parameters<typeof GitHubLinkNoDeps>[1]['props'], 'followed'>
+
+export const gitHubLink = <M, R = never>(
+  h: Html.H<M>,
+  key: string,
+  props: LinkProps,
+  label?: View.Input<M, R>,
+) =>
+  FollowedReader(h, {
+    key,
+    view: ({ followed }) =>
+      GitHubLink(h, { key: 'link', props: { ...props, followed }, slots: { label } }),
+  })

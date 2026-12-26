@@ -7,7 +7,10 @@ import type {
   PullRequest,
   PullRequestLayer,
 } from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import { Schema } from 'effect'
+
+import { statusLook } from './pull-request-label.ts'
 
 export const AgentAction = Schema.Literals([
   'Create',
@@ -68,8 +71,6 @@ export const mergeLanding = (pullRequest: PullRequest): ReadonlyArray<PullReques
     : [pullRequest]
 
 const agent = (action: AgentAction) => ({ _tag: 'Agent' as const, action })
-
-export const waitingForReview = 'Waiting for review'
 
 const waiting = (text: string) => ({ _tag: 'Waiting' as const, text })
 
@@ -150,31 +151,15 @@ const repairs = (
 }
 
 const waitingState = (pullRequest: PullRequest): PullRequestAction => {
-  const landing = mergeLanding(pullRequest)
-  const merges = (state: PullRequestLayer['merge']) => landing.some(({ merge: m }) => m === state)
+  const status = pullRequestStatus(pullRequest)
+  const position = pullRequest.queue?.position ?? null
 
-  if (landing.some(({ checks }) => checks === 'Pending')) {
-    return waiting('Checks are running')
-  }
-
-  if (pullRequest.queue !== null) {
-    const { position } = pullRequest.queue
+  if (status.kind !== 'Ready') {
+    const { text } = statusLook(status)
 
     return waiting(
-      position === null ? 'In the merge queue' : `In the merge queue, position ${position}`,
+      status.kind === 'Queued' && position !== null ? `${text}, position ${position}` : text,
     )
-  }
-
-  if (landing.some(({ review }) => review === 'Required')) {
-    return waiting(waitingForReview)
-  }
-
-  if (!pullRequest.usesQueue && merges('Blocked')) {
-    return waiting('Blocked by repository rules')
-  }
-
-  if (merges('Unknown')) {
-    return waiting('Checking mergeability')
   }
 
   if (!pullRequest.canMerge) {

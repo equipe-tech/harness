@@ -28,6 +28,7 @@ import type { Scope } from 'effect'
 
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
+import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
@@ -44,7 +45,20 @@ export const makeThreadEnvironment = <E>(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const { checkout, reserveCommand } = makeCheckoutAccess(fs)
-    const commands = CommandSessions.layerWithEnvironment(undefined, reserveCommand)
+    const remoteCommands = makeRemoteCommands()
+
+    const commands = CommandSessions.layerWithEnvironment(undefined, (cwd, { cmd, threadId }) =>
+      Effect.map(reserveCommand(cwd), (release) => () => {
+        release()
+
+        const reach = remoteReach(cmd)
+
+        if (reach !== undefined) {
+          remoteCommands.ended({ thread: threadId, cwd, reach })
+        }
+      }),
+    )
+
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
@@ -113,6 +127,7 @@ export const makeThreadEnvironment = <E>(
     return {
       checkout,
       background: sessions.background,
+      remoteCommands,
       workingDirectory,
       runtime,
       taskWorktrees,

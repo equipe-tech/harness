@@ -5,11 +5,10 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { counted } from '../count-label.ts'
-import { waitingForReview } from '../pull-request-action.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
-import { stateNames } from '../pull-request-label.ts'
+import { restackLook, stateNames, statusLook } from '../pull-request-label.ts'
+import type { Tone } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
-import type { Tone } from '../pull-request-verdict.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
 import { outbound } from './ExternalLink.ts'
 import { pullRequestChecks } from './PullRequestChecks.ts'
@@ -33,50 +32,58 @@ const reviewTones = {
   Approved: 'Ready',
 } as const
 
-const reviewFact = (
-  { review, unresolved }: PullRequest,
-  waiting: string | undefined,
-): CardFact | undefined => {
-  const text = [
-    review === 'Required' && waiting === waitingForReview ? undefined : reviewNames[review],
-    unresolved > 0 && counted(unresolved, 'unresolved comment'),
-  ]
+const needsReply = ({ review, unresolved }: PullRequest) =>
+  review === 'ChangesRequested' || unresolved > 0
+
+const reviewFact = (pullRequest: PullRequest): CardFact | undefined => {
+  const { review, unresolved } = pullRequest
+
+  const text = [reviewNames[review], unresolved > 0 && counted(unresolved, 'unresolved comment')]
     .filter(Boolean)
     .join(' · ')
 
-  return text === '' ? undefined : { tone: unresolved > 0 ? 'Waiting' : reviewTones[review], text }
+  return text === ''
+    ? undefined
+    : { tone: needsReply(pullRequest) ? 'Waiting' : reviewTones[review], text }
 }
 
-const mergeFacts = ({ merge, base }: PullRequest): CardFact | undefined => {
-  if (merge === 'Conflict') {
-    return { tone: 'Failed', text: `Has conflicts with ${base}` }
-  }
+const leadingFacts = ({ pullRequest, restack }: LinkedPullRequest): ReadonlyArray<CardFact> => {
+  const { merge, base } = pullRequest
 
-  return merge === 'Behind' ? { tone: 'Waiting', text: `Behind ${base}` } : undefined
+  return [
+    ...(restack === null ? [] : [restackLook]),
+    ...(merge === 'Conflict' ? [{ tone: 'Failed' as const, text: `Conflicts with ${base}` }] : []),
+  ]
 }
 
-const restackTexts = {
-  BelowMerged: 'A layer below was merged',
-  BelowMoved: 'A layer below moved',
+const placeFacts = (pullRequest: PullRequest): ReadonlyArray<CardFact> => {
+  const { merge, base } = pullRequest
+  const blocker = blockingLayer(pullRequest)
+
+  return [
+    ...(blocker ? [statusLook({ kind: 'BlockedBelow', blocker: blocker.number })] : []),
+    ...(merge === 'Behind' ? [{ tone: 'Waiting' as const, text: `Behind ${base}` }] : []),
+  ]
 }
 
-const facts = (
-  { pullRequest, restack }: LinkedPullRequest,
-  waiting: string | undefined,
-): ReadonlyArray<CardFact> => {
+const facts = (linked: LinkedPullRequest, waiting: string | undefined): ReadonlyArray<CardFact> => {
+  const { pullRequest } = linked
+
   if (!activePullRequest(pullRequest)) {
     return []
   }
 
-  const blocker = blockingLayer(pullRequest)
+  const review = reviewFact(pullRequest)
+  const reviews = review === undefined || review.text === waiting ? [] : [review]
+  const urgent = needsReply(pullRequest)
 
   return [
-    restack === null ? undefined : { tone: 'Progress' as const, text: restackTexts[restack] },
-    mergeFacts(pullRequest),
-    blocker && { tone: 'Failed' as const, text: `Blocked by #${blocker.number}` },
-    reviewFact(pullRequest, waiting),
-    waiting === undefined ? undefined : { tone: 'Quiet' as const, text: waiting },
-  ].filter((fact) => fact !== undefined)
+    ...leadingFacts(linked),
+    ...(urgent ? reviews : []),
+    ...placeFacts(pullRequest),
+    ...(waiting === undefined ? [] : [{ tone: 'Quiet' as const, text: waiting }]),
+    ...(urgent ? [] : reviews),
+  ]
 }
 
 const factLine = <M>(h: Html.H<M>, shown: ReadonlyArray<CardFact>) =>

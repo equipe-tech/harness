@@ -122,7 +122,10 @@ test('groups a stack in the pull request list and opens an entry from it', () =>
 
   const pullRequests = [
     linked({ stack }),
-    linked({ number: 227, stack: { ...stack, position: 1 } }, { current: false }),
+    linked(
+      { number: 227, checks: 'Failing', stack: { ...stack, position: 1 } },
+      { current: false },
+    ),
     linked({ number: 90, state: 'Merged' }, { source: 'Manual', current: false }),
   ]
 
@@ -271,7 +274,12 @@ const pageScene = (value?: ReturnType<typeof environment>) =>
     .subscription(
       'pull-request-badges:0',
       AppMessage.ReceivedPullRequestBadges({
-        badges: [badge({ attention: 'Below', blocker: 227, stack: { position: 3, size: 3 } })],
+        badges: [
+          badge({
+            status: { kind: 'BlockedBelow', blocker: 227 },
+            stack: { position: 3, size: 3 },
+          }),
+        ],
       }),
     )
     .click(pill)

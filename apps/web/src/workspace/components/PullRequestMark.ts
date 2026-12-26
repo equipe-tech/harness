@@ -4,13 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import {
-  badgeAttention,
-  badgeDot,
-  badgeLabel,
-  badgeStack,
-  stateIcons,
-} from '../pull-request-label.ts'
+import { badgeLabel, badgeStack, stateIcons, statusLook } from '../pull-request-label.ts'
 import { titleParts } from '../pull-request-title.ts'
 
 export const pullRequestTitle = <M>(h: Html.H<M>, title: string) => {
@@ -24,14 +18,16 @@ export const pullRequestState = <M>(h: Html.H<M>, state: PullRequestBadge['state
 
 const marks = <M>(h: Html.H<M>, badge: PullRequestBadge) => {
   const stack = badgeStack(badge)
-  const dot = badgeDot(badge)
+  const { tone, dot } = statusLook(badge.status)
 
   return [
     pullRequestState(h, badge.state),
     stack !== undefined &&
       h.span.class('pull-request-count').attr('aria-hidden', 'true').children(stack),
     dot !== null &&
-      h.span.class('pull-request-dot').attrs({ 'data-attention': dot, 'aria-hidden': 'true' }),
+      h.span
+        .class('pull-request-dot')
+        .attrs({ 'data-attention': dot === 'Attention' ? tone : undefined, 'aria-hidden': 'true' }),
   ]
 }
 
@@ -53,19 +49,17 @@ export const rowPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, numbere
 }
 
 export const composerPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, opened: M) => {
-  const attention = badgeAttention(badge)
+  const { tone, text, dot } = statusLook(badge.status)
 
-  if (attention === undefined) {
+  if (dot !== 'Attention') {
     return undefined
   }
-
-  const { tone, text } = attention
 
   return h.button
     .class('worker-badge pull-request-badge')
     .attrs({
       type: 'button',
-      'aria-label': `Open pull request #${badge.number}: ${text}`,
+      'aria-label': `Open pull request #${badge.number}: ${text}${badge.stale ? ', last known state' : ''}`,
     })
     .on('click', opened)
     .children(

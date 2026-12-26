@@ -26,7 +26,7 @@ const thread: ThreadDetail = {
   meters: { context: 38, quota: { window: 300, observedAt: 1, resetsAt: 2, usedPercent: 62 } },
 }
 
-const threadBadge = badge({ id: thread.id, number: 305, passed: 4 })
+const threadBadge = badge({ id: thread.id, number: 305 })
 
 const Message = UiSchema.TaggedEnum({ Pressed: {} })
 

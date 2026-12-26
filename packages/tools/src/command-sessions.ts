@@ -111,7 +111,10 @@ export class CommandSessions extends Context.Service<
 >()('@harness/tools/CommandSessions') {
   static readonly layerWithEnvironment = (
     environment = process.env,
-    reserveDirectory?: (cwd: string) => Effect.Effect<() => void, ToolFailure>,
+    reserveDirectory?: (
+      cwd: string,
+      command: { readonly cmd: string; readonly threadId: ThreadId },
+    ) => Effect.Effect<() => void, ToolFailure>,
   ) =>
     Layer.effect(
       CommandSessions,
@@ -330,7 +333,10 @@ export class CommandSessions extends Context.Service<
 
           const start = () =>
             Effect.gen(function* () {
-              const release = reserveDirectory && (yield* reserveDirectory(cwd))
+              const { threadId } = context
+
+              const release =
+                reserveDirectory && (yield* reserveDirectory(cwd, { cmd: args.cmd, threadId }))
 
               const launched = yield* traceCommandProcess(args.tty, context).pipe(
                 Effect.flatMap((record) => launch(record, release)),

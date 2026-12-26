@@ -4,7 +4,11 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
-import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type {
+  FollowedPullRequest,
+  PullRequestBadge,
+  ThreadEnvironment,
+} from '@harness/contracts/pull-request'
 import {
   threadFailureReadHeader,
   threadMetadataHeader,
@@ -290,6 +294,7 @@ export class PullRequestWatch extends Context.Service<
   PullRequestWatch,
   {
     readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
+    readonly followed: Stream.Stream<ReadonlyArray<FollowedPullRequest>, WorkspaceError>
     readonly environment: (id: ThreadId) => Stream.Stream<ThreadEnvironment | null, WorkspaceError>
   }
 >()('web/PullRequestWatch') {}
@@ -311,6 +316,10 @@ const pullRequestWatch = (open: OpenWatch) =>
     badges: followed(
       open((client, headers) => client.WatchPullRequests(undefined, { headers })),
       Stream.empty,
+    ),
+    followed: followed(
+      open((client, headers) => client.WatchFollowedPullRequests(undefined, { headers })),
+      Stream.succeed([]),
     ),
     environment: (id) =>
       followed(

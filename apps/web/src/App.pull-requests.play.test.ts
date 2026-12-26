@@ -60,7 +60,8 @@ const mount = Effect.gen(function* () {
         client,
         watches,
         Layer.succeed(PullRequestWatch, {
-          badges: live([badge({ checks: 'Failing' })]),
+          badges: live([badge({ status: { kind: 'ChecksFailing', count: 1 } })]),
+          followed: live([]),
           environment: () => Stream.fromQueue(environments),
         }),
         RememberThread.toLayer(() => Effect.void),

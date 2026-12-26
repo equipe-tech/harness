@@ -15,6 +15,7 @@ import type { ThreadCheckout } from './thread-checkouts.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import {
   badgeOf,
+  followedPullRequests,
   landedCheckout,
   layerThreads,
   shownMerge,
@@ -52,6 +53,11 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     const actions = yield* makePullRequestActions(sync)
 
     yield* Effect.forkScoped(sync.run)
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => execution.remoteCommands.subscribe(sync.commandEnded)),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    )
 
     const holdOf = (repositories: Parameters<typeof sync.repositories.holdOf>[0], now: number) =>
       (repositories.some(Boolean) ? sync.reads.limit(now) : null) ??
@@ -117,6 +123,17 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
       badges: Stream.unwrap(
         sync.audience.subscribe().pipe(Effect.flatMap((inbox) => follow(inbox, badges))),
       ),
+      followed: Stream.unwrap(
+        sync.audience.subscribe().pipe(
+          Effect.flatMap((inbox) =>
+            follow(
+              inbox,
+              Effect.sync(() => followedPullRequests(sync.checkouts.list(), sync.store)),
+            ),
+          ),
+        ),
+      ),
+      noticed: sync.reads.noticed,
       requestMergeTime: sync.reads.requestMergeTime,
       completionReady: (id, expected, snapshots, now) => {
         const checkout = sync.checkouts.find(id)
