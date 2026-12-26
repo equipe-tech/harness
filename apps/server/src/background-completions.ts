@@ -1,4 +1,4 @@
-import { savedWaits } from '@harness/agent-loop/background-waits'
+import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -98,10 +98,12 @@ export const makeBackgroundCompletions = (
         return yield* saveBatch(id, thread.value)
       }
 
+      yield* releaseThreadWaits(yield* SqlClient.SqlClient, [id])
+
       commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))
 
       return undefined
-    })
+    }, access)
 
     const commit = (id: ThreadId) =>
       Effect.suspend(() => {

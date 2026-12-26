@@ -156,7 +156,8 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
 
   const select = sql`
     SELECT w.thread_id AS threadId, w.id, w.name, t.cwd, w.watch
-    FROM background_waits w JOIN threads t ON t.id = w.thread_id WHERE ${pending}
+    FROM background_waits w JOIN threads t ON t.id = w.thread_id
+    WHERE t.archived_at IS NULL AND ${pending}
   `
 
   return {

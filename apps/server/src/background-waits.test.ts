@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
@@ -472,6 +473,30 @@ test('reading the result of a finished command ends its wait before the run ends
       )
 
       expect(yield* savedRows(database, id)).toEqual([])
+    }),
+  ))
+
+test('drops the waits of a thread that an older build archived', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, fs } = yield* threadProject
+
+      yield* append(database, id, waitedDeploy)
+
+      yield* saveWatch(database, id, 'touch checked')
+
+      using external = new Database(database)
+
+      external.run('UPDATE threads SET archived_at = 5 WHERE id = ?', [id])
+
+      const server = yield* serve(database, scriptedProvider([]))
+
+      yield* pollUntil(savedRows(database, id), (rows) => rows.length === 0).pipe(
+        Effect.timeout('5 seconds'),
+      )
+
+      expect(server.watches?.list(id)).toEqual([])
+      expect(yield* fs.exists(join(cwd, 'checked'))).toBe(false)
     }),
   ))
 
