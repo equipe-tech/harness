@@ -217,3 +217,16 @@ test('composites a translucent action foreground over the resolved T3 action fil
 
   expect(imported?.theme.dark.actionForeground).toBe('#8080ff')
 })
+
+test('a T3 foreground without a fill blends against the inherited action', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      version: 1,
+      name: 'Night',
+      appearance: 'dark',
+      colors: { canvas: '#000000', messageActionForeground: '#00000080' },
+    }),
+  )
+
+  expect(imported?.theme.dark).toMatchObject({ action: '#e8e8e8', actionForeground: '#747474' })
+})

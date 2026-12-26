@@ -171,9 +171,14 @@ const vsCodeColors = (colors: typeof VSCode.Type.colors): Overrides => ({
   progress: colors['progressBar.background'],
 })
 
-const colorBase = (role: ColorRole, canvas: string, colors: Partial<Palette>) => {
+const colorBase = (
+  role: ColorRole,
+  canvas: string,
+  colors: Partial<Palette>,
+  fallback: Palette,
+) => {
   if (role === 'actionForeground') {
-    return colors.action ?? colors.accent ?? canvas
+    return colors.action ?? colors.accent ?? fallback.accent
   }
 
   return canvas
@@ -195,7 +200,8 @@ const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): P
       continue
     }
 
-    const color = role === 'canvas' ? canvas : parseColor(value, colorBase(role, canvas, overrides))
+    const color =
+      role === 'canvas' ? canvas : parseColor(value, colorBase(role, canvas, overrides, fallback))
 
     if (!color) {
       return null
@@ -308,6 +314,25 @@ const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | n
   }
 }
 
+const independentActions = (palette: Palette): ReadonlyArray<ColorRole> => {
+  if (palette.action !== palette.accent) {
+    return ['action', 'actionForeground']
+  }
+
+  return palette.actionForeground === palette.accentForeground ? [] : ['actionForeground']
+}
+
+const nativeTheme = (theme: ColorTheme) => {
+  if (theme.overrides) {
+    return theme
+  }
+
+  const light = independentActions(theme.light)
+  const dark = independentActions(theme.dark)
+
+  return light.length + dark.length > 0 ? { ...theme, overrides: { light, dark } } : theme
+}
+
 export const parseThemeFile = (text: string): ImportedTheme | null => {
   const file = Option.getOrNull(decodeFile(text))
 
@@ -316,7 +341,7 @@ export const parseThemeFile = (text: string): ImportedTheme | null => {
   }
 
   if ('light' in file && file.light !== undefined) {
-    return { theme: file, singleMode: file.appearance ?? null }
+    return { theme: nativeTheme(file), singleMode: file.appearance ?? null }
   }
 
   const defaults = builtInThemes[0]

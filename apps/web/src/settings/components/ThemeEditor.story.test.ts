@@ -153,3 +153,34 @@ test('a simple accent edit preserves the imported action pair in each T3 variant
     },
   ])
 })
+
+test('a marker-free Harness import retains independent actions but still derives linked actions', () => {
+  const imported = parseThemeFile(
+    JSON.stringify({
+      ...seed,
+      dark: { ...seed.dark, action: '#aaaaaa', actionForeground: '#101010' },
+    }),
+  )
+
+  if (!imported) {
+    throw new Error('Expected the Harness theme to load')
+  }
+
+  const story = Story.start(ThemeEditor, { seed: imported.theme, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#ff8800' }))
+    .send(Message.PickedMode({ mode: 'light' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'accent', value: '#5522ee' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: { accent: '#ff8800', action: '#aaaaaa', actionForeground: '#101010' },
+        light: { accent: '#5522ee', action: '#5522ee', actionForeground: '#ffffff' },
+      },
+    },
+  ])
+})

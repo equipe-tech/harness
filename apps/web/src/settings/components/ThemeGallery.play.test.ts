@@ -45,7 +45,7 @@ test('System enables glass only at night and offers the saved night theme during
   ])
 })
 
-const importFoam = async (appearance: 'light' | 'dark') => {
+const importFoam = async (appearance: 'light' | 'dark', base = defaultPreferences) => {
   const existing = {
     ...builtInThemes[0],
     name: 'Foam',
@@ -53,8 +53,8 @@ const importFoam = async (appearance: 'light' | 'dark') => {
     dark: { ...builtInThemes[0].dark, canvas: '#112233' },
   }
 
-  const colors = { ...defaultPreferences.colors, custom: [existing] }
-  const preferences = { ...defaultPreferences, colors }
+  const colors = { ...base.colors, custom: [existing] }
+  const preferences = { ...base, colors }
 
   const events = await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(ThemeGallery, { ...props, preferences })
@@ -157,4 +157,22 @@ test('theme options expose distinct built-in and custom groups to assistive tech
 
     yield* play.expect(HtmlLocator.role('group', { name: 'Custom' })).toExist()
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('a light-only import in System updates Day and preserves Night', async () => {
+  const events = await importFoam('light', {
+    ...defaultPreferences,
+    theme: 'System',
+    colors: { ...defaultPreferences.colors, light: 'GitHub Light', dark: 'Dracula' },
+  })
+
+  expect(events).toMatchObject([
+    {
+      _tag: 'RequestedPreferences',
+      preferences: {
+        theme: 'System',
+        colors: { light: 'Foam', dark: 'Dracula' },
+      },
+    },
+  ])
 })
