@@ -21,7 +21,8 @@ export const Trigger = UiSchema.TaggedEnum({
     suffix: Schema.optionalKey(Schema.String),
     active: Schema.NullOr(Schema.String),
   },
-  Dismissed: { start: Schema.Int },
+  Dismissed: { start: Schema.Int, length: Schema.optionalKey(Schema.Int) },
+  Selecting: { start: Schema.Int, length: Schema.Int },
 })
 
 export type Trigger = typeof Trigger.Type
@@ -83,67 +84,49 @@ const typedAt = <T>(value: ChipText<T>, trigger: FoundTrigger) => {
 }
 
 const triggerEnd = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
-  const typed = typedText(trigger)
-  const end = trigger.start + typed.length
+  const end = trigger.start + typedText(trigger).length
 
-  return typed.includes(' ') ? end : tokenEnd(value, end)
+  return trigger.character === '@' ? end : tokenEnd(value, end)
 }
 
 type Change<T> = ChipText<T> | 'Move'
 
-const mentionSuffix = <T>(
-  previous: Exclude<Trigger, { readonly _tag: 'Closed' }>,
-  value: ChipText<T>,
-  end: number,
-  change: Change<T>,
-) => {
-  if (previous._tag === 'Dismissed') {
-    return ''
+type LocatedTrigger = Exclude<Trigger, { readonly _tag: 'Closed' }>
+
+const mentionLength = (trigger: LocatedTrigger) => {
+  if (trigger._tag !== 'Open') {
+    return trigger.length
   }
 
-  if (previous.character !== '@') {
-    return undefined
-  }
-
-  if (change === 'Move') {
-    return end > triggerEnd(value, previous)
-      ? undefined
-      : typedText(previous).slice(end - previous.start)
-  }
-
-  const beforeCaret = previous.start + 1 + previous.query.length
-  const removedAfterCaret = change.text.length - beforeCaret - (value.text.length - end)
-  const kept = (previous.suffix ?? '').slice(Math.max(0, removedAfterCaret))
-
-  return value.text.startsWith(kept, end) ? kept : ''
+  return trigger.character === '@' ? typedText(trigger).length : undefined
 }
 
-const continuedMention = <T>(
-  previous: Trigger,
-  value: ChipText<T>,
-  caret: Caret,
-  change: Change<T>,
-): FoundTrigger | undefined => {
-  if (
-    previous._tag === 'Closed' ||
-    caret === null ||
-    caret.start !== caret.end ||
-    caret.end <= previous.start
-  ) {
+const mentionEnd = <T>(previous: LocatedTrigger, value: ChipText<T>, change: Change<T>) => {
+  const length = mentionLength(previous)
+
+  if (length === undefined) {
     return undefined
   }
 
-  const suffix = mentionSuffix(previous, value, caret.end, change)
+  const end = previous.start + length
 
-  if (suffix === undefined) {
-    return undefined
+  if (change === 'Move') {
+    return end
   }
 
-  const { start } = previous
-  const query = value.text.slice(start + 1, caret.end)
-  const found: FoundTrigger = { character: '@', start, query, ...(suffix && { suffix }) }
+  const before = change.text.slice(0, previous.start + 1)
+  const after = change.text.slice(end)
 
-  return !mentionBoundary.test(query + suffix) && typedAt(value, found) ? found : undefined
+  return value.text.startsWith(before) && value.text.endsWith(after)
+    ? value.text.length - after.length
+    : undefined
+}
+
+const mentionAt = (text: string, start: number, caret: number, end: number): FoundTrigger => {
+  const query = text.slice(start + 1, caret)
+  const suffix = text.slice(caret, end)
+
+  return { character: '@', start, query, ...(suffix && { suffix }) }
 }
 
 const keepsRow = (previous: Trigger, found: FoundTrigger) =>
@@ -153,23 +136,81 @@ const keepsRow = (previous: Trigger, found: FoundTrigger) =>
   previous.query === found.query &&
   previous.suffix === found.suffix
 
+const opened = (previous: Trigger, found: FoundTrigger) =>
+  keepsRow(previous, found) ? previous : Trigger.Open({ ...found, active: null })
+
+const continuedMention = <T>(
+  previous: LocatedTrigger,
+  value: ChipText<T>,
+  caret: NonNullable<Caret>,
+  change: Change<T>,
+) => {
+  const { start } = previous
+  const end = mentionEnd(previous, value, change)
+
+  if (end === undefined || caret.start <= start || caret.end > end) {
+    return undefined
+  }
+
+  const found = mentionAt(value.text, start, caret.end, end)
+
+  if (mentionBoundary.test(typedText(found)) || !typedAt(value, found)) {
+    return undefined
+  }
+
+  const length = end - start
+
+  if (previous._tag === 'Dismissed') {
+    return Trigger.Dismissed({ start, length })
+  }
+
+  return caret.start === caret.end ? opened(previous, found) : Trigger.Selecting({ start, length })
+}
+
+const freshTrigger = <T>(
+  previous: Trigger,
+  value: ChipText<T>,
+  caret: NonNullable<Caret>,
+  change: Change<T>,
+): Trigger => {
+  const found = foundTrigger(value, caret)
+
+  if (found === undefined) {
+    return closedTrigger
+  }
+
+  if (previous._tag !== 'Closed' && previous.start === found.start) {
+    if (found.character === '@' && mentionLength(previous) !== undefined) {
+      return closedTrigger
+    }
+
+    if (previous._tag === 'Dismissed' && previous.length === undefined) {
+      return previous
+    }
+  }
+
+  return opened(
+    previous,
+    found.character === '@' && change === 'Move'
+      ? mentionAt(value.text, found.start, caret.end, tokenEnd(value, caret.end))
+      : found,
+  )
+}
+
 export const nextTrigger = <T>(
   previous: Trigger,
   value: ChipText<T>,
   caret: Caret,
-  change: Change<T> = value,
+  change: Change<T> = 'Move',
 ): Trigger => {
-  const found = continuedMention(previous, value, caret, change) ?? foundTrigger(value, caret)
-
-  if (found === undefined) {
-    return previous._tag === 'Closed' ? previous : closedTrigger
+  if (caret === null) {
+    return closedTrigger
   }
 
-  if (previous._tag === 'Dismissed' && previous.start === found.start) {
-    return previous
-  }
+  const continued =
+    previous._tag === 'Closed' ? undefined : continuedMention(previous, value, caret, change)
 
-  return keepsRow(previous, found) ? previous : Trigger.Open({ ...found, active: null })
+  return continued ?? freshTrigger(previous, value, caret, change)
 }
 
 export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: ChipText<T>) => {
@@ -178,7 +219,9 @@ export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: Ch
   }
 
   const { range, insert } = editBetween(before, after)
-  const typedEnd = trigger.start + (trigger._tag === 'Open' ? typedText(trigger).length : 1)
+
+  const typedEnd =
+    trigger.start + (trigger._tag === 'Open' ? typedText(trigger).length : (trigger.length ?? 1))
 
   if (typedEnd <= range.start) {
     return trigger
@@ -192,8 +235,15 @@ export const movedTrigger = <T>(trigger: Trigger, before: ChipText<T>, after: Ch
 export const highlightedRow = (trigger: Trigger, row: string | null): Trigger =>
   trigger._tag === 'Open' ? { ...trigger, active: row } : trigger
 
-export const dismissedTrigger = (trigger: Trigger): Trigger =>
-  trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
+export const dismissedTrigger = (trigger: Trigger): Trigger => {
+  if (trigger._tag !== 'Open') {
+    return trigger
+  }
+
+  const length = mentionLength(trigger)
+
+  return Trigger.Dismissed({ start: trigger.start, ...(length !== undefined && { length }) })
+}
 
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
   typedAt(value, trigger)
