@@ -16,7 +16,12 @@ import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
-import { groupLifecycle, groupRequest, membershipRequest } from './workspace/sidebar-groups.ts'
+import {
+  currentGroup,
+  groupLifecycle,
+  groupRequest,
+  membershipRequest,
+} from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
@@ -194,10 +199,12 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
 
   switch (pick.action) {
     case 'New':
-      return $.combine(
-        ($) => $.evolve({ ...startPanel, selection: null }),
-        ($) => startedChat($, AppMessage.StartedChat({ project, group: original.id })),
-      )
+      return currentGroup(workspace.threads, project, original.id)
+        ? $.combine(
+            ($) => $.evolve({ ...startPanel, selection: null }),
+            ($) => startedChat($, AppMessage.StartedChat({ project, group: original.id })),
+          )
+        : $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
     case 'Edit':
       return $.evolve({
         ...startPanel,

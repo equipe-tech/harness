@@ -60,6 +60,7 @@ const Heading = Html.component({
       pick: (id) => `Pick ${id}`,
       menu: preview ? false : (open) => (open ? 'Open' : 'Close'),
       action: (value) => value,
+      newChat: true,
     })
   },
 })

@@ -195,6 +195,33 @@ test('keeps a starting chat in its group without blocking a new chat or an ungro
   ).toMatchObject({ mode: 'Ungroup', threads: [completed.id, starting.id] })
 })
 
+test('offers no new chat in a group whose only visible member never finished starting', () => {
+  const failed = {
+    ...grouped,
+    id: ThreadId.make('failed'),
+    title: 'Placed',
+    status: 'Failed' as const,
+    starting: true as const,
+  }
+
+  const threads = [docs, old, failed]
+
+  const refused = groupStory()
+    .loaded('workspace', { ...workspace, threads: [api, ...threads] })
+    .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'New' }))
+    .expectExact()
+
+  expect(refused.model.groupError).toBe('InvalidSettings')
+
+  threadScene({ ...workspace, threads })(threadDetail(docs))
+    .expectMount(blankEditor)
+    .childEmit(Menu, groupMenu, opened)
+    .expect(item('Edit group name and icon…'))
+    .toExist()
+    .expect(item('New chat in group'))
+    .toBeAbsent()
+})
+
 test('replaces the list heading with only the actions that apply to the selected threads', () => {
   const heading = HtmlLocator.role('heading', { name: 'Projects' })
   const running: ThreadSummary = { ...api, id: ThreadId.make('build'), title: 'Build', pinnedAt: 3 }

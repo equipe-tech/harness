@@ -14,6 +14,7 @@ import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
+import { currentGroup } from '../sidebar-groups.ts'
 import {
   attentionQueue,
   inboxCount,
@@ -249,6 +250,11 @@ const projects = <M>(
                     action: (action, ids) =>
                       picked ? picked(project, groupId, action, ids) : toggle,
                     completed: state.groupMenu === key ? lists.completed : [],
+                    newChat:
+                      state.groupMenu === key &&
+                      [lists.live, lists.completed, lists.snoozed].some(
+                        (rows) => currentGroup(rows, project, groupId) !== undefined,
+                      ),
                     disabled: actions.groupingDisabled,
                   })
                 : projectHeading(
