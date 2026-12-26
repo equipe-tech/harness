@@ -139,20 +139,23 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
     const next = { ...(yield* saved), ...changes }
 
-    if (changes.colors) {
-      next.colors = yield* themes.save(changes.colors)
+    const extra = isExtraSound(next.completionSound)
+
+    if (extra) {
+      yield* store.set(soundKey, next.completionSound)
     }
 
-    if (isExtraSound(next.completionSound)) {
-      yield* store.set(soundKey, next.completionSound)
+    const persist = (colors: ThemeLibrary) =>
+      preferences.set(preferencesKey, {
+        ...next,
+        colors,
+        completionSound: extra ? 'Chime' : next.completionSound,
+      })
 
-      yield* preferences.set(preferencesKey, { ...next, completionSound: 'Chime' })
-    } else {
-      yield* preferences.set(preferencesKey, next)
+    yield* changes.colors ? themes.save(changes.colors, persist) : persist(next.colors)
 
-      if (changes.completionSound !== undefined || next.completionSound !== 'Chime') {
-        yield* store.remove(soundKey)
-      }
+    if (!extra && (changes.completionSound !== undefined || next.completionSound !== 'Chime')) {
+      yield* store.remove(soundKey)
     }
   })
 
@@ -199,13 +202,24 @@ export const applyTheme = (
 
   applyWindow(root)
 
-  const palette = (mode: 'light' | 'dark') => {
-    const base = selectedTheme(colors, mode)[mode]
+  const light = selectedTheme(colors, 'light').light
+  const dark = selectedTheme(colors, 'dark').dark
+  const variables = themeVariables(light, dark, colors.contrast)
 
-    return accent === 'Theme' ? base : accentPalette(base, swatches[accent])
+  if (accent !== 'Theme') {
+    const color = swatches[accent]
+
+    const tokens = themeVariables(
+      accentPalette(light, color),
+      accentPalette(dark, color),
+      colors.contrast,
+    )
+
+    Object.assign(
+      variables,
+      Struct.pick(tokens, ['--ink-primary', '--ink-on-primary', '--control-focus-ring']),
+    )
   }
-
-  const variables = themeVariables(palette('light'), palette('dark'), colors.contrast)
 
   for (const property of themeProperties) {
     root.style.setProperty(property, variables[property] ?? '')

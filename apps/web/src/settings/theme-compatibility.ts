@@ -1,6 +1,7 @@
 import { Effect, Hash, Option, Schema, Struct } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 
+import { withCompanionRecord } from './storage-lock.ts'
 import { ColorTheme, Palette } from './theme-colors.ts'
 import type { ColorRole } from './theme-colors.ts'
 import type { ThemeLibrary } from './theme-library.ts'
@@ -16,6 +17,14 @@ const Extension = Schema.Struct({
   dark: actions,
   appearance: ColorTheme.fields.appearance,
   overrides: ColorTheme.fields.overrides,
+})
+
+const choices = Schema.Struct({ light: Schema.String, dark: Schema.String })
+
+const Saved = Schema.Struct({
+  custom: Schema.Array(Extension),
+  fixed: choices,
+  system: Schema.optionalKey(choices),
 })
 
 const supported = (role: ColorRole) => role !== 'action' && role !== 'actionForeground'
@@ -49,19 +58,21 @@ const extension = (theme: ColorTheme) => ({
 })
 
 export const themeCompatibility = (store: KeyValueStore.KeyValueStore) => {
-  const extensions = KeyValueStore.toSchemaStore(store, Schema.Array(Extension))
+  const extensions = KeyValueStore.toSchemaStore(store, Saved)
 
   const restore = Effect.fnUntraced(function* (colors: ThemeLibrary) {
-    if (colors.custom.length === 0) {
+    const saved = yield* extensions.get(key).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    )
+
+    if (!saved) {
       return colors
     }
 
-    const saved = yield* extensions.get(key).pipe(
-      Effect.map(Option.getOrElse(() => [])),
-      Effect.orElseSucceed(() => []),
-    )
-
-    const byName = new Map(saved.map((item) => [item.name, item]))
+    const byName = new Map(saved.custom.map((item) => [item.name, item]))
+    const sameChoices = colors.light === saved.fixed.light && colors.dark === saved.fixed.dark
+    const system = colors.system ?? (sameChoices ? saved.system : undefined)
 
     const custom = colors.custom.map((theme) => {
       const extra = byName.get(theme.name)
@@ -78,20 +89,26 @@ export const themeCompatibility = (store: KeyValueStore.KeyValueStore) => {
       }
     })
 
-    return { ...colors, custom }
+    return { ...colors, custom, ...(system && { system }) }
   })
 
-  const save = Effect.fnUntraced(function* (colors: ThemeLibrary) {
-    if (colors.custom.length === 0) {
-      yield* store.remove(key)
+  const save = <E>(
+    colors: ThemeLibrary,
+    write: (compatible: ThemeLibrary) => Effect.Effect<void, E>,
+  ) => {
+    const metadata =
+      colors.custom.length === 0 && !colors.system
+        ? store.remove(key)
+        : extensions.set(key, {
+            custom: colors.custom.map(extension),
+            fixed: Struct.pick(colors, ['light', 'dark']),
+            ...(colors.system && { system: colors.system }),
+          })
 
-      return colors
-    }
-
-    yield* extensions.set(key, colors.custom.map(extension))
-
-    return { ...colors, custom: colors.custom.map(compatibleTheme) }
-  })
+    return withCompanionRecord(store, key, metadata, () =>
+      write({ ...colors, custom: colors.custom.map(compatibleTheme) }),
+    )
+  }
 
   return { restore, save }
 }

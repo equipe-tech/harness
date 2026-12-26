@@ -4,6 +4,8 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 
+import { withCompanionRecord, withStorageLock } from './storage-lock.ts'
+
 export const BackgroundImageFailure = Schema.Literals([
   'Unreadable',
   'TooLarge',
@@ -137,11 +139,15 @@ const storedImage = (store: KeyValueStore.KeyValueStore, file: File) =>
 
     const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(Effect.mapError(unreadable))
 
-    yield* store.set(imageKey, dataUrl).pipe(Effect.mapError(() => 'Unstorable' as const))
-
-    yield* metadata(store)
-      .set(metadataKey, { name: file.name, image: Hash.string(dataUrl) })
-      .pipe(Effect.ignore)
+    yield* withCompanionRecord(
+      store,
+      metadataKey,
+      metadata(store).set(metadataKey, { name: file.name, image: Hash.string(dataUrl) }),
+      () => store.set(imageKey, dataUrl),
+    ).pipe(
+      withStorageLock(imageKey),
+      Effect.mapError(() => 'Unstorable' as const),
+    )
 
     return Equal.byReferenceUnsafe(new File([blob], file.name, { type: blob.type }))
   })
@@ -173,9 +179,11 @@ export class RemoveBackgroundImage extends Command.Service<RemoveBackgroundImage
     Effect.map(
       KeyValueStore.KeyValueStore,
       (store) => () =>
-        store.remove(imageKey).pipe(
+        withCompanionRecord(store, metadataKey, store.remove(metadataKey), () =>
+          store.remove(imageKey),
+        ).pipe(
+          withStorageLock(imageKey),
           Effect.mapError(() => 'RemovalFailed' as const),
-          Effect.andThen(store.remove(metadataKey).pipe(Effect.ignore)),
         ),
     ),
   )
