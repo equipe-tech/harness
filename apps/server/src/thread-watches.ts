@@ -230,9 +230,9 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
     const list = (thread: ThreadId) =>
       Array.from(active.values()).filter(({ threadId }) => threadId === thread)
 
-    const cancel = (thread: ThreadId, id: number) =>
+    const cancel = (thread: ThreadId, id: number, startedAt?: number) =>
       Effect.gen(function* () {
-        const cancelled = yield* store((saved) => saved.cancel(thread, id)).pipe(
+        const cancelled = yield* store((saved) => saved.cancel(thread, id, startedAt)).pipe(
           Effect.mapError(() => new ToolFailure({ message: 'Could not cancel the watch.' })),
         )
 
@@ -250,7 +250,7 @@ export const makeThreadWatches = (database: string, check: Check, events: WatchE
     const service = ThreadWatches.of({
       start,
       active: (thread) => list(thread).map(activeWatch),
-      cancel,
+      cancel: (thread, id) => cancel(thread, id),
     })
 
     const resume = store((saved) => saved.pending).pipe(

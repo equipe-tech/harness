@@ -21,7 +21,15 @@ import {
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
-import { pollUntil, reply, run, serve, startedInput, threadProject } from './scenario.test-utils.ts'
+import {
+  failure,
+  pollUntil,
+  reply,
+  run,
+  serve,
+  startedInput,
+  threadProject,
+} from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { makeThreadWatches } from './thread-watches.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -112,6 +120,17 @@ test('cancelling a watch from the browser settles the thread without continuing 
       const [watch] = commands ?? []
 
       expect(watch).toMatchObject({ name: 'Release', status: 'running', watch: true })
+
+      const stale = yield* Effect.result(
+        deleteBackgroundCommand(
+          server.background,
+          { id, commandId: watch?.id ?? 0, startedAt: 1 },
+          server.watches,
+        ),
+      )
+
+      expect(failure(stale)).toMatchObject({ reason: 'NotFound' })
+      expect(server.watches?.list(id)).toHaveLength(1)
 
       const target = { id, commandId: watch?.id ?? 0, startedAt: watch?.startedAt ?? 0 }
 

@@ -118,9 +118,9 @@ export const deleteBackgroundCommand = (
       return
     }
 
-    const cancelled = yield* (watches?.cancel(id, commandId) ?? Effect.succeed(false)).pipe(
-      Effect.mapError(unavailable),
-    )
+    const cancelled = yield* (
+      watches?.cancel(id, commandId, startedAt) ?? Effect.succeed(false)
+    ).pipe(Effect.mapError(unavailable))
 
     if (!cancelled) {
       return yield* new WorkspaceError({ reason: 'NotFound' })

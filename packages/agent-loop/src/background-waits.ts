@@ -188,9 +188,10 @@ export const savedWatches = (sql: SqlClient.SqlClient) => {
         WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),
-    cancel: (thread: ThreadId, id: number) =>
+    cancel: (thread: ThreadId, id: number, startedAt?: number) =>
       sql`
         DELETE FROM background_waits WHERE thread_id = ${thread} AND id = ${id} AND ${pending}
+          AND ${startedAt === undefined ? sql`1` : sql`json_extract(watch, '$.startedAt') = ${startedAt}`}
         RETURNING id
       `.pipe(Effect.map((rows) => rows.length > 0)),
   }
