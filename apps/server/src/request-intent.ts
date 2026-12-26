@@ -6,17 +6,22 @@ import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { CreateThread, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import type { Checkout } from '@harness/contracts/workspace-rpc'
+import { Checkout, CreateThread, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
+import { refusedStart } from './agent-start.ts'
 import { jsonDigest } from './json-digest.ts'
 import { storedThread } from './thread-attempt.ts'
+import type { ThreadCreation } from './thread-creation.ts'
 
 export type Policy = ReturnType<typeof makeCoordination>
+
+type CheckStart = ThreadCreation['Service']['checkAgent']
+
+const isBranchName = Schema.is(Schema.requiredKey(Checkout.cases.NewWorktree.fields.name))
 
 export const requestId = ({ threadId, runId, toolCallId }: ToolCallIdentity) =>
   InputId.make('request:' + jsonDigest([threadId, runId, toolCallId]))
@@ -54,8 +59,17 @@ const create = Effect.fnUntraced(function* (
   project: string,
   inputId: InputId,
   args: Schema.Json,
+  check: CheckStart,
 ) {
   const input = yield* Schema.decodeUnknownEffect(StartThread)(args)
+  const { branch } = input
+
+  if (branch !== undefined && !isBranchName(branch)) {
+    return yield* refusedStart(
+      `${JSON.stringify(branch)} is not a valid branch name. Pass a name such as fix/login-form or omit branch.`,
+    )
+  }
+
   const found = yield* storedThread(database, source)
 
   if (Option.isNone(found)) {
@@ -91,7 +105,7 @@ const create = Effect.fnUntraced(function* (
   }).pipe(Effect.mapError(invalid))
 
   return {
-    create: request,
+    create: yield* check(request),
     title: input.title,
     target: ThreadId.make(crypto.randomUUID()),
     text: input.task,
@@ -120,6 +134,7 @@ export const planRequest = Effect.fnUntraced(function* (
   identity: ToolCallIdentity,
   name: string,
   args: Schema.Json,
+  check: CheckStart,
 ) {
   const { threadId: source, runId, toolCallId } = identity
   const { project } = yield* policy.access(source)
@@ -127,7 +142,7 @@ export const planRequest = Effect.fnUntraced(function* (
 
   const details =
     name === 'start_thread'
-      ? yield* create(database, policy, source, project, request, args)
+      ? yield* create(database, policy, source, project, request, args, check)
       : yield* message(policy, source, request, args)
 
   return {

@@ -4,6 +4,7 @@ import { Effect, Redacted } from 'effect'
 
 import { localGit } from './checkout-repair-path.ts'
 import { git, gitProcess } from './git-checkout.ts'
+import { readGitOutput, stopGit } from './git-read.ts'
 
 export const fetchSource = Effect.fnUntraced(
   function* (project: string) {
@@ -28,8 +29,17 @@ const unreachable = () => new WorkspaceError({ reason: 'RemoteUnavailable' })
 
 type Source = NonNullable<Effect.Success<ReturnType<typeof fetchSource>>>
 
+export type PublishFetch = <A, E>(
+  update: Effect.Effect<A, E>,
+) => Effect.Effect<A, E | WorkspaceError>
+
 export const fetchCheckoutBranch = Effect.fnUntraced(
-  function* (project: string, branch: string, { remote, url }: Omit<Source, 'identity'>) {
+  function* (
+    project: string,
+    branch: string,
+    { remote, url }: Omit<Source, 'identity'>,
+    publish: PublishFetch = (update) => update,
+  ) {
     const alias = `harness-fetch-${crypto.randomUUID()}:`
     const env: NodeJS.ProcessEnv = gitProcess(project).env
     const index = Number(env.GIT_CONFIG_COUNT ?? 0)
@@ -80,7 +90,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
           ),
         catch: unreachable,
       }),
-      (process) => Effect.sync(() => process.kill()),
+      (process) => Effect.promise(() => stopGit(process)),
     )
 
     const [code, message] = yield* Effect.tryPromise({
@@ -96,7 +106,7 @@ export const fetchCheckoutBranch = Effect.fnUntraced(
 
     const commit = yield* git(project, ['rev-parse', '--verify', `${fetched}^{commit}`])
 
-    yield* git(project, ['update-ref', '--no-deref', tracking, commit, previous])
+    yield* publish(readGitOutput(project, ['update-ref', '--no-deref', tracking, commit, previous]))
 
     return commit
   },

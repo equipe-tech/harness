@@ -61,6 +61,7 @@ const attemptDelivery = Effect.fnUntraced(function* (
     const services: DeliveryServices = {
       changes: makeThreadChanges(),
       agentBusy: () => false,
+      fetchBase: () => Effect.succeedNone,
       place: () => Effect.die('Unexpected placement'),
       cancelAgent: () => Effect.succeed('unchanged'),
       resumeAgent: () => Effect.die('Unexpected wake'),

@@ -413,6 +413,54 @@ test('merges undelivered and closed sender requests with live progress without d
     }),
   ))
 
+test('reports a thread that is placed during the read once, from its own row', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, create, store, source, project } = yield* fixture
+      const late = ThreadId.make('late')
+      const request = InputId.make('start')
+      let placing = true
+
+      yield* store.append(source, {
+        _tag: 'ThreadRequested',
+        runId: RunId.make('sender'),
+        toolCallId: ToolCallId.make('start'),
+        request,
+        target: late,
+        text: 'Private task',
+        notify: false,
+        title: 'Late',
+      })
+
+      const status = call('thread_status', { threads: [late] })
+      const requests = [{ request, status: 'queued' }]
+
+      expect(yield* status).toEqual({ threads: [{ id: late, status: 'Unavailable', requests }] })
+
+      const placed = yield* status.pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          Effect.gen(function* () {
+            if (placing && statement.compile()[0].includes('thread_events_requests')) {
+              placing = false
+
+              yield* create(late).pipe(Effect.orDie)
+            }
+
+            return statement
+          }),
+        ),
+      )
+
+      expect(placing).toBe(false)
+
+      expect(placed).toEqual({
+        threads: [
+          { id: late, location: project, pinned: false, status: 'Idle', requests, ...observed },
+        ],
+      })
+    }),
+  ))
+
 test('a parked wait counts as live and a compressed wait result ends it without decoding content', () =>
   run(
     Effect.gen(function* () {

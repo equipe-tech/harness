@@ -34,8 +34,16 @@ const unavailable = () =>
 const invalidRequest = () =>
   new ToolFailure({ message: 'Unknown thread request. Use a request ID returned to this thread.' })
 
-const receipt = ({ request, target }: ThreadRequest) =>
-  JSON.stringify({ request, input: request, thread: target, status: 'queued' })
+const receipt = ({ request, target, create }: ThreadRequest) =>
+  JSON.stringify({
+    request,
+    input: request,
+    thread: target,
+    status: 'queued',
+    ...(create && {
+      note: 'This receipt does not confirm that the thread started. Check its outcome or status before you report it as started.',
+    }),
+  })
 
 const waitForRequest = Effect.fnUntraced(function* (
   policy: Policy,
@@ -100,26 +108,21 @@ const makeSubmissions = (
   store: ThreadStore['Service'],
   policy: Policy,
   services: DeliveryServices,
+  check: ThreadCreation['Service']['checkAgent'],
   { active, register }: RequestTracker,
 ) => {
   const admission = Semaphore.makeUnsafe(1)
 
-  return Effect.fnUntraced(
-    function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
-      const { threadId: source, runId } = identity
-      const events = yield* store.read(source)
-
-      if (!userStartedRun(events, runId)) {
-        return yield* unavailable()
-      }
-
-      const prior = recordedRequest(events, requestId(identity))
+  const admit = Effect.fnUntraced(
+    function* (
+      source: ThreadId,
+      { event, project }: Effect.Success<ReturnType<typeof planRequest>>,
+    ) {
+      const prior = recordedRequest(yield* store.read(source), event.request)
 
       if (prior) {
         return receipt(prior)
       }
-
-      const { event, project } = yield* planRequest(database, policy, identity, name, args)
 
       if (!capacity(active, source, project)) {
         return yield* new ToolFailure({
@@ -129,9 +132,11 @@ const makeSubmissions = (
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          const saved = yield* store.append(source, event)
+          const [saved] = yield* store.appendBatch(source, [event], undefined, {
+            coordination: { source, target: 'create' in event ? undefined : event.target },
+          })
 
-          if (saved._tag !== 'ThreadRequested') {
+          if (saved?._tag !== 'ThreadRequested') {
             return yield* unavailable()
           }
 
@@ -145,6 +150,23 @@ const makeSubmissions = (
     },
     (effect) => admission.withPermit(effect),
   )
+
+  return Effect.fnUntraced(function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
+    const { threadId: source, runId } = identity
+    const events = yield* store.read(source)
+
+    if (!userStartedRun(events, runId)) {
+      return yield* unavailable()
+    }
+
+    const prior = recordedRequest(events, requestId(identity))
+
+    if (prior) {
+      return receipt(prior)
+    }
+
+    return yield* admit(source, yield* planRequest(database, policy, identity, name, args, check))
+  })
 }
 
 const commands = (
@@ -152,11 +174,12 @@ const commands = (
   store: ThreadStore['Service'],
   policy: Policy,
   services: DeliveryServices,
+  check: ThreadCreation['Service']['checkAgent'],
   tracker: RequestTracker,
   operations: ReturnType<typeof makeCoordinationOperations>,
 ) => {
   const { active, cancel } = tracker
-  const submit = makeSubmissions(database, store, policy, services, tracker)
+  const submit = makeSubmissions(database, store, policy, services, check, tracker)
 
   return Effect.fnUntraced(
     function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
@@ -210,7 +233,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
   const connect = Effect.gen(function* () {
     const execution = yield* ThreadExecution
-    const services = { ...execution, place: (yield* ThreadCreation).placeAgent }
+    const { placeAgent: place, fetchAgentBase: fetchBase, checkAgent } = yield* ThreadCreation
+    const services = { ...execution, place, fetchBase }
 
     const operations = makeCoordinationOperations(
       database,
@@ -222,7 +246,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     const tracker = yield* makeRequestTracker(database, store, policy, services)
 
-    yield* Deferred.succeed(ready, commands(database, store, policy, services, tracker, operations))
+    yield* Deferred.succeed(
+      ready,
+      commands(database, store, policy, services, checkAgent, tracker, operations),
+    )
   })
 
   return { service, connect }

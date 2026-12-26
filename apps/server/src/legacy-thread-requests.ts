@@ -1,4 +1,5 @@
 import { agentInputLabel } from '@harness/agent-loop/event-text'
+import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { threadRequestsHeader } from '@harness/contracts/workspace-rpc'
 import type {
@@ -17,15 +18,17 @@ const requestEvents = new Set<ThreadEvent['_tag']>([
 
 const legacyEntry = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag === 'ThreadRequest') {
-    const { sequence, request, target, text, sentAt, status } = entry
+    const { sequence, request, target, text, sentAt, status, reason } = entry
     const thread = JSON.stringify(target)
     const id = JSON.stringify(request)
+    const state = status.replace('_', ' ')
+    const outcome = reason === undefined ? state : `${state} - ${requestFailureText(reason)}`
 
     return {
       _tag: 'Message',
       sequence,
       role: 'Assistant',
-      text: `Request to thread ${thread} (request ${id}), ${status.replace('_', ' ')}:\n\n${text}`,
+      text: `Request to thread ${thread} (request ${id}), ${outcome}:\n\n${text}`,
       sentAt,
     }
   }

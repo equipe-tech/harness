@@ -10,6 +10,7 @@ import { CreateThread } from './thread-input.ts'
 import { ThreadSettings } from './thread-settings.ts'
 import { ToolOutcome, TurnItem } from './turn-item.ts'
 import { WorkerRole } from './worker-role.ts'
+import { WorkspaceError } from './workspace-error.ts'
 
 export const Delivery = Schema.Literals(['Interrupt', 'FollowUp'])
 
@@ -179,6 +180,7 @@ export const ThreadEventData = Schema.Union([
     ]),
     answer: Schema.optionalKey(Schema.String),
     targetRun: Schema.optionalKey(RunId),
+    reason: Schema.optionalKey(WorkspaceError.fields.reason),
   }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {

@@ -10,12 +10,14 @@ import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-r
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Option, Semaphore } from 'effect'
+import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
+import type { PublishFetch } from './checkout-fetch.ts'
 import {
   notificationId,
   notificationTarget,
@@ -28,6 +30,7 @@ import type { ThreadCreation } from './thread-creation.ts'
 
 export type DeliveryServices = AgentDelivery & {
   readonly place: ThreadCreation['Service']['placeAgent']
+  readonly fetchBase: ThreadCreation['Service']['fetchAgentBase']
   readonly changes: ThreadChanges
 }
 
@@ -37,7 +40,7 @@ export const trackRequest = (
   intent: ThreadRequest,
   recover: boolean,
   outcome?: RequestOutcome,
-) => ({
+): Delivery => ({
   source,
   project,
   intent,
@@ -46,15 +49,36 @@ export const trackRequest = (
   placed: !intent.create,
   gate: Semaphore.makeUnsafe(1),
   placementFailures: 0,
+  base: undefined,
+  ended: Deferred.makeUnsafe(),
 })
 
-export type Delivery = ReturnType<typeof trackRequest>
+export type Delivery = {
+  readonly source: ThreadId
+  readonly project: string
+  readonly intent: ThreadRequest
+  readonly gate: Semaphore.Semaphore
+  readonly ended: Deferred.Deferred<void>
+  recover: boolean
+  closed: boolean
+  placed: boolean
+  placementFailures: number
+  base: Exit.Exit<Option.Option<string>, WorkspaceError> | undefined
+}
+
+const concurrentFetches = 8
+
+const settle = (delivery: Delivery) => {
+  delivery.closed = true
+
+  Deferred.doneUnsafe(delivery.ended, Effect.void)
+}
 
 const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>) => {
   const outcome = recordedOutcome(history, delivery.intent.request)
 
   if (outcome) {
-    delivery.closed = true
+    settle(delivery)
   }
 
   return outcome
@@ -76,6 +100,7 @@ export const outcomeText = (target: ThreadId, outcome: RequestOutcome) =>
     thread: target,
     request: outcome.request,
     status: outcome.status,
+    reason: outcome.reason && requestFailureText(outcome.reason),
     run: outcome.targetRun,
     answer: outcome.answer,
   })
@@ -100,7 +125,10 @@ export const makeRequestDelivery = (
   policy: Policy,
   services: DeliveryServices,
 ) => {
-  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place } = services
+  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place, fetchBase } =
+    services
+
+  const fetches = Semaphore.makeUnsafe(concurrentFetches)
 
   const close = Effect.fnUntraced(function* (delivery: Delivery, outcome: RequestOutcome) {
     const { source } = delivery
@@ -109,15 +137,55 @@ export const makeRequestDelivery = (
     if (recordedRequest(history, outcome.request) && !observeOutcome(delivery, history)) {
       yield* store.append(source, outcome)
 
-      delivery.closed = true
+      settle(delivery)
 
       changes.publish(source, 'Durable')
     }
   })
 
+  const prefetch = Effect.fnUntraced(function* (delivery: Delivery) {
+    const {
+      source,
+      base,
+      ended,
+      gate,
+      intent: { target, create },
+    } = delivery
+
+    if (
+      create?.checkout._tag !== 'NewWorktree' ||
+      !create.checkout.fromRemote ||
+      delivery.placed ||
+      delivery.closed ||
+      (base && Exit.isSuccess(base))
+    ) {
+      return
+    }
+
+    const publish: PublishFetch = (update) =>
+      gate.withPermit(
+        Effect.suspend(() =>
+          delivery.closed ? Effect.fail(denied()) : Effect.andThen(policy.access(source), update),
+        ),
+      )
+
+    const fetch = policy.access(source).pipe(
+      Effect.andThen(fetchBase(target, create, publish)),
+      Effect.exit,
+      Effect.flatMap((fetched) =>
+        Effect.sync(() => {
+          delivery.base = fetched
+        }),
+      ),
+    )
+
+    yield* Effect.raceFirst(fetches.withPermit(fetch), Deferred.await(ended))
+  })
+
   const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
+      base,
       intent: { target, request, create, title },
     } = delivery
 
@@ -128,7 +196,7 @@ export const makeRequestDelivery = (
     if (!delivery.placed && create && title) {
       yield* policy.access(source)
 
-      yield* place(target, create, title, source).pipe(
+      yield* place(target, create, title, source, base).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => {
             if (error.reason === 'Unavailable') {
@@ -325,6 +393,29 @@ export const makeRequestDelivery = (
     )
   })
 
+  const fail = Effect.fnUntraced(function* (
+    delivery: Delivery,
+    error: WorkspaceError,
+    status: 'failed' | 'unavailable',
+  ) {
+    const { reason } = error
+
+    const {
+      source,
+      intent: { target, request },
+    } = delivery
+
+    yield* close(delivery, { _tag: 'ThreadRequestClosed', request, status, reason })
+
+    const attributes = { threadId: source, request, target, status, reason }
+
+    yield* Effect.logWarning('A thread request closed without a result.', attributes).pipe(
+      Effect.andThen(Effect.fail(error)),
+      Effect.withSpan('ThreadRequest.failed', { attributes }),
+      Effect.ignore,
+    )
+  })
+
   const reconcile = Effect.fnUntraced(function* (delivery: Delivery) {
     const {
       source,
@@ -355,7 +446,7 @@ export const makeRequestDelivery = (
               ? 'unavailable'
               : 'failed'
 
-          const record = close(delivery, { _tag: 'ThreadRequestClosed', request, status })
+          const record = fail(delivery, error, status)
 
           if (error.reason !== 'Unauthorized') {
             return record
@@ -403,5 +494,5 @@ export const makeRequestDelivery = (
     return yield* services.cancelAgent(target, request, { source })
   })
 
-  return { reconcile, cancel }
+  return { prefetch, reconcile, cancel }
 }

@@ -13,7 +13,7 @@ import { SqlClient } from 'effect/sql'
 import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { createThread, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive } from './thread-archive.ts'
-import { threadCreationLayer } from './thread-creation.ts'
+import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
@@ -24,6 +24,8 @@ export const requestServer = Effect.fnUntraced(function* (
   database: string,
   home: string,
   provider: ReturnType<typeof scriptedProvider>,
+  worktrees?: (project: string) => string,
+  afterCheck: Effect.Effect<void> = Effect.void,
 ) {
   const authority = yield* makeThreadAuthority
   const manager = yield* makeThreadRequests(database, authority)
@@ -42,11 +44,11 @@ export const requestServer = Effect.fnUntraced(function* (
     manager.service,
   ).pipe(Layer.provide(BunServices.layer))
 
-  const creation = threadCreationLayer(() => provider.layer, undefined, home).pipe(
+  const creation = threadCreationLayer(() => provider.layer, worktrees, home).pipe(
     Layer.provide([
       catalog,
       BunServices.layer,
-      worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+      worktreeReclaimLayer(worktrees).pipe(Layer.provide([catalog, BunServices.layer])),
     ]),
   )
 
@@ -60,10 +62,19 @@ export const requestServer = Effect.fnUntraced(function* (
     ).pipe(Layer.provideMerge(execution)),
   )
 
-  yield* manager.connect.pipe(Effect.provideContext(context))
+  const service = Context.get(context, ThreadCreation)
+
+  yield* manager.connect.pipe(
+    Effect.provideService(ThreadCreation, {
+      ...service,
+      checkAgent: (request) => Effect.tap(service.checkAgent(request), () => afterCheck),
+    }),
+    Effect.provideContext(context),
+  )
 
   return {
     execution: Context.get(context, ThreadExecution),
+    creation: service,
     catalog: Context.get(context, ThreadCatalog),
     store: Context.get(context, ThreadStore),
   }

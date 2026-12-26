@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
@@ -39,11 +40,12 @@ type Exchange = {
   readonly outbound: boolean
   readonly thread: ThreadId | undefined
   readonly states: ReadonlyArray<State>
+  readonly failure: string | undefined
   readonly text: string
 }
 
 const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
-  const received = { outbound: false, thread: origin?.thread }
+  const received = { outbound: false, thread: origin?.thread, failure: undefined }
   const delivery = queued ? [states.queued] : []
 
   if (origin?.kind !== 'Outcome') {
@@ -56,6 +58,7 @@ const receivedExchange = ({ origin, queued, text }: Message): Exchange => {
     ...received,
     kind: 'Result from',
     states: outcome ? [states[outcome.status], ...delivery] : delivery,
+    failure: outcome?.reason,
     text: outcome ? (outcome.answer ?? '') : text,
   }
 }
@@ -67,6 +70,7 @@ const exchangeOf = (entry: AgentEntry): Exchange =>
         outbound: true,
         thread: entry.target,
         states: [states[entry.status]],
+        failure: entry.reason && requestFailureText(entry.reason),
         text: entry.text,
       }
     : receivedExchange(entry)
@@ -138,9 +142,10 @@ const requestDetail = <M>(
   sentAt: number | null,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const { thread, text } = exchange
+  const { thread, failure, text } = exchange
 
   return [
+    failure !== undefined && h.p.class('thread-request-failure').children(failure),
     text !== '' && requestText(h, sequence, exchange, owner, links),
     h.div.class('thread-request-actions').children(
       threadAction(h, thread, links),
@@ -164,7 +169,7 @@ export const agentMessage = <M>(
 ) => {
   const { sequence } = entry
   const exchange = exchangeOf(entry)
-  const { kind, outbound, thread, text } = exchange
+  const { kind, outbound, thread, failure, text } = exchange
   const fold = foldOf(entry)
   const title = threadTitle(thread === undefined ? undefined : links?.threads[thread], thread)
 
@@ -188,7 +193,9 @@ export const agentMessage = <M>(
                 icon(h, outbound ? 'outgoing' : 'incoming'),
                 h.span.class('thread-request-title truncate').children(title),
                 !expanded &&
-                  h.span.class('thread-request-excerpt truncate').children(excerpt(text)),
+                  h.span
+                    .class('thread-request-excerpt truncate')
+                    .children(failure ?? excerpt(text)),
               ),
             exchange.states.map(({ glyph, label }) =>
               h.span

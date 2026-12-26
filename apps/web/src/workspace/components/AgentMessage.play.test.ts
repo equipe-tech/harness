@@ -162,3 +162,45 @@ test('reads files of a result from the thread that wrote it and only after a cli
     yield* play.expect(Locator.text('the notes')).toExist()
   }).pipe(Effect.scoped, Effect.provide(platform(network)), Effect.runPromise)
 })
+
+test('shows why a request failed to its sender, collapsed and expanded', async () => {
+  const reason = 'The base branch is not on its remote.'
+  const request = InputId.make('start')
+
+  const sent = {
+    _tag: 'ThreadRequest',
+    sequence: 1,
+    request,
+    target: ThreadId.make('unplaced'),
+    text: 'Fix the login form',
+    sentAt: null,
+    status: 'failed',
+    reason: 'RemoteBranchMissing',
+  } as const
+
+  const outcome = {
+    ...incoming,
+    sequence: 2,
+    inputId: InputId.make('outcome'),
+    text: JSON.stringify({ status: 'failed', reason }),
+    origin: { thread: sent.target, request, kind: 'Outcome' },
+  } as const
+
+  const failures = Locator.text(reason)
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Timeline, { updates: [detail([sent, outcome])] })
+
+    const rows = ['Request to Unavailable thread', 'Result from Unavailable thread'].map((name) =>
+      HtmlLocator.role('button', { name }),
+    )
+
+    yield* play.expect(failures).toHaveCount(2)
+
+    for (const row of rows) {
+      yield* play.click(row)
+    }
+
+    yield* play.expect(failures).toHaveCount(2)
+  }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
+})

@@ -147,7 +147,7 @@ test('late progress and closure patch only the original request across compactio
       targetRun,
     },
     { ...progress, status: 'running' },
-    { _tag: 'ThreadRequestClosed', request: another, status: 'taken_over' },
+    { _tag: 'ThreadRequestClosed', request: another, status: 'failed', reason: 'BranchMissing' },
     ...answer(thirdRun),
     ...turn(RunId.make('fourth'), 'After closure'),
     { ...progress, status: 'waiting' },
@@ -205,7 +205,13 @@ test('late progress and closure patch only the original request across compactio
   const final = project(history)
 
   expect(final.timeline).toEqual(afterClosure.timeline)
-  expect(final.timeline[2]).toMatchObject({ request: another, status: 'taken_over' })
+
+  expect(final.timeline[2]).toMatchObject({
+    request: another,
+    status: 'failed',
+    reason: 'BranchMissing',
+  })
+
   expect(final).toEqual(projectWork(history))
 })
 

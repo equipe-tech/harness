@@ -39,7 +39,7 @@ const scenario = Effect.gen(function* () {
       const created = yield* allocateWorktree({
         project,
         root,
-        base: 'main',
+        start: git(project, ['rev-parse', 'main']),
         automaticName: 'chore/investigate',
         branches: ['main'],
         reserved: reclaim.reserved,

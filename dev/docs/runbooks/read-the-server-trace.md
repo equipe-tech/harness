@@ -40,6 +40,19 @@ Use this when Harness or the machine feels slow, a disk fills, or tests fail in 
 
    Each span carries `traceId`, `spanId`, and `parentSpanId`, so a `Command.process` points at its `ToolPipeline.call`, and a top-level tool call points at its `Model.response`.
 
+## Find why a thread request failed
+
+A request that the server closes because it could not place or deliver it leaves one `ThreadRequest.failed` span with the request ID, the sender in `threadId`, the target and the reason code:
+
+```sh
+trace="${HARNESS_DATABASE:-$HOME/.harness/threads.sqlite}.trace.ndjson"
+jq -c 'select(.name == "ThreadRequest.failed") | {startedAt, attributes}' "$trace"
+```
+
+A request whose recipient accepted it and then failed also closes as `failed`, but has no span and no reason. Read the run of the recipient thread instead.
+
+A start that the server refused at the call has no request and no span. Its reason is in the tool result of the sending thread.
+
 ## Diagnose repeated reconnects
 
 Distinguish a stalled server loop from a lost connection. A long SQLite span overlapping a stall is a lead, not proof of the disconnect reason. For an awake, active server, target zero `Server.stall` records and zero unplanned reconnects over 30 minutes of comparable work. Count reconnects at the client, not from the stall count. A missing client observation or a trace that rotated before the window started is inconclusive.
