@@ -64,6 +64,10 @@ The tabs are live server watchers, not browser tabs or paint timings. Check watc
 
 Require exit status zero, the expected benchmark phases, `main.json`, one `worker-N.json` for each worker from 1 through `main.workers` and no `.recording` marker. Compare request digests, event counts, seed and window before comparing timings. Keep evidence outside the repository.
 
+For an uninstrumented control, use the benchmark output and the saved SQLite snapshot. There are no worker traces. Check consecutive sequences per thread, matching input and call IDs, outcomes, workspace projection tails and the retained change journal. Do not equate event counts with append requests or physical commits. An [eligible direct call](../adr/0120-commit-a-direct-call-with-its-start.md) saves two events in one member. The first `ResponseEnded` and `CellStarted` may trade places across runs. Compare their payloads and report the order difference. Never reorder events within a run to match its observer.
+
+Neither a clean snapshot nor a trace tests crash recovery. Run the [writer](../../../packages/agent-loop/src/writer-crash.test.ts) and [execution](../../../apps/server/src/thread-execution-external-effect-recovery.test.ts) tests for that boundary. They kill only disposable child processes. A missing reply does not establish rollback, and a start without a result does not tell you whether an external effect happened. Check the target system before retrying a non-idempotent action. Process death does not simulate loss of power.
+
 When a source hash changes, review the boundary and its anchors in [the stager](../../../apps/server/scripts/write-runtime.ts) and [the tap definitions](../../../apps/server/scripts/write-runtime/instrument.ts) before updating any fingerprint. Recheck clock order, joins, receipts and the control on both sides. Do not disable drift checks.
 
 ### Clock and identity
