@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'bun:test'
 
-import { browserFixture, waitFor } from '../../browser.test-utils.ts'
+import { browserFixture, browserPage, waitFor } from '../../browser.test-utils.ts'
 
 let fixture: string
 let pageUrl: string
@@ -21,7 +21,7 @@ beforeAll(async () => {
 })
 
 test('renders native math, preserves selection and restores literal source on rejected updates', async () => {
-  await using page = new Bun.WebView({ backend: 'chrome', width: 360 })
+  await using page = browserPage(360)
 
   await page.navigate(pageUrl)
 

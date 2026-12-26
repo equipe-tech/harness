@@ -211,6 +211,25 @@ test('restores and clears only the matching project and group while retaining th
   )
 })
 
+test('restores a group without text whose only choice is a local start', async () => {
+  const localStart = {
+    ...blankNewChatDraft,
+    project: '/app',
+    group: 'one',
+    message: message(''),
+    checkoutPicked: true,
+  }
+
+  await Effect.gen(function* () {
+    yield* saveNewChatDraft(localStart).effect
+
+    expect(yield* loadGroupDrafts).toEqual([localStart])
+  }).pipe(
+    Effect.provide(SaveNewChatDraft.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+})
+
 test('keeps the Start from remote choice of a group without text until it is turned off', async () => {
   const blank = { ...blankNewChatDraft, project: '/app', group: 'one', message: message('') }
   const remoteStart = { ...blank, fromRemote: true }

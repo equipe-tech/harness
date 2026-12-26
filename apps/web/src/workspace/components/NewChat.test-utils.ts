@@ -6,6 +6,7 @@ export const newChatProps = {
   project: null,
   skillsInSlashMenu: true,
   models: noModelPreferences,
+  checkoutDefaults: { newWorktree: true, fromRemote: false },
 }
 
 export const fixtureChoices: NewChat = {

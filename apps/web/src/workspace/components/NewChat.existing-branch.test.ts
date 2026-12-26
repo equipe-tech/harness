@@ -15,8 +15,10 @@ import { ChipEditor } from './ChipEditor.ts'
 import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
 
+const defaults = newChatProps.checkoutDefaults
+
 const typed: NewChatDraft = {
-  ...branchChatDraft(null, { project: '/app', branch: 'seed' }),
+  ...branchChatDraft(null, { project: '/app', branch: 'seed' }, defaults),
   existingBranch: null,
   base: 'old-base',
   message: {
@@ -29,7 +31,12 @@ const props = { ...newChatProps, project: '/atlas' }
 
 test('opens a branch chat with the typed text and submits a branch the list lacks', () => {
   const repository = { owner: 'contributor', name: 'atlas' }
-  const draft = branchChatDraft(typed, { project: '/atlas', branch: 'contributor/fix', repository })
+
+  const draft = branchChatDraft(
+    typed,
+    { project: '/atlas', branch: 'contributor/fix', repository },
+    defaults,
+  )
 
   const story = Story.start(NewChatNoDeps, { ...props, draft })
     .loaded('newChat', atlasChoices)
@@ -49,7 +56,7 @@ test('opens a branch chat with the typed text and submits a branch the list lack
 })
 
 test('keeps the branch choice until the existing menu picks another one', () => {
-  const draft = branchChatDraft(null, { project: '/atlas', branch: 'contributor/fix' })
+  const draft = branchChatDraft(null, { project: '/atlas', branch: 'contributor/fix' }, defaults)
 
   expect(newChatDraft(draft, '/atlas')).toEqual(draft)
 
@@ -73,7 +80,7 @@ test('keeps the branch choice until the existing menu picks another one', () => 
 })
 
 test('says that a branch the project folder has runs in the current checkout', () => {
-  const draft = branchChatDraft(null, { project: '/atlas', branch: 'release' })
+  const draft = branchChatDraft(null, { project: '/atlas', branch: 'release' }, defaults)
   const control = HtmlLocator.role('combobox', { name: 'Choose branch: release' })
 
   const chat = (current: string) =>
