@@ -4,6 +4,7 @@ import { SqlClient, SqlSchema } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { WriterOperation } from './database-statements.ts'
 import { threadDatabaseWriter } from './thread-database.ts'
 
 type QuotaAccount = { readonly provider: string; readonly account?: string }
@@ -38,7 +39,7 @@ export const quotaTableExists = (sql: SqlClient.SqlClient) =>
 
 const makeLedger = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
-  const ready = quotaTableExists(sql)
+  const ready = quotaTableExists(sql).pipe(Effect.provideService(WriterOperation, 'QuotaRead'))
 
   if (!(yield* ready)) {
     yield* sql.withTransaction(
@@ -73,15 +74,15 @@ const makeLedger = Effect.gen(function* () {
           used_percent = excluded.used_percent, resets_at = excluded.resets_at,
           observed_at = excluded.observed_at
         WHERE excluded.observed_at >= provider_quota.observed_at
-      `.pipe(Effect.asVoid)
+      `.pipe(Effect.provideService(WriterOperation, 'QuotaUpdate'), Effect.asVoid)
     },
     limited: (provider, model) =>
       Clock.currentTimeMillis.pipe(
-        Effect.flatMap(
-          (now) => sql<{ readonly account: string; readonly window: Quota['window'] }>`
+        Effect.flatMap((now) =>
+          sql<{ readonly account: string; readonly window: Quota['window'] }>`
             SELECT account, window FROM provider_quota
             WHERE provider = ${provider} AND used_percent >= 100 AND resets_at > ${now}
-          `,
+          `.pipe(Effect.provideService(WriterOperation, 'QuotaRead')),
         ),
         Effect.map((rows) => {
           const limited = new Set<string>()

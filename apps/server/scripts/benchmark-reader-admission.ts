@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { serverDatabase, residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { Console, Effect, Fiber, FileSystem } from 'effect'
@@ -111,7 +111,7 @@ const benchmark = Effect.gen(function* () {
   }).pipe(
     Effect.scoped,
     Effect.provide(ThreadStore.sqlite(filename)),
-    Effect.provide(threadDatabaseWorkers(filename, (url) => new Probe(url))),
+    Effect.provide(residentDatabaseWorkers(filename, (url) => new Probe(url))),
   )
 })
 

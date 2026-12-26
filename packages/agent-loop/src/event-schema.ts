@@ -5,6 +5,7 @@ import type { Statement } from 'effect/sql'
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
 import { RequestPolicy } from './database-pool.ts'
 import { historyRevisionCoverage, installHistoryRevisions } from './history-revisions.ts'
+import type { ReceiptLookup } from './input-receipt.ts'
 import {
   eventIndexes,
   installOpenTaskRuns,
@@ -222,15 +223,25 @@ const inspectEvents = (
       ),
     )
 
-export const openEventDatabase = Effect.fnUntraced(function* (filename: string) {
+export const openEventDatabase = Effect.fnUntraced(function* (
+  filename: string,
+  lookup?: ReceiptLookup,
+) {
   const database = yield* serverDatabase(filename)
 
   if (database) {
-    yield* database.ensureEventSchema(
+    const check = lookup && (yield* database.history.receiptProbe(lookup))
+
+    if (check?.receipt) {
+      return { sql: database.reader, database, receipt: check.receipt }
+    }
+
+    const receipt = yield* database.ensureEventSchema(
       inspectEvents(database.filename, database.reader, database.writer.sql),
+      check?.probe,
     )
 
-    return { sql: database.reader, database }
+    return { sql: database.reader, database, receipt }
   }
 
   const context = yield* Layer.build(threadDatabaseWriter(filename))
@@ -240,5 +251,5 @@ export const openEventDatabase = Effect.fnUntraced(function* (filename: string) 
     yield* migrateEvents(sql, false)
   }
 
-  return { sql, database }
+  return { sql, database, receipt: undefined }
 })

@@ -7,6 +7,7 @@ import type { Cause } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { ToolSourceBytes } from './archived-tool-sources.ts'
+import { WriterOperation } from './database-statements.ts'
 import { followHistory } from './history-lineage.ts'
 import type { CachedHistory } from './history-retention.ts'
 import {
@@ -272,6 +273,7 @@ export const makeRunCheckpoints = (reader: SqlClient.SqlClient, textAllowance: T
       inFlight.add(archive)
 
       return allow(save(writer, id, entry, archive)).pipe(
+        Effect.provideService(WriterOperation, 'Checkpoint'),
         Effect.onExit((exit) =>
           Effect.sync(() => {
             inFlight.delete(archive)

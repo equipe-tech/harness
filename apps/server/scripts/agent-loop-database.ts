@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
-import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { residentDatabaseWorkers, serverDatabase } from '@harness/agent-loop/thread-database'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 
@@ -12,6 +12,8 @@ export const makeAppendCounter = () => {
   let commits = 0
   let tailChecks = 0
   let payloadRows = 0
+  let readerTrips = 0
+  let statements = 0
 
   const history = (rows: ReadonlyArray<object>) => {
     const [head] = rows
@@ -32,8 +34,16 @@ export const makeAppendCounter = () => {
 
   const reader = (reply: WorkerResponse) => {
     if (reply._tag === 'Query') {
+      readerTrips++
+
+      statements++
+
       history(reply.value)
     } else if (reply._tag === 'Lookups') {
+      readerTrips++
+
+      statements += reply.value.length
+
       for (const result of reply.value) {
         if (result._tag === 'Rows') {
           history(result.value)
@@ -45,8 +55,12 @@ export const makeAppendCounter = () => {
   const measureReads = () => {
     const checks = tailChecks
     const rows = payloadRows
+    const trips = readerTrips
+    const queries = statements
 
     return () => ({
+      reader_query_round_trips: readerTrips - trips,
+      reader_query_statements: statements - queries,
       history_tail_checks: tailChecks - checks,
       history_tail_payload_rows: payloadRows - rows,
     })
@@ -90,8 +104,12 @@ export const makeAppendCounter = () => {
 
 export type AppendCounter = ReturnType<typeof makeAppendCounter>
 
-export const agentLoopWorkers = (database: string, counter: AppendCounter) =>
-  threadDatabaseWorkers(database, (url, readonly) => {
+export const agentLoopWorkers = (
+  database: string,
+  counter: AppendCounter,
+  workers = residentDatabaseWorkers,
+) =>
+  workers(database, (url, readonly) => {
     const worker = new Worker(url)
 
     const observe = readonly ? counter.reader : counter.observe

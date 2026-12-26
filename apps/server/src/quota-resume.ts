@@ -14,9 +14,10 @@ import { Array, Clock, Deferred, Effect, FiberMap, Option, Schedule } from 'effe
 import { heldPause, quotaPause } from './quota-pause.ts'
 import { makeQuotaResumeStore } from './quota-resume-store.ts'
 import type { ResumeJob } from './quota-resume-store.ts'
-import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
+import { clientInputRejection, savedEvents } from './thread-attempt.ts'
 import type { ContinuationClaim } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 import type { MeterSources } from './workspace-meters.ts'
 import { readOnly, unavailable } from './workspace-unavailable.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -31,6 +32,7 @@ export type QuotaSources = Pick<MeterSources, 'models'> & {
 type Target = Omit<SetQuotaResume, 'change'>
 
 type Execution = {
+  readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
   readonly recovery: WorktreeReclaim['Service']['recovery'] | undefined
   readonly changes: ThreadChanges
@@ -55,10 +57,11 @@ const backoff = Schedule.min([Schedule.exponential('1 minute'), Schedule.spaced(
 
 const currentPause = Effect.fnUntraced(function* (
   database: string,
+  stored: ThreadLookup,
   sources: QuotaSources,
   target: Target,
 ) {
-  const thread = yield* storedThread(database, target.id)
+  const thread = yield* stored(target.id)
   const rejection = clientInputRejection(thread)
 
   if (rejection) {
@@ -134,7 +137,7 @@ const setup = Effect.fnUntraced(function* (
   const changed = (id: ThreadId) => Effect.sync(() => execution.changes.publish(id, 'Interactive'))
 
   const validate = (job: ResumeJob) =>
-    currentPause(database, sources, job).pipe(
+    currentPause(database, execution.stored, sources, job).pipe(
       Effect.filterOrFail(
         (pause) =>
           pause.model === job.model &&
@@ -241,14 +244,18 @@ const setup = Effect.fnUntraced(function* (
       return
     }
 
-    const pause = yield* currentPause(database, sources, { id, runId, stopSequence })
+    const pause = yield* currentPause(database, execution.stored, sources, {
+      id,
+      runId,
+      stopSequence,
+    })
 
     if (model === pause.model || !sources.models.some((choice) => choice.id === model)) {
       return yield* new WorkspaceError({ reason: 'InvalidSettings' })
     }
 
     if (execution.recovery) {
-      const thread = yield* storedThread(database, id).pipe(
+      const thread = yield* execution.stored(id).pipe(
         Effect.flatMap(Effect.fromOption),
         Effect.catchTag('NoSuchElementError', () => Effect.fail(stale())),
       )
@@ -302,7 +309,7 @@ const setup = Effect.fnUntraced(function* (
       return
     }
 
-    const pause = yield* currentPause(database, sources, request)
+    const pause = yield* currentPause(database, execution.stored, sources, request)
     const usage = yield* sources.usage(false, pause)
     const quota = matchingQuota(usage, pause, yield* Clock.currentTimeMillis)
     const windows = quota.exhausted.map(({ window }) => window)

@@ -5,13 +5,15 @@ import type { FollowThread } from '@harness/contracts/workspace-rpc'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 
-import { clientInputRejection, savedEvents, storedThread } from './thread-attempt.ts'
+import { clientInputRejection, savedEvents } from './thread-attempt.ts'
 import type { Attempt, makeContinuations } from './thread-attempt.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 import type { makeThreadOutputs } from './thread-outputs.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 type Followed = {
   readonly database: string
+  readonly stored: ThreadLookup
   readonly outputs: ReturnType<typeof makeThreadOutputs>
   readonly attempts: ReadonlyMap<ThreadId, Attempt>
   readonly workingDirectory: (
@@ -21,7 +23,7 @@ type Followed = {
 }
 
 export const makeThreadFollow =
-  ({ database, outputs, attempts, workingDirectory, continuation }: Followed) =>
+  ({ database, stored, outputs, attempts, workingDirectory, continuation }: Followed) =>
   ({ id, after, resume }: FollowThread) =>
     outputs.follow({
       id,
@@ -29,7 +31,7 @@ export const makeThreadFollow =
       events: savedEvents(database, id, after).pipe(Effect.mapError(unavailable)),
       isOwned: (history) => runIsObserved(history, attempts.has(id)),
       start: Effect.gen(function* () {
-        const found = yield* storedThread(database, id)
+        const found = yield* stored(id)
 
         if (Option.isNone(found)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })

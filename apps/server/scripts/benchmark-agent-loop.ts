@@ -11,6 +11,7 @@ import { Cause, Console, Effect, Exit, FileSystem, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { makeThreadEnvironment } from '../src/thread-environment.ts'
+import { residentThread } from '../src/thread-lookup.ts'
 import { localWorkspace } from '../src/workspace.ts'
 import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
@@ -250,13 +251,14 @@ const turnServices = (
   observe: RunObserver['Service'],
 ) =>
   Effect.gen(function* () {
-    const { threads, loop } = yield* benchmarkTools(database, variant)
+    const { threads, loop, catalog } = yield* benchmarkTools(database, variant)
 
     const services: TurnServices = {
       database,
       authority,
       home,
-      environment: yield* makeThreadEnvironment(database, providers, observe, home, loop),
+      stored: residentThread(threads),
+      environment: yield* makeThreadEnvironment(database, providers, observe, home, loop, catalog),
     }
 
     return { threads, services }

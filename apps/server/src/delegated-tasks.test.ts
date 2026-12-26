@@ -14,6 +14,7 @@ import {
   ThreadCatalog,
   threadCatalogLayer,
   makeThreadAuthority,
+  readStoredThread,
 } from '@harness/thread-runtime/thread-runtime'
 import {
   Deferred,
@@ -1156,6 +1157,7 @@ const cancellationFor = (database: string, owner: (id: ThreadId) => RunOwner | u
   Effect.map(makeThreadAuthority, (authority) =>
     makeThreadCancellation({
       database,
+      read: (id) => readStoredThread(database, id),
       authority,
       owner,
       pausedInbox: () => undefined,

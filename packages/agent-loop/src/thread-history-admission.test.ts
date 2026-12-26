@@ -1,34 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { SqliteClient } from '@effect/sql-sqlite-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient, Statement } from 'effect/sql'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 
-import { installHistoryRevisions } from './history-revisions.ts'
 import { ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
-
-const thread = ThreadId.make('held')
-
-const seeded = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient
-
-  yield* sql`CREATE TABLE thread_events (
-    thread_id TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL,
-    recorded_at INTEGER, output_zstd BLOB, PRIMARY KEY (thread_id, sequence)
-  ) WITHOUT ROWID`
-
-  yield* installHistoryRevisions(sql)
-
-  yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 1, '{"_tag":"RunEnded","runId":"run"}', 1)`
-
-  return sql
-})
-
-const memory = SqliteClient.layer({ filename: ':memory:' })
+import { memory, seeded, thread } from './thread-history.fixture.ts'
 
 test('two cold watches leave capacity for cancellation on another thread', () =>
   Effect.gen(function* () {
@@ -314,48 +294,6 @@ test('returns decoded events uncached when only the coverage read loses admissio
     expect((yield* read()).length).toBe(1)
     expect((yield* cache.peek(thread))?.length).toBe(1)
   }).pipe(Effect.scoped, Effect.provide([memory, Reactivity.layer]), Effect.runPromise))
-
-const savedReply = (content: string) =>
-  JSON.stringify({
-    _tag: 'ToolCallFinished',
-    runId: 'run',
-    toolCallId: 'read',
-    nested: { cellId: 'cell', line: 1 },
-    outcome: { _tag: 'Completed', content },
-  })
-
-test('a retained nested reply survives tail reads and a revision replaces its complete text', () =>
-  Effect.gen(function* () {
-    const sql = yield* seeded
-    const cache = yield* makeThreadHistoryCache(sql, 7000)
-
-    const text = 'x'.repeat(32_768) + '\r\n\u0000📘\ud857'
-
-    yield* sql`UPDATE thread_events SET payload = ${savedReply(text)} WHERE thread_id = 'held'`
-
-    const [first] = yield* cache.readForRun(thread)
-
-    yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 2, '{"_tag":"RunEnded","runId":"run"}', 2)`
-
-    const next = yield* cache.readForFollow(thread, 1)
-
-    expect(next[0]).toBe(first)
-    expect(next[1]).toMatchObject({ _tag: 'RunEnded', sequence: 2 })
-    expect((yield* cache.peek(thread))?.[0]).toBe(first)
-
-    if (first?._tag !== 'ToolCallFinished' || first.outcome._tag !== 'Completed') {
-      throw new Error('Expected the saved reply.')
-    }
-
-    expect(first.outcome.content).toBe(text)
-    expect(JSON.stringify(first.outcome)).toBe(JSON.stringify({ _tag: 'Completed', content: text }))
-
-    yield* sql`UPDATE thread_events SET payload = ${savedReply('changed')} WHERE sequence = 1`
-
-    expect(yield* cache.peek(thread)).toBeUndefined()
-    expect((yield* cache.read(thread))[0]).toMatchObject({ outcome: { content: 'changed' } })
-    expect(first.outcome.content).toBe(text)
-  }).pipe(Effect.scoped, Effect.provide(memory), Effect.runPromise))
 
 test('cold histories leave room for a warm thread and admit cancellation ahead of new loads', () =>
   Effect.gen(function* () {

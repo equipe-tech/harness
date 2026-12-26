@@ -3,9 +3,11 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ThreadId } from '@harness/contracts/ids'
+import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { agentLoopWorkers, makeAppendCounter } from './agent-loop-database.ts'
 import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
@@ -116,9 +118,69 @@ test('tail counters separate anchor checks from rows fetched after the anchor', 
     ],
   })
 
-  expect(snapshot()).toEqual({ history_tail_checks: 2, history_tail_payload_rows: 1 })
-  expect(next()).toEqual({ history_tail_checks: 1, history_tail_payload_rows: 1 })
+  expect(snapshot()).toEqual({
+    reader_query_round_trips: 2,
+    reader_query_statements: 3,
+    history_tail_checks: 2,
+    history_tail_payload_rows: 1,
+  })
+
+  expect(next()).toEqual({
+    reader_query_round_trips: 1,
+    reader_query_statements: 2,
+    history_tail_checks: 1,
+    history_tail_payload_rows: 1,
+  })
 })
+
+test('a warm benchmark run renews its history and checks new input without visiting a reader', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+    const id = ThreadId.make('measured')
+    const inputId = InputId.make('new')
+    const counter = makeAppendCounter()
+
+    yield* ThreadStore.use((store) =>
+      Effect.gen(function* () {
+        yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('one') })
+
+        yield* store.readForRun(id)
+
+        const warm = counter.measureReads()
+
+        yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('two') })
+
+        yield* TestClock.adjust('4 minutes')
+
+        expect(yield* store.readForRun(id)).toHaveLength(2)
+
+        yield* TestClock.adjust('2 minutes')
+
+        expect(yield* readInputReceiptEvents(filename, id, inputId)).toEqual([])
+
+        expect(yield* store.readForFollow(id, 1)).toMatchObject([
+          { runId: 'one' },
+          { runId: 'two' },
+        ])
+
+        expect(warm()).toEqual({
+          reader_query_round_trips: 0,
+          reader_query_statements: 0,
+          history_tail_checks: 0,
+          history_tail_payload_rows: 0,
+        })
+      }),
+    ).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(agentLoopWorkers(filename, counter)),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
 
 test('worker tail metrics exclude the cold load and count an external append on the warm read', () =>
   Effect.gen(function* () {
@@ -135,7 +197,7 @@ test('worker tail metrics exclude the cold load and count an external append on 
         const cold = counter.measureReads()
 
         expect(yield* store.readForRun(id)).toHaveLength(2)
-        expect(cold()).toEqual({ history_tail_checks: 0, history_tail_payload_rows: 0 })
+        expect(cold()).toMatchObject({ history_tail_checks: 0, history_tail_payload_rows: 0 })
 
         using external = new Database(filename)
 
@@ -147,11 +209,17 @@ test('worker tail metrics exclude the cold load and count an external append on 
         const warm = counter.measureReads()
 
         expect(yield* store.readForRun(id)).toHaveLength(3)
-        expect(warm()).toEqual({ history_tail_checks: 1, history_tail_payload_rows: 1 })
+
+        expect(warm()).toEqual({
+          reader_query_round_trips: 1,
+          reader_query_statements: 1,
+          history_tail_checks: 1,
+          history_tail_payload_rows: 1,
+        })
       }),
     ).pipe(
       Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(agentLoopWorkers(filename, counter)),
+      Effect.provide(agentLoopWorkers(filename, counter, threadDatabaseWorkers)),
     )
   }).pipe(
     Effect.scoped,

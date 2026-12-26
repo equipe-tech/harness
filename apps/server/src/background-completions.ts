@@ -10,14 +10,15 @@ import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect, Option, Queue, Schedule } from 'effect'
 
-import { storedThread } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 
 type Commands = CommandSessions['Service']['background']
 
 type ExitRecord = Omit<BackgroundCommand, 'command' | 'lastLine'>
 
 type Delivery = {
+  readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
@@ -175,7 +176,7 @@ export const makeBackgroundCompletions = (
 
     const commit = (id: ThreadId) =>
       Effect.gen(function* () {
-        const thread = yield* storedThread(database, id)
+        const thread = yield* delivery.stored(id)
 
         if (Option.isNone(thread) || thread.value.archivedAt !== null) {
           commands.delivered(id, Array.from(pending.get(id)?.keys() ?? []))

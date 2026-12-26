@@ -2,12 +2,17 @@ import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 
 import { canonicalDatabase } from './database-path.ts'
-import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
-import { ThreadStore } from './thread-store.ts'
-import { seedCatalog } from './workspace-change-journal.fixture.ts'
+import {
+  residentDatabaseWorkers,
+  serverDatabase,
+  threadDatabaseWorkers,
+} from './thread-database.ts'
+import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
+import { seedCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 test('the database path stays stable when missing directories below a symlink are created', () =>
@@ -79,6 +84,83 @@ test('an intervening schema change makes a waiting reopen repair the journal aga
       expect((yield* database.workspaceChanges())?.cursor.sequence).toBe(0)
     }).pipe(Effect.provide(threadDatabaseWorkers(filename)))
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('reading history on an open store does not certify a damaged journal for the next input', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const store = yield* ThreadStore
+      const id = ThreadId.make('warm')
+
+      yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('old') })
+
+      yield* store.readForRun(id)
+
+      yield* database.writer.sql`DELETE FROM workspace_change_cursor`
+
+      expect((yield* store.readForRun(id))[0]).toMatchObject({ runId: 'old' })
+      expect(yield* database.workspaceChanges()).toBeNull()
+      expect(yield* readInputReceiptEvents(filename, id, InputId.make('new'))).toEqual([])
+      expect((yield* database.workspaceChanges())?.cursor.sequence).toBe(0)
+    }).pipe(
+      Effect.provide(ThreadStore.sqlite(filename)),
+      Effect.provide(residentDatabaseWorkers(filename)),
+    ),
+  ))
+
+test('reopening a resident store repairs history triggers, the receipt index and journal coverage', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const id = ThreadId.make('reopen')
+      const sql = database.writer.sql
+
+      const open = ThreadStore.use((store) => store.readForRun(id)).pipe(
+        Effect.provide(ThreadStore.sqlite(filename)),
+      )
+
+      yield* ThreadStore.use((store) =>
+        store.append(id, { _tag: 'RunEnded', runId: RunId.make('before') }),
+      ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      expect(yield* open).toMatchObject([{ runId: 'before' }])
+
+      yield* sql`DROP TRIGGER history_revision_update`
+
+      yield* sql`DROP INDEX thread_events_input_receipt`
+
+      yield* sql`DELETE FROM workspace_change_cursor`
+
+      expect(yield* database.workspaceChanges()).toBeNull()
+
+      expect(yield* open).toMatchObject([{ runId: 'before' }])
+      expect((yield* database.workspaceChanges())?.cursor.sequence).toBe(0)
+
+      yield* sql`UPDATE thread_events SET payload = json_set(payload, '$.runId', 'after')`
+
+      expect(yield* database.reader`SELECT revision FROM thread_history_revisions`).toEqual([
+        { revision: 2 },
+      ])
+
+      expect(
+        yield* database.reader`
+        SELECT name FROM sqlite_schema WHERE name = 'thread_events_input_receipt'
+      `,
+      ).toEqual([{ name: 'thread_events_input_receipt' }])
+
+      expect(yield* open).toMatchObject([{ runId: 'after' }])
+    }).pipe(Effect.provide(residentDatabaseWorkers(filename))),
+  ))
 
 test('simultaneous first opens can initialize the event store beyond one reader queue', () =>
   Effect.gen(function* () {

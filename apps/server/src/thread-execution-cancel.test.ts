@@ -9,6 +9,7 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import {
   makeThreadAuthority,
+  readStoredThread,
   ThreadCatalog,
   threadCatalogLayer,
 } from '@harness/thread-runtime/thread-runtime'
@@ -356,6 +357,7 @@ test('a delayed cancellation receipt leaves the replacement owner’s paused inb
 
       const { cancelRun } = makeThreadCancellation({
         database,
+        read: (thread) => readStoredThread(database, thread),
         authority: yield* makeThreadAuthority,
         owner: () => owner,
         isRunning: () => false,

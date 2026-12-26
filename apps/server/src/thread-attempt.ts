@@ -21,6 +21,7 @@ import { deliverAgent, prepareAgentDelivery, waitingForAgent } from './agent-del
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 
 export type ContinuationClaim = {
   readonly runId: RunId
@@ -189,7 +190,7 @@ export const clientInputRejection = (
 }
 
 const workerAccount = (
-  database: string,
+  stored: ThreadLookup,
   thread: Pick<SavedThread, 'coordinator' | 'model'>,
   account: string | undefined,
 ) =>
@@ -198,7 +199,7 @@ const workerAccount = (
       return account
     }
 
-    const coordinator = yield* storedThread(database, thread.coordinator)
+    const coordinator = yield* stored(thread.coordinator)
     const { models } = yield* ModelProvider
     const providerOf = (model: string) => models.find(({ id }) => id === model)?.provider
 
@@ -319,9 +320,9 @@ export const savedReceipt = (database: string, request: SubmitThreadInput) =>
     return Option.some<Receipt>({ inputId: prior.inputId, resume: receiptResume(prior, last) })
   })
 
-const replyReceipt = (database: string, request: SubmitThreadInput) =>
+const replyReceipt = (database: string, stored: ThreadLookup, request: SubmitThreadInput) =>
   Effect.gen(function* () {
-    const found = yield* storedThread(database, request.id)
+    const found = yield* stored(request.id)
 
     if (Option.isSome(found) && found.value.coordinator !== null) {
       return yield* new WorkspaceError({ reason: 'WorkerThread' })
@@ -332,13 +333,14 @@ const replyReceipt = (database: string, request: SubmitThreadInput) =>
 
 export const submitReply = (
   database: string,
+  stored: ThreadLookup,
   request: SubmitThreadInput,
   reopen: Effect.Effect<void, WorkspaceError>,
   submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
   submissions: Semaphore.Semaphore,
 ) =>
   Effect.gen(function* () {
-    const saved = yield* submissions.withPermit(replyReceipt(database, request))
+    const saved = yield* submissions.withPermit(replyReceipt(database, stored, request))
 
     if (saved && saved.resume === undefined) {
       return { inputId: saved.inputId, started: false }
@@ -415,9 +417,14 @@ const resumeQueuedInput = Effect.fnUntraced(function* (
 })
 
 const continueRun = Effect.fnUntraced(function* (
+  database: string,
   loop: AgentLoop['Service'],
-  { id, started, claim }: Extract<Attempt, { readonly _tag: 'Continuation' }>,
+  { id, started, claim, agentWait }: Extract<Attempt, { readonly _tag: 'Continuation' }>,
 ) {
+  if (!agentWait) {
+    yield* Effect.provide(Effect.void, ThreadStore.sqlite(database))
+  }
+
   if (claim) {
     yield* claim.acquire
   } else {
@@ -432,7 +439,12 @@ const continueRun = Effect.fnUntraced(function* (
 })
 
 export const runAttempt =
-  (database: string, fs: FileSystem.FileSystem, home: string) =>
+  (
+    database: string,
+    fs: FileSystem.FileSystem,
+    home: string,
+    stored: ThreadLookup = (id) => storedThread(database, id),
+  ) =>
   (current: Attempt, thread: SavedThread) =>
     Effect.gen(function* () {
       const loop = yield* AgentLoop
@@ -442,7 +454,7 @@ export const runAttempt =
       }
 
       if (current._tag === 'Continuation') {
-        return yield* continueRun(loop, current)
+        return yield* continueRun(database, loop, current)
       }
 
       const { request, accepted, account, model } = current
@@ -465,7 +477,7 @@ export const runAttempt =
       }
 
       const id = yield* submitInput(loop, request, {
-        account: yield* workerAccount(database, thread, account),
+        account: yield* workerAccount(stored, thread, account),
         mentions: yield* attemptMentions(fs, home, thread, current),
         model,
       })

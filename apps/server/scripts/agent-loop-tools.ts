@@ -59,7 +59,7 @@ const simulatedToolLoop = (
 
 export const benchmarkTools = (database: string, variant: ToolVariant) =>
   Effect.gen(function* () {
-    const catalog = yield* Layer.build(threadCatalogLayer(database))
+    const catalog = yield* Layer.build(threadCatalogLayer(database, 'Resident'))
     const threads = Context.get(catalog, ThreadCatalog)
     const layer = Layer.succeedContext(catalog)
 
