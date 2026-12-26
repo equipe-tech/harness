@@ -18,16 +18,16 @@ export const reducedMotion = (root: HTMLElement) => {
 
 export const systemDark = '(prefers-color-scheme: dark)'
 
+export const glassEnabled = (theme: string, windowOpacity: number, dark: boolean) =>
+  windowOpacity < 100 && (theme === 'dark' || (theme === 'system' && dark))
+
 export const applyWindow = (root: HTMLElement) => {
-  const theme = root.dataset['theme']
-  const dark = theme === 'dark' || (theme === 'system' && matchMedia(systemDark).matches)
+  const theme = root.dataset['theme'] ?? ''
+  const opacity = Number.parseFloat(root.style.getPropertyValue('--window-opacity'))
 
   root.toggleAttribute('data-reduced-motion', reducedMotion(root))
 
-  root.toggleAttribute(
-    'data-glass',
-    dark && root.style.getPropertyValue('--window-opacity') !== '100%',
-  )
+  root.toggleAttribute('data-glass', glassEnabled(theme, opacity, matchMedia(systemDark).matches))
 }
 
 export const nativeGlass = () =>

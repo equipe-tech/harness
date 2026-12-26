@@ -28,7 +28,15 @@ const PaintBackdrop = Mount.make(
         }
       }
 
-      yield* Effect.addFinalizer(() => Effect.sync(release))
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          release()
+
+          node.style.removeProperty('--backdrop-image')
+
+          node.style.removeProperty('--backdrop-rendering')
+        }),
+      )
 
       const sources = changes.pipe(
         Stream.tap(({ variables }) => Effect.sync(() => paintVariables(node, variables))),

@@ -245,6 +245,15 @@ test('follows live changes to system glass and motion without losing accent or o
 
   expect(await transparent()).toEqual([false, true])
 
+  expect(
+    await page.evaluate(`(() => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.fillStyle = getComputedStyle(document.querySelector('.shell')).backgroundColor
+    ctx.fillRect(0, 0, 1, 1)
+    return ctx.getImageData(0, 0, 1, 1).data[3]
+  })()`),
+  ).toBe(189)
+
   await media(true)
 
   expect(
@@ -266,14 +275,9 @@ test('follows live changes to system glass and motion without losing accent or o
   expect(await transparent()).toEqual([true, false])
 
   expect(
-    await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection'].map(
+    await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection', '--status-running'].map(
     name => document.documentElement.style.getPropertyValue(name))`),
-  ).toEqual([
-    '74%',
-    'light-dark(#8e4ec6, #8e4ec6)',
-    'light-dark(#1e1e1e, #e8e8e8)',
-    'light-dark(#fcfcfc, #1d1d1d)',
-  ])
+  ).toEqual(['74%', 'light-dark(#8e4ec6, #8e4ec6)', '', '', ''])
 })
 
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {
@@ -289,7 +293,10 @@ test('restores the local wallpaper after the first paint without a workspace sna
     let mountedFrames = 0
     const check = () => {
       const sheet = document.querySelector('main')
-      if (sheet?.hasAttribute('data-backdrop')) return resolve(mountedFrames >= 2)
+      const wallpaper = document.querySelector('.window-wallpaper')
+      if (wallpaper?.style.getPropertyValue('--backdrop-image')) {
+        return resolve(mountedFrames >= 2 && !sheet.querySelector('.backdrop'))
+      }
       if (performance.now() > deadline) return resolve(false)
       if (sheet && mountedFrames++ === 0) deadline = performance.now() + 3000
       requestAnimationFrame(check)
@@ -323,4 +330,32 @@ test('direct pairing isolates pending drafts even when two databases share threa
   })()`)
 
   expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
+
+test('an explicit Off restores wallpaper transitions when the OS reduces motion', async () => {
+  const page = await openPage()
+
+  await page.cdp('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+
+  await page.navigate(new URL('/appearance', server.url).href)
+
+  await page.evaluate(`(async () => {
+    localStorage.clear()
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'Light', systemNotifications: false, completionSound: 'None', reduceMotion: 'Off',
+    }))
+    localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
+    await import('/main.js')
+  })()`)
+
+  expect(await waitFor(page, "!!document.querySelector('main.sheet .backdrop-overlay')")).toBe(true)
+
+  expect(
+    await page.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('main.sheet .backdrop-overlay'))
+    return [style.transitionProperty, style.transitionDuration]
+  })()`),
+  ).toEqual(['opacity', '0.2s'])
 })

@@ -363,6 +363,7 @@ export const AppNoDeps = AppDef.make({
     PickedSettingsArea: ($, { area }) => $.evolve(pickedSettingsArea($.model, area)),
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
+    ChangedSystemDark: ($, { dark }) => $.evolve({ systemDark: dark }),
     ChangedPreferences: ($, { preferences }) =>
       $.evolve({ preferences, pendingPreferenceSaves: (count) => count + 1 }).run(
         ...savedPreferences($.model.preferences, preferences),
