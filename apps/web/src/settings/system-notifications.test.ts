@@ -14,7 +14,7 @@ import { NotificationHost } from './system-notifications.ts'
 
 const previews = workspaceRequests('GetThreadAlertPreviews')
 
-const preview = AnnounceThread.make({
+const completion = {
   id: ThreadId.make('private-thread'),
   key: 'done',
   channel: 'System',
@@ -27,7 +27,18 @@ const preview = AnnounceThread.make({
     provider: 'Codex',
     level: 'Preview',
   },
-})
+} as const
+
+const question = {
+  ...completion,
+  id: ThreadId.make('question-thread'),
+  key: 'question',
+  content: {
+    ...completion.content,
+    status: 'Waiting',
+    alert: { kind: 'Waiting', sequence: 2, count: 1 },
+  },
+} as const
 
 const enabled = {
   systemNotifications: true,
@@ -50,9 +61,25 @@ const recordingHost = (posted: Array<string>) =>
   })
 
 test.each([
-  ['Private', { notificationContent: 'Private' }],
-  ['attention only', { attentionOnly: true }],
-] as const)('drops a pending completion when another tab saves %s', async (_, changes) => {
+  [
+    'drops a pending completion when another tab saves Private',
+    completion,
+    { notificationContent: 'Private' },
+    [],
+  ],
+  [
+    'drops a pending completion when another tab saves attention only',
+    completion,
+    { attentionOnly: true },
+    [],
+  ],
+  [
+    'delivers a pending question when another tab saves attention only',
+    question,
+    { attentionOnly: true },
+    ['question-thread'],
+  ],
+] as const)('%s', async (_, notice, changes, expected) => {
   const posted: Array<string> = []
 
   await Effect.gen(function* () {
@@ -79,7 +106,7 @@ test.each([
     yield* store.set('harness/preferences', JSON.stringify(enabled))
 
     yield* Effect.gen(function* () {
-      const pending = yield* Effect.forkChild(preview.effect)
+      const pending = yield* Effect.forkChild(AnnounceThread.make(notice).effect)
 
       yield* Deferred.await(requested)
 
@@ -89,11 +116,11 @@ test.each([
 
       yield* Fiber.join(pending)
 
-      expect(posted).toEqual([])
+      expect(posted).toEqual([...expected])
 
       yield* SavePreferences.make({ attentionOnly: false, notificationContent: 'Preview' }).effect
 
-      yield* preview.effect
+      yield* AnnounceThread.make(completion).effect
     }).pipe(
       Effect.provide(
         AnnounceThread.layer.pipe(Layer.provide([client, Toaster.layer, recordingHost(posted)])),
@@ -105,7 +132,7 @@ test.each([
     Effect.runPromise,
   )
 
-  expect(posted).toEqual(['private-thread'])
+  expect(posted).toEqual([...expected, 'private-thread'])
 })
 
 test('quota alerts require a readable, enabled system channel at delivery', async () => {
