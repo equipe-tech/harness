@@ -53,13 +53,15 @@ export const makePullRequestFeed = (sync: PullRequestSync): PullRequestFeed => {
     }
 
     const answer = yield* read(sync.lookupBranch(repository, headBranch))
-    const matches = Result.isSuccess(answer) ? answer.success.branches.get(headBranch) : undefined
+
+    if (Result.isFailure(answer)) {
+      return yield* unreadable('the pull request of the current branch', answer.failure.hold)
+    }
+
+    const matches = answer.success.branches.get(headBranch)
 
     if (!matches) {
-      return yield* unreadable(
-        'the pull request of the current branch',
-        Result.isFailure(answer) ? answer.failure.hold : null,
-      )
+      return yield* refused('Could not read every pull request of the current branch. Pass number.')
     }
 
     return shown(yield* onlyOpen(checkout, matches))

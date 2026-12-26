@@ -51,7 +51,7 @@ export const branchPages = (transport: GitHubTransport) => {
         after = pageInfo.endCursor
       }
 
-      return numbers
+      return everyOpen ? undefined : numbers
     })
 
   return (
@@ -75,31 +75,32 @@ export const branchPages = (transport: GitHubTransport) => {
 
       const hidden = yield* Effect.forEach(
         crowded,
-        (branch) => openNumbers(repository, branch, wanted),
+        (branch) =>
+          Effect.map(openNumbers(repository, branch, wanted), (numbers) => ({ branch, numbers })),
         { concurrency: 'unbounded' },
       )
 
-      const numbers = hidden.flat()
+      const numbers = hidden.flatMap((entry) => entry.numbers ?? [])
 
-      if (numbers.length === 0) {
-        return results
+      const unproven = new Set(
+        hidden.flatMap((entry) => (entry.numbers === undefined ? [entry.branch] : [])),
+      )
+
+      const found = numbers.length === 0 ? [] : yield* read(numbers)
+
+      const completed = ({ alias, records }: AliasResult) => {
+        if (alias.kind !== 'branches' || records === null) {
+          return records
+        }
+
+        const added = found.filter(
+          ({ number, headRefName }) =>
+            headRefName === alias.value && !records.some((record) => record.number === number),
+        )
+
+        return unproven.has(alias.value) ? null : [...records, ...added]
       }
 
-      const found = yield* read(numbers)
-
-      return results.map(({ alias, records }) => ({
-        alias,
-        records:
-          alias.kind === 'branches' && records !== null
-            ? [
-                ...records,
-                ...found.filter(
-                  ({ number, headRefName }) =>
-                    headRefName === alias.value &&
-                    !records.some((record) => record.number === number),
-                ),
-              ]
-            : records,
-      }))
+      return results.map((result) => ({ alias: result.alias, records: completed(result) }))
     })
 }

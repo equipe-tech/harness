@@ -486,6 +486,26 @@ test('finds every open pull request of a branch when it must be the only one', a
   expect(open?.map(({ number }) => number).toSorted()).toEqual([1, 6])
 })
 
+test('gives no match for a branch with more open pull requests than it reads when it must be the only one', async () => {
+  const others = Array.from({ length: 1000 }, (_, index) => fromFork(index + 2, `other${index}`))
+
+  const state = world({
+    repositories: {
+      'me/app': repository([], { parent: 'team/app' }),
+      'team/app': repository([fromFork(1, 'me'), ...others]),
+    },
+  })
+
+  const target = { owner: 'me', name: 'app' }
+
+  const unique = await observe(state, { branches: ['feat/x'], everyOpen: true }, target)
+
+  const shown = await observe(state, { branches: ['feat/x'] }, target)
+
+  expect(unique.branches.get('feat/x')).toBeUndefined()
+  expect(shown.branches.get('feat/x')?.map(({ number }) => number)).toEqual([1])
+})
+
 test('marks the list of checks as incomplete when one cannot be read', async () => {
   const state = world({
     repositories: {
