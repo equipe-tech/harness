@@ -14,6 +14,7 @@ test.each([
   'https://github.com/pingdotgg/t3code/releases/tag/v0.1.18',
   'https://github.com/pingdotgg/t3code/blame/main/README.md#L10',
   'https://github.com/pingdotgg/t3code/raw/refs/heads/main/README.md',
+  'https://www.github.com/pingdotgg/t3code/pull/42',
 ])('looks up the exact repository within the selected account: %s', (search) => {
   const model = { ...initialClone, search, owner: 'PingDotGG' }
 
@@ -43,9 +44,30 @@ test.each([
   expect(searchText(page)).toBe('team/atlas')
 })
 
+test('looks up the repository from its advisory page', () => {
+  const search = 'https://github.com/equipe-tech/harness/security/advisories/new'
+
+  expect(matchArgs({ model: { ...initialClone, search }, queries })).toEqual([
+    { login: 'ana', page: 1, search: 'equipe-tech/harness' },
+  ])
+})
+
+test('skips pull request links without a valid number', () => {
+  for (const search of [
+    'https://github.com/team/atlas/pull/not-a-number',
+    'https://github.com/team/atlas/pull/42x/files',
+    'https://github.com/team/atlas/pull/0',
+    'https://github.com/team/atlas/pull/',
+  ]) {
+    expect(matchArgs({ model: { ...initialClone, search }, queries })).toEqual([])
+  }
+})
+
 test('skips incomplete, unrelated and malformed repository links', () => {
   for (const search of [
     'github.com/team',
+    'www.github.com/team',
+    'https://other.github.com/team/atlas/pull/42',
     'https://github.com/settings/profile',
     'https://github.com/orgs/team/repositories',
     'https://github.com/team/atlas/not-a-page',
