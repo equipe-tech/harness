@@ -7,7 +7,7 @@ import { Effect, Fiber, Schema } from 'effect'
 import type { AppendInput, WorkerInbound, WorkerResponse } from './database-protocol.ts'
 import { appendEvents } from './database-worker-append.ts'
 import { openEventDatabase } from './event-schema.ts'
-import { reportCrash } from './process-crash.test-utils.ts'
+import { crashDatabase, reportCrash } from './process-crash.test-utils.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -224,12 +224,11 @@ const dieBetweenEvents = async (filename: string) => {
 }
 
 if (import.meta.main) {
-  const [filename, boundary] = Schema.decodeUnknownSync(
-    Schema.Tuple([
-      Schema.String,
-      Schema.Literals(['BetweenEvents', 'BeforeReply', 'BeforeUpgradeCommit']),
-    ]),
-  )(Bun.argv.slice(2))
+  const [boundary] = Schema.decodeUnknownSync(
+    Schema.Tuple([Schema.Literals(['BetweenEvents', 'BeforeReply', 'BeforeUpgradeCommit'])]),
+  )(Bun.argv.slice(3))
+
+  const filename = crashDatabase()
 
   if (boundary === 'BetweenEvents') {
     await dieBetweenEvents(filename)

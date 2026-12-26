@@ -13,7 +13,10 @@ import { TestClock } from 'effect/testing'
 
 import { exec, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { delayedReply } from '../../../packages/agent-loop/src/database-reply.fixture.ts'
-import { reportCrash } from '../../../packages/agent-loop/src/process-crash.test-utils.ts'
+import {
+  crashDatabase,
+  reportCrash,
+} from '../../../packages/agent-loop/src/process-crash.test-utils.ts'
 import { run } from './scenario.test-utils.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import type { ThreadTail } from './thread-outputs.ts'
@@ -88,9 +91,11 @@ const beforeReply = (tail: ThreadTail | undefined, requests: number) => ({
 })
 
 if (import.meta.main) {
-  const [database, id, until] = Schema.decodeUnknownSync(
-    Schema.Tuple([Schema.String, ThreadId, boundary]),
-  )(Bun.argv.slice(2))
+  const [id, until] = Schema.decodeUnknownSync(Schema.Tuple([ThreadId, boundary]))(
+    Bun.argv.slice(3),
+  )
+
+  const database = crashDatabase()
 
   const draft = { _tag: 'TextDelta', text: 'unfinished', itemIndex: 1 } as const
 
