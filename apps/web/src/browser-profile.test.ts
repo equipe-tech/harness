@@ -28,12 +28,25 @@ beforeAll(async () => {
 
   const child = Bun.spawn([process.execPath, 'test', fixture], {
     cwd: join(import.meta.dirname, '../../..'),
+    detached: true,
     env: { ...process.env, TMPDIR: scratch.path },
     stdout: 'ignore',
     stderr: 'ignore',
   })
 
-  exitCode = await child.exited
+  const deadline = setTimeout(() => {
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
+  }, 30_000)
+
+  try {
+    exitCode = await child.exited
+  } finally {
+    clearTimeout(deadline)
+  }
 
   remaining = (await readdir(scratch.path)).toSorted()
 })
