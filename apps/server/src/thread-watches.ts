@@ -103,10 +103,10 @@ const checkLog = ({ watch, last }: Active): BackgroundLog => ({
 })
 
 const savedStore =
-  (database: string) =>
+  (access: typeof threadDatabaseReader | typeof threadDatabaseWriter, database: string) =>
   <A, E>(use: (saved: ReturnType<typeof savedWatches>) => Effect.Effect<A, E>) =>
     Effect.flatMap(SqlClient.SqlClient, (sql) => use(savedWatches(sql))).pipe(
-      Effect.provide(threadDatabaseWriter(database)),
+      Effect.provide(access(database)),
     )
 
 const checkOutcome = ({ exitCode, output }: CheckOutcome = { output: '' }) => ({
@@ -175,7 +175,8 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
     const active = new Map<number, Active>()
     const listeners = new Set<Listener>()
 
-    const store = savedStore(database)
+    const store = savedStore(threadDatabaseWriter, database)
+    const reader = savedStore(threadDatabaseReader, database)
 
     const notify = (thread: ThreadId, id: number) => {
       for (const listener of listeners) {
@@ -205,7 +206,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       let failures = 0
 
       while (true) {
-        const found = yield* store((saved) => saved.find(thread, id))
+        const found = yield* reader((saved) => saved.find(thread, id))
 
         if (Option.isNone(found)) {
           return forget(thread, id)
@@ -325,7 +326,11 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       cancel: (thread, id) => cancel(thread, id),
     })
 
-    const resume = store((saved) => saved.pending).pipe(
+    const resume = Effect.andThen(
+      ThreadStore,
+      store((saved) => saved.pending),
+    ).pipe(
+      Effect.provide(ThreadStore.sqlite(database)),
       Effect.tapError((error) => Effect.logWarning('Could not read the saved watches.', { error })),
       Effect.retry(Schedule.spaced('30 seconds')),
       Effect.flatMap((watches) => Effect.forEach(watches, follow, { discard: true })),
@@ -344,7 +349,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
     const prune = Effect.fnUntraced(
       function* (thread: ThreadId) {
         for (const { id } of list(thread)) {
-          if (Option.isNone(yield* store((saved) => saved.find(thread, id)))) {
+          if (Option.isNone(yield* reader((saved) => saved.find(thread, id)))) {
             yield* FiberMap.remove(polls, id)
 
             forget(thread, id)

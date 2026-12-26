@@ -35,6 +35,11 @@ const stopAttempts = 10
 export const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).failure !== undefined
 
+export const deliverableCalls = (events: ReadonlyArray<ThreadEvent>) =>
+  (isFailedRun(events) ? [] : projectOpenTasks(events)).flatMap((task) =>
+    task.pending ? [{ task, call: task.pending }] : [],
+  )
+
 export const stoppedTasks = (
   events: ReadonlyArray<ThreadEvent>,
   runId = projectThreadRun(events).lastRunId,

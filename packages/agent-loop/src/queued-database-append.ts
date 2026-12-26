@@ -3,7 +3,12 @@ import type { Scope } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { deserializeSqlError, lostWorkerError } from './database-protocol.ts'
-import type { AppendInput, AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
+import type {
+  AppendInput,
+  AppendResult,
+  AppendSettlement,
+  AppendWrite,
+} from './database-protocol.ts'
 import { makeQueuedCheckout } from './queued-database-checkout.ts'
 
 type Writer = {
@@ -12,10 +17,15 @@ type Writer = {
   ) => Effect.Effect<ReadonlyArray<AppendResult>, SqlError>
 }
 
-type Member = { readonly input: AppendInput; readonly clock: Clock.Clock }
+type Member = {
+  readonly input: AppendInput
+  readonly clock: Clock.Clock
+  readonly returnRows: boolean
+}
 
-const toWrite = ({ input, clock }: Member): AppendWrite => ({
+const toWrite = ({ input, clock, returnRows }: Member): AppendWrite => ({
   ...input,
+  returnRows,
   recordedAt: clock.currentTimeMillisUnsafe(),
 })
 
@@ -26,7 +36,7 @@ export const makeQueuedAppend = (
 ) => {
   const dispatch = Effect.fnUntraced(function* (writer: Writer, members: ReadonlyArray<Member>) {
     const writes = members.map(toWrite)
-    const replies = new Map<Member, Exit.Exit<ReadonlyArray<AppendReceipt>, SqlError>>()
+    const replies = new Map<Member, Exit.Exit<AppendSettlement, SqlError>>()
     const results = yield* writer.append(writes)
 
     for (const [index, member] of members.entries()) {
@@ -34,13 +44,13 @@ export const makeQueuedAppend = (
       const result = results[index]
 
       if (result?._tag === 'Superseded') {
-        replies.set(member, Exit.succeed([]))
+        replies.set(member, Exit.succeed(result))
       } else if (result?._tag === 'Committed' && result.receipts.length === write.events.length) {
         const reply = yield* Effect.exit(
           Effect.sync(() => {
             committed?.(write)
 
-            return result.receipts
+            return result
           }),
         )
 
@@ -59,8 +69,10 @@ export const makeQueuedAppend = (
   const { submit, barrier } = makeQueuedCheckout(lease, scope, dispatch)
 
   return {
-    append: (input: AppendInput) =>
-      Effect.flatMap(Clock.Clock, (clock) => submit('Append', { input, clock }, input.threadId)),
+    append: (input: AppendInput, returnRows = false) =>
+      Effect.flatMap(Clock.Clock, (clock) =>
+        submit('Append', { input, clock, returnRows }, input.threadId),
+      ),
     barrier,
   }
 }

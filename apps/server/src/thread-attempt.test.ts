@@ -2,16 +2,64 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
+import { serverDatabase, residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { AttachmentId } from '@harness/contracts/input-attachment'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, FileSystem, Option } from 'effect'
 
-import { hold } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { hold, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { setup } from './attachments.fixture.ts'
-import { run } from './scenario.test-utils.ts'
-import { joinAttempt, savedReceipt } from './thread-attempt.ts'
+import { run, threadProject } from './scenario.test-utils.ts'
+import { joinAttempt, runAttempt, savedReceipt, storedThread } from './thread-attempt.ts'
+import { makeThreadEnvironment } from './thread-environment.ts'
+
+test('a continuation repairs lost journal coverage before acquiring its claim on a warm runtime', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, fs, id } = yield* threadProject
+
+      yield* Effect.gen(function* () {
+        const storage = yield* serverDatabase(database)
+
+        if (!storage) {
+          return yield* Effect.die('Missing server database')
+        }
+
+        const thread = Option.getOrThrow(yield* storedThread(database, id))
+
+        const environment = yield* makeThreadEnvironment(
+          database,
+          () => scriptedProvider([]).layer,
+          () => undefined,
+          { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
+          directory,
+        )
+
+        yield* Effect.scoped(environment.runtime(thread))
+
+        yield* storage.writer.sql`DELETE FROM workspace_change_cursor`
+
+        const started = yield* Deferred.make<void, WorkspaceError>()
+        const attempt = runAttempt(database, fs, directory)
+        const context = yield* environment.runtime(thread)
+
+        const acquire = Effect.gen(function* () {
+          expect((yield* storage.workspaceChanges().pipe(Effect.orDie))?.cursor.sequence).toBe(0)
+
+          yield* Deferred.succeed(started, undefined)
+        })
+
+        yield* attempt(
+          { _tag: 'Continuation', id, claim: { acquire, runId: RunId.make('resume') }, started },
+          thread,
+        ).pipe(Effect.provideContext(context))
+
+        expect(Deferred.isDoneUnsafe(started)).toBe(true)
+      }).pipe(Effect.provide(residentDatabaseWorkers(database)))
+    }),
+  ))
 
 test('joins an attempt in flight only when the ordered mentions also match', async () => {
   const attachmentId = AttachmentId.make('a'.repeat(64))

@@ -80,7 +80,7 @@ export const makeThreadEnvironment = <E>(
 
     const coordinator = coordination ? Context.add(waits, ThreadCoordination, coordination) : waits
 
-    const build = makeThreadRuntime(database, runtimeLoop)
+    const build = yield* makeThreadRuntime(database, runtimeLoop)
 
     const directoryProviders = yield* RcMap.make({
       lookup: (cwd: string) =>

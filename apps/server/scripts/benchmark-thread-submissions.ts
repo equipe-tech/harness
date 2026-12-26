@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { residentDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { Console, Effect, FileSystem } from 'effect'
 import { Command, Flag } from 'effect/cli'
 
@@ -41,7 +41,7 @@ const program = Command.make(
     yield* fs.makeDirectory(cwd)
 
     const result = yield* runSubmissionBatch(database, directory, cwd, config).pipe(
-      Effect.provide(threadDatabaseWorkers(database)),
+      Effect.provide(residentDatabaseWorkers(database)),
       Effect.scoped,
     )
 

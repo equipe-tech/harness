@@ -3,8 +3,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { completeEvents } from './complete-history.ts'
 import { hasCompressedReply, sharedReplyCharacters } from './history-compression.ts'
 import { appendHistory } from './history-lineage.ts'
-import { payloadCharacters } from './history-retention.ts'
-import type { CachedHistory } from './history-retention.ts'
+import { lastSequence, payloadCharacters } from './history-retention.ts'
+import type { CachedHistory, Detail, HeldHistory } from './history-retention.ts'
 import { reduceRunHistory } from './run-history.ts'
 import type { RunHistory } from './run-history.ts'
 
@@ -37,6 +37,12 @@ type Version = Pick<CachedHistory, 'revision' | 'schema'>
 export const continues = (cached: Version, version: Version | undefined) =>
   version?.schema === cached.schema && version.revision === cached.revision
 
+export const newerHistory = (held: HeldHistory | undefined, loaded: CachedHistory) =>
+  held !== undefined &&
+  held.schema === loaded.schema &&
+  (held.revision > loaded.revision ||
+    (held.revision === loaded.revision && lastSequence(held) > lastSequence(loaded)))
+
 export const reuseHeld = (
   held: (Version & Pick<CachedHistory, 'events'>) | undefined,
   version: Version | undefined,
@@ -57,9 +63,73 @@ const appendSizes = (prior: Uint32Array, added: Uint32Array) => {
   return sizes
 }
 
+export type Tail = Pick<RunHistory, 'events' | 'sizes' | 'characters'>
+
+export const watchedDetail = (
+  previous: Detail | undefined,
+  active: HeldHistory | undefined,
+  base: Version & Pick<RunHistory, 'events' | 'characters'>,
+  events: RunHistory['events'],
+  added: Tail,
+  usedAt: number,
+): Detail | undefined => {
+  if (base !== previous && events === base.events) {
+    return undefined
+  }
+
+  const { characters, sizes } = added
+
+  const prior =
+    base === previous && active && previous.tail?.after === lastSequence(active)
+      ? previous.tail
+      : undefined
+
+  const tail = prior
+    ? {
+        after: prior.after,
+        characters: prior.characters + characters,
+        sizes: appendSizes(prior.sizes, sizes),
+      }
+    : { after: lastSequence(base), characters, sizes }
+
+  return {
+    revision: base.revision,
+    schema: base.schema,
+    events,
+    usedAt,
+    characters: base.characters + characters,
+    tail: events === base.events ? previous?.tail : tail,
+  }
+}
+
+export const tailCursor = (base: Version, after: number, detail: Detail | undefined) => {
+  if (!detail?.tail || detail.tail.after !== after || !continues(base, detail)) {
+    return { after, watched: undefined }
+  }
+
+  const { sizes, characters } = detail.tail
+
+  return {
+    after: lastSequence(detail),
+    watched: { events: detail.events.slice(-sizes.length), sizes, characters },
+  }
+}
+
+export const joinTails = (watched: Tail | undefined, added: Tail): Tail => {
+  if (!watched || added.events.length === 0) {
+    return watched ?? added
+  }
+
+  return {
+    events: watched.events.concat(added.events),
+    sizes: appendSizes(watched.sizes, added.sizes),
+    characters: watched.characters + added.characters,
+  }
+}
+
 export const extendHistory = (
   cached: CachedHistory,
-  tail: Pick<RunHistory, 'events' | 'sizes' | 'characters'>,
+  tail: Tail,
   detail: (Version & Pick<CachedHistory, 'events'>) | undefined,
 ) => {
   const { prefix } = cached

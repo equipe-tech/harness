@@ -1,5 +1,5 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
-import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -9,12 +9,13 @@ import { Effect, Option, Queue, Schedule } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { completionBatch } from './completion-batch.ts'
-import { storedThread } from './thread-attempt.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 
 type Commands = CommandSessions['Service']['background']
 
 type Delivery = {
+  readonly stored: ThreadLookup
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
@@ -51,11 +52,15 @@ export const makeBackgroundCompletions = (
 
     yield* Effect.addFinalizer(() => Effect.sync(detach))
 
+    const readWaits = (id: ThreadId) =>
+      Effect.flatMap(SqlClient.SqlClient, (sql) => savedWaits(sql).read(id)).pipe(
+        Effect.provide(threadDatabaseReader(database)),
+      )
+
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
       thread: Pick<SavedThread, 'coordinator'>,
     ) {
-      const waits = savedWaits(yield* SqlClient.SqlClient)
       const store = yield* ThreadStore
       const events = yield* store.read(id)
 
@@ -67,12 +72,12 @@ export const makeBackgroundCompletions = (
         id,
         commands,
         exits: pending.get(id) ?? new Map<number, never>(),
-        waits: yield* waits.read(id),
+        waits: yield* readWaits(id),
         events,
         coordinator: thread.coordinator === null,
       })
 
-      yield* waits.release(id, released)
+      yield* savedWaits(yield* SqlClient.SqlClient).release(id, released)
 
       if (batch.length > 0) {
         yield* store.appendBatch(id, batch)
@@ -92,7 +97,7 @@ export const makeBackgroundCompletions = (
     }, access)
 
     const settle = Effect.fnUntraced(function* (id: ThreadId) {
-      const thread = yield* storedThread(database, id)
+      const thread = yield* delivery.stored(id)
 
       if (Option.isSome(thread) && thread.value.archivedAt === null) {
         return yield* saveBatch(id, thread.value)

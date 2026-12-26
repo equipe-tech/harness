@@ -14,8 +14,8 @@ import type { SqlClient } from 'effect/sql'
 
 import { refusedStart } from './agent-start.ts'
 import { jsonDigest } from './json-digest.ts'
-import { storedThread } from './thread-attempt.ts'
 import type { ThreadCreation } from './thread-creation.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
 
 export type Policy = ReturnType<typeof makeCoordination>
 
@@ -53,7 +53,7 @@ const invalid = () =>
   })
 
 const create = Effect.fnUntraced(function* (
-  database: string,
+  stored: ThreadLookup,
   policy: Policy,
   source: ThreadId,
   project: string,
@@ -70,7 +70,7 @@ const create = Effect.fnUntraced(function* (
     )
   }
 
-  const found = yield* storedThread(database, source)
+  const found = yield* stored(source)
 
   if (Option.isNone(found)) {
     return yield* invalid()
@@ -129,7 +129,7 @@ const message = Effect.fnUntraced(function* (
 })
 
 export const planRequest = Effect.fnUntraced(function* (
-  database: string,
+  stored: ThreadLookup,
   policy: Policy,
   identity: ToolCallIdentity,
   name: string,
@@ -142,7 +142,7 @@ export const planRequest = Effect.fnUntraced(function* (
 
   const details =
     name === 'start_thread'
-      ? yield* create(database, policy, source, project, request, args, check)
+      ? yield* create(stored, policy, source, project, request, args, check)
       : yield* message(policy, source, request, args)
 
   return {

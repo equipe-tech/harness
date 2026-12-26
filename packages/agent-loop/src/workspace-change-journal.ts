@@ -1,6 +1,6 @@
 import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect, Schema } from 'effect'
-import type { SqlClient } from 'effect/sql'
+import type { SqlClient, Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
 import { workspaceStateReady } from './thread-workspace-state.ts'
@@ -148,9 +148,12 @@ const readCursor = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   signature: string,
   version?: number,
+  probe?: Statement.Fragment,
 ) {
-  const [cursor] = yield* sql`
-    SELECT epoch, ${sql.literal(latestWorkspaceChange)} AS sequence FROM workspace_change_cursor
+  const [cursor] = yield* sql<{ readonly confirmed?: number }>`
+    SELECT epoch, ${sql.literal(latestWorkspaceChange)} AS sequence
+      ${probe ? sql`, (${probe}) AS confirmed` : sql``}
+    FROM workspace_change_cursor
     WHERE singleton = 1 AND sources = ${signature}
       AND schema_cookie = (SELECT schema_version FROM pragma_schema_version)
       AND schema_cookie = COALESCE(${version ?? null}, schema_cookie)
@@ -200,14 +203,17 @@ export const workspaceJournalCoverage = Effect.fnUntraced(function* (sql: SqlCli
   return cursor === null ? undefined : yield* coverage(sql, signature)
 })
 
-export const matchesJournalCoverage = (sql: SqlClient.SqlClient, known: JournalCoverage) =>
-  readCursor(sql, known.signature, known.version).pipe(
-    Effect.map((cursor) => cursor !== null),
+export const checkJournalCoverage = (
+  sql: SqlClient.SqlClient,
+  known: JournalCoverage,
+  probe?: Statement.Fragment,
+) =>
+  readCursor(sql, known.signature, known.version, probe).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === 'UnknownError',
       (error) =>
         Effect.flatMap(schemaVersion(sql), (version) =>
-          version === known.version ? Effect.fail(error) : Effect.succeed(false),
+          version === known.version ? Effect.fail(error) : Effect.succeed(null),
         ),
     ),
   )

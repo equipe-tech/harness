@@ -4,17 +4,20 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Context, Effect, Layer, LayerMap, Option, Semaphore } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient } from 'effect/sql'
+import type { Statement } from 'effect/sql'
 
 import { canonicalDatabase } from './database-path.ts'
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
-import type { TaskProgressRow } from './database-protocol.ts'
+import type { AppendInput, TaskProgressRow } from './database-protocol.ts'
 import { batchThreadLookup } from './database-statements.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { ThreadReadPolicy } from './reader-admission.ts'
-import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import { makeResidentHistory } from './resident-history.ts'
+import type { ResidentHistory } from './resident-history.ts'
+import { makeThreadHistoryCache, retainedCharacters } from './thread-history-cache.ts'
 import { makeLogSearch } from './thread-log.ts'
-import { matchesJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
+import { checkJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
 import type { JournalCoverage } from './workspace-change-journal.ts'
 
 export { batchThreadLookup }
@@ -46,23 +49,41 @@ const inlineWriter = (filename: string) =>
         Layer.provide([processWriters, BunFileSystem.layer]),
       )
 
-const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) => {
+const eventSchema = (
+  reader: SqlClient.SqlClient,
+  writer: SqlClient.SqlClient,
+  resident: ResidentHistory | undefined,
+) => {
   const guard = Semaphore.makeUnsafe(1)
   let verified: JournalCoverage | undefined
 
-  return Effect.fnUntraced(function* <E>(inspect: Effect.Effect<JournalCoverage | null, E>) {
-    let prior = verified
+  const check = Effect.fnUntraced(function* (prior: JournalCoverage, probe?: Statement.Fragment) {
+    const ticket = resident?.coverage()
+    const current = yield* checkJournalCoverage(reader, prior, probe)
 
-    if (prior && (yield* matchesJournalCoverage(reader, prior).pipe(batchThreadLookup))) {
-      return
+    if (
+      ticket &&
+      current &&
+      Option.isNone(yield* Effect.serviceOption(reader.transactionService))
+    ) {
+      ticket.verified = true
     }
 
+    return current
+  })
+
+  const repair = Effect.fnUntraced(function* <E>(
+    inspect: Effect.Effect<JournalCoverage | null, E>,
+    observed: JournalCoverage | undefined,
+  ) {
     if (
       Option.isSome(yield* Effect.serviceOption(writer.transactionService)) ||
       Option.isSome(yield* Effect.serviceOption(reader.transactionService))
     ) {
       return yield* Effect.asVoid(inspect)
     }
+
+    let prior = observed
 
     while (true) {
       const published = yield* guard.withPermit(
@@ -71,7 +92,17 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
             return verified
           }
 
+          const ticket = resident?.coverage()
+
           verified = (yield* inspect) ?? undefined
+
+          if (ticket && verified) {
+            ticket.verified = true
+
+            if (ticket !== resident?.coverage()) {
+              return verified
+            }
+          }
 
           return undefined
         }),
@@ -81,7 +112,7 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
         return
       }
 
-      const valid = yield* matchesJournalCoverage(reader, published).pipe(
+      const valid = yield* check(published).pipe(
         Effect.updateService(
           ThreadReadPolicy,
           (policy) => () => (policy() === 'Command' ? 'Command' : 'Wait'),
@@ -95,13 +126,32 @@ const eventSchema = (reader: SqlClient.SqlClient, writer: SqlClient.SqlClient) =
       prior = published
     }
   })
+
+  return Effect.fnUntraced(function* <E, A = never>(
+    inspect: Effect.Effect<JournalCoverage | null, E>,
+    lookup?: { readonly probe: Statement.Fragment; readonly value: A },
+  ) {
+    const prior = verified
+
+    if (prior) {
+      const current = yield* check(prior, lookup?.probe).pipe(batchThreadLookup)
+
+      if (current) {
+        return current.confirmed === 1 ? lookup?.value : undefined
+      }
+    }
+
+    yield* repair(inspect, prior)
+  })
 }
 
 const openServerDatabase = Effect.fnUntraced(function* (
   filename: string,
   start?: StartDatabaseWorker,
   projectionIntervalMs?: number,
+  mode: 'Durable' | 'Resident' = 'Durable',
 ) {
+  const resident = mode === 'Resident' ? yield* makeResidentHistory(retainedCharacters) : undefined
   const changes = yield* Reactivity.make
   const tasks = 'open-task-runs'
   const history = 'thread-history'
@@ -114,7 +164,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
       (unsubscribe) => Effect.sync(unsubscribe),
     )
 
-  const writer = yield* databasePool(filename, false, start, ({ threadId, events }) => {
+  const committed = ({ threadId, events }: AppendInput) => {
     if (events.length === 0) {
       return
     }
@@ -136,18 +186,45 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
     changes.invalidateUnsafe(keys)
 
-    scheduleCheckpoint(threadId)
-  })
+    if (!resident) {
+      scheduleCheckpoint(threadId)
+    }
+  }
+
+  const writer = yield* databasePool(
+    filename,
+    false,
+    start,
+    committed,
+    undefined,
+    resident?.activity,
+  )
 
   yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
 
   const reader = yield* databasePool(filename, true, start, undefined, projectionIntervalMs)
-  const histories = yield* makeThreadHistoryCache(reader.sql)
+  const histories = yield* makeThreadHistoryCache(reader.sql, retainedCharacters, resident)
   const scheduleCheckpoint = yield* histories.startCheckpointWriter(writer.sql)
+
+  const append = Effect.fnUntraced(function* (input: AppendInput) {
+    const result = resident
+      ? yield* resident.append(input.threadId, (rows) => writer.append(input, rows))
+      : yield* writer.append(input)
+
+    if (result._tag === 'Superseded') {
+      return []
+    }
+
+    if (resident) {
+      scheduleCheckpoint(input.threadId)
+    }
+
+    return result.receipts
+  })
 
   return {
     filename,
-    writer,
+    writer: { ...writer, append },
     reader: reader.sql,
     monitor: reader.monitor,
     trackVersions: reader.trackVersions,
@@ -157,7 +234,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),
     workspaceSnapshot: reader.workspaceSnapshot,
     workspaceChanges: workspaceChanges(reader.sql),
-    ensureEventSchema: eventSchema(reader.sql, writer.sql),
+    ensureEventSchema: eventSchema(reader.sql, writer.sql, resident),
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
     notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
@@ -176,10 +253,15 @@ export const threadDatabaseWorkers = (
   filename: string,
   start?: StartDatabaseWorker,
   projectionIntervalMs?: number,
+  mode: 'Durable' | 'Resident' = 'Durable',
 ) =>
-  Layer.effect(ServerDatabase, openServerDatabase(filename, start, projectionIntervalMs)).pipe(
-    Layer.provide(Reactivity.layer),
-  )
+  Layer.effect(
+    ServerDatabase,
+    openServerDatabase(filename, start, projectionIntervalMs, mode),
+  ).pipe(Layer.provide(Reactivity.layer))
+
+export const residentDatabaseWorkers = (filename: string, start?: StartDatabaseWorker) =>
+  threadDatabaseWorkers(filename, start, undefined, 'Resident')
 
 export const serverDatabase = (filename: string) =>
   Effect.flatMap(Effect.serviceOption(ServerDatabase), (active) => {

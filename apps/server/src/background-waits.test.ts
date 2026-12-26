@@ -35,7 +35,7 @@ import {
   startedInput,
   threadProject,
 } from './scenario.test-utils.ts'
-import { savedEvents } from './thread-attempt.ts'
+import { savedEvents, storedThread } from './thread-attempt.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -571,6 +571,7 @@ test('delivers a watch that settles while another completion is being saved', ()
       using external = new Database(database)
 
       const completions = yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
         authority: yield* makeThreadAuthority,
         owned: () => false,
         submit: ({ inputId }) => {

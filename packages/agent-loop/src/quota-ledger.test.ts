@@ -4,15 +4,71 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
+import { RunId, ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { QuotaLedger, readQuota, readQuotaWindows } from './quota-ledger.ts'
+import { residentDatabaseWorkers, serverDatabase } from './thread-database.ts'
+import { ThreadStore } from './thread-store.ts'
+import { withCatalog } from './workspace-change-journal.fixture.ts'
 
 const first = { provider: 'fixture', account: 'first' }
 const second = { provider: 'fixture', account: 'second' }
 const anonymous = { provider: 'fixture' }
+
+test('a quota lookup preserves warm runs and an observation revalidates both before reuse', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const database = yield* serverDatabase(filename)
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const store = yield* ThreadStore
+      const ledger = yield* QuotaLedger
+      const left = ThreadId.make('left')
+      const right = ThreadId.make('right')
+
+      const warm = Effect.fnUntraced(function* (id: ThreadId) {
+        yield* store.append(id, { _tag: 'RunEnded', runId: RunId.make('before') })
+
+        return yield* store.readForRun(id)
+      })
+
+      yield* database.writer.sql`
+        CREATE TRIGGER amend_history AFTER INSERT ON provider_quota BEGIN
+          UPDATE thread_events SET payload = json_set(payload, '$.runId', 'after')
+          WHERE thread_id = 'right';
+        END
+      `
+
+      const initial = yield* warm(left)
+      const peer = yield* warm(right)
+
+      expect(yield* ledger.limited('fixture', 'test')).toEqual(new Set())
+      expect(yield* store.readForRun(left)).toBe(initial)
+      expect(yield* store.readForRun(right)).toBe(peer)
+
+      yield* ledger.observe({
+        ...first,
+        window: 300,
+        usedPercent: 80,
+        resetsAt: 1000,
+        observedAt: 1,
+      })
+
+      yield* store.append(right, { _tag: 'RunEnded', runId: RunId.make('last') })
+
+      expect(yield* store.readForRun(right)).toMatchObject([{ runId: 'after' }, { runId: 'last' }])
+      expect((yield* store.readForRun(left))[0]).toBe(initial[0])
+    }).pipe(
+      Effect.provide(Layer.merge(QuotaLedger.sqlite(filename), ThreadStore.sqlite(filename))),
+      Effect.provide(residentDatabaseWorkers(filename)),
+    ),
+  ))
 
 const compareWindows = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

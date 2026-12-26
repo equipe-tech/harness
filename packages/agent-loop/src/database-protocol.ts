@@ -9,6 +9,7 @@ import type { CellCommit, CellEnd } from './cell-commit.ts'
 import type { CellValues } from './cell-values.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import type { RetainedOutput } from './retained-output.ts'
+import type { SavedRow } from './saved-thread-history.ts'
 
 export type CellReceipt =
   | { readonly _tag: 'Started'; readonly snapshot: CellValues }
@@ -41,11 +42,21 @@ export type AppendInput = {
   readonly cell?: { readonly _tag: 'Snapshot' } | typeof CellCommit.Type
 }
 
-export type AppendWrite = AppendInput & { readonly recordedAt: number }
+export type AppendWrite = AppendInput & {
+  readonly recordedAt: number
+  readonly returnRows?: boolean
+}
+
+export type AppendSettlement =
+  | {
+      readonly _tag: 'Committed'
+      readonly receipts: ReadonlyArray<AppendReceipt>
+      readonly rows?: ReadonlyArray<SavedRow>
+    }
+  | { readonly _tag: 'Superseded' }
 
 export type AppendResult =
-  | { readonly _tag: 'Committed'; readonly receipts: ReadonlyArray<AppendReceipt> }
-  | { readonly _tag: 'Superseded' }
+  | AppendSettlement
   | { readonly _tag: 'Rejected'; readonly error: SerializedSqlError }
 
 export type WorkspaceStartRow = {

@@ -11,18 +11,19 @@ import { Cause, Console, Effect, Exit, FileSystem, Layer } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { makeThreadEnvironment } from '../src/thread-environment.ts'
+import { residentThread } from '../src/thread-lookup.ts'
 import { localWorkspace } from '../src/workspace.ts'
 import { makeCallTimeline } from './agent-loop-call-metrics.ts'
 import type { CallCheckpoint } from './agent-loop-call-metrics.ts'
 import { concurrentThreads, measureThreads } from './agent-loop-concurrency.ts'
 import type { Group } from './agent-loop-concurrency.ts'
+import { makeAppendCounter } from './agent-loop-counter.ts'
 import {
   adoptSnapshot,
   agentLoopWorkers,
   databaseBytes,
   emptyThreadState,
   eventTriggers,
-  makeAppendCounter,
   saveSnapshot,
 } from './agent-loop-database.ts'
 import type { SavedThreadState } from './agent-loop-database.ts'
@@ -250,12 +251,13 @@ const turnServices = (
   observe: RunObserver['Service'],
 ) =>
   Effect.gen(function* () {
-    const { threads, loop } = yield* benchmarkTools(database, variant)
+    const { threads, loop, catalog } = yield* benchmarkTools(database, variant)
 
     const services: TurnServices = {
       database,
       authority,
       home,
+      stored: residentThread(threads),
       environment: yield* makeThreadEnvironment(
         database,
         providers,
@@ -263,6 +265,7 @@ const turnServices = (
         { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
         home,
         loop,
+        catalog,
       ),
     }
 

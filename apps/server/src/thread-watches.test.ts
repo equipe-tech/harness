@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { savedWaits } from '@harness/agent-loop/background-waits'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import { residentDatabaseWorkers, threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
@@ -14,7 +14,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Clock, Deferred, Effect, Exit, Option, Queue, Scope, Stream } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import {
@@ -283,6 +283,67 @@ test('cancelling a watch interrupts the check that is running', () =>
       expect(released).toBe(1)
       expect(settled).toEqual([])
     }),
+  ))
+
+test('resuming the saved watches prepares a database that has no background waits', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      const watches = yield* makeThreadWatches(database, () => Effect.never, {
+        settled: () => undefined,
+        changed: () => undefined,
+        verify: () => Effect.void,
+      })
+
+      yield* watches.resume.pipe(Effect.timeout('2 seconds'))
+
+      expect(watches.list(id)).toEqual([])
+    }),
+  ))
+
+test('a check that is not successful yet keeps other resident histories', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, start } = yield* seedRun
+
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore
+        const checked = yield* Queue.unbounded<number>()
+
+        const watches = yield* makeThreadWatches(
+          database,
+          (_, __, options) =>
+            options?.syntaxOnly
+              ? Effect.succeed({ exitCode: 0, output: '' })
+              : Effect.as(Queue.offer(checked, 1), { exitCode: 1, output: '' }),
+          { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
+        )
+
+        yield* start(watches, 'true')
+
+        yield* Queue.take(checked)
+
+        yield* store.readForRun(id)
+
+        yield* TestClock.adjust('1 minute')
+
+        yield* Queue.take(checked)
+
+        const events = yield* store
+          .readForRun(id)
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, () =>
+              Effect.die('Expected a resident read'),
+            ),
+          )
+
+        expect(events).toMatchObject([{ _tag: 'InputQueued' }, { _tag: 'InputAccepted' }])
+      }).pipe(
+        Effect.provide(ThreadStore.sqlite(database)),
+        Effect.provide(residentDatabaseWorkers(database)),
+      )
+    }).pipe(Effect.provide(TestClock.layer())),
   ))
 
 test('never runs a check in a directory that replaced the saved checkout', () =>

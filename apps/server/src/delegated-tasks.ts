@@ -6,11 +6,7 @@ import {
 } from '@harness/agent-loop/task-delegation'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
-import {
-  projectOpenTasks,
-  projectPendingQuestion,
-  projectThreadRun,
-} from '@harness/agent-loop/thread-status'
+import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { DelegatedTask, OpenTask, WorkerCall } from '@harness/agent-loop/thread-status'
 import {
   onTaskCommit,
@@ -29,7 +25,8 @@ import type { Layer } from 'effect'
 import type { TaskWorktrees } from './task-worktrees.ts'
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
-import { isFailedRun, makeWorkerStops, stoppedTasks } from './worker-stops.ts'
+import type { ThreadLookup } from './thread-lookup.ts'
+import { deliverableCalls, isFailedRun, makeWorkerStops, stoppedTasks } from './worker-stops.ts'
 import type { Cancellation, WorkerCancellation } from './worker-stops.ts'
 import { makeWorktreeSetups } from './worktree-setups.ts'
 
@@ -59,15 +56,11 @@ type Watch = {
   readonly resumed: boolean
 }
 
-const deliverableCalls = (events: ReadonlyArray<ThreadEvent>) =>
-  (isFailedRun(events) ? [] : projectOpenTasks(events)).flatMap((task) =>
-    task.pending ? [{ task, call: task.pending }] : [],
-  )
-
 export const makeDelegatedTasks = <E>(
   database: string,
   catalog: Layer.Layer<ThreadCatalog, E>,
   execution: TaskExecution,
+  stored: ThreadLookup = (id) => storedThread(database, id),
 ) =>
   Effect.gen(function* () {
     const storage = yield* serverDatabase(database)
@@ -470,7 +463,7 @@ export const makeDelegatedTasks = <E>(
 
     const cancel = (id: ThreadId, commit: Cancellation) =>
       Effect.gen(function* () {
-        const found = yield* storedThread(database, id)
+        const found = yield* stored(id)
 
         if (Option.isNone(found)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })

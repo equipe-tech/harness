@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, FileSystem } from 'effect'
+import { Deferred, Effect, Fiber, FileSystem } from 'effect'
 
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { pendingInput } from './thread-projections.ts'
@@ -345,3 +345,65 @@ test('continues reading saved events when a live store loses its revision table'
       }),
     )
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
+
+test('an older read transaction cannot see a later watched tail or displace its committed view', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
+
+    yield* withServerStore(
+      filename,
+      Effect.scoped(
+        Effect.gen(function* () {
+          const server = yield* serverDatabase(filename)
+          const store = yield* ThreadStore
+
+          if (!server) {
+            return yield* Effect.die('Missing database')
+          }
+
+          yield* server.history.watch(thread)
+
+          yield* store.append(thread, assistantText('first'))
+
+          yield* store.readForRun(thread)
+
+          const pinned = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+
+          const reader = yield* server.reader
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* server.reader`SELECT MAX(sequence) FROM thread_events`
+
+                yield* Deferred.succeed(pinned, undefined)
+
+                yield* Deferred.await(release)
+
+                return yield* readLabels
+              }),
+            )
+            .pipe(Effect.forkChild)
+
+          yield* Deferred.await(pinned)
+
+          yield* store.append(thread, assistantText('second'))
+
+          const watched = yield* server.history.detail(thread)
+          const latest = yield* store.readForRun(thread)
+
+          yield* Deferred.succeed(release, undefined)
+
+          expect(yield* Fiber.join(reader)).toEqual(['1:first'])
+          expect(watched?.map(label)).toEqual(['1:first', '2:second'])
+          expect(latest[1]).toBe(watched?.[1])
+          expect(yield* store.readForRun(thread)).toBe(latest)
+        }),
+      ),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(BunFileSystem.layer),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))

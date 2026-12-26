@@ -34,9 +34,19 @@ type PackedHistory = Omit<CachedHistory, 'events'> & {
   }
 }
 
-type Detail = Pick<CachedHistory, 'events' | 'characters' | 'revision' | 'schema' | 'usedAt'>
+export type Detail = Pick<
+  CachedHistory,
+  'events' | 'characters' | 'revision' | 'schema' | 'usedAt'
+> & {
+  readonly tail?:
+    | (Pick<RunHistory, 'characters' | 'sizes'> & { readonly after: number })
+    | undefined
+}
 
-type HeldHistory = CachedHistory | PackedHistory
+const detailWeight = (entry: Detail) =>
+  entry.characters + (entry.tail?.sizes.byteLength ?? 0) / Uint16Array.BYTES_PER_ELEMENT
+
+export type HeldHistory = CachedHistory | PackedHistory
 
 export const payloadCharacters = (entry: Pick<RunHistory, 'sizes'>) =>
   entry.sizes.reduce((sum, size) => sum + size, 0)
@@ -107,6 +117,7 @@ export const makeHistoryRetention = (capacity: number) => {
   const readers = makeCompleteHistoryReaders(idleMillis)
   const details = new Map<ThreadId, Detail>()
   const entries = new Map<ThreadId, CachedHistory>()
+  let confirmed = new WeakSet<CachedHistory['events']>()
   const reserve = new Map<ThreadId, PackedHistory>()
   const recent = new Map<ThreadId, { usedAt: number; history: WeakRef<CachedHistory> }>()
   const reserveLimit = Math.floor(capacity / 8)
@@ -136,7 +147,7 @@ export const makeHistoryRetention = (capacity: number) => {
     if (entry) {
       details.delete(id)
 
-      viewed -= entry.characters
+      viewed -= detailWeight(entry)
     }
   }
 
@@ -150,16 +161,22 @@ export const makeHistoryRetention = (capacity: number) => {
     }
   }
 
-  const retainDetail = (id: ThreadId, entry: Detail) => {
+  const retainDetail = (id: ThreadId, entry: Detail | undefined) => {
+    if (!entry) {
+      return
+    }
+
     releaseDetail(id)
 
-    if (entry.characters + retained + packed > capacity) {
+    const size = detailWeight(entry)
+
+    if (size + retained + packed > capacity) {
       return
     }
 
     details.set(id, entry)
 
-    viewed += entry.characters
+    viewed += size
 
     trimDetails(entry.usedAt)
   }
@@ -316,6 +333,8 @@ export const makeHistoryRetention = (capacity: number) => {
 
     entries.set(id, entry)
 
+    confirmed.add(entry.events)
+
     retained += size
 
     trimDetails(entry.usedAt)
@@ -459,7 +478,14 @@ export const makeHistoryRetention = (capacity: number) => {
     fits,
     forget,
     get: (id: ThreadId) => entries.get(id) ?? reserve.get(id) ?? recent.get(id)?.history.deref(),
-    peek: (id: ThreadId) => entries.get(id),
+    requireValidation: () => {
+      confirmed = new WeakSet()
+    },
+    peek: (id: ThreadId) => {
+      const held = entries.get(id)
+
+      return held && confirmed.has(held.events) ? held : undefined
+    },
     retain,
     retainPrefix,
     attachPrefix,

@@ -158,6 +158,25 @@ export const readSavedAttachment = (filename: string, { sha256: hash, size }: In
     Effect.flatMap((directory) => verifiedBytes(join(directory, hash), size, hash)),
   )
 
+const stagingLifetime = Duration.hours(1)
+
+const sweepStaging = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, directory: string) {
+  const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(stagingLifetime)
+
+  for (const entry of yield* fs.readDirectory(directory)) {
+    if (!entry.startsWith('.upload-')) {
+      continue
+    }
+
+    const path = join(directory, entry)
+    const info = yield* Effect.tryPromise(() => lstat(path)).pipe(Effect.option)
+
+    if (Option.exists(info, (stat) => stat.isDirectory() && stat.mtimeMs < cutoff)) {
+      yield* fs.remove(path, { recursive: true, force: true })
+    }
+  }
+})
+
 const storeLayer = (filename: string) =>
   Layer.effect(
     AttachmentStore,
@@ -166,23 +185,14 @@ const storeLayer = (filename: string) =>
       const sql = yield* SqlClient.SqlClient
       const directory = yield* attachmentDirectory(filename)
 
+      const sweep = yield* Effect.cachedWithTTL(sweepStaging(fs, directory), (exit) =>
+        exit._tag === 'Success' ? stagingLifetime : 0,
+      )
+
       if ((yield* Effect.tryPromise(() => lstat(directory)).pipe(Effect.option))._tag === 'Some') {
         yield* privateDirectory(directory)
 
-        const cutoff = (yield* Clock.currentTimeMillis) - 60 * 60 * 1000
-
-        for (const entry of yield* fs.readDirectory(directory)) {
-          if (!entry.startsWith('.upload-')) {
-            continue
-          }
-
-          const path = join(directory, entry)
-          const info = yield* Effect.tryPromise(() => lstat(path)).pipe(Effect.option)
-
-          if (Option.exists(info, (stat) => stat.isDirectory() && stat.mtimeMs < cutoff)) {
-            yield* fs.remove(path, { recursive: true, force: true })
-          }
-        }
+        yield* sweep
       }
 
       const initializeUploads = yield* Effect.cachedWithTTL(
@@ -222,6 +232,8 @@ const storeLayer = (filename: string) =>
           yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 })
 
           yield* privateDirectory(directory)
+
+          yield* sweep
 
           const path = join(directory, hash)
           const existing = yield* verifiedBytes(path, bytes.length, hash).pipe(Effect.option)
