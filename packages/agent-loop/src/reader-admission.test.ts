@@ -20,6 +20,8 @@ test('commands pass detail and workspace reads, then tasks and maintenance proce
     const filename = join(yield* fs.makeTempDirectoryScoped(), 'admission.sqlite')
     const writer = yield* databasePool(filename, false)
 
+    yield* writer.sql`SELECT 1 FROM sqlite_schema LIMIT 1`
+
     {
       using seed = new Database(filename)
 
