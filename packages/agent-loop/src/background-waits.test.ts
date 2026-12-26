@@ -1,9 +1,132 @@
 import { SQLiteError } from 'bun:sqlite'
+import type { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
 
-import { withJournal } from './workspace-change-journal.fixture.ts'
+import { serverDatabase } from './thread-database.ts'
+import { open, withCatalog, withJournal } from './workspace-change-journal.fixture.ts'
+import { installWorkspaceJournal } from './workspace-change-journal.ts'
+
+const earlierTrigger = `CREATE TRIGGER background_waits_track AFTER INSERT ON thread_events
+  WHEN CASE WHEN json_valid(NEW.payload) THEN json_extract(NEW.payload, '$._tag') IN (
+    'CommandSessionOpened', 'CommandSessionClosed', 'InputQueued', 'InputAccepted',
+    'InputWithdrawn', 'RunEnded', 'RunCancelled'
+  ) END
+  BEGIN
+    INSERT OR IGNORE INTO background_waits (thread_id, id, run_id, name)
+      SELECT NEW.thread_id, json_extract(NEW.payload, '$.sessionId'), json_extract(NEW.payload, '$.runId'), json_extract(NEW.payload, '$.background.name')
+      WHERE json_extract(NEW.payload, '$._tag') = 'CommandSessionOpened' AND json_extract(NEW.payload, '$.background.completion') = 'resume';
+    UPDATE background_waits SET input_id = json_extract(NEW.payload, '$.inputId')
+      WHERE json_extract(NEW.payload, '$._tag') = 'InputQueued' AND thread_id = NEW.thread_id AND id IN (
+        SELECT json_extract(value, '$.id') FROM json_each(NEW.payload, '$.background')
+      );
+    UPDATE background_waits SET ready = 1
+      WHERE json_extract(NEW.payload, '$._tag') = 'RunEnded' AND json_type(NEW.payload, '$.failure') IS NULL
+        AND thread_id = NEW.thread_id AND run_id = json_extract(NEW.payload, '$.runId') AND ready = 0;
+    DELETE FROM background_waits WHERE thread_id = NEW.thread_id AND CASE json_extract(NEW.payload, '$._tag')
+      WHEN 'CommandSessionClosed' THEN id = json_extract(NEW.payload, '$.sessionId') AND input_id IS NULL
+        AND (json_extract(NEW.payload, '$.reason') = 'Lost' OR json_extract(NEW.payload, '$.background.status') = 'stopped')
+      WHEN 'InputAccepted' THEN input_id = json_extract(NEW.payload, '$.inputId')
+      WHEN 'InputWithdrawn' THEN input_id = json_extract(NEW.payload, '$.inputId')
+      WHEN 'RunCancelled' THEN run_id = json_extract(NEW.payload, '$.runId') AND ready = 0
+      WHEN 'RunEnded' THEN run_id = json_extract(NEW.payload, '$.runId') AND ready = 0
+    END;
+  END`
+
+const installedTrigger = (db: Database) => {
+  const trigger = db
+    .query<{ sql: string }, []>(
+      "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'background_waits_track'",
+    )
+    .get()
+
+  if (!trigger) {
+    throw new Error('Missing background wait trigger')
+  }
+
+  return trigger.sql
+}
+
+const startBuild = `
+  INSERT INTO thread_events (thread_id, sequence, payload)
+  VALUES ('work', 1, '{"_tag":"CommandSessionOpened","runId":"build","sessionId":7,"background":{"name":"Build","completion":"resume"}}')
+`
+
+test('an upgrade replaces the earlier wait trigger and preserves its pending session', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const current = yield* open(filename, (_read, db) =>
+        Effect.gen(function* () {
+          const database = yield* serverDatabase(filename)
+
+          if (!database) {
+            return yield* Effect.die('Missing server database')
+          }
+
+          const original = installedTrigger(db)
+
+          db.exec(`
+            DROP TRIGGER background_waits_track;
+            ${earlierTrigger};
+          `)
+
+          yield* installWorkspaceJournal(database.writer.sql)
+
+          db.run(startBuild)
+
+          expect(installedTrigger(db)).toBe(earlierTrigger)
+
+          expect(db.query('SELECT id, ready, input_id FROM background_waits').values()).toEqual([
+            [7, 0, null],
+          ])
+
+          return original
+        }),
+      )
+
+      yield* open(filename, (_read, db) =>
+        Effect.sync(() => {
+          const waits = db.query('SELECT id, ready, input_id FROM background_waits')
+          const upgraded = installedTrigger(db)
+
+          expect(upgraded).not.toBe(earlierTrigger)
+          expect(upgraded).toBe(current)
+          expect(waits.values()).toEqual([[7, 0, null]])
+
+          db.run(`
+            INSERT INTO thread_events (thread_id, sequence, payload)
+            VALUES ('work', 2, '{"_tag":"RunEnded","runId":"build"}')
+          `)
+
+          expect(waits.values()).toEqual([[7, 1, null]])
+        }),
+      )
+    }),
+  ))
+
+test('a run end skips the wait trigger body when only another thread has a wait', () =>
+  withJournal((_read, db) =>
+    Effect.sync(() => {
+      db.run(startBuild)
+
+      const observed = installedTrigger(db).replace(
+        'BEGIN',
+        'BEGIN INSERT INTO wait_body VALUES (NEW.thread_id);',
+      )
+
+      db.exec(`
+        CREATE TABLE wait_body (thread_id TEXT);
+        DROP TRIGGER background_waits_track;
+        ${observed};
+        INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+          ('other', 1, '{"_tag":"RunEnded","runId":"build"}'),
+          ('work', 2, '{"_tag":"RunEnded","runId":"build"}');
+      `)
+
+      expect(db.query('SELECT thread_id FROM wait_body').values()).toEqual([['work']])
+    }),
+  ))
 
 test('a malformed follow-up rejects the entire insert even before the first wait', () =>
   withJournal((read, db) =>
