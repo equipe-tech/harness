@@ -134,7 +134,7 @@ export const checkCompletion = Effect.fnUntraced(function* (
 
   const settled = sql`(
     SELECT thread_id, sequence, payload
-    FROM thread_events INDEXED BY thread_events_delivery_settled
+    FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE ${deliverySettlement(sql)}
   )`
 

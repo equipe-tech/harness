@@ -119,7 +119,7 @@ const progressEvents = Effect.fnUntraced(function* (
     FROM thread_events WHERE thread_id = ${target} AND ${lifecycleEvent(sql)}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events INDEXED BY thread_events_delivery_settled
+    FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE thread_id = ${target} AND ${deliverySettlement(sql)} AND ${tag} = 'InputWithdrawn'
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, payload AS data
@@ -157,7 +157,7 @@ const sentRequests = Effect.fnUntraced(function* (
       AND json_extract(payload, '$.target') IN ${sql.in(targets)}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, json_remove(payload, '$.answer') AS data
-    FROM thread_events INDEXED BY thread_events_delivery_settled
+    FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE thread_id = ${source} AND ${deliverySettlement(sql)}
       AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
     ORDER BY sequence

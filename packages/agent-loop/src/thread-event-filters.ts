@@ -6,6 +6,13 @@ import { runLifecycleTags } from './thread-status.ts'
 export const eventTagCases = (tags: ReadonlyArray<ThreadEvent['_tag']>) =>
   tags.map((tag) => `WHEN '${tag}' THEN 1`).join(' ')
 
+export const storedTagIn = (tags: ReadonlyArray<ThreadEvent['_tag']>) => `
+  CASE WHEN json_valid(payload) THEN
+    CASE json_extract(payload, '$._tag') ${eventTagCases(tags)}
+      ELSE CASE WHEN json_extract(payload, '$._tag') IS NOT NULL THEN 0 END END
+  END
+`
+
 export const insertedLifecycle = `
   CASE WHEN json_valid(NEW.payload) THEN
     CASE json_extract(NEW.payload, '$._tag') ${eventTagCases(runLifecycleTags)} ELSE 0 END
@@ -36,7 +43,10 @@ export const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
-export const deliverySettlement = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('InputWithdrawn', 'ThreadRequestClosed', 'ThreadNotificationSkipped') END
-`
+const settledDelivery = storedTagIn([
+  'InputWithdrawn',
+  'ThreadRequestClosed',
+  'ThreadNotificationSkipped',
+])
+
+export const deliverySettlement = (sql: SqlClient.SqlClient) => sql.literal(settledDelivery)

@@ -22,15 +22,26 @@ const field = (path: string) => `json_extract(NEW.payload, '$.${path}')`
 
 const when = (tag: string) => `${field('_tag')} = '${tag}'`
 
+const resume = `${field('background.completion')} = 'resume'`
+
+const hasWait = `EXISTS (SELECT 1 FROM ${table} WHERE thread_id = NEW.thread_id)`
+
 const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
-  WHEN CASE WHEN json_valid(NEW.payload) THEN ${field('_tag')} IN (
-    'CommandSessionOpened', 'CommandSessionClosed', 'InputQueued', 'InputAccepted',
-    'InputWithdrawn', 'RunEnded', 'RunCancelled'
-  ) END
+  WHEN CASE WHEN json_valid(NEW.payload) THEN
+    CASE ${field('_tag')}
+      WHEN 'CommandSessionOpened' THEN ${resume}
+      WHEN 'InputQueued' THEN json_type(NEW.payload, '$.background') IS NOT NULL
+      WHEN 'InputAccepted' THEN ${hasWait}
+      WHEN 'InputWithdrawn' THEN ${hasWait}
+      WHEN 'RunEnded' THEN ${hasWait}
+      WHEN 'RunCancelled' THEN ${hasWait}
+      WHEN 'CommandSessionClosed' THEN ${hasWait}
+    END
+  END
   BEGIN
     INSERT OR IGNORE INTO ${table} (thread_id, id, run_id, name)
       SELECT NEW.thread_id, ${field('sessionId')}, ${field('runId')}, ${field('background.name')}
-      WHERE ${when('CommandSessionOpened')} AND ${field('background.completion')} = 'resume';
+      WHERE ${when('CommandSessionOpened')} AND ${resume};
     UPDATE ${table} SET input_id = ${field('inputId')}
       WHERE ${when('InputQueued')} AND thread_id = NEW.thread_id AND id IN (
         SELECT json_extract(value, '$.id') FROM json_each(NEW.payload, '$.background')

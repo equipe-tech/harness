@@ -152,7 +152,7 @@ test('recovery repairs stale open and closed runs after an incomplete migration'
 
     const repaired = yield* readOpenTaskRuns(filename)
 
-    writer.run('DROP INDEX thread_events_worker_progress')
+    writer.run('DROP INDEX thread_events_worker_progress_case')
 
     const restored = yield* readOpenTaskRuns(filename)
 

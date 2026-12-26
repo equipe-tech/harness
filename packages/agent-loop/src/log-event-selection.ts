@@ -51,7 +51,7 @@ export const cellStart = (
 ) => sql`(
   SELECT CASE WHEN COUNT(DISTINCT json_extract(payload, '$.cellId')) = ${cells.size}
     THEN MIN(sequence) ELSE 1 END
-  FROM thread_events INDEXED BY thread_events_cell_lifecycle
+  FROM thread_events INDEXED BY thread_events_cell_lifecycle_case
   WHERE thread_id = ${id} AND ${sql.literal(cellLifecycle)} AND sequence < ${through}
     AND json_extract(payload, '$.runId') IN (SELECT value FROM json_each(${JSON.stringify([...runs])}))
     AND COALESCE(json_extract(payload, '$.cellId'), '') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))

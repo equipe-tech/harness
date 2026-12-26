@@ -11,6 +11,7 @@ import {
   eventIndexes,
   installOpenTaskRuns,
   lifecycleIndex,
+  replacedIndexes,
   taskProjectionState,
   workerProgress,
   workerProgressIndex,
@@ -44,13 +45,15 @@ const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
   'thread_events_requests',
-  'thread_events_delivery_settled',
+  'thread_events_delivery_settled_case',
   'thread_events_assistant_text',
   workerProgressIndex,
   lifecycleIndex,
 ]
 
-const historyIndexes = [...storeIndexes, workspaceWaitIndex, 'thread_events_cell_lifecycle']
+const savedIndexes = [...storeIndexes, ...replacedIndexes]
+
+const historyIndexes = [...storeIndexes, workspaceWaitIndex, 'thread_events_cell_lifecycle_case']
 
 export const latestThreadAccount = (
   sql: SqlClient.SqlClient,
@@ -76,7 +79,9 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
     return true
   }
 
-  if (yield* missesIndex(reader, storeIndexes)) {
+  const indexes = yield* eventIndexes(reader, savedIndexes)
+
+  if (indexes.length < storeIndexes.length || indexes.some((index) => index.outdated)) {
     return true
   }
 
@@ -132,7 +137,7 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       ON thread_events (thread_id, sequence) WHERE ${assistantText(sql)}
     `
 
-      for (const index of yield* eventIndexes(sql, storeIndexes)) {
+      for (const index of yield* eventIndexes(sql, savedIndexes)) {
         if (index.outdated) {
           yield* sql`DROP INDEX ${sql(index.name)}`
         }
@@ -146,13 +151,13 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
     `
 
       yield* sql`
-      CREATE INDEX IF NOT EXISTS thread_events_worker_progress
+      CREATE INDEX IF NOT EXISTS ${sql(workerProgressIndex)}
       ON thread_events (thread_id, sequence, json_extract(payload, '$._tag'), payload)
       WHERE ${workerProgress(sql)}
     `
 
       yield* sql`
-        CREATE INDEX IF NOT EXISTS thread_events_delivery_settled ON thread_events (thread_id, sequence)
+        CREATE INDEX IF NOT EXISTS thread_events_delivery_settled_case ON thread_events (thread_id, sequence)
         WHERE ${deliverySettlement(sql)}
       `
 
