@@ -381,6 +381,33 @@ test('a paused run learns about the lost command when the user continues it', ()
     }),
   ))
 
+test('withdraws a follow-up that cannot start because the checkout is gone', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, cwd, fs } = yield* threadProject
+
+      yield* append(database, id, waitedDeploy)
+
+      yield* fs.remove(cwd, { recursive: true })
+
+      const provider = scriptedProvider([])
+
+      yield* serve(database, provider)
+
+      const events = yield* pollUntil(
+        savedEvents(database, id),
+        (saved) => tagged(saved, 'InputWithdrawn').length > 0,
+      ).pipe(Effect.timeout('5 seconds'))
+
+      expect(tagged(events, 'InputWithdrawn')).toMatchObject([
+        { inputId: tagged(events, 'InputQueued').at(-1)?.inputId },
+      ])
+
+      expect(yield* savedRows(database, id)).toEqual([])
+      expect(provider.requests).toHaveLength(0)
+    }),
+  ))
+
 test('reading the result of a finished command ends its wait before the run ends', () =>
   run(
     Effect.gen(function* () {

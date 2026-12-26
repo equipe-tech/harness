@@ -18,6 +18,7 @@ type Delivery = {
   readonly authority: ThreadAuthority
   readonly owned: (id: ThreadId) => boolean
   readonly submit: (request: SubmitThreadInput) => Effect.Effect<unknown, WorkspaceError>
+  readonly withdraw: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
   readonly changes: ThreadChanges
 }
 
@@ -104,19 +105,16 @@ export const makeBackgroundCompletions = (
       return undefined
     })
 
-    const abandon = (id: ThreadId, inputId: InputId) =>
-      Effect.gen(function* () {
-        yield* savedWaits(yield* SqlClient.SqlClient).abandon(id, inputId)
-
-        recovering.delete(id)
-
-        delivery.changes.publish(id, 'Durable')
-      }).pipe(access)
-
     const backoff = Schedule.min([
       Schedule.exponential('100 millis'),
       Schedule.spaced('30 seconds'),
     ])
+
+    const retryBusy = <A>(work: Effect.Effect<A, WorkspaceError>) =>
+      Effect.retry(work, {
+        while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
+        schedule: backoff,
+      })
 
     const deliver = Effect.fnUntraced(function* (id: ThreadId) {
       queued.delete(id)
@@ -129,14 +127,14 @@ export const makeBackgroundCompletions = (
 
       if (inputId !== undefined) {
         yield* delivery.submit({ id, inputId, text: '', continuation: true }).pipe(
-          Effect.retry({
-            while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
-            schedule: backoff,
-          }),
+          retryBusy,
           Effect.catch(({ reason }) =>
             Effect.logWarning('Background follow-up was not accepted.', { id, reason }).pipe(
-              Effect.andThen(abandon(id, inputId)),
+              Effect.andThen(delivery.withdraw(id, inputId).pipe(retryBusy)),
             ),
+          ),
+          Effect.catch(({ reason }) =>
+            Effect.logWarning('Could not withdraw a background follow-up.', { id, reason }),
           ),
         )
       }

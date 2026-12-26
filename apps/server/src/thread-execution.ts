@@ -346,6 +346,10 @@ export const threadExecutionLayer = <E>(
         authority,
         owned: agentBusy,
         submit,
+        withdraw: (id, inputId) =>
+          withdrawInput(id, inputId).pipe(
+            Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
+          ),
         changes,
       })
 
