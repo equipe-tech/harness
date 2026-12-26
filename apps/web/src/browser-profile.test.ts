@@ -11,7 +11,7 @@ let profileRemains: boolean
 let remaining: Array<string>
 
 beforeAll(async () => {
-  await using scratch = await mkdtempDisposable(join(tmpdir(), 'browser-profile-'))
+  await using scratch = await mkdtempDisposable(join(tmpdir(), 'direct-'))
 
   const fixture = join(scratch.path, 'direct.test.ts')
   const browser = import.meta.resolve('./browser.test-utils.ts')
@@ -22,13 +22,16 @@ beforeAll(async () => {
     `import { test } from 'bun:test'
     import { realpath } from 'node:fs/promises'
     import { dirname } from 'node:path'
-    import { sharedBrowserPage } from ${JSON.stringify(browser)}
+    import { sharedBrowserPage, waitFor } from ${JSON.stringify(browser)}
 
     const open = sharedBrowserPage()
 
     test('failed browser test', async () => {
       const page = await open()
       await page.navigate('chrome://version/')
+      if (!(await waitFor(page, 'document.getElementById("profile_path")?.textContent'))) {
+        throw new Error('Chrome did not show its profile path')
+      }
       const path = await page.evaluate('document.getElementById("profile_path").textContent')
       await Bun.write(${JSON.stringify(marker)}, dirname(await realpath(path)))
       throw new Error('intentional failure')
@@ -38,9 +41,9 @@ beforeAll(async () => {
   const child = Bun.spawn([process.execPath, 'test', fixture], {
     cwd: join(import.meta.dirname, '../../..'),
     detached: true,
-    env: { ...process.env, TMPDIR: scratch.path },
+    env: { ...process.env, TMPDIR: scratch.path, MAC_CHROMIUM_TMPDIR: scratch.path },
     stdout: 'ignore',
-    stderr: 'ignore',
+    stderr: 'pipe',
   })
 
   const deadline = setTimeout(() => {
@@ -51,10 +54,18 @@ beforeAll(async () => {
     }
   }, 30_000)
 
+  let output: string
+
   try {
+    output = await new Response(child.stderr).text()
+
     exitCode = await child.exited
   } finally {
     clearTimeout(deadline)
+  }
+
+  if (!(await Bun.file(marker).exists())) {
+    throw new Error(output)
   }
 
   const profile = await Bun.file(marker).text()

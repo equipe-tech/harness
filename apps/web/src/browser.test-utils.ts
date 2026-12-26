@@ -1,18 +1,22 @@
 import { afterAll, beforeAll } from 'bun:test'
 
-import { browserDataStore } from '../../../dev/scripts/browser-profile.test-utils.ts'
+import { browserLaunch } from '../../../dev/scripts/browser-profile.test-utils.ts'
 
-export const browserPage = (width?: number, height?: number) =>
-  new Bun.WebView({
+export const browserPage = (width?: number, height?: number) => {
+  const { dataStore, path } = browserLaunch()
+
+  return new Bun.WebView({
     backend: {
       type: 'chrome',
       url: false,
+      ...(path !== undefined && { path }),
       argv: ['--disable-background-networking', '--disable-component-update'],
     },
-    dataStore: browserDataStore(),
+    dataStore,
     ...(width !== undefined && { width }),
     ...(height !== undefined && { height }),
   })
+}
 
 const stylesheetText = async (names: ReadonlyArray<string>) => {
   const sheets = names.map((name) => Bun.file(new URL(`./${name}.css`, import.meta.url)).text())
