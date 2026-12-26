@@ -148,7 +148,7 @@ test('watches quotas for system notifications only in a live workspace and stops
   expect(story.subscriptions).not.toContain('quota-alerts')
 })
 
-test('opens a legacy completion inferred from Idle and ignores a closed notification', () => {
+const legacyAlerts = () => {
   const story = Story.start(AppNoDeps, {
     selected: null,
     initialFocus: false,
@@ -162,6 +162,12 @@ test('opens a legacy completion inferred from Idle and ignores a closed notifica
       .send(AppMessage.ObservedThreads())
 
   story.send(AppMessage.OpenedSettings())
+
+  return { story, observe }
+}
+
+test('opens a legacy completion inferred from Idle and ignores a closed notification', () => {
+  const { story, observe } = legacyAlerts()
 
   observe('Running')
 
@@ -180,6 +186,27 @@ test('opens a legacy completion inferred from Idle and ignores a closed notifica
   story.resolve(AnnounceThread, id)
 
   expect([story.model.selected, story.model.settings]).toEqual([id, null])
+})
+
+test('ignores a muted completion click before the visual alert retires', () => {
+  const { story, observe } = legacyAlerts()
+
+  observe('Running')
+
+  observe('Idle')
+    .keepPending(AnnounceThread)
+    .send(
+      AppMessage.ChangedPreferences({
+        preferences: { ...defaultPreferences, systemNotifications: true, attentionOnly: true },
+      }),
+    )
+    .resolve(AnnounceThread, id)
+
+  expect([story.model.selected, story.model.settings, story.model.openAlerts]).toEqual([
+    null,
+    'Appearance',
+    [],
+  ])
 })
 
 test('ignores a clicked notification of a thread that the workspace no longer lists', () => {
