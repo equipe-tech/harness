@@ -1,66 +1,79 @@
 import type { GitHubItemStatus, GitHubPreview, GitHubTarget } from '@harness/contracts/github-links'
+import type { FollowedPullRequest, PullRequestStatus } from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 
 import type { IconName } from '#components/Icon'
 
-import type { Tone } from './pull-request-verdict.ts'
+import { stateIcons, stateNames, statusLook } from './pull-request-label.ts'
+import type { Tone } from './pull-request-label.ts'
 
 type Item = GitHubPreview['item']
 
 type Pull = GitHubItemStatus['pull']
 
+type State = FollowedPullRequest['state']
+
 type ItemView = {
   readonly icon: IconName
   readonly tone: Tone
   readonly status: { readonly tone: Tone; readonly text: string; readonly alerts: boolean }
+  readonly stale?: boolean
 }
 
 const quietly = (tone: Tone, text: string) => ({ tone, text, alerts: false })
 
-const alerting = (tone: Tone, text: string) => ({ tone, text, alerts: true })
-
-const openStatuses: ReadonlyArray<{
-  readonly applies: (pull: NonNullable<Pull>) => boolean
-  readonly status: ItemView['status']
-}> = [
-  { applies: ({ queued }) => queued, status: quietly('Waiting', 'In merge queue') },
-  { applies: ({ conflict }) => conflict, status: alerting('Failed', 'Conflicts') },
-  {
-    applies: ({ checks }) => checks === 'Failing',
-    status: alerting('Failed', 'Checks failing'),
-  },
-  {
-    applies: ({ review }) => review === 'ChangesRequested',
-    status: alerting('Waiting', 'Changes requested'),
-  },
-  {
-    applies: ({ checks }) => checks === 'Pending',
-    status: alerting('Running', 'Checks running'),
-  },
-  { applies: ({ review }) => review === 'Approved', status: quietly('Ready', 'Approved') },
-]
-
-const openStatus = (pull: Pull): ItemView['status'] =>
-  (pull === null ? undefined : openStatuses.find(({ applies }) => applies(pull))?.status) ??
-  quietly('Ready', 'Open')
-
-const pullRequestView = (
-  state: Extract<Item, { _tag: 'PullRequest' }>['state'],
-  pull: Pull,
-): ItemView => {
+const markTone = (state: State, queued: boolean): Tone => {
   switch (state) {
     case 'Merged':
-      return { icon: 'pullRequestMerged', tone: 'Merged', status: quietly('Merged', 'Merged') }
+      return 'Merged'
     case 'Closed':
-      return { icon: 'pullRequestClosed', tone: 'Failed', status: quietly('Failed', 'Closed') }
+      return 'Failed'
     case 'Draft':
-      return { icon: 'pullRequestDraft', tone: 'Quiet', status: quietly('Quiet', 'Draft') }
-    default:
-      return {
-        icon: 'pullRequest',
-        tone: pull?.queued === true ? 'Waiting' : 'Ready',
-        status: openStatus(pull),
-      }
+      return 'Quiet'
+    case 'Open':
+      return queued ? 'Waiting' : 'Ready'
   }
+}
+
+const statusView = (state: State, status: PullRequestStatus): ItemView => {
+  const { tone, text, dot } = statusLook(status)
+
+  return {
+    icon: stateIcons[state],
+    tone: markTone(state, status.kind === 'Queued'),
+    status: { tone, text, alerts: dot !== null },
+  }
+}
+
+const unread: NonNullable<Pull> = {
+  checks: 'None',
+  review: 'None',
+  conflict: false,
+  queued: false,
+  additions: 0,
+  deletions: 0,
+  changedFiles: 0,
+}
+
+const polledView = (state: State, pull: Pull): ItemView => {
+  const { checks, review, conflict, queued } = pull ?? unread
+
+  const status = pullRequestStatus({
+    state,
+    checks,
+    checkRuns: [],
+    review,
+    unresolved: 0,
+    merge: conflict ? 'Conflict' : 'Clean',
+    queue: queued ? { position: null } : null,
+    usesQueue: false,
+    stack: null,
+  })
+
+  const view = statusView(state, status)
+  const settled = review === 'Approved' ? 'Approved' : stateNames[state]
+
+  return status.kind === 'Ready' ? { ...view, status: quietly('Ready', settled) } : view
 }
 
 const issueViews: Record<Extract<Item, { _tag: 'Issue' }>['state'], ItemView> = {
@@ -76,7 +89,7 @@ export const itemView = (item: Item, pull: Pull): ItemView | undefined => {
     case 'Issue':
       return issueViews[item.state]
     case 'PullRequest':
-      return pullRequestView(item.state, pull)
+      return polledView(item.state, pull)
   }
 }
 
@@ -97,6 +110,35 @@ export const newestItem = (
     preview.item.state !== item.state
 
   return moved ? { item: preview.item, pull: null } : { item, pull }
+}
+
+export type ShownItem = {
+  readonly item: Item
+  readonly view: ItemView | undefined
+  readonly diff: { readonly additions: number; readonly deletions: number } | undefined
+}
+
+export const shownItem = (
+  followed: FollowedPullRequest | undefined,
+  newest: ReturnType<typeof newestItem>,
+): ShownItem | undefined => {
+  if (followed !== undefined) {
+    const { number, state, status, stale, diff } = followed
+
+    return {
+      item: { _tag: 'PullRequest', number, state },
+      view: { ...statusView(state, status), stale },
+      diff,
+    }
+  }
+
+  return (
+    newest && {
+      item: newest.item,
+      view: itemView(newest.item, newest.pull),
+      diff: newest.pull ?? undefined,
+    }
+  )
 }
 
 export const openedPreview = (

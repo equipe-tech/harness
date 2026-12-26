@@ -43,16 +43,20 @@ const unknownIcon = (url: string, target: GitHubTarget | undefined): IconName | 
   return target !== undefined && url.includes('/pull/') ? 'pullRequest' : undefined
 }
 
+const description = ({ view }: Reference) =>
+  view?.stale === true ? `${view.status.text}, last known state` : view?.status.text
+
 export const referenceAnchor = <M>(
   h: Html.H<M>,
-  { url, target, title, view, chip }: Reference,
+  reference: Reference,
   label: View.Input<M, never>,
 ) => {
+  const { url, target, title, view, chip } = reference
   const boxed = chip && target !== undefined
 
   return h.a
     .class(`message-link ${boxed ? 'reference-chip' : 'reference-text'}`)
-    .attrs({ ...outbound, href: url, title, 'aria-description': view?.status.text })
+    .attrs({ ...outbound, href: url, title, 'aria-description': description(reference) })
     .children(
       referenceMark(h, view, unknownIcon(url, target)),
       h.span.class('reference-label').children(label),

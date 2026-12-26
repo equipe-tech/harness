@@ -1,9 +1,14 @@
-import { activePullRequest } from '@harness/contracts/pull-request'
-import type { PullRequestBadge, PullRequestHold } from '@harness/contracts/pull-request'
+import type {
+  PullRequestBadge,
+  PullRequestHold,
+  PullRequestStatus,
+} from '@harness/contracts/pull-request'
 
 import type { IconName } from '#components/Icon'
 
 import { counted } from './count-label.ts'
+
+export type Tone = 'Ready' | 'Failed' | 'Waiting' | 'Running' | 'Progress' | 'Merged' | 'Quiet'
 
 type State = PullRequestBadge['state']
 
@@ -21,59 +26,75 @@ export const stateIcons: Record<State, IconName> = {
   Closed: 'pullRequestClosed',
 }
 
-const attentionWords: Record<NonNullable<PullRequestBadge['attention']>, string> = {
-  Conflict: 'has conflicts',
-  Checks: 'checks failed',
-  Review: 'review needs a reply',
-  Below: 'blocked by a layer below',
+type StatusLook = {
+  readonly tone: Tone
+  readonly text: string
+  readonly dot: 'Attention' | 'Progress' | null
 }
 
-const pendingChecks = ({ checks, state }: PullRequestBadge) =>
-  checks === 'Pending' && activePullRequest({ state })
+const quiet = (tone: Tone, text: string): StatusLook => ({ tone, text, dot: null })
 
-export const badgeDot = (badge: PullRequestBadge) =>
-  badge.attention ?? (pendingChecks(badge) ? 'Pending' : null)
+const attention = (tone: Tone, text: string): StatusLook => ({ tone, text, dot: 'Attention' })
+
+const looks: Record<PullRequestStatus['kind'], StatusLook> = {
+  Merged: quiet('Merged', stateNames.Merged),
+  Closed: quiet('Failed', stateNames.Closed),
+  Conflict: attention('Failed', 'Conflicts'),
+  ChecksFailing: attention('Failed', 'Checks failing'),
+  ChecksCancelled: attention('Failed', 'Checks cancelled'),
+  ApprovalNeeded: attention('Waiting', 'Checks awaiting approval'),
+  ChangesRequested: attention('Waiting', 'Changes requested'),
+  Unresolved: attention('Waiting', 'Unresolved comments'),
+  Draft: quiet('Quiet', stateNames.Draft),
+  BlockedBelow: attention('Waiting', 'Blocked below'),
+  Queued: quiet('Waiting', 'In the merge queue'),
+  Behind: quiet('Waiting', 'Behind base'),
+  ChecksRunning: { tone: 'Running', text: 'Checks running', dot: 'Progress' },
+  ReviewRequired: quiet('Waiting', 'Review required'),
+  BlockedByRules: quiet('Quiet', 'Blocked by repository rules'),
+  CheckingMerge: quiet('Quiet', 'Checking mergeability'),
+  Ready: quiet('Ready', 'Ready'),
+}
+
+const countedTexts: Partial<Record<PullRequestStatus['kind'], (count: number) => string>> = {
+  ChecksFailing: (count) => `${counted(count, 'check')} failing`,
+  ChecksCancelled: (count) => `${counted(count, 'check')} cancelled`,
+  ApprovalNeeded: (count) => `${counted(count, 'check')} awaiting approval`,
+  Unresolved: (count) => counted(count, 'unresolved comment'),
+}
+
+export const statusLook = ({ kind, count = 0, blocker }: PullRequestStatus): StatusLook => {
+  const look = looks[kind]
+
+  if (blocker !== undefined) {
+    return { ...look, text: `Blocked by #${blocker}` }
+  }
+
+  return { ...look, text: (count > 0 && countedTexts[kind]?.(count)) || look.text }
+}
+
+export const restackLook: Pick<StatusLook, 'tone' | 'text'> = {
+  tone: 'Progress',
+  text: 'Restack needed',
+}
 
 export const badgeStack = ({ stack }: PullRequestBadge) =>
   stack === undefined || stack.size < 2 ? undefined : `${stack.position}/${stack.size}`
 
-export const badgeLabel = (badge: PullRequestBadge) => {
-  const { number, state, stack, attention, others } = badge
+export const badgeLabel = ({ number, state, status, stack, stale, others }: PullRequestBadge) => {
+  const { text } = statusLook(status)
 
   return [
     `PR #${number}`,
     stateNames[state].toLowerCase(),
     stack !== undefined && stack.size > 1 && `${stack.position} of ${stack.size} in stack`,
-    attention === null ? pendingChecks(badge) && 'checks running' : attentionWords[attention],
+    text !== stateNames[state] && `${text.charAt(0).toLowerCase()}${text.slice(1)}`,
+    stale && 'last known state',
     others > 0 && `${others} more linked`,
   ]
     .filter(Boolean)
     .join(', ')
 }
-
-const attentionStatus = ({ attention, review, failing, blocker }: PullRequestBadge) => {
-  switch (attention) {
-    case 'Conflict':
-      return { tone: 'Failed', text: 'Conflicts' } as const
-    case 'Checks':
-      return { tone: 'Failed', text: `${counted(failing, 'check')} failing` } as const
-    case 'Review':
-      return {
-        tone: 'Waiting',
-        text: review === 'ChangesRequested' ? 'Changes requested' : 'Unresolved comments',
-      } as const
-    case 'Below':
-      return {
-        tone: 'Waiting',
-        text: blocker === null ? 'Blocked below' : `Blocked by #${blocker}`,
-      } as const
-    case null:
-      return undefined
-  }
-}
-
-export const badgeAttention = (badge: PullRequestBadge) =>
-  badge.stale ? undefined : attentionStatus(badge)
 
 export const holdText = (
   { reason, until }: PullRequestHold,

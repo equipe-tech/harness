@@ -47,6 +47,8 @@ import { makeExecutionCount } from './execution-count.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
+import { makeRemoteCommands } from './remote-commands.ts'
+import type { RemoteCommands } from './remote-commands.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
   attemptReads,
@@ -82,6 +84,7 @@ export class ThreadExecution extends Context.Service<
     AgentDelivery & {
       readonly changes: ThreadChanges
       readonly background?: CommandSessions['Service']['background']
+      readonly remoteCommands: RemoteCommands
       readonly checkout: CheckoutAccess
       readonly tail: (id: ThreadId) => ThreadTail | undefined
       readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
@@ -112,6 +115,7 @@ export class ThreadExecution extends Context.Service<
 >()('@harness/server/ThreadExecution') {
   static readonly readOnly = Layer.succeed(ThreadExecution, {
     changes: makeThreadChanges(),
+    remoteCommands: makeRemoteCommands(),
     checkout: {
       use: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
       reserveSwitch: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
@@ -390,6 +394,7 @@ export const threadExecutionLayer = <E>(
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
         background: environment.background,
+        remoteCommands: environment.remoteCommands,
         changes,
         tail: outputs.tail,
         agentBusy,

@@ -7,6 +7,8 @@ import { readCheckout } from './git-checkout.ts'
 import type { PullRequestAudience } from './pull-request-audience.ts'
 import type { PullRequestRepositories } from './pull-request-repositories.ts'
 import type { PullRequestStore, ThreadRow } from './pull-request-store.ts'
+import { commandCheckout } from './remote-commands.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import { makeCheckoutScan, uncheckedThread } from './thread-checkouts.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -16,7 +18,7 @@ type Sources = {
   readonly repositories: PullRequestRepositories
   readonly audience: PullRequestAudience
   readonly activity: ExecutionActivity
-  readonly moved: (checkout: ThreadCheckout) => void
+  readonly moved: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => void
 }
 
 const second = 1000
@@ -25,6 +27,30 @@ const turnover = 5 * second
 const changedRemotely = (before: ThreadCheckout, next: ThreadCheckout) =>
   before.head?.headBranch !== next.head?.headBranch ||
   before.head?.remoteHead !== next.head?.remoteHead
+
+const reachOf = (
+  ended: ReadonlyArray<RemoteCommand>,
+  rows: ReadonlyArray<ThreadCheckout>,
+): ((checkout: ThreadCheckout) => RemoteCommand['reach'] | undefined) => {
+  const directories = new Set<string>()
+  const projects = new Map<string, RemoteCommand['reach']>()
+
+  for (const command of ended) {
+    const found = commandCheckout(command, rows)
+
+    if (found === undefined) {
+      continue
+    }
+
+    directories.add(found.cwd)
+
+    if (command.reach !== 'Checkout' && projects.get(found.project) !== 'Project') {
+      projects.set(found.project, command.reach)
+    }
+  }
+
+  return ({ cwd, project }) => (directories.has(cwd) ? 'Checkout' : projects.get(project))
+}
 
 export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
   store,
@@ -44,6 +70,7 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
 
   const ranOn = new Map<ThreadId, Set<string>>()
   let seenRunning = new Set<ThreadId>()
+  let commands: ReadonlyArray<RemoteCommand> = []
   let revision = 0
   let lastScan: number | undefined
 
@@ -108,9 +135,21 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
 
       revision = activity.revision
 
+      const ended = commands
+
+      commands = []
+
       const known = new Set(checkouts.keys())
-      const asked = new Set([...audience.watched().keys(), ...running])
+
+      const asked = new Set([
+        ...audience.watched().keys(),
+        ...running,
+        ...ended.map(({ thread }) => thread),
+      ])
+
       const next = yield* read(yield* store.threads([...asked]))
+
+      const reached = reachOf(ended, next)
 
       for (const checkout of next) {
         const before = checkouts.get(checkout.id)
@@ -119,8 +158,10 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
           ran(checkout.id, checkout.branch)
         }
 
-        if (changedSince(before, checkout)) {
-          moved(checkout)
+        const reach = changedSince(before, checkout) ? 'Checkout' : reached(checkout)
+
+        if (reach !== undefined) {
+          moved(checkout, reach)
         }
       }
 
@@ -212,6 +253,13 @@ export const makeFollowedCheckouts = Effect.fnUntraced(function* ({
     })
 
   return {
+    projectOf: (command: RemoteCommand) =>
+      commandCheckout(command, [...checkouts.values()])?.project ?? command.cwd,
+    commandsEnded: (ended: Iterable<RemoteCommand>) => {
+      commands = [...commands, ...ended]
+
+      audience.requestScan()
+    },
     scan,
     scanWhenStale,
     claims,

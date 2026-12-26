@@ -6,7 +6,7 @@ import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { previewPages } from './preview-pull-request-pages.ts'
 import { check, environment, layer, linked, minute, pullRequest } from './preview-pull-request.ts'
 import { PullRequests } from './pull-requests.ts'
-import { badgeOf } from './thread-pull-requests.ts'
+import { badgeOf, followedPullRequest } from './thread-pull-requests.ts'
 import { WorkspaceReader } from './workspace.ts'
 
 const local = (id: ThreadId, project: string): ThreadEnvironment => ({
@@ -231,6 +231,9 @@ export const previewPullRequests = (previewTime: number) => {
           badgeOf(id, pullRequests, hold !== null),
         ),
         fixtures,
+        environments.flatMap(({ pullRequests, hold }) =>
+          pullRequests.map((entry) => followedPullRequest(entry.pullRequest, hold !== null)),
+        ),
       ),
     ),
   )

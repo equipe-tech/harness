@@ -7,6 +7,7 @@ import type {
 import type { PullRequestActivity, PullRequestDetail } from '@harness/contracts/pull-request-detail'
 
 import { check, environment, layer, linked, minute, pullRequest } from './preview-pull-request.ts'
+import { record } from './preview-recorder.ts'
 
 const project = 'pull-request-cases'
 const hour = 60 * minute
@@ -149,6 +150,11 @@ export const pullRequestCases = (now: number) => {
     return {
       id,
       title,
+      events: record(id, now - 3 * hour)
+        .input('Open a pull request for this change.')
+        .after(4)
+        .say(`Opened [#${number}](${found.url}).`)
+        .end().events,
       environment: environment(id, project, branch, {
         pullRequests: linked(found),
         ...(hold && { hold }),
@@ -386,6 +392,18 @@ export const pullRequestCases = (now: number) => {
       pull: { observedAt: at(6) },
       detail: approved,
       hold: { reason: 'Offline', until: null },
+    }),
+    pullCase('pr-unresolved', 516, 'fix(commands): read the pin once', 'fix/read-pin-once', {
+      layer: { review: 'None', unresolved: 2 },
+      detail: {
+        comments: 2,
+        openConversations: 2,
+        activity: [
+          ...opened,
+          conversation(35, [remark('octocat', 'Can the pin change while this runs?', 35)]),
+          conversation(34, [remark('ayla', 'This name says what, not why.', 34)]),
+        ],
+      },
     }),
     pullCase(
       'pr-no-checks',

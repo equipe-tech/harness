@@ -1,21 +1,21 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import {
-  activePullRequest,
-  blockingLayer,
-  pullRequestAttention,
-} from '@harness/contracts/pull-request'
+import { activePullRequest, PullRequestLayer } from '@harness/contracts/pull-request'
 import type {
+  FollowedPullRequest,
   LinkedPullRequest,
   PullRequest,
   PullRequestBadge,
-  PullRequestLayer,
+  PullRequestStack,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import { pullRequestStatus, stackLayerStatus } from '@harness/contracts/pull-request-status'
+import { Struct } from 'effect'
 
 import type { CheckoutRead } from './checkout-changes.ts'
 import { repositoryKey } from './checkout-refs.ts'
 import type { Merge } from './pull-request-reads.ts'
+import { pullRequestKey } from './pull-request-store.ts'
 import type { SavedLink } from './pull-request-store.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
 
@@ -73,13 +73,43 @@ const placed = (link: SavedLink, pullRequest: PullRequest, checkout: ThreadCheck
   return [{ source: link.source, current, pullRequest, order }]
 }
 
+const layerFields = Struct.keys(PullRequestLayer.fields)
+
+const currentStack = (
+  { owner, name, number: own }: PullRequest,
+  { layers: [first, ...rest], ...stack }: PullRequestStack,
+  saved: SavedPullRequests,
+): PullRequestStack => {
+  const currentLayer = (layer: PullRequestLayer) => {
+    const known =
+      layer.number === own ? undefined : saved.observation({ owner, name, number: layer.number })
+
+    return known === undefined ? layer : Struct.pick(known, layerFields)
+  }
+
+  return { ...stack, layers: [currentLayer(first), ...rest.map(currentLayer)] }
+}
+
+export const currentPullRequest = (target: PullRequestTarget, saved: SavedPullRequests) => {
+  const pullRequest = saved.observation(target)
+
+  return pullRequest?.stack
+    ? { ...pullRequest, stack: currentStack(pullRequest, pullRequest.stack, saved) }
+    : pullRequest
+}
+
+export const stateWithin = (holder: PullRequest, number: number) =>
+  holder.number === number
+    ? holder.state
+    : holder.stack?.layers.find((layer) => layer.number === number)?.state
+
 export const shownPullRequests = (
   checkout: ThreadCheckout,
   saved: SavedPullRequests,
 ): ReadonlyArray<ShownPullRequest> =>
   [...saved.links(checkout.id).values()]
     .flatMap((link) => {
-      const pullRequest = saved.observation(link)
+      const pullRequest = currentPullRequest(link, saved)
 
       return link.dismissed === 1 || pullRequest === undefined
         ? []
@@ -126,29 +156,63 @@ export const badgeOf = (
   }
 
   const { pullRequest } = primary
-  const { number, state, checks, review, merge, stack, checkRuns } = pullRequest
-
-  const ran = (wanted: PullRequest['checkRuns'][number]['state']) =>
-    checkRuns.filter((run) => run.state === wanted).length
+  const { number, state, stack } = pullRequest
 
   return [
     {
       id,
       number,
       state,
-      checks,
-      attention: pullRequestAttention(pullRequest),
-      review,
-      merge,
-      failing: ran('Failing'),
-      running: ran('Pending'),
-      passed: ran('Passing'),
-      blocker: blockingLayer(pullRequest)?.number ?? null,
+      status: pullRequestStatus(pullRequest),
       stale,
       ...(stack && { stack: { position: stack.position, size: stack.layers.length } }),
       others: others.length,
     },
   ]
+}
+
+export const followedPullRequest = (
+  pullRequest: PullRequest,
+  stale: boolean,
+): FollowedPullRequest => ({
+  ...Struct.pick(pullRequest, ['owner', 'name', 'number', 'title', 'state']),
+  status: pullRequestStatus(pullRequest),
+  stale,
+  diff: Struct.pick(pullRequest, ['additions', 'deletions']),
+})
+
+const followedLayers = (
+  pullRequest: PullRequest,
+  stale: boolean,
+): ReadonlyArray<FollowedPullRequest> =>
+  (pullRequest.stack?.layers ?? []).map((layer) => ({
+    owner: pullRequest.owner,
+    name: pullRequest.name,
+    ...Struct.pick(layer, ['number', 'title', 'state']),
+    status: stackLayerStatus(pullRequest, layer),
+    stale,
+  }))
+
+export const followedPullRequests = (
+  checkouts: ReadonlyArray<ThreadCheckout>,
+  saved: SavedPullRequests,
+  isStale: (pullRequest: PullRequest) => boolean,
+): ReadonlyArray<FollowedPullRequest> => {
+  const pullRequests = checkouts
+    .filter(({ coordinator, archivedAt }) => coordinator === null && archivedAt === null)
+    .flatMap(({ id }) => [...saved.links(id).values()])
+    .filter(({ dismissed }) => dismissed === 0)
+    .flatMap((link) => currentPullRequest(link, saved) ?? [])
+    .toSorted((left, right) => left.observedAt - right.observedAt)
+
+  const records = [
+    ...pullRequests.flatMap((entry) => followedLayers(entry, isStale(entry))),
+    ...pullRequests.map((entry) => followedPullRequest(entry, isStale(entry))),
+  ].map((record) => [pullRequestKey(record), record] as const)
+
+  return [...new Map(records)]
+    .toSorted(([left], [right]) => left.localeCompare(right))
+    .map(([, record]) => record)
 }
 
 export const reachablePullRequest = (

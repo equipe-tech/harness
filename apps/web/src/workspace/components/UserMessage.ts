@@ -15,7 +15,7 @@ import type { messageLinkParts } from '../message-links.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
-import { GitHubLink } from './GitHubLink.ts'
+import { gitHubLink } from './GitHubLink.ts'
 import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
 import { messageTime } from './MessageTime.ts'
@@ -41,21 +41,17 @@ const linkView = <M>(
     return externalLink(h, part.url, part.url)
   }
 
-  return GitHubLink(h, {
+  return gitHubLink(
+    h,
     key,
-    props:
-      part._tag === 'Url'
-        ? {
-            thread,
-            text: part.url,
-            source: { _tag: 'Url', url: part.url },
-          }
-        : {
-            thread,
-            text: part.label,
-            source: { _tag: 'Reference', reference: part.reference },
-          },
-  })
+    part._tag === 'Url'
+      ? { thread, text: part.url, source: { _tag: 'Url', url: part.url } }
+      : {
+          thread,
+          text: part.label,
+          source: { _tag: 'Reference', reference: part.reference },
+        },
+  )
 }
 
 type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>

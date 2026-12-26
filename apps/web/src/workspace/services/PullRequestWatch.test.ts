@@ -24,20 +24,27 @@ const serverWithoutPullRequests = (asked: Array<string>) =>
     return write(died(id, `Unknown request tag: ${tag}`))
   })
 
-test('a server without pull requests yields no badges and no environment, asking once', async () => {
+test('a server without pull requests yields no badges, records or environment, asking once', async () => {
   const asked: Array<string> = []
 
   await Effect.gen(function* () {
     const watch = yield* PullRequestWatch
 
     const badges = yield* Stream.runCollect(watch.badges)
+    const records = yield* Stream.runCollect(watch.followed)
     const environment = yield* Stream.runCollect(watch.environment(ThreadId.make('alpha')))
 
     yield* TestClock.adjust('1 minute')
 
     expect(badges).toEqual([])
+    expect(records).toEqual([[]])
     expect(environment).toEqual([null])
-    expect(asked).toEqual(['WatchPullRequests', 'WatchThreadEnvironment'])
+
+    expect(asked).toEqual([
+      'WatchPullRequestStatuses',
+      'WatchFollowedPullRequests',
+      'WatchThreadEnvironment',
+    ])
   }).pipe(
     Effect.provide(watchesOf(serverWithoutPullRequests(asked))),
     Effect.provide(TestClock.layer()),
@@ -78,7 +85,7 @@ test('asks for badges again after a server failure and after the stream ends', a
     yield* TestClock.adjust('5 seconds')
 
     expect(yield* Fiber.join(badges)).toEqual([[], []])
-    expect(asked).toEqual(['WatchPullRequests', 'WatchPullRequests', 'WatchPullRequests'])
+    expect(asked).toEqual(Array.from({ length: 3 }, () => 'WatchPullRequestStatuses'))
   }).pipe(
     Effect.provide(watchesOf(restartingServer(asked))),
     Effect.provide(TestClock.layer()),

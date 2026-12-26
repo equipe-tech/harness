@@ -2,8 +2,10 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type {
   PullRequest,
   PullRequestHold,
+  PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
+import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { Clock, Effect, Fiber, Result, Semaphore } from 'effect'
 
 import { repositoryKey } from './checkout-refs.ts'
@@ -18,8 +20,9 @@ import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
 import { branchKey, readTargets } from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
+import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
-import { linkable } from './thread-pull-requests.ts'
+import { currentPullRequest, linkable, stateWithin } from './thread-pull-requests.ts'
 
 export type Merge = NonNullable<ThreadEnvironment['merge']> & { readonly repository: string }
 
@@ -169,6 +172,78 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     (effect) => publishing.withPermit(effect),
   )
 
+  const observedLayers = Effect.fnUntraced(
+    function* ({ owner, name, number, stack, observedAt }: PullRequest, epoch: number) {
+      for (const layer of stack?.layers ?? []) {
+        const target = { owner, name, number: layer.number }
+        const key = pullRequestKey(target)
+        const saved = store.observation(target)
+
+        if (layer.number === number || !saved || (floors.get(key) ?? 0) >= epoch) {
+          continue
+        }
+
+        const sameChecks = layer.checks === saved.checks
+
+        yield* store.observe({
+          ...saved,
+          ...layer,
+          checkRuns: sameChecks ? saved.checkRuns : [],
+          observedAt,
+        })
+
+        floors.set(key, epoch)
+
+        if (!sameChecks) {
+          requests.getOrInsert(key, 'Auto')
+        }
+      }
+    },
+    (effect) => publishing.withPermit(effect),
+  )
+
+  const record = <E>(read: Effect.Effect<PullRequestDetail, E>) =>
+    Effect.gen(function* () {
+      const epoch = ++latestEpoch
+      const detail = yield* read
+      const { pullRequest } = detail
+
+      yield* observed(pullRequest, epoch).pipe(
+        Effect.andThen(observedLayers(pullRequest, epoch)),
+        Effect.catchCause((cause) => Effect.logWarning('Could not save a pull request.', cause)),
+        Effect.uninterruptible,
+      )
+
+      audience.publish()
+
+      return { ...detail, pullRequest: store.observation(pullRequest) ?? pullRequest }
+    })
+
+  const noticed = ({ number, ...repository }: PullRequestTarget, state: PullRequest['state']) => {
+    const differing = targets().filter((target) => {
+      if (
+        target.number === undefined ||
+        repositoryKey(target.repository) !== repositoryKey(repository)
+      ) {
+        return false
+      }
+
+      const holder = currentPullRequest({ ...repository, number: target.number }, store)
+
+      const shown = holder && stateWithin(holder, number)
+
+      return shown !== undefined && shown !== state
+    })
+
+    for (const { key } of differing) {
+      requests.getOrInsert(key, 'Auto')
+    }
+
+    if (differing.length > 0) {
+      audience.wake()
+    }
+  }
+
   const link = Effect.fnUntraced(function* (
     { id, head }: ThreadCheckout,
     branch: string,
@@ -237,6 +312,12 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     for (const branch of query.branches) {
       yield* matched(state, branch, result.branches.get(branch) ?? [], epoch)
     }
+
+    const found = [...result.pullRequests.values(), ...[...result.branches.values()].flat()]
+
+    yield* Effect.forEach(found, (pullRequest) => observedLayers(pullRequest, epoch), {
+      discard: true,
+    })
 
     if (
       query.branches.includes(result.defaultBranch) ||
@@ -376,9 +457,13 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       state.lock.withPermit(
         observe(state, { branches: [], numbers: [] }).pipe(Effect.flatMap(Effect.fromResult)),
       ),
-    want: (checkout: ThreadCheckout) => {
-      for (const { key } of readTargets(checkout, store)) {
-        requests.getOrInsert(key, 'Auto')
+    record,
+    noticed,
+    want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
+      for (const { key, facts } of readTargets(checkout, store)) {
+        if (reach !== 'OpenInProject' || !facts.ended) {
+          requests.getOrInsert(key, 'Auto')
+        }
       }
     },
     requestMergeTime: (id: ThreadId) => {
