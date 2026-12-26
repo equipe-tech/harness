@@ -93,12 +93,17 @@ const alertStatus = (previous: ObservedStatus | undefined, current: ObservedStat
     : alert.kind
 }
 
+export const allowsThreadAlert = (status: ThreadAlert['status'], preferences: Preferences) =>
+  !preferences.attentionOnly || status !== 'Done'
+
 export const threadAlerts = (
   threads: ReadonlyArray<ObservedThread>,
   previous: ThreadStatuses | null,
   preview: boolean,
-  { systemNotifications, inAppNotifications, completionSound }: Preferences,
+  preferences: Preferences,
 ): ReadonlyArray<ThreadAlert> => {
+  const { systemNotifications, inAppNotifications, completionSound } = preferences
+
   if (
     previous === null ||
     preview ||
@@ -111,6 +116,8 @@ export const threadAlerts = (
     const { id, archived } = row
     const alert = archived || row.hidden ? undefined : alertStatus(previous[id], row)
 
-    return alert === undefined ? [] : [{ id, status: alert }]
+    return alert !== undefined && allowsThreadAlert(alert, preferences)
+      ? [{ id, status: alert }]
+      : []
   })
 }

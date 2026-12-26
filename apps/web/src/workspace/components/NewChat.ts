@@ -337,12 +337,12 @@ const updateChat = NewChatDef.update({
   EditedDraft: ($, { message, caret, rejected }) => {
     const { draft, uploads } = editedChips($.model, message, rejected)
 
-    return $.evolve({ ...draft, trigger: nextTrigger($.model.trigger, message, caret) }).run(
-      ...uploadImages(uploads),
-    )
+    const trigger = nextTrigger($.model.trigger, message, caret, $.model.message)
+
+    return $.evolve({ ...draft, trigger }).run(...uploadImages(uploads))
   },
   MovedCaret: ($, { caret }) =>
-    $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret) }),
+    $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret, 'Move') }),
   HighlightedDrawerRow: ($, { row, trigger }) =>
     Equal.equals($.model.trigger, trigger) && currentDrawer($)?.rows.some(({ key }) => key === row)
       ? $.evolve({ trigger: highlightedRow(trigger, row) })
