@@ -2,6 +2,7 @@ import type { Checkout, ProjectCheckout, WorkspaceError } from '@harness/contrac
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
+import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { withoutFileChips } from './file-mentions.ts'
 import { WorktreeName } from './new-chat-draft.ts'
 import type { NewChatModel } from './new-chat-state.ts'
@@ -18,15 +19,23 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
     : (checkout.branches[0] ?? null)
 }
 
-const newWorktree = ({ fromRemote }: Pick<NewChatModel, 'fromRemote'>, base: string): Checkout => ({
-  _tag: 'NewWorktree',
-  base,
-  ...(fromRemote && { fromRemote }),
-})
+type CheckoutTarget = Pick<
+  NewChatModel,
+  'base' | 'newWorktree' | 'fromRemote' | 'prefersRemote' | 'worktree' | 'existingBranch'
+>
+
+export const hasRemoteBase = ({ remoteBases }: ProjectCheckout, base: string | null) =>
+  base !== null && remoteBases?.includes(base) === true
+
+const newWorktree = (checkout: ProjectCheckout, model: CheckoutTarget, base: string): Checkout => {
+  const fromRemote = model.fromRemote || (model.prefersRemote && hasRemoteBase(checkout, base))
+
+  return { _tag: 'NewWorktree', base, ...(fromRemote && { fromRemote }) }
+}
 
 export const checkoutChoice = (
   checkout: ProjectCheckout | undefined,
-  model: Pick<NewChatModel, 'base' | 'newWorktree' | 'fromRemote' | 'worktree' | 'existingBranch'>,
+  model: CheckoutTarget,
 ): Checkout | undefined => {
   if (checkout === undefined) {
     return undefined
@@ -49,10 +58,12 @@ export const checkoutChoice = (
   }
 
   if (model.newWorktree) {
-    return newWorktree(model, base)
+    return newWorktree(checkout, model, base)
   }
 
-  return base === checkout.current ? { _tag: 'Current' } : { _tag: 'Branch', branch: base }
+  return model.base === null || base === checkout.current
+    ? { _tag: 'Current' }
+    : { _tag: 'Branch', branch: base }
 }
 
 export const requestedCheckout = (checkout: ProjectCheckout | undefined, model: NewChatModel) => {
@@ -108,7 +119,8 @@ const pickedMode = (model: NewChatModel, value: string) => {
     return {
       ...unchipped(model, true),
       newWorktree: true,
-      fromRemote: !canNameWorktree(model) || !model.fromRemote,
+      fromRemote: !canNameWorktree(model) || !(model.fromRemote || model.prefersRemote),
+      prefersRemote: false,
       worktree: null,
     }
   }
@@ -137,14 +149,35 @@ const pickedTarget = (model: NewChatModel, value: string) => {
   return undefined
 }
 
-export const checkoutPick = (model: NewChatModel, value: string | null) => {
+export const checkoutPick = (
+  model: NewChatModel,
+  value: string | null,
+  defaults: CheckoutDefaults,
+) => {
   const picked =
     value === null ? undefined : (pickedMode(model, value) ?? pickedTarget(model, value))
 
-  return picked === undefined ? {} : { ...picked, existingBranch: null }
+  if (picked === undefined) {
+    return {}
+  }
+
+  const { newWorktree, fromRemote, prefersRemote } = { ...model, ...picked }
+
+  return {
+    ...picked,
+    existingBranch: null,
+    checkoutPicked:
+      newWorktree !== defaults.newWorktree || fromRemote || prefersRemote !== defaults.fromRemote,
+  }
 }
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
   base === null
     ? checkout.branches
     : [base, ...checkout.branches.filter((branch) => branch !== base)]
+
+export const checkedBranch = (
+  checkout: ProjectCheckout,
+  choice: Checkout | undefined,
+  base: string | null,
+) => (choice?._tag === 'Current' ? checkout.current : base)

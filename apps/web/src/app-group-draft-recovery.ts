@@ -9,7 +9,8 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { fileName } from './workspace/file-mentions.ts'
 import { groupDraftKey } from './workspace/new-chat-draft.ts'
-import { confirmedThreads, currentGroup } from './workspace/new-chat-state.ts'
+import { confirmedThreads } from './workspace/new-chat-state.ts'
+import { currentGroup } from './workspace/sidebar-groups.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
 
 type Threads = ReadonlyArray<ThreadSummary>

@@ -143,6 +143,12 @@ export const makeThreadChanges = (
     }
   }
 
+  const publishWorkspace = (change: 'Interactive' | 'Resume' = 'Interactive') => {
+    for (const inbox of workspaceWatchers.keys()) {
+      inbox.wake(change)
+    }
+  }
+
   return {
     publish,
     archiveRevision: () => archiveRevision,
@@ -153,9 +159,14 @@ export const makeThreadChanges = (
 
       return archiveRevision
     },
-    publishWorkspace: (change: 'Interactive' | 'Resume' = 'Interactive') => {
-      for (const inbox of workspaceWatchers.keys()) {
-        inbox.wake(change)
+    publishWorkspace,
+    publishGroups: () => {
+      publishWorkspace()
+
+      for (const inboxes of watchers.values()) {
+        for (const inbox of inboxes) {
+          inbox.wake('Interactive')
+        }
       }
     },
     subscribeWorkspace: (unread: (id: ThreadId) => boolean, ids?: ReadonlyArray<ThreadId>) =>

@@ -27,6 +27,7 @@ export type ThreadRevision = typeof SavedRevision.Type & {
   readonly cwd?: string
   readonly start?: NonNullable<ThreadDetail['startup']> & {
     readonly startedAt: ThreadDetail['lastActivityAt']
+    readonly group: NonNullable<ThreadDetail['group']> | null
   }
   readonly branch: string | null
   readonly live: boolean | null

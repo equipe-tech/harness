@@ -26,14 +26,44 @@ type GroupActions<M> = {
   readonly menu: ((open: boolean) => M) | false
   readonly action: (action: GroupAction, ids: ReadonlyArray<ThreadId>) => M
   readonly completed?: Section['members']
+  readonly newChat: boolean
   readonly disabled?: boolean | undefined
 }
 
 const control = buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })
 
+type GroupChoice = readonly [value: GroupAction, label: string, glyph: IconName]
+
+const pinAndReadChoices = (rows: Section['members']) => {
+  const choices: Array<GroupChoice> = []
+
+  if (rows.some((row) => row.pinnedAt === undefined)) {
+    choices.push(['Pin', 'Pin threads', 'pin'])
+  }
+
+  if (rows.some((row) => row.pinnedAt !== undefined)) {
+    choices.push(['Unpin', 'Unpin threads', 'pin'])
+  }
+
+  if (rows.some(threadReadRequest)) {
+    choices.push(['MarkRead', 'Mark group as read', 'check'])
+  }
+
+  if (rows.some(canMarkUnread)) {
+    choices.push(['MarkUnread', 'Mark group as unread', 'circle'])
+  }
+
+  return choices
+}
+
 const groupChoices = <M>(
   { members, project, groupId }: Section,
-  { action, completed = [], disabled }: Pick<GroupActions<M>, 'action' | 'completed' | 'disabled'>,
+  {
+    action,
+    completed = [],
+    newChat,
+    disabled,
+  }: Pick<GroupActions<M>, 'action' | 'completed' | 'newChat' | 'disabled'>,
 ) => {
   const rows = members.filter((row) => selectableThread(row) && !isLifecycleHidden(row))
   const ids = rows.map((row) => row.id)
@@ -48,10 +78,9 @@ const groupChoices = <M>(
     disabled: disabled === true,
   })
 
-  const choices = [
-    choice('New', 'New chat in group', 'newChat'),
-    choice('Edit', 'Edit group name and icon…', 'pen'),
-  ]
+  const choices = newChat ? [choice('New', 'New chat in group', 'newChat')] : []
+
+  choices.push(choice('Edit', 'Edit group name and icon…', 'pen'))
 
   if (rows.length > 0) {
     choices.push(
@@ -60,20 +89,8 @@ const groupChoices = <M>(
     )
   }
 
-  if (rows.some((row) => row.pinnedAt === undefined)) {
-    choices.push(choice('Pin', 'Pin threads', 'pin'))
-  }
-
-  if (rows.some((row) => row.pinnedAt !== undefined)) {
-    choices.push(choice('Unpin', 'Unpin threads', 'pin'))
-  }
-
-  if (rows.some(threadReadRequest)) {
-    choices.push(choice('MarkRead', 'Mark group as read', 'check'))
-  }
-
-  if (rows.some(canMarkUnread)) {
-    choices.push(choice('MarkUnread', 'Mark group as unread', 'circle'))
+  for (const [value, label, glyph] of pinAndReadChoices(rows)) {
+    choices.push(choice(value, label, glyph))
   }
 
   for (const { value, label, icon: glyph } of lifecycleChoices(rows, false)) {

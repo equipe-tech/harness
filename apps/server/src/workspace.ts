@@ -283,11 +283,11 @@ const makeReader = Effect.fnUntraced(function* (
         const result = yield* threads.revision(id)
 
         if (result.start !== undefined) {
-          const { request, projectName, startedAt } = result.start
+          const { request, projectName, startedAt, threadGroup = null } = result.start
 
           return {
             ...emptyRevision,
-            start: { ...threadStartup(result.start), startedAt },
+            start: { ...threadStartup(result.start), startedAt, group: threadGroup },
             model: request.model,
             thinking: request.thinking,
             speed: request.speed,

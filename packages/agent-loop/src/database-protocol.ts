@@ -55,6 +55,7 @@ export type WorkspaceStartRow = {
   readonly failure: string | null
   readonly revision: number
   readonly projectName: string | null
+  readonly threadGroup: string | null
 }
 
 export type WorkspaceThreadRow = {

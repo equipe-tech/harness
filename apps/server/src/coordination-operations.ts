@@ -383,9 +383,7 @@ export const makeCoordinationOperations = (
       case 'group_threads': {
         const affected = yield* coordination.manageGroup(source, yield* groupInput(args))
 
-        for (const { id } of affected) {
-          changes.publish(id, 'Interactive')
-        }
+        changes.publishGroups()
 
         return JSON.stringify({
           group: affected[0]?.groupId,

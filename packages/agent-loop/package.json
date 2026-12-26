@@ -30,6 +30,7 @@
     "./thread-requests": "./src/thread-requests.ts",
     "./thread-status": "./src/thread-status.ts",
     "./thread-store": "./src/thread-store.ts",
+    "./thread-start-group": "./src/thread-start-group.ts",
     "./tool-output": "./src/tool-output.ts",
     "./tool-pipeline": "./src/tool-pipeline.ts",
     "./tool-registry": "./src/tool-registry.ts",

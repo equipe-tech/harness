@@ -20,6 +20,8 @@ import type { ChosenModel } from './model-settings.ts'
 import {
   baseBranch,
   canNameWorktree,
+  checkedBranch,
+  hasRemoteBase,
   isWorktreeName,
   orderedBranches,
 } from './new-chat-checkout.ts'
@@ -236,13 +238,13 @@ const isRemoteStart = (choice: Checkout | undefined) =>
   choice?._tag === 'NewWorktree' && choice.fromRemote === true
 
 const checkoutModes = (
-  { branches, remoteBases }: ProjectCheckout,
+  checkout: ProjectCheckout,
   choice: Checkout | undefined,
   base: string | null,
 ) => {
-  const hasRemote = base !== null && remoteBases?.includes(base) === true
+  const hasRemote = hasRemoteBase(checkout, base)
 
-  if (branches.length === 0) {
+  if (checkout.branches.length === 0) {
     return [{ value: 'current', label: 'Current checkout', hint: undefined }]
   }
 
@@ -325,7 +327,9 @@ export const branchMenu = (
   ]
 
   const hintOf = (value: string) => modes.find((mode) => mode.value === value)?.hint
-  const checked = (value: string) => isChecked(value, model, choice, base)
+
+  const checked = (value: string) =>
+    isChecked(value, model, choice, checkedBranch(checkout, choice, base))
 
   return Combobox(h, {
     key: 'branch',

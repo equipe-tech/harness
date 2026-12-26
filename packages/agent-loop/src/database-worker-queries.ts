@@ -14,6 +14,7 @@ import type {
   WorkspaceThreadRow,
 } from './database-protocol.ts'
 import { openTaskRunsSql, threadTaskProgressSql, workerTaskMode } from './open-task-runs.ts'
+import { threadStartGroupSql } from './thread-start-group.ts'
 import { workspaceStateTriggers } from './thread-workspace-state.ts'
 import {
   changedKeysSql,
@@ -114,7 +115,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
 
 const startsSql = `
   SELECT s.id, s.request, s.started_at AS startedAt, s.failure,
-    s.revision AS revision, p.name AS projectName
+    s.revision AS revision, p.name AS projectName, ${threadStartGroupSql} AS threadGroup
   FROM thread_starts s
   LEFT JOIN projects p ON p.path = json_extract(s.request, '$.project')
   WHERE p.removed_at IS NULL

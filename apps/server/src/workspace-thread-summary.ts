@@ -36,6 +36,7 @@ export const ThreadStart = Schema.Struct({
   revision: Schema.Natural,
   failure: Schema.NullOr(WorkspaceError.fields.reason),
   projectName: ThreadRow.fields.projectName,
+  threadGroup: ThreadRow.fields.threadGroup,
 })
 
 const summaryFields = (
@@ -62,7 +63,7 @@ export const threadStartup = ({
 
 export const startingSummary = (
   sources: MeterSources,
-  { id, request, projectName, failure, startedAt }: typeof ThreadStart.Type,
+  { id, request, projectName, threadGroup, failure, startedAt }: typeof ThreadStart.Type,
 ): ThreadSummary => ({
   ...summaryFields(sources, { id, projectName, ...request }, threadSummaryTitle(request.text)),
   starting: true,
@@ -70,6 +71,7 @@ export const startingSummary = (
   alert: null,
   status: failure === null ? 'Running' : 'Failed',
   lastActivityAt: startedAt,
+  ...(threadGroup && { group: threadGroup }),
 })
 
 export type SummaryStatus = Required<Pick<ThreadDetail, 'status' | 'runStartedAt' | 'alert'>> &

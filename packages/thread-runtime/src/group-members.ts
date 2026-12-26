@@ -23,3 +23,58 @@ export const requireMembers = Effect.fnUntraced(function* (
 
   return members
 })
+
+export const confirmsMembers = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  project: string,
+  group: string,
+  members: ReadonlyArray<ThreadId>,
+  threads: ReadonlyArray<ThreadId>,
+) {
+  const confirmed = new Set(threads)
+
+  if (!members.every((id) => confirmed.has(id))) {
+    return false
+  }
+
+  const unplaced = [...confirmed.difference(new Set(members))]
+
+  if (unplaced.length === 0) {
+    return true
+  }
+
+  const reserved = yield* sql`
+    SELECT id FROM thread_starts s WHERE id IN ${sql.in(unplaced)}
+      AND json_extract(request, '$.project') = ${project}
+      AND json_extract(request, '$.group') = ${group}
+      AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = s.id)
+  `
+
+  return reserved.length === unplaced.length
+})
+
+export const placementGroup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  project: string,
+  group: string,
+  member?: ThreadId,
+) {
+  const [row] = yield* sql<{ readonly thread_group: string }>`
+    WITH members AS (
+      SELECT id, thread_group FROM threads
+      WHERE coordinator IS NULL AND archived_at IS NULL AND COALESCE(project, cwd) = ${project}
+        AND json_extract(thread_group, '$.id') = ${group}
+    )
+    SELECT thread_group FROM members
+    WHERE NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = members.id)
+      AND ${member === undefined ? sql`1` : sql`EXISTS (SELECT 1 FROM members WHERE id = ${member})`}
+      AND NOT EXISTS (SELECT 1 FROM projects WHERE path = ${project} AND removed_at IS NOT NULL)
+    LIMIT 1
+  `
+
+  if (!row) {
+    return yield* invalidMembers()
+  }
+
+  return row.thread_group
+})
