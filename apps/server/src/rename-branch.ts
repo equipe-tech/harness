@@ -5,9 +5,9 @@ import { Effect, Equal, Option, Schema } from 'effect'
 
 import { pristineBranch, remoteNames } from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
+import { branchCandidates } from './branch-candidates.ts'
 import { git, localBranches } from './git-checkout.ts'
 import { SuggestedBranch, suggestedBranchLimit } from './workspace-name-generation.ts'
-import { branchCandidates } from './worktree-allocation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 type RenameSource =

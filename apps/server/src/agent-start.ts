@@ -5,11 +5,11 @@ import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
 import { Effect, Layer } from 'effect'
 
+import { branchCandidates } from './branch-candidates.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { provisionalBranch } from './git-checkout.ts'
 import { remoteBranch } from './remote-base.ts'
-import { branchCandidates } from './worktree-allocation.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
 

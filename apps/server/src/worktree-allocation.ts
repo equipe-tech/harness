@@ -1,8 +1,10 @@
 import { basename, dirname, join } from 'node:path'
 
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Data, Effect, FileSystem, Option } from 'effect'
+import { Effect, FileSystem, Option } from 'effect'
 
+import { branchCandidates } from './branch-candidates.ts'
+import type { BranchChoice } from './branch-candidates.ts'
 import { restoreUpstream, upstreamSettings, writeUpstream } from './branch-upstream.ts'
 import type { UpstreamSetting } from './branch-upstream.ts'
 import {
@@ -16,9 +18,6 @@ import {
   withoutMonitor,
   worktreeRegistrations,
 } from './git-checkout.ts'
-import { suggestedBranchLimit } from './workspace-name-generation.ts'
-
-class BranchNameConflict extends Data.TaggedError('BranchNameConflict') {}
 
 type Allocation = {
   readonly project: string
@@ -147,55 +146,6 @@ const releaseAllocation = (
     }
   }).pipe(Effect.catch(() => Effect.logWarning('Could not release a new worktree allocation.')))
 
-type BranchChoice = {
-  readonly name?: string
-  readonly automaticName: string
-  readonly branches: ReadonlyArray<string>
-}
-
-export const branchCandidates = ({
-  name,
-  automaticName,
-  branches,
-}: BranchChoice): Effect.Effect<
-  Iterable<{ readonly branch: string; readonly suffix: string }>,
-  BranchNameConflict
-> => {
-  const requested = name ?? automaticName
-
-  const refTaken = (branch: string) =>
-    branches.some((ref) => ref === branch || ref.startsWith(`${branch}/`))
-
-  if (
-    branches.some((ref) => requested.startsWith(`${ref}/`)) ||
-    (name !== undefined && refTaken(name))
-  ) {
-    return Effect.fail(new BranchNameConflict())
-  }
-
-  function* candidates() {
-    for (let attempt = 1; attempt <= 50; attempt++) {
-      const suffix = attempt === 1 ? '' : `-${attempt}`
-
-      const base = suffix
-        ? automaticName.slice(0, suggestedBranchLimit - suffix.length).replace(/-$/u, '')
-        : automaticName
-
-      const branch = name ?? `${base}${suffix}`
-
-      if (!refTaken(branch)) {
-        yield { branch, suffix }
-      }
-    }
-  }
-
-  return Effect.suspend(() => {
-    const free = Array.from(candidates())
-
-    return free.length === 0 ? Effect.fail(new BranchNameConflict()) : Effect.succeed(free)
-  })
-}
-
 const freeLocation = (
   root: string,
   directory: string,
@@ -263,7 +213,7 @@ type NewWorktree = BranchChoice & {
 const registrationField = (entry: ReadonlyArray<string>, prefix: string) =>
   entry.find((line) => line.startsWith(prefix))?.slice(prefix.length)
 
-const allocatedBranch = (options: NewWorktree, branch: string) =>
+const allocatedBranch = (options: BranchChoice, branch: string) =>
   options.name === undefined
     ? branch === options.automaticName || branch.startsWith(`${options.automaticName}-`)
     : branch === options.name
@@ -277,13 +227,11 @@ const placedWorktree = (
   automaticBranch: options.name === undefined ? { branch, head, token } : undefined,
 })
 
-const recoverBranch = Effect.fnUntraced(function* (
-  options: NewWorktree,
-  owner: string,
-  entries: ReadonlyArray<ReadonlyArray<string>>,
+const reservedBranch = Effect.fnUntraced(function* (
+  options: BranchChoice & { readonly project: string },
+  token: string,
 ) {
-  const { project, root, reserved } = options
-  const token = placementToken(owner)
+  const { project } = options
 
   for (const branch of options.branches) {
     if (!allocatedBranch(options, branch)) {
@@ -294,30 +242,59 @@ const recoverBranch = Effect.fnUntraced(function* (
     const head = yield* git(project, ['show-ref', '--verify', '--hash', ref])
     const claim = { project, ref, head, token, claim: 'Created' } as const
 
-    if (!(yield* unmovedRef(claim))) {
-      continue
+    if (yield* unmovedRef(claim)) {
+      return { branch, claim }
     }
-
-    const location = yield* freeLocation(root, owner, reserved)
-
-    if (
-      Option.isNone(location) ||
-      entries.some(
-        (lines) =>
-          lines.includes(`branch ${ref}`) || lines[0] === `worktree ${location.value.real}`,
-      )
-    ) {
-      return yield* noFreeName()
-    }
-
-    const allocation = { ...claim, ...location.value }
-
-    yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
-
-    yield* addLockedWorktree(allocation, branch)
-
-    return placedWorktree(options, allocation, branch)
   }
+
+  return undefined
+})
+
+export const ownsAllocation = Effect.fnUntraced(function* (
+  options: BranchChoice & { readonly project: string },
+  owner: string,
+) {
+  const token = placementToken(owner)
+  const entries = yield* worktreeRegistrations(options.project)
+
+  return (
+    entries.some((lines) => lines.includes(`locked ${token}`)) ||
+    (yield* reservedBranch(options, token)) !== undefined
+  )
+})
+
+const recoverBranch = Effect.fnUntraced(function* (
+  options: NewWorktree,
+  owner: string,
+  entries: ReadonlyArray<ReadonlyArray<string>>,
+) {
+  const { root, reserved } = options
+  const found = yield* reservedBranch(options, placementToken(owner))
+
+  if (found === undefined) {
+    return undefined
+  }
+
+  const { branch, claim } = found
+  const location = yield* freeLocation(root, owner, reserved)
+
+  if (
+    Option.isNone(location) ||
+    entries.some(
+      (lines) =>
+        lines.includes(`branch ${claim.ref}`) || lines[0] === `worktree ${location.value.real}`,
+    )
+  ) {
+    return yield* noFreeName()
+  }
+
+  const allocation = { ...claim, ...location.value }
+
+  yield* Effect.acquireRelease(Effect.void, () => releaseAllocation(allocation, reserved))
+
+  yield* addLockedWorktree(allocation, branch)
+
+  return placedWorktree(options, allocation, branch)
 })
 
 const recoverAllocation = Effect.fnUntraced(function* (options: NewWorktree, owner: string) {

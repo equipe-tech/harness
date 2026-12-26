@@ -15,6 +15,7 @@ import {
 } from '@harness/thread-runtime/thread-settings'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
+import { agentBaseFetch } from './agent-base.ts'
 import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
@@ -479,13 +480,7 @@ export const threadCreationLayer = <E>(
       return {
         ...startup,
         checkAgent: agentStartCheck(providers),
-        fetchAgentBase: (target, { project, checkout }, publish) =>
-          catalog.find(target).pipe(
-            Effect.mapError(rejected('Unavailable')),
-            Effect.flatMap((placed) =>
-              Option.isSome(placed) ? Effect.succeedNone : fetchBase(project, checkout, publish),
-            ),
-          ),
+        fetchAgentBase: agentBaseFetch(catalog),
       }
     }),
   )

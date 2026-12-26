@@ -27,6 +27,7 @@ import {
   stop,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { branchCandidates } from './branch-candidates.ts'
 import { git, localBranches } from './git-checkout.ts'
 import { remoteBranch } from './remote-base.ts'
 import { trackRequest } from './request-delivery.ts'
@@ -35,7 +36,6 @@ import { pollUntil, resultOf, run } from './scenario.test-utils.ts'
 import { makeServerTrace } from './server-trace.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
-import { branchCandidates } from './worktree-allocation.ts'
 import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const start = (id: string, options: Record<string, string>) =>
@@ -719,7 +719,7 @@ test('an offline restart recovers the worktree that a stopped start left behind'
       const creation = yield* restart(scenario)
       const base = yield* Effect.exit(creation.fetchAgentBase(target, input))
 
-      expect(Exit.isFailure(base)).toBe(true)
+      expect(base).toEqual(Exit.succeed(Option.none()))
 
       yield* creation.placeAgent(target, input, 'Review', source, base)
 

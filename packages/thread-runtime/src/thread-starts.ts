@@ -203,6 +203,15 @@ export const storedThreadStarts = (
     reserveAgent,
     access: makeCoordination(filename).access,
     committedAllocations: committedAllocations(undefined).pipe(Effect.mapError(onFindError)),
+    openAllocation: (id: ThreadId, origin: InputId) =>
+      agent({ id, origin }).pipe(
+        Effect.map(
+          Option.flatMap(({ allocation, placed }) =>
+            placed ? Option.none() : Option.fromNullOr(allocation),
+          ),
+        ),
+        Effect.mapError(onFindError),
+      ),
     finishAllocation: (id: ThreadId, allocation: string) =>
       sql`UPDATE agent_thread_starts SET allocation = NULL
           WHERE id = ${id} AND allocation = ${allocation} AND request_digest IS NULL`.pipe(
