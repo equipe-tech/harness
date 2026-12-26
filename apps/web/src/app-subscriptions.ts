@@ -24,6 +24,7 @@ import { archiveSubscriptions } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
+import { systemDark } from './settings/window-appearance.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { attentionShortcuts } from './workspace/inbox.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
@@ -146,6 +147,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
         ]
       : []),
   ]),
+  HtmlSubscription.onMediaQuery(systemDark, (dark) => AppMessage.ChangedSystemDark({ dark })),
   HtmlSubscription.onMediaQuery(overlaidPanelQuery, (overlaid) =>
     AppMessage.ChangedPanelOverlay({ overlaid }),
   ),

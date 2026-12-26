@@ -14,6 +14,7 @@ import { loadBackgroundImage } from './settings/background-image.ts'
 import { completionSoundLayer } from './settings/completion-sound.ts'
 import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
+import { applyWindow, systemDark, systemMotion } from './settings/window-appearance.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { openedSocketLayer } from './workspace/services/opened-socket.ts'
@@ -103,6 +104,14 @@ if (container) {
     const initialLayout = yield* loadShellLayout
 
     applyTheme(document.documentElement, initialPreferences)
+
+    yield* Stream.merge(
+      Stream.fromEventListener(matchMedia(systemMotion), 'change'),
+      Stream.fromEventListener(matchMedia(systemDark), 'change'),
+    ).pipe(
+      Stream.runForEach(() => Effect.sync(() => applyWindow(document.documentElement))),
+      Effect.forkScoped,
+    )
 
     const root = yield* BrowserHost.mountEffect(
       App,

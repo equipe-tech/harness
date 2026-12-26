@@ -8,16 +8,41 @@ import { workerActions } from './app-activity.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
-import { openThread } from './app-sheet.ts'
+import { isComposing, openThread, usesGlass } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import { paintBackdrop } from './settings/components/Backdrop.ts'
+import { nativeGlass } from './settings/window-appearance.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
 import { workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+
+const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: boolean) =>
+  !maximized &&
+  !state.inboxOpen &&
+  state.settings === null &&
+  isComposing(workspace, state.composing, state.selected)
+
+export const windowWallpaper = (
+  h: H,
+  workspace: WorkspaceResult,
+  state: AppModel,
+  maximized: boolean,
+) =>
+  state.backgroundImage !== null &&
+  !nativeGlass() &&
+  usesGlass(state) &&
+  !showingNewChat(workspace, state, maximized) &&
+  h.div
+    .class('window-wallpaper')
+    .attr('aria-hidden', 'true')
+    .onMount(
+      paintBackdrop({ ...state.preferences.background, effect: 'None' }, state.backgroundImage),
+    )
 
 export const shellClass = (docked: boolean, { workerPanel, rail }: AppModel) => [
   'shell',

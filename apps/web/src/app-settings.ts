@@ -1,4 +1,4 @@
-import { Layer, Stream } from 'effect'
+import { Equal, Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
@@ -29,7 +29,12 @@ import { StoragePage } from './settings/components/StoragePage.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
-import { ApplyTheme, SavePreferences, savePreferences } from './settings/preferences.ts'
+import {
+  ApplyTheme,
+  SavePreferences,
+  savePreferences,
+  themeSettings,
+} from './settings/preferences.ts'
 import type { Preferences } from './settings/preferences.ts'
 import {
   AnnounceQuota,
@@ -93,9 +98,9 @@ export const savedPreferences = (previous: Preferences, next: Preferences) => [
   ...(previous.systemNotifications && !next.systemNotifications
     ? [Command.interrupt(AnnounceQuota)]
     : []),
-  ...(next.theme === previous.theme && next.colors === previous.colors
+  ...(Equal.equals(themeSettings(previous), themeSettings(next))
     ? []
-    : [ApplyTheme.make({ theme: next.theme, colors: next.colors }).pipe(Command.asNoop)]),
+    : [ApplyTheme.make(themeSettings(next)).pipe(Command.asNoop)]),
 ]
 
 export const quotaObservationSubscription = Subscription.make(
