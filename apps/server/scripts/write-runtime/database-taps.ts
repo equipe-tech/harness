@@ -171,12 +171,27 @@ export const databaseTaps = {
     const group: Group<Member> = { trace: hp.batch(queue, attempt), waiting:`,
       ],
       [
-        'group.waiting.delete(key)',
-        'hp.cancel(group.trace, group.waiting.get(key), group.waiting.size - 1)\n    group.waiting.delete(key)',
+        'Effect.ensuring(Effect.sync(() => close(queue, group)))',
+        `Effect.onExit((exit) => Effect.sync(() => {
+      close(queue, group)
+      if (exit._tag === 'Failure') hp.failed(group.trace)
+    }))`,
       ],
       [
+        'key: string | Member) => {\n    if (group.dispatched) {\n      return Fiber.await(fiber)',
+        `key: string | Member, attempt: ReturnType<typeof hp.enqueue>) => {
+    if (group.dispatched) {
+      attempt.interruptedAt = performance.now()
+      return Effect.tap(Fiber.await(fiber), () => Effect.sync(() => hp.joined(attempt)))`,
+      ],
+      [
+        'group.waiting.delete(key)',
+        'hp.cancel(group.trace, attempt, group.waiting.size - 1)\n    group.waiting.delete(key)',
+      ],
+      ['cancel(queue, current, key)', 'cancel(queue, current, key, attempt)'],
+      [
         'const current = yield* checkout(queue, key, member)',
-        `const attempt = hp.enqueue(queue, member, key, collecting.get(queue)?.group.waiting.size ?? 0)
+        `const attempt = hp.enqueue(queue, key, collecting.get(queue)?.group.waiting.size ?? 0)
         const current = yield* checkout(queue, key, member, attempt)`,
       ],
       [

@@ -4,6 +4,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { Console, Effect, FileSystem, Record } from 'effect'
 
 import { fingerprint, instrument, targets } from './write-runtime/instrument.ts'
+import { sourceDigest, verifiedSource } from './write-runtime/source-snapshot.ts'
 
 const root = resolve(import.meta.dir, '../../..')
 
@@ -49,7 +50,7 @@ const probes = [
   import.meta.resolve('./write-runtime/worker-probe.ts'),
   import.meta.resolve('./write-runtime/pool-probe.ts'),
   import.meta.resolve('./write-runtime/turn-probe.ts'),
-]
+].map((url) => `apps/server/scripts/write-runtime/${basename(url)}`)
 
 const destination = Effect.fnUntraced(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
@@ -66,12 +67,28 @@ const destination = Effect.fnUntraced(function* (directory: string) {
   return path
 })
 
-const copyWorkspace = Effect.fnUntraced(function* (tree: string) {
-  const fs = yield* FileSystem.FileSystem
+const snapshot = Effect.gen(function* () {
+  const head = yield* Effect.promise(() => Bun.$`git rev-parse HEAD`.cwd(root).quiet())
+  const commit = head.text().trim()
 
   const tracked = yield* Effect.promise(() => Bun.$`git ls-files -z -- ${inputs}`.cwd(root).quiet())
 
-  const files = tracked.text().split('\0').filter(Boolean)
+  const changes = yield* Effect.promise(() =>
+    Bun.$`git diff --no-ext-diff --name-only -z ${commit} -- ${inputs}`.cwd(root).quiet(),
+  )
+
+  const changed = changes.text().split('\0').filter(Boolean)
+  const paths = new Set([...tracked.text().split('\0').filter(Boolean), ...probes])
+  const files = [...paths].toSorted()
+  const digest = yield* sourceDigest(root, files)
+
+  return { files, commit, changed, digest }
+})
+
+const copyWorkspace = Effect.fnUntraced(function* (tree: string) {
+  const fs = yield* FileSystem.FileSystem
+  const before = yield* snapshot
+  const { files } = before
 
   yield* Effect.forEach(
     new Set(files.map(dirname)),
@@ -83,6 +100,10 @@ const copyWorkspace = Effect.fnUntraced(function* (tree: string) {
     concurrency: 16,
     discard: true,
   })
+
+  const copied = yield* sourceDigest(tree, files)
+
+  return verifiedSource(before, copied, yield* snapshot)
 })
 
 const patch = Effect.fnUntraced(function* (tree: string) {
@@ -113,9 +134,9 @@ const patch = Effect.fnUntraced(function* (tree: string) {
 
   yield* fs.makeDirectory(join(tree, directory))
 
-  for (const url of probes) {
-    const path = join(directory, basename(url))
-    const body = yield* fs.readFileString(Bun.fileURLToPath(url))
+  for (const source of probes) {
+    const path = join(directory, basename(source))
+    const body = yield* fs.readFileString(join(tree, source))
 
     yield* fs.writeFileString(join(tree, path), body, { flag: 'wx' })
 
@@ -135,25 +156,14 @@ const stage = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const tree = yield* destination(resolve(directory))
 
-  yield* copyWorkspace(tree)
-
+  const identity = yield* copyWorkspace(tree)
   const files = yield* patch(tree)
-  const commit = yield* Effect.promise(() => Bun.$`git rev-parse HEAD`.cwd(root).quiet())
-
-  const changes = yield* Effect.promise(() =>
-    Bun.$`git diff --no-ext-diff --name-only -z HEAD -- ${inputs}`.cwd(root).quiet(),
-  )
 
   yield* Effect.promise(() =>
     Bun.$`${process.execPath} install --frozen-lockfile --ignore-scripts`.cwd(tree).quiet(),
   )
 
-  const manifest = {
-    commit: commit.text().trim(),
-    changed: changes.text().split('\0').filter(Boolean),
-    bun: Bun.version,
-    files,
-  }
+  const manifest = { ...identity, bun: Bun.version, files }
 
   const path = join(tree, 'write-runtime.json')
 

@@ -73,6 +73,33 @@ test('a wide window cannot silently include cold work', () => {
   expect(() => turnCoverage(JSON.stringify(single), 2)).toThrow('warm period')
 })
 
+test('only committed writes in the chosen turns contribute waits', () => {
+  const extras = [
+    { ...left, turn: 1, reply: 'Committed', enqueued: 1 },
+    { ...left, turn: 1, cancelledAt: 3, enqueued: 2 },
+    { thread: 'unmeasured', turn: 2, reply: 'Committed', enqueued: 1 },
+    { ...right, enqueued: 4, cancelledAt: 7 },
+    { ...left, enqueued: 5, reply: 'Superseded', joined: 20 },
+    { ...left, enqueued: 6, reply: 'Rejected', joined: 18 },
+    { ...left, enqueued: 9, failedAt: 14 },
+  ]
+
+  const mixed = { ...trace, batches: [...trace.batches, { queue: 'Append', members: extras }] }
+
+  expect(turnCoverage(JSON.stringify(mixed), 1).ms).toMatchObject({
+    append: { mean: 6 },
+    outside_append: { mean: 16 },
+    gap_append: { mean: 2.5 },
+  })
+})
+
+test('an unjoined commit in a selected turn is not silently discarded', () => {
+  const extra = { ...right, enqueued: 12, reply: 'Committed' }
+  const missing = { ...trace, batches: [{ queue: 'Append', members: [...members, extra] }] }
+
+  expect(() => turnCoverage(JSON.stringify(missing), 1)).toThrow(Error)
+})
+
 test('an incomplete turn or an inverted span cannot contribute a zero cost', () => {
   const missing = { ...trace, plans: trace.plans.slice(1) }
 

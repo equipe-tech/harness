@@ -34,7 +34,7 @@ const fixture = Effect.gen(function* () {
 
   yield* fs.symlink(import.meta.dir, join(directory, 'write-runtime'))
 
-  yield* fs.writeFileString(file, applyTaps(path, body))
+  yield* fs.writeFileString(file, instrument(path, body))
 
   const { appendEvents }: { appendEvents: typeof append } = yield* Effect.promise(
     () => import(file),
@@ -89,7 +89,9 @@ beforeAll(async () => {
 test('a changed append statement stops instrumentation even when all anchors match', () => {
   const drift = observed.body.replace('MAX(sequence)', 'MIN(sequence)')
 
-  expect(() => instrument(path, drift)).toThrow(Error)
+  expect(drift).not.toBe(observed.body)
+  expect(applyTaps(path, drift)).toContain('MIN(sequence)')
+  expect(() => instrument(path, drift)).toThrow('Unreviewed source')
 })
 
 test('a failed shared insert records its own rollback and preserves the next sequence', () => {

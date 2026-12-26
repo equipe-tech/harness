@@ -17,6 +17,8 @@ type Attempt = {
   occupancy: number
   pendingKey?: number
   cancelledAt?: number
+  interruptedAt?: number
+  failedAt?: number
   joined?: number
   reply?: string
   receipts?: Array<[number, number]>
@@ -27,7 +29,7 @@ type Batch = {
   index: number
   queue: string
   members: Array<Attempt>
-  close?: 'duplicate' | 'full' | 'barrier' | 'dispatch' | 'cancelled'
+  close?: 'duplicate' | 'full' | 'barrier' | 'dispatch' | 'cancelled' | 'failed'
   fullAndDuplicate?: boolean
   closedAt?: number
   dispatched?: number
@@ -143,7 +145,6 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
   const leases: Array<Lease> = []
   const messages: Array<Message> = []
   const texts = new Map<string, number>()
-  const attempts = new WeakMap<object, Attempt>()
   let sequence = 0
   let barriers = 0
 
@@ -161,12 +162,7 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
     return trace
   }
 
-  const enqueue = <Member extends object>(
-    queue: string,
-    member: Member,
-    key: string | Member,
-    waiting: number,
-  ) => {
+  const enqueue = <Member extends object>(queue: string, key: string | Member, waiting: number) => {
     const id = ++sequence
     const depth = occupancy.get(queue) ?? 0
 
@@ -179,8 +175,6 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
     }
 
     occupancy.set(queue, depth + 1)
-
-    attempts.set(member, item)
 
     if (typeof key === 'string') {
       item.thread = key
@@ -210,18 +204,31 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
   const joined = (item: Attempt) => {
     item.joined = now()
 
-    complete(item)
+    if (item.failedAt === undefined) {
+      complete(item)
+    }
   }
 
-  const cancel = <Member extends object>(
-    group: Batch,
-    member: Member | undefined,
-    remaining: number,
-  ) => {
-    const item = member && attempts.get(member)
+  const failed = (group: Batch) => {
+    const failedAt = now()
+    const outstanding = sentMembers(group)
 
-    if (!item) {
-      throw new Error('Missing cancelled member')
+    if (group.dispatched === undefined) {
+      seal(group, 'failed')
+
+      occupancy.set(group.queue, (occupancy.get(group.queue) ?? 0) - outstanding.length)
+    }
+
+    for (const item of outstanding) {
+      item.failedAt = failedAt
+
+      complete(item)
+    }
+  }
+
+  const cancel = (group: Batch, item: Attempt, remaining: number) => {
+    if (item.failedAt !== undefined) {
+      return
     }
 
     item.cancelledAt = now()
@@ -388,6 +395,7 @@ export const makePoolProbe = (turn: (thread: string) => number | undefined) => {
     enqueue,
     batch,
     split,
+    failed,
     cancel,
     joined,
     barrier,

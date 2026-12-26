@@ -3,7 +3,7 @@ import { loopTaps } from './loop-taps.ts'
 
 export const targets = { ...databaseTaps, ...loopTaps }
 
-export const fingerprint = (source: string) =>
+export const fingerprint = (source: string | Uint8Array) =>
   new Bun.CryptoHasher('sha256').update(source).digest('hex')
 
 export const instrument = (path: keyof typeof targets, source: string) => {

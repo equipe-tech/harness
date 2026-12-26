@@ -1,20 +1,39 @@
 import { Database } from 'bun:sqlite'
 import { isAbsolute, join } from 'node:path'
 
-import { Effect, FileSystem, Schema } from 'effect'
+import { Config, Effect, FileSystem, Schema } from 'effect'
 
 import { makePoolProbe } from './pool-probe.ts'
 import { makeTurnProbe } from './turn-probe.ts'
 
-const cap = Schema.decodeUnknownSync(
-  Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 1024 })),
-)(process.env.PHASE3A_WRITER_CAP ?? '16')
+const settings = Config.all({
+  directory: Config.schema(Schema.NonEmptyString, 'PHASE3A_RAW'),
+  cap: Config.schema(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1024 })),
+    'PHASE3A_WRITER_CAP',
+  ).pipe(Config.withDefault(16)),
+})
 
-const directory = Schema.decodeUnknownSync(Schema.NonEmptyString)(process.env.PHASE3A_RAW)
+let recording: { directory: string; cap: number } | undefined
 const turns = makeTurnProbe()
 const pool = makePoolProbe(turns.turn)
 
+const session = () => {
+  if (!recording) {
+    throw new Error('No active runtime recording')
+  }
+
+  return recording
+}
+
 const open = Effect.gen(function* () {
+  if (recording) {
+    throw new Error('Runtime recording already started')
+  }
+
+  const config = yield* settings
+  const { directory } = config
+
   if (!isAbsolute(directory)) {
     throw new Error('PHASE3A_RAW must be an absolute path')
   }
@@ -28,6 +47,8 @@ const open = Effect.gen(function* () {
   }
 
   yield* fs.writeFileString(join(directory, '.recording'), '', { flag: 'wx' })
+
+  recording = config
 })
 
 const durableRows = (database: string, seed: number) => {
@@ -41,6 +62,7 @@ const durableRows = (database: string, seed: number) => {
 }
 
 const finish = Effect.fnUntraced(function* (database: string, seed: number) {
+  const { directory, cap } = session()
   const fs = yield* FileSystem.FileSystem
   const snapshot = pool.poolSnapshot()
 
@@ -77,10 +99,16 @@ const finish = Effect.fnUntraced(function* (database: string, seed: number) {
 })
 
 export const hp = {
-  cap,
+  get cap() {
+    return session().cap
+  },
   open,
   finish,
-  identity: (worker: number) => ({ worker, hostOrigin: performance.timeOrigin, directory }),
+  identity: (worker: number) => ({
+    worker,
+    hostOrigin: performance.timeOrigin,
+    directory: session().directory,
+  }),
   ...pool,
   ...turns,
 }

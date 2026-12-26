@@ -9,15 +9,15 @@ test('a cap split survives dispatch and a cancelled member cannot steal another 
   const probe = makePoolProbe(() => 3)
   const writer = probe.ticket(false)
   const reader = probe.ticket(true)
-  const removed = {}
-  const batch = probe.batch('Append', probe.enqueue('Append', removed, 'removed', 0))
-  const left = probe.enqueue('Append', {}, 'left', 1)
+  const removed = probe.enqueue('Append', 'removed', 0)
+  const batch = probe.batch('Append', removed)
+  const left = probe.enqueue('Append', 'left', 1)
 
   batch.members.push(left)
 
   probe.split(batch, true, false)
 
-  const right = probe.enqueue('Append', {}, 'right', 2)
+  const right = probe.enqueue('Append', 'right', 2)
   const later = probe.batch('Append', right)
 
   probe.cancel(batch, removed, 1)
@@ -46,7 +46,7 @@ test('a cap split survives dispatch and a cancelled member cannot steal another 
 
   probe.joined(left)
 
-  later.members.push(probe.enqueue('Append', {}, 'left', 1))
+  later.members.push(probe.enqueue('Append', 'left', 1))
 
   probe.barrier([{ group: { trace: later } }])
 

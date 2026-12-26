@@ -33,11 +33,14 @@ const Plan = Schema.Struct({
   messagesSpan: Span,
 })
 
-const Committed = Schema.Struct({
-  ...identity,
-  reply: Schema.Literal('Committed'),
+const Attempt = Schema.Struct({
+  thread: Schema.String,
+  turn: Schema.optionalKey(Schema.Int),
+  reply: Schema.optionalKey(Schema.Literals(['Committed', 'Rejected', 'Superseded'])),
   enqueued: Schema.Finite,
-  joined: Schema.Finite,
+  joined: Schema.optionalKey(Schema.Finite),
+  cancelledAt: Schema.optionalKey(Schema.Finite),
+  failedAt: Schema.optionalKey(Schema.Finite),
 })
 
 const Trace = Schema.Struct({
@@ -58,7 +61,23 @@ const Trace = Schema.Struct({
 })
 
 const read = Schema.decodeUnknownSync(Schema.fromJsonString(Trace))
-const committed = Schema.decodeUnknownSync(Schema.Array(Committed))
+const attempts = Schema.decodeUnknownSync(Schema.Array(Attempt))
+
+const committedWait = (item: typeof Attempt.Type): ReadonlyArray<Span> => {
+  if (item.reply === 'Rejected' || item.reply === 'Superseded') {
+    return []
+  }
+
+  if (!item.reply && (item.cancelledAt !== undefined || item.failedAt !== undefined)) {
+    return []
+  }
+
+  if (item.reply !== 'Committed' || item.joined === undefined || item.cancelledAt !== undefined) {
+    throw new Error('Incomplete append in selected turn')
+  }
+
+  return [[item.enqueued, item.joined]]
+}
 
 const covered = ([start, end]: Span, spans: ReadonlyArray<Span>) => {
   let cursor = start
@@ -77,12 +96,12 @@ const covered = ([start, end]: Span, spans: ReadonlyArray<Span>) => {
   return total
 }
 
-const key = ({ thread, turn }: { readonly thread: string; readonly turn: number }) =>
+const key = ({ thread, turn }: { readonly thread: string; readonly turn?: number }) =>
   JSON.stringify([thread, turn])
 
 const turnCosts = (
   { marks }: typeof Turn.Type,
-  writes: ReadonlyArray<typeof Committed.Type>,
+  writes: ReadonlyArray<typeof Attempt.Type>,
   plans: ReadonlyArray<typeof Plan.Type>,
 ) => {
   const { submit, InputQueued, InputAccepted, request_1, tool_finished, request_2, returned } =
@@ -100,13 +119,13 @@ const turnCosts = (
   }
 
   const [plan] = plans
+  const waits = writes.flatMap(committedWait)
 
-  if (plans.length !== 1 || !plan || writes.length === 0) {
+  if (plans.length !== 1 || !plan || waits.length === 0) {
     throw new Error('Expected committed appends and one second request per turn')
   }
 
   const gap: Span = [tool_finished, request_2]
-  const waits = writes.map(({ enqueued, joined }) => [enqueued, joined] as const)
   const projection = [plan.currentSpan, ...(plan.refreshSpan ? [plan.refreshSpan] : [])]
   const context = [...projection, ...plan.measurementSpans, ...plan.cutSpans]
   const append = covered([submit, returned], waits)
@@ -153,7 +172,7 @@ export const turnCoverage = (text: string, window: number) => {
   const appends = batches.filter(({ queue }) => queue === 'Append')
 
   const writes = Map.groupBy(
-    appends.flatMap(({ members }) => committed(members)),
+    appends.flatMap(({ members }) => attempts(members)),
     key,
   )
 
