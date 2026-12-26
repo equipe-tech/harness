@@ -1,15 +1,12 @@
 import { expect, test } from 'bun:test'
-import { join } from 'node:path'
 
-import { BunFileSystem } from '@effect/platform-bun'
 import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, Fiber, FileSystem } from 'effect'
-import type { Scope } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
-import { delayedReply } from './database-reply.fixture.ts'
-import { serverDatabase, residentDatabaseWorkers } from './thread-database.ts'
+import { scenario } from './resident-history.fixture.ts'
+import { residentDatabaseWorkers } from './thread-database.ts'
 import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
 
 const thread = ThreadId.make('resident')
@@ -28,39 +25,6 @@ const queued = {
 const ended = { _tag: 'RunEnded', runId: RunId.make('earlier') } as const
 const accepted = { _tag: 'InputAccepted', runId, inputId } as const
 const withdrawn = { _tag: 'InputWithdrawn', inputId } as const
-
-type Server = NonNullable<Effect.Success<ReturnType<typeof serverDatabase>>>
-
-const scenario = <E>(
-  use: (
-    store: ThreadStore['Service'],
-    database: Server,
-    delay: Effect.Success<typeof delayedReply>,
-  ) => Effect.Effect<void, E, Scope.Scope>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-    const delay = yield* delayedReply
-
-    yield* Effect.gen(function* () {
-      const database = yield* serverDatabase(filename)
-
-      if (!database) {
-        return yield* Effect.die('Missing database')
-      }
-
-      yield* use(yield* ThreadStore, database, delay)
-    }).pipe(
-      Effect.provide(ThreadStore.sqlite(filename)),
-      Effect.provide(residentDatabaseWorkers(filename, delay.start)),
-    )
-  }).pipe(
-    Effect.scoped,
-    Effect.provide([BunFileSystem.layer, TestClock.layer()]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 const withoutSql = Effect.provideService(Statement.CurrentTransformer, () =>
   Effect.die('Expected a resident read'),
@@ -163,6 +127,29 @@ test('a writer checkout invalidates a receipt before release and never publishes
 
       expect(yield* receipt).toEqual([])
       expect((yield* store.read(thread))[0]).toMatchObject({ _tag: 'RunEnded' })
+    }),
+  ))
+
+test('a delayed cold read cannot hide a commit made after its snapshot', () =>
+  scenario((store, _, delay) =>
+    Effect.gen(function* () {
+      yield* store.read(ThreadId.make('other'))
+
+      yield* store.append(thread, ended)
+
+      delay.hold('Query')
+
+      const cold = yield* start(store.read(thread))
+      const release = yield* delay.next
+      const saved = yield* store.append(thread, queued).pipe(Effect.ensuring(Effect.sync(release)))
+
+      expect(saved.sequence).toBe(2)
+      expect(yield* Fiber.join(cold)).toMatchObject([{ _tag: 'RunEnded', sequence: 1 }])
+
+      expect(yield* store.readForRun(thread)).toMatchObject([
+        { _tag: 'RunEnded', sequence: 1 },
+        { _tag: 'InputQueued', sequence: 2 },
+      ])
     }),
   ))
 
