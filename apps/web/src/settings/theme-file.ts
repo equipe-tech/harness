@@ -213,8 +213,11 @@ const importPalette = (mode: ColorMode, fallback: Palette, colors: Overrides): P
   }
 }
 
+const t3Colors = (file: typeof T3.Type, mode: ColorMode) =>
+  mode === file.appearance ? file.colors : file.variants?.[mode]
+
 const t3Palette = (file: typeof T3.Type, mode: ColorMode, fallback: Palette) => {
-  const colors = mode === file.appearance ? file.colors : file.variants?.[mode]
+  const colors = t3Colors(file, mode)
 
   if (!colors) {
     return fallback
@@ -252,9 +255,17 @@ const importVSCode = (file: typeof VSCode.Type, defaults: ColorTheme): ImportedT
   const palette = importPalette(mode, defaults[mode], colors)
 
   return palette
-    ? { theme: { ...defaults, name: file.name ?? 'Imported', [mode]: palette }, singleMode: mode }
+    ? {
+        theme: { ...defaults, name: file.name ?? 'Imported', appearance: mode, [mode]: palette },
+        singleMode: mode,
+      }
     : null
 }
+
+const actionOverrides = (colors: typeof T3.Type.colors | undefined) =>
+  (['action', 'actionForeground'] as const).filter(
+    (role) => colors?.[t3Keys[role] ?? role] !== undefined || colors?.[role] !== undefined,
+  )
 
 const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | null => {
   const opposite = file.appearance === 'dark' ? 'light' : 'dark'
@@ -270,9 +281,22 @@ const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | n
     return null
   }
 
+  const singleMode = file.variants?.[opposite] ? null : file.appearance
+
+  const overrides = {
+    light: actionOverrides(t3Colors(file, 'light')),
+    dark: actionOverrides(t3Colors(file, 'dark')),
+  }
+
   return {
-    theme: { name: file.name, light, dark },
-    singleMode: file.variants?.[opposite] ? null : file.appearance,
+    theme: {
+      name: file.name,
+      light,
+      dark,
+      ...(singleMode && { appearance: singleMode }),
+      ...(overrides.light.length + overrides.dark.length > 0 && { overrides }),
+    },
+    singleMode,
   }
 }
 

@@ -4,6 +4,7 @@ import { Array } from 'effect'
 import { Story } from 'effect/ui/testing'
 
 import { builtInThemes } from '../theme-colors.ts'
+import { parseThemeFile } from '../theme-file.ts'
 import { ThemeEditor, ThemeEditorMessage as Message } from './ThemeEditor.ts'
 
 const seed = { ...Array.getUnsafe(builtInThemes, 0), name: 'Pine' }
@@ -114,6 +115,40 @@ test('an advanced action and selected row survive a simple accent edit with read
           actionForeground: '#ffffff',
           sidebarSelection: '#333333',
         },
+      },
+    },
+  ])
+})
+
+test('a simple accent edit preserves the imported action pair in each T3 variant', () => {
+  const file = parseThemeFile(
+    JSON.stringify({
+      name: 'Lagoon',
+      version: 1,
+      appearance: 'dark',
+      colors: { messageAction: '#782f48', messageActionForeground: '#ffffff' },
+      variants: { light: { messageAction: '#bdeeff', messageActionForeground: '#171717' } },
+    }),
+  )
+
+  if (!file) {
+    throw new Error('Expected a T3 theme')
+  }
+
+  const story = Story.start(ThemeEditor, { seed: file.theme, mode: 'dark', taken: [] })
+
+  story
+    .send(Message.EditedColor({ mode: 'dark', role: 'accent', value: '#aaff55' }))
+    .send(Message.PickedMode({ mode: 'light' }))
+    .send(Message.EditedColor({ mode: 'light', role: 'accent', value: '#771144' }))
+    .send(Message.RequestedSave())
+
+  expect(story.current.emitted).toMatchObject([
+    {
+      _tag: 'Saved',
+      theme: {
+        dark: { action: '#782f48', actionForeground: '#ffffff', accent: '#aaff55' },
+        light: { action: '#bdeeff', actionForeground: '#171717', accent: '#771144' },
       },
     },
   ])

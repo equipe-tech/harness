@@ -77,6 +77,8 @@ test('maps VS Code colors to the inferred light mode and composites selection on
   )
 
   expect(theme?.singleMode).toBe('light')
+  expect(theme?.theme.appearance).toBe('light')
+  expect(theme && parseThemeFile(serializeThemeFile(theme.theme))?.singleMode).toBe('light')
 
   expect(theme?.theme.light).toMatchObject({
     canvas: '#ffffff',
@@ -189,6 +191,9 @@ test('T3 action and selected sidebar colors stay separate from focus on reimport
       colors: { accent: '#00ffff', messageAction: '#883344', sidebarRowSelected: '#234567' },
     }),
   )
+
+  expect(file?.theme.appearance).toBe('dark')
+  expect(file && parseThemeFile(serializeThemeFile(file.theme))?.singleMode).toBe('dark')
 
   expect(file?.theme.dark).toMatchObject({
     action: '#883344',
