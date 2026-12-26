@@ -319,17 +319,10 @@ const titleOffsets = (title: string) => {
   return offsets
 }
 
-const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
-  const query = search?.trim().toLowerCase()
-
-  if (!query) {
-    return title
-  }
-
+const matchRanges = (title: string, query: string) => {
   const folded = title.toLowerCase()
   const offsets = folded.length === title.length ? [] : titleOffsets(title)
-  const pieces = []
-  let cursor = 0
+  const ranges: Array<{ start: number; end: number }> = []
 
   for (
     let index = folded.indexOf(query);
@@ -339,12 +332,33 @@ const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState
     const start = offsets[index]?.start ?? index
     const end = offsets[index + query.length - 1]?.end ?? index + query.length
 
-    pieces.push(title.slice(cursor, start), h.mark.children(title.slice(start, end)))
+    const previous = ranges.at(-1)
 
-    cursor = end
+    if (previous && previous.end > start) {
+      previous.end = end
+    } else {
+      ranges.push({ start, end })
+    }
   }
 
-  return [...pieces, title.slice(cursor)]
+  return ranges
+}
+
+const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
+  const query = search?.trim().toLowerCase()
+
+  if (!query) {
+    return title
+  }
+
+  const ranges = matchRanges(title, query)
+
+  const pieces = ranges.flatMap(({ start, end }, i) => [
+    title.slice(ranges[i - 1]?.end ?? 0, start),
+    h.mark.children(title.slice(start, end)),
+  ])
+
+  return [...pieces, title.slice(ranges.at(-1)?.end ?? 0)]
 }
 
 const rowContent = <M>(

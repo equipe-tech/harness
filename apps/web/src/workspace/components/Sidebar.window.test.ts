@@ -232,7 +232,24 @@ test('filters across all threads without losing search focus or expanding the DO
     await page.evaluate(
       `Array.from(document.querySelectorAll('.thread-title mark'), mark => mark.textContent)`,
     ),
-  ).toEqual(['İ', 'i'])
+  ).toEqual(['İ', 'i', 'i'])
+
+  await filter('\u0307i')
+
+  expect(
+    await waitFor(
+      page,
+      `document.querySelector('.thread-title mark')?.textContent.startsWith('\u0307')`,
+    ),
+  ).toBe(true)
+
+  expect(await page.evaluate("document.querySelector('.thread-title').textContent")).toBe(
+    'A\u0307İizmir',
+  )
+
+  expect(await page.evaluate("document.querySelector('.thread-title mark').textContent")).toBe(
+    '\u0307İi',
+  )
 
   await filter('')
 
