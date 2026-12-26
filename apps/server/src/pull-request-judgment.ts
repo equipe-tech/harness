@@ -13,7 +13,7 @@ type Finding = { readonly end: End; readonly status: PullRequestStatus['kind'] }
 type Candidate = {
   readonly cause: string
   readonly head: string
-  readonly checks: number
+  readonly checks: string
   readonly since: number
 }
 
@@ -50,9 +50,10 @@ const blockersOf = (pullRequest: PullRequest): KnownPullRequest['blockers'] =>
     : []
 
 export const knownPullRequest = (pullRequest: PullRequest): KnownPullRequest => {
-  const { head, dequeuedAt } = pullRequest
+  const { id, head, dequeuedAt } = pullRequest
 
   return {
+    ...(id !== undefined && { id }),
     head,
     blockers: blockersOf(pullRequest),
     ...(dequeuedAt !== undefined && { dequeuedAt }),
@@ -80,15 +81,15 @@ const checksFinding = (pullRequest: PullRequest): Finding | undefined => {
   const { checks, checkRuns, checksIncomplete, merge } = pullRequest
   const status = pullRequestStatus(pullRequest).kind
 
+  if (checksIncomplete) {
+    return undefined
+  }
+
   if (checks === 'None') {
     return merge === 'Conflict' ? { end: 'blocked', status } : undefined
   }
 
-  if (
-    checksIncomplete ||
-    checkRuns.length === 0 ||
-    checkRuns.some(({ state }) => state === 'Pending')
-  ) {
+  if (checkRuns.length === 0 || checkRuns.some(({ state }) => state === 'Pending')) {
     return undefined
   }
 
@@ -112,12 +113,15 @@ const mergeFinding = (pullRequest: PullRequest, known: KnownPullRequest): Findin
   return added && { end: 'blocked', status: added.kind }
 }
 
+const signature = (checkRuns: PullRequest['checkRuns']) =>
+  JSON.stringify(checkRuns.map(({ id, name, state }) => `${id ?? name} ${state}`).toSorted())
+
 const candidateOf = (
   { end, status }: Finding,
   { head, checkRuns, observedAt }: PullRequest,
   previous: Candidate | undefined,
 ): Candidate => {
-  const checks = end === 'checksPassed' || end === 'checksFailed' ? checkRuns.length : 0
+  const checks = end === 'checksPassed' || end === 'checksFailed' ? signature(checkRuns) : ''
 
   const cause = end === 'blocked' ? status : end
 

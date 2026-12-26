@@ -303,6 +303,7 @@ export const pullRequestOf = (
 ): PullRequest => ({
   ...layerOf(node),
   ...placed,
+  id: node.id,
   owner: repository.owner,
   name: repository.name,
   base: node.baseRefName,

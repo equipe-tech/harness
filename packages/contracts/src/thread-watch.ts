@@ -1,6 +1,12 @@
 import { Schema } from 'effect'
 
-import { CommitId, PullRequestHold, PullRequestStatus, PullRequestTarget } from './pull-request.ts'
+import {
+  CommitId,
+  NodeId,
+  PullRequestHold,
+  PullRequestStatus,
+  PullRequestTarget,
+} from './pull-request.ts'
 
 const day = 86_400
 
@@ -19,6 +25,7 @@ export const PullRequestCondition = Schema.Literals(['checks', 'merged'])
 const statusKind = PullRequestStatus.fields.kind
 
 const KnownPullRequest = Schema.Struct({
+  id: Schema.optionalKey(NodeId),
   head: CommitId,
   blockers: Schema.Array(Schema.Struct({ kind: statusKind, count: Schema.Natural })),
   dequeuedAt: Schema.optionalKey(Schema.Natural),

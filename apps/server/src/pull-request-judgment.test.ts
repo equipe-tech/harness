@@ -63,6 +63,23 @@ test.each<[string, ReadonlyArray<Read>, object | undefined]>([
     [green, twoRuns, twoRuns],
     { end: 'checksPassed', read: 2 },
   ],
+  [
+    'starts again when another job replaces one',
+    [
+      { ...green, checkRuns: [{ ...checkRun('test', 'Passing'), id: 'one' }] },
+      { ...green, checkRuns: [{ ...checkRun('test', 'Passing'), id: 'two' }] },
+      { ...green, checkRuns: [{ ...checkRun('test', 'Passing'), id: 'two' }] },
+    ],
+    { end: 'checksPassed', read: 2 },
+  ],
+  [
+    'does not take an incomplete list for a conflict that keeps checks from starting',
+    [
+      { ...green, checks: 'None', checksIncomplete: true, merge: 'Conflict' },
+      { ...green, checks: 'None', checksIncomplete: true, merge: 'Conflict' },
+    ],
+    undefined,
+  ],
   ['never passes a head without checks', [unchecked, unchecked, unchecked], undefined],
   [
     'never passes without the runs behind the state',
@@ -181,4 +198,15 @@ test.each<[string, ReadonlyArray<Read>, object | undefined]>([
   ],
 ])('merged: %s', (_, reads, expected) => {
   expect(judge('merged', reads)).toEqual(expected && expect.objectContaining(expected))
+})
+
+test('confirms a result 20 seconds after its first read and not earlier', () => {
+  const first = pullRequest(7, 'feat/wait', head, { ...green, observedAt: 1000 })
+  const { judgment } = judgePullRequest('checks', { known: knownPullRequest(first) }, first)
+
+  const later = (observedAt: number) =>
+    judgePullRequest('checks', judgment, { ...first, observedAt }).found
+
+  expect(later(20_999)).toBeUndefined()
+  expect(later(21_000)).toEqual({ end: 'checksPassed', status: 'Ready' })
 })

@@ -83,6 +83,7 @@ export const PullRequest = Schema.Struct({
   mergedAt: Schema.optionalKey(Schema.Natural),
   dequeuedAt: Schema.optionalKey(Schema.Natural),
   checksIncomplete: Schema.optionalKey(Schema.Literal(true)),
+  id: Schema.optionalKey(NodeId),
   observedAt: Schema.Number,
   stack: Schema.NullOr(PullRequestStack),
   queue: PullRequestQueue,

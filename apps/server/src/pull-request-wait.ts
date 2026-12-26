@@ -112,8 +112,16 @@ const ended = (
   finishedAt,
 })
 
-const freshSince = (since: number, pullRequest: PullRequest | undefined) =>
-  pullRequest && (pullRequest.state === 'Merged' || pullRequest.observedAt >= since)
+const sameIdentity = ({ known }: PullRequestWait, { id }: PullRequest) =>
+  known.id === undefined || id === undefined || known.id === id
+
+const freshSince = (
+  { target, since }: Pick<Wait, 'target' | 'since'>,
+  pullRequest: PullRequest | undefined,
+) =>
+  pullRequest &&
+  sameIdentity(target, pullRequest) &&
+  (pullRequest.state === 'Merged' || pullRequest.observedAt >= since)
     ? pullRequest
     : undefined
 
@@ -148,7 +156,7 @@ export const awaitPullRequest = (
       const now = yield* Clock.currentTimeMillis
       const { pullRequest, partial, hold } = feed.read(target, now)
 
-      const current = freshSince(since, pullRequest)
+      const current = freshSince({ target, since }, pullRequest)
 
       if (current && settles(current, partial, deadline)) {
         const judged = judgePullRequest(target.until, judgment, current)
