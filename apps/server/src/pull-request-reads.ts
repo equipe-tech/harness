@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type {
   PullRequest,
   PullRequestHold,
+  PullRequestLayer,
   PullRequestTarget,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
@@ -18,7 +19,7 @@ import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-reque
 import type { ReadState } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestStore } from './pull-request-store.ts'
-import { branchKey, readTargets } from './pull-request-targets.ts'
+import { awaitedTarget, branchKey, combinedTarget, readTargets } from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import type { ThreadCheckout } from './thread-checkouts.ts'
@@ -34,9 +35,10 @@ type Sources = {
   readonly claims: (checkout: ThreadCheckout) => boolean
 }
 
-const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
-
 const unasked: ReadonlySet<string> = new Set()
+
+const sameChecks = (layer: PullRequestLayer, { checks, head }: PullRequest) =>
+  layer.checks === checks && layer.head === head
 
 const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
   const { archivedAt, coordinator, head } = checkout
@@ -94,25 +96,6 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         merge.number === number,
     )
 
-  const combined = (
-    target: ReadTarget,
-    watched: boolean,
-    other: ReadTarget | undefined,
-  ): ReadTarget => {
-    const { facts } = target
-    const known = other?.facts ?? unknown
-
-    return {
-      ...target,
-      facts: {
-        watched: watched || known.watched,
-        urgent: merging(target) || facts.urgent || known.urgent,
-        activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
-        ended: facts.ended && known.ended,
-      },
-    }
-  }
-
   const targets = () => {
     const found = new Map<string, ReadTarget>()
 
@@ -120,8 +103,14 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       const watched = audience.watched().has(checkout.id)
 
       for (const target of readTargets(checkout, store)) {
-        found.set(target.key, combined(target, watched, found.get(target.key)))
+        const { key } = target
+
+        found.set(key, combinedTarget(target, found.get(key), { watched, urgent: merging(target) }))
       }
+    }
+
+    for (const target of audience.awaited()) {
+      found.set(pullRequestKey(target), awaitedTarget(target))
     }
 
     return [...found.values()]
@@ -183,18 +172,18 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           continue
         }
 
-        const sameChecks = layer.checks === saved.checks
+        const unchanged = sameChecks(layer, saved)
 
         yield* store.observe({
           ...saved,
           ...layer,
-          checkRuns: sameChecks ? saved.checkRuns : [],
+          checkRuns: unchanged ? saved.checkRuns : [],
           observedAt,
         })
 
         floors.set(key, epoch)
 
-        if (!sameChecks) {
+        if (!unchanged) {
           requests.getOrInsert(key, 'Auto')
         }
       }

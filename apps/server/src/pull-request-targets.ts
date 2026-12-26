@@ -1,6 +1,6 @@
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import { activePullRequest } from '@harness/contracts/pull-request'
-import type { PullRequest } from '@harness/contracts/pull-request'
+import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 
 import { repositoryKey } from './checkout-refs.ts'
 import type { ReadFacts } from './pull-request-schedule.ts'
@@ -17,6 +17,34 @@ export type ReadTarget = {
 }
 
 export const branchKey = (repository: string, branch: string) => `${repository}|${branch}`
+
+const unknown = { watched: false, urgent: false, activeAt: 0, ended: true }
+
+export const combinedTarget = (
+  target: ReadTarget,
+  other: ReadTarget | undefined,
+  { watched, urgent }: Pick<ReadFacts, 'watched' | 'urgent'>,
+): ReadTarget => {
+  const { facts } = target
+  const known = other?.facts ?? unknown
+
+  return {
+    ...target,
+    facts: {
+      watched: watched || known.watched,
+      urgent: urgent || facts.urgent || known.urgent,
+      activeAt: Math.max(facts.activeAt ?? 0, known.activeAt ?? 0),
+      ended: facts.ended && known.ended,
+    },
+  }
+}
+
+export const awaitedTarget = (target: PullRequestTarget): ReadTarget => ({
+  key: pullRequestKey(target),
+  repository: { owner: target.owner, name: target.name },
+  number: target.number,
+  facts: { ...unknown, awaited: true },
+})
 
 const checking = (pullRequest: PullRequest) =>
   pullRequest.checks === 'Pending' ||

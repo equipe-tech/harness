@@ -48,8 +48,11 @@ fragment pull on PullRequest {
   headRepository { name owner { login } }
   additions deletions changedFiles updatedAt mergedAt
   isInMergeQueue isMergeQueueEnabled mergeQueueEntry { position }
+  timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+    nodes { ... on RemovedFromMergeQueueEvent { createdAt } }
+  }
   reviewThreads(first: 100) { nodes { isResolved } }
-  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) ${contextSelection} } } } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) ${contextSelection} } } } }
 }`
 
 export const checkPageQuery = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
@@ -213,12 +216,22 @@ export const PullRequestNode = Schema.Struct({
   isInMergeQueue: Schema.Boolean,
   isMergeQueueEnabled: Schema.Boolean,
   mergeQueueEntry: Schema.NullOr(Schema.Struct({ position: Schema.NullOr(Schema.Natural) })),
+  timelineItems: Schema.optionalKey(
+    Schema.Struct({
+      nodes: Schema.Array(Schema.Struct({ createdAt: Schema.DateTimeUtcFromString })),
+    }),
+  ),
   reviewThreads: Schema.Struct({
     nodes: Schema.Array(Schema.Struct({ isResolved: Schema.Boolean })),
   }),
   commits: Schema.Struct({
     nodes: Schema.Array(
-      Schema.Struct({ commit: Schema.Struct({ statusCheckRollup: Schema.NullOr(Rollup) }) }),
+      Schema.Struct({
+        commit: Schema.Struct({
+          oid: Schema.optionalKey(Schema.String),
+          statusCheckRollup: Schema.NullOr(Rollup),
+        }),
+      }),
     ),
   }),
   stack: Schema.optionalKey(

@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { PullRequestTarget } from '@harness/contracts/pull-request'
 import { Effect, Latch } from 'effect'
 import type { Duration } from 'effect'
 
@@ -11,6 +12,7 @@ export const makePullRequestAudience = Effect.gen(function* () {
   const subscribers = new Set<Inbox>()
   const listeners = new Set<() => void>()
   const watched = new Map<ThreadId, number>()
+  const awaited = new Set<PullRequestTarget>()
   let scanWanted = false
 
   const publish = () => {
@@ -73,6 +75,19 @@ export const makePullRequestAudience = Effect.gen(function* () {
     },
     connected: () => subscribers.size > 0,
     watched: (): ReadonlyMap<ThreadId, number> => watched,
+    awaited: (): ReadonlySet<PullRequestTarget> => awaited,
+    awaiting: (target: PullRequestTarget) => {
+      const entry = { ...target }
+
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          awaited.add(entry)
+
+          wake()
+        }),
+        () => Effect.sync(() => awaited.delete(entry)),
+      )
+    },
     subscribe: (watching?: ThreadId) =>
       Effect.acquireRelease(
         Effect.tap(makeInbox, (inbox) => Effect.sync(() => enter(inbox, watching))),

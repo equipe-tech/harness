@@ -196,7 +196,7 @@ Something that will continue a coordinator after its run ended: a background com
 _Avoid_: Pending question, thread wait
 
 **Watch**:
-A saved wait for external state. Harness runs its check in the checkout until the check succeeds, can never succeed, or runs out of time.
+A saved wait for external state that ends once. It runs a check in the checkout, or follows the record of a pull request until its checks finish or it merges.
 _Avoid_: Background command, monitor
 
 **Inbox**:

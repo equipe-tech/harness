@@ -7,6 +7,7 @@ import { Clock, Effect, FileSystem, Layer } from 'effect'
 
 import {
   checks,
+  commit,
   offline,
   pull,
   reply,
@@ -216,6 +217,40 @@ test('claims neither success nor progress when checks remain after five pages', 
   expect(result.pullRequests.get(1)?.checks).toBe('None')
 
   expect(result.pullRequests.get(1)?.checkRuns).toHaveLength(5)
+})
+
+test('leaves out the checks of a commit that is not the head', async () => {
+  const passed = checks([run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')])
+
+  const of = (oid: string) => ({
+    commits: { nodes: passed.commits.nodes.map((node) => ({ commit: { ...node.commit, oid } })) },
+  })
+
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, of(commit(1))), pull(2, of(commit(1)))]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1, 2] })
+
+  expect(pullRequests.get(1)).toMatchObject({ checks: 'Passing', checkRuns: [{}] })
+  expect(pullRequests.get(2)).toMatchObject({ checks: 'None', checkRuns: [] })
+})
+
+test('reports when the merge queue last removed a pull request', async () => {
+  const removed = { timelineItems: { nodes: [{ createdAt: '2026-01-01T00:00:01Z' }] } }
+
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, removed), pull(2, { timelineItems: { nodes: [] } })]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1, 2] })
+
+  expect(pullRequests.get(1)?.dequeuedAt).toBe(1_767_225_601_000)
+  expect(pullRequests.get(2)?.dequeuedAt).toBeUndefined()
 })
 
 test('shows a native stack from the trunk with the state of each lower layer', async () => {

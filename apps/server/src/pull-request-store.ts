@@ -3,6 +3,7 @@ import {
   serverDatabase,
   threadDatabaseReader,
   threadDatabaseWriter,
+  WriterOperation,
 } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
@@ -192,7 +193,7 @@ export const makePullRequestStore = Effect.fnUntraced(function* (database: strin
         VALUES (${owner}, ${name}, ${number}, ${snapshot}, ${observedAt})
         ON CONFLICT (owner, name, number)
         DO UPDATE SET snapshot = excluded.snapshot, observed_at = excluded.observed_at
-      `
+      `.pipe(Effect.provideService(WriterOperation, 'Observation'))
 
       observations.set(key, pullRequest)
     })

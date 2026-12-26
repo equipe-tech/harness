@@ -10,7 +10,7 @@ import { canonicalDatabase } from './database-path.ts'
 import { databasePool } from './database-pool.ts'
 import type { StartDatabaseWorker } from './database-pool.ts'
 import type { AppendInput, TaskProgressRow } from './database-protocol.ts'
-import { batchThreadLookup } from './database-statements.ts'
+import { batchThreadLookup, WriterOperation } from './database-statements.ts'
 import { decodeTaskProgress } from './open-task-runs.ts'
 import { ThreadReadPolicy } from './reader-admission.ts'
 import { makeResidentHistory } from './resident-history.ts'
@@ -20,7 +20,7 @@ import { makeLogSearch } from './thread-log.ts'
 import { checkJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
 import type { JournalCoverage } from './workspace-change-journal.ts'
 
-export { batchThreadLookup }
+export { batchThreadLookup, WriterOperation }
 
 export { ReaderPriority } from './reader-admission.ts'
 

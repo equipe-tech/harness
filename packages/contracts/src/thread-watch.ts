@@ -1,5 +1,7 @@
 import { Schema } from 'effect'
 
+import { CommitId, PullRequestHold, PullRequestStatus, PullRequestTarget } from './pull-request.ts'
+
 const day = 86_400
 
 export const CheckTarget = Schema.Struct({
@@ -8,13 +10,67 @@ export const CheckTarget = Schema.Struct({
   interval: Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 3600 })),
 })
 
+export type CheckTarget = typeof CheckTarget.Type
+
 export const WatchTimeout = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 7 * day }))
 
-const WatchTarget = Schema.Union([CheckTarget])
+export const PullRequestCondition = Schema.Literals(['checks', 'merged'])
+
+const statusKind = PullRequestStatus.fields.kind
+
+const KnownPullRequest = Schema.Struct({
+  head: CommitId,
+  blockers: Schema.Array(Schema.Struct({ kind: statusKind, count: Schema.Natural })),
+  dequeuedAt: Schema.optionalKey(Schema.Natural),
+})
+
+export type KnownPullRequest = typeof KnownPullRequest.Type
+
+const PullRequestWait = Schema.Struct({
+  kind: Schema.Literal('pullRequest'),
+  ...PullRequestTarget.fields,
+  until: PullRequestCondition,
+  known: KnownPullRequest,
+})
+
+export type PullRequestWait = typeof PullRequestWait.Type
+
+const WatchTarget = Schema.Union([CheckTarget, PullRequestWait])
 
 export const WatchResult = Schema.Literals(['met', 'failed', 'broken', 'timedOut'])
 
-export const WatchReport = Schema.Struct({ result: WatchResult, output: Schema.String })
+export const PullRequestReading = Schema.Struct({
+  ...PullRequestTarget.fields,
+  until: PullRequestCondition,
+  head: Schema.optionalKey(CommitId),
+  status: Schema.optionalKey(statusKind),
+  failed: Schema.Natural,
+  failedChecks: Schema.Array(Schema.String),
+  unreadable: Schema.optionalKey(PullRequestHold.fields.reason),
+})
+
+export type PullRequestReading = typeof PullRequestReading.Type
+
+export const PullRequestReport = Schema.Struct({
+  ...PullRequestReading.fields,
+  end: Schema.Literals([
+    'merged',
+    'closed',
+    'leftQueue',
+    'blocked',
+    'checksPassed',
+    'checksFailed',
+    'timedOut',
+  ]),
+})
+
+export type PullRequestReport = typeof PullRequestReport.Type
+
+export const WatchReport = Schema.Struct({
+  result: WatchResult,
+  output: Schema.String,
+  pullRequest: Schema.optionalKey(PullRequestReport),
+})
 
 export type WatchReport = typeof WatchReport.Type
 

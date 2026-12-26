@@ -154,8 +154,19 @@ const supersedes = (run: CheckRun, previous: CheckRun) => {
   return skipped === (previous.check.state === 'Skipped') ? run.at >= previous.at : !skipped
 }
 
-const contextsOf = (node: PullRequestRecord) =>
-  node.commits.nodes[0]?.commit.statusCheckRollup?.contexts
+const contextsOf = ({ commits, headRefOid }: PullRequestRecord) => {
+  const commit = commits.nodes[0]?.commit
+
+  return commit?.oid === undefined || commit.oid === headRefOid
+    ? commit?.statusCheckRollup?.contexts
+    : undefined
+}
+
+const dequeued = ({ timelineItems }: PullRequestRecord): Pick<PullRequest, 'dequeuedAt'> => {
+  const removal = timelineItems?.nodes[0]
+
+  return removal ? { dequeuedAt: DateTime.toEpochMillis(removal.createdAt) } : {}
+}
 
 const checkRunsOf = (node: PullRequestRecord): ReadonlyArray<PullRequestCheck> => {
   const latest = new Map<string, CheckRun>()
@@ -287,6 +298,7 @@ export const pullRequestOf = (
   ...(node.state === 'MERGED' &&
     node.mergedAt && { mergedAt: DateTime.toEpochMillis(node.mergedAt) }),
   queue: node.isInMergeQueue ? { position: node.mergeQueueEntry?.position ?? null } : null,
+  ...dequeued(node),
   canMerge: repository.canMerge,
   methods: repository.methods,
 })

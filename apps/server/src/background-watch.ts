@@ -27,7 +27,7 @@ const subscribeWatches = (
     }
   })
 
-const summaryFields = Struct.keys(CommandSummary.fields)
+const summaryFields = Struct.keys(Struct.omit(CommandSummary.fields, ['pullRequest']))
 
 export const commandSummary = (command: BackgroundCommand): CommandSummary =>
   Struct.pick(command, summaryFields)

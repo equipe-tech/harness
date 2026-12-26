@@ -20,6 +20,7 @@ import { foldFinished } from '../finished-fold.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { BackgroundLogView } from './BackgroundLogView.ts'
+import { gitHubLink } from './GitHubLink.ts'
 import type { WorkerActions } from './Workers.ts'
 
 type ListView = {
@@ -60,9 +61,31 @@ const deleteButton = <M>(
     .children(icon(h, 'trash'))
 }
 
+const watchedPullRequest = <M>(
+  h: Html.H<M>,
+  place: 'tray' | 'overview' | 'detail',
+  thread: ThreadId,
+  { id, pullRequest }: CommandSummary,
+) => {
+  if (pullRequest === undefined) {
+    return undefined
+  }
+
+  const { owner, name, number } = pullRequest
+  const url = `https://github.com/${owner}/${name}/pull/${number}`
+
+  return gitHubLink(h, `${place}-pull-request-${id}`, {
+    thread,
+    text: `#${number}`,
+    source: { _tag: 'Url', url },
+  })
+}
+
+type RowsView = ListView & { readonly place: 'tray' | 'overview' }
+
 const commandRow = <M>(
   h: Html.H<M>,
-  view: ListView,
+  view: RowsView,
   command: CommandSummary,
   actions: WorkerActions<M>,
 ) => {
@@ -80,6 +103,7 @@ const commandRow = <M>(
         time: commandTime(command, view.now),
         open: actions.openedCommand(targetOf(command)),
       }),
+      watchedPullRequest(h, view.place, list.id, command),
       deleteButton(h, view, command, actions),
     ),
     removalState(list, command) === 'Failed' &&
@@ -92,7 +116,7 @@ const commandRow = <M>(
 
 const commandRows = <M>(
   h: Html.H<M>,
-  view: ListView,
+  view: RowsView,
   rows: ReadonlyArray<CommandSummary>,
   actions: WorkerActions<M>,
 ) =>
@@ -118,7 +142,7 @@ export const commandTray = <M>(
         label: 'Hide background commands',
         action: actions.toggledCommands,
       }),
-      commandRows(h, view, commands, actions),
+      commandRows(h, { ...view, place: 'tray' }, commands, actions),
     )
 
 export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: WorkerActions<M>) => {
@@ -157,7 +181,7 @@ export const commandOverview = <M>(h: Html.H<M>, view: ListView, actions: Worker
       .attr('aria-label', 'Background commands')
       .children(
         overviewHeading(h, 'Commands', rows.length),
-        commandRows(h, view, shown, actions),
+        commandRows(h, { ...view, place: 'overview' }, shown, actions),
         finishedToggle(h, folded, expanded, actions.toggledFinished('Commands')),
       )
   )
@@ -192,6 +216,8 @@ export const commandDetail = <M>(
           ]
             .filter(Boolean)
             .join(' · '),
+          ' ',
+          watchedPullRequest(h, 'detail', id, command),
         ),
       BackgroundLogView(h, {
         key: `log-${id}-${command.id}-${command.startedAt}`,
