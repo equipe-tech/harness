@@ -29,7 +29,9 @@ beforeAll(async () => {
     test('failed browser test', async () => {
       const page = await open()
       await page.navigate('chrome://version/')
-      await waitFor(page, 'document.getElementById("profile_path").textContent')
+      if (!(await waitFor(page, 'document.getElementById("profile_path")?.textContent'))) {
+        throw new Error('Chrome did not show its profile path')
+      }
       const path = await page.evaluate('document.getElementById("profile_path").textContent')
       await Bun.write(${JSON.stringify(marker)}, dirname(await realpath(path)))
       throw new Error('intentional failure')

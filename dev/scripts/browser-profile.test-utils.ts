@@ -18,15 +18,24 @@ export const browserLaunch = () => {
   return { dataStore: { directory }, path: launcher }
 }
 
+const matchesBrowser = async (command: ReadonlyArray<string>, profile: string) => {
+  const literal = profile.replaceAll(/[\\^$.*+?()[\]{}|]/gu, String.raw`\$&`)
+  const pattern = `user-data-dir=${literal}( |$)`
+
+  const code = await Bun.spawn([...command, '-f', pattern], { stdout: 'ignore' }).exited
+
+  if (code > 1) {
+    throw new Error(`${command.join(' ')} failed with exit code ${code}`)
+  }
+
+  return code === 0
+}
+
 const stopBrowser = async (profile: string) => {
   Bun.WebView.closeAll()
 
-  let running = true
-
-  while (running) {
-    const { exited } = Bun.spawn(['pkill', '-KILL', '-f', profile])
-
-    running = (await exited) === 0
+  while (await matchesBrowser(['pgrep'], profile)) {
+    await matchesBrowser(['pkill', '-KILL'], profile)
   }
 }
 
@@ -42,4 +51,4 @@ afterAll(async () => {
 
     directory = undefined
   }
-})
+}, 20_000)
