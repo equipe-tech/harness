@@ -2,7 +2,7 @@ import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { CellDelivery, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
 import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
-import type { Schema } from 'effect'
+import type { Schema, Semaphore } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
 import { captureOutput } from './retained-output.ts'
@@ -66,6 +66,9 @@ type ToolRun = {
   readonly cancel: Deferred.Deferred<void>
 }
 
+const interrupted = (tool: Tool, stop: Deferred.Deferred<void>) =>
+  tool.yieldOnStop && Deferred.isDoneUnsafe(stop)
+
 const withToolLock = <A, E>(
   mode: ToolLockMode,
   lock: TxReentrantLock.TxReentrantLock,
@@ -113,6 +116,10 @@ export const makeToolPipeline = (
         _tag: 'Failed',
         message: unavailable?.(call.name) ?? `Unknown tool: ${call.name}`,
       } satisfies ToolOutcome
+    }
+
+    if (!identity.nested && interrupted(tool.value, stop)) {
+      return cancelled
     }
 
     const stopReason = () =>
@@ -322,6 +329,7 @@ export const makeToolPipeline = (
     responseId: ResponseId,
     project: ToolOutcomeProjection,
     stop: Deferred.Deferred<void>,
+    gate: Semaphore.Semaphore,
   ) {
     const { toolCallId, name, arguments: args } = item
     const call = { toolCallId, name, arguments: args }
@@ -329,25 +337,28 @@ export const makeToolPipeline = (
     const tool = Option.getOrUndefined(registry.get(name))
     const prepared = tool?.prepare.immediate?.(args)
 
-    if (
-      prepared &&
-      Option.isSome(prepared) &&
-      prepared.value.lockMode === 'none' &&
-      !Deferred.isDoneUnsafe(run.cancel)
-    ) {
-      const saved = yield* store.appendBatch(threadId, [
-        closed,
-        { _tag: 'ToolCallStarted', runId: run.id, toolCallId },
-      ])
+    if (tool && prepared && Option.isSome(prepared) && prepared.value.lockMode === 'none') {
+      const saved = yield* gate.withPermit(
+        Effect.suspend(() =>
+          Deferred.isDoneUnsafe(run.cancel) || interrupted(tool, stop)
+            ? Effect.succeed(undefined)
+            : store.appendBatch(threadId, [
+                closed,
+                { _tag: 'ToolCallStarted', runId: run.id, toolCallId },
+              ]),
+        ),
+      )
 
-      if (saved.length !== 2) {
-        return yield* new ThreadStoreError({
-          operation: 'append',
-          cause: 'Incomplete tool opening',
-        })
+      if (saved !== undefined) {
+        if (saved.length !== 2) {
+          return yield* new ThreadStoreError({
+            operation: 'append',
+            cause: 'Incomplete tool opening',
+          })
+        }
+
+        return dispatch(threadId, run, call, project, stop, prepared.value)
       }
-
-      return dispatch(threadId, run, call, project, stop, prepared.value)
     }
 
     yield* store.append(threadId, closed)

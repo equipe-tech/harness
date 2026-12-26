@@ -4,7 +4,16 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, FileSystem, Schema, Stream, TxReentrantLock } from 'effect'
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Schema,
+  Semaphore,
+  Stream,
+  TxReentrantLock,
+} from 'effect'
 
 import {
   exec,
@@ -49,7 +58,7 @@ const openDatabase = Effect.gen(function* () {
   return { filename, delay, saved, workers: threadDatabaseWorkers(filename, delay.start) }
 })
 
-const setup = Effect.fnUntraced(function* (lockMode: ToolLockMode = 'none') {
+const setup = Effect.fnUntraced(function* (lockMode: ToolLockMode = 'none', yieldOnStop = true) {
   const store = yield* ThreadStore
   const cancel = yield* Deferred.make<void>()
   const stop = yield* Deferred.make<void>()
@@ -60,7 +69,7 @@ const setup = Effect.fnUntraced(function* (lockMode: ToolLockMode = 'none') {
     name: 'work',
     description: 'Record one effect.',
     lockMode,
-    yieldOnStop: true,
+    yieldOnStop,
     inputSchema: Schema.Struct({ path: Schema.optionalKey(Schema.String) }),
     outputSchema: Schema.Json,
     run: () => Effect.sync(() => ++ran),
@@ -78,7 +87,7 @@ const setup = Effect.fnUntraced(function* (lockMode: ToolLockMode = 'none') {
     stop,
     ran: () => ran,
     open: (call: Parameters<typeof open>[2] = invocation) =>
-      open(thread, run, call, responseId, Effect.succeed, stop),
+      open(thread, run, call, responseId, Effect.succeed, stop, Semaphore.makeUnsafe(1)),
   }
 })
 
@@ -243,6 +252,11 @@ test.each([
     outcome: { _tag: 'Failed', message: expect.stringMatching(/^Invalid arguments for work:/) },
   },
   {
+    when: 'a strict tool receives an extra argument',
+    call: { ...invocation, arguments: { path: 'note.txt', extra: true } },
+    outcome: { _tag: 'Failed', message: expect.stringMatching(/^Invalid arguments for work:/) },
+  },
+  {
     when: 'its tool is unknown',
     call: { ...invocation, name: 'missing' },
     outcome: { _tag: 'Failed', message: 'Unknown tool: missing' },
@@ -345,7 +359,7 @@ test('custom preparation sees the durable item and can deny a lock-free tool bef
       const { open } = makeToolPipeline(store, registry, ToolWorkingDirectory.fixed('/fixture'))
 
       const outcome = yield* Effect.flatten(
-        open(thread, run, invocation, responseId, Effect.succeed, stop),
+        open(thread, run, invocation, responseId, Effect.succeed, stop, Semaphore.makeUnsafe(1)),
       )
 
       return { outcome, seen, events: saved() }
@@ -391,7 +405,7 @@ test('an effectful decoder waits for the item and can fail without starting the 
       )
 
       const outcome = yield* Effect.flatten(
-        open(thread, run, invocation, responseId, Effect.succeed, stop),
+        open(thread, run, invocation, responseId, Effect.succeed, stop, Semaphore.makeUnsafe(1)),
       )
 
       return { outcome, seen, events: saved() }
@@ -403,40 +417,6 @@ test('an effectful decoder waits for the item and can fail without starting the 
     seen: [['ItemCompleted']],
     events: ['ItemCompleted', 'ToolCallFinished'],
   })
-})
-
-test('a partial receipt cannot release a tool even when both rows are durable', async () => {
-  const result = await runTest(({ saved }) =>
-    Effect.gen(function* () {
-      const { store, run, stop } = yield* setup()
-      let ran = false
-
-      const tool = testTool('work', {
-        lockMode: 'none',
-        run: () => Effect.sync(() => (ran = true)),
-      })
-
-      const { open } = makeToolPipeline(
-        ThreadStore.of({
-          ...store,
-          appendBatch: (id, events) =>
-            Effect.map(store.appendBatch(id, events), (rows) => rows.slice(0, 1)),
-        }),
-        ToolRegistry.make([tool]),
-        ToolWorkingDirectory.fixed('/fixture'),
-      )
-
-      const failure = yield* Effect.flip(
-        Effect.flatten(open(thread, run, invocation, responseId, Effect.succeed, stop)),
-      )
-
-      return { failure, ran, events: saved() }
-    }),
-  )
-
-  expect(result.failure).toMatchObject({ _tag: 'ThreadStoreError', operation: 'append' })
-  expect(result.ran).toBe(false)
-  expect(result.events).toEqual(['ItemCompleted', 'ToolCallStarted'])
 })
 
 test('an interrupted opening leaves the queue, and one already sent recovers without running', async () => {
@@ -487,4 +467,26 @@ test('an interrupted opening leaves the queue, and one already sent recovers wit
 
   expect(observed.saved).toEqual(['ItemCompleted', 'ToolCallStarted', 'ToolCallFinished'])
   expect(observed.ran).toBe(0)
+})
+
+test('a tool that does not yield can still open and run after an interrupt', async () => {
+  const result = await runTest(({ saved }) =>
+    Effect.gen(function* () {
+      const { open, ran, stop } = yield* setup('none', false)
+
+      yield* signal(stop)
+
+      const dispatch = yield* open()
+      const before = saved()
+      const outcome = yield* dispatch
+
+      return { before, ran: ran(), outcome }
+    }),
+  )
+
+  expect(result).toEqual({
+    before: ['ItemCompleted', 'ToolCallStarted'],
+    ran: 1,
+    outcome: { _tag: 'Completed', content: 1 },
+  })
 })

@@ -232,63 +232,80 @@ test('publishes a closed exec and its start together before a nested patch can r
     }),
   ))
 
-test('a call that closes behind a committed cancellation never gets a start', () =>
-  run(
-    Effect.gen(function* () {
-      const reply = yield* delayedReply
-      const { start } = yield* environment(reply)
-      const id = ThreadId.make('cancelling')
-      const ready = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-      const sent = yield* Deferred.make<void>()
+test.each([
+  { action: 'cancel', event: 'RunCancelled', tail: [] },
+  {
+    action: 'interrupt',
+    event: 'InputQueued',
+    tail: [{ _tag: 'InputAccepted' }, { _tag: 'ResponseEnded' }, { _tag: 'RunEnded' }],
+  },
+] as const)(
+  'a call closing behind a committed $action never gets a start',
+  ({ action, event, tail }) =>
+    run(
+      Effect.gen(function* () {
+        const reply = yield* delayedReply
+        const { start } = yield* environment(reply)
+        const id = ThreadId.make('cancelling')
+        const ready = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        const sent = yield* Deferred.make<void>()
 
-      const provider = scriptedProvider([
-        () =>
-          Stream.fromEffect(
-            Effect.gen(function* () {
-              yield* Deferred.succeed(ready, undefined)
+        const provider = scriptedProvider([
+          () =>
+            Stream.fromEffect(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(ready, undefined)
 
-              yield* Deferred.await(release)
+                yield* Deferred.await(release)
 
-              yield* Deferred.succeed(sent, undefined)
+                yield* Deferred.succeed(sent, undefined)
 
-              return exec('late', 'text(42)')
-            }),
-          ),
-      ])
+                return exec('late', 'text(42)')
+              }),
+            ),
+          stop,
+        ])
 
-      const context = yield* start(() => undefined, provider.layer)
-      const loop = Context.get(context, AgentLoop)
-      const store = Context.get(context, ThreadStore)
+        const context = yield* start(() => undefined, provider.layer)
+        const loop = Context.get(context, AgentLoop)
+        const store = Context.get(context, ThreadStore)
 
-      yield* loop.submit(id, 'Compute.', 'Interrupt')
+        yield* loop.submit(id, 'Compute.', 'Interrupt')
 
-      const running = yield* Effect.forkChild(loop.run(id))
+        const running = yield* Effect.forkChild(loop.run(id))
 
-      yield* Deferred.await(ready)
+        yield* Deferred.await(ready)
 
-      reply.hold('Append')
+        reply.hold('Append')
 
-      const cancelling = yield* Effect.forkChild(loop.cancel(id))
-      const cancelled = yield* reply.next
+        const cancelling = yield* Effect.forkChild(
+          action === 'cancel'
+            ? loop.cancel(id)
+            : Effect.asVoid(loop.submit(id, 'Change.', 'Interrupt')),
+        )
 
-      yield* Deferred.succeed(release, undefined)
+        const cancelled = yield* reply.next
 
-      yield* Deferred.await(sent).pipe(Effect.ensuring(Effect.sync(cancelled)))
+        yield* Deferred.succeed(release, undefined)
 
-      yield* Fiber.join(cancelling)
+        yield* Deferred.await(sent).pipe(Effect.ensuring(Effect.sync(cancelled)))
 
-      yield* Fiber.join(running)
+        yield* Fiber.join(cancelling)
 
-      expect(yield* store.read(id)).toMatchObject([
-        { _tag: 'InputQueued' },
-        { _tag: 'InputAccepted' },
-        { _tag: 'RunCancelled' },
-        { _tag: 'ItemCompleted', item: { toolCallId: 'late' } },
-        { _tag: 'ToolCallFinished', toolCallId: 'late', outcome: { _tag: 'Cancelled' } },
-      ])
-    }),
-  ))
+        yield* Fiber.join(running)
+
+        expect(yield* store.read(id)).toMatchObject([
+          { _tag: 'InputQueued' },
+          { _tag: 'InputAccepted' },
+          { _tag: event },
+          { _tag: 'ItemCompleted', item: { toolCallId: 'late' } },
+          { _tag: 'ToolCallFinished', toolCallId: 'late', outcome: { _tag: 'Cancelled' } },
+          ...tail,
+        ])
+      }),
+    ),
+)
 
 test('a lost exec reply publishes neither event and recovery retires the call without dispatch', () =>
   run(

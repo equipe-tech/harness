@@ -167,9 +167,7 @@ export const makeResponseRunner = (
         return Option.none<ToolFiber>()
       }
 
-      const execution = yield* gate.withPermit(
-        openCall(threadId, run, item, responseId, project, stop),
-      )
+      const execution = yield* openCall(threadId, run, item, responseId, project, stop, gate)
 
       run.callIds.add(toolCallId)
 
