@@ -4,11 +4,18 @@ import { String as Str } from 'effect'
 import { threadStatusLabel } from '#components/ThreadStatus'
 
 import { counted } from './count-label.ts'
-import { activityAge } from './thread-summary.ts'
+import { activityAge, waitText } from './thread-summary.ts'
 
-const runningDetail = ({ starting, runStartedAt }: ThreadSummary, now: number | null) => {
+const runningDetail = (thread: ThreadSummary, now: number | null) => {
+  const { starting, runStartedAt } = thread
+  const wait = waitText(thread)
+
   if (starting) {
     return 'Starting'
+  }
+
+  if (wait !== undefined) {
+    return wait
   }
 
   return typeof runStartedAt === 'number' && now !== null

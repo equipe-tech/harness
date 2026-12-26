@@ -143,7 +143,7 @@ export const runIsObserved = (
 
 type ThreadStatus = Pick<
   ThreadDetail,
-  'status' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
+  'status' | 'waitingFor' | 'runId' | 'runStartedAt' | 'failure' | 'pendingQuestion'
 > &
   Required<Pick<ThreadDetail, 'alert'>>
 
@@ -205,16 +205,26 @@ export const settledThreadStatus = (
   completedSequence: number | null,
   readSequence: number,
   runStartedAt: number | null,
-): ThreadStatus => ({
-  status: completedSequence !== null && completedSequence > readSequence ? 'Done' : 'Idle',
-  alert: completedSequence === null ? null : { kind: 'Done', sequence: completedSequence },
-  runStartedAt,
-})
+  waitingFor?: ThreadStatus['waitingFor'] | null,
+): ThreadStatus => {
+  if (completedSequence === null) {
+    return { status: 'Idle', alert: null, runStartedAt }
+  }
+
+  return waitingFor
+    ? { status: 'Running', alert: null, runStartedAt, waitingFor }
+    : {
+        status: completedSequence > readSequence ? 'Done' : 'Idle',
+        alert: { kind: 'Done', sequence: completedSequence },
+        runStartedAt,
+      }
+}
 
 export const projectThreadStatus = (
   events: ReadonlyArray<ThreadEvent>,
   readSequence: number,
   live: boolean | null,
+  waitingFor?: ThreadStatus['waitingFor'] | null,
 ): ThreadStatus => {
   const run = projectThreadRun(events)
   const { runId, lastRunId, completedSequence, failure } = run
@@ -252,5 +262,5 @@ export const projectThreadStatus = (
     return failedStatus(events, runStartedAt, failure)
   }
 
-  return settledThreadStatus(completedSequence ?? null, readSequence, runStartedAt)
+  return settledThreadStatus(completedSequence ?? null, readSequence, runStartedAt, waitingFor)
 }

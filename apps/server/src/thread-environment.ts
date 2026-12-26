@@ -13,6 +13,7 @@ import {
 import type { RuntimeLoop, SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { resolveStoredModelSettings } from '@harness/thread-runtime/thread-settings'
 import { CommandSessions } from '@harness/tools/command-sessions'
+import { ThreadWatches } from '@harness/tools/watch-tool'
 import {
   Context,
   Duration,
@@ -30,6 +31,8 @@ import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
 import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
+import { makeThreadWatches } from './thread-watches.ts'
+import type { WatchHost } from './thread-watches.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -37,6 +40,7 @@ export const makeThreadEnvironment = <E>(
   database: string,
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   observe: RunObserver['Service'],
+  watchHost: WatchHost,
   home: string,
   runtimeLoop?: RuntimeLoop,
   catalog = threadCatalogLayer(database),
@@ -47,14 +51,14 @@ export const makeThreadEnvironment = <E>(
     const { checkout, reserveCommand } = makeCheckoutAccess(fs)
     const remoteCommands = makeRemoteCommands()
 
-    const commands = CommandSessions.layerWithEnvironment(undefined, (cwd, { cmd, threadId }) =>
+    const commands = CommandSessions.layerWithEnvironment(undefined, (cwd, command) =>
       Effect.map(reserveCommand(cwd), (release) => () => {
         release()
 
-        const reach = remoteReach(cmd)
+        const reach = command && remoteReach(command.cmd)
 
-        if (reach !== undefined) {
-          remoteCommands.ended({ thread: threadId, cwd, reach })
+        if (command && reach) {
+          remoteCommands.ended({ thread: command.threadId, cwd, reach })
         }
       }),
     )
@@ -62,6 +66,7 @@ export const makeThreadEnvironment = <E>(
     const tools = yield* Layer.build(workToolServices(database, commands))
     const sessions = Context.get(tools, CommandSessions)
     const worker = Context.add(tools, RunObserver, observe)
+    const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
     const delegates = Context.merge(
@@ -71,9 +76,9 @@ export const makeThreadEnvironment = <E>(
       ),
     )
 
-    const coordinator = coordination
-      ? Context.add(delegates, ThreadCoordination, coordination)
-      : delegates
+    const waits = Context.add(delegates, ThreadWatches, watches.service)
+
+    const coordinator = coordination ? Context.add(waits, ThreadCoordination, coordination) : waits
 
     const build = yield* makeThreadRuntime(database, runtimeLoop)
 
@@ -127,12 +132,16 @@ export const makeThreadEnvironment = <E>(
     return {
       checkout,
       background: sessions.background,
+      watches,
       remoteCommands,
       workingDirectory,
       runtime,
       taskWorktrees,
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
-        Effect.forEach(ids, sessions.closeThread, { discard: true }),
+        Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(
+          Effect.andThen(watches.restart(ids)),
+          Effect.andThen(Effect.sync(() => ids.forEach(watchHost.settled))),
+        ),
     }
   })

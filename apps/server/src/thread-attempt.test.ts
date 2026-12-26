@@ -33,6 +33,7 @@ test('a continuation repairs lost journal coverage before acquiring its claim on
           database,
           () => scriptedProvider([]).layer,
           () => undefined,
+          { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
           directory,
         )
 

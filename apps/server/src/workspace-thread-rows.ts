@@ -50,6 +50,7 @@ const ActiveEventRow = Schema.Struct({
   id: ThreadId,
   derivedTitle: Schema.NullOr(Schema.String),
   lifecycle: ThreadRow.fields.lifecycle,
+  waits: ThreadRow.fields.waits,
   ...activityFields,
 })
 
@@ -76,7 +77,8 @@ const threadQueries = (
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
     t.read_sequence AS readSequence, t.coordinator, t.archived_at AS archivedAt,
-    t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle
+    t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
+    ${columns.waits} AS waits
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
@@ -146,7 +148,8 @@ const threadQueries = (
         ORDER BY ${project}, t.id`,
   })
 
-  const eventActivity = sql`t.id, ${derivedTitle} AS derivedTitle, ${columns.lifecycle} AS lifecycle, ${activity}`
+  const eventActivity = sql`t.id, ${derivedTitle} AS derivedTitle, ${columns.lifecycle} AS lifecycle,
+    ${columns.waits} AS waits, ${activity}`
 
   const listByIds = SqlSchema.findAll({
     Request: Schema.Array(ThreadId),
@@ -201,7 +204,7 @@ const threadQueries = (
     execute: (ids) =>
       sql`SELECT t.id, ${lastSequence} AS sequence, t.read_sequence AS readSequence, t.cwd, t.model, t.thinking,
         t.speed, t.account, t.archived_at AS archivedAt,
-        ${columns.resume} AS resume,
+        ${columns.resume} AS resume, ${columns.waits} AS waits,
         t.title AS savedTitle, t.pinned_at AS pinnedAt,
         ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
         ${projectName} AS projectName

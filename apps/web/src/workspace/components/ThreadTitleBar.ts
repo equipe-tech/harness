@@ -5,6 +5,7 @@ import type { Html } from 'effect/ui/html'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { hasOpenRun, waitText } from '../thread-summary.ts'
 import { titlePullRequest } from './PullRequestMark.ts'
 import { ThreadUsage } from './ThreadUsage.ts'
 
@@ -31,7 +32,7 @@ const usage = <M>(h: Html.H<M>, detail: ThreadDetail | undefined) => {
     props: {
       ...(detail.runUsage && { runUsage: detail.runUsage }),
       meters: detail.meters ?? {},
-      running: detail.status === 'Running' || detail.status === 'Waiting',
+      running: hasOpenRun(detail),
     },
   })
 }
@@ -52,17 +53,19 @@ const heading = <M>(h: Html.H<M>, { title, summary, detail, arrived = false }: T
 
 export const threadTitleBar = <M>(h: Html.H<M>, bar: TitleBar<M>) => {
   const { summary, detail, pullRequest } = bar
-  const status = detail?.status ?? summary?.status
+  const shown = detail ?? summary
   const where = location(summary, detail)
 
   return [
-    status &&
+    shown &&
       h.span
         .class('title-status')
         .attr('role', 'status')
         .children(
-          threadStatus(h, status),
-          h.span.class('visually-hidden').children(threadStatusLabel[status]),
+          threadStatus(h, shown.status),
+          h.span
+            .class('visually-hidden')
+            .children(waitText(shown) ?? threadStatusLabel[shown.status]),
         ),
     h.div
       .class('title-text')

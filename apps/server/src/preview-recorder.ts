@@ -10,7 +10,7 @@ import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { PendingQuestion, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Schema } from 'effect'
 
-import { backgroundClosure } from './background-completions.ts'
+import { backgroundClosure } from './completion-batch.ts'
 
 const completed: ToolOutcome = { _tag: 'Completed', content: '' }
 

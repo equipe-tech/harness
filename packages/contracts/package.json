@@ -31,6 +31,7 @@
     "./thread-lifecycle": "./src/thread-lifecycle.ts",
     "./thread-event": "./src/thread-event.ts",
     "./thread-settings": "./src/thread-settings.ts",
+    "./thread-watch": "./src/thread-watch.ts",
     "./timeline-patch": "./src/timeline-patch.ts",
     "./turn-item": "./src/turn-item.ts",
     "./worker-profile": "./src/worker-profile.ts",

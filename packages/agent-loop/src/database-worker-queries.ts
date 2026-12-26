@@ -4,6 +4,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Schema } from 'effect'
 
+import { heldWaitsSql } from './background-waits.ts'
 import { workspaceListRow } from './database-protocol.ts'
 import type {
   TaskProgressRow,
@@ -31,6 +32,7 @@ type WorkspaceTables = {
   readonly events: boolean
   readonly workspaceState: boolean
   readonly journal: boolean
+  readonly waits: boolean
 }
 
 type WorkspaceCache = {
@@ -92,7 +94,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
 
   const rows = db
     .query<{ readonly name: string }, []>(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state')
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state', 'background_waits')
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'`,
@@ -104,6 +106,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
   return {
     events: names.has('thread_events'),
     journal: names.has('journal'),
+    waits: names.has('background_waits'),
     workspaceState:
       names.has('thread_workspace_state') &&
       workspaceStateTriggers.every((trigger) => names.has(trigger)),
@@ -129,7 +132,7 @@ const stateColumnsSql = (events: boolean) =>
 
 const project = 'COALESCE(t.project, t.cwd)'
 
-const buildThreadsSql = (events: boolean) => `
+const buildThreadsSql = ({ events, waits }: WorkspaceTables) => `
   WITH t AS MATERIALIZED (
     SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
       pinned_at, thread_group, lifecycle
@@ -142,7 +145,7 @@ const buildThreadsSql = (events: boolean) => `
     t.id, t.cwd, ${project} AS project, p.name AS projectName, t.model, t.thinking,
     t.read_sequence AS readSequence, t.coordinator AS coordinator,
     t.archived_at AS archivedAt, t.pinned_at AS pinnedAt, t.thread_group AS threadGroup,
-    t.lifecycle AS lifecycle,
+    t.lifecycle AS lifecycle, ${waits ? heldWaitsSql('t.id') : 'NULL'} AS waits,
     ${stateColumnsSql(events)}
   FROM t
   LEFT JOIN projects p ON p.path = ${project}
@@ -168,7 +171,7 @@ const resolveWorkspaceCache = (db: Database, cache: WorkerQueryCache): Workspace
     schemaVersion: version,
     utf8: usesUtf8(db),
     tables,
-    threadsSql: buildThreadsSql(tables.events),
+    threadsSql: buildThreadsSql(tables),
   }
 
   return cache.workspace

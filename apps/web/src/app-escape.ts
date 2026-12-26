@@ -9,6 +9,7 @@ import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { isRunning } from './workspace/thread-summary.ts'
 import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts'
 
 const showsPullRequestMenu = ({ pullRequests, selected, workerPanel }: AppModel) =>
@@ -48,7 +49,7 @@ const openLayers = (model: AppModel) => [
 ]
 
 const runsOnScreen = (model: AppModel, thread: ThreadDetail) =>
-  thread.status === 'Running' &&
+  isRunning(thread) &&
   !coversThread(model) &&
   !coversCoordinator(model.workerPanel, model.overlaidPanel)
 

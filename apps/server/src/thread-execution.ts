@@ -76,6 +76,8 @@ import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
+import { verifyCheckout } from './thread-watches.ts'
+import type { WatchList } from './thread-watches.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
@@ -84,6 +86,7 @@ export class ThreadExecution extends Context.Service<
     AgentDelivery & {
       readonly changes: ThreadChanges
       readonly background?: CommandSessions['Service']['background']
+      readonly watches?: WatchList
       readonly remoteCommands: RemoteCommands
       readonly checkout: CheckoutAccess
       readonly tail: (id: ThreadId) => ThreadTail | undefined
@@ -182,12 +185,19 @@ export const threadExecutionLayer = <E>(
         changes.publish(id, 'Durable')
 
         completions.wake(id)
+
+        environment.watches.released(id)
       }
 
       const environment = yield* makeThreadEnvironment(
         database,
         providers,
         observe,
+        {
+          settled: (id) => completions.recover(id),
+          changed: (id) => changes.publish(id, 'Durable'),
+          verify: (id) => (recovery ? verifyCheckout(database, recovery, id) : Effect.void),
+        },
         home,
         runtimeLoop,
         openCatalog,
@@ -348,8 +358,14 @@ export const threadExecutionLayer = <E>(
         authority,
         owned: agentBusy,
         submit,
+        withdraw: (id, inputId) =>
+          withdrawInput(id, inputId).pipe(
+            Effect.tap(() => Effect.sync(() => changes.publish(id, 'Durable'))),
+          ),
         changes,
       })
+
+      yield* Effect.forkIn(environment.watches.resume, scope)
 
       const tasks = yield* makeDelegatedTasks(
         database,
@@ -407,6 +423,7 @@ export const threadExecutionLayer = <E>(
         ...threadAttachments(database, fs),
         checkout: environment.checkout,
         background: environment.background,
+        watches: environment.watches,
         remoteCommands: environment.remoteCommands,
         changes,
         tail: outputs.tail,

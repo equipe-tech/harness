@@ -24,6 +24,7 @@ const heldThread = Effect.gen(function* () {
     authority: yield* makeThreadAuthority,
     owned: () => owned,
     submit: ({ id: thread }) => Queue.offer(resumed, thread).pipe(Effect.asVoid),
+    withdraw: () => Effect.void,
     changes: makeThreadChanges(),
   })
 

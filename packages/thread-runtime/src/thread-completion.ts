@@ -1,3 +1,4 @@
+import { holdsThread } from '@harness/agent-loop/background-waits'
 import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
 import {
   deliverySettlement,
@@ -125,6 +126,10 @@ export const checkCompletion = Effect.fnUntraced(function* (
 
   if (protectResults && (run.failure || (run.completedSequence ?? 0) > readSequence)) {
     return yield* new WorkspaceError({ reason: 'Busy' })
+  }
+
+  if (protectResults && (yield* sql`SELECT 1 WHERE ${holdsThread(sql, sql`${id}`)}`).length) {
+    return yield* openRun()
   }
 
   const settled = sql`(

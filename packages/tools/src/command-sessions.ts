@@ -20,6 +20,8 @@ import {
 
 import { makeBackgroundCommands } from './background-commands.ts'
 import type { BackgroundCommands, BackgroundStart } from './background-commands.ts'
+import { runCheck } from './command-check.ts'
+import type { CheckOptions, CheckResult } from './command-check.ts'
 import { CommandOutput } from './command-output.ts'
 import { traceCommandProcess } from './command-process-span.ts'
 import type { RecordLaunch } from './command-process-span.ts'
@@ -101,6 +103,11 @@ export class CommandSessions extends Context.Service<
       context: ToolContext,
       stop?: ToolStop,
     ) => Effect.Effect<CommandResult, ToolFailure | ToolStopped>
+    readonly check: (
+      command: string,
+      directory: string,
+      options?: CheckOptions,
+    ) => Effect.Effect<CheckResult, ToolFailure>
     readonly sessionIds: (thread: ThreadId) => Effect.Effect<ReadonlySet<number>>
     readonly withIdleCheckout: <A, E>(
       path: string,
@@ -113,7 +120,7 @@ export class CommandSessions extends Context.Service<
     environment = process.env,
     reserveDirectory?: (
       cwd: string,
-      command: { readonly cmd: string; readonly threadId: ThreadId },
+      command?: { readonly cmd: string; readonly threadId: ThreadId },
     ) => Effect.Effect<() => void, ToolFailure>,
   ) =>
     Layer.effect(
@@ -210,6 +217,36 @@ export class CommandSessions extends Context.Service<
         yield* Effect.addFinalizer(() =>
           Effect.forEach(byThread.keys(), closeThread, { concurrency: 'unbounded', discard: true }),
         )
+
+        const check = Effect.fnUntraced(function* (
+          command: string,
+          directory: string,
+          { syntaxOnly = false, verify = Effect.void }: CheckOptions = {},
+        ) {
+          const cwd = yield* workingDirectory(directory)
+
+          if (reserveDirectory) {
+            yield* Effect.acquireRelease(reserveDirectory(cwd), (release) => Effect.sync(release))
+          }
+
+          yield* verify
+
+          const gate = yield* RcMap.get(launches, cwd)
+
+          return yield* runCheck(
+            (append) =>
+              Result.map(
+                launchCommand({ cmd: command, cwd, syntaxOnly, ripgrepDirectory, env }, append),
+                (process) => {
+                  running.set(process, cwd)
+
+                  return process
+                },
+              ),
+            (process) => running.delete(process),
+            gate,
+          )
+        }, Effect.scoped)
 
         const forgetEmpty = (threadId: ThreadId, sessions: ThreadSessions) =>
           Effect.sync(() => {
@@ -438,6 +475,7 @@ export class CommandSessions extends Context.Service<
           startBackground,
           exec,
           write,
+          check,
           sessionIds,
           withIdleCheckout,
           closeThread,

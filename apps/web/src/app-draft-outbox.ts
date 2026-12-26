@@ -20,7 +20,7 @@ import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { hasOpenRun, isArchived, isRunning, isWorker } from './workspace/thread-summary.ts'
 import { isReconnecting } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof activeComposer>[0]
@@ -140,11 +140,7 @@ export const sendInput = (input: SubmitThreadInput) => {
 }
 
 const canResume = (row: ThreadSummary) =>
-  !row.starting &&
-  !isWorker(row) &&
-  !isArchived(row) &&
-  row.status !== 'Running' &&
-  row.status !== 'Waiting'
+  !row.starting && !isWorker(row) && !isArchived(row) && !hasOpenRun(row)
 
 const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number) => {
   const { workspace, thread } = queries
@@ -221,7 +217,7 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
     detail !== undefined &&
     !thread.waiting &&
     !isWorker(detail) &&
-    detail.status !== 'Running' &&
+    !isRunning(detail) &&
     echoedInput(detail, draft) === undefined
   )
 }

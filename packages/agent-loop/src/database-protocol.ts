@@ -88,6 +88,7 @@ export type WorkspaceThreadRow = {
   readonly settledKind: string
   readonly completedSequence: number | null
   readonly runStartedAt: number | null
+  readonly waits?: string | null
 }
 
 export const workspaceListRow = (row: WorkspaceThreadRow): WorkspaceThreadRow =>

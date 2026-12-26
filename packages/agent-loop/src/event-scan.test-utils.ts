@@ -24,7 +24,7 @@ export const recordPlans = () => {
 
 export const threadScans = (plan: ReadonlyArray<string>) =>
   plan.filter((step) =>
-    /SEARCH (?!thread_workspace_state )\S+ USING PRIMARY KEY \(thread_id=\?(?: AND sequence<\?)?\)/u.test(
+    /SEARCH (?!thread_workspace_state |background_waits )\S+ USING PRIMARY KEY \(thread_id=\?(?: AND sequence<\?)?\)/u.test(
       step,
     ),
   )

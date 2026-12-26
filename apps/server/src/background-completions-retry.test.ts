@@ -51,6 +51,7 @@ test('delivers an exit and follow-up once after four failed writes without delay
         stored: (thread) => storedThread(database, thread),
         authority: yield* makeThreadAuthority,
         owned: () => false,
+        withdraw: () => Effect.void,
         submit: ({ id: thread }) =>
           Queue.offer(resumed, thread).pipe(
             Effect.andThen(thread === id ? Deferred.await(release) : Effect.void),
@@ -174,6 +175,7 @@ test('retries a busy start with the saved input until the loop accepts it exactl
         stored: (thread) => storedThread(database, thread),
         authority: execution.authority,
         owned: () => false,
+        withdraw: () => Effect.void,
         changes: makeThreadChanges(),
         submit: (request) =>
           Effect.gen(function* () {

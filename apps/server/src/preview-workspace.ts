@@ -121,13 +121,16 @@ const threads = [
   ...pullRequestCases(previewTime).map(({ id, title }) =>
     thread(id, 'pull-request-cases', title, 'Claude', 'Idle', previewTime - 3 * hour),
   ),
-  ...cases.map(({ id, title, status, events, coordinator, project = 'transcript-cases' }) => {
+  ...cases.map((entry) => {
+    const { id, title, status, events, coordinator, project = 'transcript-cases' } = entry
     const { runStartedAt } = projectThreadStatus(events, 0, true)
+    const waitingFor = entry.detail?.waitingFor
 
     return {
       ...thread(id, project, title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
       ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
       ...(runStartedAt !== null && { runStartedAt }),
+      ...(waitingFor && { waitingFor }),
     }
   }),
 ]

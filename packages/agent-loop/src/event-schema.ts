@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { Statement } from 'effect/sql'
 
+import { backgroundWaitsReady, installBackgroundWaits } from './background-waits.ts'
 import { cellStorageReady, installCellStorage } from './cell-persistence.ts'
 import { RequestPolicy } from './database-pool.ts'
 import { historyRevisionCoverage, installHistoryRevisions } from './history-revisions.ts'
@@ -82,6 +83,7 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
     !(yield* workspaceStateReady(reader)) ||
+    !(yield* backgroundWaitsReady(reader)) ||
     !(yield* cellStorageReady(reader)) ||
     !(yield* retainedOutputsReady(reader)) ||
     !(yield* searchStorageReady(reader)) ||
@@ -159,6 +161,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installOpenTaskRuns(sql)
 
       yield* installWorkspaceState(sql)
+
+      yield* installBackgroundWaits(sql)
 
       yield* installCellStorage(sql)
 

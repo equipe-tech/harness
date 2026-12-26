@@ -152,11 +152,11 @@ const makeReader = Effect.fnUntraced(function* (
   const { isLive } = activity
 
   const statusOf = Effect.fnUntraced(function* (
-    { id, readSequence }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence'>,
+    { id, readSequence, waits }: Pick<typeof ThreadRow.Type, 'id' | 'readSequence' | 'waits'>,
     history: ReadonlyArray<ThreadEvent>,
     liveBefore: boolean,
   ) {
-    const status = projectThreadStatus(history, readSequence, liveBefore)
+    const status = projectThreadStatus(history, readSequence, liveBefore, waits)
 
     if (status.runId === undefined || status.status === 'Waiting') {
       return { status, live: liveBefore }
@@ -166,7 +166,8 @@ const makeReader = Effect.fnUntraced(function* (
     const live = liveBefore || liveAfter
 
     return {
-      status: live === liveBefore ? status : projectThreadStatus(history, readSequence, live),
+      status:
+        live === liveBefore ? status : projectThreadStatus(history, readSequence, live, waits),
       live,
     }
   })
@@ -176,7 +177,7 @@ const makeReader = Effect.fnUntraced(function* (
   const summarize = (findActivity: Activity['findActivity']) => (row: Activity['rows'][number]) =>
     Effect.gen(function* () {
       const history = (yield* decodeLifecycle(row.runEvents)).map(toEvent)
-      const saved = projectThreadStatus(history, row.readSequence, false)
+      const saved = projectThreadStatus(history, row.readSequence, false, row.waits)
 
       if (saved.runId === undefined || saved.status === 'Waiting') {
         return toSummary(sources, row, saved)
@@ -299,7 +300,7 @@ const makeReader = Effect.fnUntraced(function* (
           return emptyRevision
         }
 
-        const { id: _, resume, lifecycle, ...saved } = result.row.value
+        const { id: _, resume, lifecycle, waits, ...saved } = result.row.value
 
         const { checkout, quotaFor } = yield* result.view
 
@@ -322,6 +323,7 @@ const makeReader = Effect.fnUntraced(function* (
           ...fields,
           ...usage,
           ...(resume && { resume }),
+          ...(waits && { waits }),
           ...(lifecycle && { lifecycle }),
         }
       }),

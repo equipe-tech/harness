@@ -217,6 +217,28 @@ export const previewBackground = (now: number) => {
       ]),
     ])
 
+  const release = {
+    id: 4015,
+    name: 'Release 2.4 in production',
+    completion: 'resume',
+    status: 'running',
+    startedAt: now - 754_000,
+    watch: true,
+  } as const
+
+  const releaseCheck = 'curl -fs https://example.com/version | grep -qx 2.4.0'
+
+  const watched = sample({ ...release, command: releaseCheck }, [
+    `$ ${releaseCheck}`,
+    `Last check ${new Date(now - 34_000).toISOString()}: exit 1`,
+  ])
+
+  const releasing = record('release', now - 760_000)
+    .input('Release 2.4 and check the invoice page once it is live.')
+    .after(5)
+    .say('The release is on its way. I will check the invoice page when production reports 2.4.')
+    .end()
+
   const project = 'background-commands'
 
   const cases: ReadonlyArray<CommandCase> = [
@@ -259,6 +281,15 @@ export const previewBackground = (now: number) => {
       samples: Stream.make([quiet]),
       events: question.events,
       detail: question.waiting(),
+    },
+    {
+      project,
+      id: 'background-release',
+      title: 'Waiting for a release',
+      status: 'Running',
+      samples: Stream.make([watched]),
+      events: releasing.events,
+      detail: { waitingFor: [release.name] },
     },
     {
       project,

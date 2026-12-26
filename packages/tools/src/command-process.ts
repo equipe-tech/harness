@@ -11,6 +11,7 @@ type CommandLaunch = {
   readonly login?: boolean
   readonly tty?: boolean
   readonly stream_stdin?: boolean
+  readonly syntaxOnly?: boolean
   readonly ripgrepDirectory: string | undefined
   readonly env: NodeJS.ProcessEnv
 }
@@ -64,6 +65,10 @@ const commandArgs = (launch: CommandLaunch) => {
 
   if (!executable) {
     throw new Error(`Shell not found: ${shell}`)
+  }
+
+  if (launch.syntaxOnly) {
+    return [executable, '-nc', cmd]
   }
 
   const args = [executable, login ? '-lc' : '-c']

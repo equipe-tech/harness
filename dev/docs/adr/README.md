@@ -122,6 +122,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0114](0114-scope-thread-authority-to-the-local-server.md) | Scope thread authority to the local server | Accepted |
 | [0115](0115-repeat-the-live-claude-prefix-on-import.md) | Repeat the live Claude prefix when a new process imports the history | Accepted |
 | [0116](0116-show-one-record-and-status-per-pull-request.md) | Show one record and one status per pull request | Accepted |
+| [0117](0117-keep-background-waits-in-the-database.md) | Keep background waits in the database | Accepted |
 
 ## When to write an ADR
 

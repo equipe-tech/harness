@@ -7,6 +7,7 @@ import { ThreadRow } from './workspace-thread-summary.ts'
 
 export const SavedRevision = Schema.Struct({
   resume: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  waits: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sequence: Schema.Natural,
   readSequence: Schema.Natural,
   model: Schema.NullOr(Schema.String),

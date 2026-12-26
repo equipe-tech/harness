@@ -1,3 +1,4 @@
+import { readHeldWaits } from '@harness/agent-loop/background-waits'
 import {
   GroupThreads,
   ListThreads,
@@ -251,9 +252,11 @@ const readProgress = Effect.fnUntraced(function* (
   active: Effect.Effect<boolean>,
   details: boolean,
 ) {
+  const waits = yield* readHeldWaits(sql, id)
+
   if (!details) {
     const events = yield* lifecycle(sql, id)
-    const live = projectThreadStatus(events, readSequence, false)
+    const live = projectThreadStatus(events, readSequence, false, waits)
 
     if (live.runId === undefined || live.status === 'Waiting') {
       return { events, live }
@@ -263,7 +266,10 @@ const readProgress = Effect.fnUntraced(function* (
   const before = yield* active
   const events = yield* progressEvents(sql, source, id)
 
-  return { events, live: projectThreadStatus(events, readSequence, before || (yield* active)) }
+  return {
+    events,
+    live: projectThreadStatus(events, readSequence, before || (yield* active), waits),
+  }
 })
 
 const inspect = Effect.fnUntraced(function* (
@@ -309,6 +315,7 @@ const inspect = Effect.fnUntraced(function* (
     const progress = found.map(({ entry, events, live }) => {
       const state = {
         status: live.status,
+        ...(live.waitingFor && { waitingFor: live.waitingFor }),
         ...(sent && { requests: requests(events, live, sent.get(entry.id) ?? new Map()) }),
       }
 

@@ -16,6 +16,7 @@ export const CommandSummary = Schema.Struct({
   startedAt: Schema.Natural,
   finishedAt: Schema.optionalKey(Schema.Natural),
   exitCode: Schema.optionalKey(Schema.Int),
+  watch: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type CommandSummary = typeof CommandSummary.Type

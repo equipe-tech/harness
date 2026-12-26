@@ -17,7 +17,7 @@ import { agentPrompt, checkPrompt, repeats } from './workspace/pull-request-prom
 import { currentEnvironment, linkedByKey } from './workspace/pull-request-state.ts'
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isArchived } from './workspace/thread-summary.ts'
+import { hasOpenRun, isArchived } from './workspace/thread-summary.ts'
 
 type Update = Parameters<typeof requestedComposerFocus>[0]
 
@@ -32,8 +32,7 @@ const emptyDraft = (draft: ThreadDraft) =>
 
 const submitsDirectly = ($: Update, detail: ThreadDetail, draft: ThreadDraft) =>
   !$.queries.thread.waiting &&
-  detail.status !== 'Running' &&
-  detail.status !== 'Waiting' &&
+  !hasOpenRun(detail) &&
   emptyDraft(draft) &&
   pendingMessage(draft, detail) === undefined &&
   $.model.settingsSaves[detail.id]?.saving !== true &&

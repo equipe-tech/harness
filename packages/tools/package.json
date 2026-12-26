@@ -9,6 +9,7 @@
     "./file-mutation-locks": "./src/file-mutation-locks.ts",
     "./files": "./src/files.ts",
     "./patch-outline": "./src/patch-outline.ts",
+    "./watch-tool": "./src/watch-tool.ts",
     "./work-tools": "./src/work-tools.ts"
   },
   "dependencies": {
