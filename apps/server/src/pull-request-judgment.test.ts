@@ -73,6 +73,14 @@ test.each<[string, ReadonlyArray<Read>, object | undefined]>([
     undefined,
   ],
   [
+    'waits while a failed rollup has checks that were not read',
+    [
+      { ...red, checksIncomplete: true },
+      { ...red, checksIncomplete: true },
+    ],
+    undefined,
+  ],
+  [
     'ends for a conflict that keeps checks from starting',
     [
       { ...unchecked, merge: 'Conflict' },
@@ -138,6 +146,16 @@ test.each<[string, ReadonlyArray<Read>, object | undefined]>([
     'ignores blockers while the queue holds it',
     [queued, { ...queued, ...red }, { ...queued, ...red }],
     undefined,
+  ],
+  [
+    'confirms each blocker on its own',
+    [
+      green,
+      { ...green, merge: 'Conflict' },
+      { ...green, state: 'Draft' },
+      { ...green, state: 'Draft' },
+    ],
+    { end: 'blocked', status: 'Draft', read: 3 },
   ],
   [
     'ends after it left the queue',

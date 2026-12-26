@@ -35,7 +35,7 @@ const contextSelection = `{
       __typename
       ... on CheckRun {
         id name title status conclusion detailsUrl startedAt completedAt
-        checkSuite { workflowRun { workflow { name } } }
+        checkSuite { app { slug } workflowRun { event workflow { id name } } }
       }
       ... on StatusContext { id context state targetUrl createdAt }
     }
@@ -146,7 +146,13 @@ export const CheckContextNode = Schema.Union([
     completedAt: Schema.NullOr(Schema.String),
     checkSuite: Schema.NullOr(
       Schema.Struct({
-        workflowRun: Schema.NullOr(Schema.Struct({ workflow: Named })),
+        app: Schema.optionalKey(Schema.NullOr(Schema.Struct({ slug: Schema.String }))),
+        workflowRun: Schema.NullOr(
+          Schema.Struct({
+            event: Schema.optionalKey(Schema.String),
+            workflow: Schema.Struct({ id: Schema.optionalKey(Schema.String), name: Schema.String }),
+          }),
+        ),
       }),
     ),
   }),

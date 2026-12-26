@@ -3,6 +3,7 @@ import { Effect, Schema } from 'effect'
 
 import type { GitHubTransport } from './github-graphql.ts'
 import { decodedReply } from './github-graphql.ts'
+import { contextsOf } from './pull-request-node.ts'
 import type { PullRequestRecord } from './pull-request-node.ts'
 import { CheckPage, checkPageQuery } from './pull-request-query.ts'
 
@@ -19,7 +20,7 @@ export const checkPages = (transport: GitHubTransport) => {
   return (repository: GitHubRemote, record: PullRequestRecord) =>
     Effect.gen(function* () {
       const commit = record.commits.nodes[0]?.commit
-      const first = commit?.statusCheckRollup?.contexts
+      const first = contextsOf(record)
 
       if (first === undefined) {
         return record

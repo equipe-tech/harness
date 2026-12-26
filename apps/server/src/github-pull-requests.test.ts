@@ -238,6 +238,65 @@ test('leaves out the checks of a commit that is not the head', async () => {
   expect(pullRequests.get(2)).toMatchObject({ checks: 'None', checkRuns: [] })
 })
 
+const jobOf = (state: string | null, at: string, id: string, event: string) => ({
+  ...run('test', state, at),
+  checkSuite: {
+    app: { slug: 'github-actions' },
+    workflowRun: { event, workflow: { id, name: 'CI' } },
+  },
+})
+
+test('keeps the jobs of workflows and events that share their names', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(
+          1,
+          checks([
+            jobOf('FAILURE', '2026-12-01T10:00:00Z', 'W_1', 'push'),
+            jobOf('SUCCESS', '2026-12-01T10:05:00Z', 'W_1', 'push'),
+            jobOf('FAILURE', '2026-12-01T10:01:00Z', 'W_2', 'push'),
+            jobOf('SKIPPED', '2026-12-01T10:02:00Z', 'W_1', 'pull_request'),
+          ]),
+        ),
+      ]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1] })
+
+  expect(pullRequests.get(1)?.checkRuns.map((check) => check.state)).toEqual([
+    'Passing',
+    'Failing',
+    'Skipped',
+  ])
+})
+
+test('does not read later pages with the cursor of another commit', async () => {
+  const paged = checks([run('validate', 'SUCCESS', '2026-12-01T10:05:00Z')], [])
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(1, {
+          ...paged,
+          commits: {
+            nodes: paged.commits.nodes.map((node) => ({
+              commit: { ...node.commit, oid: commit(2) },
+            })),
+          },
+        }),
+      ]),
+    },
+  })
+
+  const queries = await withGitHub(state, ({ service, calls }) =>
+    Effect.andThen(service.observe(app, { branches: [], numbers: [1] }), calls),
+  )
+
+  expect(JSON.stringify(queries)).not.toContain('object(oid:')
+})
+
 test('reports when the merge queue last removed a pull request', async () => {
   const removed = { timelineItems: { nodes: [{ createdAt: '2026-01-01T00:00:01Z' }] } }
 

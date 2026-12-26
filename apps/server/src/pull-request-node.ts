@@ -112,6 +112,13 @@ const checkFacts = (title: string | null | undefined, started: number, finished:
 
 const identity = ({ id }: CheckContext) => (id === undefined ? {} : { id })
 
+const runKey = ({ name, checkSuite }: Extract<CheckContext, { __typename: 'CheckRun' }>) => {
+  const { app, workflowRun } = checkSuite ?? {}
+  const { workflow, event } = workflowRun ?? {}
+
+  return JSON.stringify([app?.slug, workflow?.id ?? workflow?.name, event, name])
+}
+
 const checkRun = (context: CheckContext) => {
   if (context.__typename === 'StatusContext') {
     return {
@@ -132,7 +139,7 @@ const checkRun = (context: CheckContext) => {
   const unstarted = context.status === 'COMPLETED' ? finished || 0 : Number.POSITIVE_INFINITY
 
   return {
-    key: JSON.stringify([workflow ?? null, context.name]),
+    key: runKey(context),
     at: Number.isNaN(started) ? unstarted : started,
     check: {
       ...identity(context),
@@ -154,12 +161,21 @@ const supersedes = (run: CheckRun, previous: CheckRun) => {
   return skipped === (previous.check.state === 'Skipped') ? run.at >= previous.at : !skipped
 }
 
-const contextsOf = ({ commits, headRefOid }: PullRequestRecord) => {
+export const contextsOf = ({ commits, headRefOid }: PullRequestRecord) => {
   const commit = commits.nodes[0]?.commit
 
   return commit?.oid === undefined || commit.oid === headRefOid
     ? commit?.statusCheckRollup?.contexts
     : undefined
+}
+
+const incomplete = (node: PullRequestRecord): Pick<PullRequest, 'checksIncomplete'> => {
+  const contexts = contextsOf(node)
+
+  return contexts?.pageInfo.hasNextPage ||
+    contexts?.nodes.some((raw) => Option.isNone(decodeContext(raw)))
+    ? { checksIncomplete: true }
+    : {}
 }
 
 const dequeued = ({ timelineItems }: PullRequestRecord): Pick<PullRequest, 'dequeuedAt'> => {
@@ -291,6 +307,7 @@ export const pullRequestOf = (
   name: repository.name,
   base: node.baseRefName,
   checkRuns: checkRunsOf(node),
+  ...incomplete(node),
   additions: node.additions,
   deletions: node.deletions,
   changedFiles: node.changedFiles,

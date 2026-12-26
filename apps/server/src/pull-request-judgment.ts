@@ -11,7 +11,7 @@ type End = Exclude<PullRequestReport['end'], 'timedOut'>
 type Finding = { readonly end: End; readonly status: PullRequestStatus['kind'] }
 
 type Candidate = {
-  readonly end: End
+  readonly cause: string
   readonly head: string
   readonly checks: number
   readonly since: number
@@ -77,14 +77,18 @@ const remembered = (known: KnownPullRequest, pullRequest: PullRequest): KnownPul
 }
 
 const checksFinding = (pullRequest: PullRequest): Finding | undefined => {
-  const { checks, checkRuns, merge } = pullRequest
+  const { checks, checkRuns, checksIncomplete, merge } = pullRequest
   const status = pullRequestStatus(pullRequest).kind
 
   if (checks === 'None') {
     return merge === 'Conflict' ? { end: 'blocked', status } : undefined
   }
 
-  if (checkRuns.length === 0 || checkRuns.some(({ state }) => state === 'Pending')) {
+  if (
+    checksIncomplete ||
+    checkRuns.length === 0 ||
+    checkRuns.some(({ state }) => state === 'Pending')
+  ) {
     return undefined
   }
 
@@ -109,15 +113,17 @@ const mergeFinding = (pullRequest: PullRequest, known: KnownPullRequest): Findin
 }
 
 const candidateOf = (
-  { end }: Finding,
+  { end, status }: Finding,
   { head, checkRuns, observedAt }: PullRequest,
   previous: Candidate | undefined,
 ): Candidate => {
   const checks = end === 'checksPassed' || end === 'checksFailed' ? checkRuns.length : 0
 
-  return previous?.end === end && previous.head === head && previous.checks === checks
+  const cause = end === 'blocked' ? status : end
+
+  return previous?.cause === cause && previous.head === head && previous.checks === checks
     ? previous
-    : { end, head, checks, since: observedAt }
+    : { cause, head, checks, since: observedAt }
 }
 
 export const judgePullRequest = (
