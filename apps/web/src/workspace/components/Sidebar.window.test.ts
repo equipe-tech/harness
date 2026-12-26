@@ -148,6 +148,20 @@ test('bounds the narrow sidebar and keeps the focused thread, its neighbors and 
   expect(await waitFor(page, `${row(238)}.ariaCurrent === 'true'`)).toBe(true)
 })
 
+test('reaches the archive, complete and menu buttons of a row with the Tab key', async () => {
+  const page = await mount(1200, 640)
+
+  expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
+  await page.evaluate(`${row(1)}.focus()`)
+
+  for (const label of ['Archive Task 1', 'Complete Task 1', 'Task 1 options']) {
+    await page.press('Tab')
+
+    expect(await waitFor(page, `document.activeElement.ariaLabel === '${label}'`)).toBe(true)
+  }
+})
+
 test('gives active and idle rows one height and keeps the scroll extent to the end', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-active>' })
 

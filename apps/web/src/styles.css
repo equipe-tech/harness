@@ -822,7 +822,11 @@ textarea:focus-visible {
 }
 .thread-item {
   --row-action: var(--control-height-xs);
-  --row-actions: calc(var(--space-0-5) + 2 * var(--row-action));
+  --row-action-count: 2;
+  --row-actions: calc(var(--space-0-5) + var(--row-action-count) * var(--row-action));
+}
+.thread-item:has(> .row-actions > :nth-child(3)) {
+  --row-action-count: 3;
 }
 .thread-item:has(> [data-detail]) {
   --row-action: var(--space-6);
@@ -832,8 +836,10 @@ textarea:focus-visible {
   inset-block-start: var(--space-0-5);
   height: var(--row-action);
   inset-inline-end: var(--space-0-5);
-  display: none;
+  display: flex;
   align-items: center;
+  opacity: 0;
+  pointer-events: none;
 }
 .row-action {
   height: var(--row-action);
@@ -843,7 +849,8 @@ textarea:focus-visible {
   color: var(--ink-text);
 }
 .thread-item:is(:has(:focus-visible), [data-menu-open]) > .row-actions {
-  display: flex;
+  opacity: 1;
+  pointer-events: auto;
 }
 .thread-item:is(:has(:focus-visible), [data-menu-open]):has(> .row-actions) > .thread-row {
   padding-inline-end: calc(var(--row-actions) + var(--space-1-5));
@@ -858,7 +865,8 @@ textarea:focus-visible {
 }
 @media (hover: hover) and (pointer: fine) {
   .thread-item:hover > .row-actions {
-    display: flex;
+    opacity: 1;
+    pointer-events: auto;
   }
   .thread-item:hover:has(> .row-actions) > .thread-row {
     padding-inline-end: calc(var(--row-actions) + var(--space-1-5));
@@ -872,7 +880,8 @@ textarea:focus-visible {
 }
 @media (hover: none) {
   .thread-item:has(> .thread-row[aria-current='true']) > .row-actions {
-    display: flex;
+    opacity: 1;
+    pointer-events: auto;
   }
   .thread-item:has(> .row-actions) > .thread-row[aria-current='true'] {
     padding-inline-end: calc(var(--row-actions) + var(--space-1-5));

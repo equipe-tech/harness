@@ -11,20 +11,28 @@ import { projectAvatar } from '#components/ProjectAvatar'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { InlineRename } from '../inline-rename.ts'
+import { lifecycleBlock } from '../lifecycle-actions.ts'
 import type { LifecycleAction } from '../lifecycle-actions.ts'
+import { choices as lifecycle } from '../lifecycle-choices.ts'
 import { badgeLabel } from '../pull-request-label.ts'
 import { completedGroupIds } from '../sidebar-groups.ts'
 import type { GroupAction } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
 import { threadActionFailureText } from '../thread-organization.ts'
-import type { ThreadAction, ThreadActionFailure, ThreadMenu } from '../thread-organization.ts'
+import type {
+  ThreadAction,
+  ThreadActionFailure,
+  ThreadMenu,
+  ThreadSubmenu,
+} from '../thread-organization.ts'
 import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
+import { highlightedTitle } from './TitleHighlight.ts'
 
 export type ThreadRowState = {
   readonly search?: string | null
@@ -58,6 +66,7 @@ export type ThreadRowActions<M> = {
   readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly deletedThread: ((id: ThreadId) => M) | false
   readonly changedThreadMenu: ((id: ThreadId, open: boolean) => M) | false
+  readonly changedThreadSubmenu: (id: ThreadId, submenu: ThreadSubmenu, open: boolean) => M
   readonly pickedThreadAction: (id: ThreadId, action: ThreadAction) => M
   readonly editedThreadTitle: (title: string) => M
   readonly submittedThreadTitle: M
@@ -165,6 +174,32 @@ const pickButton = <M>(
     .children(h.span.class('thread-pick-mark').children(pressed && icon(h, 'check')))
 }
 
+const rowAction = `row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`
+
+const lifecycleButton = <M>(
+  h: Html.H<M>,
+  thread: ThreadSummary,
+  { requestedLifecycle }: ThreadRowActions<M>,
+) => {
+  if (!requestedLifecycle || !selectableThread(thread)) {
+    return null
+  }
+
+  const action = thread.lifecycle?.state === 'Completed' ? 'Reopen' : 'Complete'
+  const block = lifecycleBlock[action](thread)
+
+  return h.button
+    .class(rowAction)
+    .attrs({
+      type: 'button',
+      'aria-label': `${action} ${thread.title}`,
+      title: block ?? `${action} thread`,
+    })
+    .disabled(block !== null)
+    .on('click', requestedLifecycle(thread.id, action))
+    .children(icon(h, lifecycle[action].icon))
+}
+
 const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRowActions<M>) => {
   const archived = isArchived(thread)
   const change = archived ? actions.unarchivedThread : actions.archivedThread
@@ -174,7 +209,7 @@ const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRo
   }
 
   return h.button
-    .class(`row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+    .class(rowAction)
     .attrs({
       type: 'button',
       'aria-label': `${archived ? 'Unarchive' : 'Archive'} ${thread.title}`,
@@ -214,24 +249,25 @@ const rowActions = <M>(
     changedMenu !== false &&
     threadRowMenu(
       h,
-      { thread, menu, archiveDisabled, picked: pick === 'Picked' },
+      { thread, menu, picked: pick === 'Picked' },
       {
         changedOpen: (open) => changedMenu(thread.id, open),
+        changedSubmenu: (submenu, open) => actions.changedThreadSubmenu(thread.id, submenu, open),
         picked: (action) => actions.pickedThreadAction(thread.id, action),
         toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
         groupAction: actions.groupAction,
         archiveCompleted,
         requestedLifecycle: actions.requestedLifecycle,
         groupingDisabled: actions.groupingDisabled,
-        archived: actions.archivedThread,
-        unarchived: actions.unarchivedThread,
         deleted: actions.deletedThread,
       },
     )
 
-  return archive === null && options === false
+  const complete = lifecycleButton(h, thread, actions)
+
+  return archive === null && complete === null && options === false
     ? null
-    : h.span.class('row-actions').children(archive, options)
+    : h.span.class('row-actions').children(archive, complete, options)
 }
 
 const item = <M>(
@@ -302,63 +338,6 @@ const rowDetail = <M>(
       .children(text),
     !triaged && badge && rowPullRequest(h, badge, true),
   )
-}
-
-const titleOffsets = (title: string) => {
-  const offsets: Array<{ start: number; end: number }> = []
-  let start = 0
-
-  for (const letter of title) {
-    for (let i = 0; i < letter.toLowerCase().length; i += 1) {
-      offsets.push({ start, end: start + letter.length })
-    }
-
-    start += letter.length
-  }
-
-  return offsets
-}
-
-const matchRanges = (title: string, query: string) => {
-  const folded = title.toLowerCase()
-  const offsets = folded.length === title.length ? [] : titleOffsets(title)
-  const ranges: Array<{ start: number; end: number }> = []
-
-  for (
-    let index = folded.indexOf(query);
-    index !== -1;
-    index = folded.indexOf(query, index + query.length)
-  ) {
-    const start = offsets[index]?.start ?? index
-    const end = offsets[index + query.length - 1]?.end ?? index + query.length
-
-    const previous = ranges.at(-1)
-
-    if (previous && previous.end > start) {
-      previous.end = end
-    } else {
-      ranges.push({ start, end })
-    }
-  }
-
-  return ranges
-}
-
-const highlightedTitle = <M>(h: Html.H<M>, title: string, search: ThreadRowState['search']) => {
-  const query = search?.trim().toLowerCase()
-
-  if (!query) {
-    return title
-  }
-
-  const ranges = matchRanges(title, query)
-
-  const pieces = ranges.flatMap(({ start, end }, i) => [
-    title.slice(ranges[i - 1]?.end ?? 0, start),
-    h.mark.children(title.slice(start, end)),
-  ])
-
-  return [...pieces, title.slice(ranges.at(-1)?.end ?? 0)]
 }
 
 const rowContent = <M>(
