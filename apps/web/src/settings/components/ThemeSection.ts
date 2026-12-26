@@ -17,7 +17,7 @@ import { themeChip } from './ThemePicker.ts'
 const Accents = makeRadioGroup({ value: Accent })
 const items = Accent.literals.map((value) => ({ value }))
 const isFile = Schema.is(Schema.instanceOf(File))
-const action = buttonClass({ variant: 'secondary' })
+const action = buttonClass({ variant: 'secondary', size: 'xs' })
 
 const rowText = <M>(h: Html.H<M>, title: string, detail: string) =>
   h.div

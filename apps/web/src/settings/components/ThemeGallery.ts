@@ -381,7 +381,7 @@ export const ThemeGallery = Html.component({
 
     return h.div.class('theme-sections').children(
       h.section
-        .class('settings-section theme-section')
+        .class('settings-section')
         .attr('aria-labelledby', 'settings-theme')
         .children(
           h.h2.class('settings-section-title').attr('id', 'settings-theme').children('Theme'),
