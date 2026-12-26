@@ -76,6 +76,23 @@ test('an older tab can edit settings without resetting preferences or losing the
   expect(result.restored.completionSound).toBe('Chime')
 })
 
+test('two tabs that each flip one checkout switch keep both changes', async () => {
+  const saved = await Effect.gen(function* () {
+    const opened = yield* loadPreferences
+
+    yield* savePreferences(opened, { ...opened, startInNewWorktree: false }).effect
+
+    yield* savePreferences(opened, { ...opened, startFromRemote: true }).effect
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(saved).toMatchObject({ startInNewWorktree: false, startFromRemote: true })
+})
+
 test('queued edits cannot restore another tab’s revoked system channel or preview content', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
@@ -210,6 +227,8 @@ test('preserves older browser preferences and fills in missing settings', async 
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
+    startInNewWorktree: true,
+    startFromRemote: false,
     workDisplay: 'Summary',
   })
 })

@@ -3,6 +3,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 
 import { Background, defaultBackground } from './background.ts'
+import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { withStorageLock } from './storage-lock.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
@@ -54,6 +55,8 @@ export const Preferences = Schema.Struct({
   models: ModelPreferences.pipe(Schema.withDecodingDefaultKey(Effect.succeed(noModelPreferences))),
   skillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
@@ -86,8 +89,18 @@ export const defaultPreferences: Preferences = {
   usage: defaultUsage,
   skillsInSlashMenu: true,
   escapeStopsRun: false,
+  startInNewWorktree: true,
+  startFromRemote: false,
   workDisplay: defaultWorkDisplay,
 }
+
+export const checkoutDefaults = ({
+  startInNewWorktree,
+  startFromRemote,
+}: Preferences): CheckoutDefaults => ({
+  newWorktree: startInNewWorktree,
+  fromRemote: startFromRemote,
+})
 
 const preferencesKey = 'harness/preferences'
 const soundKey = 'harness/completion-sound'

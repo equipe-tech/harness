@@ -53,6 +53,7 @@ test('starts in the current checkout of a repository without commits', () => {
     base: null,
     newWorktree: true,
     fromRemote: false,
+    prefersRemote: false,
     worktree: null,
     existingBranch: null,
   }

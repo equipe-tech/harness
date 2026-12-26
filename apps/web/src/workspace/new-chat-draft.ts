@@ -1,6 +1,7 @@
 import { Checkout, CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Schema, Struct } from 'effect'
 
+import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { attachmentDraftFields } from './attachment-draft.ts'
 import { withoutFileChips } from './file-mentions.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
@@ -20,6 +21,8 @@ export const newChatTarget = {
   base: Schema.NullOr(Schema.String),
   newWorktree: Schema.Boolean,
   fromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  prefersRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  checkoutPicked: Schema.optionalKey(Schema.Boolean),
   branchName: Schema.NullOr(WorktreeName),
   worktree: Schema.NullOr(Schema.String),
   existingBranch: ExistingBranch,
@@ -72,18 +75,27 @@ export const blankNewChatDraft: NewChatDraft = {
   base: null,
   newWorktree: true,
   fromRemote: false,
+  prefersRemote: false,
   branchName: null,
   worktree: null,
   existingBranch: null,
 }
+
+export const startedDraft = ({ newWorktree, fromRemote }: CheckoutDefaults): NewChatDraft => ({
+  ...blankNewChatDraft,
+  newWorktree,
+  prefersRemote: fromRemote,
+  checkoutPicked: false,
+})
 
 type BranchTarget = NonNullable<(typeof ExistingBranch)['Type']> & { readonly project: string }
 
 export const branchChatDraft = (
   draft: NewChatDraft | null,
   { project, ...existingBranch }: BranchTarget,
+  defaults: CheckoutDefaults,
 ): NewChatDraft => {
-  const kept = draft ?? blankNewChatDraft
+  const kept = draft ?? startedDraft(defaults)
   const moved = kept.project !== project || !Equal.equals(kept.existingBranch, existingBranch)
 
   return {
@@ -107,8 +119,7 @@ export const hasGroupChoices = (model: NewChatDraft) =>
     model.base !== null ||
     model.branchName !== null ||
     model.worktree !== null ||
-    model.fromRemote ||
-    !model.newWorktree)
+    (model.checkoutPicked ?? (model.fromRemote || !model.newWorktree)))
 
 const hasDraft = (model: NewChatDraft) =>
   hasContent(model) || model.existingBranch !== null || hasGroupChoices(model)

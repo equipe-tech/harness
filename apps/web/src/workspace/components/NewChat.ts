@@ -16,6 +16,7 @@ import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ListSkills } from '../../queries/ListSkills.ts'
 import { SearchFiles } from '../../queries/SearchFiles.ts'
+import { CheckoutDefaults } from '../../settings/checkout-defaults.ts'
 import { ModelPreferences } from '../../settings/model-preferences.ts'
 import {
   addedImages,
@@ -43,12 +44,7 @@ import {
   projectPick,
   requestedCheckout,
 } from '../new-chat-checkout.ts'
-import {
-  blankNewChatDraft,
-  changedNewChatDraft,
-  NewChatDraft,
-  newChatDraft,
-} from '../new-chat-draft.ts'
+import { changedNewChatDraft, NewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
@@ -133,6 +129,7 @@ const NewChatDef = Html.component({
     error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),
     models: ModelPreferences,
     skillsInSlashMenu: Schema.Boolean,
+    checkoutDefaults: CheckoutDefaults,
   }),
   model: NewChatModel,
   message: NewChatMessage,
@@ -412,7 +409,11 @@ const updateChat = NewChatDef.update({
   PickedBranchName: ($, { name }) =>
     canNameWorktree($.model) ? $.evolve({ ...closedMenu, branchName: name, error: null }) : $.model,
   PickedCheckout: ($, { value }) =>
-    $.evolve({ ...closedMenu, ...checkoutPick($.model, value), error: null }),
+    $.evolve({
+      ...closedMenu,
+      ...checkoutPick($.model, value, $.props.checkoutDefaults),
+      error: null,
+    }),
   PickedModelSettings: ($, { settings }) => {
     const picked = pickedChatSettings($, settings)
 
@@ -422,7 +423,7 @@ const updateChat = NewChatDef.update({
 
 export const NewChatNoDeps = NewChatDef.make({
   init: ($) => {
-    const draft = $.props.draft ?? blankNewChatDraft
+    const draft = $.props.draft ?? startedDraft($.props.checkoutDefaults)
 
     return $.set({ ...initialNewChat(draft, $.props.project), error: $.props.error ?? null }).run(
       ...uploadImages(draft.images.filter(DraftImage.is('Uploading'))),
