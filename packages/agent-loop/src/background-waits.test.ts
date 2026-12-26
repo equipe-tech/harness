@@ -1,5 +1,4 @@
-import { SQLiteError } from 'bun:sqlite'
-import type { Database } from 'bun:sqlite'
+import { Database, SQLiteError } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { Effect } from 'effect'
@@ -53,7 +52,15 @@ const startBuild = `
   VALUES ('work', 1, '{"_tag":"CommandSessionOpened","runId":"build","sessionId":7,"background":{"name":"Build","completion":"resume"}}')
 `
 
-test('an upgrade replaces the earlier wait trigger and preserves its pending session', () =>
+const expectEarlierWait = (db: Database) => {
+  expect(installedTrigger(db)).toBe(earlierTrigger)
+
+  expect(db.query('SELECT id, ready, input_id FROM background_waits').values()).toEqual([
+    [7, 0, null],
+  ])
+}
+
+test('a failed upgrade keeps the earlier wait trigger and its pending session until retry', () =>
   withCatalog((filename) =>
     Effect.gen(function* () {
       const current = yield* open(filename, (_read, db) =>
@@ -69,21 +76,30 @@ test('an upgrade replaces the earlier wait trigger and preserves its pending ses
           db.exec(`
             DROP TRIGGER background_waits_track;
             ${earlierTrigger};
+            ${startBuild};
+            INSERT INTO unrelated VALUES ('stop_update');
+            CREATE TRIGGER stop_update BEFORE INSERT ON thread_projection_revisions
+              WHEN EXISTS (SELECT 1 FROM unrelated WHERE value = 'stop_update')
+              BEGIN SELECT RAISE(ABORT, 'stopped'); END;
           `)
 
           yield* installWorkspaceJournal(database.writer.sql)
 
-          db.run(startBuild)
-
-          expect(installedTrigger(db)).toBe(earlierTrigger)
-
-          expect(db.query('SELECT id, ready, input_id FROM background_waits').values()).toEqual([
-            [7, 0, null],
-          ])
+          expectEarlierWait(db)
 
           return original
         }),
       )
+
+      const attempt = yield* Effect.exit(open(filename, () => Effect.void))
+
+      expect(attempt._tag).toBe('Failure')
+
+      using afterFailure = new Database(filename)
+
+      expectEarlierWait(afterFailure)
+
+      afterFailure.run("DELETE FROM unrelated WHERE value = 'stop_update'")
 
       yield* open(filename, (_read, db) =>
         Effect.sync(() => {
