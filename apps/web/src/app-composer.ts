@@ -64,7 +64,7 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
 export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret, rejected }) => {
   const current = $.model.drafts[id] ?? blankDraft
   const { draft, uploads, attempted } = editedChips(current, message, rejected)
-  const trigger = nextTrigger(current.trigger, message, caret)
+  const trigger = nextTrigger(current.trigger, message, caret, current.message)
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger, recall: null } }),
@@ -85,13 +85,13 @@ export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
   const draft = $.model.drafts[id] ?? blankDraft
 
   return draft.recall === null
-    ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret))
+    ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret, 'Move'))
     : $.evolve({
         drafts: (drafts) => ({
           ...drafts,
           [id]: {
             ...draft,
-            trigger: nextTrigger(draft.trigger, draft.message, caret),
+            trigger: nextTrigger(draft.trigger, draft.message, caret, 'Move'),
             recall: movedRecall(draft.recall, caret),
           },
         }),

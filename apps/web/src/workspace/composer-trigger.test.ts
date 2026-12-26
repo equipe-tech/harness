@@ -122,6 +122,103 @@ describe('foundTrigger', () => {
 })
 
 describe('nextTrigger', () => {
+  const file = Trigger.Open({ character: '@', start: 0, query: 'Meu', active: 'file:Meu.ts' })
+
+  test('keeps spaces only in an active @ query and resets the highlighted row', () => {
+    const space = nextTrigger(file, plain('@Meu '), at(5))
+    const path = nextTrigger(space, plain('@Meu Novo Arquivo.ts'), at(20))
+
+    expect([space, path, nextTrigger(closedTrigger, plain('@Meu texto'), at(10))]).toEqual([
+      { _tag: 'Open', character: '@', start: 0, query: 'Meu ', active: null },
+      { _tag: 'Open', character: '@', start: 0, query: 'Meu Novo Arquivo.ts', active: null },
+      closedTrigger,
+    ])
+  })
+
+  test('keeps Escape in effect through spaces and backspacing until the next trigger', () => {
+    const dismissed = dismissedTrigger(nextTrigger(file, plain('@Meu Arq'), at(8)))
+    const typing = nextTrigger(dismissed, plain('@Meu Arqu'), at(9))
+    const back = nextTrigger(typing, plain('@Meu'), at(4))
+
+    expect([typing, back, nextTrigger(back, plain('@Meu @a'), at(7))]).toEqual([
+      { _tag: 'Dismissed', start: 0 },
+      { _tag: 'Dismissed', start: 0 },
+      { _tag: 'Open', character: '@', start: 5, query: 'a', active: null },
+    ])
+  })
+
+  test('stops a spaced query at chips, other triggers, line breaks and selections', () => {
+    const path = nextTrigger(file, plain('@Meu A'), at(6))
+    const chipped = { text: '@Meu A b', mentions: [{ start: 5, end: 6, target: 'a' }] }
+
+    expect([
+      path,
+      nextTrigger(path, chipped, at(8)),
+      nextTrigger(path, plain('@Meu A /mo'), at(10)),
+      nextTrigger(path, plain('@Meu A $te'), at(10)),
+      nextTrigger(path, plain('@Meu A $10'), at(10)),
+      nextTrigger(path, plain('@Meu A /mo x'), at(12)),
+      nextTrigger(path, plain('@Meu A\nb'), at(8)),
+      nextTrigger(path, plain('@Meu A\tb'), at(8)),
+      nextTrigger(path, plain('@Meu A'), { start: 5, end: 6 }),
+      nextTrigger(path, plain('@Meu A'), null),
+    ]).toEqual([
+      { _tag: 'Open', character: '@', start: 0, query: 'Meu A', active: null },
+      closedTrigger,
+      open(7, 'mo'),
+      { _tag: 'Open', character: '$', start: 7, query: 'te', active: null },
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+    ])
+  })
+
+  test('searches up to the caret but replaces the typed path, not adjacent prose or chips', () => {
+    const message = {
+      text: '@Meu Arq now @b',
+      mentions: [{ start: 13, end: 15, target: 'b' }],
+    }
+
+    const path = nextTrigger(file, message, at(8))
+    const left = nextTrigger(path, message, at(4), 'Move')
+    const right = nextTrigger(left, message, at(6), 'Move')
+
+    expect(right).toMatchObject({ _tag: 'Open', query: 'Meu A' })
+    expect(nextTrigger(right, message, at(12), 'Move')).toEqual(closedTrigger)
+
+    expect(
+      left._tag === 'Open' &&
+        withTriggerChip(message, left, { label: '@Meu Arquivo.ts', target: 'a' }),
+    ).toEqual({
+      text: '@Meu Arquivo.ts now @b',
+      mentions: [
+        { start: 0, end: 15, target: 'a' },
+        { start: 20, end: 22, target: 'b' },
+      ],
+    })
+  })
+
+  test('keeps the following word when typing a path in front of existing prose', () => {
+    const before = plain('@Meu now')
+    const space = nextTrigger(file, before, at(5))
+    const message = plain('@Meu Arqnow')
+    const path = nextTrigger(space, message, at(8), before)
+    const left = nextTrigger(path, message, at(6), 'Move')
+    const edited = plain('@Meu Aqnow')
+    const deleted = nextTrigger(left, edited, at(6), message)
+    const chip = { label: '@Meu Arquivo.ts', target: 'a' }
+    const picked = { text: '@Meu Arquivo.ts now', mentions: [{ start: 0, end: 15, target: 'a' }] }
+
+    expect([
+      space._tag === 'Open' && withTriggerChip(before, space, chip),
+      path._tag === 'Open' && withTriggerChip(message, path, chip),
+      deleted._tag === 'Open' && withTriggerChip(edited, deleted, chip),
+    ]).toEqual([picked, picked, picked])
+  })
+
   test('keeps the active row while the query stays and starts at the first row when it changes', () => {
     const moved = nextTrigger(open(0, 'st', 'stop'), plain('/st'), at(3))
     const typed = nextTrigger(open(0, 'st', 'stop'), plain('/sto'), at(4))
