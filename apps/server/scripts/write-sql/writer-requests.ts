@@ -60,6 +60,10 @@ export const appendGroup = async (
 }
 
 const binding = (value: unknown): SQLQueryBindings => {
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  }
+
   switch (typeof value) {
     case 'string':
     case 'number':
@@ -67,7 +71,7 @@ const binding = (value: unknown): SQLQueryBindings => {
     case 'boolean':
       return value
     default:
-      return Predicate.isUint8Array(value) ? value : null
+      return Predicate.isNullish(value) ? null : String(value)
   }
 }
 

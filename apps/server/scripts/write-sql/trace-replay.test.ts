@@ -6,6 +6,7 @@ import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/threa
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { CellId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Fiber, FileSystem } from 'effect'
+import type { SqlClient } from 'effect/sql'
 
 import { turnCommits } from '../thread-history-workload.ts'
 import { recordedWorker } from './recorded-worker.ts'
@@ -19,6 +20,32 @@ const runId = RunId.make('cells')
 const cellId = CellId.make('cell')
 const started = { _tag: 'CellStarted', runId, cellId, toolCallId: ToolCallId.make('exec') } as const
 const ended = { _tag: 'CellEnded', runId, cellId, status: 'Completed' } as const
+
+const refused = ['first', 'second', 'third'].map(
+  (id) =>
+    ({
+      _tag: 'ToolCallStarted',
+      runId: RunId.make('refused-run'),
+      toolCallId: ToolCallId.make(id),
+    }) as const,
+)
+
+const bytes = new Uint8Array([9, 1, 2, 3, 9]).buffer
+
+const bindings = [
+  new DataView(bytes, 1, 3),
+  new Uint16Array([513, 1027]),
+  new Uint8Array(bytes, 2, 2),
+  new Date(1_800_000_000_000),
+  bytes,
+  undefined,
+]
+
+const schemaCookie = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    sql<{ readonly schema: number }>`SELECT schema_version AS schema FROM pragma_schema_version`,
+    ([row]) => row?.schema ?? 0,
+  )
 
 const recordTurns = (filename: string, output: string) => {
   const Recorded = recordedWorker(output)
@@ -40,6 +67,11 @@ const recordTurns = (filename: string, output: string) => {
         Effect.flatMap(Fiber.joinAll),
       )
 
+    const { sql } = database.writer
+
+    yield* sql`CREATE UNIQUE INDEX refuse_repeat ON thread_events (thread_id, recorded_at)
+      WHERE instr(payload, 'refused-run') > 0`
+
     for (const turn of [1, 2]) {
       for (const { events } of turnCommits(turn)) {
         yield* together((thread) => store.appendBatch(thread, events))
@@ -52,8 +84,41 @@ const recordTurns = (filename: string, output: string) => {
       store.commitCell(thread, ended, [['key', '1']], new SharedArrayBuffer(4)),
     )
 
-    yield* database.writer
-      .sql`UPDATE thread_cell_values SET entries = '[]' WHERE thread_id = 'left'`
+    yield* together((thread) =>
+      Effect.exit(store.commitCell(thread, ended, [], new SharedArrayBuffer(4))),
+    )
+
+    yield* together((thread) =>
+      Effect.exit(
+        store.appendBatch(
+          thread,
+          [{ _tag: 'ToolCallStarted', runId, toolCallId: ToolCallId.make('late') }],
+          undefined,
+          thread === 'left' ? undefined : { threadId: thread, after: 0, tags: ['RunEnded'] },
+        ),
+      ),
+    )
+
+    yield* together((thread) =>
+      Effect.exit(store.appendBatch(thread, thread === 'left' ? refused : refused.slice(0, 1))),
+    )
+
+    yield* sql`UPDATE thread_cell_values SET entries = '[]' WHERE thread_id = 'left'`
+
+    yield* sql`
+      INSERT INTO thread_history_revisions (thread_id, revision, checkpoint, checksum)
+      SELECT 'left', 0, 'saved', 'sum'
+      WHERE (SELECT schema_version FROM pragma_schema_version) = ${yield* schemaCookie(sql)}
+      ON CONFLICT (thread_id) DO UPDATE SET checkpoint = excluded.checkpoint, checksum = excluded.checksum
+      RETURNING revision
+    `
+
+    for (const [index, value] of bindings.entries()) {
+      yield* sql.unsafe(
+        'INSERT INTO thread_history_revisions (thread_id, revision, checkpoint) VALUES (?, 1, ?)',
+        [`binding-${index}`, value],
+      )
+    }
   }).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new Recorded(url))),
@@ -74,7 +139,7 @@ const inDirectory = <A, E>(
     Effect.runPromise,
   )
 
-const replay = (trace: WriterTrace, arm: Arm) =>
+const replay = (trace: WriterTrace, arm: Arm, rollbacks = 2) =>
   inDirectory((directory) =>
     Effect.tryPromise(() =>
       replayTrace(trace, join(directory, 'replay.sqlite'), {
@@ -82,10 +147,15 @@ const replay = (trace: WriterTrace, arm: Arm) =>
         probe: 'statements',
         checkpoint: 'split',
         synchronous: 'default',
-        rollbacks: 2,
+        rollbacks,
       }),
     ).pipe(Effect.catchTag('UnknownError', ({ cause }) => Effect.die(cause))),
   )
+
+const withRequestedTurns = (recorded: WriterTrace, turns: string): WriterTrace => ({
+  ...recorded,
+  manifest: { ...recorded.manifest, arguments: ['--threads', '2', '--turns', turns] },
+})
 
 let trace: WriterTrace
 
@@ -107,13 +177,29 @@ test('a replay of recorded writer requests rebuilds every table and rolls back o
   expect(result.equivalence).toEqual({ divergent_tables: [], statements_differ: 0 })
 
   expect(result.workload.warm).toMatchObject({
-    groups: 6,
-    shared_groups: 6,
+    groups: 9,
+    shared_groups: 9,
     largest_group: 2,
-    writer_statements: 1,
+    writer_statements: 9,
   })
+})
 
-  expect(result.rollback?.measures.rollback_to?.count).toBe(4)
+test('insert timing covers failed attempts and leaves out inserts the writer skipped', async () => {
+  const { phases } = await replay(trace, 'product', 0)
+
+  expect(phases.warm.inserts).toEqual({ attempted: 34, failed: 1, skipped: 4 })
+
+  expect(phases.warm.measures.insert?.count).toBe(34)
+})
+
+test('rollback samples come only from members that the writer committed', async () => {
+  const { rollback } = await replay(trace, 'product', 100)
+
+  expect(rollback).toMatchObject({ groups: 8, members: 16, events: 52 })
+
+  expect(rollback?.measures.insert?.count).toBe(52)
+
+  expect(rollback?.measures.rollback_to?.count).toBe(16)
 })
 
 test('dropping the hinted indexes changes no table and dropping triggers reports the stale ones', async () => {
@@ -137,4 +223,34 @@ test('a replay that saves other events than the recorded writer fails', async ()
   }
 
   await expect(replay(changed, 'product')).rejects.toThrow('not equivalent')
+})
+
+test('a trigger-free replay rejects changed events even when every receipt matches', async () => {
+  const changed: WriterTrace = {
+    ...trace,
+    steps: [
+      ...trace.steps,
+      {
+        _tag: 'Query',
+        text: 'UPDATE thread_events SET recorded_at = recorded_at + 1',
+        params: [],
+        safeIntegers: false,
+        failed: false,
+      },
+    ],
+  }
+
+  await expect(replay(changed, 'neither')).rejects.toThrow(
+    /0 append outcomes and 0 statements differ, tables .*thread_events/u,
+  )
+})
+
+test('a capture that ended before its requested turns cannot be replayed', async () => {
+  const complete = await replay(withRequestedTurns(trace, '1'), 'product')
+
+  expect(complete.equivalence.divergent_tables).toEqual([])
+
+  await expect(replay(withRequestedTurns(trace, '2'), 'product')).rejects.toThrow(
+    'asked for 3 turns on 2 threads',
+  )
 })

@@ -1,12 +1,14 @@
 import type { Database } from 'bun:sqlite'
 
 import { checkpoint, openStorage } from '../event-storage.ts'
+import { makeInsertCheck } from './insert-attempts.ts'
 import { makeMeasures } from './measures.ts'
 import { observeDatabase } from './observed-database.ts'
-import type { WatchStatements } from './observed-database.ts'
+import type { Record, WatchStatements } from './observed-database.ts'
 import { probeRollbacks } from './rollback-probe.ts'
 import { applyArm, armSchema, readCensus } from './thread-event-schema.ts'
 import type { Arm } from './thread-event-schema.ts'
+import { describeWorkload, splitPhases } from './trace-phases.ts'
 import { observeWal } from './wal-checkpoints.ts'
 import type { CheckpointPolicy } from './wal-checkpoints.ts'
 import { appendGroup, appendWrite, statementFails } from './writer-requests.ts'
@@ -27,20 +29,41 @@ type ReplayOptions = {
 
 const pragma = (db: Database, name: string) => db.prepare(`PRAGMA ${name}`).values()[0]?.[0] ?? null
 
+const cookieOffset = 40
+
+const recordedCookie = (start: Uint8Array) =>
+  new DataView(start.buffer, start.byteOffset, start.byteLength).getUint32(cookieOffset)
+
+const restoreCookie = (path: string, start: Uint8Array) => {
+  const end = cookieOffset + Uint32Array.BYTES_PER_ELEMENT
+
+  Bun.mmap(path).set(start.subarray(cookieOffset, end), cookieOffset)
+}
+
 const createDatabase = async (path: string, start: Uint8Array, arm: Arm) => {
   await Bun.write(path, start)
 
-  using db = openStorage(path, false)
+  const db = openStorage(path, false)
 
-  applyArm(db, arm)
+  try {
+    applyArm(db, arm)
 
-  db.run(`PRAGMA user_version = ${String(pragma(db, 'user_version'))}`)
+    db.run(`PRAGMA user_version = ${String(pragma(db, 'user_version'))}`)
 
-  checkpoint(db)
+    checkpoint(db)
+  } finally {
+    db.close()
+  }
+
+  restoreCookie(path, start)
 }
 
-const openReplay = (path: string, options: ReplayOptions) => {
+const openReplay = (path: string, start: Uint8Array, options: ReplayOptions) => {
   const db = openStorage(path, false)
+
+  if (pragma(db, 'schema_version') !== recordedCookie(start)) {
+    throw new Error('The replay did not keep the recorded schema version')
+  }
 
   db.run('PRAGMA busy_timeout = 5000')
 
@@ -51,62 +74,30 @@ const openReplay = (path: string, options: ReplayOptions) => {
   return db
 }
 
-const endedThreads = (step: TraceStep) =>
-  step._tag === 'Append'
-    ? step.group.flatMap(({ threadId, events }, index) =>
-        step.outcomes[index]?._tag === 'Committed' && events.some(({ _tag }) => _tag === 'RunEnded')
-          ? [threadId]
-          : [],
-      )
-    : []
+type InsertCheck = ReturnType<typeof makeInsertCheck>
 
-const splitPhases = (steps: ReadonlyArray<TraceStep>) => {
-  const waiting = new Set(
-    steps.flatMap((step) =>
-      step._tag === 'Append' ? step.group.map(({ threadId }) => threadId) : [],
-    ),
-  )
+const replayAppend = async (
+  db: Database,
+  { group, outcomes }: Extract<TraceStep, { readonly _tag: 'Append' }>,
+  inserts: InsertCheck | undefined,
+  watch: WatchStatements,
+  record: Record,
+) => {
+  watch(inserts && { record, attempted: inserts.attempted })
 
-  const last = steps.findIndex((step) => {
-    for (const threadId of endedThreads(step)) {
-      waiting.delete(threadId)
-    }
+  const results = await appendGroup(db, group.map(appendWrite), record)
 
-    return waiting.size === 0
-  })
+  watch(undefined)
 
-  const warm = steps.slice(last + 1)
+  inserts?.verify(group, results)
 
-  if (last === -1 || !warm.some((step) => step._tag === 'Append')) {
-    throw new Error('The trace needs a second turn after the first turn of every thread')
-  }
-
-  return { cold: steps.slice(0, last + 1), warm }
-}
-
-const describeWorkload = (steps: ReadonlyArray<TraceStep>) => {
-  const groups = steps.filter((step) => step._tag === 'Append')
-  const members = groups.flatMap(({ group }) => group)
-  const events = members.flatMap((write) => write.events)
-
-  return {
-    groups: groups.length,
-    shared_groups: groups.filter(({ group }) => group.length > 1).length,
-    largest_group: groups.reduce((largest, { group }) => Math.max(largest, group.length), 0),
-    members: members.length,
-    events: events.length,
-    event_json_bytes: events.reduce(
-      (bytes, event) => bytes + Buffer.byteLength(JSON.stringify(event)),
-      0,
-    ),
-    writer_statements: steps.length - groups.length,
-  }
+  return Bun.deepEquals(results.map(appendOutcome), outcomes)
 }
 
 const replayPhase = async (
   db: Database,
   steps: ReadonlyArray<TraceStep>,
-  probe: ReplayOptions['probe'],
+  inserts: InsertCheck | undefined,
   watch: WatchStatements,
   settle: ReturnType<typeof observeWal>,
 ) => {
@@ -117,13 +108,7 @@ const replayPhase = async (
 
   for (const step of steps) {
     if (step._tag === 'Append') {
-      watch(probe === 'statements' ? { record } : undefined)
-
-      const results = await appendGroup(db, step.group.map(appendWrite), record)
-
-      watch(undefined)
-
-      if (!Bun.deepEquals(results.map(appendOutcome), step.outcomes)) {
+      if (!(await replayAppend(db, step, inserts, watch, record))) {
         outcomesDiffer += 1
       }
     } else if (statementFails(db, step, record) !== step.failed) {
@@ -138,7 +123,11 @@ const replayPhase = async (
   return {
     outcomesDiffer,
     statementsDiffer,
-    phase: { measures: summary(), wal_frames: settle === undefined ? null : frames },
+    phase: {
+      measures: summary(),
+      inserts: inserts?.totals() ?? null,
+      wal_frames: settle === undefined ? null : frames,
+    },
   }
 }
 
@@ -183,38 +172,26 @@ const verify = (
   return { divergent_tables: divergent, statements_differ: statements }
 }
 
-const verifySpans = (phase: Phase, events: number) => {
-  const inserts = phase.phase.measures.insert?.count
-
-  if (inserts !== events) {
-    throw new Error(`Timed ${inserts ?? 0} event inserts, expected ${events}`)
-  }
-}
-
 export const replayTrace = async (trace: WriterTrace, path: string, options: ReplayOptions) => {
-  const steps = splitPhases(trace.steps)
+  const steps = splitPhases(trace.steps, trace.manifest.arguments)
   const workload = { cold: describeWorkload(steps.cold), warm: describeWorkload(steps.warm) }
 
   await createDatabase(path, trace.start, options.arm)
 
-  using db = openReplay(path, options)
+  using db = openReplay(path, trace.start, options)
 
   const { counts } = readCensus(db)
   const layout = { pages: pragma(db, 'page_count'), free_pages: pragma(db, 'freelist_count') }
   const settle = observeWal(db, path, options.checkpoint)
   const watch = observeDatabase(db, armSchema(options.arm).hints)
 
+  const checkInserts = () => (options.probe === 'statements' ? makeInsertCheck() : undefined)
+
   Bun.gc(true)
 
-  const cold = await replayPhase(db, steps.cold, options.probe, watch, settle)
+  const cold = await replayPhase(db, steps.cold, checkInserts(), watch, settle)
 
-  const warm = await replayPhase(db, steps.warm, options.probe, watch, settle)
-
-  if (options.probe === 'statements') {
-    verifySpans(cold, workload.cold.events)
-
-    verifySpans(warm, workload.warm.events)
-  }
+  const warm = await replayPhase(db, steps.warm, checkInserts(), watch, settle)
 
   const rollback =
     options.rollbacks === 0 ? null : await probeRollbacks(db, watch, trace.steps, options.rollbacks)

@@ -63,11 +63,19 @@ test('split moves the WAL once past the automatic limit and counts from its rest
 
     expect(summary().checkpoint?.count).toBe(1)
 
-    insertPages(db, 0)
+    insertPages(db, 3)
 
-    const restarted = (settle?.(record) ?? 0) * (4096 + 24)
+    const restarted = settle?.(record)
 
-    expect(restarted).toBe(4096 + 24)
+    const report = db
+      .query<{ busy: number; log: number }, []>('PRAGMA wal_checkpoint(PASSIVE)')
+      .get()
+
+    expect(report?.busy).toBe(0)
+
+    expect(report?.log).toBeGreaterThan(1)
+
+    expect(restarted).toBe(report?.log)
 
     expect(summary().checkpoint?.count).toBe(1)
   }))

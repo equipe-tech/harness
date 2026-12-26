@@ -8,8 +8,11 @@ import type { TraceStep } from './writer-trace.ts'
 const plainMembers = (step: TraceStep) =>
   step._tag === 'Append'
     ? step.group.filter(
-        ({ cell, unless, events }) =>
-          cell === undefined && unless === undefined && events.length > 0,
+        ({ cell, unless, events }, index) =>
+          step.outcomes[index]?._tag === 'Committed' &&
+          cell === undefined &&
+          unless === undefined &&
+          events.length > 0,
       )
     : []
 
@@ -28,30 +31,38 @@ export const probeRollbacks = async (
     .slice(-count)
 
   const measures = makeMeasures()
-  let remaining: Array<number> = []
+  let remaining = new Map<string, number>()
 
   watch({
     record: measures.record,
-    inserted: () => {
-      const [left = 0, ...next] = remaining
-
-      if (left <= 1) {
-        remaining = next
-
-        throw new Error('Injected after the last insert of a member')
+    attempted: ({ threadId, failed }) => {
+      if (failed) {
+        return
       }
 
-      remaining = [left - 1, ...next]
+      const left = (remaining.get(threadId) ?? 0) - 1
+
+      remaining.set(threadId, left)
+
+      if (left === 0) {
+        throw new Error('Injected after the last insert of a member')
+      }
     },
   })
 
   for (const members of groups) {
-    remaining = members.map(({ events }) => events.length)
+    remaining = new Map(members.map(({ threadId, events }) => [threadId, events.length]))
 
     const results = await appendGroup(db, members.map(appendWrite), measures.record)
 
-    if (results.some(({ _tag }) => _tag !== 'Rejected')) {
-      throw new Error('The rollback probe saved an event')
+    const missed = members.filter(
+      ({ threadId }, index) => results[index]?._tag !== 'Rejected' || remaining.get(threadId) !== 0,
+    )
+
+    if (missed.length > 0) {
+      throw new Error(
+        `The rollback probe did not reach its own failure for ${missed.map(({ threadId }) => threadId).join(', ')}`,
+      )
     }
   }
 

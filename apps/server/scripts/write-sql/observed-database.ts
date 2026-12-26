@@ -1,12 +1,13 @@
 import type { Database, SQLQueryBindings, Statement } from 'bun:sqlite'
 
+import type { InsertAttempt } from './insert-attempts.ts'
 import { removeIndexHints } from './thread-event-schema.ts'
 
 export type Record = (measure: string, nanoseconds: number) => void
 
 type StatementObserver = {
   readonly record: Record
-  readonly inserted?: () => void
+  readonly attempted?: (attempt: InsertAttempt) => void
 }
 
 const statementKinds = [
@@ -32,16 +33,28 @@ export const observeDatabase = (db: Database, hints: boolean) => {
       return run()
     }
 
+    const { record } = observer
     const started = Bun.nanoseconds()
-    const result = run()
 
-    observer.record(kind, Bun.nanoseconds() - started)
-
-    if (kind === 'insert') {
-      observer.inserted?.()
+    try {
+      return run()
+    } finally {
+      record(kind, Bun.nanoseconds() - started)
     }
+  }
 
-    return result
+  const observeInsert = <A>(threadId: string, run: () => A) => {
+    let failed = true
+
+    try {
+      const result = observe('insert', run)
+
+      failed = false
+
+      return result
+    } finally {
+      observer?.attempted?.({ threadId, failed })
+    }
   }
 
   const instrument = <Row, Params extends Array<SQLQueryBindings>>(
@@ -52,7 +65,10 @@ export const observeDatabase = (db: Database, hints: boolean) => {
     const get = statement.get.bind(statement)
     const all = statement.all.bind(statement)
 
-    statement.run = (...params: Params) => observe(kind, () => run(...params))
+    statement.run = (...params: Params) =>
+      kind === 'insert'
+        ? observeInsert(String(params[0]), () => run(...params))
+        : observe(kind, () => run(...params))
 
     statement.get = (...params: Params) => observe(kind, () => get(...params))
 
