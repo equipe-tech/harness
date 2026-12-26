@@ -101,25 +101,15 @@ const quotedText = (text: string) =>
     .split('\n')
     .map((line) => `> ${line}`)
 
-export const linePrompt = (
-  range: LineRange,
-  body: string,
-  target: PullRequestTarget | undefined,
-) => {
-  const [first = '', ...rest] = body.trim().split('\n')
-
-  return fitted(
-    [
-      `On ${placeOf(range)}: ${first}`,
-      ...rest,
-      '',
-      target === undefined
-        ? 'This is about the local changes of this checkout.'
-        : `This is about the diff of ${named(target)}.`,
-    ],
-    [safety],
-  )
-}
+export const linePrompt = (range: LineRange, body: string, target: PullRequestTarget | undefined) =>
+  [
+    `On ${placeOf(range)}: ${body}`,
+    '',
+    target === undefined
+      ? 'This is about the local changes of this checkout.'
+      : `This is about the diff of ${named(target)}.`,
+    safety,
+  ].join('\n')
 
 const checkQuery =
   'query($id: ID!) { node(id: $id) { ... on CheckRun { name title detailsUrl } ... on StatusContext { context description targetUrl } } }'

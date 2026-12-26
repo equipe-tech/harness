@@ -18,6 +18,7 @@ import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { SendThreadInput } from './workspace/components/Composer.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
@@ -30,6 +31,7 @@ import {
   linked,
   pullRequestDetail,
 } from './workspace/pull-request.test-utils.ts'
+import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('alpha')
 const target = { owner: 'acme', name: 'app', number: 236 }
@@ -78,6 +80,14 @@ const files: DiffFiles = {
 const received = (value = environment({ pullRequests: [linked({ stack })] })) =>
   AppMessage.ReceivedEnvironment({ id, value, failed: false })
 
+const selectedLine = AppMessage.SelectedDiffLine({
+  id,
+  path: 'src/totals.ts',
+  side: 'After',
+  line: 14,
+  extend: false,
+})
+
 const page = () => {
   const view = Story.start(AppNoDeps, { selected: id })
     .loaded('workspace', workspace)
@@ -100,15 +110,7 @@ const changes = (value = environment()) => {
     .send(received(value))
     .loaded('pullRequestDetail', detailOf())
     .loaded('diffFiles', files)
-    .send(
-      AppMessage.SelectedDiffLine({
-        id,
-        path: 'src/totals.ts',
-        side: 'After',
-        line: 14,
-        extend: false,
-      }),
-    )
+    .send(selectedLine)
     .resolve(HtmlCommand.Focus, { found: true })
 
   return view
@@ -715,12 +717,55 @@ test('says that a queued pull request is behind without an update', () => {
     .toBeAbsent()
 })
 
-test('sends a line comment to the agent without a GitHub post', () => {
-  const slot = lineSlot(id, key)
+const submitLine = AppMessage.SubmittedLineComment({ id, newInputId })
+const editLine = (text: string) => AppMessage.EditedPageText({ slot: lineSlot(id, key), text })
+
+test.each([
+  ['running', thread, 'x'.repeat(9950)],
+  ['idle', threadDetail(summary), `  Round the total\n${'x'.repeat(9900)}\nKeep the discount.  `],
+] as const)('keeps the entire oversized line comment when the thread is %s', (_, detail, text) => {
+  const view = changes().loaded('thread', detail).send(editLine(text)).send(submitLine)
+
+  expect(view.model.drafts[id]?.message.text ?? '').toBe('')
+  expect(view.pending).toEqual([])
+  expect(view.model.pullRequests.page.texts[lineSlot(id, key)]).toBe(text)
+
+  expect(view.model.pullRequests.page.selection).toEqual({
+    path: 'src/totals.ts',
+    side: 'After',
+    from: 14,
+    to: 14,
+  })
+
+  expect(view.model.pullRequests.page.changes).toMatchObject([
+    { slot: lineSlot(id, key), status: 'Failed', detail: expect.stringContaining('too long') },
+  ])
+
+  view.send(editLine('Round once'))
+
+  expect(view.model.pullRequests.page.changes).toEqual([])
+})
+
+test('submits every line, the diff context and the safety rules at the message limit', () => {
+  const text = `  ${'x'.repeat(9836)}\nStop.  `
 
   const view = changes()
-    .send(AppMessage.EditedPageText({ slot, text: 'Round after the discount' }))
-    .send(AppMessage.SubmittedLineComment({ id, newInputId }))
+    .loaded('thread', threadDetail(summary))
+    .send(editLine(text))
+    .send(submitLine)
+
+  expect(view.model.drafts[id]?.submission?.input.text).toBe(
+    [
+      `On \`src/totals.ts\`, line 14: ${text}`,
+      '',
+      'This is about the diff of pull request #236 of `acme/app`.',
+      'Never push to the default branch. Do not merge any pull request.',
+    ].join('\n'),
+  )
+})
+
+test('sends a line comment to the agent without a GitHub post', () => {
+  const view = changes().send(editLine('Round after the discount')).send(submitLine)
 
   const text = view.model.drafts[id]?.message.text
 
@@ -735,33 +780,243 @@ test('sends a line comment to the agent without a GitHub post', () => {
   expect(view.model.workerPanel).toMatchObject({ open: true, view: 'Changes' })
 })
 
-test('posts on GitHub first, so a refused post reaches the agent only after the retry', () => {
-  const slot = lineSlot(id, key)
-  const submit = AppMessage.SubmittedLineComment({ id, newInputId })
+const editMessage = (text: string) =>
+  AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null })
+
+test('posts a line request that is already in a full message draft without adding a copy', () => {
+  const text = 'x'.repeat(9846)
+  const view = changes().send(editLine(text)).send(submitLine)
+  const original = view.model.drafts[id]?.message.text
+
+  expect(original).toHaveLength(10_000)
+
+  view
+    .send(selectedLine)
+    .resolve(HtmlCommand.Focus, { found: true })
+    .send(editLine(text))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.drafts[id]?.message.text).toBe(original)
+  expect(view.model.pullRequests.page.selection).toBeNull()
+})
+
+test('distinguishes line comments with the same first line before the first echo', () => {
+  const next = AppMessage.SubmittedLineComment({ id, newInputId: InputId.make('second') })
 
   const view = changes()
-    .send(AppMessage.EditedPageText({ slot, text: 'Round after the discount' }))
+    .loaded('thread', threadDetail(summary))
+    .send(editLine('Round once\nBefore the discount.'))
+    .send(submitLine)
+    .resolve(SaveDraft, Component.noop)
+    .resolve(SendThreadInput, newInputId)
+    .resolve(SaveDraft, Component.noop)
+    .send(selectedLine)
+    .resolve(HtmlCommand.Focus, { found: true })
     .send(AppMessage.ToggledGitHubPost())
-    .send(submit)
+    .send(editLine('Round once\nBefore the discount.'))
+    .send(next)
+
+  expect(view.pending).toEqual([])
+  expect(view.model.drafts[id]?.awaitingEcho?.text).toContain('Before the discount.')
+
+  view
+    .send(editLine('Round once\nAfter the discount.'))
+    .send(next)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.EchoedDraft({ id, inputId: newInputId }))
+    .resolve(SaveDraft, Component.noop)
+    .resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.drafts[id]?.message.text).toContain('Round once\nAfter the discount.')
+})
+
+test('posts a fitting line while another message sends and keeps a retry for the agent', () => {
+  const view = changes()
+    .loaded('thread', threadDetail(summary))
+    .send(editMessage('Working'))
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('unrelated') }))
+    .keepPending(SaveDraft)
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.drafts[id]?.submission?.input.text).toBe('Working')
+  expect(view.model.pullRequests.page.alsoPost).toBe(false)
+  expect(view.model.pullRequests.page.texts[lineSlot(id, key)]).toBe('Round once')
+  expect(view.model.pullRequests.page.changes).toMatchObject([{ status: 'Failed' }])
+})
+
+test('checks room in the message draft before also posting on GitHub', () => {
+  const message = 'x'.repeat(9840)
+
+  const view = changes()
+    .send(editMessage(message))
+    .send(editLine('Round after the discount'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+
+  expect(view.pending).toEqual([])
+  expect(view.model.drafts[id]?.message.text).toBe(message)
+  expect(view.model.pullRequests.page.alsoPost).toBe(true)
+
+  expect(view.model.pullRequests.page.changes).toMatchObject([
+    { status: 'Failed', detail: expect.stringContaining('draft') },
+  ])
+
+  view.send(editMessage('First')).send(submitLine).resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.drafts[id]?.message.text).toStartWith(
+    'First\n\nOn `src/totals.ts`, line 14: Round after the discount',
+  )
+
+  expect(view.model.pullRequests.page.selection).toBeNull()
+})
+
+test('retries only the agent if the message draft fills while GitHub is posting', () => {
+  const view = changes()
+    .send(editLine('Round after the discount'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .keepPending(SendPullRequestChange)
+    .send(editMessage('x'.repeat(9900)))
+    .send(AppMessage.ChangedPagePopover({ popover: 'Stack' }))
+    .resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.pullRequests.page.popover).toBe('Stack')
+
+  expect(view.model.pullRequests.page.changes).toMatchObject([
+    { status: 'Failed', detail: expect.stringContaining('draft') },
+  ])
+
+  expect(view.model.pullRequests.page.alsoPost).toBe(false)
+  expect(view.model.pullRequests.page.texts[lineSlot(id, key)]).toBe('Round after the discount')
+
+  view
+    .loaded('pullRequestDetail', detailOf())
+    .loaded('diffFiles', files)
+    .send(editMessage(''))
+    .send(submitLine)
+
+  expect(view.pending).toEqual([])
+  expect(view.model.drafts[id]?.message.text).toContain('Round after the discount')
+  expect(view.model.pullRequests.page.changes).toEqual([])
+  expect(view.model.pullRequests.page.selection).toBeNull()
+})
+
+test('restores the original range for an agent retry after visiting another layer', () => {
+  const view = changes(environment({ pullRequests: [linked({ stack })] }))
+    .send(editLine('Round after the discount'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.ShownPullRequest({ id, target: { ...target, number: 227 } }))
+    .loaded('pullRequestDetail', detailOf({ number: 227 }))
+    .loaded('diffFiles', files)
+    .send(editMessage('x'.repeat(9900)))
+    .resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.pullRequests.page.selection).toBeNull()
+
+  view
+    .loaded('pullRequestDetail', detailOf({ number: 227 }))
+    .loaded('diffFiles', files)
+    .send(AppMessage.ShownPullRequest({ id, target }))
+    .loaded('pullRequestDetail', detailOf())
+    .loaded('diffFiles', files)
+
+  expect(view.model.pullRequests.page.selection).toEqual({
+    path: 'src/totals.ts',
+    side: 'After',
+    from: 14,
+    to: 14,
+  })
+
+  expect(view.model.pullRequests.page.alsoPost).toBe(false)
+
+  view.send(editMessage('')).send(submitLine)
+
+  expect(view.model.drafts[id]?.message.text).toStartWith(
+    'On `src/totals.ts`, line 14: Round after the discount',
+  )
+
+  expect(view.pending).toEqual([])
+})
+
+test('keeps a withdrawn GitHub choice when reopening a refused line', () => {
+  const view = changes()
+    .send(editMessage('x'.repeat(9900)))
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .send(AppMessage.ToggledGitHubPost())
+    .send(AppMessage.ShownPullRequest({ id, target }))
+    .send(editMessage(''))
+    .send(submitLine)
+
+  expect(view.pending).toEqual([])
+  expect(view.model.drafts[id]?.message.text).toContain('Round once')
+})
+
+const lineWrite = (body: string) =>
+  issued(
+    SendPullRequestChange.make({
+      id,
+      target,
+      change: {
+        _tag: 'LineComment',
+        path: 'src/totals.ts',
+        side: 'After',
+        from: 14,
+        to: 14,
+        head: commit('a'),
+        body,
+      },
+    }),
+  )
+
+test('posts on GitHub first, so a refused post reaches the agent only after the retry', () => {
+  const slot = lineSlot(id, key)
+
+  const view = changes()
+    .send(editLine('  Round after the discount\nKeep the discount.  '))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .expectExact(lineWrite('Round after the discount\nKeep the discount.'))
     .fail(SendPullRequestChange, new PullRequestError({ reason: 'Refused', detail: 'Locked.' }))
 
   expect(view.model.drafts[id]?.message.text ?? '').toBe('')
 
   expect(view.model.pullRequests.page.selection).not.toBeNull()
 
-  view.send(submit).resolve(SendPullRequestChange, Component.noop)
+  view.send(submitLine).expectExact(lineWrite('Round after the discount\nKeep the discount.'))
 
-  expect(view.model.drafts[id]?.message.text).toContain('Round after the discount')
+  expect(view.model.drafts[id]?.message.text ?? '').toBe('')
+
+  view.resolve(SendPullRequestChange, Component.noop)
+
+  expect(view.model.drafts[id]?.message.text).toBe(
+    [
+      'On `src/totals.ts`, line 14:   Round after the discount',
+      'Keep the discount.  ',
+      '',
+      'This is about the diff of pull request #236 of `acme/app`.',
+      'Never push to the default branch. Do not merge any pull request.',
+    ].join('\n'),
+  )
 
   expect(view.model.pullRequests.page.texts[slot]).toBeUndefined()
 })
 
 test('comments only on GitHub for a layer that is not checked out here', () => {
-  const slot = lineSlot(id, key)
+  const text = 'x'.repeat(60_000)
 
   const view = changes(environment({ pullRequests: [linked({}, { current: false })] }))
-    .send(AppMessage.EditedPageText({ slot, text: 'Rename this' }))
-    .send(AppMessage.SubmittedLineComment({ id, newInputId }))
+    .send(editLine(text))
+    .send(submitLine)
+    .expectExact(lineWrite(text))
     .resolve(SendPullRequestChange, Component.noop)
 
   expect(view.model.drafts[id]?.message.text ?? '').toBe('')
