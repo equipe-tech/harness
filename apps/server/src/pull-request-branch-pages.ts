@@ -16,6 +16,8 @@ export const ownedBy =
   ({ headRepositoryOwner }: Pick<PullRequestRecord, 'headRepositoryOwner'>) =>
     headRepositoryOwner?.login.toLowerCase() === owner.toLowerCase()
 
+type Wanted = { readonly owner: string; readonly everyOpen: boolean }
+
 export const branchPages = (transport: GitHubTransport) => {
   const pageAfter = ({ owner, name }: GitHubRemote, branch: string, after: string | undefined) =>
     decodedReply(
@@ -28,46 +30,52 @@ export const branchPages = (transport: GitHubTransport) => {
       decodePage,
     ).pipe(Effect.map(({ repository }) => repository.pullRequests))
 
-  const openNumbers = (repository: GitHubRemote, branch: string, owner: string) =>
+  const openNumbers = (repository: GitHubRemote, branch: string, { owner, everyOpen }: Wanted) =>
     Effect.gen(function* () {
+      const numbers: Array<number> = []
       let after: string | undefined
 
       for (let read = 0; read < pageLimit; read += 1) {
         const { pageInfo, nodes } = yield* pageAfter(repository, branch, after)
-        const numbers = nodes.filter(ownedBy(owner)).map(({ number }) => number)
 
-        if (numbers.length > 0 || !pageInfo.hasNextPage || pageInfo.endCursor === null) {
+        numbers.push(...nodes.filter(ownedBy(owner)).map(({ number }) => number))
+
+        if (
+          numbers.length > Number(everyOpen) ||
+          !pageInfo.hasNextPage ||
+          pageInfo.endCursor === null
+        ) {
           return numbers
         }
 
         after = pageInfo.endCursor
       }
 
-      return []
+      return numbers
     })
 
   return (
     repository: GitHubRemote,
     results: ReadonlyArray<AliasResult>,
-    owner: string,
+    wanted: Wanted,
     read: (
       numbers: ReadonlyArray<number>,
     ) => Effect.Effect<ReadonlyArray<PullRequestRecord>, GitHubFailure>,
   ) =>
     Effect.gen(function* () {
-      const owned = ownedBy(owner)
+      const owned = ownedBy(wanted.owner)
 
       const crowded = results.flatMap(({ alias, records }) =>
         alias.kind === 'branches' &&
         records?.length === newestCount &&
-        !records.some((record) => record.state === 'OPEN' && owned(record))
+        (wanted.everyOpen || !records.some((record) => record.state === 'OPEN' && owned(record)))
           ? [alias.value]
           : [],
       )
 
       const hidden = yield* Effect.forEach(
         crowded,
-        (branch) => openNumbers(repository, branch, owner),
+        (branch) => openNumbers(repository, branch, wanted),
         { concurrency: 'unbounded' },
       )
 
@@ -83,7 +91,14 @@ export const branchPages = (transport: GitHubTransport) => {
         alias,
         records:
           alias.kind === 'branches' && records !== null
-            ? [...records, ...found.filter((record) => record.headRefName === alias.value)]
+            ? [
+                ...records,
+                ...found.filter(
+                  ({ number, headRefName }) =>
+                    headRefName === alias.value &&
+                    !records.some((record) => record.number === number),
+                ),
+              ]
             : records,
       }))
     })

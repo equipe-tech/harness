@@ -145,7 +145,7 @@ export const savedWaits = (sql: SqlClient.SqlClient) => ({
         ),
 })
 
-const activeWatchLimit = 8
+export const activeWatchLimit = 8
 
 const PendingWatch = Schema.Struct({
   threadId: ThreadId,

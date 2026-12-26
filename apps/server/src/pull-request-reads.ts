@@ -25,6 +25,8 @@ import {
   combinedTarget,
   commandKeys,
   readTargets,
+  tracksBranch,
+  withSoon,
 } from './pull-request-targets.ts'
 import type { ReadTarget } from './pull-request-targets.ts'
 import type { RemoteCommand } from './remote-commands.ts'
@@ -45,19 +47,6 @@ const unasked: ReadonlySet<string> = new Set()
 
 const sameChecks = (layer: PullRequestLayer, { checks, head }: PullRequest) =>
   layer.checks === checks && layer.head === head
-
-const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
-  const { archivedAt, coordinator, head } = checkout
-
-  return (
-    archivedAt === null &&
-    coordinator === null &&
-    head?.headBranch === branch &&
-    !head.onDefault &&
-    head.repository !== null &&
-    repositoryKey(head.repository) === state.key
-  )
-}
 
 export const makePullRequestReads = Effect.fnUntraced(function* ({
   store,
@@ -103,6 +92,13 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
         merge.number === number,
     )
 
+  const awaited = () =>
+    Array.from(audience.awaited(), ({ thread, owner, name, number }) => ({
+      ...repositories.canonical({ owner, name }),
+      number,
+      thread,
+    }))
+
   const targets = () => {
     const found = new Map<string, ReadTarget>()
 
@@ -116,7 +112,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
       }
     }
 
-    for (const target of audience.awaited()) {
+    for (const target of awaited()) {
       found.set(pullRequestKey(target), awaitedTarget(target))
     }
 
@@ -299,7 +295,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   ) {
     state.backoff = settled
 
-    state.canonical = result.repository
+    repositories.renamed(state, result.repository)
 
     state.defaultBranch = result.defaultBranch
 
@@ -383,9 +379,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
           return yield* new PullRequestHostFailure({ hold: held })
         }
 
-        const selected = mine.filter(
-          (target) =>
-            due.has(target) || readSoon(target.facts, readState(target, asked), connected, now),
+        const selected = withSoon(mine, due, (target) =>
+          readSoon(target.facts, readState(target, asked), connected, now),
         )
 
         for (const { key } of selected) {
@@ -461,7 +456,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     record,
     noticed,
     want: (checkout: ThreadCheckout, reach: RemoteCommand['reach']) => {
-      for (const key of commandKeys(checkout, store, audience.awaited(), reach)) {
+      for (const key of commandKeys(checkout, store, awaited(), reach)) {
         requests.getOrInsert(key, 'Auto')
       }
     },

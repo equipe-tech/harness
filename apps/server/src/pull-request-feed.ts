@@ -40,13 +40,12 @@ export const makePullRequestFeed = (sync: PullRequestSync): PullRequestFeed => {
   const holdOf = (repository: GitHubRemote, now: number) =>
     sync.reads.limit(now) ?? sync.repositories.holdOf([repository], now)
 
-  const checkoutOf = (thread: ThreadId) =>
-    sync.checkouts.checkout(thread).pipe(Effect.mapError(unreadCheckout))
+  const checkoutOf = (thread: ThreadId) => sync.rescan(thread).pipe(Effect.mapError(unreadCheckout))
 
   const shown = (found: PullRequest) => currentPullRequest(found, sync.store) ?? found
 
   const onBranch = Effect.fnUntraced(function* (thread: ThreadId) {
-    const checkout = yield* sync.rescan(thread).pipe(Effect.mapError(unreadCheckout))
+    const checkout = yield* checkoutOf(thread)
     const { repository, headBranch } = checkout?.head ?? {}
 
     if (!checkout || !repository || headBranch === undefined) {
@@ -73,10 +72,10 @@ export const makePullRequestFeed = (sync: PullRequestSync): PullRequestFeed => {
       return { owner, name }
     }
 
-    const { head } = yield* checkoutOf(thread)
+    const checkout = yield* checkoutOf(thread)
 
     return (
-      head?.repository ??
+      checkout?.head?.repository ??
       (yield* refused('This checkout has no GitHub repository. Pass repository as "owner/name".'))
     )
   })
@@ -121,7 +120,7 @@ export const makePullRequestFeed = (sync: PullRequestSync): PullRequestFeed => {
       return {
         pullRequest: currentPullRequest(canonical, sync.store),
         partial: sync.reads.partial(canonical),
-        hold: holdOf(target, now),
+        hold: holdOf(canonical, now),
       }
     },
     follow: (thread, target, changed) =>

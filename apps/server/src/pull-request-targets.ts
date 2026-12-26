@@ -4,6 +4,7 @@ import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-req
 
 import { repositoryKey } from './checkout-refs.ts'
 import type { Awaited } from './pull-request-audience.ts'
+import type { Repository } from './pull-request-repositories.ts'
 import type { ReadFacts } from './pull-request-schedule.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { RemoteCommand } from './remote-commands.ts'
@@ -47,6 +48,31 @@ export const awaitedTarget = (target: PullRequestTarget): ReadTarget => ({
   number: target.number,
   facts: { ...unknown, awaited: true },
 })
+
+export const tracksBranch = (checkout: ThreadCheckout, state: Repository, branch: string) => {
+  const { archivedAt, coordinator, head } = checkout
+
+  return (
+    archivedAt === null &&
+    coordinator === null &&
+    head?.headBranch === branch &&
+    !head.onDefault &&
+    head.repository !== null &&
+    repositoryKey(head.repository) === state.key
+  )
+}
+
+export const withSoon = (
+  targets: ReadonlyArray<ReadTarget>,
+  due: ReadonlySet<ReadTarget>,
+  soon: (target: ReadTarget) => boolean,
+) => {
+  const ordinary = [...due].some(({ facts }) => !facts.awaited)
+
+  return targets.filter(
+    (target) => due.has(target) || ((ordinary || target.facts.awaited) && soon(target)),
+  )
+}
 
 const checking = (pullRequest: PullRequest) =>
   pullRequest.checks === 'Pending' ||
@@ -122,7 +148,7 @@ export const readTargets = (
 export const commandKeys = (
   checkout: ThreadCheckout,
   saved: SavedPullRequests,
-  awaited: ReadonlySet<Awaited>,
+  awaited: ReadonlyArray<Awaited>,
   reach: RemoteCommand['reach'],
 ) => {
   const { id, head } = checkout
@@ -132,7 +158,7 @@ export const commandKeys = (
     ...readTargets(checkout, saved).flatMap(({ key, facts }) =>
       reach === 'OpenInProject' && facts.ended ? [] : [key],
     ),
-    ...[...awaited].flatMap((target) =>
+    ...awaited.flatMap((target) =>
       target.thread === id || repositoryKey(target) === repository ? [pullRequestKey(target)] : [],
     ),
   ]

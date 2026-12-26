@@ -117,15 +117,18 @@ export const makePullRequestSync = Effect.fnUntraced(function* (
     refresh,
     commandEnded,
     record: reads.record,
-    canonical: ({ number, ...repository }: PullRequestTarget): PullRequestTarget => {
-      const { owner, name } = repositories.find(repository)?.canonical ?? repository
-
-      return { owner, name, number }
-    },
+    canonical: ({ owner, name, number }: PullRequestTarget): PullRequestTarget => ({
+      ...repositories.canonical({ owner, name }),
+      number,
+    }),
     lookup: (target: PullRequestTarget) =>
       reads.lookup(repositories.state(target), { branches: [], numbers: [target.number] }),
     lookupBranch: (repository: GitHubRemote, branch: string) =>
-      reads.lookup(repositories.state(repository), { branches: [branch], numbers: [] }),
+      reads.lookup(repositories.state(repository), {
+        branches: [branch],
+        numbers: [],
+        everyOpen: true,
+      }),
     discover: (repository: GitHubRemote) => {
       const state = repositories.state(repository)
 

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { savedWaits } from '@harness/agent-loop/background-waits'
@@ -9,7 +10,7 @@ import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { StartWatch } from '@harness/tools/watch-tool'
-import { Deferred, Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from 'effect'
 import type { Duration } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -19,6 +20,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { git } from './git-checkout.ts'
 import { PullRequestHostFailure } from './github-pull-requests.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
@@ -29,12 +31,14 @@ import {
   environment,
   fakeGitHub,
   follow,
+  gate,
   pullRequest,
+  repository,
   scenario,
   server,
   start as startPullRequests,
 } from './pull-request.fixture.ts'
-import { failure, reply, serve, startedInput } from './scenario.test-utils.ts'
+import { failure, pollUntil, reply, serve, startedInput } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { makeThreadWatches } from './thread-watches.ts'
@@ -99,9 +103,26 @@ const boot = Effect.fnUntraced(function* (database: string, github: GitHub) {
     verify: () => Effect.void,
   })
 
+  const readings: Array<ReturnType<PullRequestFeed['read']>> = []
+
+  const connect = (feed: PullRequestFeed) => {
+    watches.connect({
+      ...feed,
+      read: (wanted, now) => {
+        const reading = feed.read(wanted, now)
+
+        readings.push(reading)
+
+        return reading
+      },
+    })
+  }
+
   const execution = Layer.effect(
     ThreadExecution,
-    Effect.map(ThreadExecution, (readOnly) => ThreadExecution.of({ ...readOnly, watches })),
+    Effect.map(ThreadExecution, (readOnly) =>
+      ThreadExecution.of({ ...readOnly, watches: { ...watches, connect } }),
+    ),
   ).pipe(Layer.provide(ThreadExecution.readOnly))
 
   const { service, remoteCommands } = yield* startPullRequests(
@@ -111,7 +132,7 @@ const boot = Effect.fnUntraced(function* (database: string, github: GitHub) {
     execution,
   )
 
-  return { watches, settled, service, remoteCommands }
+  return { watches, settled, service, remoteCommands, readings }
 })
 
 type Booted = Effect.Success<ReturnType<typeof boot>>
@@ -392,7 +413,17 @@ test('a read through the stack above never confirms the checks', () =>
 
       yield* booted.service.refresh(id)
 
-      yield* watch(booted, { id: watching, cwd }, { until: 'checks', number: 20 })
+      yield* watch(booted, { id: watching, cwd }, { until: 'checks', number: 20 }, 120)
+
+      const waited = (seen: (reading: ReturnType<PullRequestFeed['read']>) => boolean) =>
+        TestClock.withLive(
+          pollUntil(
+            Effect.sync(() => booted.readings),
+            (all) => all.some(seen),
+          ),
+        )
+
+      yield* waited(({ pullRequest: read, partial }) => read?.observedAt === 0 && !partial)
 
       github.world.set(20, {
         ...below,
@@ -410,19 +441,139 @@ test('a read through the stack above never confirms the checks', () =>
         },
       })
 
-      yield* TestClock.adjust('25 seconds')
-
-      yield* TestClock.withLive(Effect.sleep('50 millis'))
-
       yield* booted.service.detail({ id, target })
 
-      yield* TestClock.withLive(Effect.sleep('50 millis'))
+      yield* waited(({ pullRequest: read, partial }) => read?.observedAt === 25_000 && partial)
 
-      expect(yield* outcome(database, watching)).toBeUndefined()
+      expect(yield* ended(database, watching)).toMatchObject({
+        pullRequest: { end: 'timedOut' },
+      })
+    }),
+  ))
 
-      yield* reads(github, 3)
+test('a removal from the queue before the watch never ends it after a restart', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, id, cwd, github, show, head } = yield* project
+      const scope = yield* Scope.make()
+      const first = yield* boot(database, github).pipe(Scope.provide(scope))
 
-      expect(yield* outcome(database, watching)).toBeUndefined()
+      show({ ...green, usesQueue: true, dequeuedAt: 7 })
+
+      yield* watch(first, { id, cwd }, { until: 'merged', number: 21 }, 180)
+
+      yield* Scope.close(scope, Exit.void)
+
+      const second = yield* boot(database, github)
+
+      yield* second.watches.resume
+
+      expect(yield* ended(database, id)).toMatchObject({
+        result: 'timedOut',
+        pullRequest: { end: 'timedOut', head, status: 'Ready' },
+      })
+    }),
+  ))
+
+test('reads the default repository from the checkout as it is now', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, id, cwd, github, show } = yield* project
+      const booted = yield* boot(database, github)
+
+      show(running)
+
+      yield* booted.service.refresh(id)
+
+      yield* git(cwd, ['remote', 'set-url', 'origin', 'https://github.com/acme/gears.git'])
+
+      show({ ...running, name: 'gears' })
+
+      expect(yield* watch(booted, { id, cwd }, { until: 'checks', number: 21 })).toMatchObject({
+        pullRequest: { owner: 'acme', name: 'gears', number: 21 },
+      })
+
+      expect(github.repositories).toContain('acme/gears')
+    }),
+  ))
+
+test('asks GitHub nothing for a watch that a full thread cannot start', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project: cwd, thread, github, show } = yield* project
+      const id = yield* thread(cwd)
+      const booted = yield* boot(database, github)
+
+      show(running)
+
+      const lookup = yield* gate
+
+      github.behavior.observing = lookup.wait
+
+      const start = watch(booted, { id, cwd }, { until: 'checks', number: 21 })
+
+      const started = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+        Effect.forkChild(start, { startImmediately: true }),
+      )
+
+      yield* Deferred.await(lookup.entered)
+
+      const refusal = { message: 'This thread already has 8 active watches.' }
+
+      expect(failure(yield* Effect.result(start))).toMatchObject(refusal)
+      expect(github.queries).toHaveLength(1)
+
+      yield* Deferred.succeed(lookup.released, undefined)
+
+      yield* TestClock.withLive(Fiber.joinAll(started))
+
+      expect(booted.watches.list(id)).toHaveLength(8)
+      expect(failure(yield* Effect.result(start))).toMatchObject(refusal)
+    }),
+  ))
+
+test('a watch does not bring the reads of other pull requests forward', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, id, cwd, github, show, head } = yield* project
+      const booted = yield* boot(database, github)
+
+      show(running)
+
+      github.world.set(30, pullRequest(30, 'feat/elsewhere', head, running))
+
+      yield* booted.service.refresh(id)
+
+      const before = github.queries.length
+
+      yield* watch(booted, { id, cwd }, { until: 'merged', number: 30 }, 420)
+
+      yield* ended(database, id)
+
+      const later = github.queries.slice(before)
+
+      expect(later.length).toBeGreaterThan(8)
+      expect(later.filter(({ numbers }) => numbers.includes(21))).toEqual([])
+    }),
+  ))
+
+test('ignores another pull request that took over the name and the number', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project: cwd, thread, github, show } = yield* project
+      const id = yield* thread(cwd)
+      const booted = yield* boot(database, github)
+
+      show({ ...running, id: 'PR_first' })
+
+      yield* watch(booted, { id, cwd }, { until: 'merged', number: 21 }, 120)
+
+      show({ ...green, id: 'PR_second', state: 'Merged' })
+
+      const found = yield* ended(database, id)
+
+      expect(found).toMatchObject({ result: 'timedOut', pullRequest: { end: 'timedOut' } })
+      expect(found?.pullRequest).not.toHaveProperty('status')
     }),
   ))
 
@@ -445,6 +596,42 @@ test('follows a repository that was renamed during the watch', () =>
         result: 'met',
         pullRequest: { end: 'merged' },
       })
+    }),
+  ))
+
+test('a command under the new name of a repository reads the watch of another thread', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, directory, project: cwd, thread, github, head } = yield* project
+      const id = yield* thread(cwd)
+      const clone = yield* repository(join(directory, 'clone'))
+      const other = yield* thread(clone, clone)
+      const booted = yield* boot(database, github)
+      const elsewhere = pullRequest(30, 'feat/elsewhere', head, { ...running, name: 'gadgets' })
+
+      github.world.set(30, { ...elsewhere, name: 'widgets' })
+
+      yield* watch(booted, { id, cwd }, { until: 'merged', number: 30 })
+
+      github.renames.set('acme/widgets', { owner: 'acme', name: 'gadgets' })
+
+      github.world.set(30, elsewhere)
+
+      yield* reads(github, 2)
+
+      expect(github.repositories).toContain('acme/gadgets')
+
+      github.world.set(30, { ...elsewhere, state: 'Merged' })
+
+      booted.remoteCommands.ended({ thread: other, cwd: clone, reach: 'Project' })
+
+      for (let step = 0; step < 6; step += 1) {
+        yield* TestClock.adjust('1 second')
+
+        yield* TestClock.withLive(Effect.sleep('30 millis'))
+      }
+
+      expect(yield* outcome(database, id)).toMatchObject({ pullRequest: { end: 'merged' } })
     }),
   ))
 

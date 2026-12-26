@@ -1,4 +1,4 @@
-import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
+import { activeWatchLimit, savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
 import type { PendingWatch } from '@harness/agent-loop/background-waits'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -178,6 +178,9 @@ const verified = (host: WatchHost, thread: ThreadId) =>
     ({ reason }) => new ToolFailure({ message: `The saved checkout cannot be used (${reason}).` }),
   )
 
+const full = () =>
+  new ToolFailure({ message: `This thread already has ${activeWatchLimit} active watches.` })
+
 const unsaved = () => new ToolFailure({ message: 'Could not save the watch.' })
 
 export const makeThreadWatches = (database: string, check: Check, host: WatchHost) =>
@@ -186,6 +189,7 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
     const fork = yield* FiberSet.makeRuntime()
     const permits = yield* Semaphore.make(concurrentChecks)
     const active = new Map<number, Active>()
+    const starting = new Set<{ readonly thread: ThreadId }>()
     const listeners = new Set<Listener>()
     const feeds = yield* Deferred.make<PullRequestFeed>()
 
@@ -334,16 +338,37 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       return { name: waitName(target), target, reading: readingOf(target, pullRequest, hold) }
     })
 
+    const list = (thread: ThreadId) =>
+      Array.from(active.values()).filter(({ threadId }) => threadId === thread)
+
+    const admitted = <A>(thread: ThreadId, prepare: Effect.Effect<A, ToolFailure>) => {
+      const slot = { thread }
+
+      return Effect.acquireUseRelease(
+        Effect.suspend(() => {
+          const others = [...starting].filter((entry) => entry.thread === thread)
+
+          return list(thread).length + others.length < activeWatchLimit
+            ? Effect.sync(() => starting.add(slot))
+            : full()
+        }),
+        () => prepare,
+        () => Effect.sync(() => starting.delete(slot)),
+      )
+    }
+
     const start: ThreadWatches['Service']['start'] = Effect.fnUntraced(function* (
       request,
       { threadId, runId, workingDirectory },
     ) {
       const startedAt = yield* Clock.currentTimeMillis
 
-      const { target, name, reading } =
+      const { target, name, reading } = yield* admitted(
+        threadId,
         request.kind === 'check'
-          ? yield* prepareCheck(request, workingDirectory)
-          : yield* preparePullRequest(request, threadId)
+          ? prepareCheck(request, workingDirectory)
+          : preparePullRequest(request, threadId),
+      )
 
       const watch: Active = {
         threadId,
@@ -361,14 +386,11 @@ export const makeThreadWatches = (database: string, check: Check, host: WatchHos
       )
 
       if (!saved) {
-        return yield* new ToolFailure({ message: 'This thread already has 8 active watches.' })
+        return yield* full()
       }
 
       return activeWatch(watch)
     })
-
-    const list = (thread: ThreadId) =>
-      Array.from(active.values()).filter(({ threadId }) => threadId === thread)
 
     const discard = (thread: ThreadId, id: number) =>
       Effect.map(FiberMap.remove(polls, id), () => {

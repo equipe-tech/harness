@@ -17,16 +17,17 @@ import {
   world,
 } from './github-pull-requests.test-utils.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
+import type { ObserveQuery } from './pull-request-lookup.ts'
 
 const app = { owner: 'team', name: 'app' }
 
 const observe = (
   state: Parameters<typeof withGitHub>[0],
-  query: { readonly branches?: ReadonlyArray<string>; readonly numbers?: ReadonlyArray<number> },
+  query: Partial<ObserveQuery>,
   target = app,
 ) =>
   withGitHub(state, ({ service }) =>
-    service.observe(target, { branches: query.branches ?? [], numbers: query.numbers ?? [] }),
+    service.observe(target, { branches: [], numbers: [], ...query }),
   )
 
 const layers = (found: PullRequest | undefined) =>
@@ -461,6 +462,44 @@ test('finds the open pull request of the fork behind newer ones with the same br
   expect(result.branches.get('feat/x')?.map(({ owner, number }) => [owner, number])).toEqual([
     ['team', 1],
   ])
+})
+
+test('finds every open pull request of a branch when it must be the only one', async () => {
+  const closed = [2, 3, 4, 5].map((number) =>
+    pull(number, { headRefName: 'feat/x', state: 'CLOSED' }),
+  )
+
+  const state = world({
+    repositories: {
+      'team/app': repository([
+        pull(6, { headRefName: 'feat/x' }),
+        ...closed,
+        pull(1, { headRefName: 'feat/x' }),
+      ]),
+    },
+  })
+
+  const { branches } = await observe(state, { branches: ['feat/x'], everyOpen: true })
+
+  const open = branches.get('feat/x')?.filter((found) => found.state === 'Open')
+
+  expect(open?.map(({ number }) => number).toSorted()).toEqual([1, 6])
+})
+
+test('marks the list of checks as incomplete when one cannot be read', async () => {
+  const state = world({
+    repositories: {
+      'team/app': repository([pull(1, checks([passing('lint'), { __typename: 'Unknown' }]))]),
+    },
+  })
+
+  const { pullRequests } = await observe(state, { numbers: [1] })
+
+  expect(pullRequests.get(1)).toMatchObject({
+    id: 'PR_1',
+    checksIncomplete: true,
+    checkRuns: [{ name: 'CI / lint', state: 'Passing' }],
+  })
 })
 
 test('keeps the pull requests that resolve when another number does not', async () => {
