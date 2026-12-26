@@ -271,18 +271,69 @@ test('only a focused conversation suppresses a thread alert and its attention co
       id: ThreadId.make('thread-open'),
       channel: 'System',
       level: 'Private',
+      status: 'Done',
     },
   ])
 })
 
-test('switching to Private interrupts the pending system preview in this tab', () => {
-  const preferences = { ...defaultPreferences, systemNotifications: true }
+test('a quiet completion still counts as unread and does not replay when alerts resume', () => {
+  const notifications = {
+    inAppNotifications: true,
+    systemNotifications: false,
+    attentionOnly: false,
+    notificationContent: 'Private',
+    completionSound: 'Ping',
+  } as const
+
+  const story = Story.start(AppNoDeps, {
+    selected: id,
+    initialPreferences: { ...defaultPreferences, ...notifications, attentionOnly: true },
+  })
+    .loaded('workspace', { preview: false, threads: [summary(id, {})] })
+    .loaded('thread', { ...thread, status: 'Idle' })
+    .send(AppMessage.ObservedThreads())
+
+  const finish = (sequence: number) =>
+    story
+      .loaded('workspace', {
+        preview: false,
+        threads: [
+          summary(id, {}),
+          summary('other', { status: 'Done', alert: { kind: 'Done', sequence } }),
+        ],
+      })
+      .send(AppMessage.ObservedThreads())
+
+  finish(4).expectNone()
+
+  expect(story.subscriptions).toContain('attention-1')
+
+  story
+    .subscription('notification-preferences', AppMessage.SyncedNotifications({ notifications }))
+    .send(AppMessage.ObservedThreads())
+    .expectNone()
+
+  finish(8).keepPending(AnnounceThread)
+
+  expect(story.model.openAlerts).toMatchObject([{ key: 'thread:Done:8:other', channel: 'Toast' }])
+})
+
+test.each([
+  ['Private', { notificationContent: 'Private' }],
+  ['attention only', { attentionOnly: true }],
+] as const)('switching to %s interrupts the pending system preview in this tab', (_, changes) => {
+  const preferences = {
+    ...defaultPreferences,
+    systemNotifications: true,
+    notificationContent: 'Preview',
+  } as const
+
   const key = 'thread:Done:8:thread-open'
 
   const story = Story.start(AppNoDeps, {
     selected: id,
     initialFocus: false,
-    initialPreferences: { ...preferences, notificationContent: 'Preview' },
+    initialPreferences: preferences,
   })
     .loaded('workspace', {
       preview: false,
@@ -296,7 +347,7 @@ test('switching to Private interrupts the pending system preview in this tab', (
     })
     .send(AppMessage.ObservedThreads())
     .keepPending(AnnounceThread)
-    .send(AppMessage.ChangedPreferences({ preferences }))
+    .send(AppMessage.ChangedPreferences({ preferences: { ...preferences, ...changes } }))
     .subscription(Subscription.keyOf(`retire-${key}`), AppMessage.DismissedAlert({ key }))
 
   expect(story.interrupted.map(({ args }) => args)).toMatchObject([

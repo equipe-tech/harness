@@ -48,7 +48,10 @@ const recordingHost = (posted: Array<string>) =>
       }),
   })
 
-test('drops a pending preview when another tab saves Private before the reply', async () => {
+test.each([
+  ['Private', { notificationContent: 'Private' }],
+  ['attention only', { attentionOnly: true }],
+] as const)('drops a pending completion when another tab saves %s', async (_, changes) => {
   const posted: Array<string> = []
 
   await Effect.gen(function* () {
@@ -79,10 +82,7 @@ test('drops a pending preview when another tab saves Private before the reply', 
 
       yield* Deferred.await(requested)
 
-      yield* store.set(
-        'harness/preferences',
-        JSON.stringify({ ...enabled, notificationContent: 'Private' }),
-      )
+      yield* store.set('harness/preferences', JSON.stringify({ ...enabled, ...changes }))
 
       yield* Deferred.succeed(release, undefined)
 
@@ -113,7 +113,7 @@ test('quota alerts require a readable, enabled system channel at delivery', asyn
   await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
 
-    yield* store.set('harness/preferences', JSON.stringify(enabled))
+    yield* store.set('harness/preferences', JSON.stringify({ ...enabled, attentionOnly: true }))
 
     yield* quota('enabled')
 

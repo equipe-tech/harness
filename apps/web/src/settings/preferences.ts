@@ -52,6 +52,7 @@ export const Preferences = Schema.Struct({
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
   inAppNotifications: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   systemNotifications: Schema.Boolean,
+  attentionOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   notificationContent: NotificationContent.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(defaultNotificationContent)),
   ),
@@ -72,6 +73,7 @@ export const NotificationPreferences = Preferences.mapFields(
   Struct.pick([
     'inAppNotifications',
     'systemNotifications',
+    'attentionOnly',
     'notificationContent',
     'completionSound',
   ]),
@@ -91,6 +93,7 @@ export const defaultPreferences: Preferences = {
   chatWidth: defaultChatWidth,
   inAppNotifications: false,
   systemNotifications: false,
+  attentionOnly: false,
   notificationContent: defaultNotificationContent,
   completionSound: 'None',
   background: defaultBackground,

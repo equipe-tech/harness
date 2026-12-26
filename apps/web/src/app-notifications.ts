@@ -20,6 +20,7 @@ import type { Preferences } from './settings/preferences.ts'
 import type { QuotaNotice } from './settings/quota-alerts.ts'
 import { AnnounceQuota, CloseQuota } from './settings/quota-alerts.ts'
 import {
+  allowsThreadAlert,
   observedThreads,
   observedThreadsKey,
   threadAlerts,
@@ -49,7 +50,10 @@ const canShow = ({ channel }: Open, preferences: Preferences) =>
   channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
 
 const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
-  if (connectedWorkspace(workspace) === undefined) {
+  if (
+    connectedWorkspace(workspace) === undefined ||
+    !allowsThreadAlert(open.status, model.preferences)
+  ) {
     return false
   }
 
@@ -141,7 +145,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
       level,
     }
 
-    const open: Open = { key, id, channel, level }
+    const open: Open = { key, id, channel, level, status }
     const notice = { id, key, channel: open.channel, content, sound: preferences.completionSound }
 
     const command = AnnounceThread.make(notice).pipe(

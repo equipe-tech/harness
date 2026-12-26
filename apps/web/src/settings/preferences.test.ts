@@ -117,6 +117,7 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
         systemNotifications: false,
         notificationContent: 'Private',
         inAppNotifications: true,
+        attentionOnly: true,
         completionSound: 'None',
       }),
     )
@@ -134,6 +135,7 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
     systemNotifications: false,
     notificationContent: 'Private',
     inAppNotifications: true,
+    attentionOnly: true,
     completionSound: 'Chime',
   })
 })
@@ -147,6 +149,7 @@ test('sync ignores other keys and resets only notification preferences on storag
       JSON.stringify({
         theme: 'Light',
         systemNotifications: true,
+        attentionOnly: true,
         completionSound: 'Ping',
       }),
     )
@@ -177,18 +180,21 @@ test('sync ignores other keys and resets only notification preferences on storag
     {
       inAppNotifications: false,
       systemNotifications: true,
+      attentionOnly: true,
       notificationContent: 'Private',
       completionSound: 'Ping',
     },
     {
       inAppNotifications: false,
       systemNotifications: true,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'Wire',
     },
     {
       inAppNotifications: false,
       systemNotifications: false,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'None',
     },
@@ -209,6 +215,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     chatWidth: 'Default',
     inAppNotifications: false,
     systemNotifications: true,
+    attentionOnly: false,
     notificationContent: 'Private',
     completionSound: 'Ping',
     background: {

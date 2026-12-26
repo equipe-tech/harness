@@ -22,6 +22,7 @@ test('a late storage update cannot undo a local privacy edit while its save is q
         notifications: {
           inAppNotifications: false,
           systemNotifications: false,
+          attentionOnly: false,
           notificationContent: 'Preview',
           completionSound: 'None',
         },
@@ -54,6 +55,7 @@ test('applies remote privacy changes without echoing a save or replacing unrelat
         notifications: {
           inAppNotifications: true,
           systemNotifications: true,
+          attentionOnly: true,
           notificationContent: 'Private',
           completionSound: 'Ping',
         },
@@ -65,6 +67,7 @@ test('applies remote privacy changes without echoing a save or replacing unrelat
     chatWidth: 'Wide',
     inAppNotifications: true,
     systemNotifications: true,
+    attentionOnly: true,
     notificationContent: 'Private',
     completionSound: 'Ping',
   })
@@ -80,6 +83,7 @@ test('stops playback when another tab mutes sound after a local save settles', (
     notifications: {
       inAppNotifications: false,
       systemNotifications: false,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'None',
     },
