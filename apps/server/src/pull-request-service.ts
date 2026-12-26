@@ -7,6 +7,7 @@ import type { ExecutionActivity } from './execution-count.ts'
 import { legacyBadge } from './legacy-pull-request-badge.ts'
 import { makePullRequestActions } from './pull-request-actions.ts'
 import { makeCheckoutWatches } from './pull-request-checkout-watch.ts'
+import { makePullRequestFeed } from './pull-request-feed.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import { makePullRequestSync } from './pull-request-sync.ts'
 import { PullRequests } from './pull-requests.ts'
@@ -55,6 +56,8 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
 
     yield* Effect.forkScoped(sync.run)
 
+    execution.watches?.connect(makePullRequestFeed(sync))
+
     yield* Effect.acquireRelease(
       Effect.sync(() => execution.remoteCommands.subscribe(sync.commandEnded)),
       (unsubscribe) => Effect.sync(unsubscribe),
@@ -83,7 +86,12 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     )
 
     const followed = Effect.map(Clock.currentTimeMillis, (now) =>
-      followedPullRequests(sync.checkouts.list(), sync.store, (entry) => stale([entry], now)),
+      followedPullRequests(
+        sync.checkouts.list(),
+        [...sync.audience.awaited()].map(sync.canonical),
+        sync.store,
+        (entry) => stale([entry], now),
+      ),
     )
 
     const published = <A, E>(compose: Effect.Effect<A, E>) =>

@@ -10,6 +10,12 @@ import { readHistoryRows } from './saved-thread-history.ts'
 
 export type ResidentHistory = Effect.Success<ReturnType<typeof makeResidentHistory>>
 
+const unrelated = new Set<typeof WriterOperation.Service>([
+  'Checkpoint',
+  'QuotaRead',
+  'Observation',
+])
+
 export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number) {
   const histories = makeHistoryViews(capacity)
   const inFlight = new Map<ThreadId, number>()
@@ -51,7 +57,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
   }
 
   const checkout = Effect.flatMap(WriterOperation, (operation) => {
-    if (operation === 'Checkpoint' || operation === 'QuotaRead') {
+    if (unrelated.has(operation)) {
       return Effect.void
     }
 

@@ -6,7 +6,11 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
-import type { PullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
+import type {
+  PullRequest,
+  PullRequestCheck,
+  ThreadEnvironment,
+} from '@harness/contracts/pull-request'
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import {
@@ -14,7 +18,7 @@ import {
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
+import { Clock, Context, Deferred, Effect, FileSystem, Layer, Queue, Stream } from 'effect'
 import type { Scope } from 'effect'
 
 import { git } from './git-checkout.ts'
@@ -106,6 +110,12 @@ export const pullRequest = (
   ...changes,
 })
 
+export const checkRun = (name: string, state: PullRequestCheck['state']): PullRequestCheck => ({
+  name,
+  state,
+  url: null,
+})
+
 const pullRequestDetail = (found: PullRequest): PullRequestDetail => ({
   pullRequest: found,
   author: null,
@@ -129,6 +139,7 @@ type Behavior = {
   detailing: Effect.Effect<void, PullRequestHostFailure>
   observing: Effect.Effect<void, PullRequestHostFailure>
   merging: Effect.Effect<MergeStart, PullRequestHostFailure>
+  stamping: boolean
 }
 
 export const fakeGitHub = () => {
@@ -144,11 +155,12 @@ export const fakeGitHub = () => {
     detailing: Effect.void,
     observing: Effect.void,
     merging: Effect.succeed({ outcome: 'Merged' }),
+    stamping: false,
   }
 
   const layer = Layer.succeed(GitHubPullRequests, {
     observe: ({ owner, name }, query) =>
-      Effect.suspend(() => {
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
         repositories.add(`${owner}/${name}`)
 
         queries.push({
@@ -156,7 +168,9 @@ export const fakeGitHub = () => {
           numbers: query.numbers.toSorted((left, right) => left - right),
         })
 
-        const found = [...world.values()]
+        const found = [...world.values()].map((entry) =>
+          behavior.stamping ? { ...entry, observedAt: now } : entry,
+        )
 
         const answer = {
           repository: renames.get(`${owner}/${name}`) ?? { owner, name },
@@ -267,10 +281,11 @@ export const start = Effect.fnUntraced(function* (
   database: string,
   github: ReturnType<typeof fakeGitHub>,
   authority: ThreadAuthority,
+  execution: Layer.Layer<ThreadExecution> = ThreadExecution.readOnly,
 ) {
   const context = yield* Layer.build(
     pullRequestsLayer(database, authority).pipe(
-      Layer.provideMerge(ThreadExecution.readOnly),
+      Layer.provideMerge(execution),
       Layer.provide([github.layer, BunServices.layer]),
     ),
   )

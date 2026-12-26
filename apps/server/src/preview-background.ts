@@ -1,4 +1,8 @@
-import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type {
+  BackgroundCommand,
+  BackgroundLog,
+  CommandSummary,
+} from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -11,6 +15,7 @@ import type { PreviewCase } from './preview-recorder.ts'
 
 type Sample = {
   readonly command: BackgroundCommand
+  readonly pullRequest?: CommandSummary['pullRequest']
   readonly log: BackgroundLog
 }
 
@@ -239,6 +244,30 @@ export const previewBackground = (now: number) => {
     .say('The release is on its way. I will check the invoice page when production reports 2.4.')
     .end()
 
+  const review = {
+    id: 4016,
+    name: '#215 checks',
+    completion: 'resume',
+    status: 'running',
+    startedAt: now - 312_000,
+    watch: true,
+  } as const
+
+  const reviewed = {
+    ...sample({ ...review, command: review.name }, [
+      'equipe-tech/harness#215',
+      'Commit: 9c41e07',
+      'Status: checks running',
+    ]),
+    pullRequest: { owner: 'equipe-tech', name: 'harness', number: 215 },
+  }
+
+  const checking = record('checks', now - 330_000)
+    .input('Push the backfill and tell me when the checks finish.')
+    .after(5)
+    .say('The backfill is pushed. I will continue when the checks finish.')
+    .end()
+
   const project = 'background-commands'
 
   const cases: ReadonlyArray<CommandCase> = [
@@ -293,6 +322,15 @@ export const previewBackground = (now: number) => {
     },
     {
       project,
+      id: 'background-pull-request',
+      title: 'Waiting for a pull request',
+      status: 'Running',
+      samples: Stream.make([reviewed]),
+      events: checking.events,
+      detail: { waitingFor: [review.name] },
+    },
+    {
+      project,
       id: 'background-history',
       title: 'History and automatic resume',
       status: 'Done',
@@ -307,7 +345,12 @@ export const previewBackground = (now: number) => {
   const background: ReturnType<typeof backgroundWatch> = {
     WatchBackgroundCommands: ({ id }) =>
       samples(id).pipe(
-        Stream.map((entries) => entries.map((entry) => commandSummary(entry.command))),
+        Stream.map((entries) =>
+          entries.map(({ command, pullRequest }) => ({
+            ...commandSummary(command),
+            ...(pullRequest && { pullRequest }),
+          })),
+        ),
         Stream.changes,
       ),
     WatchBackgroundLog: ({ id, commandId }) =>

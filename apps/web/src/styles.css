@@ -2186,7 +2186,7 @@ textarea:focus-visible {
   margin-inline-end: 0.3em;
   vertical-align: -0.125em;
 }
-:is(.markdown, .message-user) a.reference-chip {
+:is(.markdown, .message-user, .command-row, .background-description) a.reference-chip {
   padding: 1px var(--space-1-5);
   border-radius: var(--rounded-xs);
   background: var(--control-badge);
@@ -2196,7 +2196,8 @@ textarea:focus-visible {
   white-space: nowrap;
   transition: background-color 150ms var(--ease-out);
 }
-:is(.markdown, .message-user) a.reference-chip:is(:hover, [data-popup-open]) {
+:is(.markdown, .message-user, .command-row, .background-description)
+  a.reference-chip:is(:hover, [data-popup-open]) {
   background: color-mix(in oklch, var(--ink-text) 18%, transparent);
 }
 .markdown a.thread-chip {
@@ -3029,6 +3030,24 @@ textarea:focus-visible {
 .command-row .worker-row {
   flex: 1;
   min-width: 0;
+}
+:is(.command-row, .background-description) .reference-chip {
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.background-description .reference-chip {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+}
+.command-row .github-link {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  margin-inline-start: var(--space-1);
 }
 .command-row .button {
   color: var(--ink-text-faint);

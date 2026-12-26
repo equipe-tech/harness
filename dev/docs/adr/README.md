@@ -124,6 +124,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0116](0116-show-one-record-and-status-per-pull-request.md) | Show one record and one status per pull request | Accepted |
 | [0117](0117-keep-background-waits-in-the-database.md) | Keep background waits in the database | Accepted |
 | [0118](0118-close-a-request-when-its-work-ends.md) | Close a request when its work ends | Accepted |
+| [0119](0119-watch-a-pull-request-through-its-record.md) | Watch a pull request through its record | Accepted |
 
 ## When to write an ADR
 
