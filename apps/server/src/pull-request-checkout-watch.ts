@@ -4,6 +4,7 @@ import { Clock, Duration, Effect, Equal, Option, RcMap } from 'effect'
 
 import { readCheckoutChanges } from './checkout-changes.ts'
 import type { CheckoutRead } from './checkout-changes.ts'
+import { comparisonOf } from './checkout-diff-source.ts'
 import { makeRestackReader } from './pull-request-restack.ts'
 import { pullRequestKey } from './pull-request-store.ts'
 import type { PullRequestSync } from './pull-request-sync.ts'
@@ -42,14 +43,21 @@ export const makeCheckoutWatches = (sync: PullRequestSync, changes: ThreadChange
     }
   })
 
-  const status = (id: ThreadId) => {
+  const status = (id: ThreadId, watchDiff: boolean) => {
     const checkout = sync.checkouts.find(id)
 
-    return checkout === undefined ? Effect.succeed(null) : readCheckoutChanges(checkout.cwd)
+    if (checkout === undefined) {
+      return Effect.succeed(null)
+    }
+
+    const local = watchDiff && shownPullRequests(checkout, sync.store).length === 0
+
+    return readCheckoutChanges(checkout.cwd, local ? comparisonOf(checkout, sync) : undefined)
   }
 
   const session = Effect.fnUntraced(function* (id: ThreadId) {
-    const listeners = new Set<() => void>()
+    const listeners = new Map<() => void, boolean>()
+    const watchesDiff = () => listeners.values().some(Boolean)
     const inbox = yield* changes.subscribe(id)
     const clock = yield* Clock.Clock
     const budget = pace(clock, readInterval)
@@ -65,7 +73,7 @@ export const makeCheckoutWatches = (sync: PullRequestSync, changes: ThreadChange
 
       view = next
 
-      for (const listener of listeners) {
+      for (const listener of listeners.keys()) {
         listener()
       }
     }
@@ -78,7 +86,7 @@ export const makeCheckoutWatches = (sync: PullRequestSync, changes: ThreadChange
       }
 
       publish({
-        changes: checkout ? yield* status(id) : view.changes,
+        changes: checkout ? yield* status(id, watchesDiff()) : view.changes,
         restack: yield* restack(id),
       })
     })
@@ -92,6 +100,8 @@ export const makeCheckoutWatches = (sync: PullRequestSync, changes: ThreadChange
     })
 
     yield* Effect.gen(function* () {
+      yield* inbox.take
+
       yield* update(true)
 
       while (true) {
@@ -111,9 +121,15 @@ export const makeCheckoutWatches = (sync: PullRequestSync, changes: ThreadChange
 
     return {
       view: () => view,
-      listen: (listener: () => void) =>
+      listen: (listener: () => void, watchDiff: boolean) =>
         Effect.acquireRelease(
-          Effect.sync(() => listeners.add(listener)),
+          Effect.sync(() => {
+            if (listeners.size === 0 || (watchDiff && !watchesDiff())) {
+              inbox.wake('Durable')
+            }
+
+            listeners.set(listener, watchDiff)
+          }),
           () => Effect.sync(() => listeners.delete(listener)),
         ),
     }

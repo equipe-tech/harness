@@ -69,6 +69,7 @@ import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -403,7 +404,8 @@ export const AppNoDeps = AppDef.make({
 
     const dock = workerDock(h, workspace, thread, h.queries.worker, state, {
       detail: h.queries.pullRequestDetail,
-      files: h.queries.diffFiles,
+      checkoutFiles: h.queries.checkoutFiles,
+      diffFiles: h.queries.diffFiles,
     })
 
     const maximized = dock !== undefined && model.workerPanel.maximized
@@ -469,6 +471,7 @@ export const App = AppNoDeps.pipe(
       GetInboxPreviews.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,
+      GetCheckoutFiles.layer,
       GetDiffFiles.layer,
       GetThread.layer,
       TimelinePositions.layer,

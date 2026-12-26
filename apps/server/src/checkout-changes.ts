@@ -1,14 +1,22 @@
 import type { CheckoutChanges } from '@harness/contracts/pull-request'
 import { Effect } from 'effect'
 
+import { checkoutDiffRevision } from './checkout-diff-revision.ts'
+import { emptyTree } from './checkout-diff-source.ts'
+import type { Comparison } from './checkout-diff-source.ts'
+import type { GitRefs } from './checkout-refs.ts'
 import { branchHead, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import { readGit, readGitOutput } from './git-read.ts'
+import { jsonDigest } from './json-digest.ts'
 
 const listedFiles = 200
 
 type ChangedFile = CheckoutChanges['files'][number]
 
-export type CheckoutRead = CheckoutChanges & { readonly commit: string | null }
+export type CheckoutRead = CheckoutChanges & {
+  readonly commit: string | null
+  readonly diffRevision?: string
+}
 
 const changed = (path: string, staged: string): ChangedFile => ({
   path,
@@ -44,6 +52,7 @@ export const header = (records: ReadonlyArray<string>, name: string, absent: str
 const parseStatus = (output: string) => {
   const records = output.split('\0')
   const files: Array<ChangedFile> = []
+  const worktree: Array<string> = []
 
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index] ?? ''
@@ -51,6 +60,10 @@ const parseStatus = (output: string) => {
 
     if (file !== undefined) {
       files.push(file)
+
+      if (file.state !== 'Untracked' && record[3] !== '.' && record[3] !== 'D') {
+        worktree.push(file.path)
+      }
     }
 
     if (record.startsWith('2 ')) {
@@ -62,6 +75,7 @@ const parseStatus = (output: string) => {
     commit: header(records, 'branch.oid', '(initial)'),
     branch: header(records, 'branch.head', '(detached)'),
     files,
+    worktree,
   }
 }
 
@@ -80,11 +94,6 @@ const countLines = (numstat: string) => {
   return { additions, deletions }
 }
 
-export const emptyTree = (cwd: string) =>
-  readGitOutput(cwd, ['hash-object', '-t', 'tree', '/dev/null']).pipe(
-    Effect.map((output) => output.trim()),
-  )
-
 const unsentCommits = (cwd: string, head: string, branch: string, remotes: ReadonlyArray<string>) =>
   readGitOutput(cwd, [
     'rev-list',
@@ -95,15 +104,19 @@ const unsentCommits = (cwd: string, head: string, branch: string, remotes: Reado
     '--remotes',
   ]).pipe(Effect.map((output) => Number(output.trim())))
 
-const publication = (cwd: string, branch: string | null, head: string | null) =>
+const publication = (
+  cwd: string,
+  branch: string | null,
+  head: string | null,
+  refs: GitRefs | undefined,
+) =>
   Effect.gen(function* () {
     const unpublished = { published: false, ahead: 0, behind: 0 }
 
-    if (branch === null || head === null) {
+    if (branch === null || head === null || refs === undefined) {
       return unpublished
     }
 
-    const refs = yield* readGitRefs(cwd)
     const remotes = yield* readGitRemotes(cwd)
 
     const { remoteRef, headBranch } = branchHead(branch, refs, remotes, () => undefined)
@@ -129,20 +142,32 @@ const publication = (cwd: string, branch: string | null, head: string | null) =>
     return { published: true, ahead, behind }
   })
 
-export const readCheckoutChanges = (cwd: string) =>
+export const readCheckoutChanges = (cwd: string, comparison?: Comparison) =>
   Effect.gen(function* () {
-    const status = parseStatus(
-      yield* readGitOutput(cwd, ['status', '--porcelain=v2', '--branch', '-z']),
-    )
-
-    const base = status.commit === null ? yield* emptyTree(cwd) : 'HEAD'
+    const output = yield* readGitOutput(cwd, ['status', '--porcelain=v2', '--branch', '-z'])
+    const status = parseStatus(output)
+    const base = status.commit ?? (yield* emptyTree(cwd))
     const numstat = yield* readGit(cwd, ['diff', '--numstat', '-z', base, '--'])
+
+    const refs =
+      comparison || (status.branch && status.commit) ? yield* readGitRefs(cwd) : undefined
 
     return {
       commit: status.commit,
       files: status.files.slice(0, listedFiles),
       total: status.files.length,
       ...countLines(numstat.stdout),
-      ...(yield* publication(cwd, status.branch, status.commit)),
+      ...(yield* publication(cwd, status.branch, status.commit, refs)),
+      ...(comparison &&
+        refs && {
+          diffRevision: yield* checkoutDiffRevision(
+            cwd,
+            refs,
+            comparison,
+            base,
+            output,
+            status.worktree,
+          ).pipe(Effect.orElseSucceed(() => jsonDigest([output, numstat.stdout]))),
+        }),
     } satisfies CheckoutRead
   }).pipe(Effect.orElseSucceed(() => null))

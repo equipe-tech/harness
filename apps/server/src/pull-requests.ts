@@ -41,7 +41,10 @@ export class PullRequests extends Context.Service<
       now: number,
     ) => boolean
     readonly requestMergeTime: (id: ThreadId) => void
-    readonly watch: (id: ThreadId) => Stream.Stream<ThreadEnvironment, WorkspaceError>
+    readonly watch: (
+      id: ThreadId,
+      watchDiff?: boolean,
+    ) => Stream.Stream<ThreadEnvironment, WorkspaceError>
     readonly refresh: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly detail: (
       subject: LinkChange,

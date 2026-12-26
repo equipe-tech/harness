@@ -100,7 +100,7 @@ const diffSubject = (id: ThreadId, view: PageView | undefined) =>
 
 const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
   const { thread, workspace, state, queries, wide } = scope
-  const { files } = queries
+  const files = shown ? queries.diffFiles : queries.checkoutFiles
   const { id } = thread
 
   if (failedQuery(files)) {

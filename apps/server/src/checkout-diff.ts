@@ -1,12 +1,16 @@
 import type { DiffFile, DiffFiles } from '@harness/contracts/pull-request-detail'
 import { Effect } from 'effect'
 
-import { emptyTree } from './checkout-changes.ts'
+import {
+  checkoutRoot,
+  diffBase,
+  listedFiles,
+  untrackedPatches,
+  untrackedPaths,
+} from './checkout-diff-source.ts'
 import { readGitRefs } from './checkout-refs.ts'
 import { readGit, readGitOutput } from './git-read.ts'
 
-const listedFiles = 300
-const untrackedPatches = 50
 const patchLimit = 400_000
 const totalPatchLimit = 2_000_000
 
@@ -156,40 +160,15 @@ const withinLimits = (files: ReadonlyArray<DiffFile>) => {
   })
 }
 
-const baseOf = (cwd: string, remote: string | null, observedDefault: string | undefined) =>
-  Effect.gen(function* () {
-    const refs = yield* readGitRefs(cwd)
-    const name = remote ?? 'origin'
-    const branch = refs.defaults.get(name) ?? observedDefault
-
-    const candidates =
-      branch === undefined ? [] : [`refs/remotes/${name}/${branch}`, `refs/heads/${branch}`]
-
-    for (const candidate of candidates) {
-      const { code, stdout } = yield* readGit(cwd, ['merge-base', candidate, 'HEAD'])
-
-      if (code === 0 && branch !== undefined) {
-        return { base: branch, commit: stdout.trim() }
-      }
-    }
-
-    const head = yield* readGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])
-
-    return {
-      base: 'HEAD',
-      commit: head.code === 0 ? head.stdout.trim() : yield* emptyTree(cwd),
-    }
-  })
-
 export const readCheckoutDiff = (
   cwd: string,
   remote: string | null,
   observedDefault: string | undefined,
 ) =>
   Effect.gen(function* () {
-    const { base, commit } = yield* baseOf(cwd, remote, observedDefault)
-
-    const root = (yield* readGitOutput(cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/u, '')
+    const refs = yield* readGitRefs(cwd)
+    const { base, commit } = yield* diffBase(cwd, refs, { remote, observedDefault })
+    const root = yield* checkoutRoot(cwd)
 
     const tracked = parseDiff(
       yield* readGitOutput(
@@ -208,8 +187,7 @@ export const readCheckoutDiff = (
       ),
     )
 
-    const listed = yield* readGitOutput(root, ['ls-files', '--others', '--exclude-standard', '-z'])
-    const paths = listed.split('\0').filter((path) => path !== '')
+    const paths = yield* untrackedPaths(root)
     const room = Math.max(0, listedFiles - tracked.length)
 
     const untracked = yield* Effect.forEach(

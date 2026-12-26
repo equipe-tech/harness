@@ -161,11 +161,16 @@ const requestedHelp = AppDef.update(
 const clearedLine = ($: Update, slot: string, body: string) =>
   paged($, (page) => ({ ...withoutText(page, slot, body), selection: null, alsoPost: false }))
 
+const lineSubject = ($: Update, id: ThreadId) => {
+  const shown = shownOf($, id)
+
+  return { shown, slot: lineSlot(id, shown && pullRequestKey(shown.target)) }
+}
+
 const lineDraft = ($: Update, id: ThreadId) => {
   const { page } = $.model.pullRequests
-  const { diffFiles: files } = $.queries
-  const shown = shownOf($, id)
-  const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+  const { shown, slot } = lineSubject($, id)
+  const files = shown ? $.queries.diffFiles : $.queries.checkoutFiles
   const body = page.texts[slot]?.trim() ?? ''
 
   const ready = writable($, id) && body !== '' && !sendingChange(page, slot) && !files.waiting
@@ -341,8 +346,7 @@ export const pullRequestPageUpdates = {
     ),
   ),
   SelectedDiffLine: AppDef.update('SelectedDiffLine', ($, { id, ...line }) => {
-    const shown = shownOf($, id)
-    const slot = lineSlot(id, shown && pullRequestKey(shown.target))
+    const { slot } = lineSubject($, id)
 
     return sendingChange($.model.pullRequests.page, slot)
       ? $.model
