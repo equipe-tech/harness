@@ -112,6 +112,15 @@ const accentRow = <M>(h: Html.H<M>, preferences: Preferences, picked: (accent: A
   )
 }
 
+const chooserText = (image: Blob | null) => {
+  const label = image === null ? 'Choose background' : 'Change background'
+  const filename = isFile(image) && image.name ? image.name : undefined
+  const description = filename ? 'background-filename' : undefined
+  const caption = image === null ? 'Choose…' : (filename ?? 'Change…')
+
+  return { label, description, caption, title: filename ?? label }
+}
+
 const imageRow = <M>(
   h: Html.H<M>,
   image: Blob | null,
@@ -119,8 +128,7 @@ const imageRow = <M>(
   chosen: (files: ReadonlyArray<File>) => M,
   remove: M,
 ) => {
-  const label = image === null ? 'Choose background' : 'Change background'
-  const filename = isFile(image) && image.name ? image.name : 'Change…'
+  const { label, description, caption, title } = chooserText(image)
 
   return h.div.class('settings-row').children(
     rowText(h, 'Background image', 'Shown behind New chat'),
@@ -132,15 +140,16 @@ const imageRow = <M>(
           .children(operation + '…'),
       h.label
         .class(action)
-        .attr('title', image === null ? label : filename)
+        .attr('title', title)
         .children(
-          h.span.class('truncate').children(image === null ? 'Choose…' : filename),
+          h.span.class('truncate').attr('id', description).children(caption),
           h.input
             .class('visually-hidden')
             .attrs({
               type: 'file',
               accept: 'image/png,image/jpeg,image/webp,image/gif',
               'aria-label': label,
+              'aria-describedby': description,
             })
             .disabled(operation === 'Removing')
             .value('')

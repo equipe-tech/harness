@@ -1,10 +1,11 @@
-import { Effect, Equal, Hash, Option, Result, Schema } from 'effect'
+import { Effect, Equal, Option, Result, Schema } from 'effect'
 import { Base64 } from 'effect/encoding'
 import { KeyValueStore } from 'effect/persistence'
 import { Command } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 
-import { withCompanionRecord, withStorageLock } from './storage-lock.ts'
+import { withStorageLock } from './storage-lock.ts'
+import { namedJpeg, wallpaperFile } from './wallpaper-jpeg.ts'
 
 export const BackgroundImageFailure = Schema.Literals([
   'Unreadable',
@@ -16,11 +17,6 @@ export const BackgroundImageFailure = Schema.Literals([
 export type BackgroundImageFailure = typeof BackgroundImageFailure.Type
 
 const imageKey = 'harness/background-image'
-
-const metadataKey = 'harness/background-image-name'
-
-const metadata = (store: KeyValueStore.KeyValueStore) =>
-  KeyValueStore.toSchemaStore(store, Schema.Struct({ image: Schema.Int, name: Schema.String }))
 
 export const WallpaperOperation = Schema.Literals(['Idle', 'Saving', 'Removing'])
 
@@ -36,7 +32,7 @@ const decodeName = Schema.decodeOption(Schema.StringFromUriComponent)
 
 const dataUrlPattern = /^data:(image\/[a-z+.-]+)(?:;name=([^;]*))?;base64,([A-Za-z0-9+/=]+)$/u
 
-const imageBlob = (dataUrl: string, savedName?: string) => {
+const imageBlob = (dataUrl: string) => {
   const match = dataUrlPattern.exec(dataUrl)
 
   if (match === null) {
@@ -50,27 +46,16 @@ const imageBlob = (dataUrl: string, savedName?: string) => {
     return null
   }
 
-  const filename = savedName ?? Option.getOrElse(decodeName(name), () => '')
+  const filename = Option.getOrElse(decodeName(name), () => '')
 
-  return Equal.byReferenceUnsafe(new File([new Uint8Array(bytes.success)], filename, { type }))
+  return Equal.byReferenceUnsafe(wallpaperFile(new Uint8Array(bytes.success), type, filename))
 }
 
 export const loadBackgroundImage = Effect.gen(function* () {
   const store = yield* KeyValueStore.KeyValueStore
   const dataUrl = yield* store.get(imageKey)
 
-  if (dataUrl === undefined) {
-    return null
-  }
-
-  const details = yield* metadata(store)
-    .get(metadataKey)
-    .pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-    )
-
-  return imageBlob(dataUrl, details?.image === Hash.string(dataUrl) ? details.name : undefined)
+  return dataUrl === undefined ? null : imageBlob(dataUrl)
 }).pipe(Effect.orElseSucceed(() => null))
 
 const unreadable = () => 'Unreadable' as const
@@ -137,14 +122,15 @@ const storedImage = (store: KeyValueStore.KeyValueStore, file: File) =>
   Effect.gen(function* () {
     const blob = yield* scaledImage(file)
 
-    const dataUrl = yield* HtmlFiles.readAsDataUrl(blob).pipe(Effect.mapError(unreadable))
+    const jpeg = namedJpeg(blob, file.name)
 
-    yield* withCompanionRecord(
-      store,
-      metadataKey,
-      metadata(store).set(metadataKey, { name: file.name, image: Hash.string(dataUrl) }),
-      () => store.set(imageKey, dataUrl),
-    ).pipe(
+    if (!jpeg) {
+      return yield* Effect.fail('Unstorable' as const)
+    }
+
+    const dataUrl = yield* HtmlFiles.readAsDataUrl(jpeg).pipe(Effect.mapError(unreadable))
+
+    yield* store.set(imageKey, dataUrl).pipe(
       withStorageLock(imageKey),
       Effect.mapError(() => 'Unstorable' as const),
     )
@@ -179,9 +165,7 @@ export class RemoveBackgroundImage extends Command.Service<RemoveBackgroundImage
     Effect.map(
       KeyValueStore.KeyValueStore,
       (store) => () =>
-        withCompanionRecord(store, metadataKey, store.remove(metadataKey), () =>
-          store.remove(imageKey),
-        ).pipe(
+        store.remove(imageKey).pipe(
           withStorageLock(imageKey),
           Effect.mapError(() => 'RemovalFailed' as const),
         ),

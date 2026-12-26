@@ -41,9 +41,16 @@ test('the last picked wallpaper replaces an in-flight save on screen and after r
   expect(await release(page)).toEqual({ restored: 'second.png', matches: true })
 
   expect(await page.evaluate(filename)).toBe('second.png')
+
+  expect(
+    await page.evaluate(`(() => {
+    const input = document.querySelector('input[aria-label="Change background"]')
+    return document.getElementById(input.getAttribute('aria-describedby'))?.textContent
+  })()`),
+  ).toBe('second.png')
 })
 
-test('a refused filename write reports failure and leaves the wallpaper unchanged', async () => {
+test('a refused wallpaper write reports failure and leaves the wallpaper unchanged', async () => {
   const page = await openPage({ body: '<body data-full>' })
 
   await pick(page, 'failed.png', '#ffffff')

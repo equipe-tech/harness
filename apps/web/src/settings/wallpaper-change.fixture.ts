@@ -18,7 +18,7 @@ Effect.gen(function* () {
   const storage: KeyValueStore.KeyValueStore = {
     ...store,
     set: (key, value) => {
-      if (key === 'harness/background-image-name' && document.body.hasAttribute('data-full')) {
+      if (key === 'harness/background-image' && document.body.hasAttribute('data-full')) {
         return Effect.fail(new KeyValueStore.KeyValueStoreError({ method: 'set', message: 'Full' }))
       }
 
