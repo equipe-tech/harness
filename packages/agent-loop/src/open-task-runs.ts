@@ -15,6 +15,10 @@ const stops = stopTags.map((tag) => `'${tag}'`).join(', ')
 
 export const workerProgressIndex = 'thread_events_worker_progress_case'
 
+const replacedProgressIndex = 'thread_events_worker_progress'
+
+type ProgressIndex = typeof workerProgressIndex | typeof replacedProgressIndex
+
 const workerProgressPredicate = storedTagIn([
   ...taskTags,
   'QuestionAsked',
@@ -29,29 +33,31 @@ const replacedProgressPredicate = `
 
 export const workerProgress = (sql: SqlClient.SqlClient) => sql.literal(workerProgressPredicate)
 
-const openThreads = `
+const progressPredicate = (index?: ProgressIndex) =>
+  index === replacedProgressIndex ? replacedProgressPredicate : workerProgressPredicate
+
+const openThreads = (index?: ProgressIndex) => `
   SELECT thread_id FROM thread_events
-  WHERE ${workerProgressPredicate}
+  WHERE ${progressPredicate(index)}
   GROUP BY thread_id
   HAVING MAX(CASE WHEN json_extract(payload, '$._tag') IN (${tasks}) THEN sequence END)
     > MAX(CASE WHEN json_extract(payload, '$._tag') IN (${stops}) THEN sequence ELSE 0 END)
 `
 
-export const openTaskRunsSql = (projected: boolean) => `
+export const openTaskRunsSql = (projected: boolean, index?: ProgressIndex) => `
   SELECT open.thread_id AS threadId, (
     SELECT sequence FROM thread_events WHERE thread_id = open.thread_id
     ORDER BY sequence DESC LIMIT 1
   ) AS sequence
-  FROM ${projected ? 'thread_open_task_runs' : `(${openThreads})`} open
+  FROM ${projected ? 'thread_open_task_runs' : `(${openThreads(index)})`} open
   ORDER BY open.thread_id
 `
 
-export const threadTaskProgressSql = (projected: boolean) => `
+export const threadTaskProgressSql = (index: ProgressIndex | undefined) => `
   WITH progress AS MATERIALIZED (
     SELECT worker.value AS threadId, (
       SELECT sequence FROM thread_events
-      ${projected ? `INDEXED BY ${workerProgressIndex}` : ''}
-      WHERE thread_id = worker.value AND ${workerProgressPredicate}
+      WHERE thread_id = worker.value AND ${progressPredicate(index)}
       ORDER BY sequence DESC LIMIT 1
     ) AS sequence
     FROM json_each(?) worker GROUP BY worker.value
@@ -172,7 +178,7 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
       CREATE TABLE thread_open_task_runs (thread_id TEXT PRIMARY KEY) WITHOUT ROWID
     `
 
-    yield* sql.unsafe(`INSERT INTO thread_open_task_runs (thread_id) ${openThreads}`)
+    yield* sql.unsafe(`INSERT INTO thread_open_task_runs (thread_id) ${openThreads()}`)
   }
 
   for (const trigger of triggers) {
@@ -181,8 +187,6 @@ export const installOpenTaskRuns = Effect.fnUntraced(function* (sql: SqlClient.S
 })
 
 export const lifecycleIndex = 'thread_events_lifecycle'
-
-const replacedProgressIndex = 'thread_events_worker_progress'
 
 export const replacedIndexes = [
   replacedProgressIndex,
@@ -206,19 +210,36 @@ const eventIndexesSql = (names: ReadonlyArray<string>) => `
 export const eventIndexes = (sql: SqlClient.SqlClient, names: ReadonlyArray<string>) =>
   sql.unsafe<EventIndex>(eventIndexesSql(names))
 
-const taskIndexSql = eventIndexesSql([workerProgressIndex, replacedProgressIndex])
+type TaskIndex = { readonly name: ProgressIndex; readonly covering: number }
 
-const taskMode = (indexes: ReadonlyArray<EventIndex>, projection: ProjectionState) => {
+const taskIndexSql = `
+  SELECT i.name, EXISTS (
+    SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'payload'
+  ) AS covering
+  FROM sqlite_schema i WHERE i.type = 'index' AND i.tbl_name = 'thread_events'
+    AND i.name IN ('${workerProgressIndex}', '${replacedProgressIndex}')
+  ORDER BY i.name = '${workerProgressIndex}' DESC
+`
+
+type TaskSource = { readonly projected: boolean; readonly index: ProgressIndex | undefined }
+
+const taskMode = (
+  indexes: ReadonlyArray<TaskIndex>,
+  projection: ProjectionState,
+): TaskSource | 'Empty' => {
   if (indexes.length === 0 && projection === 'Missing') {
     return 'Empty'
   }
 
-  return projection === 'Ready' && indexes.some((index) => !index.outdated) ? 'Ready' : 'Fallback'
+  return {
+    projected: projection === 'Ready' || projection === 'Replaced',
+    index: indexes.find(({ covering }) => covering)?.name,
+  }
 }
 
 export const workerTaskMode = (db: Database) =>
   taskMode(
-    db.query<EventIndex, []>(taskIndexSql).all(),
+    db.query<TaskIndex, []>(taskIndexSql).all(),
     projectionState(db.query<Definition, []>(projectionSql).all()),
   )
 
@@ -230,34 +251,47 @@ export const decodeTaskProgress = Function.memoize((rows: ReadonlyArray<unknown>
   decodeRows(rows),
 )
 
-const hasCompleteProjection = (sql: SqlClient.SqlClient) =>
-  Effect.map(taskProjectionState(sql), (state) => state === 'Ready' || state === 'Replaced')
-
-export const taskProgress = Effect.fnUntraced(function* (
+const readTasks = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   threads: ReadonlyArray<ThreadId> | null,
-  upgraded: boolean,
+  { projected, index }: TaskSource,
 ) {
   const rows =
     threads === null
-      ? yield* sql.unsafe(openTaskRunsSql(upgraded || (yield* hasCompleteProjection(sql))))
-      : yield* sql.unsafe(threadTaskProgressSql(upgraded), [JSON.stringify(threads)])
+      ? yield* sql.unsafe(openTaskRunsSql(projected, index))
+      : yield* sql.unsafe(threadTaskProgressSql(index), [JSON.stringify(threads)])
 
   return yield* decodeRows(rows)
 })
 
-export const projectedTasks = Effect.fnUntraced(function* (
+const readMode = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  return taskMode(yield* sql.unsafe<TaskIndex>(taskIndexSql), yield* taskProjectionState(sql))
+})
+
+export const taskProgress = (
   sql: SqlClient.SqlClient,
   threads: ReadonlyArray<ThreadId> | null,
-) {
-  const mode = taskMode(
-    yield* sql.unsafe<EventIndex>(taskIndexSql),
-    yield* taskProjectionState(sql),
+  upgraded: boolean,
+) =>
+  upgraded
+    ? readTasks(sql, threads, { projected: true, index: workerProgressIndex })
+    : sql.withTransaction(
+        Effect.gen(function* () {
+          const mode = yield* readMode(sql)
+
+          return mode === 'Empty' ? [] : yield* readTasks(sql, threads, mode)
+        }),
+      )
+
+export const projectedTasks = (sql: SqlClient.SqlClient, threads: ReadonlyArray<ThreadId> | null) =>
+  sql.withTransaction(
+    Effect.gen(function* () {
+      const mode = yield* readMode(sql)
+
+      if (mode === 'Empty') {
+        return []
+      }
+
+      return mode.projected && mode.index ? yield* readTasks(sql, threads, mode) : null
+    }),
   )
-
-  if (mode === 'Empty') {
-    return []
-  }
-
-  return mode === 'Ready' ? yield* taskProgress(sql, threads, true) : null
-})

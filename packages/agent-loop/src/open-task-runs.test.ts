@@ -6,6 +6,7 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, FileSystem } from 'effect'
 
+import { threadTaskProgressSql, workerTaskMode } from './open-task-runs.ts'
 import { threadDatabaseWorkers } from './thread-database.ts'
 import { readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
 
@@ -168,3 +169,45 @@ test('recovery repairs stale open and closed runs after an incomplete migration'
     closed: [],
   })
 })
+
+test('progress reads use the earlier covering index only when its predicate matches', () =>
+  Effect.gen(function* () {
+    const filename = yield* database
+    using db = new Database(filename)
+
+    db.exec(`
+      INSERT INTO thread_events (thread_id, sequence, payload) VALUES
+        ('worker', 1, '{"_tag":"QuestionAsked"}'), ('worker', 2, '{"_tag":"InputQueued"}');
+      DROP INDEX thread_events_worker_progress_case;
+      CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence, payload)
+        WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+          IN ('TaskDelegated', 'WorkerMessaged', 'TaskAsked', 'TaskFinished',
+            'QuestionAsked', 'RunEnded', 'RunCancelled', 'RunPaused') END;
+    `)
+
+    const mode = workerTaskMode(db)
+
+    if (mode === 'Empty') {
+      throw new Error('Missing task schema')
+    }
+
+    const query = threadTaskProgressSql(mode.index)
+    const plans = db.query<{ detail: string }, [string]>(`EXPLAIN QUERY PLAN ${query}`)
+    const worker = '["worker"]'
+
+    expect(plans.all(worker).map(({ detail }) => detail)).toContainEqual(
+      expect.stringContaining('USING COVERING INDEX thread_events_worker_progress '),
+    )
+
+    using writer = new Database(filename)
+
+    writer.exec(`
+      DROP INDEX thread_events_worker_progress;
+      CREATE INDEX thread_events_worker_progress ON thread_events (thread_id, sequence, payload)
+        WHERE sequence > 10;
+    `)
+
+    expect(yield* readTaskProgress(filename, [ThreadId.make('worker')])).toEqual([
+      { threadId: ThreadId.make('worker'), sequence: 1 },
+    ])
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))

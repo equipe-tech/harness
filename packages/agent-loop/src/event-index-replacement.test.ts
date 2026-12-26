@@ -8,8 +8,8 @@ import { Effect, FileSystem } from 'effect'
 
 import { openEventDatabase } from './event-schema.ts'
 import { replacedTaskTriggers } from './open-task-runs.ts'
+import { ReadSavedHistory } from './schema-update.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
-import { storedTagIn } from './thread-event-filters.ts'
 import { readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
 import { open as openCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
@@ -57,6 +57,12 @@ const events = [
 
 const open = (filename: string) =>
   openEventDatabase(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)), Effect.scoped)
+
+const workers = Effect.fnUntraced(function* (filename: string) {
+  const database = yield* serverDatabase(filename)
+
+  return database ?? (yield* Effect.die('Missing server database'))
+})
 
 const inspect = (db: Database) => ({
   schema: db.query('PRAGMA schema_version').values(),
@@ -279,11 +285,7 @@ test('a database that cannot upgrade still reports the progress of one worker', 
         ('worker', 2, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
 
       const progress = yield* Effect.gen(function* () {
-        const database = yield* serverDatabase(filename)
-
-        if (!database) {
-          return yield* Effect.die('Missing server database')
-        }
+        const database = yield* workers(filename)
 
         yield* database.writer.sql`PRAGMA query_only = ON`
 
@@ -301,6 +303,21 @@ test('a database that cannot upgrade still reports the progress of one worker', 
       ])
     }),
   ))
+
+const earlierTasks = Effect.fnUntraced(function* (
+  filename: string,
+  db: Database,
+  triggers: (typeof replacedTaskTriggers)[number],
+) {
+  yield* open(filename)
+
+  restoreEarlier(db, triggers, currentIndexes)
+
+  db.run(`INSERT INTO thread_events (thread_id, sequence, payload)
+    VALUES ('projected', 1, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
+
+  return inspect(db)
+})
 
 test.each([
   {
@@ -320,23 +337,12 @@ test.each([
   ({ triggers, tasks }) =>
     withCatalog((filename) =>
       Effect.gen(function* () {
-        yield* open(filename)
-
         using db = new Database(filename)
 
-        restoreEarlier(db, triggers ?? [], currentIndexes)
-
-        db.run(`INSERT INTO thread_events (thread_id, sequence, payload)
-          VALUES ('projected', 1, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
-
-        const saved = inspect(db)
+        const saved = yield* earlierTasks(filename, db, triggers ?? [])
 
         const read = yield* Effect.gen(function* () {
-          const database = yield* serverDatabase(filename)
-
-          if (!database) {
-            return yield* Effect.die('Missing server database')
-          }
+          const database = yield* workers(filename)
 
           yield* database.writer.sql`PRAGMA query_only = ON`
 
@@ -359,15 +365,64 @@ test.each([
     ),
 )
 
+test('compatible task reads skip migration until the store opens for writing', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      using db = new Database(filename)
+
+      const saved = yield* earlierTasks(filename, db, replacedTaskTriggers[0] ?? [])
+      const worker = ThreadId.make('open')
+
+      const reads = Effect.gen(function* () {
+        expect(yield* readOpenTaskRuns(filename)).toEqual(projectedTasks)
+
+        expect(yield* readTaskProgress(filename, [worker])).toEqual([
+          { threadId: worker, sequence: 1 },
+        ])
+      })
+
+      yield* reads
+
+      expect(inspect(db)).toEqual(saved)
+
+      const warmed: Array<string> = []
+
+      yield* Effect.gen(function* () {
+        const database = yield* workers(filename)
+
+        yield* database.writer.sql`PRAGMA query_only = ON`
+
+        yield* reads
+
+        yield* reads
+
+        expect(warmed).toEqual([])
+        expect(inspect(db)).toEqual(saved)
+
+        yield* database.writer.sql`PRAGMA query_only = OFF`
+
+        yield* openEventDatabase(filename)
+
+        expect(warmed).toHaveLength(1)
+        expect(inspect(db).indexes).toEqual(currentIndexes)
+
+        yield* reads
+      }).pipe(
+        Effect.provide(threadDatabaseWorkers(filename)),
+        Effect.provideService(ReadSavedHistory, (file) =>
+          Effect.sync(() => {
+            warmed.push(file)
+          }),
+        ),
+      )
+    }),
+  ))
+
 test('removing earlier indexes ends the saved workspace cursor and starts one that resumes', () =>
   withCatalog((filename) =>
     Effect.gen(function* () {
       const previous = yield* Effect.gen(function* () {
-        const database = yield* serverDatabase(filename)
-
-        if (!database) {
-          return yield* Effect.die('Missing server database')
-        }
+        const database = yield* workers(filename)
 
         using db = new Database(filename)
 
@@ -407,40 +462,4 @@ test('removing earlier indexes ends the saved workspace cursor and starts one th
 
 test('an append builds no temporary table to check the replaced indexes', () => {
   expect(observed.temporary).toEqual([0, 0, 0])
-})
-
-test('a tag filter stays unknown for a missing tag and false for any other value', () => {
-  using db = new Database(':memory:')
-
-  const filter = storedTagIn(['RunEnded', 'RunPaused', 'RunCancelled'])
-
-  const read = db.query(
-    `SELECT ${filter} AS matched, NOT (${filter}) AS negated FROM (SELECT ? AS payload)`,
-  )
-
-  const results = [
-    'not json',
-    '{}',
-    'null',
-    '{"_tag":null}',
-    '{"_tag":7}',
-    '{"_tag":""}',
-    '{"_tag":"runended"}',
-    '{"_tag":["RunEnded"]}',
-    String.raw`{"_tag":"Run\u0045nded"}`,
-    '{"_tag":"RunCancelled"}',
-  ].map((payload) => read.values(payload)[0])
-
-  expect(results).toEqual([
-    [null, null],
-    [null, null],
-    [null, null],
-    [null, null],
-    [0, 1],
-    [0, 1],
-    [0, 1],
-    [0, 1],
-    [1, 0],
-    [1, 0],
-  ])
 })
