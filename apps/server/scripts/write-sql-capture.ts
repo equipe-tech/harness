@@ -1,29 +1,70 @@
+import { BunRuntime, BunServices } from '@effect/platform-bun'
+import { Console, Effect, FileSystem } from 'effect'
+
 import { recordedWorker } from './write-sql/recorded-worker.ts'
+import { publishStaged } from './write-sql/writer-trace.ts'
 
-const output = process.env.WRITE_SQL_CAPTURE
+const recordBenchmark = (staged: string) => {
+  const Recorded = recordedWorker(staged)
 
-if (!output) {
-  throw new Error('WRITE_SQL_CAPTURE names the file for the writer trace')
+  process.on('exit', () => {
+    if (!Recorded.published) {
+      process.exitCode = 1
+    }
+  })
+
+  globalThis.Worker = Recorded
+
+  return import('./benchmark-agent-loop.ts')
 }
 
-if (await Bun.file(output).exists()) {
-  throw new Error(`${output} already exists`)
-}
+const runBenchmark = (staged: string) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() =>
+      Bun.spawn(
+        [process.execPath, ...(Bun.isStandaloneExecutable ? [] : [Bun.main]), ...Bun.argv.slice(2)],
+        {
+          env: { ...process.env, WRITE_SQL_STAGED: staged },
+          stdio: ['inherit', 'inherit', 'inherit'],
+        },
+      ),
+    ),
+    (benchmark) => Effect.promise(() => benchmark.exited),
+    (benchmark) =>
+      Effect.promise(() => {
+        benchmark.kill()
 
-if (!Bun.argv.slice(2).includes('--turns')) {
-  throw new Error('Pass --turns to verify the complete workload before publishing a trace')
-}
+        return benchmark.exited
+      }),
+  ).pipe(Effect.map((code) => code === 0))
 
-const Recorded = recordedWorker(output)
+const capture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const output = process.env.WRITE_SQL_CAPTURE
 
-process.on('exit', () => {
-  if (!Recorded.published) {
-    process.stderr.write(`The benchmark ended without a writer trace in ${output}\n`)
+  if (!output) {
+    throw new Error('WRITE_SQL_CAPTURE names the file for the writer trace')
+  }
+
+  if (yield* fs.exists(output)) {
+    throw new Error(`${output} already exists`)
+  }
+
+  if (!Bun.argv.slice(2).includes('--turns')) {
+    throw new Error('Pass --turns to verify the complete workload before publishing a trace')
+  }
+
+  if (!(yield* publishStaged(output, runBenchmark))) {
+    yield* Console.error(`The benchmark ended without a writer trace in ${output}`)
 
     process.exitCode = 1
   }
 })
 
-globalThis.Worker = Recorded
+const staged = process.env.WRITE_SQL_STAGED
 
-await import('./benchmark-agent-loop.ts')
+if (staged) {
+  await recordBenchmark(staged)
+} else {
+  BunRuntime.runMain(capture.pipe(Effect.provide(BunServices.layer)))
+}
