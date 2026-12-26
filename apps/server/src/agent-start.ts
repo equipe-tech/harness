@@ -1,13 +1,14 @@
+import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { selectionRefusal } from '@harness/agent-loop/task-delegation'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { Checkout, CreateThread } from '@harness/contracts/workspace-rpc'
 import { resolveModelSettings } from '@harness/thread-runtime/thread-settings'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { provisionalBranch } from './git-checkout.ts'
-import { remoteBranch } from './remote-base.ts'
+import { remoteBranch, trackingBase } from './remote-base.ts'
 import { branchCandidates } from './worktree-allocation.ts'
 
 type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
@@ -58,15 +59,17 @@ const checkWorktree = Effect.fnUntraced(function* (
   }).pipe(
     Effect.mapError(() =>
       refusedStart(
-        `Branch ${JSON.stringify(name)} conflicts with an existing branch. Pass another name or omit branch.`,
+        name === undefined
+          ? 'Existing branches block every automatic branch name. Pass branch with a name such as fix/login-form.'
+          : `Branch ${JSON.stringify(name)} conflicts with an existing branch. Pass another name or omit branch.`,
       ),
     ),
   )
 
-  return local ? checkout : { ...checkout, fromRemote: true }
+  return local ? checkout : { ...checkout, base: trackingBase(base), fromRemote: true }
 })
 
-export const checkAgentStart = Effect.fnUntraced(function* (request: CreateThread) {
+const checkAgentStart = Effect.fnUntraced(function* (request: CreateThread) {
   yield* resolveModelSettings(request).pipe(
     Effect.mapError((failure) => refusedStart(selectionRefusal(failure, request.model))),
   )
@@ -77,3 +80,12 @@ export const checkAgentStart = Effect.fnUntraced(function* (request: CreateThrea
     ? { ...request, checkout: yield* checkWorktree(request, checkout) }
     : request
 })
+
+export const agentStartCheck =
+  <E>(providers: (cwd: string) => Layer.Layer<ModelProvider, E>) =>
+  (request: CreateThread) =>
+    Layer.build(providers(request.project)).pipe(
+      Effect.mapError(() => refusedStart('The models of this project are not available.')),
+      Effect.flatMap((models) => checkAgentStart(request).pipe(Effect.provideContext(models))),
+      Effect.scoped,
+    )

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { basename, join } from 'node:path'
 
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, FileSystem } from 'effect'
 
 import {
@@ -11,6 +12,7 @@ import {
   readCheckout,
   removeWorktree,
 } from './git-checkout.ts'
+import { startCommit } from './remote-base.ts'
 import { run } from './scenario.test-utils.ts'
 import { allocateWorktree } from './worktree-allocation.ts'
 import { breakFileMonitor, commit } from './worktree-placement.fixture.ts'
@@ -76,7 +78,12 @@ test('starts a worktree at the selected local branch tip when an older tag has t
       const { path } = yield* allocateWorktree({
         project,
         root,
-        base: 'release',
+        start: startCommit(
+          project,
+          'release',
+          Effect.succeedNone,
+          () => new WorkspaceError({ reason: 'BranchMissing' }),
+        ),
         branches: ['main', 'release'],
         automaticName: 'harness/review',
         reserved: () => Effect.succeed(false),
@@ -109,7 +116,7 @@ test('keeps explicit refs exact and resolves automatic ref and directory collisi
       const place = Effect.fnUntraced(function* (choice: { readonly name?: string }) {
         const { path } = yield* allocateWorktree({
           ...choice,
-          base: 'main',
+          start: git(project, ['rev-parse', 'main']),
           automaticName: 'harness/review',
           project,
           root,

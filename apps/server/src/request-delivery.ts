@@ -13,10 +13,11 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, Option, Semaphore } from 'effect'
+import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
+import type { PublishFetch } from './checkout-fetch.ts'
 import {
   notificationId,
   notificationTarget,
@@ -49,6 +50,7 @@ export const trackRequest = (
   gate: Semaphore.makeUnsafe(1),
   placementFailures: 0,
   base: undefined,
+  ended: Deferred.makeUnsafe(),
 })
 
 export type Delivery = {
@@ -56,6 +58,7 @@ export type Delivery = {
   readonly project: string
   readonly intent: ThreadRequest
   readonly gate: Semaphore.Semaphore
+  readonly ended: Deferred.Deferred<void>
   recover: boolean
   closed: boolean
   placed: boolean
@@ -63,11 +66,19 @@ export type Delivery = {
   base: Exit.Exit<Option.Option<string>, WorkspaceError> | undefined
 }
 
+const concurrentFetches = 8
+
+const settle = (delivery: Delivery) => {
+  delivery.closed = true
+
+  Deferred.doneUnsafe(delivery.ended, Effect.void)
+}
+
 const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>) => {
   const outcome = recordedOutcome(history, delivery.intent.request)
 
   if (outcome) {
-    delivery.closed = true
+    settle(delivery)
   }
 
   return outcome
@@ -117,6 +128,8 @@ export const makeRequestDelivery = (
   const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place, fetchBase } =
     services
 
+  const fetches = Semaphore.makeUnsafe(concurrentFetches)
+
   const close = Effect.fnUntraced(function* (delivery: Delivery, outcome: RequestOutcome) {
     const { source } = delivery
     const history = yield* store.read(source)
@@ -124,7 +137,7 @@ export const makeRequestDelivery = (
     if (recordedRequest(history, outcome.request) && !observeOutcome(delivery, history)) {
       yield* store.append(source, outcome)
 
-      delivery.closed = true
+      settle(delivery)
 
       changes.publish(source, 'Durable')
     }
@@ -134,16 +147,39 @@ export const makeRequestDelivery = (
     const {
       source,
       base,
+      ended,
+      gate,
       intent: { target, create },
     } = delivery
 
-    if (!create || delivery.placed || delivery.closed || (base && Exit.isSuccess(base))) {
+    if (
+      create?.checkout._tag !== 'NewWorktree' ||
+      !create.checkout.fromRemote ||
+      delivery.placed ||
+      delivery.closed ||
+      (base && Exit.isSuccess(base))
+    ) {
       return
     }
 
-    delivery.base = yield* policy
-      .access(source)
-      .pipe(Effect.andThen(fetchBase(target, create)), Effect.exit)
+    const publish: PublishFetch = (update) =>
+      gate.withPermit(
+        Effect.suspend(() =>
+          delivery.closed ? Effect.fail(denied()) : Effect.andThen(policy.access(source), update),
+        ),
+      )
+
+    const fetch = policy.access(source).pipe(
+      Effect.andThen(fetchBase(target, create, publish)),
+      Effect.exit,
+      Effect.flatMap((fetched) =>
+        Effect.sync(() => {
+          delivery.base = fetched
+        }),
+      ),
+    )
+
+    yield* Effect.raceFirst(fetches.withPermit(fetch), Deferred.await(ended))
   })
 
   const prepare = Effect.fnUntraced(function* (delivery: Delivery) {
@@ -359,9 +395,11 @@ export const makeRequestDelivery = (
 
   const fail = Effect.fnUntraced(function* (
     delivery: Delivery,
-    { reason }: WorkspaceError,
+    error: WorkspaceError,
     status: 'failed' | 'unavailable',
   ) {
+    const { reason } = error
+
     const {
       source,
       intent: { target, request },
@@ -372,7 +410,9 @@ export const makeRequestDelivery = (
     const attributes = { threadId: source, request, target, status, reason }
 
     yield* Effect.logWarning('A thread request closed without a result.', attributes).pipe(
+      Effect.andThen(Effect.fail(error)),
       Effect.withSpan('ThreadRequest.failed', { attributes }),
+      Effect.ignore,
     )
   })
 

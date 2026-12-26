@@ -33,7 +33,7 @@ const collect = async (child: ReturnType<typeof startRead>, encoding: 'utf8' | '
   return { code: await child.exited, stdout: Buffer.concat(chunks).toString(encoding) }
 }
 
-const stop = async (child: ReturnType<typeof startRead>) => {
+export const stopGit = async (child: Pick<Bun.Subprocess, 'exited' | 'kill'>) => {
   child.kill('SIGTERM')
 
   const forced = setTimeout(() => child.kill('SIGKILL'), stopGrace)
@@ -59,7 +59,7 @@ export const readGit = (
           orElse: () => Effect.fail(failed('Timed out')),
         }),
       ),
-    (child) => Effect.promise(() => stop(child)),
+    (child) => Effect.promise(() => stopGit(child)),
   )
 }
 

@@ -4,9 +4,21 @@ import { join } from 'node:path'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { TraceLine } from '@harness/contracts/server-trace'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Logger, Option, Schema, Stream } from 'effect'
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Logger,
+  Option,
+  Schema,
+  Stream,
+} from 'effect'
 
 import {
   responseEnded,
@@ -19,8 +31,10 @@ import { remoteBranch } from './remote-base.ts'
 import { trackRequest } from './request-delivery.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import { pollUntil, resultOf, run } from './scenario.test-utils.ts'
+import { makeServerTrace } from './server-trace.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { branchCandidates } from './worktree-allocation.ts'
 import { commit, placement, restart } from './worktree-placement.fixture.ts'
 
 const start = (id: string, options: Record<string, string>) =>
@@ -66,6 +80,7 @@ const publishedProject = Effect.gen(function* () {
 
   const serve = (
     script: ReadonlyArray<(request: ModelRequest) => Stream.Stream<ProviderEvent>>,
+    afterCheck?: Effect.Effect<void>,
   ) => {
     const provider = scriptedProvider(
       Array.from({ length: 12 }, () => (request: ModelRequest) => {
@@ -75,8 +90,12 @@ const publishedProject = Effect.gen(function* () {
       }),
     )
 
-    return requestServer(pair.database, directory, provider, () =>
-      join(directory, 'worktrees'),
+    return requestServer(
+      pair.database,
+      directory,
+      provider,
+      () => join(directory, 'worktrees'),
+      afterCheck,
     ).pipe(Effect.map((server) => ({ ...server, provider })))
   }
 
@@ -228,7 +247,9 @@ test('a start that fails after its receipt tells the sender and the log why', ()
       const { request, thread } = receipt(completed(provider.requestAt(1), 'late'))
       const reason = 'The base branch is not on its remote.'
 
-      expect(completed(provider.requestAt(1), 'late')).toContain('Not started yet.')
+      expect(completed(provider.requestAt(1), 'late')).toContain(
+        'does not confirm that the thread started',
+      )
 
       expect(closed(events)).toMatchObject([{ request, status: 'failed', reason: 'RemoteMissing' }])
 
@@ -260,77 +281,458 @@ test('a start that fails after its receipt tells the sender and the log why', ()
   )
 })
 
+const remoteCheckout = {
+  _tag: 'NewWorktree',
+  base: 'refs/remotes/origin/main',
+  fromRemote: true,
+} as const
+
+const decodeTrace = Schema.decodeUnknownSync(TraceLine)
+
+type FetchBase = Parameters<typeof makeRequestTracker>[3]['fetchBase']
+
+const trackedStarts = Effect.fnUntraced(function* (
+  fetchBase: FetchBase,
+  failure: WorkspaceError['reason'] = 'BranchMissing',
+) {
+  const { database, source, project, policy, allow } = yield* projectPair
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const placed: Array<ThreadId> = []
+
+  const { active, register, cancel } = yield* makeRequestTracker(database, store, policy, {
+    changes: makeThreadChanges(),
+    agentBusy: () => false,
+    fetchBase,
+    place: (target) =>
+      Effect.suspend(() => {
+        placed.push(target)
+
+        return Effect.fail(new WorkspaceError({ reason: failure }))
+      }),
+    cancelAgent: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
+    submitAgent: () => Effect.die('Unexpected submission'),
+    resumeAcceptedAgent: () => Effect.die('Unexpected input recovery'),
+    resumeAgent: () => Effect.die('Unexpected wake'),
+  })
+
+  const submit = Effect.fnUntraced(function* (id: string) {
+    const request = InputId.make(id)
+
+    const intent = yield* store.append(source, {
+      _tag: 'ThreadRequested',
+      runId: RunId.make('sending'),
+      toolCallId: ToolCallId.make(id),
+      target: ThreadId.make('new-' + id),
+      request,
+      text: id,
+      notify: false,
+      title: id,
+      create: {
+        inputId: request,
+        project,
+        checkout: { _tag: 'NewWorktree', base: 'refs/remotes/origin/next', fromRemote: true },
+        text: id,
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+      },
+    })
+
+    if (intent._tag !== 'ThreadRequested') {
+      return yield* Effect.die('Missing request')
+    }
+
+    const entry = trackRequest(source, project, intent, false)
+
+    register(entry)
+
+    return entry
+  })
+
+  const settled = pollUntil(
+    Effect.sync(() => active.size),
+    (size) => size === 0,
+  )
+
+  const closures = Effect.map(store.read(source), closed)
+
+  return { source, allow, placed, submit, cancel, settled, closures }
+})
+
 test('slow fetches block neither a cancellation nor another start', () =>
   run(
     Effect.gen(function* () {
-      const { database, source, project, policy } = yield* projectPair
-      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
-
-      const { register, cancel } = yield* makeRequestTracker(database, store, policy, {
-        changes: makeThreadChanges(),
-        agentBusy: () => false,
-        fetchBase: (_, { text }) => (text === 'fast' ? Effect.succeedNone : Effect.never),
-        place: () => Effect.fail(new WorkspaceError({ reason: 'BranchMissing' })),
-        cancelAgent: () => Effect.die('Unexpected cancellation'),
-        submitAgent: () => Effect.die('Unexpected submission'),
-        resumeAcceptedAgent: () => Effect.die('Unexpected input recovery'),
-        resumeAgent: () => Effect.die('Unexpected wake'),
-      })
-
-      const submit = Effect.fnUntraced(function* (id: string, text: string) {
-        const request = InputId.make(id)
-
-        const intent = yield* store.append(source, {
-          _tag: 'ThreadRequested',
-          runId: RunId.make('sending'),
-          toolCallId: ToolCallId.make(id),
-          target: ThreadId.make('new-' + id),
-          request,
-          text,
-          notify: false,
-          title: id,
-          create: {
-            inputId: request,
-            project,
-            checkout: { _tag: 'NewWorktree', base: 'origin/next', fromRemote: true },
-            text,
-            model: 'stub',
-            thinking: 'low',
-            speed: 'standard',
-          },
-        })
-
-        if (intent._tag !== 'ThreadRequested') {
-          return yield* Effect.die('Missing request')
-        }
-
-        const entry = trackRequest(source, project, intent, false)
-
-        register(entry)
-
-        return entry
-      })
-
-      const slow = yield* Effect.forEach(['one', 'two', 'three', 'four'], (id) =>
-        submit(id, 'slow'),
+      const { submit, cancel, closures } = yield* trackedStarts((_, { text }) =>
+        text === 'fast' ? Effect.succeedNone : Effect.never,
       )
 
-      yield* submit('five', 'fast')
+      const first = yield* submit('one')
 
-      yield* pollUntil(store.read(source), (events) => closed(events).length === 1)
+      yield* Effect.forEach(['two', 'three', 'four'], submit)
 
-      const [first] = slow
+      yield* submit('fast')
 
-      if (first === undefined) {
-        return yield* Effect.die('Missing delivery')
-      }
+      yield* pollUntil(closures, (events) => events.length === 1)
 
       expect(yield* first.gate.withPermit(cancel(first))).toBe('withdrawn')
 
-      expect(closed(yield* store.read(source))).toMatchObject([
-        { request: 'five', status: 'failed', reason: 'BranchMissing' },
+      expect(yield* closures).toMatchObject([
+        { request: 'fast', status: 'failed', reason: 'BranchMissing' },
         { request: 'one', status: 'cancelled' },
       ])
+    }),
+  ))
+
+test('a cancellation stops a fetch that never answers and settles the request once', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const stopped = yield* Deferred.make<void>()
+
+      const { submit, cancel, closures, settled, placed } = yield* trackedStarts(() =>
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+        ),
+      )
+
+      const entry = yield* submit('one')
+
+      yield* Deferred.await(entered)
+
+      expect(yield* entry.gate.withPermit(cancel(entry))).toBe('withdrawn')
+
+      yield* Deferred.await(stopped)
+
+      yield* settled
+
+      expect(placed).toEqual([])
+
+      const events = yield* closures
+
+      expect(events).toMatchObject([{ request: 'one', status: 'cancelled' }])
+      expect(events[0]).not.toHaveProperty('reason')
+    }),
+  ))
+
+test('a fetch that ends after coordination is turned off does not update the tracking branch', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const updates: Array<string> = []
+
+      const { submit, allow, closures, settled, placed } = yield* trackedStarts(
+        (target, _, publish = (update) => update) =>
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(publish(Effect.sync(() => updates.push(target)))),
+            Effect.as(Option.some('commit')),
+          ),
+      )
+
+      yield* submit('one')
+
+      yield* Deferred.await(entered)
+
+      yield* allow(false)
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* settled
+
+      expect(updates).toEqual([])
+      expect(placed).toEqual([])
+
+      expect(yield* closures).toMatchObject([
+        { request: 'one', status: 'unavailable', reason: 'Unauthorized' },
+      ])
+    }),
+  ))
+
+test('runs at most eight fetches at once', () =>
+  run(
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+      let running = 0
+      let most = 0
+
+      const { submit, settled, placed } = yield* trackedStarts(() =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            running++
+
+            most = Math.max(most, running)
+          }),
+          () => Effect.as(Deferred.await(release), Option.some('commit')),
+          () => Effect.sync(() => running--),
+        ),
+      )
+
+      yield* Effect.forEach(
+        Array.from({ length: 12 }, (_, index) => 'start-' + index),
+        submit,
+      )
+
+      yield* pollUntil(
+        Effect.sync(() => running),
+        (count) => count === 8,
+      )
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* settled
+
+      expect(most).toBe(8)
+      expect(placed).toHaveLength(12)
+    }),
+  ))
+
+test('the server trace keeps a failed request that took no time', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = join(yield* fs.makeTempDirectoryScoped(), 'trace.ndjson')
+
+      const source = yield* Effect.gen(function* () {
+        const { tracer } = yield* makeServerTrace(file)
+
+        const { submit, settled, source } = yield* trackedStarts(
+          () => Effect.succeedNone,
+          'RemoteMissing',
+        ).pipe(Effect.withTracer(tracer))
+
+        yield* submit('one')
+
+        yield* settled
+
+        return source
+      }).pipe(Effect.scoped)
+
+      const spans = (yield* fs.readFileString(file))
+        .split('\n')
+        .filter((line) => line.includes('"ThreadRequest.failed"'))
+        .map((line) => decodeTrace(line))
+
+      expect(spans).toMatchObject([
+        {
+          _tag: 'Span',
+          status: 'Failed',
+          attributes: {
+            threadId: source,
+            request: 'one',
+            target: 'new-one',
+            status: 'failed',
+            reason: 'RemoteMissing',
+          },
+        },
+      ])
+    }),
+  ))
+
+test('a request is not saved when coordination is turned off during the check', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, allow, serve } = yield* publishedProject
+
+      const { execution, store, provider } = yield* serve(
+        [() => Stream.make(start('late', { base: 'next' }), responseEnded('ToolUse'))],
+        allow(false),
+      )
+
+      yield* execution.submit({ id: source, inputId: InputId.make('ask'), text: 'Start.' })
+
+      const events = yield* pollUntil(store.read(source), ended)
+
+      expect(events.filter((event) => event._tag === 'ThreadRequested')).toEqual([])
+
+      expect(
+        events.filter((event) => event._tag === 'ToolCallFinished').map(({ outcome }) => outcome),
+      ).toMatchObject([{ _tag: 'Failed' }])
+
+      expect(provider.requests.every(({ threadId }) => threadId === source)).toBe(true)
+    }),
+  ))
+
+test('a restart delivers a saved start without fetching its base again', () =>
+  run(
+    Effect.gen(function* () {
+      const { source, origin, project, database, directory, serve } = yield* publishedProject
+      const request = InputId.make('saved')
+      const target = ThreadId.make('recipient')
+
+      const create = {
+        inputId: request,
+        project,
+        checkout: { _tag: 'NewWorktree', base: 'refs/remotes/origin/next', fromRemote: true },
+        text: 'Continue.',
+        model: 'stub',
+        thinking: 'low',
+        speed: 'standard',
+      } as const
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { creation } = yield* serve([])
+
+          yield* creation.placeAgent(target, create, 'Saved', source)
+        }),
+      )
+
+      yield* ThreadStore.use((store) =>
+        store.append(source, {
+          _tag: 'ThreadRequested',
+          runId: RunId.make('sending'),
+          toolCallId: ToolCallId.make('saved'),
+          target,
+          request,
+          text: 'Continue.',
+          notify: false,
+          title: 'Saved',
+          create,
+        }),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+      const tracked = git(project, ['rev-parse', 'refs/remotes/origin/next'])
+      const before = yield* tracked
+      const clone = join(directory, 'clone')
+
+      yield* git(project, ['clone', '--quiet', '--branch', 'next', origin, clone])
+
+      yield* git(clone, [...commit, '--quiet', '--allow-empty', '-m', 'Ahead'])
+
+      yield* git(clone, ['push', '--quiet', 'origin', 'next'])
+
+      const { store } = yield* serve([])
+
+      const events = yield* pollUntil(store.read(source), (history) => closed(history).length > 0)
+
+      expect(closed(events)).toMatchObject([{ request, status: 'completed' }])
+
+      expect(
+        (yield* store.read(target)).filter((event) => event._tag === 'InputAccepted'),
+      ).toMatchObject([{ inputId: request }])
+
+      expect(yield* tracked).toBe(before)
+    }),
+  ))
+
+test('an offline restart recovers the worktree that a stopped start left behind', () =>
+  run(
+    Effect.gen(function* () {
+      const scenario = yield* placement()
+      const { project, request, source, threads, root, fs } = scenario
+      const target = ThreadId.make('recipient')
+
+      const input = {
+        ...request,
+        checkout: { ...remoteCheckout, name: 'fix/late' },
+      }
+
+      const reserved = yield* threads.starts.reserveAgent(target, input)
+
+      if (reserved._tag !== 'Start') {
+        return yield* Effect.die('Expected a new reservation')
+      }
+
+      const token = 'harness-placement-' + reserved.allocation
+
+      yield* git(project, ['remote', 'add', 'origin', join(project, 'offline.git')])
+
+      yield* git(project, [
+        'update-ref',
+        '--create-reflog',
+        '-m',
+        token,
+        'refs/heads/fix/late',
+        yield* git(project, ['rev-parse', 'main']),
+        '',
+      ])
+
+      yield* git(project, [
+        'worktree',
+        'add',
+        '--quiet',
+        '--lock',
+        '--reason',
+        token,
+        join(yield* fs.realPath(root), reserved.allocation),
+        'fix/late',
+      ])
+
+      const creation = yield* restart(scenario)
+      const base = yield* Effect.exit(creation.fetchAgentBase(target, input))
+
+      expect(Exit.isFailure(base)).toBe(true)
+
+      yield* creation.placeAgent(target, input, 'Review', source, base)
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(target))
+
+      expect(yield* git(cwd, ['branch', '--show-current'])).toBe('fix/late')
+      expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain('locked')
+    }),
+  ))
+
+test('keeps the remote branch of the call when a local branch with its name appears later', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, project, request, source, threads } = yield* placement()
+      const target = ThreadId.make('recipient')
+
+      yield* git(project, ['remote', 'add', 'origin', project])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/main', 'main'])
+
+      const wanted = yield* git(project, ['rev-parse', 'main'])
+
+      const checked = yield* creation.checkAgent({
+        ...request,
+        checkout: { _tag: 'NewWorktree', base: 'origin/main' },
+      })
+
+      yield* git(project, ['switch', '--quiet', '-c', 'other'])
+
+      yield* git(project, [...commit, '--quiet', '--allow-empty', '-m', 'Other'])
+
+      yield* git(project, ['update-ref', 'refs/remotes/origin/other', 'other'])
+
+      yield* git(project, ['branch', '--quiet', 'origin/main', 'other'])
+
+      yield* git(project, ['branch', '--quiet', '--set-upstream-to=origin/other', 'origin/main'])
+
+      const base = yield* Effect.exit(creation.fetchAgentBase(target, checked))
+
+      yield* creation.placeAgent(target, checked, 'Review', source, base)
+
+      const { cwd } = Option.getOrThrow(yield* threads.find(target))
+
+      expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(wanted)
+    }),
+  ))
+
+test('asks for a branch when existing branches block every automatic name', () =>
+  run(
+    Effect.gen(function* () {
+      const { creation, project, request } = yield* placement()
+
+      yield* git(project, ['branch', 'harness'])
+
+      const refusal = yield* creation
+        .checkAgent({ ...request, checkout: { _tag: 'NewWorktree', base: 'main' } })
+        .pipe(Effect.flip)
+
+      expect(refusal.message).toBe(
+        'Existing branches block every automatic branch name. Pass branch with a name such as fix/login-form. No thread was started.',
+      )
+
+      const taken = ['fix/a', ...Array.from({ length: 49 }, (_, index) => 'fix/a-' + (index + 2))]
+
+      const exhausted = yield* branchCandidates({ automaticName: 'fix/a', branches: taken }).pipe(
+        Effect.flip,
+      )
+
+      expect(exhausted._tag).toBe('BranchNameConflict')
     }),
   ))
 
@@ -340,8 +742,7 @@ test('a restart without a network does not fetch the base of a thread that alrea
       const scenario = yield* placement()
       const { creation, project, request, source } = scenario
       const target = ThreadId.make('recipient')
-      const checkout = { _tag: 'NewWorktree', base: 'origin/main', fromRemote: true } as const
-      const input = { ...request, checkout }
+      const input = { ...request, checkout: remoteCheckout }
 
       yield* git(project, ['remote', 'add', 'origin', project])
 
@@ -371,7 +772,7 @@ test('a local branch wins over a remote branch with the same name, as in Git', (
 
       const check = creation.checkAgent({ ...request, checkout })
 
-      expect((yield* check).checkout).toEqual({ ...checkout, fromRemote: true })
+      expect((yield* check).checkout).toEqual(remoteCheckout)
 
       yield* git(project, ['branch', 'origin/main'])
 

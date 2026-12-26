@@ -41,7 +41,7 @@ const receipt = ({ request, target, create }: ThreadRequest) =>
     thread: target,
     status: 'queued',
     ...(create && {
-      note: 'Not started yet. Wait for the outcome before you report it as started.',
+      note: 'This receipt does not confirm that the thread started. Check its outcome or status before you report it as started.',
     }),
   })
 
@@ -132,9 +132,11 @@ const makeSubmissions = (
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          const saved = yield* store.append(source, event)
+          const [saved] = yield* store.appendBatch(source, [event], undefined, {
+            coordination: { source, target: 'create' in event ? undefined : event.target },
+          })
 
-          if (saved._tag !== 'ThreadRequested') {
+          if (saved?._tag !== 'ThreadRequested') {
             return yield* unavailable()
           }
 

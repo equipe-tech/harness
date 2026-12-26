@@ -3,6 +3,7 @@ import type { Checkout } from '@harness/contracts/workspace-rpc'
 import { Effect, Option, Redacted } from 'effect'
 
 import { fetchCheckoutBranch } from './checkout-fetch.ts'
+import type { PublishFetch } from './checkout-fetch.ts'
 import { defaultRemote, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { branchExists, git, refExists } from './git-checkout.ts'
@@ -14,6 +15,10 @@ type BaseSource = { readonly remote: string; readonly branch: string }
 
 type CommittedBase = { readonly namespace: BranchNamespace; readonly branch: string }
 
+const trackingPrefix = 'refs/remotes/'
+
+export const trackingBase = (name: string) => `${trackingPrefix}${name}`
+
 export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | undefined => {
   const [remote] = Array.from(remotes.keys())
     .filter((candidate) => name.startsWith(`${candidate}/`))
@@ -23,10 +28,14 @@ export const remoteBranch = (name: string, remotes: GitRemotes): BaseSource | un
 }
 
 const sourceOf = (base: string, refs: GitRefs, remotes: GitRemotes): BaseSource | undefined => {
+  if (base.startsWith(trackingPrefix)) {
+    return remoteBranch(base.slice(trackingPrefix.length), remotes)
+  }
+
   const local = refs.branches.get(base)
 
   if (local === undefined) {
-    return remoteBranch(base, remotes)
+    return undefined
   }
 
   const { upstream } = local
@@ -63,24 +72,8 @@ export const baseSources = (project: string) =>
     }),
   )
 
-export const baseExists = Effect.fnUntraced(function* (
-  project: string,
-  { base, fromRemote }: NewWorktree,
-) {
-  if (yield* branchExists(project, base)) {
-    return true
-  }
-
-  if (fromRemote !== true) {
-    return false
-  }
-
-  const remotes = yield* readGitRemotes(project).pipe(
-    Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-  )
-
-  return remoteBranch(base, remotes) !== undefined
-})
+export const baseExists = (project: string, base: string) =>
+  base.startsWith(trackingPrefix) ? Effect.succeed(true) : branchExists(project, base)
 
 export const committedBase = (project: string, { base, fromRemote }: NewWorktree) =>
   Effect.gen(function* () {
@@ -104,30 +97,29 @@ export const committedBase = (project: string, { base, fromRemote }: NewWorktree
     return (yield* refExists(project, `${cached.namespace}/${cached.branch}`)) ? cached : local
   }).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
 
-export const fetchBase = (project: string, checkout: Checkout) =>
+export const fetchBase = (project: string, checkout: Checkout, publish?: PublishFetch) =>
   Effect.gen(function* () {
     if (checkout._tag !== 'NewWorktree' || checkout.fromRemote !== true) {
       return Option.none<string>()
     }
 
-    const source = yield* baseSource(project, checkout.base).pipe(
+    const found = yield* baseSource(project, checkout.base).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
     )
 
-    if (source === undefined) {
+    if (found === undefined) {
       return yield* new WorkspaceError({ reason: 'RemoteMissing' })
     }
 
-    const { remote, branch } = source
+    const { remote, branch } = found
 
     const url = yield* git(project, ['remote', 'get-url', remote]).pipe(
       Effect.mapError(() => new WorkspaceError({ reason: 'RemoteUnavailable' })),
     )
 
-    const commit = yield* fetchCheckoutBranch(project, branch, {
-      remote,
-      url: Redacted.make(url),
-    }).pipe(
+    const source = { remote, url: Redacted.make(url) }
+
+    const commit = yield* fetchCheckoutBranch(project, branch, source, publish).pipe(
       Effect.mapError((error) =>
         error.reason === 'RemoteBranchMissing'
           ? new WorkspaceError({ reason: 'RemoteMissing' })
@@ -137,3 +129,22 @@ export const fetchBase = (project: string, checkout: Checkout) =>
 
     return Option.some(commit)
   })
+
+export const startCommit = Effect.fnUntraced(function* (
+  project: string,
+  base: string,
+  fetched: Effect.Effect<Option.Option<string>, WorkspaceError>,
+  missing: () => WorkspaceError,
+) {
+  const commit = yield* fetched
+
+  if (Option.isSome(commit)) {
+    return commit.value
+  }
+
+  if (!(yield* branchExists(project, base))) {
+    return yield* missing()
+  }
+
+  return yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${base}`])
+})

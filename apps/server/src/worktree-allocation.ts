@@ -1,5 +1,6 @@
 import { basename, dirname, join } from 'node:path'
 
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, FileSystem, Option } from 'effect'
 
 import { restoreUpstream, upstreamSettings, writeUpstream } from './branch-upstream.ts'
@@ -188,7 +189,11 @@ export const branchCandidates = ({
     }
   }
 
-  return Effect.sync(candidates)
+  return Effect.suspend(() => {
+    const free = Array.from(candidates())
+
+    return free.length === 0 ? Effect.fail(new BranchNameConflict()) : Effect.succeed(free)
+  })
 }
 
 const freeLocation = (
@@ -249,8 +254,7 @@ export const unlockPlacedWorktree = Effect.fnUntraced(function* (
 
 type NewWorktree = BranchChoice & {
   readonly project: string
-  readonly base: string
-  readonly commit?: string | undefined
+  readonly start: Effect.Effect<string, GitFailure | WorkspaceError>
   readonly root: string
   readonly reserved: (path: string) => Effect.Effect<boolean>
   readonly allocation?: string | undefined
@@ -369,6 +373,7 @@ export const allocateWorktree = (options: NewWorktree) =>
     }
 
     const candidates = yield* branchCandidates(options)
+    const head = yield* options.start
     const slug = slugPart(options.name ?? '') || crypto.randomUUID()
 
     for (const { branch, suffix } of candidates) {
@@ -382,10 +387,6 @@ export const allocateWorktree = (options: NewWorktree) =>
       const { path, real } = location.value
       const project = options.project
       const ref = `refs/heads/${branch}`
-
-      const head =
-        options.commit ??
-        (yield* git(project, ['show-ref', '--verify', '--hash', `refs/heads/${options.base}`]))
 
       const token = placementToken(options.allocation)
       const allocation = { project, path, real, ref, head, token, claim: 'Created' } as const

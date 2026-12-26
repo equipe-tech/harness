@@ -13,10 +13,11 @@ import {
   resolveStoredModelSettings,
   resolveThreadAccount,
 } from '@harness/thread-runtime/thread-settings'
-import { Context, Effect, Fiber, FileSystem, Layer, Option } from 'effect'
+import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 
 import { agentCatalog } from './agent-catalog.ts'
-import { checkAgentStart, refusedStart } from './agent-start.ts'
+import { agentStartCheck, refusedStart } from './agent-start.ts'
+import type { PublishFetch } from './checkout-fetch.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
   cleanCheckout,
@@ -26,7 +27,7 @@ import {
   switchBranch,
 } from './git-checkout.ts'
 import { listedProject } from './project-folders.ts'
-import { baseExists, fetchBase } from './remote-base.ts'
+import { baseExists, fetchBase, startCommit } from './remote-base.ts'
 import { skillCatalog } from './skill-catalog.ts'
 import { skillMentionsBeforeCheckout } from './skills.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -43,7 +44,11 @@ export class ThreadCreation extends Context.Service<
   {
     readonly create: (request: CreateThread) => Effect.Effect<ThreadId, WorkspaceError>
     readonly checkAgent: (request: CreateThread) => Effect.Effect<CreateThread, ToolFailure>
-    readonly fetchAgentBase: (target: ThreadId, request: CreateThread) => AgentBase
+    readonly fetchAgentBase: (
+      target: ThreadId,
+      request: CreateThread,
+      publish?: PublishFetch,
+    ) => AgentBase
     readonly placeAgent: (
       target: ThreadId,
       request: CreateThread,
@@ -128,7 +133,7 @@ export const threadCreationLayer = <E>(
       const checkout = (
         request: CreateThread,
         fetched: Option.Option<string>,
-        baseCommit: Option.Option<string>,
+        baseCommit: AgentBase,
         allocation: string | undefined,
       ) =>
         Effect.gen(function* () {
@@ -165,13 +170,11 @@ export const threadCreationLayer = <E>(
           )
 
           if (choice._tag === 'NewWorktree') {
-            if (Option.isNone(baseCommit) && !branches.includes(choice.base)) {
-              return yield* missingBase(allocation !== undefined)
-            }
-
             const created = yield* allocateWorktree({
               ...choice,
-              commit: Option.getOrUndefined(baseCommit),
+              start: startCommit(project, choice.base, baseCommit, () =>
+                missingBase(allocation !== undefined),
+              ),
               allocation,
               automaticName: provisionalBranch(inputId),
               project,
@@ -179,12 +182,13 @@ export const threadCreationLayer = <E>(
               branches,
               reserved: reclaim.reserved,
             }).pipe(
-              Effect.mapError(
-                (error) =>
-                  new WorkspaceError({
-                    reason:
-                      error._tag === 'BranchNameConflict' ? 'BranchNameConflict' : 'Unavailable',
-                  }),
+              Effect.mapError((error) =>
+                error._tag === 'WorkspaceError'
+                  ? error
+                  : new WorkspaceError({
+                      reason:
+                        error._tag === 'BranchNameConflict' ? 'BranchNameConflict' : 'Unavailable',
+                    }),
               ),
             )
 
@@ -274,15 +278,21 @@ export const threadCreationLayer = <E>(
             Effect.logWarning('Could not read instructions for a new thread.', { error }),
           )
 
-          if (
-            request.checkout._tag === 'NewWorktree' &&
-            !(yield* baseExists(request.project, request.checkout))
-          ) {
-            return yield* missingBase(agent !== undefined)
+          const { project, checkout: choice } = request
+
+          const baseCommit = yield* Effect.gen(function* () {
+            if (choice._tag === 'NewWorktree' && !(yield* baseExists(project, choice.base))) {
+              return yield* missingBase(agent !== undefined)
+            }
+
+            return yield* agent?.base ?? fetchBase(project, choice)
+          }).pipe(Effect.exit)
+
+          if (!agent || !recovering) {
+            yield* baseCommit
           }
 
-          const fetched = yield* fetchBranchAhead(request.project, request.checkout)
-          const baseCommit = yield* agent?.base ?? fetchBase(request.project, request.checkout)
+          const fetched = yield* fetchBranchAhead(project, choice)
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -296,7 +306,7 @@ export const threadCreationLayer = <E>(
               request.checkout,
               home,
               request.mentions ?? [],
-              baseCommit,
+              Option.flatten(Exit.getSuccess(baseCommit)),
             )
 
             yield* checkGroup(request)
@@ -468,19 +478,12 @@ export const threadCreationLayer = <E>(
 
       return {
         ...startup,
-        checkAgent: (request) =>
-          Layer.build(providers(request.project)).pipe(
-            Effect.mapError(() => refusedStart('The models of this project are not available.')),
-            Effect.flatMap((models) =>
-              checkAgentStart(request).pipe(Effect.provideContext(models)),
-            ),
-            Effect.scoped,
-          ),
-        fetchAgentBase: (target, { project, checkout }) =>
+        checkAgent: agentStartCheck(providers),
+        fetchAgentBase: (target, { project, checkout }, publish) =>
           catalog.find(target).pipe(
             Effect.mapError(rejected('Unavailable')),
             Effect.flatMap((placed) =>
-              Option.isSome(placed) ? Effect.succeedNone : fetchBase(project, checkout),
+              Option.isSome(placed) ? Effect.succeedNone : fetchBase(project, checkout, publish),
             ),
           ),
       }
