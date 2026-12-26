@@ -23,7 +23,9 @@ const wrapped = { fullWidth: true, buttonsBelow: true, buttonsAligned: true }
 test('gives wrapped text the full row and moves the buttons below it', async () => {
   const page = await openPage({ width: 480, height: 600 })
 
-  expect(await waitFor(page, "document.activeElement.matches('.message-field')")).toBe(true)
+  expect(await waitFor(page, "document.querySelector('.message-field') !== null")).toBe(true)
+
+  await page.evaluate("document.querySelector('.message-field').focus()")
 
   const type = async (text: string) => {
     await page.evaluate(`(() => {

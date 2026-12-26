@@ -153,9 +153,13 @@ test('reaches the archive, complete and menu buttons of a row with the Tab key',
 
   expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
 
+  const mouse = await page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")
+
+  const actions = ['Archive Task 1', 'Complete Task 1', 'Task 1 options']
+
   await page.evaluate(`${row(1)}.focus()`)
 
-  for (const label of ['Archive Task 1', 'Complete Task 1', 'Task 1 options']) {
+  for (const label of mouse ? actions : ['Select Task 1', ...actions]) {
     await page.press('Tab')
 
     expect(await waitFor(page, `document.activeElement.ariaLabel === '${label}'`)).toBe(true)
