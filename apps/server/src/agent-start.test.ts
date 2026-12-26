@@ -19,6 +19,7 @@ import {
   Schema,
   Stream,
 } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   responseEnded,
@@ -415,6 +416,43 @@ test('a cancellation stops a fetch that never answers and settles the request on
     }),
   ))
 
+test('a fetch that succeeds after its request was cancelled places nothing', () =>
+  run(
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const returned = yield* Deferred.make<void>()
+
+      const { submit, cancel, closures, settled, placed } = yield* trackedStarts(() =>
+        Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(Deferred.succeed(returned, undefined)),
+          Effect.as(Option.some('commit')),
+          Effect.uninterruptible,
+        ),
+      )
+
+      const entry = yield* submit('one')
+
+      yield* Deferred.await(entered)
+
+      expect(yield* entry.gate.withPermit(cancel(entry))).toBe('withdrawn')
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* Deferred.await(returned)
+
+      yield* settled
+
+      expect(placed).toEqual([])
+
+      const events = yield* closures
+
+      expect(events).toMatchObject([{ request: 'one', status: 'cancelled' }])
+      expect(events[0]).not.toHaveProperty('reason')
+    }),
+  ))
+
 test('a fetch that ends after coordination is turned off does not update the tracking branch', () =>
   run(
     Effect.gen(function* () {
@@ -504,7 +542,7 @@ test('the server trace keeps a failed request that took no time', () =>
 
         yield* submit('one')
 
-        yield* settled
+        yield* TestClock.withLive(settled)
 
         return source
       }).pipe(Effect.scoped)
@@ -518,6 +556,7 @@ test('the server trace keeps a failed request that took no time', () =>
         {
           _tag: 'Span',
           status: 'Failed',
+          durationMs: 0,
           attributes: {
             threadId: source,
             request: 'one',
@@ -527,7 +566,7 @@ test('the server trace keeps a failed request that took no time', () =>
           },
         },
       ])
-    }),
+    }).pipe(Effect.provide(TestClock.layer())),
   ))
 
 test('a request is not saved when coordination is turned off during the check', () =>
