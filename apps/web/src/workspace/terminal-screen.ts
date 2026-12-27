@@ -1,9 +1,10 @@
 import type { TerminalFrame, TerminalSize } from '@harness/contracts/user-terminal'
 import type { Terminal } from '@xterm/xterm'
 
-import { adoptSheet, installRenderer, symbolFont } from './terminal-renderer.ts'
+import type { TerminalPreferences } from '../settings/terminal-preferences.ts'
+import { terminalLook } from './terminal-look.ts'
+import { adoptSheet, installRenderer } from './terminal-renderer.ts'
 import { isTerminalShortcut } from './terminal-shortcut.ts'
-import { terminalTheme } from './terminal-theme.ts'
 
 const largestSide = 1000
 
@@ -53,19 +54,15 @@ export const loadTerminalScreen = async () => {
     document.fonts.load("12px 'Geist Mono'").catch(() => []),
   ])
 
-  return (container: HTMLElement, { typed, resized }: ScreenEvents) => {
+  return (container: HTMLElement, initial: TerminalPreferences, events?: ScreenEvents) => {
     const base = adoptSheet()
+    let preferences = initial
 
     base.sheet.replaceSync(styles.default)
 
     const terminal = new xterm.Terminal({
-      fontFamily: `${symbolFont}, ${getComputedStyle(container).getPropertyValue('--type-mono')}`,
-      fontSize: 12,
-      lineHeight: 1.2,
-      cursorBlink: true,
-      scrollback: 5000,
-      minimumContrastRatio: 4.5,
-      theme: terminalTheme(container),
+      ...terminalLook(container, preferences),
+      disableStdin: events === undefined,
       linkHandler: { activate: openLink },
     })
 
@@ -84,6 +81,12 @@ export const loadTerminalScreen = async () => {
 
     const releaseRenderer = installRenderer(terminal, webgl.WebglAddon)
 
+    const paintFrame = () => {
+      container.style.background = terminal.options.theme?.background ?? ''
+    }
+
+    paintFrame()
+
     const resize = () => {
       const size = fitting.proposeDimensions()
 
@@ -96,27 +99,42 @@ export const loadTerminalScreen = async () => {
 
       terminal.resize(cols, rows)
 
-      resized({ cols, rows })
+      events?.resized({ cols, rows })
     }
 
-    terminal.onData(typed)
+    if (events) {
+      terminal.onData(events.typed)
+    }
 
     resize()
+
+    const restyle = (next: TerminalPreferences) => {
+      preferences = next
+
+      terminal.options = terminalLook(container, next)
+
+      paintFrame()
+
+      resize()
+    }
 
     const sizes = new ResizeObserver(resize)
 
     sizes.observe(container)
 
     const themes = new MutationObserver(() => {
-      terminal.options.theme = terminalTheme(container)
+      restyle(preferences)
     })
 
     themes.observe(document.documentElement, { attributes: true })
 
-    terminal.focus()
+    if (events) {
+      terminal.focus()
+    }
 
     return {
-      show: ({ _tag, output }: TerminalFrame) =>
+      restyle,
+      show: ({ _tag, output }: Pick<TerminalFrame, '_tag' | 'output'>) =>
         new Promise<void>((resolve) => {
           if (_tag === 'Snapshot') {
             terminal.reset()
@@ -140,6 +158,8 @@ export const loadTerminalScreen = async () => {
         terminal.dispose()
 
         base.remove()
+
+        container.style.background = ''
       },
     }
   }

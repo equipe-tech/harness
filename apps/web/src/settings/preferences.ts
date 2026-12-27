@@ -7,6 +7,7 @@ import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { quickAccentVariables } from './quick-accent.ts'
 import { withStorageLock } from './storage-lock.ts'
+import { defaultTerminal, TerminalPreferences } from './terminal-preferences.ts'
 import { Accent, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { themeCompatibility } from './theme-compatibility.ts'
@@ -73,6 +74,10 @@ export const Preferences = Schema.Struct({
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  terminal: TerminalPreferences.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultTerminal))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultTerminal)),
+  ),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
@@ -113,6 +118,7 @@ export const defaultPreferences: Preferences = {
   escapeStopsRun: false,
   startInNewWorktree: true,
   startFromRemote: false,
+  terminal: defaultTerminal,
   workDisplay: defaultWorkDisplay,
 }
 

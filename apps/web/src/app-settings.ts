@@ -27,6 +27,7 @@ import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { StoragePage } from './settings/components/StoragePage.ts'
+import { TerminalPage } from './settings/components/TerminalPage.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
@@ -281,6 +282,14 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       return composerPage(h, state.preferences, (composer) =>
         changedPreferences({ ...state.preferences, ...composer }),
       )
+    case 'Terminal':
+      return TerminalPage(h, {
+        props: { terminal: state.preferences.terminal },
+        onEmit: {
+          RequestedTerminal: ({ terminal }) =>
+            changedPreferences({ ...state.preferences, terminal }),
+        },
+      })
     case 'Providers':
       return ProvidersPage(h, {
         props: {

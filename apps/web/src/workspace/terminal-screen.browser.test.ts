@@ -33,3 +33,30 @@ test('keeps the rows styled without WebGL under the content policy', async () =>
 
   expect(await page.evaluate(`getComputedStyle(${row}).whiteSpace`)).toBe('pre')
 })
+
+test('restyles an open terminal in place, with its text and a new size', async () => {
+  const page = await openPage({ width: 700, height: 402, head, body: '<body data-without-webgl>' })
+
+  expect(await waitFor(page, 'document.body.dataset.typed !== undefined')).toBe(true)
+
+  await page.evaluate("document.dispatchEvent(new Event('restyle'))")
+
+  const { cols, before } = await page.evaluate<Record<string, string>>(
+    '({ ...document.body.dataset })',
+  )
+
+  expect(Number(cols)).toBeLessThan(Number(before))
+
+  expect(
+    await page.evaluate(
+      "getComputedStyle(document.querySelector('.terminal-screen')).backgroundColor",
+    ),
+  ).toBe('rgb(40, 42, 54)')
+
+  expect(
+    await waitFor(
+      page,
+      "document.querySelector('.xterm-rows > div')?.textContent.startsWith('replayed')",
+    ),
+  ).toBe(true)
+})

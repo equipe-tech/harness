@@ -238,6 +238,15 @@ test('preserves older browser preferences and fills in missing settings', async 
     reduceMotion: 'System',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    terminal: {
+      theme: 'Harness',
+      font: '',
+      fontSize: 12,
+      lineHeight: 120,
+      cursor: 'Block',
+      cursorBlink: true,
+      scrollback: 5,
+    },
     composerStyle: 'Rounded',
     inAppNotifications: false,
     systemNotifications: true,
@@ -327,11 +336,12 @@ test('discards an invalid custom palette without resetting unrelated browser pre
   expect(preferences.theme).toBe('System')
 })
 
-test('an unknown composer style falls back alone and keeps the other preferences', async () => {
+test('an unknown composer style or terminal theme falls back alone and keeps the other preferences', async () => {
   const preferences = await stored(
     JSON.stringify({
       theme: 'Light',
       composerStyle: 'Retired',
+      terminal: { theme: 'Retired', fontSize: 14 },
       chatWidth: 'Wide',
       systemNotifications: true,
       completionSound: 'Ping',
@@ -341,6 +351,7 @@ test('an unknown composer style falls back alone and keeps the other preferences
   expect(preferences).toMatchObject({
     theme: 'Light',
     composerStyle: 'Rounded',
+    terminal: { theme: 'Harness', fontSize: 12 },
     chatWidth: 'Wide',
     systemNotifications: true,
     completionSound: 'Ping',

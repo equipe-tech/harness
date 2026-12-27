@@ -4,6 +4,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { TerminalPreferences } from '../../settings/terminal-preferences.ts'
 import { TerminalInput } from '../services/TerminalInput.ts'
 import { TerminalWatch } from '../services/TerminalWatch.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
@@ -22,8 +23,8 @@ const resizeRetry = '1 second'
 
 const ShowTerminal = Mount.makeStream(
   'ShowTerminal',
-  { args: TerminalTarget.fields },
-  (container: HTMLElement, target) =>
+  { args: { target: TerminalTarget, look: TerminalPreferences } },
+  (container: HTMLElement, { target, look }, changes) =>
     Stream.callback<Notice, never, TerminalInput | TerminalWatch | WorkspaceClient>((notices) => {
       const changed = (screen: typeof ScreenState.Type) =>
         Queue.offer(notices, TerminalViewMessage.ChangedScreen({ screen }))
@@ -58,7 +59,7 @@ const ShowTerminal = Mount.makeStream(
 
         const screen = yield* Effect.acquireRelease(
           Effect.try(() =>
-            open(container, { typed, resized: (size) => Queue.offerUnsafe(sizes, size) }),
+            open(container, look, { typed, resized: (size) => Queue.offerUnsafe(sizes, size) }),
           ),
           (opened) => Effect.sync(() => opened.dispose()),
         )
@@ -71,6 +72,10 @@ const ShowTerminal = Mount.makeStream(
           ),
           (stop) => Effect.sync(stop),
         )
+
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => screen.restyle(next.look)),
+        ).pipe(Effect.forkScoped)
 
         const sendSize = Effect.gen(function* () {
           const size = yield* Queue.take(sizes)
@@ -135,7 +140,7 @@ const screenText: Record<Exclude<typeof ScreenState.Type, 'Connected'>, string> 
 
 export const TerminalView = Html.component({
   name: 'TerminalView',
-  props: TerminalTarget,
+  props: Schema.Struct({ target: TerminalTarget, look: TerminalPreferences }),
   model: Schema.Struct({ screen: ScreenState, lost: Schema.Boolean }),
   message: TerminalViewMessage,
 }).make({
@@ -145,7 +150,7 @@ export const TerminalView = Html.component({
     ChangedInput: ($, { lost }) => $.evolve({ lost }),
   },
   view: (h, { screen, lost }) => {
-    const { id, terminal } = h.props
+    const { target, look } = h.props
 
     return h.div
       .class('terminal-view')
@@ -157,7 +162,7 @@ export const TerminalView = Html.component({
             .class('background-alert')
             .attr('role', 'alert')
             .children('Some input did not reach the shell.'),
-        h.div.class('terminal-screen').onMount(ShowTerminal({ id, terminal })),
+        h.div.class('terminal-screen').onMount(ShowTerminal({ target, look })),
       )
   },
 })
