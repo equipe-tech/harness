@@ -28,6 +28,7 @@ const hover = PopoverEvents.RequestedOpen({ reason: 'trigger-hover', triggerId: 
 const summary = (sidebarPercentages: boolean) =>
   HtmlScene.start(UsagePage, {
     surface: 'Summary',
+    view: 'Limits',
     sidebarVisible: true,
     preferences: { ...defaultUsage, sidebarPercentages },
     saved: true,
@@ -96,6 +97,7 @@ test.each([
 
   HtmlScene.start(UsagePage, {
     surface: 'Summary',
+    view: 'Limits',
     sidebarVisible: true,
     preferences: { ...defaultUsage, sidebarPercentages: true, percentages: 'Remaining' },
     saved: true,

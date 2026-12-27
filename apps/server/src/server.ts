@@ -45,6 +45,7 @@ import { ThreadExecution } from './thread-execution.ts'
 import { ThreadGroupStore } from './thread-group-store.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
 import { ThreadOrganization } from './thread-organization.ts'
+import { UsageHistory } from './usage-history.ts'
 import { webAssetResponse } from './web-asset.ts'
 import { browserAssets, staticAssets } from './web-assets.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
@@ -250,6 +251,7 @@ type ServeOptions = {
   readonly previews?: Layer.Layer<GitHubPreviews>
   readonly pullRequests?: Layer.Layer<PullRequests, never, ThreadExecution>
   readonly projects?: Layer.Layer<ProjectCreation>
+  readonly usageHistory?: Layer.Layer<UsageHistory>
   readonly socket?: string
 }
 
@@ -277,6 +279,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     previews: options.previews ?? GitHubPreviews.readOnly,
     pullRequests: options.pullRequests ?? PullRequests.readOnly(),
     projects: choose(options.projects, ProjectCreation.readOnly),
+    usageHistory: options.usageHistory ?? UsageHistory.readOnly,
   }
 }
 
@@ -349,6 +352,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.previews,
         layers.lifecycle.pipe(Layer.provideMerge(layers.pullRequests)),
         layers.projects,
+        layers.usageHistory,
       ]),
       Layer.provideMerge(execution),
       Layer.provide([

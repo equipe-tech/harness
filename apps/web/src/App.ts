@@ -364,6 +364,7 @@ export const AppNoDeps = AppDef.make({
     OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
     PickedSettingsArea: ($, { area }) => $.evolve(pickedSettingsArea($.model, area)),
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
+    PickedUsageView: ($, { view }) => $.evolve({ usageView: view }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedSystemDark: ($, { dark }) => $.evolve({ systemDark: dark }),
     ...preferenceUpdates,

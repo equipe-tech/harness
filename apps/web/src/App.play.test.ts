@@ -70,6 +70,7 @@ const requests = workspaceRequests(
   'GetThread',
   'GetThreadGitHubRemote',
   'GetProviderUsage',
+  'GetUsageReport',
   'GetNewChat',
   'GetProjectCheckout',
   'MarkThreadRead',
@@ -155,6 +156,7 @@ const app = (
         GetThread: () => Effect.succeed(snapshot),
         GetThreadGitHubRemote: () => Effect.succeed({ owner: 'acme', name: 'widgets' }),
         GetProviderUsage: () => usage ?? Effect.succeed({ accounts: [] }),
+        GetUsageReport: unavailable,
         MarkThreadRead: markRead,
         MarkThreadUnread: (request) => markUnread?.(request) ?? Effect.void,
         GetNewChat: () =>
@@ -1882,6 +1884,8 @@ test('keeps the chosen usage windows, account order and percentage mode across t
     yield* play.click(button('Settings'))
 
     yield* play.click(button('Usage'))
+
+    yield* play.click(HtmlLocator.role('radio', { name: 'Limits' }))
 
     yield* play
       .expect(button('Pin Codex · Lab · 5-hour window'))

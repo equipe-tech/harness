@@ -34,6 +34,7 @@ import {
   Schema,
 } from 'effect'
 import type { PlatformError } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
@@ -71,6 +72,7 @@ import { automaticThreadTitle } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
+import { transcriptFolders, UsageHistory } from './usage-history.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -341,6 +343,10 @@ const serve = Effect.fnUntraced(function* (
         BunServices.layer,
       ]),
     ),
+    usageHistory: UsageHistory.layer({
+      database,
+      folders: yield* transcriptFolders(homedir()),
+    }).pipe(Layer.provide([FetchHttpClient.layer, BunServices.layer])),
     projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })

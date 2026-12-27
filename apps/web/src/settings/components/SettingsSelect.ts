@@ -18,6 +18,7 @@ type SelectOptions<V extends string, M> = {
   readonly value: V
   readonly items: ReadonlyArray<SettingsOption<V>>
   readonly preview?: (value: V) => View.Content<M, never>
+  readonly detail?: View.Content<M, never>
   readonly picked: (value: V) => M
   readonly changedOpen: (open: boolean) => M
 }
@@ -39,6 +40,7 @@ export const settingsSelect = <V extends string, M>(
     value,
     items,
     preview,
+    detail,
     picked,
     changedOpen,
   }: SelectOptions<V, M>,
@@ -74,6 +76,7 @@ export const settingsSelect = <V extends string, M>(
           .children(
             preview?.(value),
             parts.value(h.span.class('truncate')),
+            detail,
             h.span.class('selector-chevron').children(icon(h, 'chevronDown')),
           ),
         parts.positioner(h.div.class('menu-positioner')).children(
@@ -114,7 +117,7 @@ export const settingsSelect = <V extends string, M>(
 
 type SelectRowOptions<V extends string, M> = Omit<
   SelectOptions<V, M>,
-  'labelledBy' | 'describedBy'
+  'labelledBy' | 'describedBy' | 'detail'
 > & {
   readonly detail?: string
   readonly detailClass?: string

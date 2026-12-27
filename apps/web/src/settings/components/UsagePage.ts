@@ -13,10 +13,12 @@ import { WorkspaceClient, workspaceFailure } from '../../workspace/services/Work
 import { movedItems } from '../item-order.ts'
 import { providerIssue } from '../provider-diagnostics.ts'
 import { Percentages, usageCards, UsagePreferences } from '../usage-preferences.ts'
+import { UsageView } from '../usage-totals.ts'
 import { segments } from './Segments.ts'
 import { sidebarUsage } from './SidebarUsage.ts'
 import { switchRow } from './SwitchRow.ts'
 import { usageList } from './UsageCards.ts'
+import { UsageHistory } from './UsageHistory.ts'
 
 class RefreshUsage extends Command.Service<RefreshUsage>()('settings/RefreshUsage', {
   args: {},
@@ -58,6 +60,7 @@ const UsagePageMessage = UiSchema.TaggedEnum({
   ChangedSidebarPercentages: { sidebarPercentages: Schema.Boolean },
   HoveredAccount: { id: Schema.String },
   LeftAccount: {},
+  PickedView: { view: UsageView },
   PickedPercentages: { percentages: Percentages },
   ToggledPin: { id: Schema.String },
   Reordered: { ids: Schema.Array(Schema.String), from: Schema.Number, to: Schema.Number },
@@ -68,6 +71,7 @@ const UsagePageMessage = UiSchema.TaggedEnum({
 const UsagePageEvents = UiSchema.TaggedEnum({
   RequestedDialog: { open: Schema.Boolean },
   RequestedUsage: { usage: UsagePreferences },
+  RequestedView: { view: UsageView },
 })
 
 type H = Html.H<typeof UsagePageMessage.Type>
@@ -77,6 +81,10 @@ const percentageSwitch = segments(
   'Percentages',
   (percentages): typeof UsagePageMessage.Type =>
     UsagePageMessage.PickedPercentages({ percentages }),
+)
+
+const viewSwitch = segments(UsageView, 'View', (view): typeof UsagePageMessage.Type =>
+  UsagePageMessage.PickedView({ view }),
 )
 
 const iconButton = buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true })
@@ -141,6 +149,7 @@ const UsagePageNoDeps = Html.component({
   props: Schema.Struct({
     now: Schema.NullOr(Schema.Number),
     surface: Schema.Literals(['Settings', 'Summary', 'Dialog']),
+    view: UsageView,
     sidebarVisible: Schema.Boolean,
     preferences: UsagePreferences,
     saved: Schema.Boolean,
@@ -172,6 +181,7 @@ const UsagePageNoDeps = Html.component({
       $.emit(changed($.props.preferences, { sidebarPercentages })),
     HoveredAccount: ($, { id }) => $.evolve({ hovered: id }),
     LeftAccount: ($) => $.evolve({ hovered: null }),
+    PickedView: ($, { view }) => $.emit(UsagePageEvents.RequestedView({ view })),
     PickedPercentages: ($, { percentages }) =>
       $.emit(changed($.props.preferences, { percentages })),
     ToggledPin: ($, { id }) => {
@@ -212,7 +222,7 @@ const UsagePageNoDeps = Html.component({
     RefreshFailed: ($) => $.evolve({ failed: true }),
   },
   view: (h, model) => {
-    const { preferences, now, surface, saved } = h.props
+    const { preferences, now, surface, saved, view } = h.props
     const { usage } = h.queries
 
     const data = usageCards(
@@ -223,23 +233,24 @@ const UsagePageNoDeps = Html.component({
 
     const busy = usage.waiting || h.patched.usage || h.isRunning(RefreshUsage)
 
+    const actions = () => [
+      h.button
+        .key('refresh')
+        .class(iconButton, 'usage-refresh')
+        .attrs({
+          type: 'button',
+          'aria-label': 'Refresh usage',
+          title: 'Refresh usage',
+          'aria-busy': `${busy}`,
+        })
+        .disabled(busy)
+        .on('click', UsagePageMessage.ClickedRefresh())
+        .children(icon(h, 'retry')),
+      options(h, preferences, model.options),
+    ]
+
     const report = () =>
-      h.div.class('settings-section').children(
-        h.div.class('usage-heading').children(
-          h.h2.class('settings-section-title').children('Plan usage'),
-          h.button
-            .class(iconButton, 'usage-refresh')
-            .attrs({
-              type: 'button',
-              'aria-label': 'Refresh usage',
-              title: 'Refresh usage',
-              'aria-busy': `${busy}`,
-            })
-            .disabled(busy)
-            .on('click', UsagePageMessage.ClickedRefresh())
-            .children(icon(h, 'retry')),
-          options(h, preferences, model.options),
-        ),
+      h.div.class('usage-body').children(
         model.failed &&
           h.p
             .class('settings-status')
@@ -277,8 +288,18 @@ const UsagePageNoDeps = Html.component({
 
     if (surface === 'Settings') {
       return h.div
-        .class('settings-page')
-        .children(h.h1.class('settings-title').children('Usage'), report())
+        .class('settings-page usage-page')
+        .children(
+          h.div
+            .class('usage-layout')
+            .children(
+              h.h1.class('settings-title').children('Usage'),
+              viewSwitch(h, view),
+              view === 'Limits'
+                ? [h.div.key('controls').class('usage-controls').children(actions()), report()]
+                : UsageHistory(h, { key: 'usage-history', props: { now, metric: view } }),
+            ),
+        )
     }
 
     return Dialog(h, {
@@ -311,6 +332,7 @@ const UsagePageNoDeps = Html.component({
               dialog.popup(h.div.class('dialog usage-dialog')).children(
                 h.div.class('dialog-header usage-heading').children(
                   dialog.title(h.h2.class('dialog-title')).children('Usage'),
+                  actions(),
                   dialog
                     .initialFocus(dialog.close(h.button.class(iconButton)))
                     .attr('aria-label', 'Close usage')

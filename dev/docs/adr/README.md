@@ -129,6 +129,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0122](0122-keep-the-machine-awake-for-background-waits.md) | Keep the machine awake for background waits | Accepted |
 | [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
 | [0124](0124-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
+| [0128](0128-index-usage-from-histories-in-a-separate-file.md) | Index usage from histories in a separate file | Accepted |
 
 ## When to write an ADR
 

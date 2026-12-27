@@ -45,6 +45,7 @@ import { ThreadOrganization } from './thread-organization.ts'
 import { sendInParts } from './thread-parts.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
+import { UsageHistory } from './usage-history.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -112,6 +113,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const previews = yield* GitHubPreviews
         const sources = yield* MentionSources
         const pullRequests = yield* PullRequests
+        const usageHistory = yield* UsageHistory
 
         const changed = (id: ThreadId, change: 'Interactive' | 'Read' = 'Interactive') =>
           Effect.sync(() => execution.changes.publish(id, change))
@@ -230,6 +232,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               return { ...data, ...quotas }
             }),
           GetProviderUsage: (request) => reader.GetUsage(live && request?.force === true),
+          GetUsageReport: usageHistory.report,
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,

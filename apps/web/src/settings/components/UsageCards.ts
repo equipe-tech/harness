@@ -38,6 +38,32 @@ export const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => 
     )
 }
 
+const limitMeter = <M>(h: Html.H<M>, reading: Reading, label: string) => {
+  const { percent, pace } = reading
+  const hint = paceHint(reading)
+
+  return h.div
+    .class('usage-limit-meter')
+    .attr('title', hint ?? undefined)
+    .children(
+      h.div
+        .class('visually-hidden')
+        .children(quotaBar(h, percent, hint ? `${label}. ${hint}` : label)),
+      h.svg
+        .class('usage-limit-ticks')
+        .attr('aria-hidden', 'true')
+        .children(
+          h.rect.attrs({ width: '100%', height: '100%' }),
+          h.rect.attrs({ width: `${percent}%`, height: '100%', 'data-lit': '' }),
+        ),
+      pace &&
+        h.svg
+          .class('usage-limit-mark')
+          .attr('aria-hidden', 'true')
+          .children(h.rect.attrs({ x: `${pace.target}%`, width: '2', height: '100%', rx: '1' })),
+    )
+}
+
 const timing = <M>(h: Html.H<M>, { quota, pace }: Reading, now: number | null) =>
   h.div
     .class('usage-timing settings-row-detail')
@@ -47,12 +73,31 @@ const timing = <M>(h: Html.H<M>, { quota, pace }: Reading, now: number | null) =
         .children(quotaResetDetail(quota.resetsAt, now)),
       pace &&
         h.span.class('usage-pace').attr('data-pace', pace.status).children(paceSummary({ pace })),
-      pace &&
-        pace.limitAt !== null &&
-        h.span
-          .class('usage-forecast')
-          .children(`Estimated limit: ${quotaTime(pace.limitAt)} at this pace`),
     )
+
+const limitName = ({ name }: Pick<Reading, 'name'>) => name.replace(/ window$/u, ' limit')
+
+const outlook = <M>(h: Html.H<M>, windows: ReadonlyArray<Reading>) => {
+  const spent = windows.find(({ quota }) => quota.usedPercent >= 100)
+
+  const next = windows
+    .flatMap(({ name, pace }) =>
+      pace === null || pace.limitAt === null
+        ? []
+        : [{ name: limitName({ name }), at: pace.limitAt }],
+    )
+    .toSorted((left, right) => left.at - right.at)[0]
+
+  return spent
+    ? h.span
+        .class('usage-outlook')
+        .attr('data-spent', '')
+        .children(`${limitName(spent)} reached`)
+    : next &&
+        h.span
+          .class('usage-outlook')
+          .children(`${next.name} runs out ${quotaTime(next.at)} at this pace`)
+}
 
 type CardActions<M> = {
   readonly toggled: (id: string) => M
@@ -67,17 +112,17 @@ const windowRow = <M>(
   pinned: boolean,
   toggle: M,
 ) => {
-  const { id, name, quota, value } = window
+  const { id, name, quota, value, percent } = window
   const label = `${owner} · ${name}`
   const action = pinned ? 'Unpin' : 'Pin'
 
   return h.li
     .key(id)
-    .class('usage-row')
+    .class('usage-limit')
+    .attr('data-spent', quota.usedPercent >= 100 ? '' : undefined)
     .children(
-      h.div.class('usage-heading').children(
+      h.div.class('usage-limit-name').children(
         h.span.class('settings-row-title').children(name),
-        h.span.class('usage-amount').children(value),
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'usage-pin')
           .attrs({
@@ -90,10 +135,14 @@ const windowRow = <M>(
           .children(icon(h, 'pin')),
       ),
       h.div
-        .class('quota')
-        .attr('data-limit', quota.usedPercent >= 100 ? '' : undefined)
-        .children(usageTrack(h, window, `${label} · ${value}`)),
-      timing(h, window, now),
+        .class('usage-limit-reading')
+        .children(limitMeter(h, window, `${label} · ${value}`), timing(h, window, now)),
+      h.p
+        .class('usage-limit-value')
+        .children(
+          h.strong.children(`${percent}%`),
+          h.span.children(value.endsWith('used') ? 'used' : 'left'),
+        ),
     )
 }
 
@@ -111,51 +160,57 @@ export const usageList = <M>(
     onEmit: ({ from, to }) => actions.reordered(ids, from, to),
     view: (list) =>
       h.div.children(
-        list.list(h.ul.class('picker-list usage-cards').attr('aria-label', 'Plan usage')).children(
+        list.list(h.ul.class('usage-accounts').attr('aria-label', 'Plan usage')).children(
           cards.map(
             ({ id, account, name, provider, heading, number, label, windows, unavailable }) =>
-              list.item({ element: h.li.class('settings-rows usage-card'), id }).children(
-                h.div.class('usage-heading').children(
-                  ids.length > 1 &&
-                    list
-                      .handle({ element: h.button, id })
-                      .class(
-                        buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
-                        'picker-handle',
-                      )
-                      .attrs({ 'aria-label': `Reorder ${name}`, title: 'Drag to reorder' })
-                      .children(icon(h, 'grip')),
-                  h.h3
-                    .class('settings-section-title provider-title')
-                    .attr('title', label)
-                    .children(providerIcon(h, provider), heading),
-                ),
-                windows.length > 0
-                  ? h.ul
-                      .class('usage-windows')
+              list
+                .item({
+                  element: h.li.class('usage-account'),
+                  id,
+                })
+                .children(
+                  h.div.class('usage-account-header').children(
+                    ids.length > 1 &&
+                      list
+                        .handle({ element: h.button, id })
+                        .class(
+                          buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
+                          'picker-handle',
+                        )
+                        .attrs({ 'aria-label': `Reorder ${name}`, title: 'Drag to reorder' })
+                        .children(icon(h, 'grip')),
+                    h.h3
+                      .class('settings-section-title provider-title')
+                      .attr('title', label)
+                      .children(providerIcon(h, provider), heading),
+                    h.p
+                      .class('account-origin')
                       .children(
-                        windows.map((window) =>
-                          windowRow(
-                            h,
-                            name,
-                            window,
-                            now,
-                            selected.includes(window.id),
-                            actions.toggled(window.id),
-                          ),
-                        ),
-                      )
-                  : h.p
-                      .class('settings-row-detail')
-                      .children(
-                        unavailable ? 'Usage is unavailable right now' : 'No usage reported yet',
+                        [number && label, accountOrigin(account, now)].filter(Boolean).join(' · '),
                       ),
-                h.p
-                  .class('account-origin')
-                  .children(
-                    [number && label, accountOrigin(account, now)].filter(Boolean).join(' · '),
+                    outlook(h, windows),
                   ),
-              ),
+                  windows.length > 0
+                    ? h.ul
+                        .class('settings-rows usage-windows')
+                        .children(
+                          windows.map((window) =>
+                            windowRow(
+                              h,
+                              name,
+                              window,
+                              now,
+                              selected.includes(window.id),
+                              actions.toggled(window.id),
+                            ),
+                          ),
+                        )
+                    : h.p
+                        .class('settings-row-detail')
+                        .children(
+                          unavailable ? 'Usage is unavailable right now' : 'No usage reported yet',
+                        ),
+                ),
           ),
         ),
         list

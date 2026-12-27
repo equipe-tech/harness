@@ -1,0 +1,229 @@
+import { SqliteClient } from '@effect/sql-sqlite-bun'
+import type { ProviderName } from '@harness/contracts/provider-account'
+import type { UsageSource } from '@harness/contracts/usage-report'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { PriceTable } from './usage-prices.ts'
+import { newTranscript, TranscriptState } from './usage-transcripts.ts'
+import type { UsageRecord } from './usage-transcripts.ts'
+
+const version = 1
+
+const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const [current] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
+
+  if (current?.user_version === version) {
+    return
+  }
+
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      for (const table of ['usage_responses', 'usage_files', 'usage_threads', 'usage_prices']) {
+        yield* sql`DROP TABLE IF EXISTS ${sql(table)}`
+      }
+
+      yield* sql`
+        CREATE TABLE usage_responses (
+          id TEXT PRIMARY KEY NOT NULL,
+          source TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          session TEXT NOT NULL,
+          project TEXT NOT NULL,
+          model TEXT NOT NULL,
+          speed TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          input INTEGER NOT NULL,
+          output INTEGER NOT NULL,
+          cache_read INTEGER NOT NULL,
+          cache_write INTEGER NOT NULL,
+          cache_write_hour INTEGER NOT NULL
+        ) WITHOUT ROWID
+      `
+
+      yield* sql`CREATE INDEX usage_responses_at ON usage_responses (at)`
+
+      yield* sql`
+        CREATE TABLE usage_files (
+          path TEXT PRIMARY KEY NOT NULL,
+          offset INTEGER NOT NULL,
+          state TEXT NOT NULL
+        ) WITHOUT ROWID
+      `
+
+      yield* sql`
+        CREATE TABLE usage_threads (id TEXT PRIMARY KEY NOT NULL, sequence INTEGER NOT NULL) WITHOUT ROWID
+      `
+
+      yield* sql`
+        CREATE TABLE usage_prices (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          fetched_at INTEGER NOT NULL,
+          prices TEXT NOT NULL
+        )
+      `
+
+      yield* sql`PRAGMA user_version = ${sql.literal(String(version))}`
+    }),
+  )
+})
+
+const StoredPrices = Schema.fromJsonString(PriceTable)
+const decodePrices = Schema.decodeUnknownOption(StoredPrices)
+const encodePrices = Schema.encodeSync(StoredPrices)
+
+const StoredState = Schema.fromJsonString(TranscriptState)
+const decodeState = Schema.decodeUnknownOption(StoredState)
+const encodeState = Schema.encodeSync(StoredState)
+
+type UsageOrigin = { readonly source: UsageSource; readonly provider: ProviderName }
+
+export type OriginalRecord = UsageRecord & UsageOrigin
+
+export type UsageGroup = UsageOrigin &
+  Omit<UsageRecord, 'id' | 'session' | 'at'> & {
+    readonly above: number
+    readonly responses: number
+  }
+
+export type FileProgress = { readonly offset: number; readonly state: TranscriptState }
+
+export const unreadFile: FileProgress = { offset: 0, state: newTranscript }
+
+export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
+  const sql = Context.get(yield* Layer.build(SqliteClient.layer({ filename })), SqlClient.SqlClient)
+
+  yield* install(sql)
+
+  const insert = (records: ReadonlyArray<OriginalRecord>) => sql`
+    INSERT INTO usage_responses (
+      id, source, provider, session, project, model, speed, at,
+      input, output, cache_read, cache_write, cache_write_hour
+    )
+    SELECT value ->> 'id', value ->> 'source', value ->> 'provider', value ->> 'session',
+      value ->> 'project', value ->> 'model', value ->> 'speed', value ->> 'at',
+      value ->> 'input', value ->> 'output', value ->> 'cacheRead', value ->> 'cacheWrite',
+      value ->> 'cacheWriteHour'
+    FROM json_each(${JSON.stringify(records)})
+    WHERE true
+    ON CONFLICT (id) DO UPDATE SET
+      input = MAX(input, excluded.input),
+      output = MAX(output, excluded.output),
+      cache_read = MAX(cache_read, excluded.cache_read),
+      cache_write = MAX(cache_write, excluded.cache_write),
+      cache_write_hour = MAX(cache_write_hour, excluded.cache_write_hour)
+  `
+
+  const save = <E, R>(
+    records: ReadonlyArray<OriginalRecord>,
+    progress: Effect.Effect<unknown, E, R>,
+  ) =>
+    sql.withTransaction(
+      Effect.andThen(records.length === 0 ? Effect.void : insert(records), progress),
+    )
+
+  return {
+    files: Effect.map(
+      sql<{ readonly path: string; readonly offset: number; readonly state: string }>`
+        SELECT path, offset, state FROM usage_files
+      `,
+      (rows) =>
+        new Map(
+          rows.map(({ path, offset, state }): [string, FileProgress] => [
+            path,
+            Option.match(decodeState(state), {
+              onNone: () => unreadFile,
+              onSome: (saved) => ({ offset, state: saved }),
+            }),
+          ]),
+        ),
+    ),
+    saveFile: (
+      path: string,
+      { offset, state }: FileProgress,
+      records: ReadonlyArray<OriginalRecord>,
+    ) =>
+      save(
+        records,
+        sql`
+          INSERT INTO usage_files (path, offset, state)
+          VALUES (${path}, ${offset}, ${encodeState(state)})
+          ON CONFLICT (path) DO UPDATE SET offset = excluded.offset, state = excluded.state
+        `,
+      ),
+    threads: Effect.map(
+      sql<{ readonly id: string; readonly sequence: number }>`
+        SELECT id, sequence FROM usage_threads
+      `,
+      (rows) => new Map(rows.map(({ id, sequence }) => [id, sequence])),
+    ),
+    saveThread: (id: string, sequence: number, records: ReadonlyArray<OriginalRecord>) =>
+      save(
+        records,
+        sql`
+          INSERT INTO usage_threads (id, sequence) VALUES (${id}, ${sequence})
+          ON CONFLICT (id) DO UPDATE SET sequence = excluded.sequence
+        `,
+      ),
+    prices: Effect.map(
+      sql<{ readonly fetchedAt: number; readonly prices: string }>`
+        SELECT fetched_at AS fetchedAt, prices FROM usage_prices
+      `,
+      ([row]) =>
+        row === undefined
+          ? undefined
+          : Option.getOrUndefined(
+              Option.map(decodePrices(row.prices), (prices) => ({
+                fetchedAt: row.fetchedAt,
+                prices,
+              })),
+            ),
+    ),
+    savePrices: (fetchedAt: number, prices: PriceTable) => sql`
+      INSERT INTO usage_prices (id, fetched_at, prices)
+      VALUES (1, ${fetchedAt}, ${encodePrices(prices)})
+      ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, prices = excluded.prices
+    `,
+    harnessProjects: Effect.map(
+      sql<{ readonly project: string }>`
+        SELECT DISTINCT project FROM usage_responses WHERE source = 'Harness'
+      `,
+      (rows) => rows.map(({ project }) => project),
+    ),
+    groups: (start: number, end: number, thresholds: ReadonlyArray<number>) => sql<UsageGroup>`
+      SELECT source, provider, model, speed, project,
+        COALESCE((
+          SELECT MAX(value) FROM json_each(${JSON.stringify(thresholds)})
+          WHERE value < input + cache_read + cache_write
+        ), 0) AS above,
+        COUNT(*) AS responses,
+        SUM(input) AS input,
+        SUM(output) AS output,
+        SUM(cache_read) AS "cacheRead",
+        SUM(cache_write) AS "cacheWrite",
+        SUM(cache_write_hour) AS "cacheWriteHour"
+      FROM usage_responses
+      WHERE at >= ${start} AND at < ${end}
+      GROUP BY source, provider, model, speed, project, above
+    `,
+    sessions: (start: number, end: number) => sql<{
+      readonly source: UsageSource
+      readonly claude: number
+      readonly codex: number
+      readonly count: number
+    }>`
+      SELECT source, claude, codex, COUNT(*) AS count
+      FROM (
+        SELECT source, session,
+          MAX(provider = 'Claude') AS claude,
+          MAX(provider = 'Codex') AS codex
+        FROM usage_responses
+        WHERE at >= ${start} AND at < ${end}
+        GROUP BY source, session
+      )
+      GROUP BY source, claude, codex
+    `,
+  }
+})
+
+export type UsageIndex = Effect.Success<ReturnType<typeof makeUsageIndex>>

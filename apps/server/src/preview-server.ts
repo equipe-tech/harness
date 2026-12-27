@@ -16,6 +16,8 @@ export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
 
   const { previewGitHubItems } = yield* Effect.promise(() => import('./preview-github-items.ts'))
 
+  const { previewUsageHistory } = yield* Effect.promise(() => import('./preview-usage.ts'))
+
   const now = yield* Clock.currentTimeMillis
 
   const server = yield* serveWorkspace({
@@ -25,6 +27,7 @@ export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
     sources: previewMentionSources,
     github: previewGitHub,
     repositories: previewGitHubRepositories,
+    usageHistory: previewUsageHistory(now),
     previews: previewGitHubItems(now),
     pullRequests: previewPullRequests(now).pipe(Layer.provide(previewWorkspace)),
   })

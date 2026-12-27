@@ -45,6 +45,7 @@ const startRefresh = Effect.gen(function* () {
 
   const play = yield* HtmlPlay.make(UsagePage.pipe(Component.provide(client)), {
     surface: 'Settings',
+    view: 'Limits',
     sidebarVisible: true,
     preferences: defaultUsage,
     saved: true,
