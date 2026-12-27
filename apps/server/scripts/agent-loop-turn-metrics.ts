@@ -55,6 +55,15 @@ export const toolMarks = [
 
 export type Phases = ReadonlyArray<readonly [string, number]>
 
+const latencyMarks = (marks: ReadonlyMap<string, number>) => ({
+  submit: marks.get('submit'),
+  InputQueued: marks.get('InputQueued'),
+  InputAccepted: marks.get('InputAccepted'),
+  request_1: marks.get('request_1'),
+  tool_finished: marks.get('tool_finished'),
+  request_2: marks.get('request_2'),
+})
+
 export type TurnRecord = {
   readonly wallMs: number
   readonly cpuMs: number
@@ -62,6 +71,7 @@ export type TurnRecord = {
   readonly requests: number
   readonly maxInputTokens: number
   readonly events: number
+  readonly marks: ReturnType<typeof latencyMarks>
   readonly phases: Phases
   readonly admissionPhases: Phases
   readonly toolPhases: Phases
@@ -199,6 +209,7 @@ export const makeTurnTimeline = () => {
         requests: model.requests,
         maxInputTokens: model.maxInputTokens,
         events,
+        marks: latencyMarks(marks),
         phases: markPhases(marks, loopMarks(expected)),
         admissionPhases: markPhases(marks, admissionMarks),
         toolPhases: codeMode && expected === 1 ? markPhases(marks, toolMarks) : [],
@@ -255,12 +266,25 @@ export const agentMemory = () => {
 export const mean = (values: ReadonlyArray<number>) =>
   values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length
 
-export const percentile = (values: ReadonlyArray<number>, fraction: number) => {
+const percentiles = (values: ReadonlyArray<number>) => {
   const sorted = values.toSorted((left, right) => left - right)
 
-  return (
+  return (fraction: number) =>
     sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(fraction * sorted.length) - 1))] ?? 0
-  )
+}
+
+export const percentile = (values: ReadonlyArray<number>, fraction: number) =>
+  percentiles(values)(fraction)
+
+const distribution = (values: ReadonlyArray<number>) => {
+  const at = percentiles(values)
+
+  return {
+    mean: round(mean(values)),
+    p50: round(at(0.5)),
+    p95: round(at(0.95)),
+    p99: round(at(0.99)),
+  }
 }
 
 export const phaseMeans = <R>(records: ReadonlyArray<R>, pick: (record: R) => Phases) => {
@@ -286,15 +310,32 @@ const appendMetrics = (events: number, commits: number, turns: number) => ({
 
 export const summarizeWindow = (records: ReadonlyArray<TurnRecord>, commits: number) => {
   const of = (pick: (record: TurnRecord) => number) => records.map(pick)
-  const wall = of(({ wallMs }) => wallMs)
   const events = Num.sumAll(of((record) => record.events))
+
+  const latency = (from: keyof TurnRecord['marks'], to: keyof TurnRecord['marks']) =>
+    distribution(
+      of(({ marks }) => {
+        const start = marks[from]
+        const end = marks[to]
+
+        if (start === undefined || end === undefined || end < start) {
+          throw new Error(`Invalid turn interval: ${from}>${to}`)
+        }
+
+        return end - start
+      }),
+    )
 
   return {
     window: records.length,
-    turn_ms: {
-      mean: round(mean(wall)),
-      p50: round(percentile(wall, 0.5)),
-      p95: round(percentile(wall, 0.95)),
+    turn_ms: distribution(of(({ wallMs }) => wallMs)),
+    latency_ms: {
+      queued: latency('submit', 'InputQueued'),
+      accepted: latency('submit', 'InputAccepted'),
+      first_request: latency('submit', 'request_1'),
+      ...(records.every(({ requests }) => requests === 2) && {
+        second_gap: latency('tool_finished', 'request_2'),
+      }),
     },
     cpu_ms_per_turn: round(mean(of(({ cpuMs }) => cpuMs))),
     provider_ms_per_turn: round(mean(of(({ providerMs }) => providerMs))),

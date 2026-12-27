@@ -14,16 +14,60 @@ import { agentLoopWorkers, saveSnapshot } from './agent-loop-database.ts'
 import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
 import { historyOf, seedDatabase } from './thread-history-workload.ts'
 
-const turn = (events: number) => ({
-  events,
-  wallMs: 1,
-  cpuMs: 1,
-  providerMs: 0,
-  requests: 2,
-  maxInputTokens: 100,
-  phases: [],
-  admissionPhases: [],
-  toolPhases: [],
+const turn = (events: number, skew = 1) => {
+  const submit = 100 + 10 * skew
+
+  return {
+    events,
+    wallMs: 200 + 3 * skew,
+    cpuMs: 1,
+    providerMs: 0,
+    requests: 2,
+    maxInputTokens: 100,
+    marks: {
+      submit,
+      InputQueued: submit + skew,
+      InputAccepted: submit + 61 - skew,
+      request_1: submit + 70 + 2 * skew,
+      tool_finished: submit + 170 - skew,
+      request_2: submit + 170 + 2 * skew,
+    },
+    phases: [],
+    admissionPhases: [],
+    toolPhases: [],
+  }
+}
+
+test('turn windows rank elapsed times from matching marks within each turn', () => {
+  const records = [
+    turn(13, 30),
+    ...Array.from({ length: 50 }, () => turn(13, 1)),
+    ...Array.from({ length: 4 }, () => turn(13, 9)),
+    ...Array.from({ length: 45 }, () => turn(13, 3)),
+  ]
+
+  const summary = summarizeWindow(records, 1300)
+
+  expect(summary.turn_ms).toEqual({ mean: 207.53, p50: 203, p95: 209, p99: 227 })
+
+  expect(summary.latency_ms).toEqual({
+    queued: { mean: 2.51, p50: 1, p95: 3, p99: 9 },
+    accepted: { mean: 58.49, p50: 58, p95: 60, p99: 60 },
+    first_request: { mean: 75.02, p50: 72, p95: 76, p99: 88 },
+    second_gap: { mean: 7.53, p50: 3, p95: 9, p99: 27 },
+  })
+})
+
+test('multi-call turns report submission latencies without a second request gap', () => {
+  const summary = summarizeWindow([{ ...turn(21), requests: 3 }], 21)
+
+  expect(summary.latency_ms).toMatchObject({
+    queued: { mean: 1 },
+    accepted: { mean: 60 },
+    first_request: { mean: 72 },
+  })
+
+  expect(summary.latency_ms).not.toHaveProperty('second_gap')
 })
 
 test('a shared append counts once across threads and excludes rejected members and prior phases', () => {
