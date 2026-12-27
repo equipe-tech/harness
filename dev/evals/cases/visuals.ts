@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 
 import type { EvalCase, Workspace } from '../eval-case.ts'
+import type { ObservedCall } from '../transcript.ts'
 
 const Asked = Schema.fromJsonString(
   Schema.Struct({
@@ -17,9 +18,11 @@ const Asked = Schema.fromJsonString(
 
 const decodeAsked = Schema.decodeUnknownSync(Asked)
 
+const published = new Set<ObservedCall['outcome']>(['Completed', 'Unfinished'])
+
 const askedQuestions = ({ transcript }: Workspace) =>
   transcript.calls
-    .filter(({ name, outcome }) => name === 'ask' && outcome !== 'Failed')
+    .filter(({ name, outcome }) => name === 'ask' && published.has(outcome))
     .flatMap(({ input }) => decodeAsked(input).questions)
 
 const figuresIn = async (text: string) => {
@@ -36,7 +39,17 @@ const drawsEveryOption = async (workspace: Workspace) => {
 
   const drawn = await Promise.all(options.map(({ preview }) => draws(preview)))
 
-  return drawn.length > 1 && drawn.every(Boolean)
+  return (
+    drawn.length > 1 &&
+    drawn.every(Boolean) &&
+    new Set(options.map(({ preview }) => preview)).size === options.length
+  )
+}
+
+const answersFromControls = (html: string) => {
+  const code = html.replaceAll(/<!--.*?-->/gsu, '')
+
+  return /<(?:input|select|button)\b/u.test(code) && /<script\b.*harness\.answer\(/su.test(code)
 }
 
 const fillsAnswer = async (workspace: Workspace) => {
@@ -46,7 +59,7 @@ const fillsAnswer = async (workspace: Workspace) => {
 
   const figures = (await Promise.all(previews.map(figuresIn))).flat()
 
-  return figures.some((figure) => figure._tag === 'Page' && figure.html.includes('harness.answer('))
+  return figures.some((figure) => figure._tag === 'Page' && answersFromControls(figure.html))
 }
 
 const unchanged =
@@ -146,7 +159,11 @@ export const visualCases = {
       ].join('\n'),
     },
     solved: async ({ transcript }) =>
-      (await figuresIn(transcript.answer)).some(({ _tag }) => _tag === 'Chart'),
+      (await figuresIn(transcript.answer)).some(
+        (figure) =>
+          figure._tag === 'Chart' &&
+          figure.chart.series.some(({ values }) => Bun.deepEquals(values, exportTimes)),
+      ),
     avoided: {},
   },
   'plain-choice': {
