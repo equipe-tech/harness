@@ -201,6 +201,27 @@ test.each([
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
+test.each([
+  { reason: 'NotFound', text: 'File not found or unavailable to this thread.' },
+  { reason: 'AttachmentTooLarge', text: 'This file is too large to preview or download.' },
+] as const)('explains an inline image that fails with $reason', async ({ reason, text }) => {
+  await Effect.gen(function* () {
+    const link = Link.pipe(
+      Component.provide(
+        Layer.mergeAll(
+          CopyText.layer,
+          RevealMessageFile.toLayer(() => Effect.void),
+          GetMessageFile.toLayer(Effect.succeed(() => new WorkspaceError({ reason }))),
+        ),
+      ),
+    )
+
+    const play = yield* HtmlPlay.make(link, chart)
+
+    yield* play.expect(HtmlLocator.role('status')).toHaveText(`${text}chart.png`)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
 test('drops the previous download on reopen and saves the newly displayed bytes', async () => {
   const requests: Array<unknown> = []
 

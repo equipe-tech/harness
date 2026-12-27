@@ -22,6 +22,10 @@
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
 }
+.message-file-inline-path {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .message-file-viewport {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);

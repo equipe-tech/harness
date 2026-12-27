@@ -1011,6 +1011,7 @@ The [Effect UI practices](best_practices/effect-ui.md#project-structure) define 
 
 ## Reference implementations
 
+- [T3 Code at `4318f1e`](https://github.com/pingdotgg/t3code/blob/4318f1ec309433575592159a0c645d218e1c940e/packages/provider-core/src/server/runtimeInstructions.ts) (MIT): agent instructions to embed images and link files by absolute path as a design reference. No source code was copied.
 - [Paseo at `f1c12f8`](https://github.com/getpaseo/paseo/tree/f1c12f8a06689f24b969577cd76eff7172e85a4f/packages/app/src/usage) (Apache-2.0): the Usage cards, pin selection, percentage modes, rate projection and adaptive sidebar summary.
 - [Refined T3 Code at `5f81959`](https://github.com/giovaborgogno/refined-t3code/tree/5f81959e770ea85cf9c660131e473fddccc5c11b) (MIT): the continuous diff, file tree, check bar and stack list of the pull request views as design references. No source code was copied.
 - [Paradev at `030cc7a`](https://github.com/ParadevAI/Paradev/tree/030cc7a1449c01952ced91cc685036e1a4fbfd4c) (MIT): the compact stack rows of the environment panel as a design reference. No source code was copied.
