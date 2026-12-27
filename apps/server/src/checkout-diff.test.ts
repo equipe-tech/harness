@@ -87,6 +87,31 @@ test('keeps the counts and surrounding patches when a tracked file exceeds the G
     }),
   ))
 
+test('counts a split oversized line and keeps the following lines and files in sync', async () => {
+  const stdout = Stream.make(
+    Buffer.from(
+      ':000000 100644 0000000 1234567 A\0a.txt\0:000000 100644 0000000 89abcde A\0z.txt\0\0',
+    ),
+    Buffer.from('diff --git a/a.txt b/a.txt\n@@ -0,0 +1,2 @@\n+'),
+    Buffer.from('x'.repeat(1_210_000)),
+    Buffer.from('\n+next\ndiff --git a/z.txt b/z.txt\n@@ -0,0 +1 @@\n+last\n'),
+  )
+
+  expect(await checkoutPatches().tracked(Stream.toAsyncIterable(stdout))).toEqual({
+    total: 2,
+    files: [
+      { path: 'a.txt', state: 'Added', additions: 2, deletions: 0, patch: null },
+      {
+        path: 'z.txt',
+        state: 'Added',
+        additions: 1,
+        deletions: 0,
+        patch: '@@ -0,0 +1 @@\n+last',
+      },
+    ],
+  })
+})
+
 test('skips patches that exceed the combined budget but keeps a later small patch', () =>
   run(
     Effect.gen(function* () {
