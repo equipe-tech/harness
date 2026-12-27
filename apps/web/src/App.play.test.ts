@@ -1797,14 +1797,19 @@ test('distinguishes pinned accounts and windows without revealing account labels
       { selected: id },
     )
 
-    const summary =
-      'Usage: Codex #2 · 5-hour window · 26% used, Codex #1 · 5-hour window · 37% used'
+    const rings = Locator.className('sidebar-accounts')
 
-    yield* play.expect(sidebarButton(summary)).toHaveAttribute('title', summary)
+    yield* play.expect(rings).toHaveText('21')
 
-    yield* play.click(sidebarButton(summary))
+    yield* play.expect(sidebarButton('Usage: Codex #1 · 5-hour window · 37% used')).toExist()
 
-    yield* play.click(button('Pin Codex · studio@example.com · 7-day window'))
+    yield* play.expect(Locator.text('studio@example.com')).toBeAbsent()
+
+    yield* play.click(
+      sidebarButton('Usage: Codex #2 · 5-hour window · 26% used, 7-day window · 14% used'),
+    )
+
+    yield* play.click(button('Pin Codex · studio@example.com · 5-hour window'))
 
     yield* play.click(button('Reorder Codex · studio@example.com'))
 
@@ -1812,11 +1817,9 @@ test('distinguishes pinned accounts and windows without revealing account labels
 
     yield* play.click(button('Close usage'))
 
-    yield* play
-      .expect(
-        sidebarButton(/^Usage: Codex #1 .*37% used, Codex #2 .*26% used, Codex #2 .*14% used$/u),
-      )
-      .toHaveText(/^#137% 5h#226% 5h14% wk/u)
+    yield* play.expect(rings).toHaveText('12')
+
+    yield* play.expect(sidebarButton('Usage: Codex #2 · 7-day window · 14% used')).toExist()
   }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.runPromise)
 })
 
@@ -1852,9 +1855,7 @@ test('keeps the chosen usage windows, account order and percentage mode across t
       { selected: id },
     )
 
-    yield* play.click(button(/^Usage: Claude .*4% used.*Codex .*23% used/u))
-
-    yield* play.click(button('Pin Codex · Lab · 7-day window'))
+    yield* play.click(button(/^Usage: Claude .*4% used$/u))
 
     yield* play.click(button('Pin Codex · Lab · 5-hour window'))
 
@@ -1866,11 +1867,15 @@ test('keeps the chosen usage windows, account order and percentage mode across t
 
     yield* play.click(HtmlLocator.role('radio', { name: 'Remaining' }))
 
+    yield* play.click(HtmlLocator.role('switch', { name: 'Percentages in sidebar' }))
+
     yield* play.click(button('Usage settings'))
 
     yield* play.click(button('Close usage'))
 
-    yield* play.expect(button(/^Usage: Codex .*89% remaining, Claude .*96% remaining$/u)).toExist()
+    yield* play.expect(button(/^Usage: Codex .*89% remaining$/u)).toHaveText('89%')
+
+    yield* play.expect(button(/^Usage: Claude .*96% remaining$/u)).toHaveText('96%')
 
     yield* play.expect(transcript).toHaveText(answer)
 
@@ -1897,6 +1902,7 @@ test('keeps the chosen usage windows, account order and percentage mode across t
 
   expect(saved.usage).toEqual({
     sidebar: false,
+    sidebarPercentages: true,
     percentages: 'Remaining',
     pins: ['["Claude","work","seven_day"]', '["Codex","work",10080]'],
     order: ['Codex:work', 'Claude:work'],
@@ -2015,7 +2021,6 @@ test('retries the original request once when the detail watch recovers before th
     const sent: Array<SubmitThreadInput> = []
     const workspace = { preview: false, threads: [snapshot] }
     const text = 'Review the estimate'
-    const connected = HtmlLocator.role('button', { name: 'Connected - Open Server settings' })
     const reconnecting = HtmlLocator.role('button', { name: 'Reconnecting - Open Server settings' })
 
     yield* Queue.offer(rows, workspace)
@@ -2054,7 +2059,7 @@ test('retries the original request once when the detail watch recovers before th
 
     yield* play.expect(transcript).toHaveText(/^Restored/u)
 
-    yield* play.expect(connected).toExist()
+    yield* play.expect(reconnecting).toBeAbsent()
 
     yield* Queue.offer(rows, null)
 
@@ -2066,7 +2071,7 @@ test('retries the original request once when the detail watch recovers before th
 
     yield* TestClock.adjust('400 millis')
 
-    yield* play.expect(connected).toExist()
+    yield* play.expect(reconnecting).toBeAbsent()
 
     expect(sent).toEqual([original, original])
 
@@ -2082,7 +2087,7 @@ test('retries the original request once when the detail watch recovers before th
 
     yield* TestClock.adjust('400 millis')
 
-    yield* play.expect(connected).toExist()
+    yield* play.expect(reconnecting).toBeAbsent()
 
     expect(sent).toEqual([original, original])
   }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
@@ -2136,8 +2141,8 @@ test('waits for a full thread snapshot after the workspace recovers before sendi
     yield* TestClock.adjust('400 millis')
 
     yield* play
-      .expect(HtmlLocator.role('button', { name: 'Connected - Open Server settings' }))
-      .toExist()
+      .expect(HtmlLocator.role('button', { name: 'Reconnecting - Open Server settings' }))
+      .toBeAbsent()
 
     expect(sent).toEqual([])
 

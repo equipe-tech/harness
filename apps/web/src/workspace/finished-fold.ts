@@ -1,10 +1,27 @@
 import { Schema } from 'effect'
 
-export const FinishedList = Schema.Literals(['Workers', 'Commands'])
+export const FinishedList = Schema.Literals(['Workers', 'Commands', 'PullRequests'])
 
 export type FinishedList = typeof FinishedList.Type
 
 const shownFinished = 3
+
+export const foldRows = <A>(
+  rows: ReadonlyArray<A>,
+  expanded: boolean,
+  focused: (row: A) => boolean,
+) => {
+  if (rows.length < shownFinished + 2) {
+    return { shown: rows, folded: 0 }
+  }
+
+  const recent = rows.filter((row, index) => index < shownFinished || focused(row))
+
+  return {
+    shown: expanded ? rows : recent,
+    folded: rows.length - (expanded ? shownFinished : recent.length),
+  }
+}
 
 export const foldFinished = <A>(
   items: ReadonlyArray<A>,
@@ -18,14 +35,7 @@ export const foldFinished = <A>(
     .filter((item) => finishedAt(item) !== undefined)
     .toSorted((left, right) => (finishedAt(right) ?? 0) - (finishedAt(left) ?? 0))
 
-  const recent = finished.filter((item, index) => index < shownFinished || focused(item))
+  const { shown, folded } = foldRows(finished, expanded, focused)
 
-  if (finished.length < shownFinished + 2) {
-    return { shown: items, folded: 0 }
-  }
-
-  return {
-    shown: [...active, ...(expanded ? finished : recent)],
-    folded: finished.length - (expanded ? shownFinished : recent.length),
-  }
+  return folded === 0 ? { shown: items, folded } : { shown: [...active, ...shown], folded }
 }

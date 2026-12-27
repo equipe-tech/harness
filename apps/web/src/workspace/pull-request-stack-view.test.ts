@@ -24,6 +24,17 @@ test('names the layer that blocks a ready one and keeps the trouble of its own',
   ])
 })
 
+test('marks a linked pull request with the state of its own record', () => {
+  const own = linked({ number: 2, state: 'Closed' })
+  const holder = linked({ number: 1 }).pullRequest
+
+  expect(listedStatus(own, layer(2), holder)).toMatchObject({
+    text: 'Closed',
+    tone: 'Failed',
+    mark: { text: 'Closed', tone: 'Failed' },
+  })
+})
+
 test('keeps the merge of a stack in its summary while comments are unresolved', () => {
   const layers = [layer(1), layer(2)] as const
 

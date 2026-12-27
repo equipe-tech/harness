@@ -11,6 +11,7 @@ import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
@@ -91,6 +92,16 @@ const liveActions = {
 
 const heldActions = { ...liveActions, groupingDisabled: true }
 
+const { droppedThreads: _, ...savingActions } = heldActions
+
+const groupActions = (workspace: WorkspaceResult, state: AppModel) => {
+  if (state.groupPending) {
+    return savingActions
+  }
+
+  return groupingAvailable(workspace, state) ? liveActions : heldActions
+}
+
 type Queries = {
   readonly workspace: WorkspaceResult
   readonly thread: ThreadResult
@@ -103,8 +114,9 @@ type Previews = AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, Works
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
-const updatePill = (h: H, { desktopUpdate }: AppModel) =>
+const updateIndicator = (h: H, { desktopUpdate }: AppModel) =>
   desktopUpdate !== null &&
+  updatePill(desktopUpdate) !== null &&
   UpdatePill(h, {
     props: { update: desktopUpdate },
     onEmit: { Requested: ({ action }) => AppMessage.RequestedDesktopUpdate({ action }) },
@@ -131,7 +143,6 @@ export const navigation = (
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
-  const actions = groupingAvailable(workspace, state) ? liveActions : heldActions
 
   return sidebar(
     h,
@@ -144,9 +155,9 @@ export const navigation = (
       selected: sidebarSelected(state, workspace.value.preview),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },
-    workspace.value.preview ? previewActions : actions,
+    workspace.value.preview ? previewActions : groupActions(workspace, state),
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
-    updatePill(h, state),
+    updateIndicator(h, state),
     sidebarGroups(h, state, shown),
   )
 }

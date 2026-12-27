@@ -178,7 +178,7 @@ export const databaseTaps = {
     ],
   },
   'packages/agent-loop/src/queued-database-checkout.ts': {
-    hash: '2f2c7d0f623e10cd41febe0f61be78cd1eba348028b60f0a627e249efff8be5a',
+    hash: 'a4dbb92ef260414613ceebe47a4872f67a3af87ca84f4a1e0735dbfe94fb3d07',
     edits: [
       ['  dispatched: boolean', '  trace: ReturnType<typeof hp.batch>\n  dispatched: boolean'],
       [

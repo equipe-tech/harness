@@ -1,6 +1,8 @@
 import type { Html } from 'effect/ui/html'
 import { Switch } from 'effect/ui/kit'
 
+import { icon } from '#components/Icon'
+
 import {
   actionFailure,
   autoMergeChange,
@@ -11,14 +13,21 @@ import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { actionSlot } from '../pull-request-page.ts'
 import { verdictControls } from './PullRequestControls.ts'
 
-const verdictText = <M>(h: Html.H<M>, { verdict }: PageView) =>
-  h.div
+const verdictText = <M>(h: Html.H<M>, { verdict }: PageView) => {
+  const { icon: name, tone, title, note } = verdict
+
+  return h.div
     .class('page-verdict')
-    .attr('data-tone', verdict.tone)
     .children(
-      verdict.title !== null && h.strong.children(verdict.title),
-      verdict.note !== '' && h.span.class('page-verdict-note').children(verdict.note),
+      h.span.class('page-tone').attr('data-tone', tone).children(icon(h, name)),
+      h.div
+        .class('page-verdict-text')
+        .children(
+          h.strong.children(title ?? 'Ready to merge'),
+          note !== '' && h.span.class('page-verdict-note').children(note),
+        ),
     )
+}
 
 const messages = <M>(h: Html.H<M>, view: PageView) => {
   const failed = actionFailure(view)
@@ -69,15 +78,20 @@ export const autoMergeSwitch = <M>(h: Html.H<M>, view: PageView, actions: PageAc
     )
 }
 
-export const mergePanel = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) =>
-  h.section
+export const mergePanel = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
+  const autoMerge = autoMergeSwitch(h, view, actions)
+  const stepped = view.verdict.steps.length > 0
+
+  return h.section
     .key('merge')
     .class('page-merge')
     .attrs({ 'aria-label': 'Merge', 'data-ready': mergesNow(view) ? '' : undefined })
     .children(
       messages(h, view),
-      h.div
-        .class('page-merge-row')
-        .children(verdictText(h, view), verdictControls(h, view, actions)),
-      autoMergeSwitch(h, view, actions),
+      verdictText(h, view),
+      (stepped || autoMerge !== undefined) &&
+        h.div
+          .class('page-merge-row')
+          .children(stepped && verdictControls(h, view, actions), autoMerge),
     )
+}

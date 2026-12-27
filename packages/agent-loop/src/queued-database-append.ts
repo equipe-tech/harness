@@ -66,7 +66,7 @@ export const makeQueuedAppend = (
     return replies
   })
 
-  const { submit, barrier } = makeQueuedCheckout(lease, scope, dispatch)
+  const { submit, barrier } = makeQueuedCheckout(lease, scope, dispatch, { writer: true })
 
   return {
     append: (input: AppendInput, returnRows = false) =>

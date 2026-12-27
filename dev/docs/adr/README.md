@@ -126,7 +126,9 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0118](0118-close-a-request-when-its-work-ends.md) | Close a request when its work ends | Accepted |
 | [0119](0119-watch-a-pull-request-through-its-record.md) | Watch a pull request through its record | Accepted |
 | [0121](0121-flush-drafts-before-desktop-teardown.md) | Flush drafts before desktop teardown | Accepted |
-| [0122](0122-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
+| [0122](0122-keep-the-machine-awake-for-background-waits.md) | Keep the machine awake for background waits | Accepted |
+| [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
+| [0124](0124-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
 
 ## When to write an ADR
 

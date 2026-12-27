@@ -223,6 +223,38 @@ test('orders the shown coordinators like the sidebar in each view', () => {
   ]).toEqual([['a2', 'a1', 'c1'], ['b1', 'a2', 'c1', 'a1'], ['z2', 'z1'], ['b1']])
 })
 
+test('keeps projects in path order when their threads arrive by position', () => {
+  const listed = {
+    preview: false,
+    threads: [
+      thread('b2', 'beta', 'Idle', { position: 40 }),
+      thread('a2', 'alpha', 'Idle', { position: 30 }),
+      thread('a1', 'alpha', 'Idle', { position: 20, archivedAt: 5 }),
+      thread('b1', 'beta', 'Idle', { position: 10 }),
+    ],
+  }
+
+  const open = { ...threads, collapsed: [] }
+  const archives = { a1: { ...idleArchiveChange, target: 'Active' as const, sending: true } }
+
+  expect(ids(sidebarOrder(listed, open))).toEqual(['a2', 'b2', 'b1'])
+  expect(ids(sidebarOrder(listed, { ...open, view: 'Activity' }))).toEqual(['b2', 'a2', 'b1'])
+  expect(ids(sidebarOrder(listed, { ...open, archives }))).toEqual(['a1', 'a2', 'b2', 'b1'])
+})
+
+test('keeps threads archived together in project and ID order whatever their position', () => {
+  const listed = {
+    preview: false,
+    threads: [
+      thread('b1', 'beta', 'Idle', { position: 40, archivedAt: 5 }),
+      thread('a2', 'alpha', 'Idle', { position: 30, archivedAt: 5 }),
+      thread('a1', 'alpha', 'Idle', { position: 20, archivedAt: 5 }),
+    ],
+  }
+
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Archived' }))).toEqual(['a1', 'a2', 'b1'])
+})
+
 test('steps through the order without wrapping and starts at an end from a hidden thread', () => {
   const order = sidebarOrder(workspace, threads)
 

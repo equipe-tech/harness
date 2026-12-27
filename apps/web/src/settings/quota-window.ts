@@ -20,21 +20,15 @@ const minuteWindow = (minutes: number) => {
   return minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`
 }
 
-const periodWindow = (minutes: number) => (minutes === 10_080 ? 'wk' : minuteWindow(minutes))
-
-const windowLabel = (window: Quota['window'], format: (minutes: number) => string) => {
+export const quotaWindowLabel = (window: Quota['window']) => {
   if (typeof window === 'number') {
-    return format(window)
+    return minuteWindow(window)
   }
 
   const named = namedWindows.get(window)
 
-  return named ? format(named.minutes) + named.suffix : window.replaceAll('_', ' ')
+  return named ? minuteWindow(named.minutes) + named.suffix : window.replaceAll('_', ' ')
 }
-
-export const quotaWindowLabel = (window: Quota['window']) => windowLabel(window, minuteWindow)
-
-export const quotaPeriodLabel = (window: Quota['window']) => windowLabel(window, periodWindow)
 
 const windowUnits = new Map([
   ['m', 'minute'],
@@ -69,7 +63,7 @@ export const quotaColumnLabel = (window: Quota['window']) => {
   return suffix || quotaWindowLabel(window)
 }
 
-const accountWide = (window: Quota['window']) =>
+export const accountWide = (window: Quota['window']) =>
   typeof window === 'number' || namedWindows.get(window)?.suffix === ''
 
 const latestReset = (windows: ReadonlyArray<Quota>) =>

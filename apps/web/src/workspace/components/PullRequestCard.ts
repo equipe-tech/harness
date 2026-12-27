@@ -11,7 +11,7 @@ import type { Html } from 'effect/ui/html'
 
 import { counted } from '../count-label.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
-import { restackLook, stateNames, statusLook } from '../pull-request-label.ts'
+import { restackLook, stateMark, stateNames, statusLook } from '../pull-request-label.ts'
 import type { Tone } from '../pull-request-label.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
@@ -120,33 +120,65 @@ const facts = (linked: LinkedPullRequest, waiting: string | undefined): Readonly
   ]
 }
 
-const factLine = <M>(h: Html.H<M>, shown: ReadonlyArray<CardFact>) =>
-  shown.length > 0 &&
-  h.p
-    .key('facts')
-    .class('environment-note pull-request-facts')
-    .children(
-      shown.map(({ tone, text }, index) =>
-        h.span
-          .key(text)
-          .attr('data-tone', index === 0 ? tone : undefined)
-          .children(text),
-      ),
-    )
+const identityText = ({ pullRequest, current }: LinkedPullRequest, plain: boolean) => {
+  const { state, branch, base, stack } = pullRequest
 
-const placeText = ({ current, pullRequest }: LinkedPullRequest) => {
-  const { branch, base, stack } = pullRequest
+  if (state === 'Merged') {
+    return `Merged into ${stack?.base ?? base}`
+  }
+
+  if (state !== 'Open') {
+    return stateNames[state]
+  }
 
   if (!current) {
     return `${branch} into ${base}`
   }
 
-  return stack !== null && stack.layers.length > 1 ? undefined : `into ${base}`
+  return plain ? `into ${base}` : undefined
+}
+
+const identity = <M>(h: Html.H<M>, linked: LinkedPullRequest, shown: ReadonlyArray<CardFact>) => {
+  const { number, url } = linked.pullRequest
+  const text = identityText(linked, shown.length === 0)
+
+  return h.p.class('environment-note pull-request-facts').children(
+    h.span.children(
+      h.a
+        .class('pull-request-number')
+        .attrs({ ...outbound, href: url, title: 'Open on GitHub' })
+        .children(`#${number}`),
+    ),
+    text !== undefined && h.span.children(text),
+    shown.map((fact, index) =>
+      h.span
+        .key(fact.text)
+        .attr('data-tone', index === 0 ? fact.tone : undefined)
+        .children(fact.text),
+    ),
+  )
 }
 
 type CardAction<M> = {
   readonly waiting: string | undefined
   readonly control: View.Input<M, Scope.Scope>
+}
+
+export const requestFailure = <M>(
+  h: Html.H<M>,
+  { requests }: PullRequestView,
+  pullRequest: PullRequest,
+) => {
+  const failures = requests.filter(
+    (request) => request.pullRequest === pullRequestKey(pullRequest) && request.status === 'Failed',
+  )
+
+  const failed = failures.findLast(({ kind }) => kind !== 'Refresh') ?? failures[0]
+
+  return (
+    failed !== undefined &&
+    h.p.key('failed').class('environment-alert').attr('role', 'alert').children(failed.detail)
+  )
 }
 
 export const pullRequestCard = <M>(
@@ -155,26 +187,19 @@ export const pullRequestCard = <M>(
   linked: LinkedPullRequest,
   extra: ReadonlyArray<PullRequestAction>,
   actions: PullRequestActions<M>,
-  action?: CardAction<M>,
+  { waiting, control }: CardAction<M>,
 ) => {
   const { pullRequest } = linked
-  const { owner, name, number, title, url, state, stack, additions, deletions } = pullRequest
-  const place = placeText(linked)
-
-  const failures = view.requests.filter(
-    (request) => request.pullRequest === pullRequestKey(pullRequest) && request.status === 'Failed',
-  )
-
-  const failed = failures.findLast(({ kind }) => kind !== 'Refresh') ?? failures[0]
+  const { owner, name, number, title, state, stack } = pullRequest
 
   const current = [
     h.div
       .key('heading')
       .class('pull-request-heading')
       .children(
-        pullRequestState(h, state),
+        pullRequestState(h, stateMark(state, pullRequestStatus(pullRequest))),
         h.button
-          .class('pull-request-title')
+          .class('pull-request-title truncate')
           .attrs({ type: 'button', title })
           .on('click', actions.opened({ owner, name, number }))
           .children(pullRequestTitle(h, title)),
@@ -184,21 +209,9 @@ export const pullRequestCard = <M>(
       .key('details')
       .class('pull-request-details')
       .children(
-        h.p.class('environment-note pull-request-meta').children(
-          h.a
-            .class('pull-request-number')
-            .attrs({ ...outbound, href: url, title: 'Open on GitHub' })
-            .children(`#${number}`),
-          state !== 'Open' && h.span.children(stateNames[state]),
-          place !== undefined && h.span.class('truncate').attr('title', place).children(place),
-          h.span.class('diff-added').children(`+${additions}`),
-          h.span.class('diff-removed').children(`−${deletions}`),
-        ),
-        factLine(h, facts(linked, action?.waiting)),
-        pullRequestChecks(h, pullRequest),
-        failed !== undefined &&
-          h.p.class('environment-alert').attr('role', 'alert').children(failed.detail),
-        action?.control,
+        identity(h, linked, facts(linked, waiting)),
+        h.div.class('pull-request-progress').children(pullRequestChecks(h, pullRequest), control),
+        requestFailure(h, view, pullRequest),
       ),
   ]
 

@@ -138,7 +138,7 @@ const project = 'COALESCE(t.project, t.cwd)'
 const buildThreadsSql = ({ events, waits }: WorkspaceTables) => `
   WITH t AS MATERIALIZED (
     SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
-      pinned_at, thread_group, lifecycle
+      pinned_at, thread_group, lifecycle, position
     FROM threads t
     WHERE NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
@@ -148,7 +148,7 @@ const buildThreadsSql = ({ events, waits }: WorkspaceTables) => `
     t.id, t.cwd, ${project} AS project, p.name AS projectName, t.model, t.thinking,
     t.read_sequence AS readSequence, t.coordinator AS coordinator,
     t.archived_at AS archivedAt, t.pinned_at AS pinnedAt, t.thread_group AS threadGroup,
-    t.lifecycle AS lifecycle, ${waits ? heldWaitsSql('t.id') : 'NULL'} AS waits,
+    t.lifecycle AS lifecycle, t.position AS position, ${waits ? heldWaitsSql('t.id') : 'NULL'} AS waits,
     ${stateColumnsSql(events)}
   FROM t
   LEFT JOIN projects p ON p.path = ${project}

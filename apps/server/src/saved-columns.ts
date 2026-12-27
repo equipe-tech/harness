@@ -12,7 +12,8 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
     UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
     UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
-    UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'`.pipe(
+    UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
+    UNION ALL SELECT 'threads.position' FROM pragma_table_info('threads') WHERE name = 'position'`.pipe(
     Effect.map((rows) => {
       const names = new Set(rows.map(({ name }) => name))
 
@@ -30,6 +31,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         recordedAt: names.has('thread_events.recorded_at'),
         groups: names.has('threads.thread_group'),
         lifecycle: names.has('threads.lifecycle'),
+        position: names.has('threads.position'),
       }
     }),
   )
@@ -63,5 +65,6 @@ export const savedColumns = (
     recordedAt: saved(tables.recordedAt, 'recorded_at'),
     threadGroup: saved(tables.groups, 't.thread_group'),
     lifecycle: saved(tables.lifecycle, 't.lifecycle'),
+    position: saved(tables.position, 't.position'),
   }
 }

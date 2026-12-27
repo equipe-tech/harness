@@ -893,6 +893,36 @@ test('applies only a delta based on the held list and keeps that list until a re
     Effect.runPromise,
   ))
 
+const place = (id: string, position: number) => ({ ...row, id: ThreadId.make(id), position })
+
+test('lists the latest position first while each delta still follows the order of the server', () =>
+  Effect.gen(function* () {
+    const { updates, subscribe } = yield* workspacePeer
+    const send = yield* subscribe
+    const from = { epoch: 'live', sequence: 1, fingerprint: 'initial' }
+    const cursor = { ...from, sequence: 2, fingerprint: 'raised' }
+    const threads = [place('a', 10), place('b', 30), place('c', 20)]
+
+    yield* send({ threads, preview: false, sync: { _tag: 'Snapshot', cursor: from } })
+
+    const listed = Effect.map(Queue.take(updates), (next) => next.threads.map(({ id }) => `${id}`))
+
+    expect(yield* listed).toEqual(['b', 'c', 'a'])
+
+    yield* send({
+      threads: [place('b', 20)],
+      preview: false,
+      sync: { _tag: 'Delta', from, cursor, indices: [1], removals: [] },
+    })
+
+    expect(yield* listed).toEqual(['b', 'c', 'a'])
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(TestClock.layer()),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  ))
+
 const reconnectWorkspace = Effect.gen(function* () {
   const peer = yield* workspacePeer
   const send = yield* peer.subscribe
