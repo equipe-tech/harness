@@ -8,16 +8,12 @@ import {
   closedTrigger,
   dismissedTrigger,
   highlightedRow,
-  nextTrigger,
   withoutTriggerText,
   withTriggerChip,
 } from './composer-trigger.ts'
-import type { Caret } from './composer-trigger.ts'
-import type { MessageDraft } from './message-draft.ts'
 import { NewChatDef, shownProject } from './new-chat-definition.ts'
 import type { NewChatUpdate } from './new-chat-definition.ts'
 import { newChatCommands, newChatDrawer, newChatMentionScope } from './new-chat-state.ts'
-import { namesMention } from './worker-mentions.ts'
 
 export const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
   $.evolve({ open: menu, search: '' }),
@@ -28,11 +24,6 @@ const mentionScopeOf = ($: NewChatUpdate) =>
 
 const currentDrawer = ($: NewChatUpdate, files: typeof $.queries.files = $.queries.files) =>
   newChatDrawer($.model, files, $.queries.skills, $.props.skillsInSlashMenu, mentionScopeOf($))
-
-export const movedTo = ($: NewChatUpdate, message: MessageDraft, caret: Caret) =>
-  nextTrigger($.model.trigger, message, caret, (query) =>
-    namesMention({ workers: [], scope: mentionScopeOf($) }, query),
-  )
 
 export const ranCommand = NewChatDef.update('RanCommand', ($, choice) => {
   if (!hasDrawerChoice(currentDrawer($), choice)) {

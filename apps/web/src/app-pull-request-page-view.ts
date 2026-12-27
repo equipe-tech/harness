@@ -25,7 +25,8 @@ type ActionError = WorkspaceError | PullRequestError
 
 export type PageQueries = {
   readonly detail: AsyncResult.AsyncResult<PullRequestDetail, ActionError>
-  readonly files: AsyncResult.AsyncResult<DiffFiles, ActionError>
+  readonly diffFiles: AsyncResult.AsyncResult<DiffFiles, ActionError>
+  readonly checkoutFiles: AsyncResult.AsyncResult<DiffFiles, WorkspaceError>
 }
 
 export type PageScope = {

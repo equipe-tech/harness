@@ -8,10 +8,10 @@ const timeLimit = '10 seconds'
 const stopGrace = 1000
 const withoutIndexWrites = ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false']
 
-const startRead = (cwd: string, args: ReadonlyArray<string>) =>
+const startRead = (cwd: string, args: ReadonlyArray<string>, input?: Uint8Array) =>
   spawnGit([...withoutIndexWrites, ...args], {
     cwd,
-    stdin: 'ignore',
+    stdin: input ?? 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
   })
@@ -47,11 +47,12 @@ export const readGit = (
   cwd: string,
   args: ReadonlyArray<string>,
   encoding: 'utf8' | 'latin1' = 'utf8',
+  input?: Uint8Array,
 ) => {
   const failed = (cause: unknown) => new GitFailure({ args, output: String(cause) })
 
   return Effect.acquireUseRelease(
-    Effect.try({ try: () => startRead(cwd, args), catch: failed }),
+    Effect.try({ try: () => startRead(cwd, args, input), catch: failed }),
     (child) =>
       Effect.tryPromise({ try: () => collect(child, encoding), catch: failed }).pipe(
         Effect.timeoutOrElse({
@@ -67,8 +68,9 @@ export const readGitOutput = (
   cwd: string,
   args: ReadonlyArray<string>,
   encoding?: 'utf8' | 'latin1',
+  input?: Uint8Array,
 ) =>
-  readGit(cwd, args, encoding).pipe(
+  readGit(cwd, args, encoding, input).pipe(
     Effect.flatMap(({ code, stdout }) =>
       code === 0
         ? Effect.succeed(stdout)

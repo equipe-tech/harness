@@ -100,6 +100,34 @@ test('searches the files of the chosen project on @ and creates the chat with th
   })
 })
 
+test('waits for the spaced file query and inserts only its current result on Tab', () => {
+  const view = opened()
+    .mounted(ChipEditor, edited('abrir @Meu'))
+    .loaded('files', ['Meu.ts'])
+    .mounted(ChipEditor, edited('abrir @Meu '))
+    .mounted(ChipEditor, edited('abrir @Meu Arquivo.ts'))
+
+  expect(view.queryInfo.find(({ name }) => name === 'files')?.args).toEqual({
+    scope: { _tag: 'NewChat', project: '/fixture', checkout: { _tag: 'Current' } },
+    query: 'Meu Arquivo.ts',
+  })
+
+  view
+    .keepPending('workspace')
+    .keepPending('files')
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('files', ['src/Meu Arquivo.ts'])
+    .keydown(draft, 'Tab')
+    .keydown(draft, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    text: 'abrir @src/Meu Arquivo.ts ',
+    mentions: [{ start: 6, end: 25, target: { _tag: 'File', path: 'src/Meu Arquivo.ts' } }],
+  })
+})
+
 test('creates the chat with a thread of the chosen project picked from the workspace', () => {
   const thread = {
     id: ThreadId.make('plan'),

@@ -22,7 +22,7 @@ import {
   failedImage,
   removedImage,
 } from '../attachment-draft.ts'
-import { closedTrigger } from '../composer-trigger.ts'
+import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
 import { rejectsReference } from '../mention-support.ts'
 import { emptyMessage } from '../message-draft.ts'
@@ -39,7 +39,6 @@ import {
   closedDrawer,
   enteredChoice,
   highlightedDrawerRow,
-  movedTo,
   pickedMention,
   ranCommand,
   requestedOpenMenu,
@@ -278,9 +277,12 @@ const updateChat = NewChatDef.update({
   EditedDraft: ($, { message, caret, rejected }) => {
     const { draft, uploads } = editedChips($.model, message, rejected)
 
-    return $.evolve({ ...draft, trigger: movedTo($, message, caret) }).run(...uploadImages(uploads))
+    const trigger = nextTrigger($.model.trigger, message, caret, $.model.message)
+
+    return $.evolve({ ...draft, trigger }).run(...uploadImages(uploads))
   },
-  MovedCaret: ($, { caret }) => $.evolve({ trigger: movedTo($, $.model.message, caret) }),
+  MovedCaret: ($, { caret }) =>
+    $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret, 'Move') }),
   HighlightedDrawerRow: highlightedDrawerRow,
   ClosedDrawer: closedDrawer,
   UpdatedMentionTime: ($, { now }) => $.evolve({ now }),

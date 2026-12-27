@@ -4954,6 +4954,11 @@ textarea:focus-visible {
   align-items: center;
   gap: var(--space-2);
 }
+.worker-limit {
+  flex: none;
+  width: var(--space-20);
+  font-variant-numeric: tabular-nums;
+}
 .storage-page {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
@@ -6911,6 +6916,7 @@ textarea:focus-visible {
     inline-size: 1.7cap;
     block-size: 1.7cap;
     flex: none;
+    overflow: visible;
   }
   @container rail-header (max-width: 76px) {
     .desktop-rail-name {

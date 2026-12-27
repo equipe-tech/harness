@@ -4,11 +4,6 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
-import type {
-  FollowedPullRequest,
-  PullRequestBadge,
-  ThreadEnvironment,
-} from '@harness/contracts/pull-request'
 import {
   threadFailureReadHeader,
   threadMetadataHeader,
@@ -31,6 +26,7 @@ import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, St
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { PullRequestWatch } from './PullRequestWatch.ts'
 import {
   followThreadFrame,
   joinThreadParts,
@@ -291,15 +287,6 @@ export class AccountSignInStream extends Context.Service<
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
 >()('web/AccountSignInStream') {}
 
-export class PullRequestWatch extends Context.Service<
-  PullRequestWatch,
-  {
-    readonly badges: Stream.Stream<ReadonlyArray<PullRequestBadge>, WorkspaceError>
-    readonly followed: Stream.Stream<ReadonlyArray<FollowedPullRequest>, WorkspaceError>
-    readonly environment: (id: ThreadId) => Stream.Stream<ThreadEnvironment | null, WorkspaceError>
-  }
->()('web/PullRequestWatch') {}
-
 const interrupted = Stream.suspend(() => Stream.fail(new WorkspaceError({ reason: 'Unavailable' })))
 
 const followed = <A, B>(
@@ -322,9 +309,9 @@ const pullRequestWatch = (open: OpenWatch) =>
       open((client, headers) => client.WatchFollowedPullRequests(undefined, { headers })),
       Stream.succeed([]),
     ),
-    environment: (id) =>
+    environment: (id, watchDiff = false) =>
       followed(
-        open((client, headers) => client.WatchThreadEnvironment({ id }, { headers })),
+        open((client, headers) => client.WatchThreadEnvironment({ id, watchDiff }, { headers })),
         Stream.succeed(null),
       ),
   })

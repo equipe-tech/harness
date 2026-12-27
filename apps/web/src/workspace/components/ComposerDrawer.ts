@@ -49,9 +49,7 @@ export type DrawerContent<M> = {
   readonly unchosen?: 'Wait' | 'Send'
 }
 
-type DrawerTable<M> = Readonly<
-  Record<TriggerCharacter, (query: string) => DrawerContent<M> | undefined>
->
+type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
 
 type DrawerMessages<M> = {
   readonly clicked: (choice: M) => M
@@ -93,11 +91,6 @@ export const openDrawer = <M>(
   const { character, active, query } = trigger
   const messages = actions(trigger)
   const content = table[character](query)
-
-  if (content === undefined) {
-    return undefined
-  }
-
   const rows = content.groups.flatMap((group) => group.rows)
   const { unchosen } = content
   const implicit = unchosen === undefined ? 0 : -1

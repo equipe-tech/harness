@@ -1,5 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Equal, Layer } from 'effect'
+import { Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { Toaster } from 'effect/ui/kit'
@@ -56,7 +56,7 @@ import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
   openedSettings,
   pickedSettingsArea,
-  savedPreferences,
+  preferenceUpdates,
   settingsLayer,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, windowWallpaper, workerDock } from './app-shell.ts'
@@ -69,6 +69,7 @@ import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -77,9 +78,7 @@ import { GetThread } from './queries/GetThread.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
-import { PlayCompletionSound } from './settings/completion-sound.ts'
-import { defaultPreferences, notificationPreferences } from './settings/preferences.ts'
-import { AnnounceQuota } from './settings/quota-alerts.ts'
+import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -364,31 +363,7 @@ export const AppNoDeps = AppDef.make({
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),
     ChangedSystemDark: ($, { dark }) => $.evolve({ systemDark: dark }),
-    ChangedPreferences: ($, { preferences }) =>
-      $.evolve({ preferences, pendingPreferenceSaves: (count) => count + 1 }).run(
-        ...savedPreferences($.model.preferences, preferences),
-      ),
-    SyncedNotifications: ($, { notifications }) => {
-      const { preferences } = $.model
-
-      if (
-        $.model.pendingPreferenceSaves > 0 ||
-        Equal.equals(notificationPreferences(preferences), notifications)
-      ) {
-        return $.model
-      }
-
-      return $.evolve({ preferences: { ...preferences, ...notifications } }).run(
-        ...(preferences.systemNotifications && !notifications.systemNotifications
-          ? [Command.interrupt(AnnounceQuota)]
-          : []),
-        ...(preferences.completionSound !== 'None' && notifications.completionSound === 'None'
-          ? [PlayCompletionSound.make({ sound: 'None' }).pipe(Command.asNoop)]
-          : []),
-      )
-    },
-    SettledPreferences: ($, { saved }) =>
-      $.evolve({ preferencesSaved: saved, pendingPreferenceSaves: (count) => count - 1 }),
+    ...preferenceUpdates,
     ...notificationUpdates,
     ...desktopUpdateUpdates,
     ChangedAttention: changedAttention,
@@ -403,7 +378,8 @@ export const AppNoDeps = AppDef.make({
 
     const dock = workerDock(h, workspace, thread, h.queries.worker, state, {
       detail: h.queries.pullRequestDetail,
-      files: h.queries.diffFiles,
+      checkoutFiles: h.queries.checkoutFiles,
+      diffFiles: h.queries.diffFiles,
     })
 
     const maximized = dock !== undefined && model.workerPanel.maximized
@@ -469,6 +445,7 @@ export const App = AppNoDeps.pipe(
       GetInboxPreviews.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,
+      GetCheckoutFiles.layer,
       GetDiffFiles.layer,
       GetThread.layer,
       TimelinePositions.layer,

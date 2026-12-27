@@ -6,7 +6,6 @@ import { threadStatusLabel } from '#components/ThreadStatus'
 
 import type { ChipLabel } from './chip-text.ts'
 import type { DrawerContent, DrawerRow } from './components/ComposerDrawer.ts'
-import { isSpaced } from './composer-trigger.ts'
 import { counted } from './count-label.ts'
 import { fileChip, fileDrawer } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
@@ -46,21 +45,6 @@ const foundWorkers = (workers: ReadonlyArray<ThreadSummary>, query: string) =>
       return rank === undefined ? [] : [{ worker, rank }]
     })
     .sort((left, right) => left.rank - right.rank)
-
-export const namesMention = (
-  { workers, scope }: Pick<NamedSources, 'workers' | 'scope'>,
-  query: string,
-) => {
-  const folded = foldedName(query)
-
-  if (foundWorkers(workers, folded).length > 0) {
-    return true
-  }
-
-  const found = scope && foundMentions(scope, folded)
-
-  return found !== undefined && found.threads.length + found.groups.length > 0
-}
 
 const workerSection = <M>(
   workers: ReadonlyArray<ThreadSummary>,
@@ -161,18 +145,20 @@ const unchosen = <M>(
   return searching && leading.length === 0 ? { unchosen: 'Wait' as const } : {}
 }
 
-const namedDrawer = <M>(sections: ReadonlyArray<Section<M>>): DrawerContent<M> | undefined =>
-  sections.length === 0 ? undefined : { groups: sections, empty: '', unchosen: 'Wait' }
-
-const fileFirstDrawer = <M>(
+export const mentionDrawer = <M>(
   files: FileSearch,
   sources: NamedSources,
   query: string,
-  sections: ReadonlyArray<Section<M>>,
   picked: Picked<M>,
 ): DrawerContent<M> => {
+  const { workers, scope, now } = sources
   const folded = foldedName(query)
   const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
+
+  const sections = [
+    workerSection(workers, folded, picked),
+    ...(scope === undefined ? [] : threadSections(scope, now, folded, picked)),
+  ].filter(({ rows }) => rows.length > 0)
 
   const filesFirst = content.searching === true || namesFile(files, folded)
   const leading = sections.filter(({ leads }) => !filesFirst || (leads && query !== ''))
@@ -188,23 +174,4 @@ const fileFirstDrawer = <M>(
     ...(content.searching && { searching: true }),
     ...unchosen(query, content, leading, sources.workers),
   }
-}
-
-export const mentionDrawer = <M>(
-  files: FileSearch,
-  sources: NamedSources,
-  query: string,
-  picked: Picked<M>,
-): DrawerContent<M> | undefined => {
-  const { workers, scope, now } = sources
-  const folded = foldedName(query)
-
-  const sections = [
-    workerSection(workers, folded, picked),
-    ...(scope === undefined ? [] : threadSections(scope, now, folded, picked)),
-  ].filter(({ rows }) => rows.length > 0)
-
-  return isSpaced(query)
-    ? namedDrawer(sections)
-    : fileFirstDrawer(files, sources, query, sections, picked)
 }

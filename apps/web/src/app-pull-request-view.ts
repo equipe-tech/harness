@@ -9,6 +9,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { pullRequestActions, pullRequestView } from './app-environment.ts'
 import { failedQuery, pageView } from './app-pull-request-page-view.ts'
 import type { PageQueries, PageScope } from './app-pull-request-page-view.ts'
+import { selectionMatches } from './app-pull-request-queries.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -100,7 +101,7 @@ const diffSubject = (id: ThreadId, view: PageView | undefined) =>
 
 const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
   const { thread, workspace, state, queries, wide } = scope
-  const { files } = queries
+  const files = shown ? queries.diffFiles : queries.checkoutFiles
   const { id } = thread
 
   if (failedQuery(files)) {
@@ -116,6 +117,8 @@ const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boo
     {
       id,
       files: files.value,
+      refreshing: files.waiting,
+      staleSelection: !selectionMatches(state, id, queries, shown),
       page: state.pullRequests.page,
       wide,
       split: wide && state.workerPanel.splitDiff,

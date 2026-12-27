@@ -5,7 +5,6 @@ import { AsyncResult } from 'effect/reactivity'
 import type { IconName } from '#components/Icon'
 
 import type { DrawerContent } from './components/ComposerDrawer.ts'
-import { isSpaced } from './composer-trigger.ts'
 import type { Trigger } from './composer-trigger.ts'
 import { ChipTarget } from './message-draft.ts'
 
@@ -71,7 +70,6 @@ export const fileQuery = (draft: { readonly trigger: Trigger; readonly sending: 
   draft.trigger._tag === 'Open' &&
   draft.trigger.character === '@' &&
   !draft.sending &&
-  !isSpaced(draft.trigger.query) &&
   searchable(draft.trigger.query)
     ? draft.trigger.query
     : undefined

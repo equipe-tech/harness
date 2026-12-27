@@ -48,7 +48,6 @@ import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { namesMention } from './workspace/worker-mentions.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
@@ -66,7 +65,7 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
 export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret, rejected }) => {
   const current = $.model.drafts[id] ?? blankDraft
   const { draft, uploads, attempted } = editedChips(current, message, rejected)
-  const trigger = nextTrigger(current.trigger, message, caret, namedIn($, id))
+  const trigger = nextTrigger(current.trigger, message, caret, current.message)
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger, recall: null } }),
@@ -85,16 +84,15 @@ const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trig
 
 export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
   const draft = $.model.drafts[id] ?? blankDraft
-  const trigger = nextTrigger(draft.trigger, draft.message, caret, namedIn($, id))
 
   return draft.recall === null
-    ? withTrigger($, id, () => trigger)
+    ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret, 'Move'))
     : $.evolve({
         drafts: (drafts) => ({
           ...drafts,
           [id]: {
             ...draft,
-            trigger,
+            trigger: nextTrigger(draft.trigger, draft.message, caret, 'Move'),
             recall: movedRecall(draft.recall, caret),
           },
         }),
@@ -191,14 +189,6 @@ export const enteredDrawerRow = ($: Update, id: ThreadId, shown: typeof ShownRow
 
   return ahead && entered !== 'Wait' && entered?._tag === 'RanCommand' ? 'Wait' : entered
 }
-
-const namedIn =
-  ({ queries, model }: Update, id: ThreadId) =>
-  (query: string) => {
-    const detail = AsyncResult.isSuccess(queries.thread) ? queries.thread.value : undefined
-
-    return detail?.id === id && namesMention(namedSources(queries.workspace, detail, model), query)
-  }
 
 export const highlightedDrawerRow = AppDef.update(
   'HighlightedDrawerRow',

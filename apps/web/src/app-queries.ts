@@ -8,10 +8,11 @@ import type {
 import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
-import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
+import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
+import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
@@ -191,6 +192,13 @@ export const workspaceQueries = {
     restore: false as const,
     args: (scope: Selection) =>
       detailArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
+  },
+  checkoutFiles: {
+    query: GetCheckoutFiles,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: (scope: Selection) =>
+      checkoutArgs(scope, selectedId(scope.queries.workspace, scope.model, scope.props.selected)),
   },
   diffFiles: {
     query: GetDiffFiles,

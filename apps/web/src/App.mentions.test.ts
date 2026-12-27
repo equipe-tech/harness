@@ -192,7 +192,7 @@ test('sends the latest text on Enter when an edit closed the drawer that was dra
   story()
     .send(typing('Read @rele'))
     .keepPending('files')
-    .send(typing('Read @rele, then stop'))
+    .send(typing('Read @rele\nthen stop'))
     .send(pressed({ trigger, row: 'thread:plan' }))
     .expectExact(SaveDraft)
 })
@@ -209,24 +209,23 @@ test('leaves the row alone when another one took its place under the same query'
   expect(kept.model.drafts[id]?.message.text).toBe('Read @rele')
 })
 
-test('searches names across spaces without files and picks only a chosen row', () => {
+test('searches names and files across spaces and picks the leading name', () => {
   const view = scene()
     .mounted(ChipEditor, edited('Read @release'))
     .keepPending('files')
     .mounted(ChipEditor, edited('Read @release p'))
-    .expect(rows)
-    .toHaveCount(1)
+    .keepPending('files')
     .expect(active)
-    .toBeAbsent()
-    .expect(Locator.text('Searching files…'))
-    .toBeAbsent()
-    .keydown(draft, 'Enter')
-    .expectNone()
+    .toHaveText('Release planIdle · Shipping')
 
-  expect(view.queryInfo.find(({ name }) => name === 'files')?.args).toBeUndefined()
+  expect(view.queryInfo.find(({ name }) => name === 'files')?.args).toMatchObject({
+    query: 'release p',
+  })
 
   view
-    .keydown(draft, 'ArrowDown')
+    .loaded('files', ['docs/release plan.md'])
+    .expect(HtmlLocator.role('listbox', { name: 'Threads, Files' }))
+    .toExist()
     .keydown(draft, 'Enter')
     .keydown(draft, 'Enter')
     .resolve(SaveDraft, Component.noop)
@@ -237,21 +236,21 @@ test('searches names across spaces without files and picks only a chosen row', (
   })
 })
 
-test('closes the names for good once the sentence matches none, and sends it', () => {
+test('sends a sentence that names nothing once the files answer', () => {
   const view = scene()
     .mounted(ChipEditor, edited('@release'))
     .keepPending('files')
-    .mounted(ChipEditor, edited('@release p'))
     .mounted(ChipEditor, edited('@release pl is late'))
-    .expect(rows)
-    .toBeAbsent()
-    .mounted(ChipEditor, edited('@release p'))
+    .keepPending('files')
+    .keydown(draft, 'Enter')
+    .expectNone()
+    .loaded('files', [])
     .expect(rows)
     .toBeAbsent()
     .keydown(draft, 'Enter')
     .resolve(SaveDraft, Component.noop)
 
-  expect(sent(view)).toMatchObject({ text: '@release p' })
+  expect(sent(view)).toMatchObject({ text: '@release pl is late' })
 })
 
 test('lists files first on a bare @ and picks the first file on Enter', () => {

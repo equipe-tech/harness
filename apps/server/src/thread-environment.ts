@@ -1,6 +1,7 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { TaskDelegation } from '@harness/agent-loop/task-delegation'
 import { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
+import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
@@ -33,6 +34,7 @@ import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
 import { makeThreadWatches } from './thread-watches.ts'
 import type { WatchHost } from './thread-watches.ts'
+import { readWorkerLimit } from './worker-limit-settings.ts'
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -69,10 +71,17 @@ export const makeThreadEnvironment = <E>(
     const watches = yield* makeThreadWatches(database, sessions.check, watchHost)
     const taskWorktrees = yield* makeTaskWorktrees(database, catalog, home, sessions.closeThread)
 
+    const workerLimit = readWorkerLimit(database).pipe(
+      Effect.tapError((error) => Effect.logWarning('Could not read the worker limit', error)),
+      Effect.mapError(
+        () => new ToolFailure({ message: 'Could not read the worker limit. Try this call again.' }),
+      ),
+    )
+
     const delegates = Context.merge(
       worker,
       yield* Layer.build(
-        Layer.merge(TaskDelegation.layer(undefined, taskWorktrees), agentDefinitionsLayer(home)),
+        Layer.merge(TaskDelegation.layer(workerLimit, taskWorktrees), agentDefinitionsLayer(home)),
       ),
     )
 
