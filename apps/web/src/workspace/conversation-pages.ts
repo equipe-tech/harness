@@ -2,8 +2,8 @@ import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/w
 import { Function } from 'effect'
 
 import type { WorkDisplay } from '../settings/preferences.ts'
-import { foldSettledRuns, isExpanded, unfolded } from './run-folds.ts'
-import type { RunBlock, RunFold, RunFoldChoices } from './run-folds.ts'
+import { foldRuns, isExpanded, unfolded } from './run-folds.ts'
+import type { RunBlock, RunFold, RunFoldChoices, RunFoldLimit } from './run-folds.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
 
@@ -32,6 +32,8 @@ type Section = (choices: RunFoldChoices) => ReadonlyArray<Page>
 const pageSize = 4
 
 const noChoices: RunFoldChoices = {}
+
+const noLimit: RunFoldLimit = { through: Number.POSITIVE_INFINITY }
 
 export const standaloneTool = ({ open, steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
   const only = !open && steps.length === 1 ? steps[0] : undefined
@@ -76,12 +78,14 @@ const paginate = (
   timeline: ThreadDetail['timeline'],
   mode: 'Coordinator' | 'Worker' | 'Zen',
   display: WorkDisplay,
+  limit: RunFoldLimit | undefined,
   question: Pick<ThreadDetail, 'pendingQuestion'> = {},
 ) => {
   const transcript = mode === 'Zen' ? zenTranscript(timeline) : timeline
   const { lead, turns } = turnsOf(transcript)
   const shownSteps = mode === 'Worker' ? allSteps : visibleSteps
-  const blocksOf = mode === 'Zen' ? unfolded : foldSettledRuns(turns, shownSteps)
+  const runs = limit !== undefined && turns.length === 0 ? [lead] : turns
+  const blocksOf = mode === 'Zen' ? unfolded : foldRuns(runs, shownSteps, limit)
   const latest = turns.pop()
 
   const pages = (
@@ -162,9 +166,7 @@ const paginate = (
         pages(row.expanded ? entries : [], turn, follows, row),
       )
 
-      result.push((choices) =>
-        foldPages(isExpanded(fold.sequence, display, choices) ? expanded : collapsed),
-      )
+      result.push((choices) => foldPages(isExpanded(fold, display, choices) ? expanded : collapsed))
 
       continued = true
     }
@@ -177,7 +179,7 @@ const paginate = (
   const first = transcript.find(isMessage)
 
   const history = [
-    ...sections(unfolded(lead)),
+    ...sections(blocksOf(lead)),
     ...turns.flatMap((turn) => sections(blocksOf(turn), turn[0]?.sequence)),
   ]
 
@@ -191,14 +193,18 @@ const paginate = (
   })
 }
 
-const cachedPages = (mode: Parameters<typeof paginate>[1], display: WorkDisplay) =>
+const cachedPages = (
+  mode: Parameters<typeof paginate>[1],
+  display: WorkDisplay,
+  limit?: RunFoldLimit,
+) =>
   Function.memoize((timeline: ThreadDetail['timeline']) =>
-    Function.memoize(paginate(timeline, mode, display)),
+    Function.memoize(paginate(timeline, mode, display, limit)),
   )
 
-const cachedDisplay = (display: WorkDisplay) => ({
-  coordinator: cachedPages('Coordinator', display),
-  worker: cachedPages('Worker', display),
+const cachedDisplay = (display: WorkDisplay, limit?: RunFoldLimit) => ({
+  coordinator: cachedPages('Coordinator', display, limit),
+  worker: cachedPages('Worker', display, limit),
 })
 
 const displayPages = {
@@ -207,20 +213,28 @@ const displayPages = {
   Full: cachedDisplay('Full'),
 }
 
+const livePages = Function.memoize((limit: RunFoldLimit) => ({
+  Summary: cachedDisplay('Summary', limit),
+  Recent: cachedDisplay('Recent', limit),
+  Full: displayPages.Full,
+}))
+
 const zenPages = cachedPages('Zen', 'Zen')
 
 export const conversationPages = (
   thread: ThreadDetail,
   display: WorkDisplay,
   choices = noChoices,
+  limit: RunFoldLimit | null = null,
 ) => {
   if (display === 'Zen') {
     return thread.pendingQuestion === undefined
       ? zenPages(thread.timeline)(noChoices)
-      : paginate(thread.timeline, 'Zen', display, thread)(noChoices)
+      : paginate(thread.timeline, 'Zen', display, undefined, thread)(noChoices)
   }
 
-  const pages = displayPages[display]
+  const live = thread.status === 'Running' || thread.status === 'Waiting'
+  const pages = (live ? livePages(limit ?? noLimit) : displayPages)[display]
   const byTimeline = thread.coordinator === undefined ? pages.coordinator : pages.worker
 
   return byTimeline(thread.timeline)(choices)
