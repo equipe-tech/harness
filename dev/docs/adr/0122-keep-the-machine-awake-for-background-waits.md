@@ -16,9 +16,9 @@ Harness tells a coordinator to end its run while a long command or a watch goes 
 
 The server holds the inhibitor while an execution runs or a [background wait](0117-keep-background-waits-in-the-database.md) can still continue its thread.
 
-1. A wait counts when its row is ready, its thread is not archived, and the latest run of the thread ended successfully. A wait behind a failed, cancelled, paused or parked run does not count, because nothing continues it without the user.
-2. The server reads the rows when it starts, after a workspace change, and once a minute. A read that fails logs a warning and keeps the last answer until the next read.
-3. The grace of 60 seconds starts when neither an execution nor such a wait is left.
+1. A wait counts when its row is ready, its thread is not archived, and the latest run of the thread ended successfully. A wait behind a failed, cancelled, paused or parked run does not count, because nothing continues it without the user. Queued input of the user also blocks a wait, unless its own follow-up is already queued.
+2. A run holds the machine without a read. While no run is active, the server reads the rows at once, after a workspace change, and once a minute. A read that fails logs a warning and keeps the last answer until the next read.
+3. The grace of 60 seconds starts when no execution runs and a read made after the last one finds no such wait.
 4. On macOS the inhibitor is `caffeinate -i -s -w <server pid>`.
 
 Commands with completion `notify` or `silent` still do not count, so a development server does not hold the machine.

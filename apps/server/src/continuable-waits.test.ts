@@ -1,12 +1,13 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Effect, Queue, Stream } from 'effect'
+import { Deferred, Effect, Queue, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
-import { continuableWaits } from './continuable-waits.ts'
-import { activeWork } from './keep-awake.ts'
-import { appendEvents, run, startedInput, threadProject } from './scenario.test-utils.ts'
+import { activeWork, continuableWaits } from './continuable-waits.ts'
+import { appendEvents, run, runTimed, startedInput, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
 const origin = RunId.make('origin')
@@ -43,9 +44,9 @@ test('a wait keeps the work active after its run until the command is stopped', 
 
       yield* activeWork(
         Stream.concat(Stream.make(false), Stream.never),
-        continuableWaits(database, changes),
+        continuableWaits(database),
+        changes,
       ).pipe(
-        Stream.changes,
         Stream.runForEach((active) => Queue.offer(seen, active)),
         Effect.forkScoped,
       )
@@ -68,6 +69,15 @@ test('a wait keeps the work active after its run until the command is stopped', 
     }),
   ))
 
+const queued = (inputId: string): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
+  _tag: 'InputQueued',
+  inputId: InputId.make(inputId),
+  text: 'Next.',
+  delivery: 'FollowUp',
+  mentions: [],
+  attachments: [],
+})
+
 const cases: ReadonlyArray<
   readonly [name: string, events: ReadonlyArray<ThreadEventData>, active: boolean]
 > = [
@@ -86,6 +96,25 @@ const cases: ReadonlyArray<
     ],
     false,
   ],
+  ['a wait behind queued user input', [...waiting('resume'), queued('next')], false],
+  [
+    'a queued follow-up of the wait beside user input',
+    [
+      ...waiting('resume'),
+      queued('next'),
+      { ...queued('follow-up'), background: [{ id: deploy, status: 'completed' }] },
+    ],
+    true,
+  ],
+  [
+    'a wait after the queued input was withdrawn',
+    [
+      ...waiting('resume'),
+      queued('next'),
+      { _tag: 'InputWithdrawn', inputId: InputId.make('next') },
+    ],
+    true,
+  ],
 ]
 
 for (const [name, events, active] of cases) {
@@ -96,12 +125,95 @@ for (const [name, events, active] of cases) {
 
         yield* appendEvents(database, id, events)
 
-        const first = yield* continuableWaits(database, makeThreadChanges()).pipe(
-          Stream.take(1),
-          Stream.runCollect,
-        )
-
-        expect(first).toEqual([active])
+        expect(yield* continuableWaits(database)).toBe(active)
       }),
     ))
 }
+
+test('a saved wait of an archived thread does not count as active work', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* appendEvents(database, id, waiting('resume'))
+
+      using external = new Database(database)
+
+      external.run('UPDATE threads SET archived_at = 5 WHERE id = ?', [id])
+
+      expect(yield* continuableWaits(database)).toBe(false)
+    }),
+  ))
+
+test('a malformed last event only excludes the wait of its own thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      yield* appendEvents(database, id, waiting('resume'))
+
+      using external = new Database(database)
+
+      external.run(
+        "INSERT INTO thread_events (thread_id, sequence, payload) SELECT thread_id, MAX(sequence) + 1, '{' FROM thread_events WHERE thread_id = ?",
+        [id],
+      )
+
+      expect(yield* continuableWaits(database)).toBe(false)
+    }),
+  ))
+
+test('rechecks each minute without a notice and keeps the last answer when a read fails', async () => {
+  const seen = await Effect.gen(function* () {
+    const started = yield* Queue.unbounded<number>()
+    const gate = yield* Deferred.make<boolean>()
+    const answers = yield* Queue.unbounded<boolean>()
+    const seen: Array<boolean> = []
+    let reads = 0
+
+    const results = [Effect.succeed(true), Effect.fail('unavailable'), Deferred.await(gate)]
+
+    const read = Effect.suspend(() => {
+      const result = results[reads] ?? Effect.never
+
+      reads++
+
+      return Effect.andThen(Queue.offer(started, reads), result)
+    })
+
+    yield* activeWork(
+      Stream.concat(Stream.make(false), Stream.never),
+      read,
+      makeThreadChanges(),
+    ).pipe(
+      Stream.runForEach((active) => {
+        seen.push(active)
+
+        return Queue.offer(answers, active)
+      }),
+      Effect.forkScoped,
+    )
+
+    yield* Queue.take(answers)
+
+    yield* Queue.take(started)
+
+    yield* TestClock.adjust('1 minute')
+
+    yield* Queue.take(started)
+
+    yield* TestClock.adjust('1 minute')
+
+    yield* Queue.take(started)
+
+    expect(seen).toEqual([true])
+
+    yield* Deferred.succeed(gate, false)
+
+    yield* Queue.take(answers)
+
+    return seen
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(seen).toEqual([true, false])
+})

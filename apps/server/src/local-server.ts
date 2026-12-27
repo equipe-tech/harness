@@ -36,12 +36,12 @@ import {
 import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
-import { continuableWaits } from './continuable-waits.ts'
+import { activeWork, continuableWaits } from './continuable-waits.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import { GitHubRepositories } from './github-repositories.ts'
-import { activeWork, keepAwake } from './keep-awake.ts'
+import { keepAwake } from './keep-awake.ts'
 import { localDatabase } from './local-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
 import { NamingStore } from './naming-settings.ts'
@@ -283,7 +283,7 @@ const serve = Effect.fnUntraced(function* (
     Layer.tap((context) => {
       const { working, changes } = Context.get(context, ThreadExecution)
 
-      return Effect.forkScoped(keepAwake(activeWork(working, continuableWaits(database, changes))))
+      return Effect.forkScoped(keepAwake(activeWork(working, continuableWaits(database), changes)))
     }),
     Layer.provide(BunServices.layer),
   )

@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { Clock, Effect, Queue, Sink, Stream } from 'effect'
+import { Clock, Deferred, Effect, Queue, Sink, Stream } from 'effect'
 import type { Duration } from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
+import { activeWork } from './continuable-waits.ts'
 import { holdWhileWorking, keepAwake } from './keep-awake.ts'
 import { runTimed } from './scenario.test-utils.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 
 const until = (done: () => boolean) =>
   Effect.yieldNow.pipe(Effect.repeat({ until: done, times: 100 }))
@@ -74,6 +76,68 @@ test('holds once per busy period and releases only after the grace', async () =>
   }).pipe(runTimed, Effect.runPromise)
 
   expect(events).toEqual(['start at 0s', 'release at 719s', 'start at 719s'])
+})
+
+test('keeps one hold from a run to its wait and releases only after a fresh read', async () => {
+  const events = await Effect.gen(function* () {
+    const working = yield* Queue.unbounded<boolean>()
+    const gate = yield* Deferred.make<boolean>()
+    const events: Array<string> = []
+    let reads = 0
+
+    const record = (event: string) =>
+      Effect.map(Clock.currentTimeMillis, (at) => {
+        events.push(`${event} at ${at / 1000}s`)
+      })
+
+    const waits = Effect.suspend(() => {
+      reads++
+
+      return reads === 1 ? Deferred.await(gate) : Effect.succeed(reads === 2)
+    })
+
+    yield* Effect.forkScoped(
+      holdWhileWorking(
+        activeWork(Stream.fromQueue(working), waits, makeThreadChanges()),
+        record('start').pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => record('release')),
+        ),
+      ),
+    )
+
+    yield* Queue.offer(working, true)
+
+    yield* until(() => events.length === 1)
+
+    yield* Queue.offer(working, false)
+
+    yield* until(() => reads === 1)
+
+    yield* TestClock.adjust('10 minutes')
+
+    yield* Deferred.succeed(gate, true)
+
+    yield* until(() => reads === 2)
+
+    yield* TestClock.adjust('1 minute')
+
+    yield* until(() => reads === 3)
+
+    yield* pendingSleeps(2)
+
+    yield* TestClock.adjust('59 seconds')
+
+    expect(events).toEqual(['start at 0s'])
+
+    yield* TestClock.adjust('1 second')
+
+    yield* until(() => events.length === 2)
+
+    return [...events]
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(events).toEqual(['start at 0s', 'release at 720s'])
 })
 
 const exitingAfter = (lifetime: Duration.Input) =>

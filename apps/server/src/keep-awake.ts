@@ -25,16 +25,6 @@ const inhibitors: Partial<Record<NodeJS.Platform, (pid: string) => ChildProcess.
 
 const backoff = Schedule.min([Schedule.exponential('5 seconds'), Schedule.spaced('10 minutes')])
 
-export const activeWork = (
-  working: Stream.Stream<boolean>,
-  waiting: Stream.Stream<boolean>,
-): Stream.Stream<boolean> =>
-  Stream.zipLatestWith(
-    working,
-    Stream.concat(Stream.make(false), waiting),
-    (runs, waits) => runs || waits,
-  )
-
 export const holdWhileWorking = <E, R>(
   working: Stream.Stream<boolean, E, R>,
   hold: Effect.Effect<void>,
