@@ -25,3 +25,28 @@ test('keeps the pull request, context, options and workers on the title row of a
 
   expect(layout).toEqual({ titled: [true, true, true, true, true], inside: true })
 })
+
+test('keeps an open usage popover and its backdrop out of the window drag region', async () => {
+  const page = await openPage({ width: 1024, height: 768 })
+
+  expect(await waitFor(page, "document.querySelector('.usage-trigger') !== null")).toBe(true)
+
+  await page.click('.usage-trigger')
+
+  expect(await waitFor(page, "document.querySelector('.usage-portal:popover-open') !== null")).toBe(
+    true,
+  )
+
+  const regions = await page.evaluate(`(() => {
+    const region = (name, pseudo) =>
+      getComputedStyle(document.querySelector(name), pseudo).appRegion
+
+    return {
+      header: region('.sheet-header'),
+      popup: region('.usage-details'),
+      backdrop: region('.usage-portal', '::backdrop'),
+    }
+  })()`)
+
+  expect(regions).toEqual({ header: 'drag', popup: 'no-drag', backdrop: 'no-drag' })
+})
