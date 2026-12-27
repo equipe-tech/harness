@@ -7017,6 +7017,18 @@ textarea:focus-visible {
   width: 28px;
   height: 28px;
 }
+.sidebar-account-arc {
+  position: absolute;
+  inset: 0;
+}
+.sidebar-account-arc[data-numbered] {
+  --number-center: calc(100% - var(--badge-icon) / 2 + 1px);
+  mask-image: radial-gradient(
+    circle at var(--number-center) var(--number-center),
+    transparent 6.5px,
+    white 7px
+  );
+}
 .sidebar-accounts[data-percentages] .sidebar-account-ring {
   width: var(--space-6);
   height: var(--space-6);
@@ -7026,12 +7038,12 @@ textarea:focus-visible {
   height: var(--badge-icon);
   color: inherit;
 }
-:is(.sidebar-account-ring, .sidebar-update-trigger) > .usage-ring {
+:is(.sidebar-account-arc, .sidebar-update-trigger) > .usage-ring {
   position: absolute;
   stroke-width: 1.5;
   stroke-linecap: round;
 }
-.sidebar-account-ring > .usage-ring {
+.sidebar-account-arc > .usage-ring {
   width: 100%;
   height: 100%;
 }
@@ -7049,10 +7061,8 @@ textarea:focus-visible {
 }
 .sidebar-account-number {
   position: absolute;
-  inset: auto 0 0 auto;
+  inset: auto -1px -1px auto;
   min-width: var(--badge-icon);
-  border-radius: var(--rounded-full);
-  background: var(--surface-frame);
   font-size: 9px;
   font-weight: var(--type-weight-medium);
   line-height: var(--badge-icon);

@@ -39,7 +39,10 @@ const accountRing = <M>(h: Html.H<M>, account: PinnedAccount, percentages: boole
       .class('sidebar-account-ring')
       .attr('aria-hidden', 'true')
       .children(
-        usageRing(h, tightest.percent, accountLevel(account)),
+        h.span
+          .class('sidebar-account-arc')
+          .attr('data-numbered', card.number === undefined ? undefined : '')
+          .children(usageRing(h, tightest.percent, accountLevel(account))),
         providerIcon(h, card.provider),
         card.number !== undefined &&
           h.span.class('sidebar-account-number').children(card.number.replace('#', '')),
