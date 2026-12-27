@@ -8,6 +8,7 @@ type LostReply = 'Close' | 'Retire' | 'Unconfirmed'
 export const delayedReply = Effect.gen(function* () {
   const deliveries = yield* Queue.unbounded<() => void>()
   const closed = yield* Deferred.make<void>()
+  const pending = new Set<() => void>()
   let held: 'Append' | 'Query' | undefined
   let lose: LostReply | undefined
 
@@ -46,9 +47,15 @@ export const delayedReply = Effect.gen(function* () {
 
         event.stopImmediatePropagation()
 
-        Queue.offerUnsafe(deliveries, () =>
-          channel.dispatchEvent(new MessageEvent('message', { data: event.data })),
-        )
+        const release = () => {
+          if (pending.delete(release)) {
+            channel.dispatchEvent(new MessageEvent('message', { data: event.data }))
+          }
+        }
+
+        pending.add(release)
+
+        Queue.offerUnsafe(deliveries, release)
       }
     })
 
@@ -64,6 +71,13 @@ export const delayedReply = Effect.gen(function* () {
     },
     hold: (tag: 'Append' | 'Query') => {
       held = tag
+    },
+    releaseAll: () => {
+      held = undefined
+
+      for (const release of pending) {
+        release()
+      }
     },
   }
 })

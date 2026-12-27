@@ -121,6 +121,15 @@ const interrupt = Effect.fnUntraced(function* (held: Boundary, waitForSubmit: bo
 
     return { receipt, atSubmission, atRequest, provider, events: yield* store.read(id) }
   }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        armed = false
+
+        reply.releaseAll()
+
+        Deferred.doneUnsafe(submitted, Effect.void)
+      }),
+    ),
     Effect.scoped,
     Effect.provide(runtime),
     Effect.provide(residentDatabaseWorkers(database, reply.start)),
