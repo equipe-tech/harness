@@ -130,6 +130,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
 | [0124](0124-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
 | [0125](0125-place-threads-by-dragging-them.md) | Place threads by dragging them | Accepted |
+| [0127](0127-reserve-github-quota-for-the-user.md) | Reserve GitHub quota for the user | Accepted |
 
 ## When to write an ADR
 

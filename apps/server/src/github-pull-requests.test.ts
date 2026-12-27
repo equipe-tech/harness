@@ -681,3 +681,32 @@ test('sends the query to a real process on stdin and reads its failure from stde
 
   expect(JSON.parse(sent.input)).toMatchObject({ variables: { owner: 'team', name: 'app' } })
 })
+
+const quota = (remaining: number) =>
+  reply(1, {
+    data: { rateLimit: { limit: 5000, remaining, resetAt: '2999-01-01T00:00:00Z' } },
+    errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
+  })
+
+test('reserves the last tenth of the GraphQL quota until it resets', async () => {
+  const resetsAt = Date.parse('2999-01-01T00:00:00Z')
+
+  const reserves = await withGitHub(
+    world({ script: { query: [quota(500), quota(499), quota(4000)] } }),
+    ({ service }) =>
+      Effect.forEach([1, 2, 3], () =>
+        service.observe(app, { branches: [], numbers: [1] }).pipe(
+          Effect.ignore,
+          Effect.map(() => [service.reserve(resetsAt - 1), service.reserve(resetsAt)]),
+        ),
+      ),
+  )
+
+  const held = { reason: 'RateLimited', until: resetsAt, reserved: true } as const
+
+  expect(reserves).toEqual([
+    [null, null],
+    [held, null],
+    [held, null],
+  ])
+})

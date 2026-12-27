@@ -57,7 +57,7 @@ export const pullRequestActions = (
   retried: AppMessage.RetriedEnvironment(),
   toggledOthers: AppMessage.ToggledFinished({ list: 'PullRequests' }),
   focusedOther: (row) => AppMessage.FocusedOverviewRow({ row }),
-  openedConnections: AppMessage.PickedSettingsArea({ area: 'Connections' }),
+  openedGitHub: AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
 })
 
 export const pullRequestView = (

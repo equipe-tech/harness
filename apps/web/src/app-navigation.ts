@@ -14,6 +14,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
+import { GitHubCliAlert } from './workspace/components/GitHubCliAlert.ts'
 import { lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
@@ -116,7 +117,17 @@ type Previews = AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, Works
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
-const updateIndicator = (h: H, { desktopUpdate }: AppModel) =>
+const updateIndicators = (h: H, state: AppModel) => [
+  GitHubCliAlert(h, {
+    props: {},
+    onEmit: {
+      RequestedSettings: () => AppMessage.PickedSettingsArea({ area: 'Git & GitHub' }),
+    },
+  }),
+  desktopUpdateIndicator(h, state),
+]
+
+const desktopUpdateIndicator = (h: H, { desktopUpdate }: AppModel) =>
   desktopUpdate !== null &&
   updatePill(desktopUpdate) !== null &&
   UpdatePill(h, {
@@ -159,7 +170,7 @@ export const navigation = (
     },
     workspace.value.preview ? previewActions : groupActions(workspace, state),
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
-    updateIndicator(h, state),
+    updateIndicators(h, state),
     sidebarGroups(h, state, shown),
   )
 }

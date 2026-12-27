@@ -1,4 +1,3 @@
-import type { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
@@ -27,6 +26,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
+import { GitHubStreams } from './GitHubStreams.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
@@ -316,11 +316,6 @@ const pullRequestWatch = (open: OpenWatch) =>
       ),
   })
 
-export class GitHubSignInStream extends Context.Service<
-  GitHubSignInStream,
-  Stream.Stream<GitHubSignIn, WorkspaceError>
->()('web/GitHubSignInStream') {}
-
 export class CloneRepositoryStream extends Context.Service<
   CloneRepositoryStream,
   (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
@@ -484,10 +479,11 @@ export const workspaceWatches = (
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),
-    Layer.succeed(
-      GitHubSignInStream,
-      open((client, headers) => client.ConnectGitHub(undefined, { headers })),
-    ),
+    Layer.succeed(GitHubStreams, {
+      connect: open((client, headers) => client.ConnectGitHub(undefined, { headers })),
+      grant: open((client, headers) => client.GrantGitHubAccess(undefined, { headers })),
+      update: open((client, headers) => client.UpdateGitHubCli(undefined, { headers })),
+    }),
     Layer.succeed(CloneRepositoryStream, (request) =>
       open((client, headers) => client.CloneRepository(request, { headers })),
     ),

@@ -31,7 +31,7 @@ export type Step =
   | { readonly _tag: 'DeleteBranch' }
   | { readonly _tag: 'RequestReview' }
   | { readonly _tag: 'Retry' }
-  | { readonly _tag: 'Connections' }
+  | { readonly _tag: 'GitHub' }
 
 export type VerdictStep = {
   readonly label: string
@@ -115,7 +115,7 @@ export const landingNumbers = (pullRequest: PullRequest) =>
   mergeLanding(pullRequest).map(({ number }) => `#${number}`)
 
 const unreachable = ({ hold, linked, now, time }: VerdictScope): Verdict | undefined => {
-  if (hold === null) {
+  if (hold === null || hold.reserved) {
     return undefined
   }
 
@@ -133,7 +133,7 @@ const unreachable = ({ hold, linked, now, time }: VerdictScope): Verdict | undef
     steps: [
       act('Retry', { _tag: 'Retry' }, 'secondary'),
       ...(signedOut || hold.reason === 'Offline'
-        ? [act('Open Connections', { _tag: 'Connections' }, 'ghost')]
+        ? [act('Open Git & GitHub', { _tag: 'GitHub' }, 'ghost')]
         : []),
     ],
   }

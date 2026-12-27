@@ -57,6 +57,7 @@ const scripted = (
   }
 
   const transport: GitHubTransport = {
+    quota: () => undefined,
     graphql: (query, variables) =>
       Effect.suspend(() => {
         if (!query.startsWith('mutation')) {

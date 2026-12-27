@@ -117,6 +117,11 @@ const gitHubControl = (h: H, status: NewProjectQueries['github'], model: NewProj
           .children('Install the GitHub CLI'),
         explicit,
       ]
+    case 'Outdated':
+      return [
+        dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
+        explicit,
+      ]
     case 'SignedOut':
       return [
         dialogButton(h, 'secondary', 'Connect GitHub', NewProjectMessage.ClickedConnect()),
@@ -249,6 +254,13 @@ const editingStatus = (model: NewProjectModel, github: NewProjectQueries['github
 
   if (github.waiting || AsyncResult.isInitial(github)) {
     return { text: 'Checking GitHub…', alert: false }
+  }
+
+  if (AsyncResult.isSuccess(github) && github.value._tag === 'Outdated') {
+    return {
+      text: `Update gh ${github.value.version} to ${github.value.minimum} or later in Settings > Git & GitHub.`,
+      alert: model.github === true,
+    }
   }
 
   return AsyncResult.isFailure(github) ||

@@ -28,6 +28,7 @@ import {
   verifySession,
   workspaceScope,
 } from './browser-session.ts'
+import { currentGitHubCli, GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -246,6 +247,7 @@ type ServeOptions = {
   readonly organization?: Layer.Layer<ThreadOrganization>
   readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly github?: Layer.Layer<GitHubConnection>
+  readonly gitHubCli?: Layer.Layer<GitHubCliUpdates>
   readonly repositories?: Layer.Layer<GitHubRepositories>
   readonly previews?: Layer.Layer<GitHubPreviews>
   readonly pullRequests?: Layer.Layer<PullRequests, never, ThreadExecution>
@@ -272,6 +274,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
+    gitHubCli: options.gitHubCli ?? GitHubCliUpdates.readOnly(currentGitHubCli),
     repositories:
       options.repositories ?? GitHubRepositories.readOnly({ listedAt: 0, repositories: [] }),
     previews: options.previews ?? GitHubPreviews.readOnly,
@@ -345,6 +348,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.workerLimit,
         accounts,
         github,
+        layers.gitHubCli,
         repositories,
         layers.previews,
         layers.lifecycle.pipe(Layer.provideMerge(layers.pullRequests)),

@@ -12,7 +12,15 @@ import { withGitHubStub } from './github-stub.test-utils.ts'
 
 const stub = `#!/bin/sh
 dir="$(dirname "$0")"
+[ "$1" = --version ] && { echo "gh version $(cat "$dir/version") (2025-01-01)"; exit 0; }
+[ "$1" = auth ] && [ "$2" != status ] && echo "$*" > "$dir/args"
+[ "$2" = status ] && [ -f "$dir/version" ] && { echo "unknown flag: --json" >&2; exit 1; }
 case "$2" in
+  refresh)
+    printf '! One-time code (85F1-5A78) copied to clipboard\\n' >&2
+    printf 'Open this URL to continue in your web browser: https://github.com/login/device\\n' >&2
+    cp "$dir/login.json" "$dir/status.json"
+    ;;
   status) cat "$dir/status.json" ;;
   login)
     [ -f "$dir/hang" ] && echo $$ > "$dir/pid"
@@ -171,4 +179,65 @@ test('reports a missing gh executable', async () => {
   )
 
   expect(status).toEqual({ _tag: 'Missing' })
+})
+
+test('names a gh that is too old to report its sign-in', async () => {
+  const observed = await withStub({ version: '2.80.0' }, observe)
+
+  expect(observed.before).toEqual({ _tag: 'Outdated', version: '2.80.0', minimum: '2.81.0' })
+})
+
+const scoped = (scopes: string, tokenSource = 'keyring') =>
+  JSON.stringify({
+    hosts: {
+      'github.com': [{ state: 'success', active: true, login: 'ana', tokenSource, scopes }],
+    },
+  })
+
+test('grants the missing permissions to the active login', async () => {
+  const observed = await withStub(
+    {
+      'status.json': scoped('gist, admin:org, repo'),
+      'login.json': scoped('gist, admin:org, repo, workflow'),
+    },
+    async (command) => {
+      const signIn = await Effect.gen(function* () {
+        const github = yield* GitHubConnection
+        const before = yield* github.status
+        const events = yield* Stream.runCollect(github.grant)
+
+        return { before, events, after: yield* github.status }
+      }).pipe(
+        Effect.provide(GitHubConnection.make(command).pipe(Layer.provide(BunServices.layer))),
+        Effect.runPromise,
+      )
+
+      return { ...signIn, args: await Bun.file(join(command, '..', 'args')).text() }
+    },
+  )
+
+  expect(observed).toEqual({
+    before: { _tag: 'SignedIn', login: 'ana', ready: true, missingScopes: ['workflow'] },
+    events: [
+      { _tag: 'Prompted', url: 'https://github.com/login/device', code: '85F1-5A78' },
+      { _tag: 'SignedIn', login: 'ana' },
+    ],
+    after: { _tag: 'SignedIn', login: 'ana', ready: true },
+    args: 'auth refresh --scopes workflow --hostname github.com\n',
+  })
+})
+
+test('does not refresh a login that comes from an environment token', async () => {
+  const reason = await withStub({ 'status.json': scoped('repo', 'GH_TOKEN') }, (command) =>
+    Effect.gen(function* () {
+      return yield* Stream.runCollect((yield* GitHubConnection).grant)
+    }).pipe(
+      Effect.flip,
+      Effect.map((error) => error.reason),
+      Effect.provide(GitHubConnection.make(command).pipe(Layer.provide(BunServices.layer))),
+      Effect.runPromise,
+    ),
+  )
+
+  expect(reason).toBe('InvalidAccount')
 })

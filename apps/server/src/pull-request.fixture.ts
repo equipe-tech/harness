@@ -9,6 +9,7 @@ import { PullRequestError } from '@harness/contracts/pull-request'
 import type {
   PullRequest,
   PullRequestCheck,
+  PullRequestHold,
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
@@ -140,6 +141,7 @@ type Behavior = {
   observing: Effect.Effect<void, PullRequestHostFailure>
   merging: Effect.Effect<MergeStart, PullRequestHostFailure>
   stamping: boolean
+  reserve: PullRequestHold | null
 }
 
 export const fakeGitHub = () => {
@@ -156,9 +158,11 @@ export const fakeGitHub = () => {
     observing: Effect.void,
     merging: Effect.succeed({ outcome: 'Merged' }),
     stamping: false,
+    reserve: null,
   }
 
   const layer = Layer.succeed(GitHubPullRequests, {
+    reserve: (now) => ((behavior.reserve?.until ?? 0) > now ? behavior.reserve : null),
     observe: ({ owner, name }, query) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {
         repositories.add(`${owner}/${name}`)

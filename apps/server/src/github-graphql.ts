@@ -1,3 +1,4 @@
+import type { GitHubQuota } from '@harness/contracts/github-connection'
 import type { PullRequestHold } from '@harness/contracts/pull-request'
 import { Clock, Context, Data, Effect, Option, Ref, Schema, Semaphore, Stream } from 'effect'
 import type { PlatformError, Redacted } from 'effect'
@@ -54,6 +55,31 @@ const decodeEnvelope = Schema.decodeUnknownOption(Envelope)
 const decodeReset = Schema.decodeUnknownOption(
   Schema.Struct({ rateLimit: Schema.Struct({ resetAt: Schema.String }) }),
 )
+
+const decodeQuota = Schema.decodeUnknownOption(
+  Schema.Struct({
+    rateLimit: Schema.Struct({
+      limit: Schema.Natural,
+      remaining: Schema.Natural,
+      resetAt: Schema.String,
+    }),
+  }),
+)
+
+const quotaOf = (data: unknown): Option.Option<GitHubQuota> =>
+  decodeQuota(data).pipe(
+    Option.map(({ rateLimit: { limit, remaining, resetAt } }) => ({
+      limit,
+      remaining,
+      resetsAt: Date.parse(resetAt),
+    })),
+    Option.filter(({ resetsAt }) => !Number.isNaN(resetsAt)),
+  )
+
+const latestQuota = (previous: GitHubQuota | undefined, next: GitHubQuota): GitHubQuota =>
+  previous?.resetsAt === next.resetsAt && previous.limit === next.limit
+    ? { ...next, remaining: Math.min(previous.remaining, next.remaining) }
+    : next
 
 const detailLength = 300
 
@@ -166,6 +192,7 @@ export const gitHubTransport = (command: string) =>
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const permits = yield* Semaphore.make(4)
     const reset = yield* Ref.make(Option.none<number>())
+    let quota: GitHubQuota | undefined
 
     const run = (args: ReadonlyArray<string>, input: string | undefined) =>
       Effect.gen(function* () {
@@ -201,6 +228,11 @@ export const gitHubTransport = (command: string) =>
         if (Option.isSome(seen)) {
           yield* Ref.set(reset, seen)
         }
+
+        quota = Option.match(quotaOf(reply.data), {
+          onNone: () => quota,
+          onSome: (next) => latestQuota(quota, next),
+        })
 
         return reply
       })
@@ -240,7 +272,7 @@ export const gitHubTransport = (command: string) =>
       ),
     )
 
-    return { graphql, rest, oneLine, signIn }
+    return { graphql, rest, oneLine, signIn, quota: () => quota }
   })
 
 export type GitHubTransport = Effect.Success<ReturnType<typeof gitHubTransport>>

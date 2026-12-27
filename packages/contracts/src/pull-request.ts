@@ -186,6 +186,7 @@ export type CheckoutChanges = typeof CheckoutChanges.Type
 export const PullRequestHold = Schema.Struct({
   reason: Schema.Literals(['MissingCli', 'SignedOut', 'RateLimited', 'Refused', 'Offline']),
   until: Schema.NullOr(Schema.Number),
+  reserved: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type PullRequestHold = typeof PullRequestHold.Type

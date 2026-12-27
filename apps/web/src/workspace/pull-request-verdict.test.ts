@@ -219,7 +219,7 @@ test.each([
   [
     'an unreachable GitHub',
     seen({ observedAt: now - 6 * minute }, { hold: { reason: 'Offline', until: null } }),
-    ['Couldn’t reach GitHub', 'Showing what loaded 6m ago', ['Retry', 'Open Connections']],
+    ['Couldn’t reach GitHub', 'Showing what loaded 6m ago', ['Retry', 'Open Git & GitHub']],
   ],
   [
     'a merge that lands two layers',

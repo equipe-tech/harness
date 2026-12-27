@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Clock, Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeFollowedCheckouts } from './followed-checkouts.ts'
@@ -284,5 +284,37 @@ test('stops reading every repository until a rate limit resets', () =>
       expect(github.repositories).toEqual(new Set(['acme/widgets', 'acme/gadgets']))
 
       expect(yield* environment(service, second)).toMatchObject({ hold: null, checked: true })
+    }),
+  ))
+
+test('pauses automatic reads on a reserved quota but still answers a refresh', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/reserved')
+
+      yield* push(cwd, 'feat/reserved')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+      const until = (yield* Clock.currentTimeMillis) + 60 * 60_000
+      const reserve = { reason: 'RateLimited', until, reserved: true } as const
+
+      github.behavior.reserve = reserve
+
+      github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
+
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
+
+      const paused = yield* environment(service, id)
+
+      yield* TestClock.adjust('2 minutes')
+
+      expect(paused?.hold).toEqual(reserve)
+      expect(github.queries).toEqual([])
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map([[id, 3]]))
     }),
   ))

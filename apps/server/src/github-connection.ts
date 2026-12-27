@@ -1,9 +1,24 @@
 import { GitHubSignIn, GitHubStatus } from '@harness/contracts/github-connection'
+import type { GitHubUsage } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore, Stream } from 'effect'
+import {
+  Array as Arr,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Schedule,
+  Schema,
+  Semaphore,
+  Stream,
+} from 'effect'
 import { ChildProcessSpawner } from 'effect/process'
 
-import { gh, gitHubHost as host } from './github-cli.ts'
+import { gitHubCliVersion, minimumGitHubCli, olderVersion } from './github-cli-version.ts'
+import { gh, gitHubApi, gitHubHost as host } from './github-cli.ts'
+import { gitHubTokenVariable, missingScopes, workflowScope } from './github-scopes.ts'
+import { decodeGitHubUsage } from './github-usage.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const signInCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/u
@@ -16,7 +31,13 @@ const AuthStatus = Schema.Struct({
   hosts: Schema.Record(
     Schema.String,
     Schema.Array(
-      Schema.Struct({ state: Schema.String, active: Schema.Boolean, login: Schema.String }),
+      Schema.Struct({
+        state: Schema.String,
+        active: Schema.Boolean,
+        login: Schema.String,
+        tokenSource: Schema.optionalKey(Schema.String),
+        scopes: Schema.optionalKey(Schema.String),
+      }),
     ),
   ),
 })
@@ -27,12 +48,19 @@ const gitHubStatus = (output: string) =>
   Option.map(decodeAuthStatus(output), ({ hosts }) => {
     const account = (hosts[host] ?? []).find(({ active, login }) => active && login !== '')
 
-    return account === undefined
-      ? GitHubStatus.cases.SignedOut.make({})
-      : GitHubStatus.cases.SignedIn.make({
-          login: account.login,
-          ready: account.state === 'success',
-        })
+    if (account === undefined) {
+      return GitHubStatus.cases.SignedOut.make({})
+    }
+
+    const missing = missingScopes(account.scopes ?? '')
+    const variable = gitHubTokenVariable(account.tokenSource ?? '')
+
+    return GitHubStatus.cases.SignedIn.make({
+      login: account.login,
+      ready: account.state === 'success',
+      ...(Arr.isReadonlyArrayNonEmpty(missing) && { missingScopes: missing }),
+      ...(variable !== undefined && { tokenVariable: variable }),
+    })
   })
 
 const gitHubPrompt = (lines: ReadonlyArray<string>) => {
@@ -43,6 +71,11 @@ const gitHubPrompt = (lines: ReadonlyArray<string>) => {
     ? Option.none()
     : Option.some(GitHubSignIn.cases.Prompted.make({ url, code }))
 }
+
+type SignedIn = Extract<GitHubStatus, { readonly _tag: 'SignedIn' }>
+
+const grantable = (status: GitHubStatus): status is SignedIn =>
+  status._tag === 'SignedIn' && status.ready && status.tokenVariable === undefined
 
 const activeLogin = (login: string) => (current: GitHubStatus) =>
   current._tag === 'SignedIn' && current.ready && current.login === login
@@ -69,13 +102,17 @@ export class GitHubConnection extends Context.Service<
   GitHubConnection,
   {
     readonly status: Effect.Effect<GitHubStatus, WorkspaceError>
+    readonly usage: Effect.Effect<GitHubUsage, WorkspaceError>
     readonly connect: Stream.Stream<GitHubSignIn, WorkspaceError>
+    readonly grant: Stream.Stream<GitHubSignIn, WorkspaceError>
   }
 >()('@harness/server/GitHubConnection') {
-  static readonly readOnly = (status: GitHubStatus) =>
+  static readonly readOnly = (status: GitHubStatus, usage?: GitHubUsage) =>
     Layer.succeed(GitHubConnection, {
       status: Effect.succeed(status),
+      usage: usage === undefined ? Effect.fail(unavailable()) : Effect.succeed(usage),
       connect: Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+      grant: Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
   static readonly make = (command: string) =>
@@ -84,6 +121,11 @@ export class GitHubConnection extends Context.Service<
       Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
         const signIns = yield* Semaphore.make(1)
+        const api = yield* gitHubApi(command)
+
+        const version = gitHubCliVersion(command).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        )
 
         const status = Effect.gen(function* () {
           const child = yield* spawner.spawn(
@@ -96,9 +138,18 @@ export class GitHubConnection extends Context.Service<
 
           const output = yield* Stream.mkString(child.stdout.pipe(Stream.decodeText()))
 
-          yield* child.exitCode
+          const code = yield* child.exitCode
+          const found = gitHubStatus(output)
 
-          return yield* Effect.fromOption(gitHubStatus(output))
+          if (Option.isSome(found) || code === 0) {
+            return yield* Effect.fromOption(found)
+          }
+
+          const installed = yield* Effect.flatMap(version, Effect.fromOption)
+
+          return olderVersion(installed, minimumGitHubCli)
+            ? GitHubStatus.cases.Outdated.make({ version: installed, minimum: minimumGitHubCli })
+            : yield* unavailable()
         }).pipe(
           Effect.scoped,
           Effect.catchTag('PlatformError', (error) =>
@@ -113,14 +164,18 @@ export class GitHubConnection extends Context.Service<
           }),
         )
 
-        const login = (queue: Queue.Enqueue<GitHubSignIn, WorkspaceError>) =>
+        const authorize = (
+          queue: Queue.Enqueue<GitHubSignIn, WorkspaceError>,
+          args: ReadonlyArray<string>,
+          expected?: string,
+        ) =>
           Effect.gen(function* () {
             const lines: Array<string> = []
             let prompted = false
-            let login: string | undefined
+            let login = expected
 
             const child = yield* spawner.spawn(
-              gh(command, ['auth', 'login', '--web', '--hostname', host], 'stderr'),
+              gh(command, ['auth', ...args, '--hostname', host], 'stderr'),
             )
 
             yield* child.stderr.pipe(
@@ -157,26 +212,51 @@ export class GitHubConnection extends Context.Service<
             Effect.filterOrFail(activeLogin(login), unavailable),
           )
 
-        const connect = Stream.callback<GitHubSignIn, WorkspaceError>((queue) =>
-          Effect.gen(function* () {
-            const signedIn = yield* login(queue)
+        const signIn = (
+          start: (
+            queue: Queue.Enqueue<GitHubSignIn, WorkspaceError>,
+          ) => Effect.Effect<string | undefined, WorkspaceError>,
+        ) =>
+          Stream.callback<GitHubSignIn, WorkspaceError>((queue) =>
+            Effect.gen(function* () {
+              const signedIn = yield* start(queue)
 
-            if (signedIn === undefined) {
-              return yield* Effect.fail(unavailable())
-            }
+              if (signedIn === undefined) {
+                return yield* unavailable()
+              }
 
-            yield* verified(signedIn)
+              yield* verified(signedIn)
 
-            yield* Queue.offer(queue, GitHubSignIn.cases.SignedIn.make({ login: signedIn }))
+              yield* Queue.offer(queue, GitHubSignIn.cases.SignedIn.make({ login: signedIn }))
 
-            yield* Queue.end(queue)
-          }).pipe(
-            signIns.withPermits(1),
-            Effect.catch((error) => Queue.fail(queue, error)),
-          ),
+              yield* Queue.end(queue)
+            }).pipe(
+              signIns.withPermits(1),
+              Effect.catch((error) => Queue.fail(queue, error)),
+            ),
+          )
+
+        const connect = signIn((queue) =>
+          authorize(queue, ['login', '--web', '--scopes', workflowScope]),
         )
 
-        return { status, connect }
+        const grant = signIn((queue) =>
+          Effect.gen(function* () {
+            const current = yield* status
+
+            if (!grantable(current)) {
+              return yield* new WorkspaceError({ reason: 'InvalidAccount' })
+            }
+
+            const scopes = current.missingScopes ?? [workflowScope]
+
+            return yield* authorize(queue, ['refresh', '--scopes', scopes.join(',')], current.login)
+          }),
+        )
+
+        const usage = api('rate_limit', [], decodeGitHubUsage)
+
+        return { status, usage, connect, grant }
       }),
     )
 

@@ -76,7 +76,7 @@ const itemsQuery = (items: ReadonlyArray<GitHubItemTarget>) => {
   )
 
   return `query(${parameters.join(', ')}) {
-  rateLimit { resetAt }
+  rateLimit { limit remaining resetAt }
 ${selections.join('\n')}
 }${fields}`
 }
