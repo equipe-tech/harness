@@ -16,6 +16,7 @@ import { startUpdates } from './update.ts'
 import { windowDrafts } from './window-drafts.ts'
 import { windowPlacement } from './window-state.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
+import { workspaceReplacement } from './workspace-replacement.ts'
 
 type Workspace = {
   readonly origin: string
@@ -103,7 +104,7 @@ const openWindow = () => {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      ...(!smoke && { preload: join(import.meta.dirname, 'preload.cjs') }),
+      preload: join(import.meta.dirname, 'preload.cjs'),
       additionalArguments: updates ? ['--harness-updates'] : [],
     },
   })
@@ -113,6 +114,7 @@ const openWindow = () => {
   let pending = true
   let connecting = true
   let quitting = false
+  let draftsConfirmed = false
 
   window.on('close', () => placement.capture(window))
 
@@ -124,9 +126,7 @@ const openWindow = () => {
     watchWorkspace(
       window,
       () => {
-        smokePassed = true
-
-        window.close()
+        smokePassed = draftsConfirmed && !isClosing()
       },
       fail,
     )
@@ -137,7 +137,7 @@ const openWindow = () => {
 
   const trusted = (url: string) => targetOf(url) === 'Workspace'
 
-  const saveDrafts = windowDrafts(window, () => !smoke && trusted(contents.getURL()))
+  const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
 
   if (app.isPackaged) {
     startUpdates({ window, smoke, workspace: () => (pending ? undefined : active), trusted })
@@ -154,6 +154,8 @@ const openWindow = () => {
   )
 
   const canInteract = () => !quitting && !isClosing() && !window.isDestroyed()
+
+  const replaceWorkspace = workspaceReplacement(window, saveDrafts, canInteract)
 
   const confirm = async (url: string) => {
     if (!controls || !active || pending || !canInteract() || !trusted(contents.getURL())) {
@@ -267,7 +269,7 @@ const openWindow = () => {
       return
     }
 
-    if (!smoke && trusted(contents.getURL())) {
+    if (trusted(contents.getURL())) {
       event.preventDefault()
 
       if (!closingWindow) {
@@ -277,11 +279,15 @@ const openWindow = () => {
 
         window.hide()
 
-        void saveDrafts().finally(() => {
-          if (!window.isDestroyed()) {
-            window.destroy()
-          }
-        })
+        void saveDrafts()
+          .then((saved) => {
+            draftsConfirmed = saved === true
+          })
+          .finally(() => {
+            if (!window.isDestroyed()) {
+              window.destroy()
+            }
+          })
       }
     }
   })
@@ -307,25 +313,23 @@ const openWindow = () => {
       return
     }
 
-    await saveDrafts()
+    const load = async () => {
+      const close = await bindWorkspace(contents.session, link, socket)
 
-    if (!canInteract()) {
-      return
+      if (!canInteract()) {
+        close()
+
+        return
+      }
+
+      active?.close()
+
+      active = { origin, socket, owned, close }
+
+      await window.loadURL(link.href)
     }
 
-    const close = await bindWorkspace(contents.session, link, socket)
-
-    if (!canInteract()) {
-      close()
-
-      return
-    }
-
-    active?.close()
-
-    active = { origin, socket, owned, close }
-
-    await window.loadURL(link.href)
+    return active ? replaceWorkspace(load) : load()
   }
 
   return startupReply({
@@ -344,11 +348,7 @@ const openWindow = () => {
       deadline.update(started)
 
       if (started) {
-        await saveDrafts()
-
-        if (canInteract()) {
-          void showProgress(window, 'update')
-        }
+        await replaceWorkspace(() => showProgress(window, 'update'))
       }
     },
     quit: () => shutdown(false),
@@ -363,16 +363,14 @@ const openWindow = () => {
       const accepted = await confirmServiceUpgrade(action)
 
       if (accepted && action === 'restart') {
-        await saveDrafts()
+        await replaceWorkspace(() => showProgress(window, 'restart'))
       }
 
       return accepted
     },
     request: (action) => {
       if (canInteract()) {
-        if (action === 'restart') {
-          void showProgress(window, 'restart')
-        } else {
+        if (action !== 'restart') {
           deadline.start()
         }
 

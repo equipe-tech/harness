@@ -1,4 +1,5 @@
 import { Config, Effect, Schema } from 'effect'
+import { app } from 'electron'
 import type { BrowserWindow } from 'electron'
 
 const waitFor = (window: BrowserWindow, selector: string) =>
@@ -84,6 +85,53 @@ const checkWorkspace = async (window: BrowserWindow) => {
   }
 }
 
+const checkDraftQuit = async (window: BrowserWindow, passed: () => void) => {
+  const contents = window.webContents
+  const { session } = contents
+  const flush = session.flushStorageData.bind(session)
+  let released = false
+  let flushed = false
+
+  await contents.executeJavaScript(`(() => {
+    const requested = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    window.draftRequested = requested.promise
+    window.releaseDraft = release.resolve
+    window.harnessDesktop.onFlushDrafts(async () => {
+      requested.resolve()
+      await release.promise
+      localStorage.setItem('smoke-draft', 'last edit')
+      return localStorage.getItem('smoke-draft') === 'last edit'
+    })
+  })()`)
+
+  session.flushStorageData = () => {
+    flush()
+
+    flushed = released && !window.isDestroyed()
+  }
+
+  window.once('closed', () => {
+    if (flushed) {
+      passed()
+    }
+  })
+
+  app.quit()
+
+  await contents.executeJavaScript('window.draftRequested')
+
+  released = true
+
+  try {
+    await contents.executeJavaScript('window.releaseDraft()')
+  } catch (error) {
+    if (!flushed) {
+      throw error
+    }
+  }
+}
+
 const diagnose = (window: BrowserWindow) => {
   const contents = window.webContents
   const inspector = contents.debugger
@@ -134,7 +182,7 @@ const diagnose = (window: BrowserWindow) => {
   window.once('closed', () => clearTimeout(capture))
 }
 
-export const watchWorkspace = (window: BrowserWindow, opened: () => void, failed: () => void) => {
+export const watchWorkspace = (window: BrowserWindow, passed: () => void, failed: () => void) => {
   const contents = window.webContents
 
   if (
@@ -169,7 +217,9 @@ export const watchWorkspace = (window: BrowserWindow, opened: () => void, failed
     if (pathname === '/') {
       process.stderr.write('Desktop smoke: workspace page loaded\n')
 
-      void checkWorkspace(window).then(opened, failed)
+      void checkWorkspace(window)
+        .then(() => checkDraftQuit(window, passed))
+        .catch(failed)
     }
   })
 }
