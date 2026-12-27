@@ -6,13 +6,14 @@ import { BunFileSystem } from '@effect/platform-bun'
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
 import { Effect, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeAppendCounter } from './agent-loop-counter.ts'
 import { agentLoopWorkers, saveSnapshot } from './agent-loop-database.ts'
-import { makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
-import { historyOf, seedDatabase } from './thread-history-workload.ts'
+import { makeTurnTimeline, makeTurnWindow, summarizeWindow } from './agent-loop-turn-metrics.ts'
+import { historyOf, seedDatabase, turnCommits } from './thread-history-workload.ts'
 
 const turn = (events: number, skew = 1) => {
   const submit = 100 + 10 * skew
@@ -55,6 +56,71 @@ test('turn windows rank elapsed times from matching marks within each turn', () 
     accepted: { mean: 58.49, p50: 58, p95: 60, p99: 60 },
     first_request: { mean: 75.02, p50: 72, p95: 76, p99: 88 },
     second_gap: { mean: 7.53, p50: 3, p95: 9, p99: 27 },
+  })
+})
+
+test('the second request gap starts at the observed outer tool finish, not the nested reply', () => {
+  let at = 0
+  const timeline = makeTurnTimeline(() => at)
+  const threadId = ThreadId.make('timeline')
+  const events = turnCommits(1).flatMap((commit) => commit.events)
+
+  timeline.start()
+
+  for (const name of ['submit', 'thread_locked', 'thread_loaded', 'runtime_ready', 'run_tracked']) {
+    timeline.mark(name)
+  }
+
+  for (const [index, event] of events.entries()) {
+    if (event._tag === 'ToolCallFinished') {
+      at = event.nested ? 10 : 15
+    }
+
+    if (event._tag === 'RunEnded') {
+      timeline.mark('response_2')
+    }
+
+    timeline.observe({
+      _tag: 'EventAppended',
+      threadId,
+      event: { ...event, sequence: ThreadSequence.make(index + 1), recordedAt: at },
+    })
+
+    if (event._tag === 'InputAccepted') {
+      timeline.mark('request_1')
+    }
+
+    if (event._tag === 'ToolCallFinished' && !event.nested) {
+      at = 20
+
+      timeline.mark('request_2')
+    }
+  }
+
+  timeline.mark('returned')
+
+  const { problems, record } = timeline.finish(
+    {
+      turn: 1,
+      requests: 2,
+      maxInputTokens: 100,
+      providerMs: 0,
+      toolResult: undefined,
+      inputTokens: [],
+      providerTimes: [],
+      failures: [],
+    },
+    { wallMs: 20, cpuMs: 1 },
+    { codeMode: true, calls: 1 },
+  )
+
+  expect(problems).toEqual([])
+
+  expect(summarizeWindow([record], 1).latency_ms.second_gap).toEqual({
+    mean: 5,
+    p50: 5,
+    p95: 5,
+    p99: 5,
   })
 })
 

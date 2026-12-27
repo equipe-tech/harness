@@ -29,7 +29,7 @@ export const loopTaps = {
     ],
   },
   'apps/server/scripts/agent-loop-turn-metrics.ts': {
-    hash: '113e10e3f02db26c8a1322530eb409fcad08547303591d2a6b01b3644626bd43',
+    hash: 'a8673db307b9895a8e289463ab4cfd4569538fb656d85f43cdb2ba825e580e42',
     edits: [
       [
         'const { event } = output',

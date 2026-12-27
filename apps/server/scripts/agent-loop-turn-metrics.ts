@@ -119,7 +119,7 @@ const eventFailure = (event: ThreadEvent) => {
   return undefined
 }
 
-export const makeTurnTimeline = () => {
+export const makeTurnTimeline = (now = () => performance.now()) => {
   let marks = new Map<string, number>()
   let responses = 0
   let calls = 0
@@ -129,7 +129,7 @@ export const makeTurnTimeline = () => {
 
   const mark = (name: string) => {
     if (!marks.has(name)) {
-      marks.set(name, performance.now())
+      marks.set(name, now())
     }
   }
 
