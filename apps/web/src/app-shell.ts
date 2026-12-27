@@ -18,6 +18,7 @@ import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
+import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
@@ -102,7 +103,7 @@ export const workerDock = (
 
   return workerPanel<
     typeof AppMessage.Type,
-    HttpClient.HttpClient | Scope.Scope | TerminalWatch | WorkspaceClient
+    HttpClient.HttpClient | Scope.Scope | TerminalInput | TerminalWatch | WorkspaceClient
   >(
     h,
     {

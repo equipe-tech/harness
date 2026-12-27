@@ -12,9 +12,14 @@ export const terminalHandlers = (terminals: UserTerminals | undefined) => {
     terminals ? run(terminals) : Effect.fail(readOnly())
 
   return {
-    OpenTerminal: ({ id }: { readonly id: ThreadId }) => use((live) => live.open(id)),
-    WriteTerminal: ({ data, ...target }: TerminalTarget & { readonly data: string }) =>
-      use((live) => live.write(target, data)),
+    OpenTerminal: ({ id, onlyFirst }: { readonly id: ThreadId; readonly onlyFirst?: true }) =>
+      use((live) => live.open(id, onlyFirst)),
+    WriteTerminal: ({
+      data,
+      run,
+      ...target
+    }: TerminalTarget & { readonly data: string; readonly run: number }) =>
+      use((live) => live.write(target, run, data)),
     ResizeTerminal: ({ cols, rows, ...target }: TerminalTarget & TerminalSize) =>
       use((live) => live.resize(target, { cols, rows })),
     RestartTerminal: (target: TerminalTarget) => use((live) => live.restart(target)),

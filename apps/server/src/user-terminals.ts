@@ -15,7 +15,7 @@ import type { Shell } from './terminal-shell.ts'
 const terminalLimit = 8
 const outputInterval = '16 millis'
 
-export const terminalHistoryLimit = 256_000
+const terminalHistoryLimit = 256_000
 
 type Session = {
   readonly thread: ThreadId
@@ -48,10 +48,12 @@ const frameAfter = (
   const missed = position?.generation === generation ? end - position.at : undefined
 
   if (missed === undefined || missed > history.length) {
-    return { _tag: 'Snapshot', output: retained(history) }
+    return { _tag: 'Snapshot', run: generation, output: retained(history) }
   }
 
-  return missed === 0 ? undefined : { _tag: 'Output', output: history.slice(-missed) }
+  return missed === 0
+    ? undefined
+    : { _tag: 'Output', run: generation, output: history.slice(-missed) }
 }
 
 const freeNumber = (sessions: Iterable<Session>) => {
@@ -102,6 +104,7 @@ export const makeUserTerminals = (
   Effect.gen(function* () {
     const byThread = new Map<ThreadId, Map<string, Session>>()
     const lists = new Map<ThreadId, Set<Latch.Latch>>()
+    const ending = new Map<ThreadId, Set<Promise<void>>>()
 
     const held = ({ id, terminal }: TerminalTarget) => byThread.get(id)?.get(terminal)
 
@@ -186,8 +189,13 @@ export const makeUserTerminals = (
       void shell.exited.then((code) => ended(session, code))
     }
 
-    const register = (thread: ThreadId, cwd: string) => {
+    const register = (thread: ThreadId, cwd: string, onlyFirst: boolean) => {
       const sessions = byThread.getOrInsertComputed(thread, () => new Map<string, Session>())
+      const [existing] = sessions.values()
+
+      if (onlyFirst && existing) {
+        return Effect.succeed({ session: existing, created: false })
+      }
 
       if (sessions.size >= terminalLimit) {
         return Effect.fail(new WorkspaceError({ reason: 'Busy' }))
@@ -211,39 +219,70 @@ export const makeUserTerminals = (
 
       sessions.set(session.terminal.id, session)
 
-      return Effect.succeed(session)
+      return Effect.succeed({ session, created: true })
     }
 
     const close = (session: Session) =>
       Effect.promise(async () => {
         remove(session)
 
-        await session.shell?.close()
+        if (!session.shell) {
+          return
+        }
+
+        const closings = ending.getOrInsertComputed(session.thread, () => new Set())
+        const closing = session.shell.close()
+
+        closings.add(closing)
+
+        await closing
+
+        closings.delete(closing)
+
+        if (closings.size === 0 && ending.get(session.thread) === closings) {
+          ending.delete(session.thread)
+        }
       })
 
     const closeThreads = (ids: Iterable<ThreadId>) =>
       Effect.forEach(
-        Array.from(ids).flatMap((id) => Array.from(byThread.get(id)?.values() ?? [])),
-        close,
+        ids,
+        (id) =>
+          Effect.suspend(() => {
+            const closings = Array.from(ending.get(id) ?? [])
+
+            return Effect.forEach(byThread.get(id)?.values() ?? [], close, {
+              concurrency: 'unbounded',
+              discard: true,
+            }).pipe(Effect.andThen(Effect.promise(() => Promise.all(closings))))
+          }),
         { concurrency: 'unbounded', discard: true },
       )
 
-    yield* Effect.addFinalizer(() => Effect.suspend(() => closeThreads(byThread.keys())))
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => closeThreads(new Set([...byThread.keys(), ...ending.keys()]))),
+    )
 
     return {
-      open: (id: ThreadId) =>
+      open: (id: ThreadId, onlyFirst = false) =>
         Effect.gen(function* () {
           const { cwd } = yield* threadOf(id)
-          const session = yield* Effect.suspend(() => register(id, cwd))
+          const { session, created } = yield* Effect.suspend(() => register(id, cwd, onlyFirst))
 
-          yield* threadOf(id).pipe(Effect.onError(() => close(session)))
+          if (created) {
+            yield* threadOf(id).pipe(Effect.onError(() => close(session)))
+          }
 
           listed(id)
 
           return session.terminal
         }),
-      write: (target: TerminalTarget, data: string) =>
-        Effect.map(find(target), ({ shell }) => shell?.write(data)),
+      write: (target: TerminalTarget, run: number, data: string) =>
+        Effect.flatMap(find(target), ({ shell, generation }) =>
+          generation === run && shell?.write(data) === true
+            ? Effect.void
+            : Effect.fail(new WorkspaceError({ reason: 'InvalidInput' })),
+        ),
       resize: (target: TerminalTarget, size: TerminalSize) =>
         Effect.map(find(target), (session) => {
           const started = session.size !== undefined

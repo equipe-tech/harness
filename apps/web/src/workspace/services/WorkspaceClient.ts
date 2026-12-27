@@ -476,8 +476,9 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(
           Stream.retry(watchRetry),
         ),
-      screen: (target) =>
+      screen: (target, interrupted) =>
         open((client, headers) => client.WatchTerminal(target, { headers })).pipe(
+          Stream.tapError(() => interrupted),
           Stream.retry(watchRetry),
         ),
     }),

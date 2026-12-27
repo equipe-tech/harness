@@ -1,112 +1,163 @@
 import { TerminalTarget } from '@harness/contracts/user-terminal'
-import type { TerminalSize } from '@harness/contracts/user-terminal'
+import type { TerminalFrame, TerminalSize } from '@harness/contracts/user-terminal'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { TerminalInput } from '../services/TerminalInput.ts'
 import { TerminalWatch } from '../services/TerminalWatch.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
-import { inputChunks } from '../terminal-input.ts'
 import { loadTerminalScreen } from '../terminal-screen.ts'
 
-const TerminalNotice = Schema.Literals(['Ready', 'NotLoaded', 'InputLost'])
+const ScreenState = Schema.Literals(['Connected', 'Disconnected', 'NotStarted', 'NotLoaded'])
 
-type TerminalNotice = typeof TerminalNotice.Type
+const TerminalViewMessage = UiSchema.TaggedEnum({
+  ChangedScreen: { screen: ScreenState },
+  ChangedInput: { lost: Schema.Boolean },
+})
+
+type Notice = typeof TerminalViewMessage.Type
+
+const resizeRetry = '1 second'
 
 const ShowTerminal = Mount.makeStream(
   'ShowTerminal',
   { args: TerminalTarget.fields },
   (container: HTMLElement, target) =>
-    Stream.callback<TerminalNotice, never, TerminalWatch | WorkspaceClient>((notices) =>
-      Effect.gen(function* () {
+    Stream.callback<Notice, never, TerminalInput | TerminalWatch | WorkspaceClient>((notices) => {
+      const changed = (screen: typeof ScreenState.Type) =>
+        Queue.offer(notices, TerminalViewMessage.ChangedScreen({ screen }))
+
+      return Effect.gen(function* () {
         const client = yield* WorkspaceClient
         const watch = yield* TerminalWatch
-        const input = yield* Queue.unbounded<string>()
+        const input = yield* TerminalInput
         const sizes = yield* Queue.sliding<TerminalSize>(1)
+        const early: Array<string> = []
         const open = yield* Effect.tryPromise(loadTerminalScreen)
+
+        let run = 0
+        let shown = false
+        let started = false
+
+        const typed = (data: string) => {
+          if (started) {
+            input.send(target, { run, data })
+          } else {
+            early.push(data)
+          }
+        }
+
+        const sendEarly = () => {
+          for (const data of early.splice(0)) {
+            input.send(target, { run, data })
+          }
+        }
+
+        yield* Effect.addFinalizer(() => Effect.sync(sendEarly))
 
         const screen = yield* Effect.acquireRelease(
           Effect.try(() =>
-            open(container, {
-              typed: (data) => Queue.offerUnsafe(input, data),
-              resized: (size) => Queue.offerUnsafe(sizes, size),
-            }),
+            open(container, { typed, resized: (size) => Queue.offerUnsafe(sizes, size) }),
           ),
           (opened) => Effect.sync(() => opened.dispose()),
         )
 
-        const sendInput = Effect.gen(function* () {
-          const typed = yield* Queue.takeAll(input)
-
-          yield* Effect.forEach(
-            inputChunks(typed.join('')),
-            (data) => client.WriteTerminal({ ...target, data }),
-            { discard: true },
-          ).pipe(
-            Effect.andThen(Queue.offer(notices, 'Ready')),
-            Effect.catch(() => Queue.offer(notices, 'InputLost')),
-          )
-        }).pipe(Effect.forever)
-
-        const sendSizes = Queue.take(sizes).pipe(
-          Effect.flatMap((size) => client.ResizeTerminal({ ...target, ...size })),
-          Effect.ignore,
-          Effect.forever,
-        )
-
-        let started = false
-
-        yield* Effect.forkScoped(sendInput)
-
-        yield* watch.screen(target).pipe(
-          Stream.runForEach((frame) =>
-            Effect.gen(function* () {
-              yield* Effect.promise(() => screen.show(frame))
-
-              if (!started) {
-                started = true
-
-                yield* Effect.forkScoped(sendSizes)
-              }
-            }),
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            input.watchLoss(target, (lost) =>
+              Queue.offerUnsafe(notices, TerminalViewMessage.ChangedInput({ lost })),
+            ),
           ),
-          Effect.ignore,
-          Effect.forkScoped,
+          (stop) => Effect.sync(stop),
         )
-      }).pipe(Effect.catch(() => Queue.offer(notices, 'NotLoaded'))),
-    ).pipe(Stream.changes),
+
+        const sendSize = Effect.gen(function* () {
+          const size = yield* Queue.take(sizes)
+
+          const sent = yield* client.ResizeTerminal({ ...target, ...size }).pipe(
+            Effect.as(true),
+            Effect.catch(() => Effect.succeed(false)),
+          )
+
+          if (sent) {
+            if (!started) {
+              started = true
+
+              sendEarly()
+
+              yield* changed('Connected')
+            }
+
+            return
+          }
+
+          if (!started) {
+            yield* changed('NotStarted')
+          }
+
+          yield* Effect.sleep(resizeRetry)
+
+          if ((yield* Queue.size(sizes)) === 0) {
+            yield* Queue.offer(sizes, size)
+          }
+        })
+
+        const show = (frame: TerminalFrame) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(() => screen.show(frame))
+
+            run = frame.run
+
+            if (!shown) {
+              shown = true
+
+              yield* Effect.forkScoped(Effect.forever(sendSize))
+            }
+
+            if (started) {
+              yield* changed('Connected')
+            }
+          })
+
+        yield* watch
+          .screen(target, changed('Disconnected'))
+          .pipe(Stream.runForEach(show), Effect.ignore, Effect.forkScoped)
+      }).pipe(Effect.catch(() => changed('NotLoaded')))
+    }).pipe(Stream.changes),
 )
 
-const TerminalViewMessage = UiSchema.TaggedEnum({ ChangedNotice: { notice: TerminalNotice } })
-
-const noticeText: Record<Exclude<TerminalNotice, 'Ready'>, string> = {
+const screenText: Record<Exclude<typeof ScreenState.Type, 'Connected'>, string> = {
+  Disconnected: 'The screen is not up to date. Reconnecting…',
+  NotStarted: 'Could not start the shell. Retrying…',
   NotLoaded: 'Could not load the terminal. Reload the page.',
-  InputLost: 'Some input did not reach the shell.',
 }
 
 export const TerminalView = Html.component({
   name: 'TerminalView',
   props: TerminalTarget,
-  model: Schema.Struct({ notice: TerminalNotice }),
+  model: Schema.Struct({ screen: ScreenState, lost: Schema.Boolean }),
   message: TerminalViewMessage,
 }).make({
-  init: () => ({ notice: 'Ready' }),
-  update: { ChangedNotice: ($, { notice }) => $.evolve({ notice }) },
-  view: (h, { notice }) => {
+  init: () => ({ screen: 'Connected', lost: false }),
+  update: {
+    ChangedScreen: ($, { screen }) => $.evolve({ screen }),
+    ChangedInput: ($, { lost }) => $.evolve({ lost }),
+  },
+  view: (h, { screen, lost }) => {
     const { id, terminal } = h.props
 
     return h.div
       .class('terminal-view')
       .children(
-        notice !== 'Ready' &&
-          h.p.class('background-alert').attr('role', 'alert').children(noticeText[notice]),
-        h.div
-          .class('terminal-screen')
-          .onMount(
-            ShowTerminal({ id, terminal }).pipe(
-              Mount.map((next) => TerminalViewMessage.ChangedNotice({ notice: next })),
-            ),
-          ),
+        screen !== 'Connected' &&
+          h.p.class('background-alert').attr('role', 'alert').children(screenText[screen]),
+        lost &&
+          h.p
+            .class('background-alert')
+            .attr('role', 'alert')
+            .children('Some input did not reach the shell.'),
+        h.div.class('terminal-screen').onMount(ShowTerminal({ id, terminal })),
       )
   },
 })

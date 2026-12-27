@@ -9,8 +9,9 @@ import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { closingTerminal } from './workspace/terminal-panel.ts'
 import { isRunning } from './workspace/thread-summary.ts'
-import { coversCoordinator, showsPullRequest } from './workspace/worker-panel.ts'
+import { coversCoordinator, showsPullRequest, showsTerminals } from './workspace/worker-panel.ts'
 
 const showsPullRequestMenu = ({ pullRequests, selected, workerPanel }: AppModel) =>
   pullRequests.menu?.id === selected && workerPanel.open && workerPanel.view === 'Overview'
@@ -37,7 +38,7 @@ const openLayers = (model: AppModel) => [
   model.threadMenu !== null,
   model.modelMenu !== null,
   model.deletion !== null,
-  model.terminals.closing !== null,
+  showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),
   editsPullRequest(model),

@@ -4,7 +4,7 @@ import { Rpc } from 'effect/rpc'
 import { ThreadId } from './ids.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
-export const terminalInputLimit = 32_768
+export const terminalInputLimit = 8192
 
 const cells = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))
 
@@ -27,6 +27,7 @@ export type UserTerminal = typeof UserTerminal.Type
 
 export const TerminalFrame = Schema.Struct({
   _tag: Schema.Literals(['Snapshot', 'Output']),
+  run: Schema.Natural,
   output: Schema.String,
 })
 
@@ -38,13 +39,14 @@ export type TerminalTarget = typeof TerminalTarget.Type
 
 export const terminalRpcs = [
   Rpc.make('OpenTerminal', {
-    payload: { id: ThreadId },
+    payload: { id: ThreadId, onlyFirst: Schema.optionalKey(Schema.Literal(true)) },
     success: UserTerminal,
     error: WorkspaceError,
   }),
   Rpc.make('WriteTerminal', {
     payload: {
       ...TerminalTarget.fields,
+      run: TerminalFrame.fields.run,
       data: Schema.NonEmptyString.check(Schema.isMaxLength(terminalInputLimit)),
     },
     error: WorkspaceError,

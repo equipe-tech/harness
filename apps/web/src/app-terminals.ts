@@ -3,7 +3,7 @@ import { TerminalTarget, UserTerminal } from '@harness/contracts/user-terminal'
 import type { TerminalId } from '@harness/contracts/user-terminal'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
@@ -15,16 +15,22 @@ import type { AppModel } from './app-state.ts'
 import { terminalCloseDialog, terminalsView } from './workspace/components/Terminals.ts'
 import type { TerminalActions, TerminalTab } from './workspace/components/Terminals.ts'
 import { coversThread } from './workspace/inbox.ts'
+import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TerminalWatch } from './workspace/services/TerminalWatch.ts'
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { workspaceCall } from './workspace/services/WorkspaceClient.ts'
-import { terminalPanelFor } from './workspace/terminal-panel.ts'
+import {
+  terminalPanelFor,
+  withOpened,
+  withPicked,
+  withTerminals,
+} from './workspace/terminal-panel.ts'
 import type { TerminalPanel } from './workspace/terminal-panel.ts'
 import { isTerminalShortcut } from './workspace/terminal-shortcut.ts'
 import { closedPanel, openedOverview, showsTerminals } from './workspace/worker-panel.ts'
 
 export class OpenTerminal extends Command.Service<OpenTerminal>()('workspace/OpenTerminal', {
-  args: { id: ThreadId },
+  args: { id: ThreadId, onlyFirst: Schema.optionalKey(Schema.Literal(true)) },
   success: UserTerminal,
   error: WorkspaceError,
 }) {
@@ -103,11 +109,11 @@ export const terminalSubscriptions = (scope: AppScope) => {
   ]
 }
 
-const openTerminal = (id: ThreadId) =>
-  OpenTerminal.make({ id }).pipe(
+const openTerminal = (id: ThreadId, onlyFirst?: true) =>
+  OpenTerminal.make({ id, ...(onlyFirst && { onlyFirst }) }).pipe(
     Command.match({
       onSuccess: (terminal) => AppMessage.SucceededOpenTerminal({ id, terminal }),
-      onFailure: (reason) => AppMessage.FailedTerminal({ id, reason: reason.reason }),
+      onFailure: ({ reason }) => AppMessage.FailedOpenTerminal({ id, reason }),
     }),
   )
 
@@ -116,14 +122,18 @@ const settled = (id: ThreadId) => ({
   onFailure: ({ reason }: WorkspaceError) => AppMessage.FailedTerminal({ id, reason }),
 })
 
-const opening = (panel: TerminalPanel): TerminalPanel => ({ ...panel, opening: true, error: null })
+const opening = (panel: TerminalPanel): TerminalPanel => ({
+  ...panel,
+  opening: 'Select',
+  error: null,
+})
 
 const openedPanel = (model: AppModel, id: ThreadId) => {
   const terminals = terminalPanelFor(model.terminals, id)
 
   return {
     workerPanel: { ...model.workerPanel, tray: null, open: true, view: 'Terminal' as const },
-    terminals: { ...terminals, terminals: null, failed: false, error: null },
+    terminals: { ...terminals, terminals: null, failed: false, error: null, closing: null },
   }
 }
 
@@ -140,14 +150,14 @@ const received = AppDef.update('ReceivedTerminals', ($, { id, terminals, failed 
     return $.evolve({ terminals: { ...panel, failed } })
   }
 
-  const next = { ...panel, terminals, failed }
+  const next = withTerminals(panel, terminals)
 
-  if (terminals.length > 0 || panel.opening) {
+  if (terminals.length > 0 || panel.opening !== null) {
     return $.evolve({ terminals: next })
   }
 
   if (panel.terminals === null) {
-    return $.evolve({ terminals: opening(next) }).run(openTerminal(id))
+    return $.evolve({ terminals: opening(next) }).run(openTerminal(id, true))
   }
 
   return panel.terminals.length > 0 && showsTerminals(model.workerPanel)
@@ -184,24 +194,27 @@ export const terminalUpdates = {
     }),
   ),
   RequestedTerminal: AppDef.update('RequestedTerminal', ($, { id }) =>
-    $.model.terminals.opening || $.model.terminals.thread !== id
+    $.model.terminals.opening !== null || $.model.terminals.thread !== id
       ? $.model
       : $.evolve({ terminals: opening }).run(openTerminal(id)),
   ),
   SucceededOpenTerminal: AppDef.update('SucceededOpenTerminal', ($, { id, terminal }) =>
     $.model.terminals.thread === id
-      ? $.evolve({
-          terminals: (panel) => ({ ...panel, opening: false, selected: terminal.id }),
-        })
+      ? $.evolve({ terminals: (panel) => withOpened(panel, terminal) })
+      : $.model,
+  ),
+  FailedOpenTerminal: AppDef.update('FailedOpenTerminal', ($, { id, reason }) =>
+    $.model.terminals.thread === id
+      ? $.evolve({ terminals: (panel) => ({ ...panel, opening: null, error: reason }) })
       : $.model,
   ),
   FailedTerminal: AppDef.update('FailedTerminal', ($, { id, reason }) =>
     $.model.terminals.thread === id
-      ? $.evolve({ terminals: (panel) => ({ ...panel, opening: false, error: reason }) })
+      ? $.evolve({ terminals: (panel) => ({ ...panel, error: reason }) })
       : $.model,
   ),
   PickedTerminal: AppDef.update('PickedTerminal', ($, { terminal }) =>
-    $.evolve({ terminals: (panel) => ({ ...panel, selected: terminal, error: null }) }),
+    $.evolve({ terminals: (panel) => withPicked(panel, terminal) }),
   ),
   RequestedTerminalClose: requestedClose,
   DismissedTerminalClose: AppDef.update('DismissedTerminalClose', ($) =>
@@ -245,7 +258,9 @@ export const terminalTab = (
   workspace: WorkspaceResult,
   thread: ThreadDetail,
   { terminals }: AppModel,
-): TerminalTab<typeof AppMessage.Type, TerminalWatch | WorkspaceClient> | undefined => {
+):
+  | TerminalTab<typeof AppMessage.Type, TerminalInput | TerminalWatch | WorkspaceClient>
+  | undefined => {
   if (!hostsTerminals(workspace, thread)) {
     return undefined
   }

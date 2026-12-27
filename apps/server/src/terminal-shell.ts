@@ -4,10 +4,11 @@ import { basename } from 'node:path'
 import type { TerminalSize } from '@harness/contracts/user-terminal'
 import { userShell } from '@harness/tools/user-shell'
 
+import { endSession } from './terminal-session.ts'
+
 const loginShells = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
 
 const drainTime = 100
-const hangupTime = 1000
 
 export const shellEnvironment = (env: NodeJS.ProcessEnv, platform = process.platform) => ({
   ...env,
@@ -53,17 +54,16 @@ export const launchShell = ({ cwd, env, size, append }: ShellLaunch) => {
 
   const running = () => child.exitCode === null && child.signalCode === null
 
-  const signal = (name: 'SIGHUP' | 'SIGKILL') => {
-    try {
-      process.kill(-child.pid, name)
-    } catch {
+  const endAll = () =>
+    endSession(child.pid).catch(() => {
       if (running()) {
-        child.kill(name)
+        child.kill('SIGKILL')
       }
-    }
-  }
+    })
 
   const exited = child.exited.then(async (code) => {
+    await endAll()
+
     await Promise.race([drained.promise, Bun.sleep(drainTime)])
 
     terminal.close()
@@ -80,9 +80,13 @@ export const launchShell = ({ cwd, env, size, append }: ShellLaunch) => {
   return {
     exited,
     write: (data: string) => {
-      if (running()) {
+      const accepts = running()
+
+      if (accepts) {
         terminal.write(data)
       }
+
+      return accepts
     },
     resize: ({ cols, rows }: TerminalSize) => {
       if (running()) {
@@ -91,13 +95,7 @@ export const launchShell = ({ cwd, env, size, append }: ShellLaunch) => {
     },
     close: async () => {
       if (running()) {
-        signal('SIGHUP')
-
-        const timeout = setTimeout(() => signal('SIGKILL'), hangupTime)
-
-        await child.exited
-
-        clearTimeout(timeout)
+        await endAll()
       }
 
       await exited

@@ -8,7 +8,7 @@ import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
-import { shownTerminal, terminalName } from '../terminal-panel.ts'
+import { closingTerminal, shownTerminal, terminalName } from '../terminal-panel.ts'
 import type { TerminalPanel } from '../terminal-panel.ts'
 import { panelTab } from './PullRequestTabs.ts'
 import { TerminalView } from './TerminalView.ts'
@@ -127,7 +127,7 @@ export const terminalsView = <M>(
             .key('new')
             .class(compactIcon)
             .attrs({ type: 'button', 'aria-label': 'New terminal', title: 'New terminal' })
-            .disabled(panel.opening || panel.terminals === null)
+            .disabled(panel.opening !== null || panel.terminals === null)
             .on('click', actions.created)
             .children(icon(h, 'plus')),
         ),
@@ -139,10 +139,10 @@ export const terminalsView = <M>(
 
 export const terminalCloseDialog = <M>(
   h: Html.H<M>,
-  { terminals, closing }: TerminalPanel,
+  panel: TerminalPanel,
   actions: TerminalActions<M>,
 ) => {
-  const terminal = terminals?.find(({ id }) => id === closing)
+  const terminal = closingTerminal(panel)
 
   return dialogFrame(h, {
     key: 'terminal-close',

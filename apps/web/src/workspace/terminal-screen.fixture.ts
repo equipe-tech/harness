@@ -33,11 +33,15 @@ const start = async () => {
 
   body.dataset['sized'] = body.dataset['cols']
 
-  await screen.show({ _tag: 'Snapshot', output: 'replayed\u001B[6n\u001B[c\u001B]11;?\u0007' })
+  await screen.show({
+    _tag: 'Snapshot',
+    run: 0,
+    output: 'replayed\u001B[6n\u001B[c\u001B]11;?\u0007',
+  })
 
   body.dataset['replayed'] = JSON.stringify(typed)
 
-  await screen.show({ _tag: 'Output', output: '\u001B[6n' })
+  await screen.show({ _tag: 'Output', run: 0, output: '\u001B[6n' })
 }
 
 document.addEventListener('start', () => void start(), { once: true })

@@ -58,14 +58,21 @@ const adoptSheet = () => {
 const mirrorBlockedStyles = (element: HTMLElement) => {
   const { sheet, remove } = adoptSheet()
 
-  const mirror = () =>
-    sheet.replaceSync(
-      Array.from(element.querySelectorAll('style'), ({ textContent }) => textContent).join('\n'),
-    )
+  const screen = element.querySelector('.xterm-screen') ?? element
+
+  const mirror = () => {
+    const styles = Array.from(screen.querySelectorAll(':scope > style'))
+
+    sheet.replaceSync(styles.map(({ textContent }) => textContent).join('\n'))
+
+    for (const style of styles) {
+      observer.observe(style, { childList: true, characterData: true, subtree: true })
+    }
+  }
 
   const observer = new MutationObserver(mirror)
 
-  observer.observe(element, { childList: true, characterData: true, subtree: true })
+  observer.observe(screen, { childList: true })
 
   mirror()
 
