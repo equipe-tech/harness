@@ -6,6 +6,7 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { foldRows } from '../finished-fold.ts'
 import {
   actionLabel,
   fixAction,
@@ -19,6 +20,7 @@ import { listedStatus } from '../pull-request-stack-view.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
 import { actionMessage, requestFor } from '../pull-request-view.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
+import { finishedToggle } from './ActivityRow.ts'
 import { clockTime } from './MessageTime.ts'
 import { pullRequestCard, requestFailure } from './PullRequestCard.ts'
 import { firstLinkOpener, linkForm, linkOpener } from './PullRequestLinkForm.ts'
@@ -158,8 +160,6 @@ const mergeFailure = <M>(h: Html.H<M>, { merge }: ThreadEnvironment) =>
     .attr('role', 'alert')
     .children(merge.detail ?? `Could not merge #${merge.number}.`)
 
-const shownOthers = 3
-
 const otherRow = <M>(
   h: Html.H<M>,
   view: PullRequestView,
@@ -171,6 +171,7 @@ const otherRow = <M>(
 
   return h.li
     .key(pullRequestKey(pullRequest))
+    .on('focusin', actions.focusedOther(pullRequestKey(pullRequest)))
     .children(
       h.div
         .class('pull-request-other')
@@ -188,24 +189,19 @@ const otherPullRequests = <M>(
   others: ReadonlyArray<LinkedPullRequest>,
   actions: PullRequestActions<M>,
 ) => {
-  const rows = (items: ReadonlyArray<LinkedPullRequest>) =>
-    h.ul.attr('role', 'list').children(items.map((item) => otherRow(h, view, item, actions)))
-
-  const folded = others.slice(shownOthers)
+  const { shown, folded } = foldRows(
+    others,
+    view.expanded,
+    ({ pullRequest }) => pullRequestKey(pullRequest) === view.focusedRow,
+  )
 
   return (
     others.length > 0 &&
     h.div
       .key('others')
       .children(
-        rows(others.slice(0, shownOthers)),
-        folded.length > 0 &&
-          h.details
-            .class('environment-disclosure')
-            .children(
-              h.summary.children(icon(h, 'chevronRight'), h.span.children(`${folded.length} more`)),
-              rows(folded),
-            ),
+        h.ul.attr('role', 'list').children(shown.map((item) => otherRow(h, view, item, actions))),
+        finishedToggle(h, folded, view.expanded, actions.toggledOthers),
       )
   )
 }

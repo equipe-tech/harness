@@ -244,6 +244,8 @@ test('offers one fix and leaves the other legal actions to the menu', () => {
 
   expect(menuActions({ ...stacked, changes: dirty }).map(actionLabel)).toEqual(['Push changes'])
 
+  expect(menuActions(stacked).map(actionLabel)).toEqual(['Merge stack on GitHub'])
+
   const unapproved = of(linked({ usesQueue: true, review: 'ChangesRequested', merge: 'Blocked' }))
 
   expect(fixAction(unapproved)).toEqual({ _tag: 'Agent', action: 'Review' })

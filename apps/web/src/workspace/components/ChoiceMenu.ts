@@ -5,6 +5,8 @@ import { Menu } from 'effect/ui/kit'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { outbound } from './ExternalLink.ts'
+
 type Submenu<M> = {
   readonly open: boolean
   readonly changed: (open: boolean) => M
@@ -15,7 +17,8 @@ export type Choice<M> = {
   readonly value: string
   readonly label: string
   readonly icon?: IconName
-  readonly message: M | undefined
+  readonly message?: M | undefined
+  readonly href?: string
   readonly disabled?: boolean | undefined
   readonly danger?: boolean
   readonly divided?: boolean
@@ -98,10 +101,22 @@ export const choiceMenu = <M>(
     props: { id, disabled, open, items: menuItems(choices), side, align: 'end', sideOffset },
     onEmit: choiceEvents(choices, changed),
     view: (menu) => {
-      const item = (choice: Choice<M>) =>
-        menu
-          .item({ element: itemElement(h, choice).key(choice.value), value: choice.value })
-          .children(itemContent(h, choice))
+      const item = (choice: Choice<M>) => {
+        const { value, href } = choice
+
+        const part =
+          href === undefined
+            ? menu.item({ element: itemElement(h, choice).key(value), value })
+            : menu.linkItem({
+                element: h.a
+                  .class('menu-item')
+                  .attrs({ ...outbound, href })
+                  .key(value),
+                value,
+              })
+
+        return part.children(itemContent(h, choice))
+      }
 
       const submenuItem = (choice: Choice<M>, nested: Submenu<M>) =>
         Menu(h, {

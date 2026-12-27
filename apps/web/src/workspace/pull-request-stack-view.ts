@@ -28,7 +28,7 @@ export const listedStatus = (
   const { tone, text } =
     own !== undefined && own.restack !== null ? restackLook : statusLook(status)
 
-  return { tone, text, mark: stateMark(layer.state, status) }
+  return { tone, text, mark: stateMark(own?.pullRequest.state ?? layer.state, status) }
 }
 
 export const layerStatus = (linked: LinkedPullRequest, layer: PullRequestLayer): LayerStatus => {

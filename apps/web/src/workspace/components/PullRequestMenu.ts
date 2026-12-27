@@ -23,7 +23,9 @@ const actionIcons: Partial<Record<AgentAction | PullRequestAction['_tag'], IconN
   Update: 'branch',
   Elsewhere: 'newChat',
   Archive: 'archive',
-  Push: 'outgoing',
+  Push: 'exportFile',
+  MergeOnGitHub: 'pullRequestMerged',
+  OpenBlocker: 'outgoing',
 }
 
 const isPending = (
@@ -45,6 +47,46 @@ const isPending = (
   }
 }
 
+const blockerLink = (
+  { pullRequest: { stack }, layerThreads }: LinkedPullRequest,
+  blocker: number,
+) =>
+  layerThreads.some(({ number }) => number === blocker)
+    ? undefined
+    : stack?.layers.find(({ number }) => number === blocker)?.url
+
+const actionChoice = <M>(
+  view: PullRequestView,
+  linked: LinkedPullRequest,
+  action: PullRequestAction,
+  actions: PullRequestActions<M>,
+): ReadonlyArray<Choice<M>> => {
+  const label = actionLabel(action)
+  const glyph = actionIcons[action._tag === 'Agent' ? action.action : action._tag]
+  const choice = { value: label, label, icon: glyph ?? 'pullRequest' } as const
+
+  if (action._tag === 'MergeOnGitHub') {
+    return [{ ...choice, href: action.url }]
+  }
+
+  if (action._tag === 'OpenBlocker') {
+    const href = blockerLink(linked, action.number)
+
+    return href === undefined ? [] : [{ ...choice, label: `${label} on GitHub`, href }]
+  }
+
+  const key = pullRequestKey(linked.pullRequest)
+  const message = actionMessage(view, action, key, actions)
+
+  return [
+    {
+      ...choice,
+      message,
+      disabled: message === undefined || isPending(view, linked, key, action),
+    },
+  ]
+}
+
 export const menuChoices = <M>(
   view: PullRequestView,
   linked: LinkedPullRequest,
@@ -57,17 +99,8 @@ export const menuChoices = <M>(
   const writable = view.live && !view.archived
 
   return [
-    ...(writable ? extra : []).map((action) => {
-      const message = actionMessage(view, action, key, actions)
-
-      return {
-        value: actionLabel(action),
-        label: actionLabel(action),
-        icon: actionIcons[action._tag === 'Agent' ? action.action : action._tag] ?? 'pullRequest',
-        message,
-        disabled: message === undefined || isPending(view, linked, key, action),
-      }
-    }),
+    ...(writable ? extra : []).flatMap((action) => actionChoice(view, linked, action, actions)),
+    { value: 'github', label: 'Open on GitHub', icon: 'outgoing', href: url },
     {
       value: 'copy',
       label: 'Copy link',

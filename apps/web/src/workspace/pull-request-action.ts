@@ -248,20 +248,14 @@ export const fixAction = ({ primary, merging }: ActionScope) =>
     ? [...agentRepairs(primary), ...branchUpdate(primary)][0]
     : undefined
 
-const menuTags: ReadonlySet<PullRequestAction['_tag']> = new Set([
-  'Agent',
-  'Archive',
-  'Elsewhere',
-  'Merge',
-  'Ready',
-])
+const unlistedTags: ReadonlySet<PullRequestAction['_tag']> = new Set(['Merging', 'None', 'Waiting'])
 
 export const menuActions = (scope: ActionScope): ReadonlyArray<PullRequestAction> => {
   const fix = fixAction(scope)
 
   return [pullRequestAction(scope), ...secondaryActions(scope)].filter(
     (action) =>
-      menuTags.has(action._tag) && (action._tag !== 'Agent' || action.action !== fix?.action),
+      !unlistedTags.has(action._tag) && (action._tag !== 'Agent' || action.action !== fix?.action),
   )
 }
 
