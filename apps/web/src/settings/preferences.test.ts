@@ -100,6 +100,33 @@ test('two tabs that each flip one checkout switch keep both changes', async () =
   expect(saved).toMatchObject({ startInNewWorktree: false, startFromRemote: true })
 })
 
+test('two tabs that each change one terminal choice keep both, and a reset replaces them all', async () => {
+  const { merged, reset } = await Effect.gen(function* () {
+    const opened = yield* loadPreferences
+    const { terminal } = opened
+
+    yield* savePreferences(opened, { ...opened, terminal: { ...terminal, theme: 'Dracula' } })
+      .effect
+
+    const resized = { ...opened, terminal: { ...terminal, fontSize: 18 } }
+
+    yield* savePreferences(opened, resized).effect
+
+    const merged = yield* loadPreferences
+
+    yield* savePreferences(resized, opened).effect
+
+    return { merged, reset: yield* loadPreferences }
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(merged.terminal).toMatchObject({ theme: 'Dracula', fontSize: 18 })
+
+  expect(reset.terminal).toMatchObject({ theme: 'Harness', fontSize: 12 })
+})
+
 test('queued edits cannot restore another tab’s revoked system channel or preview content', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
@@ -238,6 +265,15 @@ test('preserves older browser preferences and fills in missing settings', async 
     reduceMotion: 'System',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    terminal: {
+      theme: 'Harness',
+      font: '',
+      fontSize: 12,
+      lineHeight: 120,
+      cursor: 'Block',
+      cursorBlink: true,
+      scrollback: 5,
+    },
     composerStyle: 'Rounded',
     inAppNotifications: false,
     systemNotifications: true,
@@ -333,11 +369,20 @@ test('discards an invalid custom palette without resetting unrelated browser pre
   expect(preferences.theme).toBe('System')
 })
 
-test('an unknown composer style falls back alone and keeps the other preferences', async () => {
+test('an unknown composer style or terminal theme falls back alone and keeps the other preferences', async () => {
   const preferences = await stored(
     JSON.stringify({
       theme: 'Light',
       composerStyle: 'Retired',
+      terminal: {
+        theme: 'Retired',
+        font: '',
+        fontSize: 14,
+        lineHeight: 120,
+        cursor: 'Block',
+        cursorBlink: true,
+        scrollback: 5,
+      },
       chatWidth: 'Wide',
       systemNotifications: true,
       completionSound: 'Ping',
@@ -347,6 +392,7 @@ test('an unknown composer style falls back alone and keeps the other preferences
   expect(preferences).toMatchObject({
     theme: 'Light',
     composerStyle: 'Rounded',
+    terminal: { theme: 'Harness', fontSize: 12 },
     chatWidth: 'Wide',
     systemNotifications: true,
     completionSound: 'Ping',

@@ -36,6 +36,21 @@
   background: var(--surface-frame);
   overflow: hidden;
 }
+.terminal-sample {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--rounded-md);
+  flex: none;
+  height: 220px;
+  box-shadow: 0 0 0 1px var(--edge-default);
+}
+.terminal-sample + .settings-rows .range-value {
+  white-space: nowrap;
+}
+.terminal-font {
+  width: 220px;
+  max-width: 100%;
+}
 .terminal-screen:focus-within {
   box-shadow: inset 0 0 0 1px var(--edge-default);
 }

@@ -1,6 +1,10 @@
+import type { ITheme } from '@xterm/xterm'
 import { Record } from 'effect'
 
+import type { TerminalTheme } from '../settings/terminal-preferences.ts'
+import { darkAppearance } from '../settings/window-appearance.ts'
 import { terminalPalette, terminalTokens } from './terminal-palette.ts'
+import { presetPalette } from './terminal-presets.ts'
 
 const hex = (channel: number) => channel.toString(16).padStart(2, '0')
 
@@ -30,7 +34,7 @@ const pixelReader = () => {
   }
 }
 
-export const terminalTheme = (container: Element) => {
+const harnessTheme = (container: Element) => {
   const probe = document.createElement('span')
   const read = pixelReader()
 
@@ -46,3 +50,8 @@ export const terminalTheme = (container: Element) => {
 
   return terminalPalette(colors)
 }
+
+export const terminalTheme = (container: Element, name: TerminalTheme): ITheme =>
+  name === 'Harness'
+    ? harnessTheme(container)
+    : presetPalette(name, darkAppearance(document.documentElement) ? 'dark' : 'light')

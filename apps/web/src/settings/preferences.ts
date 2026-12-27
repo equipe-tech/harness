@@ -7,6 +7,7 @@ import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
 import { quickAccentVariables } from './quick-accent.ts'
 import { withStorageLock } from './storage-lock.ts'
+import { defaultTerminal, TerminalPreferences } from './terminal-preferences.ts'
 import { Accent, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { themeCompatibility } from './theme-compatibility.ts'
@@ -73,6 +74,10 @@ export const Preferences = Schema.Struct({
   escapeStopsRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  terminal: TerminalPreferences.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultTerminal))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultTerminal)),
+  ),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
 })
 
@@ -113,6 +118,7 @@ export const defaultPreferences: Preferences = {
   escapeStopsRun: false,
   startInNewWorktree: true,
   startFromRemote: false,
+  terminal: defaultTerminal,
   workDisplay: defaultWorkDisplay,
 }
 
@@ -138,6 +144,9 @@ const StoredPreferences = Preferences.mapFields((fields) => ({
 
 const PreferenceChanges = Schema.Struct({
   ...Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+  terminal: Schema.optionalKey(
+    Schema.Struct(Struct.map(TerminalPreferences.fields, Schema.optionalKey)),
+  ),
   usage: Schema.optionalKey(
     Schema.Struct(
       Struct.map(Struct.map(UsagePreferences.fields, Schema.toType), Schema.optionalKey),
@@ -184,7 +193,13 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
     }
 
     const previous = yield* saved
-    const next = { ...previous, ...changes, usage: { ...previous.usage, ...usage } }
+
+    const next = {
+      ...previous,
+      ...changes,
+      terminal: { ...previous.terminal, ...changes.terminal },
+      usage: { ...previous.usage, ...usage },
+    }
 
     const extra = isExtraSound(next.completionSound)
 
@@ -284,6 +299,17 @@ export class SavePreferences extends Command.Service<SavePreferences>()(
   )
 }
 
+const terminalChanges = (
+  previous: TerminalPreferences,
+  next: TerminalPreferences,
+): Partial<TerminalPreferences> =>
+  Equal.equals(next, defaultTerminal)
+    ? next
+    : Struct.pick(
+        next,
+        Struct.keys(next).filter((key) => previous[key] !== next[key]),
+      )
+
 export const savePreferences = (previous: Preferences, next: Preferences) => {
   const changed = Struct.keys(Preferences.fields).filter(
     (key) => !Equal.equals(previous[key], next[key]),
@@ -293,8 +319,11 @@ export const savePreferences = (previous: Preferences, next: Preferences) => {
     (key) => !Equal.equals(previous.usage[key], next.usage[key]),
   )
 
+  const { terminal, ...changes }: Partial<Preferences> = Struct.pick(next, changed)
+
   return SavePreferences.make({
-    ...Struct.pick(next, changed),
+    ...changes,
+    ...(terminal && { terminal: terminalChanges(previous.terminal, terminal) }),
     ...(usage.length > 0 && { usage: Struct.pick(next.usage, usage) }),
   })
 }
