@@ -267,11 +267,13 @@ test('resumes a Codex transcript with its saved session and model after a restar
   expect(report.sessions).toEqual([{ source: 'Outside', count: 1, providers: ['Codex'] }])
 })
 
-test('reads a replaced transcript from its beginning, also at the same size', async () => {
+test('reads a replaced transcript from its beginning, also at the same size and modification time', async () => {
   const report = await Effect.gen(function* () {
     const { fs, transcript, index, refresh } = yield* world
 
     yield* fs.writeFileString(transcript, claudeLine('first', start + hour, 1))
+
+    yield* fs.utimes(transcript, new Date(start), new Date(start))
 
     yield* refresh
 

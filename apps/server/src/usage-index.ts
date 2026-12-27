@@ -9,7 +9,7 @@ import { PriceTable } from './usage-prices.ts'
 import { newTranscript, TranscriptState } from './usage-transcripts.ts'
 import type { UsageRecord } from './usage-transcripts.ts'
 
-const version = 2
+const version = 3
 
 const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const [current] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
@@ -49,7 +49,8 @@ const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
           path TEXT PRIMARY KEY NOT NULL,
           offset INTEGER NOT NULL,
           tail TEXT NOT NULL,
-          modified INTEGER NOT NULL,
+          identity TEXT NOT NULL,
+          changed TEXT NOT NULL,
           state TEXT NOT NULL
         ) WITHOUT ROWID
       `
@@ -89,14 +90,21 @@ export type UsageGroup = UsageOrigin &
     readonly responses: number
   }
 
-export type FileProgress = {
+export type FileVersion = { readonly identity: string; readonly changed: string }
+
+export type FileProgress = FileVersion & {
   readonly offset: number
   readonly tail: string
-  readonly modified: number
   readonly state: TranscriptState
 }
 
-export const unreadFile: FileProgress = { offset: 0, tail: '', modified: 0, state: newTranscript }
+export const unreadFile: FileProgress = {
+  offset: 0,
+  tail: '',
+  identity: '',
+  changed: '',
+  state: newTranscript,
+}
 
 const claimFiles = Effect.fnUntraced(function* (filename: string) {
   const fs = yield* FileSystem.FileSystem
@@ -165,7 +173,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
     snapshot: sql.withTransaction,
     files: Effect.map(
       sql<Omit<FileProgress, 'state'> & { readonly path: string; readonly state: string }>`
-        SELECT path, offset, tail, modified, state FROM usage_files
+        SELECT path, offset, tail, identity, changed, state FROM usage_files
       `,
       (rows) =>
         new Map(
@@ -180,16 +188,16 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
     ),
     saveFile: (
       path: string,
-      { offset, tail, modified, state }: FileProgress,
+      { offset, tail, identity, changed, state }: FileProgress,
       records: ReadonlyArray<OriginalRecord>,
     ) =>
       save(
         records,
         sql`
-          INSERT INTO usage_files (path, offset, tail, modified, state)
-          VALUES (${path}, ${offset}, ${tail}, ${modified}, ${encodeState(state)})
+          INSERT INTO usage_files (path, offset, tail, identity, changed, state)
+          VALUES (${path}, ${offset}, ${tail}, ${identity}, ${changed}, ${encodeState(state)})
           ON CONFLICT (path) DO UPDATE SET offset = excluded.offset, tail = excluded.tail,
-            modified = excluded.modified, state = excluded.state
+            identity = excluded.identity, changed = excluded.changed, state = excluded.state
         `,
       ),
     threads: Effect.map(

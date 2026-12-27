@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { Config, Effect, FileSystem, Option, Schema } from 'effect'
 
 import { unreadFile } from './usage-index.ts'
-import type { FileProgress, OriginalRecord, UsageIndex } from './usage-index.ts'
+import type { FileProgress, FileVersion, OriginalRecord, UsageIndex } from './usage-index.ts'
 import { claudeTranscript, codexTranscript } from './usage-transcripts.ts'
 import type { TranscriptFormat } from './usage-transcripts.ts'
 
@@ -86,16 +86,28 @@ const readLines = (
   return { records, state, rest: rest.length > longestLine ? Buffer.alloc(0) : rest }
 }
 
+const readVersion = (path: string) =>
+  Effect.tryPromise(() => Bun.file(path).stat()).pipe(
+    Effect.map(({ size, dev, ino, ctimeMs }) => ({
+      size,
+      version: { identity: `${dev}:${ino}`, changed: String(ctimeMs) },
+    })),
+    Effect.option,
+  )
+
 const readTranscript = Effect.fnUntraced(function* (
   path: string,
   folder: TranscriptFolder,
   saved: FileProgress,
-  modified: number,
+  version: FileVersion,
   save: UsageIndex['saveFile'],
 ) {
   const fs = yield* FileSystem.FileSystem
   const file = yield* fs.open(path)
-  const continues = (yield* tailBefore(file, saved.offset)) === saved.tail
+
+  const continues =
+    version.identity === saved.identity && (yield* tailBefore(file, saved.offset)) === saved.tail
+
   const buffer = Buffer.alloc(chunkSize)
   let { offset, state } = continues ? saved : unreadFile
   let position = offset
@@ -105,7 +117,7 @@ const readTranscript = Effect.fnUntraced(function* (
     const bytesRead = yield* file.read(buffer, { position: BigInt(position) })
 
     if (bytesRead === 0) {
-      yield* save(path, { offset, state, modified, tail: yield* tailBefore(file, offset) }, [])
+      yield* save(path, { offset, state, ...version, tail: yield* tailBefore(file, offset) }, [])
 
       return
     }
@@ -122,7 +134,7 @@ const readTranscript = Effect.fnUntraced(function* (
 
     yield* save(
       path,
-      { offset, state, modified, tail: yield* tailBefore(file, offset) },
+      { offset, state, ...version, tail: yield* tailBefore(file, offset) },
       lines.records,
     )
 
@@ -137,16 +149,25 @@ export const pendingTranscripts = Effect.fnUntraced(function* (
   const read = yield* index.files
 
   const pending = yield* Effect.forEach(folders, (folder) =>
-    Effect.map(listTranscripts(folder), (paths) =>
-      paths.flatMap((path) => {
-        const { size, lastModified } = Bun.file(path)
+    Effect.gen(function* () {
+      const paths = yield* listTranscripts(folder)
+      const found = yield* Effect.forEach(paths, readVersion, { concurrency: 16 })
+
+      return paths.flatMap((path, position) => {
+        const current = Option.getOrUndefined(found[position] ?? Option.none())
         const saved = read.get(path) ?? unreadFile
 
-        return size === saved.offset && lastModified === saved.modified
+        const unchanged =
+          current === undefined ||
+          (current.size === saved.offset &&
+            current.version.identity === saved.identity &&
+            current.version.changed === saved.changed)
+
+        return unchanged
           ? []
-          : [readTranscript(path, folder, saved, lastModified, index.saveFile)]
-      }),
-    ),
+          : [readTranscript(path, folder, saved, current.version, index.saveFile)]
+      })
+    }),
   )
 
   return pending.flat()

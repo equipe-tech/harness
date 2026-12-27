@@ -15,7 +15,7 @@ The thread history already records the tokens of every response. Claude Code and
 `UsageHistory` in the server keeps a derived index in `threads.sqlite.usage`, next to the thread database.
 
 1. A page view starts one refresh when the last one is older than 15 seconds, and waits up to one second for it. A longer refresh continues in the background while the page shows its progress.
-2. The refresh reads thread events after the last indexed sequence and transcript bytes after the last indexed offset. Each batch commits its records together with its position. A transcript whose bytes before that offset changed is read again from its start.
+2. The refresh reads thread events after the last indexed sequence and transcript bytes after the last indexed offset. Each batch commits its records together with its position. A replaced transcript, or one whose bytes before that offset changed, is read again from its start.
 3. A record keeps the time, session, project, model, speed and token counts of one response. It never keeps text from a conversation.
 4. The browser sends the start of each period slot, so days follow its time zone.
 5. Cost is an estimate at public API prices. The server downloads the LiteLLM price list at most once a day after a page view, and keeps the last list when a download fails. A model without a public price has no cost. The download runs beside the indexing, so tokens never wait for it.
