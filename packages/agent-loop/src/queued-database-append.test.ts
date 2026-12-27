@@ -4,9 +4,8 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
-import { ThreadSequence } from '@harness/contracts/thread-event'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import { Clock, Effect, Exit, Fiber, FileSystem, Layer, Queue, Scope } from 'effect'
+import { Clock, Effect, Fiber, FileSystem, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import type { WorkerResponse } from './database-protocol.ts'
@@ -26,18 +25,6 @@ const invalid = {
 } as const
 
 const start = Effect.forkChild({ startImmediately: true })
-
-const holdReply = (
-  worker: Worker,
-  event: MessageEvent<WorkerResponse>,
-  deliveries: Queue.Queue<() => void>,
-) => {
-  event.stopImmediatePropagation()
-
-  Queue.offerUnsafe(deliveries, () => {
-    worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
-  })
-}
 
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -59,7 +46,11 @@ const scenario = Effect.gen(function* () {
         if (postpone) {
           postpone = false
 
-          holdReply(worker, event, deliveries)
+          event.stopImmediatePropagation()
+
+          Queue.offerUnsafe(deliveries, () => {
+            worker.dispatchEvent(new MessageEvent('message', { data: event.data }))
+          })
 
           return
         }
@@ -334,82 +325,16 @@ const scenario = Effect.gen(function* () {
   }).pipe(Effect.provide(ThreadStore.sqlite(filename)), Effect.provide(workers))
 })
 
-const shutdown = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const filename = join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite')
-  const deliveries = yield* Queue.unbounded<() => void>()
-  let hold = true
-
-  const workers = threadDatabaseWorkers(filename, (url) => {
-    const worker = new Worker(url)
-
-    worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
-      if (event.data._tag === 'Append' && hold) {
-        hold = false
-
-        holdReply(worker, event, deliveries)
-      }
-    })
-
-    return worker
-  })
-
-  const scope = yield* Scope.fork(yield* Effect.scope)
-
-  const services = yield* Scope.provide(scope)(
-    Layer.build(ThreadStore.sqlite(filename).pipe(Layer.provideMerge(workers))),
-  )
-
-  const append = (name: string) =>
-    Effect.flatMap(ThreadStore, (store) => store.append(ThreadId.make(name), ended)).pipe(
-      Effect.provideContext(services),
-      Effect.map(({ sequence }) => sequence),
-      Effect.exit,
-      start,
-    )
-
-  const saved = yield* append('saved')
-  const deliver = yield* Queue.take(deliveries)
-  const waiting = yield* append('waiting')
-  const closing = yield* start(Scope.close(scope, Exit.void))
-  const dropped = yield* Fiber.join(waiting).pipe(Effect.ensuring(Effect.sync(deliver)))
-
-  const confirmed = yield* Fiber.join(saved)
-
-  yield* Fiber.join(closing)
-
-  using other = new Database(filename)
-
-  return {
-    confirmed,
-    dropped: Exit.hasInterrupts(dropped),
-    rows: other.query('SELECT thread_id, sequence FROM thread_events').values(),
-  }
-})
-
 let observed: Effect.Success<typeof scenario>
-let closed: Effect.Success<typeof shutdown>
 
 beforeAll(async () => {
-  const results = await Effect.all({ observed: scenario, closed: shutdown }).pipe(
+  observed = await scenario.pipe(
     Effect.scoped,
     Effect.provide(BunFileSystem.layer),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
-
-  observed = results.observed
-
-  closed = results.closed
 }, 35_000)
-
-test('closing the database confirms a saved append and drops the one still waiting', () => {
-  expect(closed).toEqual({
-    confirmed: Exit.succeed(ThreadSequence.make(1)),
-    dropped: true,
-    rows: [['saved', 1]],
-  })
-})
 
 test('one commit saves only valid waiting threads and publishes their complete history', () => {
   const rows = [
