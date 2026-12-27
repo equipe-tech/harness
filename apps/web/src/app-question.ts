@@ -56,7 +56,7 @@ export const questionArea = (
           ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
           ...(next !== undefined && { next }),
           ...(state.arrival === 'Question' && { arrived: true }),
-          ...(docked && { docked: docked.option.label }),
+          ...(docked && { docked: docked.preview }),
         },
         onEmit: {
           Edited: ({ draft }) => AppMessage.EditedAnswer({ id: thread.id, toolCallId, draft }),

@@ -1,10 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Html } from 'effect/ui/html'
 
-import type { DockedPreview, shownPreview } from '../worker-panel.ts'
+import type { DockedPreview, dockedPreview } from '../worker-panel.ts'
 import { visualPreview } from './VisualPreview.ts'
 
-export type ShownPreview = NonNullable<ReturnType<typeof shownPreview>>
+export type ShownPreview = NonNullable<ReturnType<typeof dockedPreview>>
 
 export const previewPanel = <M>(
   h: Html.H<M>,

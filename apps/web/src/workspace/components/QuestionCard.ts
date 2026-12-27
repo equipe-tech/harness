@@ -24,11 +24,13 @@ import {
   draftAnswer,
   editedDraft,
   pickedDraft,
+  proposedText,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
+import { DockedPreview } from '../worker-panel.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
-import { questionOptions, shownOption, splitsPreviews } from './QuestionOptions.ts'
+import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
 import { visualPreview } from './VisualPreview.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
@@ -88,7 +90,7 @@ const QuestionCardDef = Html.component({
     saved: Schema.optionalKey(AnswerDraft),
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
-    docked: Schema.optionalKey(Schema.String),
+    docked: Schema.optionalKey(DockedPreview),
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
@@ -106,6 +108,23 @@ const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
 type Props = typeof QuestionCardDef.props.Type
 
 type Model = typeof QuestionCardDef.model.Type
+
+const dockedOption = ({ docked }: Props, active: number) =>
+  docked?.question === active ? docked.option : undefined
+
+const changedPreview = ({ questions }: Props, { drafts, pointed }: Model, question: number) =>
+  QuestionCardEvents.ChangedPreview({
+    question,
+    option: previewAt(questions, drafts, question, pointed),
+  })
+
+const moved = <A extends { readonly emit: (event: typeof QuestionCardEvents.Type) => A }>(
+  step: A & { readonly model: Model },
+  props: Props,
+) =>
+  props.docked === undefined
+    ? kept(step)
+    : kept(step).emit(changedPreview(props, step.model, step.model.active))
 
 const redrafted = (
   { questions }: Props,
@@ -179,7 +198,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
   update: {
     PickedTab: ($, { index }) =>
       index >= 0 && index < $.props.questions.length
-        ? kept($.evolve({ active: index, pointed: null }))
+        ? moved($.evolve({ active: index, pointed: null }), $.props)
         : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
@@ -195,24 +214,21 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     PointedOption: ($, { label }) => {
       const next = $.evolve({ pointed: label })
 
-      return $.props.docked === undefined || $.props.docked === label
+      const docked = dockedOption($.props, $.model.active)
+
+      return docked === undefined || docked === label
         ? next
         : next.emit(QuestionCardEvents.ChangedPreview({ question: $.model.active, option: label }))
     },
-    ToggledPreviewPanel: ($) => {
-      const question = $.props.questions[$.model.active]
-
-      const option =
-        $.props.docked === undefined && question !== undefined
-          ? (shownOption(question, $.model.drafts[$.model.active] ?? blankDraft, $.model.pointed)
-              ?.label ?? null)
-          : null
-
-      return $.emit(QuestionCardEvents.ChangedPreview({ question: $.model.active, option }))
-    },
+    ToggledPreviewPanel: ($) =>
+      $.emit(
+        dockedOption($.props, $.model.active) === undefined
+          ? changedPreview($.props, $.model, $.model.active)
+          : QuestionCardEvents.ChangedPreview({ question: $.model.active, option: null }),
+      ),
     PressedPrimary: ($, { newInputId }) => {
       if ($.model.active < $.props.questions.length - 1) {
-        return kept($.evolve({ active: $.model.active + 1, pointed: null }))
+        return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
       }
 
       const reply = replyOf($.props, $.model)
@@ -253,6 +269,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     const { questions } = h.props
     const question = questions[model.active] ?? questions[0]
     const draft = model.drafts[model.active] ?? blankDraft
+    const docked = dockedOption(h.props, model.active)
 
     if (question === undefined) {
       return h.div.class('question-area')
@@ -270,7 +287,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         .children(
           questions.length > 1 && questionTabs(h, questions, model.drafts, model.active),
           h.div.class('question-body').children(
-            questionPrompt(h, h.props, question),
+            questionPrompt(h, h.props, question, docked !== undefined),
             hasChoices(question)
               ? [
                   questionContext(h, h.props, question, false),
@@ -279,8 +296,8 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
                     question,
                     draft,
                     sending: model.sending,
-                    pointed: h.props.docked ?? model.pointed,
-                    docked: h.props.docked !== undefined,
+                    pointed: docked ?? model.pointed,
+                    docked: docked !== undefined,
                   }),
                 ]
               : answerField(h, h.props, question, draft, model.sending),
@@ -335,7 +352,9 @@ const questionContext = (h: H, { id }: Props, question: Question, answerable: bo
     id,
     `question-${question.question}`,
     question.preview,
-    answerable ? (text) => QuestionCardMessage.EditedText({ text }) : undefined,
+    answerable
+      ? (text) => QuestionCardMessage.EditedText({ text: proposedText(question, text) })
+      : undefined,
   ).class('question-context')
 
 const previewToggle = (h: H, docked: boolean) => {
@@ -348,7 +367,7 @@ const previewToggle = (h: H, docked: boolean) => {
     .children(icon(h, 'panelRight'))
 }
 
-const questionPrompt = (h: H, props: Props, question: Question) => {
+const questionPrompt = (h: H, props: Props, question: Question, docked: boolean) => {
   const arrived = props.arrived === true
 
   const text = h.p
@@ -362,7 +381,7 @@ const questionPrompt = (h: H, props: Props, question: Question) => {
       arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
       question.field === 'MultipleChoice' &&
         h.p.class('question-hint').children('Choose any that apply'),
-      splitsPreviews(question) && previewToggle(h, props.docked !== undefined),
+      splitsPreviews(question) && previewToggle(h, docked),
     )
 }
 

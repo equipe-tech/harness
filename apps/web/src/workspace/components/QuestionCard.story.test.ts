@@ -7,6 +7,7 @@ import { Schema } from 'effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
+import { blankDraft } from '../question-draft.ts'
 import {
   AnswerThreadQuestion,
   QuestionCardEvents,
@@ -303,39 +304,51 @@ test('restores an unsent answer and retries a submission interrupted by leaving 
   })
 })
 
-const changed = (option: string | null) =>
-  QuestionCardEvents.ChangedPreview({ question: 0, option })
+const layouts: ReadonlyArray<Question> = ['Which layout?', 'Which density?'].map((question) => ({
+  question,
+  field: 'SingleChoice',
+  options: [
+    { label: 'Default', preview: `${question} default` },
+    { label: 'Tabs', preview: `${question} tabs` },
+  ],
+}))
+
+const layoutCard = (docked?: string) =>
+  Story.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions: layouts,
+    live: true,
+    ...(docked !== undefined && { docked: { toolCallId, question: 0, option: docked } }),
+  })
+
+const changed = (option: string | null, question = 0) =>
+  QuestionCardEvents.ChangedPreview({ question, option })
 
 test('opens the shown preview beside the chat and follows the pointed option', () => {
-  const previewed: ReadonlyArray<Question> = [
-    {
-      question: 'Which layout?',
-      field: 'SingleChoice',
-      options: [
-        { label: 'Side', preview: 'side' },
-        { label: 'Tabs', preview: 'tabs' },
-      ],
-    },
-  ]
-
-  const card = (docked?: string) =>
-    Story.start(QuestionCardNoDeps, {
-      id,
-      toolCallId,
-      questions: previewed,
-      live: true,
-      ...(docked !== undefined && { docked }),
-    })
-
-  const closed = card()
+  const closed = layoutCard()
 
   closed.send(QuestionCardMessage.PointedOption({ label: 'Tabs' }))
 
   closed.send(QuestionCardMessage.ToggledPreviewPanel()).emitted(changed('Tabs'))
 
-  const open = card('Side')
+  const open = layoutCard('Default')
 
   open.send(QuestionCardMessage.PointedOption({ label: 'Tabs' })).emitted(changed('Tabs'))
 
   open.send(QuestionCardMessage.ToggledPreviewPanel()).emitted(changed(null))
+})
+
+test.each([
+  ['a tab', QuestionCardMessage.PickedTab({ index: 1 })],
+  ['Skip', QuestionCardMessage.PressedPrimary({ newInputId: InputId.make('unused') })],
+])('moves the docked preview to the next question with %s', (_name, message) => {
+  const drafts = [blankDraft, blankDraft]
+
+  layoutCard('Default')
+    .send(message)
+    .emitted(
+      QuestionCardEvents.Edited({ draft: { active: 1, drafts, inputId: null, dismissed: false } }),
+      changed('Default', 1),
+    )
 })

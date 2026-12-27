@@ -42,6 +42,9 @@ export const pickedDraft = (
   }
 }
 
+export const proposedText = ({ field }: Question, text: string) =>
+  field === 'LongText' ? text.replaceAll(/\r\n?/gu, '\n') : text.replaceAll(/[\r\n]+/gu, ' ').trim()
+
 export const editedDraft = (
   question: Question,
   draft: QuestionDraft,

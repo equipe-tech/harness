@@ -281,6 +281,9 @@
   background: none;
 }
 .option-preview .figure-head {
+  margin-block-end: var(--space-2);
+}
+.option-preview[inert] .figure-head > .button {
   display: none;
 }
 .option-preview-none {

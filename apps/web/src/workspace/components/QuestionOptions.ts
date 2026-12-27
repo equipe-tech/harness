@@ -6,6 +6,7 @@ import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
+import { blankDraft } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { visualPreview } from './VisualPreview.ts'
 
@@ -34,7 +35,7 @@ const tilesPreviews = (question: Question) =>
 export const splitsPreviews = (question: Question) =>
   previewed(question) && question.previewSize !== 'Small'
 
-export const shownOption = (
+const shownOption = (
   { options }: Question,
   { choices }: QuestionDraft,
   pointed: string | null,
@@ -42,6 +43,19 @@ export const shownOption = (
   options.find(({ label }) => label === pointed) ??
   options.find(({ label }) => choices.includes(label)) ??
   options.find(({ preview }) => preview !== undefined)
+
+export const previewAt = (
+  questions: ReadonlyArray<Question>,
+  drafts: ReadonlyArray<QuestionDraft>,
+  index: number,
+  pointed: string | null,
+) => {
+  const question = questions[index]
+
+  return question !== undefined && splitsPreviews(question)
+    ? (shownOption(question, drafts[index] ?? blankDraft, pointed)?.label ?? null)
+    : null
+}
 
 const marker = <M>(h: Html.H<M>, chosen: boolean, number: number) =>
   h.span
@@ -113,7 +127,10 @@ const optionTile = <M>(
     .key(option.label)
     .class('question-tile')
     .attr('data-chosen', `${list.draft.choices.includes(option.label)}`)
-    .children(optionPreview(h, list, option), optionButton(h, messages, list, option, index))
+    .children(
+      optionPreview(h, list, option).attr('inert', ''),
+      optionButton(h, messages, list, option, index),
+    )
 
 const otherField = <M>(
   h: Html.H<M>,

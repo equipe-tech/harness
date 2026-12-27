@@ -11,7 +11,7 @@ import type { AppModel } from './app-state.ts'
 import { pickedInboxThread, pickedThread, shownThreadId } from './app-thread-navigation.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
-import { closedPanel, closedPreview } from './workspace/worker-panel.ts'
+import { closedPanel } from './workspace/worker-panel.ts'
 
 const openedInbox = ({ listView }: AppModel) => ({
   arrival: null,
@@ -80,13 +80,8 @@ const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId
 )
 
 const answeredDraft = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) =>
-  accepted
-    ? $.evolve({
-        answerDrafts: (current) =>
-          current[id]?.toolCallId === toolCallId ? Record.remove(current, id) : current,
-        workerPanel: (panel) =>
-          panel.preview?.toolCallId === toolCallId ? closedPreview(panel) : panel,
-      })
+  accepted && $.model.answerDrafts[id]?.toolCallId === toolCallId
+    ? $.evolve({ answerDrafts: (current) => Record.remove(current, id) })
     : $.model,
 )
 
@@ -138,3 +133,14 @@ export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: Thread
     Stream.make(AppMessage.SettledAnswer({ id, toolCallId, accepted: true })),
   )
 }
+
+export const expiredPreview = ({ workerPanel: { preview } }: AppModel, thread: ThreadResult) =>
+  preview !== null &&
+  AsyncResult.isSuccess(thread) &&
+  !thread.waiting &&
+  !thread.value.incomplete &&
+  thread.value.pendingQuestion?.toolCallId !== preview.toolCallId &&
+  Subscription.make(
+    `expired-preview-${preview.toolCallId}`,
+    Stream.make(AppMessage.ClosedPreview()),
+  )
