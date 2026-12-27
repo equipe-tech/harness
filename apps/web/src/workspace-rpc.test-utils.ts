@@ -28,6 +28,8 @@ type BackgroundStreams = {
   readonly log: (id: ThreadId, commandId: number) => Stream.Stream<CommandLog>
 }
 
+export const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
+
 export const interruptibleWatch = <A>(queue: Queue.Dequeue<A | null>) =>
   Stream.fromQueue(queue).pipe(
     Stream.mapEffect((value) =>

@@ -27,6 +27,7 @@ import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { PullRequestWatch } from './PullRequestWatch.ts'
+import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
   joinThreadParts,
@@ -470,6 +471,16 @@ export const workspaceWatches = (
     }),
     conversationWatches(open),
     pullRequestWatch(open),
+    Layer.succeed(TerminalWatch, {
+      list: (id) =>
+        open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(
+          Stream.retry(watchRetry),
+        ),
+      screen: (target) =>
+        open((client, headers) => client.WatchTerminal(target, { headers })).pipe(
+          Stream.retry(watchRetry),
+        ),
+    }),
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),

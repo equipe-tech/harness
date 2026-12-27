@@ -41,14 +41,12 @@ import type { Cause } from 'effect'
 import { makeAgentSubmissions, pauseFailedWait, readOnlyDelivery } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
-import type { CheckoutAccess } from './checkout-access.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
 import { makeRemoteCommands } from './remote-commands.ts'
-import type { RemoteCommands } from './remote-commands.ts'
 import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
@@ -69,6 +67,7 @@ import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
+import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
 import { residentThread } from './thread-lookup.ts'
 import { makeTitleObserver } from './thread-naming.ts'
@@ -78,18 +77,14 @@ import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
 import { verifyCheckout } from './thread-watches.ts'
-import type { WatchList } from './thread-watches.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
 export class ThreadExecution extends Context.Service<
   ThreadExecution,
   ReturnType<typeof threadAttachments> &
-    AgentDelivery & {
+    AgentDelivery &
+    EnvironmentAccess & {
       readonly changes: ThreadChanges
-      readonly background?: CommandSessions['Service']['background']
-      readonly watches?: WatchList
-      readonly remoteCommands: RemoteCommands
-      readonly checkout: CheckoutAccess
       readonly tail: (id: ThreadId) => ThreadTail | undefined
       readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
       readonly submit: (
@@ -432,6 +427,7 @@ export const threadExecutionLayer = <E>(
         checkout: environment.checkout,
         background: environment.background,
         watches: environment.watches,
+        terminals: environment.terminals,
         remoteCommands: environment.remoteCommands,
         changes,
         tail: outputs.tail,

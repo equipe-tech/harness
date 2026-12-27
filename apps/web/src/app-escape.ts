@@ -37,6 +37,7 @@ const openLayers = (model: AppModel) => [
   model.threadMenu !== null,
   model.modelMenu !== null,
   model.deletion !== null,
+  model.terminals.closing !== null,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),
   editsPullRequest(model),

@@ -13,7 +13,12 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
-import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
+import {
+  live,
+  workspaceHttp,
+  workspaceProtocol,
+  workspaceRequests,
+} from './workspace-rpc.test-utils.ts'
 import { badge, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
@@ -38,7 +43,6 @@ const requests = workspaceRequests(
 )
 
 const host = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
-const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix checks' }))
 

@@ -16,7 +16,7 @@ export const WorkerPanel = Schema.Struct({
   tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
   open: Schema.Boolean,
   worker: Schema.NullOr(ThreadId),
-  view: Schema.Literals(['Overview', ...PullRequestView.literals, 'Worker', 'Command']),
+  view: Schema.Literals(['Overview', ...PullRequestView.literals, 'Worker', 'Command', 'Terminal']),
   command: Schema.NullOr(CommandTarget),
   maximized: Schema.Boolean,
   width: Schema.Number,
@@ -83,6 +83,8 @@ export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
   command: null,
   view: panel.view === 'Command' ? 'Overview' : panel.view,
 })
+
+export const showsTerminals = ({ open, view }: WorkerPanel) => open && view === 'Terminal'
 
 export const coversCoordinator = ({ open, maximized }: WorkerPanel, overlaid: boolean) =>
   open && (maximized || overlaid)

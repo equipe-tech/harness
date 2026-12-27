@@ -64,6 +64,7 @@ import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
+import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from './app-terminals.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
@@ -334,6 +335,7 @@ export const AppNoDeps = AppDef.make({
     ...pullRequestActionUpdates,
     ...pullRequestAgentUpdates,
     ...pullRequestPageUpdates,
+    ...terminalUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({
@@ -445,6 +447,9 @@ export const App = AppNoDeps.pipe(
       WatchWorkspace.layer,
       ChangeThreadGroup.layer,
       DeleteBackgroundCommand.layer,
+      OpenTerminal.layer,
+      CloseTerminal.layer,
+      RestartTerminal.layer,
       GetInboxPreviews.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,
