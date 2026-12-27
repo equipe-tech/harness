@@ -13,7 +13,7 @@ import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
-import { retryWait, runActivity } from '../run-activity.ts'
+import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, waitText } from '../thread-summary.ts'
@@ -28,7 +28,7 @@ import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
-import { RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -242,6 +242,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay
   WorkingLine(h, {
     key: `working-${thread.id}`,
     props: {
+      mark: runActivityMark(thread),
       activity: waitText(thread) ?? runActivity(thread),
       retryAt: isRunning(thread) ? retryWait(thread) : null,
       startedAt: isRunning(thread) ? thread.runStartedAt : null,
@@ -440,7 +441,7 @@ export const conversation = <M>(
     key: thread.id,
     view: ({ folds: { choices, limit } }) => {
       const pages = conversationPages(thread, workDisplay, choices, limit)
-      const through = shownFolds(pages).folds?.at(-1)?.through ?? 0
+      const through = foldedThrough(pages)
 
       const content = contentView(
         h,

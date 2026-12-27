@@ -3,7 +3,7 @@ import { Function } from 'effect'
 
 import type { WorkDisplay } from '../settings/preferences.ts'
 import { foldRuns, isExpanded, unfolded } from './run-folds.ts'
-import type { RunBlock, RunFold, RunFoldChoices, RunFoldLimit } from './run-folds.ts'
+import type { ReadingLimit, RunBlock, RunFold, RunFoldChoices, RunFoldLimit } from './run-folds.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
 
@@ -79,13 +79,13 @@ const paginate = (
   timeline: ThreadDetail['timeline'],
   mode: 'Coordinator' | 'Worker' | 'Zen',
   display: WorkDisplay,
-  limit: RunFoldLimit | undefined,
+  limit: ReadingLimit | undefined,
   question: Pick<ThreadDetail, 'pendingQuestion'> = {},
 ) => {
   const transcript = mode === 'Zen' ? zenTranscript(timeline) : timeline
   const { lead, turns } = turnsOf(transcript)
   const shownSteps = mode === 'Worker' ? allSteps : visibleSteps
-  const runs = limit !== undefined && turns.length === 0 ? [lead] : turns
+  const runs = limit?.live === true && turns.length === 0 ? [lead] : turns
   const blocksOf = mode === 'Zen' ? unfolded : foldRuns(runs, shownSteps, limit)
   const latest = turns.pop()
 
@@ -197,13 +197,13 @@ const paginate = (
 const cachedPages = (
   mode: Parameters<typeof paginate>[1],
   display: WorkDisplay,
-  limit?: RunFoldLimit,
+  limit?: ReadingLimit,
 ) =>
   Function.memoize((timeline: ThreadDetail['timeline']) =>
     Function.memoize(paginate(timeline, mode, display, limit)),
   )
 
-const cachedDisplay = (display: WorkDisplay, limit?: RunFoldLimit) => ({
+const cachedDisplay = (display: WorkDisplay, limit?: ReadingLimit) => ({
   coordinator: cachedPages('Coordinator', display, limit),
   worker: cachedPages('Worker', display, limit),
 })
@@ -214,10 +214,18 @@ const displayPages = {
   Full: cachedDisplay('Full'),
 }
 
-const livePages = Function.memoize((limit: RunFoldLimit) => ({
-  Summary: cachedDisplay('Summary', limit),
-  Recent: cachedDisplay('Recent', limit),
-  Full: displayPages.Full,
+const pausedPages = Function.memoize(({ through }: RunFoldLimit) => ({
+  Summary: cachedDisplay('Summary', { through, live: false }),
+  Recent: cachedDisplay('Recent', { through, live: false }),
+  Full: cachedDisplay('Full', { through, live: false }),
+}))
+
+const settledPages = (limit: RunFoldLimit | null) =>
+  limit === null ? displayPages : pausedPages(limit)
+
+const livePages = Function.memoize(({ through }: RunFoldLimit) => ({
+  Summary: cachedDisplay('Summary', { through, live: true }),
+  Recent: cachedDisplay('Recent', { through, live: true }),
 }))
 
 const zenPages = cachedPages('Zen', 'Zen')
@@ -235,7 +243,10 @@ export const conversationPages = (
   }
 
   const live = thread.status === 'Running' || thread.status === 'Waiting'
-  const pages = (live ? livePages(limit ?? noLimit) : displayPages)[display]
+
+  const pages =
+    live && display !== 'Full' ? livePages(limit ?? noLimit)[display] : settledPages(limit)[display]
+
   const byTimeline = thread.coordinator === undefined ? pages.coordinator : pages.worker
 
   return byTimeline(thread.timeline)(choices)

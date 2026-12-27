@@ -182,6 +182,7 @@ export const appUsage = (h: H, state: AppModel, surface: typeof UsagePage.props.
     props: {
       now: state.sidebarNow,
       surface,
+      view: state.usageView,
       sidebarVisible:
         !(state.overlaidPanel && state.workerPanel.open) &&
         (state.overlaidSidebar ? state.panelOpen : !state.rail.collapsed),
@@ -190,6 +191,7 @@ export const appUsage = (h: H, state: AppModel, surface: typeof UsagePage.props.
     },
     onEmit: {
       RequestedDialog: ({ open }) => AppMessage.ChangedUsageDialog({ open }),
+      RequestedView: ({ view }) => AppMessage.PickedUsageView({ view }),
       RequestedUsage: ({ usage }) => changedPreferences({ ...state.preferences, usage }),
     },
   })

@@ -22,6 +22,7 @@ import { NotificationPreferences, Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
+import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
@@ -230,6 +231,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSettingsArea: { area: SettingsArea },
   ClosedSettings: {},
   ChangedUsageDialog: { open: Schema.Boolean },
+  PickedUsageView: { view: UsageView },
   ChangedPreferences: { preferences: Preferences },
   ChangedSystemDark: { dark: Schema.Boolean },
   SyncedNotifications: { notifications: NotificationPreferences },
@@ -342,6 +344,7 @@ export const AppModel = Schema.Struct({
   pendingAttentionSaves: Schema.Natural,
   preferencesSaved: Schema.Boolean,
   usageDialogOpen: Schema.Boolean,
+  usageView: UsageView,
   focused: Schema.Boolean,
   visible: Schema.Boolean,
   openAlerts: Schema.Array(OpenAlert),
@@ -452,6 +455,7 @@ export const initialModel = (
   pendingAttentionSaves: 0,
   preferencesSaved: true,
   usageDialogOpen: false,
+  usageView: 'Tokens',
   focused: true,
   visible: true,
   openAlerts: [],

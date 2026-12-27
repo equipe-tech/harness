@@ -49,6 +49,7 @@ test('Providers raises an incompatible CLI above the cards and keeps the connect
 test('Usage keeps provider issues visible with no accounts and details out of the sidebar', () => {
   const props = {
     surface: 'Settings',
+    view: 'Limits',
     sidebarVisible: true,
     preferences: defaultUsage,
     saved: true,

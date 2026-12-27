@@ -11,7 +11,7 @@ export const segments = <V extends string, M>(
   const Group = makeRadioGroup({ value: options })
   const items = options.literals.map((value) => ({ value }))
 
-  return (h: Html.H<M>, selected: V) =>
+  return (h: Html.H<M>, selected: V, names?: Partial<Record<V, string>>) =>
     Group(h, {
       key: label,
       props: { value: selected, items },
@@ -24,7 +24,7 @@ export const segments = <V extends string, M>(
                 element: h.button.key(value).attr('type', 'button').class('segmented-item'),
                 value,
               })
-              .children(Str.capitalize(value)),
+              .children(names?.[value] ?? Str.capitalize(value)),
           ),
         ),
     })

@@ -269,6 +269,7 @@ export const diffView = <M>(h: Html.H<M>, view: DiffView<M>, actions: DiffAction
             {
               folders: page.folders,
               current: page.file,
+              checkedOut: view.agent,
               viewed: (file) => viewedFile(view, file),
               conversations,
             },

@@ -6,9 +6,10 @@ import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
-import type { IconName } from '#components/Icon'
 import { ReturnFocus } from '#components/ReturnFocus'
 import { threadStatus } from '#components/ThreadStatus'
+import { workMark } from '#components/WorkMark'
+import type { WorkMarkName } from '#components/WorkMark'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
 import { standaloneTool } from '../conversation-pages.ts'
@@ -21,33 +22,10 @@ const Work = ThreadDetail.fields.timeline.value.cases.Work
 
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
-const toolIcons: Record<Tool['kind'], IconName> = {
-  Command: 'terminal',
-  CommandSession: 'terminal',
-  Read: 'file',
-  Edit: 'pen',
-  Search: 'search',
-  Files: 'folder',
-  Recall: 'history',
-  BranchRename: 'branch',
-  Script: 'script',
-  Question: 'question',
-  Task: 'delegate',
-  WorkerMessage: 'delegate',
-  Other: 'tool',
-}
-
 const prose = new Set<Tool['kind']>(['Question', 'Task', 'WorkerMessage'])
 
-const glyph = <M>(h: Html.H<M>, kind: Tool['kind'], status: Tool['status']) => {
-  switch (status) {
-    case 'Running':
-    case 'Waiting':
-      return threadStatus(h, status)
-    default:
-      return icon(h, toolIcons[kind])
-  }
-}
+const glyph = <M>(h: Html.H<M>, kind: Tool['kind'], status: Tool['status']) =>
+  status === 'Waiting' ? threadStatus(h, status) : workMark(h, kind, status === 'Running')
 
 const changeCounts = <M>(h: Html.H<M>, { added, removed }: NonNullable<Tool['changes']>) =>
   h.span
@@ -90,11 +68,17 @@ const toolRow = <M>(h: Html.H<M>, step: Tool, { active, worker }: typeof WorkBlo
     )
 }
 
-const noteRow = <M>(h: Html.H<M>, sequence: number, name: IconName, text: string, target = '') =>
+const noteRow = <M>(
+  h: Html.H<M>,
+  sequence: number,
+  name: WorkMarkName,
+  text: string,
+  target = '',
+) =>
   h.li
     .key(String(sequence))
     .class('step')
-    .children(h.span.class('step-glyph').children(icon(h, name)), stepLabel(h, text, target))
+    .children(h.span.class('step-glyph').children(workMark(h, name)), stepLabel(h, text, target))
 
 const stepRow = <M>(h: Html.H<M>, step: WorkStep, props: typeof WorkBlockProps.Type) => {
   switch (step._tag) {
@@ -105,7 +89,7 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, props: typeof WorkBlockProps.T
         .key(String(step.sequence))
         .class('step')
         .children(
-          h.span.class('step-glyph').children(icon(h, 'question')),
+          h.span.class('step-glyph').children(workMark(h, 'Question')),
           stepLabel(h, 'A worker asked', step.text, true),
         )
     case 'Thought':
@@ -114,11 +98,11 @@ const stepRow = <M>(h: Html.H<M>, step: WorkStep, props: typeof WorkBlockProps.T
         props: { text: step.text },
       })
     case 'Retry':
-      return noteRow(h, step.sequence, 'retry', retryText(step))
+      return noteRow(h, step.sequence, 'Retry', retryText(step))
     case 'Compaction':
-      return noteRow(h, step.sequence, 'compact', 'Compacted the history')
+      return noteRow(h, step.sequence, 'Compaction', 'Compacted the history')
     case 'Instructions':
-      return noteRow(h, step.sequence, 'file', 'Loaded instructions', step.paths.join(', '))
+      return noteRow(h, step.sequence, 'Instructions', 'Loaded instructions', step.paths.join(', '))
   }
 }
 

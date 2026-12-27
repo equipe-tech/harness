@@ -187,7 +187,7 @@ const opened = AppDef.update('OpenedAlert', ($, message) => {
   }
 
   if (key.startsWith('quota:')) {
-    return $.evolve({ ...openedSettings($.model), settings: 'Usage' }).run(
+    return $.evolve({ ...openedSettings($.model), settings: 'Usage', usageView: 'Limits' }).run(
       CloseQuota.make({ key }).pipe(Command.asNoop),
     )
   }
@@ -233,9 +233,10 @@ const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted 
     return $.model
   }
 
-  const viewingUsage = $.model.settings === 'Usage' || $.model.usageDialogOpen
+  const { settings, usageView, usageDialogOpen } = $.model
+  const viewingLimits = usageDialogOpen || (settings === 'Usage' && usageView === 'Limits')
 
-  if (channel === 'Sound' || (channel === 'Toast' && viewingUsage)) {
+  if (channel === 'Sound' || (channel === 'Toast' && viewingLimits)) {
     return $.model
   }
 
@@ -245,9 +246,7 @@ const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted 
 
   return $.run(
     AnnounceQuota.make({ tag, body, channel }).pipe(
-      Command.map((clicked) =>
-        clicked ? AppMessage.PickedSettingsArea({ area: 'Usage' }) : Component.noop,
-      ),
+      Command.map((clicked) => (clicked ? AppMessage.OpenedAlert({ key: tag }) : Component.noop)),
     ),
   )
 })

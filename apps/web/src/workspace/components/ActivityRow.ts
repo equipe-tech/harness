@@ -6,6 +6,9 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
+import { draggedReference } from '../reference-drag.ts'
+import type { DraggedReference } from '../reference-drag.ts'
+
 type Row<M> = {
   readonly status: ThreadSummary['status']
   readonly title: string
@@ -16,6 +19,7 @@ type Row<M> = {
   readonly description?: string
   readonly hint?: string | undefined
   readonly identity?: View.Input<M> | undefined
+  readonly drag?: DraggedReference | undefined
 }
 
 export const activityRow = <M>(h: Html.H<M>, row: Row<M>) =>
@@ -23,6 +27,7 @@ export const activityRow = <M>(h: Html.H<M>, row: Row<M>) =>
     .class('worker-row')
     .attrs({
       type: 'button',
+      ...(row.drag && draggedReference(row.drag)),
       title: row.hint ?? row.description ?? row.title,
       'data-status': row.status,
       'aria-current': row.current ? 'true' : undefined,

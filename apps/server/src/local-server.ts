@@ -73,6 +73,8 @@ import { automaticThreadTitle } from './thread-naming.ts'
 import type { NameSuggestion } from './thread-naming.ts'
 import { ThreadOrganization, threadOrganizationLayer } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
+import { UsageHistory } from './usage-history.ts'
+import { transcriptFolders } from './usage-transcript-files.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -346,6 +348,10 @@ const serve = Effect.fnUntraced(function* (
         BunServices.layer,
       ]),
     ),
+    usageHistory: UsageHistory.layer({
+      database,
+      folders: yield* transcriptFolders(homedir()),
+    }).pipe(Layer.provide([FetchHttpClient.layer, BunServices.layer])),
     projects: ProjectCreation.layer.pipe(Layer.provide([folders, BunServices.layer])),
     socket,
   })

@@ -49,14 +49,22 @@ export const readPrivateFile = (path: string) =>
     return Option.getOrElse(bytes, () => new Uint8Array())
   }).pipe(Effect.scoped)
 
+const openAppend = Effect.fnUntraced(function* (path: string) {
+  const file = yield* openPrivate(path, { flag: 'a', mode: 0o600 })
+  const info = yield* file.stat
+
+  if (info.type !== 'File' || !isPrivate(info)) {
+    return yield* new UntrustedServerFile({ path })
+  }
+
+  return file
+})
+
+export const claimPrivateFile = (path: string) =>
+  openAppend(path).pipe(Effect.asVoid, Effect.scoped)
+
 export const appendPrivateFile = (path: string, text: string) =>
-  Effect.gen(function* () {
-    const file = yield* openPrivate(path, { flag: 'a', mode: 0o600 })
-    const info = yield* file.stat
-
-    if (info.type !== 'File' || !isPrivate(info)) {
-      return yield* new UntrustedServerFile({ path })
-    }
-
-    yield* file.writeAll(new TextEncoder().encode(text))
-  }).pipe(Effect.scoped)
+  openAppend(path).pipe(
+    Effect.flatMap((file) => file.writeAll(new TextEncoder().encode(text))),
+    Effect.scoped,
+  )

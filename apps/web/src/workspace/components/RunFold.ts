@@ -100,6 +100,7 @@ const RunFoldRowProps = Schema.Struct({
   title: Schema.String,
   detail: Schema.UndefinedOr(Schema.String),
   display: WorkDisplay,
+  reply: Schema.optionalKey(Schema.Literal(true)),
 })
 
 const RunFoldRowMessage = UiSchema.TaggedEnum({ ClickedRunFold: {} })
@@ -123,35 +124,36 @@ const RunFoldRow = Html.component({
     },
   },
   view: (h) => {
-    const { sequence, expanded, title, detail } = h.props
+    const { sequence, expanded, title, detail, reply } = h.props
 
     return h.button
       .key(`fold-${sequence}`)
-      .class('run-fold')
+      .class('run-fold', reply && 'run-fold-reply')
       .attrs({ type: 'button', 'aria-expanded': `${expanded}`, 'data-fold': String(sequence) })
       .on('click', RunFoldRowMessage.ClickedRunFold())
       .children(
         h.span
           .class('work-disclosure')
           .children(icon(h, expanded ? 'chevronDown' : 'chevronRight')),
-        h.span
-          .class('run-fold-label')
-          .children(
-            h.span.children(title),
-            detail !== undefined && h.span.class('run-fold-detail').children(`· ${detail}`),
-          ),
+        h.span.class('run-fold-label').children(
+          h.span
+            .class('run-fold-title')
+            .attr('title', reply && title)
+            .children(title),
+          detail !== undefined && h.span.class('run-fold-detail').children(`· ${detail}`),
+        ),
       )
   },
 })
 
 export const runFoldRow = <M>(
   h: Html.H<M>,
-  { sequence, expanded, title, detail }: RunFold,
+  { sequence, expanded, title, detail, reply }: RunFold,
   display: WorkDisplay,
 ) =>
   RunFoldRow(h, {
     key: `fold-${sequence}`,
-    props: { sequence, expanded, title, detail, display },
+    props: { sequence, expanded, title, detail, display, ...(reply && { reply }) },
   })
 
 export const RunFoldStates = Schema.Array(
@@ -179,6 +181,19 @@ const foldsOf = Function.memoize(({ items }: Pages['history']) =>
     ),
   ),
 )
+
+const furthestFold = Function.memoize(({ items }: Pages['history']) =>
+  items
+    .flatMap(({ rows }) => rows)
+    .reduce(
+      (furthest, row) =>
+        row._tag === 'RunFold' ? Math.max(furthest, row.replacedBy ?? row.through) : furthest,
+      0,
+    ),
+)
+
+export const foldedThrough = ({ history, latest }: Pages) =>
+  Math.max(furthestFold(history), furthestFold(latest))
 
 export const shownFolds = ({ history, latest }: Pages) => {
   const folds = [...foldsOf(history), ...foldsOf(latest)]

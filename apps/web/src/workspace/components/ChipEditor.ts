@@ -18,9 +18,10 @@ import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
 import { groupIcon } from '../mention-catalog.ts'
 import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
+import { attachReferenceDrag, droppedReference } from '../reference-drag.ts'
 import { copiedText, pastedEdit } from '../reference-text.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
-import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
+import { mentionChipClass, mentionThumbnailClass, referenceKinds } from './MentionChip.ts'
 
 const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
   toEquivalence: () => sameMessage,
@@ -74,6 +75,8 @@ const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
     const face = chipFace(field, target, label)
 
     chip.className = mentionChipClass
+
+    chip.dataset['reference'] = referenceKinds[target._tag]
 
     name.textContent = face.name
 
@@ -129,6 +132,8 @@ export const ChipEditor = Mount.makeStream(
       ? Stream.never
       : Stream.callback<FieldChange>((queue) => {
           let extra = unchipped ?? 0
+          let editable = !readOnly
+          const zone = node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node
 
           const publish = (detail: FieldChange) => {
             const event = new CustomEvent('field-change', { detail, cancelable: true })
@@ -146,7 +151,7 @@ export const ChipEditor = Mount.makeStream(
                   value,
                   { readOnly, acceptsFiles: acceptsImages, historyScope },
                   {
-                    zone: node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node,
+                    zone,
                     same: sameMessage,
                     chips: chipNodes(node),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
@@ -176,6 +181,20 @@ export const ChipEditor = Mount.makeStream(
             )
 
             yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                attachReferenceDrag({
+                  zone,
+                  accepts: () => editable,
+                  dropped: (reference) =>
+                    field.insert((message, at) =>
+                      droppedReference(message, at, reference, node.mentionScope),
+                    ),
+                }),
+              ),
+              (detach) => Effect.sync(detach),
+            )
+
+            yield* Effect.acquireRelease(
               Effect.sync(() => attachComposerWrap(node)),
               (detach) => Effect.sync(detach),
             )
@@ -183,6 +202,8 @@ export const ChipEditor = Mount.makeStream(
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 extra = next.unchipped ?? 0
+
+                editable = !next.readOnly
 
                 field.receive(next.value, {
                   readOnly: next.readOnly,

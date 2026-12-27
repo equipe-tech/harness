@@ -10,6 +10,7 @@ import { dialogFrame } from '#components/DialogFrame'
 
 import { GetThreadAttachment } from '../../queries/GetThreadAttachment.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { imageMosaic } from './ImageMosaic.ts'
 import { mentionChip, mentionThumbnail } from './MentionChip.ts'
 import { PreviewImage } from './PreviewImage.ts'
 
@@ -53,6 +54,7 @@ const thumbnail = (
       type: 'button',
       'aria-label': `Enlarge ${attachment.name}`,
       'aria-busy': `${load === undefined}`,
+      'data-image-wait': '',
     })
     .disabled(load === undefined)
     .on('click', SentImagesMessage.ClickedImage({ attachmentId }))
@@ -63,6 +65,7 @@ const thumbnail = (
           .on('load', SentImagesMessage.LoadedImage({ occurrence }))
           .on('error', SentImagesMessage.FailedImage({ occurrence }))
           .onMount(PreviewImage({ file: blob })),
+      imageMosaic(h),
     )
 }
 
@@ -161,6 +164,7 @@ export const SentImageMentionNoDeps = Html.component({
   view: (h, { failed }) =>
     mentionChip(
       h,
+      'file',
       mentionThumbnail(
         h,
         failed ? undefined : loaded(h.queries.image),

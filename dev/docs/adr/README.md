@@ -132,6 +132,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0125](0125-place-threads-by-dragging-them.md) | Place threads by dragging them | Accepted |
 | [0126](0126-show-previews-in-questions-and-figures-in-replies.md) | Show previews in questions and figures in replies | Accepted |
 | [0127](0127-reserve-github-quota-for-the-user.md) | Reserve GitHub quota for the user | Accepted |
+| [0128](0128-index-usage-from-histories-in-a-separate-file.md) | Index usage from histories in a separate file | Accepted |
 
 ## When to write an ADR
 

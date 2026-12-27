@@ -51,12 +51,15 @@ export const threadMention = <M>(
     props: { id },
     view: ({ from, target }) => {
       if (!pick || from === undefined || !target?.reachable) {
-        return mentionChip(h, icon(h, 'thought'), label, target?.title)
+        return mentionChip(h, 'conversation', icon(h, 'thought'), label, target?.title)
       }
 
       return threadAnchor(h, id, pick({ id, from }))
         .class(mentionChipClass)
-        .attr('title', `${target.title} · ${threadStatusLabel[target.status]}`)
+        .attrs({
+          title: `${target.title} · ${threadStatusLabel[target.status]}`,
+          'data-reference': 'conversation',
+        })
         .children(threadStatus(h, target.status), h.span.children(label))
     },
   })
@@ -65,5 +68,5 @@ export const groupMention = <M>(h: Html.H<M>, key: string, id: string, label: st
   GroupMention(h, {
     key,
     props: { id },
-    view: ({ glyph }) => mentionChip(h, icon(h, glyph ?? 'folder'), label),
+    view: ({ glyph }) => mentionChip(h, 'conversation', icon(h, glyph ?? 'folder'), label),
   })

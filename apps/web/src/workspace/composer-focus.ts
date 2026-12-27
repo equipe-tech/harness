@@ -1,4 +1,4 @@
-import type { FocusCaret } from './chip-field.ts'
+import type { FocusCaret } from './chip-field-options.ts'
 
 export type FocusSpot = 'Hidden' | 'Composer' | 'Arrival' | 'Free' | 'Control' | 'Field' | 'Overlay'
 

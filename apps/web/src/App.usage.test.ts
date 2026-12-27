@@ -40,6 +40,25 @@ test('suppresses foreground quota notices while the sidebar Usage dialog is open
     .expectExact(AnnounceQuota.make({ ...quota, channel: 'Toast' }))
 })
 
+test('shows a quota toast over the Tokens view and only suppresses it over Limits', () => {
+  const quota = { tag: 'quota:weekly', body: '90% used' }
+  const notice = AppMessage.ObservedQuota(quota)
+
+  Story.start(AppNoDeps, {
+    selected: null,
+    initialPreferences: { ...defaultPreferences, inAppNotifications: true },
+  })
+    .loaded('workspace', { threads: [], preview: false })
+    .keepPending('projects')
+    .send(AppMessage.PickedSettingsArea({ area: 'Usage' }))
+    .send(AppMessage.PickedUsageView({ view: 'Limits' }))
+    .subscription('quota-observations', notice)
+    .expectNone()
+    .send(AppMessage.PickedUsageView({ view: 'Tokens' }))
+    .subscription('quota-observations', notice)
+    .expectExact(AnnounceQuota.make({ ...quota, channel: 'Toast' }))
+})
+
 test('only a visible pause for the same provider, account, window and reset replaces a quota toast', () => {
   const id = ThreadId.make('paused')
 

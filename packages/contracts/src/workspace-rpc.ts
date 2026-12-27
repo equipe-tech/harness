@@ -62,6 +62,7 @@ import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
+import { UsageReport, UsageRequest } from './usage-report.ts'
 import { terminalLiveRpcs, terminalRpcs } from './user-terminal.ts'
 import { workerLimitRpcs } from './worker-limit.ts'
 import { WorkerProfile } from './worker-profile.ts'
@@ -359,6 +360,11 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('GetProviderUsage', {
     payload: Schema.UndefinedOr(Schema.Struct({ force: Schema.Boolean })),
     success: ProviderUsage,
+    error: WorkspaceError,
+  }),
+  Rpc.make('GetUsageReport', {
+    payload: UsageRequest,
+    success: UsageReport,
     error: WorkspaceError,
   }),
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
