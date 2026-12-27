@@ -8,6 +8,7 @@ import { ThreadSequence } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Exit, Fiber, FileSystem, Layer, Scope } from 'effect'
 
 import type { WorkerResponse } from './database-protocol.ts'
+import { makeQueuedAppend } from './queued-database-append.ts'
 import { threadDatabaseWorkers } from './thread-database.ts'
 import { ThreadStore } from './thread-store.ts'
 
@@ -90,3 +91,41 @@ test('closing the database confirms a saved append and drops the one still waiti
     rows: [['saved', 1]],
   })
 })
+
+test('a writer released during an earlier shutdown finalizer cannot dispatch a queued append', () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope)
+    const available = Deferred.makeUnsafe<void>()
+    let writes = 0
+
+    const writer = {
+      append: () =>
+        Effect.sync(() => {
+          writes++
+
+          return [
+            {
+              _tag: 'Committed' as const,
+              receipts: [{ sequence: ThreadSequence.make(1), recordedAt: 1 }],
+            },
+          ]
+        }),
+    }
+
+    const queue = makeQueuedAppend(Effect.as(Deferred.await(available), writer), scope, undefined)
+
+    const waiting = yield* start(
+      queue.append({ threadId: ThreadId.make('waiting'), events: [ended] }),
+    )
+
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.andThen(Deferred.succeed(available, undefined), Fiber.await(waiting)),
+    )
+
+    yield* Scope.close(scope, Exit.void)
+
+    expect(writes).toBe(0)
+
+    expect(Exit.hasInterrupts(yield* Fiber.await(waiting))).toBe(true)
+  }).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.runPromise))

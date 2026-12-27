@@ -40,6 +40,10 @@ export const makeQueuedCheckout = <Worker, Member extends object, A>(
     Effect.suspend(() => {
       close(queue, group)
 
+      if (writer && scope.state._tag === 'Closed') {
+        return Effect.interrupt
+      }
+
       group.dispatched = true
 
       return group.waiting.size === 0
