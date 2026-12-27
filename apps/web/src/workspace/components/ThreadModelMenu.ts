@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { Quota, quotaAppliesToModel } from '@harness/contracts/provider-quota'
+import { claudeModelFamily, Quota } from '@harness/contracts/provider-quota'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
@@ -29,18 +29,18 @@ export type SettingsFailure = typeof SettingsFailure.Type
 const SettingsField = Schema.Literals(['model', 'thinking', 'speed', 'account'])
 
 const metersFor = (
-  { meters, provider, account }: ThreadDetail,
+  { meters, provider, account, model }: ThreadDetail,
   next: Pick<ThreadDetail, 'provider' | 'model'> & { readonly account: string | null | undefined },
 ) => {
   if (meters?.quota === undefined) {
     return meters
   }
 
-  const { quota, ...rest } = meters
+  const { quota: _quota, ...rest } = meters
 
   return next.provider === provider &&
     (next.account ?? undefined) === account &&
-    quotaAppliesToModel(quota.window, next.model)
+    claudeModelFamily(next.model) === claudeModelFamily(model)
     ? meters
     : rest
 }

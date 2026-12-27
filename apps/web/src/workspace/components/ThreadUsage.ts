@@ -155,7 +155,7 @@ const ThreadUsage = Html.component({
 export const threadUsage = <M>(h: Html.H<M>, thread: ThreadDetail) => {
   const { id, meters, runUsage } = thread
 
-  if (meters?.context === undefined && runUsage === undefined) {
+  if (meters?.context === undefined && meters?.quota === undefined && runUsage === undefined) {
     return undefined
   }
 

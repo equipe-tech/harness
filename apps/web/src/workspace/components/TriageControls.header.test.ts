@@ -15,9 +15,10 @@ test('keeps the pull request, context, options and workers on the title row of a
     const box = (name) => document.querySelector('.sheet-header ' + name).getBoundingClientRect()
     const titled = ['h1', '.title-pull-request', '.thread-usage', '.thread-options', '.toggle-workers']
     const { top, right } = box('.triage')
+    const middle = (name) => box(name).top + box(name).height / 2
 
     return {
-      titled: titled.map((name) => box(name).bottom <= top),
+      titled: titled.map((name) => Math.abs(middle(name) - middle('h1')) <= 1 && box(name).bottom <= top),
       inside: right <= innerWidth,
     }
   })()`)

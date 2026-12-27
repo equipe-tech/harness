@@ -48,6 +48,21 @@ test('opens saved run usage from the title bar without context or quota meters',
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
+test('opens the quota period and reset when quota is the only reading', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Header, {
+      ...saved,
+      meters: {
+        quota: { window: 'seven_day', usedPercent: 61, observedAt: 1, resetsAt: 4_102_444_800_000 },
+      },
+    })
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Usage' }))
+
+    yield* play.expect(Locator.text('61% used')).toExist()
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
 test('shows measured latency without implying the provider reported zero tokens', async () => {
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Header, { ...saved, runUsage: { timeToFirstTokenMs: 355 } })
