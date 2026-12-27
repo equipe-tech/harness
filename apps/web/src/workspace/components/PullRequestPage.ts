@@ -1,10 +1,11 @@
 import type { PullRequest } from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 
-import { stateIcons, stateNames } from '../pull-request-label.ts'
+import { stateMark } from '../pull-request-label.ts'
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
 import { age } from '../pull-request-verdict.ts'
 import { ClippedContent } from './ClippedContent.ts'
@@ -18,11 +19,11 @@ import { pullRequestTitle } from './PullRequestMark.ts'
 import { mergePanel } from './PullRequestMerge.ts'
 import { reviewsBlock } from './PullRequestReviews.ts'
 
-const stateChip = <M>(h: Html.H<M>, { state }: PullRequest) =>
-  h.span
-    .class('page-state')
-    .attr('data-state', state)
-    .children(icon(h, stateIcons[state]), stateNames[state])
+const stateChip = <M>(h: Html.H<M>, pullRequest: PullRequest) => {
+  const { icon: name, tone, text } = stateMark(pullRequest.state, pullRequestStatus(pullRequest))
+
+  return h.span.class('page-state').attr('data-tone', tone).children(icon(h, name), text)
+}
 
 const branchName = <M>(h: Html.H<M>, name: string) =>
   h.span.class('page-branch truncate').attr('title', name).children(name)
@@ -180,8 +181,7 @@ export const missingPullRequest = <M>(
     .class('page-missing')
     .children(
       h.div
-        .class('page-verdict')
-        .attr('data-tone', 'Quiet')
+        .class('page-verdict-text')
         .children(
           h.strong.children(title),
           note !== '' && h.span.class('page-verdict-note').children(note),

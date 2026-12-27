@@ -22,6 +22,8 @@ export type PullRequestActions<M> = {
   readonly submittedLink: M
   readonly cancelledLink: M
   readonly retried: M
+  readonly toggledOthers: M
+  readonly focusedOther: (key: string) => M
   readonly openedConnections: M
 }
 
@@ -37,6 +39,8 @@ export type PullRequestView = {
   readonly live: boolean
   readonly archived: boolean
   readonly archiving: boolean
+  readonly expanded: boolean
+  readonly focusedRow: string | null
 }
 
 export const requestFor = (view: PullRequestView, key: string, kind: PullRequestRequest['kind']) =>

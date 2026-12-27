@@ -5,7 +5,7 @@ import { fingerprint } from './instrument.ts'
 
 export const boundaries = {
   'packages/agent-loop/src/queued-database-append.ts':
-    '6594602e56cfd0c212f98bf5f3bfe60f91c80ab00ebcffc9374cd6df51b038cf',
+    '26020de0536db103ba86860bd29fa741a01fa42c9e74bafc56c8ad5e51b47796',
   'packages/agent-loop/src/database-protocol.ts':
     '41b67fe421ea78d9a87d35a812bc84c415c35ed0541ae653d597b34e9ce8b900',
   'packages/agent-loop/src/database-statements.ts':

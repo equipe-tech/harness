@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { ThreadId } from '@harness/contracts/ids'
 import type { CheckoutChanges, PullRequestStack } from '@harness/contracts/pull-request'
 
-import { actionLabel, pullRequestAction, secondaryActions } from './pull-request-action.ts'
+import { actionLabel, fixAction, menuActions, pullRequestAction } from './pull-request-action.ts'
 import type { ActionScope } from './pull-request-action.ts'
 import { layer, linked } from './pull-request.test-utils.ts'
 
@@ -201,7 +201,9 @@ test('never aims an agent action at the checkout for the pull request of another
 
   const offered = { ...of(other), changes: dirty }
 
-  expect([pullRequestAction(offered), ...secondaryActions(offered)].map(actionLabel)).toEqual([
+  expect(fixAction(offered)).toBeUndefined()
+
+  expect(menuActions(offered).map(actionLabel)).toEqual([
     'Create pull request',
     'Open #236 in a new thread',
     'Mark as ready',
@@ -216,23 +218,43 @@ test('offers no new thread for a pull request whose fork was deleted', () => {
   expect(actionLabel(pullRequestAction(orphan))).toBe('Its branch is not checked out here')
 })
 
-test('keeps the other legal actions beside the primary one', () => {
-  const draft = of(linked({ state: 'Draft', checks: 'Failing', merge: 'Conflict' }))
+test('offers one fix and leaves the other legal actions to the menu', () => {
+  const draft = {
+    ...of(linked({ state: 'Draft', checks: 'Failing', merge: 'Conflict' })),
+    changes: dirty,
+  }
 
-  expect(secondaryActions({ ...draft, changes: dirty }).map(actionLabel)).toEqual([
-    'Resolve conflicts',
+  expect(fixAction(draft)).toEqual({ _tag: 'Agent', action: 'Conflicts' })
+
+  expect(menuActions(draft).map(actionLabel)).toEqual([
+    'Push changes',
     'Fix checks',
     'Mark as ready',
   ])
 
-  expect(secondaryActions({ ...scope(), changes: dirty }).map(actionLabel)).toEqual(['Merge'])
-  expect(secondaryActions(scope())).toEqual([])
+  expect(fixAction(scope())).toBeUndefined()
+  expect(menuActions(scope()).map(actionLabel)).toEqual(['Merge'])
+
+  expect(menuActions({ ...scope(), changes: dirty }).map(actionLabel)).toEqual([
+    'Push changes',
+    'Merge',
+  ])
 
   const stacked = of(linked({ stack: stack('Native', layer(227)) }))
 
-  expect(secondaryActions({ ...stacked, changes: dirty }).map(actionLabel)).toEqual([])
+  expect(menuActions({ ...stacked, changes: dirty }).map(actionLabel)).toEqual(['Push changes'])
+
+  expect(menuActions(stacked).map(actionLabel)).toEqual(['Merge stack on GitHub'])
 
   const unapproved = of(linked({ usesQueue: true, review: 'ChangesRequested', merge: 'Blocked' }))
 
-  expect(secondaryActions(unapproved)).toEqual([])
+  expect(fixAction(unapproved)).toEqual({ _tag: 'Agent', action: 'Review' })
+  expect(menuActions(unapproved)).toEqual([])
+})
+
+test('offers no fix while the pull request merges or after it merged', () => {
+  const failing = of(linked({ checks: 'Failing' }))
+
+  expect(fixAction({ ...failing, merging: true })).toBeUndefined()
+  expect(fixAction(of(linked({ checks: 'Failing', state: 'Merged' })))).toBeUndefined()
 })

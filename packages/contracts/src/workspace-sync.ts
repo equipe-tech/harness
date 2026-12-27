@@ -52,6 +52,7 @@ export const ThreadSummary = Schema.Struct({
   coordinator: Schema.optionalKey(ThreadId),
   archivedAt: Schema.optionalKey(Schema.Natural),
   pinnedAt: Schema.optionalKey(Schema.Natural),
+  position: Schema.optionalKey(Schema.Finite),
   group: Schema.optionalKey(ThreadGroup),
   lifecycle: Schema.optionalKey(ThreadLifecycle),
   lifecycleSequence: Schema.optionalKey(Schema.Natural),

@@ -91,6 +91,16 @@ const liveActions = {
 
 const heldActions = { ...liveActions, groupingDisabled: true }
 
+const { droppedThreads: _, ...savingActions } = heldActions
+
+const groupActions = (workspace: WorkspaceResult, state: AppModel) => {
+  if (state.groupPending) {
+    return savingActions
+  }
+
+  return groupingAvailable(workspace, state) ? liveActions : heldActions
+}
+
 type Queries = {
   readonly workspace: WorkspaceResult
   readonly thread: ThreadResult
@@ -131,7 +141,6 @@ export const navigation = (
   }
 
   const shown = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
-  const actions = groupingAvailable(workspace, state) ? liveActions : heldActions
 
   return sidebar(
     h,
@@ -144,7 +153,7 @@ export const navigation = (
       selected: sidebarSelected(state, workspace.value.preview),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },
-    workspace.value.preview ? previewActions : actions,
+    workspace.value.preview ? previewActions : groupActions(workspace, state),
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
     updatePill(h, state),
     sidebarGroups(h, state, shown),

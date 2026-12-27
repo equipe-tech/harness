@@ -128,6 +128,7 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
 
   if (
     edit._tag === 'Delete' ||
+    edit._tag === 'Group' ||
     deletingThread(changes, id) ||
     threadChanges.some((entry) => entry.sequence > sequence && sameThreadField(entry, change))
   ) {

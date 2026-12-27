@@ -45,3 +45,5 @@ On Linux the inhibitor needs systemd-logind. Without it, the server logs a warni
 ## Notes
 
 2026-12-25: Under [ADR-0114](0114-scope-thread-authority-to-the-local-server.md), the server counts executions inside the owner’s in-memory activity bracket instead of the activity file lock. The inhibitor follows the same work interval.
+
+2026-12-27: [ADR-0122](0122-keep-the-machine-awake-for-background-waits.md) amends items 1 to 3. The inhibitor also covers background waits, and macOS adds `-s`.

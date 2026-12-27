@@ -4,7 +4,7 @@ import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 
 import type { IconName } from '#components/Icon'
 
-import { stateIcons, stateNames, statusLook } from './pull-request-label.ts'
+import { stateMark, stateNames, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
 
 type Item = GitHubPreview['item']
@@ -22,25 +22,14 @@ type ItemView = {
 
 const quietly = (tone: Tone, text: string) => ({ tone, text, alerts: false })
 
-const markTone = (state: State, queued: boolean): Tone => {
-  switch (state) {
-    case 'Merged':
-      return 'Merged'
-    case 'Closed':
-      return 'Failed'
-    case 'Draft':
-      return 'Quiet'
-    case 'Open':
-      return queued ? 'Waiting' : 'Ready'
-  }
-}
-
 const statusView = (state: State, status: PullRequestStatus): ItemView => {
   const { tone, text, dot } = statusLook(status)
 
+  const mark = stateMark(state, status)
+
   return {
-    icon: stateIcons[state],
-    tone: markTone(state, status.kind === 'Queued'),
+    icon: mark.icon,
+    tone: mark.tone,
     status: { tone, text, alerts: dot !== null },
   }
 }

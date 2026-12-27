@@ -26,6 +26,7 @@ export const ThreadRow = Schema.Struct({
   pinnedAt: Schema.NullOr(Schema.Natural),
   threadGroup: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ThreadGroup))),
   lifecycle: Schema.NullOr(Schema.fromJsonString(ThreadLifecycle)),
+  position: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
   waits: Schema.optionalKey(Schema.NullOr(WaitNames)),
 })
 
@@ -71,6 +72,7 @@ export const startingSummary = (
   alert: null,
   status: failure === null ? 'Running' : 'Failed',
   lastActivityAt: startedAt,
+  position: startedAt,
   ...(threadGroup && { group: threadGroup }),
 })
 
@@ -90,6 +92,11 @@ const summaryAlert = (row: SummaryRow, alert: SummaryStatus['alert']) =>
       }
     : { alert: null }
 
+const summaryPlace = ({ pinnedAt, position }: SummaryRow) => ({
+  ...(pinnedAt !== null && { pinnedAt }),
+  ...(typeof position === 'number' && { position }),
+})
+
 export const toProjectedSummary = (
   sources: MeterSources,
   row: SummaryRow,
@@ -104,7 +111,7 @@ export const toProjectedSummary = (
   ...(runStartedAt !== null && { runStartedAt }),
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
-  ...(row.pinnedAt !== null && { pinnedAt: row.pinnedAt }),
+  ...summaryPlace(row),
   ...(row.threadGroup && { group: row.threadGroup }),
   ...(row.lifecycle !== null && { lifecycle: row.lifecycle }),
   lifecycleSequence: row.lifecycleSequence,
