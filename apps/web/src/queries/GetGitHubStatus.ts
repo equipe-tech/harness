@@ -3,7 +3,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Ref } from 'effect'
 import { Query } from 'effect/ui'
 
-import { ConnectionsTag } from '../settings/github-connection.ts'
+import { GitHubTag } from '../settings/github-connection.ts'
 import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
 import { ListGitHubOrganizations } from './ListGitHubOrganizations.ts'
 import { ListGitHubRepositories } from './ListGitHubRepositories.ts'
@@ -14,7 +14,7 @@ export class GetGitHubStatus extends Query.Service<GetGitHubStatus>()('settings/
   error: WorkspaceError,
   staleTime: 0,
   idleTimeToLive: 0,
-  tags: [ConnectionsTag],
+  tags: [GitHubTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {

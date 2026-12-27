@@ -140,10 +140,14 @@ export const badgeLabel = ({ number, state, status, stack, stale, others }: Pull
 }
 
 export const holdText = (
-  { reason, until }: PullRequestHold,
+  { reason, until, reserved }: PullRequestHold,
   observedAt: number | undefined,
   time: (at: number) => string,
 ) => {
+  if (reserved && until !== null) {
+    return `Automatic updates are paused until ${time(until)} because the GitHub API limit is almost used up. Refresh still works.`
+  }
+
   switch (reason) {
     case 'MissingCli':
       return 'Install the GitHub CLI on the server to read pull requests.'

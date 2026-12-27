@@ -19,6 +19,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
@@ -109,6 +110,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const organization = yield* ThreadOrganization
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
+        const gitHubCli = yield* GitHubCliUpdates
         const repositories = yield* GitHubRepositories
         const previews = yield* GitHubPreviews
         const sources = yield* MentionSources
@@ -246,6 +248,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
+          GetGitHubCli: () => gitHubCli.status,
+          GetGitHubUsage: () => github.usage,
           ListGitHubRepositories: (request) =>
             listForGitHubLogin(github.status, (login) =>
               repositories.list(request?.page === undefined ? login : request),
@@ -338,6 +342,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const creation = yield* ThreadCreation
         const accounts = yield* ProviderAccounts
         const github = yield* GitHubConnection
+        const gitHubCli = yield* GitHubCliUpdates
         const repositories = yield* GitHubRepositories
         const projects = yield* ProjectCreation
         const pullRequests = yield* PullRequests
@@ -377,6 +382,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
+          GrantGitHubAccess: ({ login }) => github.grant(login),
+          UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
             ? repositories.clone
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),

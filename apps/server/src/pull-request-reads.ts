@@ -13,6 +13,7 @@ import { repositoryKey } from './checkout-refs.ts'
 import { GitHubPullRequests, PullRequestHostFailure } from './github-pull-requests.ts'
 import type { PullRequestObservations } from './github-pull-requests.ts'
 import type { PullRequestAudience } from './pull-request-audience.ts'
+import { makePullRequestLimits } from './pull-request-limits.ts'
 import type { ObserveQuery } from './pull-request-lookup.ts'
 import type { PullRequestRepositories, Repository } from './pull-request-repositories.ts'
 import { backedOff, readBlocked, readDue, readSoon, settled } from './pull-request-schedule.ts'
@@ -65,23 +66,8 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   const partial = new Set<string>()
   const merges = new Map<string, Merge>()
   const publishing = yield* Semaphore.make(1)
-  const lapses = new Set<number>()
+  const limits = makePullRequestLimits(github.reserve, audience.publish)
   let latestEpoch = 0
-  let limit: PullRequestHold | undefined
-
-  const limited = (now: number) => (limit !== undefined && (limit.until ?? 0) > now ? limit : null)
-
-  const announceLapses = (now: number) => {
-    const passed = [...lapses].filter((until) => until <= now)
-
-    for (const until of passed) {
-      lapses.delete(until)
-    }
-
-    if (passed.length > 0) {
-      audience.publish()
-    }
-  }
 
   const merging = ({ repository, number }: ReadTarget) =>
     number !== undefined &&
@@ -130,13 +116,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
     state.backoff = backedOff(state.backoff, hold, now)
 
-    if (hold.until !== null && hold.until > now) {
-      lapses.add(hold.until)
-
-      if (hold.reason === 'RateLimited' && hold.until > (limit?.until ?? 0)) {
-        limit = hold
-      }
-    }
+    limits.held(hold, now)
 
     audience.publish()
   })
@@ -326,7 +306,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
   })
 
   const observe = Effect.fnUntraced(function* (state: Repository, query: ObserveQuery) {
-    const held = limited(yield* Clock.currentTimeMillis)
+    const held = limits.limited(yield* Clock.currentTimeMillis)
 
     if (held !== null) {
       return Result.fail(new PullRequestHostFailure({ hold: held }))
@@ -373,7 +353,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
         const manual = [...due].some(({ key }) => asked.has(key))
         const blocked = readBlocked(state.backoff, manual, now) ? state.backoff.hold : null
-        const held = limited(now) ?? blocked
+        const held = (manual ? limits.limited(now) : limits.waiting(now)) ?? blocked
 
         if (held !== null) {
           return yield* new PullRequestHostFailure({ hold: held })
@@ -423,9 +403,17 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     const now = yield* Clock.currentTimeMillis
     const connected = audience.connected()
 
-    announceLapses(now)
+    limits.announce(now)
 
-    for (const target of limited(now) === null ? targets() : []) {
+    if (limits.confirms(now)) {
+      yield* github.confirmAccount.pipe(
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.map(limits.confirmed),
+        Effect.forkIn(scope),
+      )
+    }
+
+    for (const target of limits.waiting(now) === null ? targets() : []) {
       const state = repositories.state(target.repository)
 
       if (
@@ -445,7 +433,7 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
     refresh,
     merges,
     failed,
-    limit: limited,
+    limit: limits.waiting,
     partial: (target: PullRequestTarget) => partial.has(pullRequestKey(target)),
     lookup: (state: Repository, query: ObserveQuery) =>
       state.lock.withPermit(observe(state, query)),

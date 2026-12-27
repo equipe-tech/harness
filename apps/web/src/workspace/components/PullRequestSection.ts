@@ -138,11 +138,11 @@ export const holdLine = <M>(
     .class('environment-note')
     .children(
       holdText(hold, pullRequests[0]?.pullRequest.observedAt, clockTime),
-      hold.reason === 'SignedOut' &&
+      (hold.reason === 'SignedOut' || hold.reason === 'MissingCli') &&
         h.button
           .class(buttonClass({ variant: 'link', size: 'xs' }))
           .attr('type', 'button')
-          .on('click', actions.openedConnections)
+          .on('click', actions.openedGitHub)
           .children('Open Settings'),
     )
 

@@ -403,7 +403,7 @@ export const sidebar = <M, R, U>(
   state: SidebarState,
   actions: Actions<M>,
   usage: View.Content<M, R>,
-  update: View.Content<M, U> | false,
+  update: View.Input<M, U>,
   controls?: SidebarControls<M>,
 ) => {
   const lists = sidebarLists(shown, state.archives)

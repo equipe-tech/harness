@@ -34,9 +34,11 @@ import {
   Schema,
 } from 'effect'
 import type { PlatformError } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
+import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -331,6 +333,9 @@ const serve = Effect.fnUntraced(function* (
     organization: Layer.succeed(ThreadOrganization, Context.get(runtime, ThreadOrganization)),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),
+    gitHubCli: GitHubCliUpdates.layer.pipe(
+      Layer.provide([BunServices.layer, FetchHttpClient.layer]),
+    ),
     repositories: GitHubRepositories.layer.pipe(
       Layer.provide([folders, catalog, BunServices.layer]),
     ),

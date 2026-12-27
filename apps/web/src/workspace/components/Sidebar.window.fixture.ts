@@ -7,6 +7,7 @@ import { BrowserHost, Html } from 'effect/ui/html'
 
 import { navigation } from '../../app-navigation.ts'
 import { AppMessage, AppModel, initialModel } from '../../app-state.ts'
+import { GetGitHubCli } from '../../queries/GetGitHubCli.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
 import { startedRename } from '../inline-rename.ts'
 import { keepRowFocus } from '../row-focus.ts'
@@ -120,7 +121,7 @@ const Fixture = Html.component({
 keepRowFocus(document.body)
 
 BrowserHost.mount(Fixture, {}, document.body).pipe(
-  Layer.provide(FetchHttpClient.layer),
+  Layer.provide([FetchHttpClient.layer, GetGitHubCli.toLayer(() => Effect.never)]),
   Layer.launch,
   Effect.runFork,
 )

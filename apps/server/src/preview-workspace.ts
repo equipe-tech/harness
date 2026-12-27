@@ -6,6 +6,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
+import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubRepositories } from './github-repositories.ts'
 import { MentionSources } from './mention-sources.ts'
@@ -411,9 +412,26 @@ export const previewProjectFolders = Layer.succeed(ProjectFolders, {
     }),
 })
 
-export const previewGitHub = GitHubConnection.readOnly(
-  GitHubStatus.cases.SignedIn.make({ login: 'octocat', ready: true }),
-)
+export const previewGitHub = (now: number) =>
+  GitHubConnection.readOnly(
+    GitHubStatus.cases.SignedIn.make({
+      login: 'octocat',
+      ready: true,
+      missingScopes: ['workflow'],
+    }),
+    {
+      graphql: { limit: 5000, remaining: 3120, resetsAt: now + 25 * 60_000 },
+      rest: { limit: 5000, remaining: 4990, resetsAt: now + 40 * 60_000 },
+    },
+  )
+
+export const previewGitHubCli = GitHubCliUpdates.readOnly({
+  state: 'Available',
+  version: '2.107.0',
+  minimum: '2.81.0',
+  latest: '2.108.0',
+  homebrew: true,
+})
 
 const previewRepository = (
   owner: string,

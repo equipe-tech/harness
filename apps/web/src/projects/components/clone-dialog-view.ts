@@ -239,6 +239,12 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
           dialogButton(h, 'ghost', 'Check again', CloneMessage.RequestedRefresh()),
         ],
       })
+    case 'Outdated':
+      return cloneNotice(h, {
+        title: 'Update the GitHub CLI to connect',
+        text: `${host} has gh ${status.version}. Harness needs ${status.minimum} or later. Update it in Settings > Git & GitHub.`,
+        actions: [dialogButton(h, 'secondary', 'Check again', CloneMessage.RequestedRefresh())],
+      })
     case 'SignedOut':
       return connectPanel(h, host, CloneMessage.ClickedConnect())
     case 'SignedIn':
