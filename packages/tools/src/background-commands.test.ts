@@ -60,6 +60,37 @@ test('tracks each log subscription independently when threads share a listener',
   expect(closed).toEqual([threadId, other, other])
 })
 
+test('dates every output, even when it leaves the kept log unchanged, and marks the final log', () => {
+  let now = 1000
+
+  const clock = Object.assign(Object.create(Effect.runSync(Clock.Clock)), {
+    currentTimeMillisUnsafe: () => now,
+  })
+
+  const job = new BackgroundSession(7, blocked, clock, () => undefined)
+  const repeated = 'same\n'.repeat(3000)
+
+  job.append(repeated)
+
+  const first = job.detail
+
+  now = 61_000
+
+  job.append(repeated)
+
+  expect(job.detail.output).toBe(first.output)
+
+  expect(first.lastOutputAt).toBe(1000)
+
+  expect(job.detail.lastOutputAt).toBe(61_000)
+
+  expect(job.detail).not.toHaveProperty('finished')
+
+  job.finish(Result.succeed({ _tag: 'Code', code: 0 }))
+
+  expect(job.detail.finished).toBe(true)
+})
+
 test('closing one of two identical log subscriptions leaves the other active', () => {
   const clock = Effect.runSync(Clock.Clock)
   const { background, notify } = makeBackgroundCommands(new Map(), clock)

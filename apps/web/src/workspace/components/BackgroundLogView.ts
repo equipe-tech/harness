@@ -41,12 +41,12 @@ type BackgroundLogViewProps = typeof BackgroundLogViewProps.Type
 
 const quietAfter = 30_000
 
-const emptyText = (log: CommandLog, active: boolean) => {
+const emptyText = (log: CommandLog) => {
   if (log.output !== '') {
     return 'No matching lines'
   }
 
-  return active ? 'No output yet' : 'Finished without output'
+  return log.finished ? 'Finished without output' : 'No output yet'
 }
 
 const quietTime = ({ lastOutputAt }: CommandLog, { active, now }: BackgroundLogViewProps) =>
@@ -93,9 +93,8 @@ const logTools = (h: LogHtml, { truncated }: CommandLog, output: string, filter:
       }),
   )
 
-const logContent = (h: LogHtml, props: BackgroundLogViewProps, log: CommandLog, filter: string) => {
+const logContent = (h: LogHtml, log: CommandLog, filter: string, quiet: string | undefined) => {
   const output = filteredLog(log.output, filter)
-  const quiet = quietTime(log, props)
 
   return [
     log.command !== undefined && commandText(h, log.command),
@@ -105,9 +104,7 @@ const logContent = (h: LogHtml, props: BackgroundLogViewProps, log: CommandLog, 
       .class('background-output')
       .attrs({ role: 'region', 'aria-label': 'Command output', tabindex: '0' })
       .children(
-        output === ''
-          ? h.p.class('muted').children(emptyText(log, props.active))
-          : h.pre.children(output),
+        output === '' ? h.p.class('muted').children(emptyText(log)) : h.pre.children(output),
       ),
     quiet !== undefined && h.p.class('background-meta').children(quiet),
   ]
@@ -164,6 +161,6 @@ export const BackgroundLogView = Html.component({
         failure !== null && failureAlert(h, failure),
         log === null
           ? failure === null && h.p.class('muted').attr('role', 'status').children('Loading log…')
-          : logContent(h, h.props, log, filter),
+          : logContent(h, log, filter, failure === null ? quietTime(log, h.props) : undefined),
       ),
 })

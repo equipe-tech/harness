@@ -2,11 +2,12 @@ import { test } from 'bun:test'
 
 import type { CommandLog } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Effect, Queue, Schema, Stream } from 'effect'
 import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
+import { interruptibleWatch } from '../../workspace-rpc.test-utils.ts'
 import { BackgroundWatch } from '../services/WorkspaceClient.ts'
 import { BackgroundLogView } from './BackgroundLogView.ts'
 
@@ -30,33 +31,41 @@ const Command = Html.component({
 const output = HtmlLocator.role('region', { name: 'Command output' })
 const filter = HtmlLocator.role('searchbox', { name: 'Filter log lines' })
 const exit = HtmlLocator.role('button', { name: 'Exit' })
+const quiet = Locator.text('Last output 2m ago')
 
 const open = HtmlPlay.make(Command, {})
 
 const watched = (
-  log: CommandLog,
-  check: (play: Effect.Success<typeof open>) => Effect.Effect<void, unknown>,
+  check: (
+    play: Effect.Success<typeof open>,
+    received: (log: CommandLog | null) => Effect.Effect<void, unknown, TestHost.TestHost>,
+  ) => Effect.Effect<void, unknown, TestHost.TestHost>,
 ) =>
   Effect.gen(function* () {
-    yield* check(yield* open)
+    const logs = yield* Queue.unbounded<CommandLog | null>()
+
+    const play = yield* open.pipe(
+      Effect.provideService(BackgroundWatch, {
+        commands: () => Stream.never,
+        log: () => interruptibleWatch(logs),
+      }),
+    )
+
+    yield* check(play, (log) => Queue.offer(logs, log).pipe(Effect.andThen(TestHost.settle)))
   }).pipe(
     Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        TestHost.layer(),
-        Layer.succeed(BackgroundWatch, {
-          commands: () => Stream.never,
-          log: () => Stream.make(log).pipe(Stream.concat(Stream.never)),
-        }),
-      ),
-    ),
+    Effect.provide(TestHost.layer()),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
 
-test('shows the command of a silent process and says when it finished without output', () =>
-  watched({ command: 'bun test | tail -40', output: '', truncated: false }, (play) =>
+test('shows the command of a silent process and waits for the final log to call it empty', () =>
+  watched((play, received) =>
     Effect.gen(function* () {
+      const silent = { command: 'bun test | tail -40', output: '', truncated: false }
+
+      yield* received(silent)
+
       yield* play.expect(Locator.text('$ bun test | tail -40')).toExist()
 
       yield* play.expect(output).toHaveText('No output yet')
@@ -65,30 +74,51 @@ test('shows the command of a silent process and says when it finished without ou
 
       yield* play.click(exit)
 
+      yield* play.expect(output).toHaveText('No output yet')
+
+      yield* received({ ...silent, finished: true })
+
       yield* play.expect(output).toHaveText('Finished without output')
     }),
   ))
 
+const building: CommandLog = {
+  output: 'Building',
+  truncated: false,
+  diagnostic: 'Timed out after 600 seconds.',
+  lastOutputAt: 80_000,
+}
+
 test('names a timeout and how long a running command has been quiet', () =>
-  watched(
-    {
-      output: 'Building',
-      truncated: false,
-      diagnostic: 'Timed out after 600 seconds.',
-      lastOutputAt: 80_000,
-    },
-    (play) =>
-      Effect.gen(function* () {
-        const quiet = Locator.text('Last output 2m ago')
+  watched((play, received) =>
+    Effect.gen(function* () {
+      yield* received(building)
 
-        yield* play.expect(Locator.text('Timed out after 600 seconds.')).toExist()
+      yield* play.expect(Locator.text('Timed out after 600 seconds.')).toExist()
 
-        yield* play.expect(quiet).toExist()
+      yield* play.expect(quiet).toExist()
 
-        yield* play.expect(filter).toExist()
+      yield* play.expect(filter).toExist()
 
-        yield* play.click(exit)
+      yield* play.click(exit)
 
-        yield* play.expect(quiet).toBeAbsent()
-      }),
+      yield* play.expect(quiet).toBeAbsent()
+    }),
+  ))
+
+test('stops counting the quiet time when the log updates are interrupted', () =>
+  watched((play, received) =>
+    Effect.gen(function* () {
+      yield* received(building)
+
+      yield* play.expect(quiet).toExist()
+
+      yield* received(null)
+
+      yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+      yield* play.expect(output).toHaveText('Building')
+
+      yield* play.expect(quiet).toBeAbsent()
+    }),
   ))

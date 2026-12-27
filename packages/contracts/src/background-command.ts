@@ -40,6 +40,7 @@ export const CommandLog = Schema.Struct({
   ...BackgroundLog.fields,
   command: Schema.optionalKey(BackgroundCommand.fields.command),
   diagnostic: BackgroundCommand.fields.diagnostic,
+  finished: Schema.optionalKey(Schema.Literal(true)),
   lastOutputAt: Schema.optionalKey(Schema.Natural),
 })
 

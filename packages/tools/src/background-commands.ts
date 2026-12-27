@@ -104,12 +104,13 @@ export class BackgroundSession {
   }
 
   get detail(): CommandLog {
-    const { command, diagnostic } = this.command
+    const { command, diagnostic, finishedAt } = this.command
 
     return {
       ...this.log,
       command,
       ...(diagnostic !== undefined && { diagnostic }),
+      ...(finishedAt !== undefined && { finished: true as const }),
       ...(this.lastOutputAt !== undefined && { lastOutputAt: this.lastOutputAt }),
     }
   }

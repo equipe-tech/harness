@@ -69,7 +69,11 @@ test('publishes only status metadata to the list and streams output to the open 
 
     yield* TestClock.adjust('1 second')
 
-    expect((yield* Fiber.join(nextLog))[0]).toMatchObject({ output: 'first\nsecond' })
+    expect((yield* Fiber.join(nextLog))[0]).toMatchObject({
+      output: 'first\nsecond',
+      truncated: false,
+    })
+
     expect(nextList.pollUnsafe()).toBeUndefined()
 
     const failed: CommandSummary = { ...summary, status: 'error', finishedAt: 1010, exitCode: 1 }
