@@ -14,12 +14,14 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { pullRequestView } from './app-environment.ts'
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
-import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, sent, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { PanelWidth } from './workspace/components/Workers.ts'
+import { FocusComposer } from './workspace/composer-field.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'
 import { commentSlot, entryOpen, lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
@@ -31,6 +33,7 @@ import {
   linked,
   pullRequestDetail,
 } from './workspace/pull-request.test-utils.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('alpha')
@@ -117,6 +120,53 @@ const changes = (value = environment()) => {
 }
 
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
+const dockStatus = Locator.inside(panel, HtmlLocator.role('status'))
+
+const idleDock = (value: ReturnType<typeof environment>) =>
+  threadScene(workspace)(threadDetail(summary))
+    .expectMount(blankEditor)
+    .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription('thread-environment:"alpha",0,0', received(value))
+
+test('shows a failed creation request in the empty Pulls tab', () => {
+  idleDock(environment({ pullRequests: [] }))
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls' })))
+    .click(HtmlLocator.role('button', { name: 'Ask agent to open one' }))
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .resolve(FocusComposer, Component.noop)
+    .expect(dockStatus)
+    .toHaveText('Sending to the agent…')
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+    .expect(dockStatus)
+    .toHaveText('Could not confirm delivery.')
+})
+
+test('keeps line delivery visible in Changes after the comment editor closes', () => {
+  const editor = HtmlLocator.role('textbox', { name: 'Comment on the selected lines' })
+
+  const view = idleDock(environment())
+    .mounted(ReturnFocus)
+    .click(Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u })))
+    .loaded('pullRequestDetail', detailOf())
+    .loaded('diffFiles', files)
+    .click(HtmlLocator.role('button', { name: 'Comment on new line 14' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .type(editor, 'Round once')
+    .click(HtmlLocator.role('button', { name: 'Send to agent' }))
+    .expect(editor)
+    .toBeAbsent()
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+    .expect(dockStatus)
+    .toHaveText('Sending to the agent…')
+
+  view
+    .resolve(SendThreadInput, sent(view).inputId)
+    .expect(dockStatus)
+    .toHaveText('Sent to the agent.')
+})
 
 test('groups a stack in the pull request list and opens an entry from it', () => {
   const list = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull requests' }))
@@ -782,6 +832,87 @@ test('sends a line comment to the agent without a GitHub post', () => {
 
 const editMessage = (text: string) =>
   AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null })
+
+test('confirms a line request on its own echo, not the GitHub post or the draft save', () => {
+  const view = changes()
+    .loaded('thread', threadDetail(summary))
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .resolve(SendPullRequestChange, Component.noop)
+    .expectExact(SaveDraft)
+
+  const notice = () =>
+    pullRequestView(AsyncResult.success(workspace), threadDetail(summary), view.model).notice
+
+  expect(notice()).toBe('Sending to the agent…')
+
+  view.resolve(SaveDraft, Component.noop).expectExact(SendThreadInput)
+
+  expect(view.pending[0]?.command.args).toMatchObject({
+    id,
+    inputId: newInputId,
+    text: expect.stringContaining('On `src/totals.ts`, line 14: Round once'),
+  })
+
+  expect(notice()).toBe('Sending to the agent…')
+
+  view
+    .keepPending(SendThreadInput)
+    .loaded('pullRequestDetail', detailOf())
+    .loaded('diffFiles', files)
+    .send(editMessage('Check tax next'))
+    .loaded('thread', {
+      ...threadDetail(summary),
+      timeline: [
+        {
+          _tag: 'Message',
+          role: 'User',
+          sequence: 1,
+          sentAt: null,
+          inputId: newInputId,
+          text: 'Round once',
+        },
+      ],
+    })
+    .subscription(`echo-${id}-${newInputId}`, AppMessage.EchoedDraft({ id, inputId: newInputId }))
+
+  expect(notice()).toBe('Sent to the agent.')
+
+  view
+    .resolve(SaveDraft, Component.noop)
+    .send(AppMessage.SettledPullRequestCopy({ id, copied: true }))
+    .resolve(SendThreadInput, newInputId)
+    .expectNone()
+
+  expect(view.model.pullRequests.notice).toEqual({ id, text: 'Link copied.' })
+  expect(notice()).toBe('Link copied. Sent to the agent.')
+  expect(view.model.drafts[id]?.message.text).toBe('Check tax next')
+})
+
+test('a late GitHub post keeps its agent request in the original thread after navigation', () => {
+  const other = { ...summary, id: ThreadId.make('beta') }
+  const message = { text: 'Review the docs', mentions: [] }
+
+  const view = changes()
+    .loaded('workspace', { threads: [summary, other], preview: false })
+    .loaded('thread', threadDetail(summary))
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.PickedThread({ id: other.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(other))
+    .send(AppMessage.EditedDraft({ id: other.id, message, caret: null }))
+    .send(AppMessage.SettledPullRequestCopy({ id: other.id, copied: true }))
+    .resolve(SendPullRequestChange, Component.noop)
+    .expectNone()
+
+  expect(view.model.drafts[id]?.message.text).toStartWith('On `src/totals.ts`, line 14: Round once')
+  expect(view.model.drafts[other.id]?.message).toEqual(message)
+  expect(view.model.pullRequests.notice).toEqual({ id: other.id, text: 'Link copied.' })
+})
 
 test('posts a line request that is already in a full message draft without adding a copy', () => {
   const text = 'x'.repeat(9846)

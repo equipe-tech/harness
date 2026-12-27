@@ -32,6 +32,7 @@ import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
+import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -185,7 +186,9 @@ const confirmedDraft = (
     ? { ...blankDraft, continuedStop: draft.continuedStop, awaitingEcho }
     : { ...draft, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
 
-  return persistedDraft($, input.id, next)
+  return persistedDraft($, input.id, next).evolve({
+    pullRequests: (panel) => confirmedAgentDelivery(panel, input.id, input.inputId),
+  })
 }
 
 const correctableThreadFailure = (error: ThreadDraft['error']) =>
@@ -413,6 +416,7 @@ export const savedDraftUpdates = {
       deletion: (prompt) => deletedThread(prompt, id, worktree),
       selected: (selected) => (selected === id ? null : selected),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,
+      pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
       archiveNotice: (notice) => (notice?.id === id ? null : notice),

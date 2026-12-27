@@ -28,7 +28,13 @@ import { listsPullRequests, pullRequestCount } from './workspace/pull-request-li
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
-import { environmentOf, pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import {
+  environmentOf,
+  pullRequestKey,
+  pullRequestNotice,
+  shownPullRequest,
+} from './workspace/pull-request-state.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
 
@@ -77,6 +83,15 @@ const warning = (h: H, text: string) =>
   h.p.class('environment-alert page-missing').attr('role', 'alert').children(text)
 
 const progress = (h: H, text: string) => h.p.class('environment-note page-missing').children(text)
+
+const dockStatus = (h: H, { thread: { id }, state }: PageScope) => {
+  const notice = pullRequestNotice(state.pullRequests, id, state.drafts[id] ?? blankDraft)
+
+  return h.div
+    .key('notice')
+    .attr('role', 'status')
+    .children(notice && h.p.class('environment-note page-footer').children(notice))
+}
 
 const reviewedDiff = (id: ThreadId, { key, target, linked }: PageView) => ({
   key,
@@ -284,6 +299,9 @@ export const pullRequestTabs = (
     ...tabFacts(view, shown, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
     bar: view && !listing ? barOf(h, view, changes, actions) : undefined,
-    body: () => (changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody()),
+    body: () => [
+      changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody(),
+      (changes || (!listing && !view)) && dockStatus(h, scope),
+    ],
   }
 }
