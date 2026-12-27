@@ -374,6 +374,8 @@ The panel subscribes to `WatchTerminals` while its Terminal tab is visible. An e
 
 The Terminal page of the settings saves the theme, font, size, line height, cursor and scrollback with the other browser preferences. The settings replace the thread on screen, so a terminal draws its screen again afterwards with the new look. Its shell keeps running, and the screen recovers the last 256,000 characters that the server keeps. The default theme derives sixteen colors from the active Harness theme. The [bundled themes](../../apps/web/src/workspace/terminal-presets.ts) come from [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes/tree/a2c9cece16eee4ebbb5b8381c0a459dad302acf4) under its MIT license and follow the light or dark mode where a light variant exists. Prompt icons use the symbols font of Nerd Fonts 3.5.1.
 
+The terminal reads the OSC 133 marks of the shell to show the result of each command and to jump between commands. Fish sends these marks by itself. A shell without them shows no marks, and Harness never changes the shell configuration. A printed file path opens the file preview of the thread, with the same access rules as a path in a message. Relative paths use the directory that the shell reports through OSC 7.
+
 A shell that exits with code 0 disappears. Another exit keeps the terminal and its output until the user restarts or closes it. Archiving, deleting or repairing a thread closes its terminals together with its command sessions. A close sends a hangup to every process of the shell session and kills the rest after one second. A thread cleanup also waits for a close that the user already started.
 
 ### Background commands

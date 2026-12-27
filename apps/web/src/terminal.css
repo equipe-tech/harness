@@ -29,6 +29,34 @@
 .terminal-tabs > * {
   flex: none;
 }
+.terminal-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+.terminal-search .input {
+  flex: 1;
+  min-width: 0;
+}
+.terminal-matches {
+  flex: none;
+  color: var(--ink-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.terminal-command::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px -6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--status-ready);
+}
+.terminal-command[data-result='Failed']::before {
+  background: var(--status-failed);
+}
 .terminal-screen {
   flex: 1;
   min-height: 0;

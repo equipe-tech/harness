@@ -3,15 +3,22 @@ import type { Terminal } from '@xterm/xterm'
 
 import type { TerminalPreferences } from '../settings/terminal-preferences.ts'
 import { systemDark } from '../settings/window-appearance.ts'
+import { trackCommands } from './terminal-commands.ts'
+import { linkFiles } from './terminal-file-links.ts'
 import { terminalLook } from './terminal-look.ts'
 import { adoptSheet, installRenderer } from './terminal-renderer.ts'
-import { isTerminalShortcut } from './terminal-shortcut.ts'
+import { searchTerminal } from './terminal-search.ts'
+import type { TerminalMatches } from './terminal-search.ts'
+import { isTerminalShortcut, terminalAction } from './terminal-shortcut.ts'
 
 const largestSide = 1000
 
 type ScreenEvents = {
   readonly typed: (data: string) => void
   readonly resized: (size: TerminalSize) => void
+  readonly searched: () => void
+  readonly matched: (matches: TerminalMatches) => void
+  readonly openedFile: Parameters<typeof linkFiles>[1]
 }
 
 const queries = [
@@ -46,11 +53,12 @@ const openLink = (_event: MouseEvent, address: string) => {
 }
 
 export const loadTerminalScreen = async () => {
-  const [xterm, fit, webgl, links, styles] = await Promise.all([
+  const [xterm, fit, webgl, links, search, styles] = await Promise.all([
     import('@xterm/xterm'),
     import('@xterm/addon-fit'),
     import('@xterm/addon-webgl'),
     import('@xterm/addon-web-links'),
+    import('@xterm/addon-search'),
     import('@xterm/xterm/css/xterm.css', { with: { type: 'text' } }),
     document.fonts.load("12px 'Geist Mono'").catch(() => []),
   ])
@@ -64,6 +72,7 @@ export const loadTerminalScreen = async () => {
 
     const terminal = new xterm.Terminal({
       ...terminalLook(container, preferences),
+      allowProposedApi: true,
       disableStdin: events === undefined,
       linkHandler: { activate: openLink },
     })
@@ -75,7 +84,41 @@ export const loadTerminalScreen = async () => {
 
     terminal.loadAddon(new links.WebLinksAddon(openLink))
 
-    terminal.attachCustomKeyEventHandler((event) => !isTerminalShortcut(event))
+    const finder = new search.SearchAddon()
+
+    terminal.loadAddon(finder)
+
+    const commands = trackCommands(terminal)
+
+    const files = events && linkFiles(terminal, events.openedFile)
+
+    if (events) {
+      finder.onDidChangeResults(({ resultIndex, resultCount }) =>
+        events.matched({ index: resultIndex, count: resultCount }),
+      )
+    }
+
+    const run = {
+      Find: () => events?.searched(),
+      PreviousCommand: () => commands.jump('Previous'),
+      NextCommand: () => commands.jump('Next'),
+    }
+
+    terminal.attachCustomKeyEventHandler((event) => {
+      const action = terminalAction(event, /mac|iphone|ipad/iu.test(navigator.userAgent))
+
+      if (action === undefined) {
+        return !isTerminalShortcut(event)
+      }
+
+      event.preventDefault()
+
+      if (event.type === 'keydown') {
+        run[action]()
+      }
+
+      return false
+    })
 
     muteReplayedQueries(terminal, () => replaying)
 
@@ -142,10 +185,16 @@ export const loadTerminalScreen = async () => {
 
     return {
       restyle,
+      find: searchTerminal(terminal, finder),
+      focus: () => terminal.focus(),
       show: ({ _tag, output }: Pick<TerminalFrame, '_tag' | 'output'>) =>
         new Promise<void>((resolve) => {
           if (_tag === 'Snapshot') {
             terminal.reset()
+
+            commands.reset()
+
+            files?.reset()
 
             replaying = true
           }

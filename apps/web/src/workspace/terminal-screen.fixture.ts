@@ -18,6 +18,8 @@ container.className = 'terminal-screen'
 
 body.append(container)
 
+const finished = (code: number) => `\u001B]133;D;${code}\u0007`
+
 const start = async () => {
   const open = await loadTerminalScreen()
 
@@ -32,6 +34,15 @@ const start = async () => {
 
       body.dataset['resizes'] = String(Number(body.dataset['resizes'] ?? 0) + 1)
     },
+    searched: () => {
+      body.dataset['searched'] = 'true'
+    },
+    matched: ({ index, count }) => {
+      body.dataset['matches'] = `${index}/${count}`
+    },
+    openedFile: ({ path, line, column }) => {
+      body.dataset['file'] = `${path}|${line}|${column}`
+    },
   })
 
   body.dataset['sized'] = body.dataset['cols']
@@ -44,6 +55,26 @@ const start = async () => {
   body.dataset['replayed'] = JSON.stringify(typed)
 
   await screen.show({ _tag: 'Output', output: '\u001B[6n' })
+
+  document.addEventListener('commands', () => {
+    const prompt = '\u001B]133;A\u0007\r\n~/app\r\n> \u001B]133;B\u0007'
+    const output = '\u001B]133;C\u0007'
+
+    void screen.show({
+      _tag: 'Snapshot',
+      output: `${prompt}ok\r\n${output}${finished(0)}${prompt}tsc\r\n${output}\u001B]7;file://host/work/app\u0007src/cart.ts:12:5 error\r\n${finished(2)}${prompt}`,
+    })
+  })
+
+  document.addEventListener('output', (event) => {
+    if ('detail' in event) {
+      void screen.show({ _tag: 'Snapshot', output: String(event.detail) })
+    }
+  })
+
+  document.addEventListener('find', () => {
+    screen.find({ query: 'app', direction: 'Next', step: 0 })
+  })
 
   document.addEventListener('recolor', () => {
     document.documentElement.dataset['theme'] = 'system'
