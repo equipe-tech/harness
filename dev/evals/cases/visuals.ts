@@ -34,6 +34,10 @@ const figuresIn = async (text: string) => {
 
 const draws = async (text = '') => (await figuresIn(text)).length > 0
 
+const withoutComments = (html: string) => html.replaceAll(/<!--.*?-->/gsu, '')
+
+const visibleSource = (preview: string) => withoutComments(preview).replaceAll(/\s/gu, '')
+
 const drawsEveryOption = async (workspace: Workspace) => {
   const options = askedQuestions(workspace).flatMap((question) => question.options ?? [])
 
@@ -42,12 +46,12 @@ const drawsEveryOption = async (workspace: Workspace) => {
   return (
     drawn.length > 1 &&
     drawn.every(Boolean) &&
-    new Set(options.map(({ preview }) => preview)).size === options.length
+    new Set(options.map(({ preview = '' }) => visibleSource(preview))).size === options.length
   )
 }
 
 const answersFromControls = (html: string) => {
-  const code = html.replaceAll(/<!--.*?-->/gsu, '')
+  const code = withoutComments(html)
 
   return /<(?:input|select|button)\b/u.test(code) && /<script\b.*harness\.answer\(/su.test(code)
 }
