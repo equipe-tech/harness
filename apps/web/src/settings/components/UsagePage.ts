@@ -14,8 +14,9 @@ import { movedItems } from '../item-order.ts'
 import { providerIssue } from '../provider-diagnostics.ts'
 import { Percentages, usageCards, UsagePreferences } from '../usage-preferences.ts'
 import { segments } from './Segments.ts'
+import { sidebarUsage } from './SidebarUsage.ts'
 import { switchRow } from './SwitchRow.ts'
-import { usageList, usageSummary } from './UsageCards.ts'
+import { usageList } from './UsageCards.ts'
 
 class RefreshUsage extends Command.Service<RefreshUsage>()('settings/RefreshUsage', {
   args: {},
@@ -54,6 +55,9 @@ const UsagePageMessage = UiSchema.TaggedEnum({
   ChangedDialog: { open: Schema.Boolean },
   ChangedOptions: { open: Schema.Boolean },
   ChangedSidebar: { sidebar: Schema.Boolean },
+  ChangedSidebarPercentages: { sidebarPercentages: Schema.Boolean },
+  HoveredAccount: { id: Schema.String },
+  LeftAccount: {},
   PickedPercentages: { percentages: Percentages },
   ToggledPin: { id: Schema.String },
   Reordered: { ids: Schema.Array(Schema.String), from: Schema.Number, to: Schema.Number },
@@ -103,9 +107,19 @@ const options = (h: H, preferences: UsagePreferences, open: boolean) =>
               switchRow(h, {
                 id: 'usage-sidebar',
                 title: 'Summary in sidebar',
-                detail: 'Show pinned windows in the sidebar footer.',
+                detail: 'Show the tightest pinned window of each account.',
                 checked: preferences.sidebar,
                 toggled: (sidebar) => UsagePageMessage.ChangedSidebar({ sidebar }),
+              }),
+              switchRow(h, {
+                id: 'usage-sidebar-percentages',
+                title: 'Percentages in sidebar',
+                detail: 'Show the number beside each account.',
+                checked: preferences.sidebarPercentages,
+                disabled: !preferences.sidebar,
+                dimmed: !preferences.sidebar,
+                toggled: (sidebarPercentages) =>
+                  UsagePageMessage.ChangedSidebarPercentages({ sidebarPercentages }),
               }),
               h.div
                 .class('settings-row')
@@ -131,7 +145,11 @@ const UsagePageNoDeps = Html.component({
     preferences: UsagePreferences,
     saved: Schema.Boolean,
   }),
-  model: Schema.Struct({ options: Schema.Boolean, failed: Schema.Boolean }),
+  model: Schema.Struct({
+    options: Schema.Boolean,
+    failed: Schema.Boolean,
+    hovered: Schema.NullOr(Schema.String),
+  }),
   message: UsagePageMessage,
   events: UsagePageEvents,
   queries: {
@@ -144,12 +162,16 @@ const UsagePageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ options: false, failed: false }),
+  init: () => ({ options: false, failed: false, hovered: null }),
   update: {
     ChangedDialog: ($, { open }) =>
-      $.evolve({ options: false }).emit(UsagePageEvents.RequestedDialog({ open })),
+      $.evolve({ options: false, hovered: null }).emit(UsagePageEvents.RequestedDialog({ open })),
     ChangedOptions: ($, { open }) => $.evolve({ options: open }),
     ChangedSidebar: ($, { sidebar }) => $.emit(changed($.props.preferences, { sidebar })),
+    ChangedSidebarPercentages: ($, { sidebarPercentages }) =>
+      $.emit(changed($.props.preferences, { sidebarPercentages })),
+    HoveredAccount: ($, { id }) => $.evolve({ hovered: id }),
+    LeftAccount: ($) => $.evolve({ hovered: null }),
     PickedPercentages: ($, { percentages }) =>
       $.emit(changed($.props.preferences, { percentages })),
     ToggledPin: ($, { id }) => {
@@ -259,8 +281,6 @@ const UsagePageNoDeps = Html.component({
         .children(h.h1.class('settings-title').children('Usage'), report())
     }
 
-    const summary = usageSummary(h, data)
-
     return Dialog(h, {
       props: { open: surface === 'Dialog' },
       onEmit: {
@@ -271,10 +291,20 @@ const UsagePageNoDeps = Html.component({
       view: (dialog) =>
         h.div.class('dialog-host').children(
           preferences.sidebar &&
-            dialog
-              .trigger(h.button.class('shortcut usage-shortcut'))
-              .attrs({ 'aria-label': summary.label, title: summary.label })
-              .children(summary.content),
+            sidebarUsage(
+              h,
+              {
+                data,
+                now,
+                percentages: preferences.sidebarPercentages,
+                hovered: model.hovered,
+              },
+              {
+                hovered: (id) => UsagePageMessage.HoveredAccount({ id }),
+                left: UsagePageMessage.LeftAccount(),
+                opened: UsagePageMessage.ChangedDialog({ open: true }),
+              },
+            ),
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.class('dialog-backdrop')),
             dialog.viewport(h.div.class('dialog-viewport')).children(

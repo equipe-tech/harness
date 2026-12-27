@@ -22,7 +22,12 @@ const progressBar = <M>(h: Html.H<M>, percent: number) =>
       h.div.class('update-progress-fill').onMount(UpdateProgress(updateProgressVariables(percent))),
     )
 
-const actionButton = <M>(
+export const updateDownload = <M>(h: Html.H<M>, percent: number) => [
+  progressBar(h, percent),
+  h.span.class('settings-row-detail update-percent').children(`${percent}%`),
+]
+
+export const updateButton = <M>(
   h: Html.H<M>,
   { label, action }: NonNullable<ReturnType<typeof updateStatus>['button']>,
   requested: (action: UpdateAction) => M,
@@ -63,15 +68,10 @@ const overview = <M>(
                 .attrs({ role: 'status', 'aria-live': 'polite' })
                 .children(line),
             ),
-          button !== null && actionButton(h, button, requested),
+          button !== null && updateButton(h, button, requested),
         ),
       percent !== null &&
-        h.div
-          .class('settings-row update-download')
-          .children(
-            progressBar(h, percent),
-            h.span.class('settings-row-detail update-percent').children(`${percent}%`),
-          ),
+        h.div.class('settings-row update-download').children(updateDownload(h, percent)),
     )
 }
 
