@@ -439,4 +439,34 @@ test('a full model window reaches the sidebar only when pinned', () => {
   expect(tightest(claude, remaining, 0)).toEqual(['60% remaining'])
   expect(tightest(claude, { ...remaining, pins }, 0)).toEqual(['0% remaining'])
   expect(tightest(claude, { ...remaining, pins: [] }, 0)).toEqual([])
+
+  const modelOnly = claude.map((account) => ({ ...account, windows: account.windows.slice(2) }))
+
+  expect(tightest(modelOnly, remaining, 0)).toEqual([])
+})
+
+test('an older tab keeps the sidebar percentages that another tab turned on', async () => {
+  const saved = await Effect.gen(function* () {
+    const stale = yield* loadPreferences
+
+    const edit = (usage: Partial<typeof defaultUsage>) =>
+      savePreferences(stale, { ...stale, usage: { ...stale.usage, ...usage } }).effect
+
+    yield* edit({ sidebarPercentages: true })
+
+    yield* edit({ percentages: 'Remaining' })
+
+    return yield* loadPreferences
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(saved.usage).toEqual({
+    sidebar: true,
+    sidebarPercentages: true,
+    percentages: 'Remaining',
+    pins: null,
+    order: [],
+  })
 })

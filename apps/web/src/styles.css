@@ -7042,7 +7042,9 @@ textarea:focus-visible {
 :is(.sidebar-account-ring, .sidebar-update-trigger) .usage-ring-track {
   stroke: var(--control-badge);
 }
-.sidebar-account:is(:hover, [data-popup-open]) .usage-ring:not([data-level]) > .usage-ring-value {
+.sidebar-account:is(:hover, [data-popup-open])
+  .usage-ring[data-level='normal']
+  > .usage-ring-value {
   stroke: var(--ink-text);
 }
 .sidebar-account-number {
@@ -7102,9 +7104,6 @@ textarea:focus-visible {
 }
 :where(:root:not([data-reduced-motion])) .sidebar-reconnecting > .icon {
   animation: loading-pulse 1.4s ease-in-out infinite;
-}
-.sidebar-update:empty {
-  display: none;
 }
 .sidebar-update-trigger {
   position: relative;

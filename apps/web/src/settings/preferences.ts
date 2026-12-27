@@ -136,6 +136,15 @@ const StoredPreferences = Preferences.mapFields((fields) => ({
   appearanceRevision: Schema.optionalKey(Schema.String),
 }))
 
+const PreferenceChanges = Schema.Struct({
+  ...Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+  usage: Schema.optionalKey(
+    Schema.Struct(
+      Struct.map(Struct.map(UsagePreferences.fields, Schema.toType), Schema.optionalKey),
+    ),
+  ),
+})
+
 const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   const preferences = KeyValueStore.toSchemaStore(store, StoredPreferences)
   const themes = themeCompatibility(store)
@@ -165,17 +174,17 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
     return isExtraSound(sound) ? { ...settings, completionSound: sound } : settings
   })
 
-  const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
+  const save = Effect.fnUntraced(function* ({ usage, ...changes }: typeof PreferenceChanges.Type) {
     if (changes.attentionOnly !== undefined) {
       yield* changes.attentionOnly ? store.set(attentionKey, 'true') : store.remove(attentionKey)
 
-      if (Struct.keys(changes).length === 1) {
+      if (usage === undefined && Struct.keys(changes).length === 1) {
         return
       }
     }
 
     const previous = yield* saved
-    const next = { ...previous, ...changes }
+    const next = { ...previous, ...changes, usage: { ...previous.usage, ...usage } }
 
     const extra = isExtraSound(next.completionSound)
 
@@ -258,7 +267,7 @@ const withPreferencesLock = withStorageLock(preferencesKey)
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
   {
-    args: Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+    args: PreferenceChanges.fields,
     error: Schema.Literal('Unsaved'),
     mode: 'queue',
   },
@@ -280,7 +289,14 @@ export const savePreferences = (previous: Preferences, next: Preferences) => {
     (key) => !Equal.equals(previous[key], next[key]),
   )
 
-  return SavePreferences.make(Struct.pick(next, changed))
+  const usage = Struct.keys(UsagePreferences.fields).filter(
+    (key) => !Equal.equals(previous.usage[key], next.usage[key]),
+  )
+
+  return SavePreferences.make({
+    ...Struct.pick(next, changed),
+    ...(usage.length > 0 && { usage: Struct.pick(next.usage, usage) }),
+  })
 }
 
 export class ApplyTheme extends Command.Service<ApplyTheme>()('settings/ApplyTheme', {

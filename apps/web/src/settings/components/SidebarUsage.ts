@@ -26,7 +26,7 @@ type SidebarUsageActions<M> = {
 }
 
 const accountLevel = ({ tightest }: PinnedAccount) =>
-  tightest.quota.usedPercent >= 100 ? 'limit' : usageLevel(tightest.quota.usedPercent)
+  tightest.quota.usedPercent >= 100 ? 'limit' : (usageLevel(tightest.quota.usedPercent) ?? 'normal')
 
 const accountLabel = ({ card, pins }: PinnedAccount) =>
   `Usage: ${card.heading} · ${pins.map(({ name, value }) => `${name} · ${value}`).join(', ')}`
@@ -71,27 +71,21 @@ const accountWindow = <M>(h: Html.H<M>, window: Reading, now: number | null) =>
     )
 
 const emptyUsage = <M>(h: Html.H<M>, opened: M) =>
-  h.div.class('sidebar-accounts').children(
-    h.button
-      .class(buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true }))
-      .attrs({ type: 'button', 'aria-label': 'Usage', title: 'Usage' })
-      .on('click', opened)
-      .children(icon(h, 'history')),
-  )
+  h.button
+    .class(buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true }))
+    .attrs({ type: 'button', 'aria-label': 'Usage', title: 'Usage' })
+    .on('click', opened)
+    .children(icon(h, 'history'))
 
 export const sidebarUsage = <M>(
   h: Html.H<M>,
   { data, now, percentages, hovered }: SidebarUsage,
   actions: SidebarUsageActions<M>,
 ) => {
-  const accounts = pinnedAccounts(data).map((account, index) => ({
+  const accounts = pinnedAccounts(data).map((account) => ({
     ...account,
-    id: `sidebar-account-${index}`,
+    id: `sidebar-account-${account.card.id}`,
   }))
-
-  if (accounts.length === 0) {
-    return emptyUsage(h, actions.opened)
-  }
 
   const shown = accounts.find(({ id }) => id === hovered)?.card
 
@@ -111,13 +105,14 @@ export const sidebarUsage = <M>(
           ? actions.opened
           : actions.hovered(triggerId),
       RequestedClose: ({ reason }) => (reason === 'trigger-press' ? actions.opened : actions.left),
-      Settled: () => undefined,
+      Settled: ({ open }) => (open ? undefined : actions.left),
     },
     view: (popover) =>
       h.div
         .class('sidebar-accounts')
         .attr('data-percentages', percentages ? '' : undefined)
         .children(
+          accounts.length === 0 && emptyUsage(h, actions.opened),
           accounts.map((account) =>
             popover
               .trigger({

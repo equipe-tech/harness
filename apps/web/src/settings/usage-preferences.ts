@@ -69,14 +69,6 @@ const accountNumbers = (accounts: ReadonlyArray<AccountUsage>) => {
   return numbers
 }
 
-type UsageWindow = ReturnType<typeof usageWindow>
-
-const defaultPins = (windows: ReadonlyArray<UsageWindow>) => {
-  const shared = windows.filter(({ quota }) => accountWide(quota.window))
-
-  return (shared.length > 0 ? shared : windows.slice(0, 1)).map(({ id }) => id)
-}
-
 export const usageCards = (
   accounts: ReadonlyArray<AccountUsage>,
   { order, pins, percentages }: UsagePreferences,
@@ -107,7 +99,11 @@ export const usageCards = (
     })
     .sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length))
 
-  const selected = pins ?? cards.flatMap(({ windows }) => defaultPins(windows))
+  const selected =
+    pins ??
+    cards.flatMap(({ windows }) =>
+      windows.filter(({ quota }) => accountWide(quota.window)).map(({ id }) => id),
+    )
 
   return { cards, selected }
 }

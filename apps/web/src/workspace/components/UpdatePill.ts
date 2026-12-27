@@ -119,7 +119,15 @@ export const UpdatePill = Html.component({
                   'aria-disabled': action === null ? 'true' : undefined,
                   'aria-busy': update.pending === null ? undefined : 'true',
                   'data-alert': action?._tag === 'Check' ? '' : undefined,
-                }),
+                })
+                .on(
+                  'keydown',
+                  ({ key }) =>
+                    key === 'Enter' || key === ' '
+                      ? UpdatePillMessage.ChangedCard({ open: true })
+                      : undefined,
+                  { preventDefault: true },
+                ),
               openOnHover: true,
               delay: 150,
             })
