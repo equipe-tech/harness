@@ -46,21 +46,18 @@ test('a click requests the shown install once and stays busy until the state cha
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
-test.each(['Enter', ' '])(
-  'the key "%s" opens the release notes and leaves the install to the card',
-  async (key) => {
-    await Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(UpdatePill, { update: offered })
+test('keyboard focus opens the release notes without requesting the install', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(UpdatePill, { update: offered })
 
-      yield* play.fire(trigger, 'keydown', { key })
+    yield* play.fire(trigger, 'keyup', { key: 'Tab' })
 
-      yield* play.expect(Locator.text('Faster startup')).toExist()
+    yield* play.expect(Locator.text('Faster startup')).toExist()
 
-      expect(play.root.emitted).toEqual([])
+    expect(play.root.emitted).toEqual([])
 
-      yield* play.click(HtmlLocator.role('button', { name: 'Restart to update' }))
+    yield* play.click(HtmlLocator.role('button', { name: 'Restart to update' }))
 
-      expect(play.root.emitted).toEqual([install])
-    }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
-  },
-)
+    expect(play.root.emitted).toEqual([install])
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})

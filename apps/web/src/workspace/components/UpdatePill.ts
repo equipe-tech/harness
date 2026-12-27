@@ -92,7 +92,14 @@ export const UpdatePill = Html.component({
     const { description, action, percent } = pill
 
     return Popover(h, {
-      props: { open, side: 'top', align: 'end', sideOffset: 6, collisionPadding: 8 },
+      props: {
+        open,
+        side: 'top',
+        align: 'end',
+        sideOffset: 6,
+        collisionPadding: 8,
+        initialFocus: false,
+      },
       onEmit: {
         RequestedOpen: ({ reason }) =>
           reason === 'trigger-press'
@@ -120,13 +127,8 @@ export const UpdatePill = Html.component({
                   'aria-busy': update.pending === null ? undefined : 'true',
                   'data-alert': action?._tag === 'Check' ? '' : undefined,
                 })
-                .on(
-                  'keydown',
-                  ({ key }) =>
-                    key === 'Enter' || key === ' '
-                      ? UpdatePillMessage.ChangedCard({ open: true })
-                      : undefined,
-                  { preventDefault: true },
+                .on('keyup', ({ key }) =>
+                  key === 'Tab' ? UpdatePillMessage.ChangedCard({ open: true }) : undefined,
                 ),
               openOnHover: true,
               delay: 150,
