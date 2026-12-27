@@ -13,7 +13,7 @@ import { commandOutcome } from '../background-commands.ts'
 import { conversationPages, pageEntries, visibleStep } from '../conversation-pages.ts'
 import type { ConversationEntry } from '../conversation-pages.ts'
 import { limitPause, quotaPaused } from '../quota-pause.ts'
-import { retryWait, runActivity } from '../run-activity.ts'
+import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, waitText } from '../thread-summary.ts'
@@ -260,6 +260,7 @@ const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay
   WorkingLine(h, {
     key: `working-${thread.id}`,
     props: {
+      mark: runActivityMark(thread),
       activity: waitText(thread) ?? runActivity(thread),
       retryAt: isRunning(thread) ? retryWait(thread) : null,
       startedAt: isRunning(thread) ? thread.runStartedAt : null,

@@ -26,6 +26,7 @@ export const staticAssets = [
   'assets/geist-mono.woff2',
   'assets/symbols-nerd-font-mono.woff2',
   'assets/grain.svg',
+  'assets/dither.svg',
   'assets/favicon.svg',
 ]
 

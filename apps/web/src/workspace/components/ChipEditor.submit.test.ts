@@ -373,3 +373,53 @@ test.each([
     })
   },
 )
+
+test('inserts a dragged reference at the caret as one mention and undoes it in one step', async () => {
+  const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
+
+  const dropped = await page.evaluate(`(() => {
+    const source = document.createElement('button')
+    source.draggable = true
+    source.dataset.dragReference = JSON.stringify({ _tag: 'File', path: '/work/src/b.ts' })
+    document.body.append(source)
+    const field = document.querySelector('[role=textbox]')
+    const zone = document.querySelector('[data-image-drop]')
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+    const dataTransfer = new DataTransfer()
+    const fire = (node, type) =>
+      node.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }))
+    fire(source, 'dragstart')
+    const refused = fire(zone.querySelector('h1'), 'dragover')
+    const lit = zone.hasAttribute('data-reference-over')
+    fire(zone.querySelector('h1'), 'drop')
+    const chip = [...field.querySelectorAll('[data-reference]')].at(-1)
+    return {
+      refused,
+      lit,
+      unlit: !zone.hasAttribute('data-reference-over'),
+      text: field.textContent,
+      kind: chip.dataset.reference,
+      title: chip.textContent,
+    }
+  })()`)
+
+  expect(dropped).toEqual({
+    refused: false,
+    lit: true,
+    unlit: true,
+    text: 'Check a.ts 678 b.ts ',
+    kind: 'file',
+    title: 'b.ts',
+  })
+
+  await page.evaluate(`document.querySelector('[role=textbox]').dispatchEvent(
+    new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })
+  )`)
+
+  expect(await page.evaluate("document.querySelector('[role=textbox]').textContent")).toBe(
+    'Check a.ts 678',
+  )
+})

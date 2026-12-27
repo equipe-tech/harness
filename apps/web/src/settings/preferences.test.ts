@@ -272,6 +272,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     startInNewWorktree: true,
     startFromRemote: false,
     workDisplay: 'Summary',
+    dithering: true,
   })
 })
 

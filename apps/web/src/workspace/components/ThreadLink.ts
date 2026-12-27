@@ -100,7 +100,10 @@ export const threadChip = <M, R = never>(
 
       return threadAnchor(h, id, pick({ id, from }))
         .class('reference-chip thread-chip')
-        .attr('title', `${target.title} · ${threadStatusLabel[target.status]}`)
+        .attrs({
+          title: `${target.title} · ${threadStatusLabel[target.status]}`,
+          'data-reference': 'conversation',
+        })
         .children(threadStatus(h, target.status), h.span.class('truncate').children(content))
     },
   })

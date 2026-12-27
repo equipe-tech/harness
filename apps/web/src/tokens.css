@@ -82,6 +82,10 @@
 
   --provider-claude: #d97757;
 
+  --reference-file: #79b8ff;
+  --reference-conversation: #a97cf0;
+  --reference-tool: #ffab70;
+
   --type-sans: Geist, system-ui, sans-serif;
   --type-mono: 'Geist Mono', ui-monospace, monospace;
   --type-title1-size: 26px;
@@ -144,7 +148,7 @@
 
   --thread-status-box: 16px;
   --thread-status-glyph: 11px;
-  --thread-status-cell: 2px;
+  --thread-status-cell: 3px;
   --thread-status-gap: 1px;
   --thread-status-dim: 0.2;
   --thread-status-dim-idle: 0.32;
@@ -174,6 +178,9 @@
     --status-failed: light-dark(#e02c10, oklch(0.66 0.2 25));
     --status-progress: light-dark(#3268d8, #6e9bff);
     --status-merged: light-dark(#7d40c8, oklch(0.68 0.17 300));
+    --reference-file: light-dark(#005cc5, #79b8ff);
+    --reference-conversation: light-dark(#7d40c8, #a97cf0);
+    --reference-tool: light-dark(#b04a00, #ffab70);
     --control-primary: light-dark(#1e1e1e, oklch(0.93 0 0));
     --control-primary-hover: light-dark(#2e2e2e, oklch(0.96 0 0));
     --control-on-primary: light-dark(var(--light-gray-0), #1e1e1e);

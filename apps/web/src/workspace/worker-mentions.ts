@@ -29,7 +29,9 @@ type Section<M> = {
   readonly leads: boolean
 }
 
-const workerChip = (worker: ThreadSummary): ChipLabel<ChipTarget> => ({
+export const workerChip = (
+  worker: Pick<ThreadSummary, 'id' | 'title' | 'provider'>,
+): ChipLabel<ChipTarget> => ({
   label: namedMentionLabel(worker.title),
   target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
 })

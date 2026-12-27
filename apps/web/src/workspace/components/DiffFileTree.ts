@@ -7,6 +7,7 @@ import { counted } from '../count-label.ts'
 import { diffTree } from '../diff-files.ts'
 import type { DiffEntry } from '../diff-files.ts'
 import { fileName } from '../file-mentions.ts'
+import { draggedReference } from '../reference-drag.ts'
 
 export type DiffTreeActions<M> = {
   readonly picked: (path: string) => M
@@ -54,6 +55,7 @@ const fileRow = <M>(h: Html.H<M>, view: TreeView, file: DiffFile, actions: DiffT
       .class('tree-entry tree-file')
       .attrs({
         type: 'button',
+        ...draggedReference({ _tag: 'File', path }),
         title: previousPath === undefined ? path : `${previousPath} → ${path}`,
         'aria-current': view.current === path ? 'true' : undefined,
         'data-viewed': view.viewed(file) ? '' : undefined,

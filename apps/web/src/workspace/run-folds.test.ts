@@ -459,3 +459,65 @@ test('the latest entries without a cut run show the same rows, folds and pages a
     1, 6, 6, 6, 6, 7, 10, 10, 10, 16, 16, 16, 16, 16, 16, 17, 20, 20, 20, 23, 23, 23, 24, 25, 26,
   ])
 })
+
+const answered = (sequence: number, text: string) => ({ ...final(sequence), text })
+
+const woken = (sequence: number) => ({ _tag: 'RunContinued', sequence, background: true }) as const
+
+const replyFolds = (timeline: ReadonlyArray<TimelineEntry>) =>
+  folds(conversationPages(thread(timeline), 'Summary'))
+    .filter(({ reply }) => reply)
+    .map(({ sequence, through, title }) => ({ sequence, through, title }))
+
+test('keeps one reply when background work wakes the thread and folds the replaced one', () => {
+  const timeline = [
+    user(1),
+    work(2),
+    answered(3, '## Started **two** builds. They run now.'),
+    woken(4),
+    work(5),
+    answered(6, 'Both builds passed.'),
+  ]
+
+  expect(replyFolds(timeline)).toEqual([{ sequence: 2, through: 3, title: 'Started two builds.' }])
+
+  expect(rows(conversationPages(thread(timeline), 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
+})
+
+test('keeps a long report beside a short last reply and folds the replies between them', () => {
+  const timeline = [
+    user(1),
+    answered(2, 'Waiting for the workers.'),
+    woken(3),
+    answered(4, 'x'.repeat(600)),
+    woken(5),
+    answered(6, 'One more to go.'),
+    woken(7),
+    answered(8, 'All done.'),
+  ]
+
+  expect(replyFolds(timeline)).toEqual([
+    { sequence: 2, through: 2, title: 'Waiting for the workers.' },
+    { sequence: 5, through: 6, title: 'One more to go.' },
+  ])
+})
+
+test('never folds a reply across a user message, a stop or a paused reader', () => {
+  const asked = [user(1), answered(2, 'First.'), user(3), answered(4, 'Second.')]
+
+  const stopped = [
+    user(1),
+    answered(2, 'First.'),
+    woken(3),
+    { _tag: 'RunStopped', sequence: 4, cause: 'Cancelled' } as const,
+  ]
+
+  const replaced = [user(1), answered(2, 'First.'), woken(3), answered(4, 'Second.')]
+  const reading = conversationPages(live(replaced), 'Summary', {}, { through: 1 })
+
+  expect(replyFolds(asked)).toEqual([])
+
+  expect(replyFolds(stopped)).toEqual([])
+
+  expect(rows(reading)).toEqual([1, 2, 3, 4])
+})

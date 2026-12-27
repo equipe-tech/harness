@@ -160,6 +160,13 @@ const workerRow = <M>(
       time,
       current,
       open,
+      drag: worker.coordinator && {
+        _tag: 'Worker',
+        id: worker.id,
+        coordinator: worker.coordinator,
+        title: worker.title,
+        provider: worker.provider,
+      },
       hint: profile && `${worker.title}\n${identityText(profile)}`,
       identity:
         profile &&

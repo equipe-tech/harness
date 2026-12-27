@@ -11,8 +11,10 @@ import { icon } from '#components/Icon'
 
 import { GetMessageFile } from '../../queries/GetMessageFile.ts'
 import type { MessageFilePreview } from '../message-file-preview.ts'
+import { draggedReference } from '../reference-drag.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { CopyText } from '../thread-organization.ts'
+import { imageMosaic } from './ImageMosaic.ts'
 import { MessageFileActions, RevealMessageFile } from './MessageFileActions.ts'
 import { MessageFileContent } from './MessageFileContent.ts'
 
@@ -64,17 +66,22 @@ const loaded = (result: FileResult) =>
 const inlineImage = (h: H, props: Props, result: FileResult) => {
   const preview = loaded(result)
 
-  if (preview?._tag === 'Image') {
-    return MessageFileContent(h, {
-      key: 'inline',
-      props: { preview, inline: true, alt: props.alt },
-    })
-  }
-
   const status = h.span.class('message-file-inline-status').attr('role', 'status')
 
-  if (result.waiting || AsyncResult.isInitial(result)) {
-    return status.children('Loading image…')
+  if (preview?._tag === 'Image' || result.waiting || AsyncResult.isInitial(result)) {
+    return h.span
+      .key('inline-image')
+      .class('message-file-inline-image')
+      .attrs({ 'data-image-wait': '', 'aria-busy': preview === undefined ? 'true' : undefined })
+      .children(
+        preview === undefined
+          ? status.children('Loading image…')
+          : MessageFileContent(h, {
+              key: 'inline',
+              props: { preview, inline: true, alt: props.alt },
+            }),
+        imageMosaic(h),
+      )
   }
 
   const reason = AsyncResult.isFailure(result)
@@ -160,7 +167,11 @@ const MessageFileDialog = Html.component({
       view: (dialog) =>
         h.span.class('dialog-host').children(
           dialog
-            .trigger(h.button.class('message-link message-file-link').attr('title', title))
+            .trigger(
+              h.button
+                .class('message-link message-file-link')
+                .attrs({ title, ...draggedReference({ _tag: 'File', path: props.path }) }),
+            )
             .children(
               props.image && inlineImage(h, props, thumbnail),
               icon(h, 'file'),

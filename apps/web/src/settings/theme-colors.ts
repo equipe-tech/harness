@@ -435,6 +435,9 @@ const modeTokens = (mode: ColorMode, palette: Palette, contrast: number) => {
     '--status-failed': error,
     '--status-progress': palette.progress,
     '--status-merged': palette.merged,
+    '--reference-file': ink(readable(palette.constant, palette.canvas)),
+    '--reference-conversation': ink(readable(palette.merged, palette.canvas)),
+    '--reference-tool': ink(readable(palette.variable, palette.canvas)),
     '--control-destructive': original('error', 'oklch(0.62 0.2 25)', 'oklch(0.57 0.21 25)'),
     '--control-destructive-bg': original(
       'error',

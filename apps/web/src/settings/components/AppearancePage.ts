@@ -28,6 +28,7 @@ import { rangeRow } from './RangeRow.ts'
 import { segments } from './Segments.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
+import { switchRow } from './SwitchRow.ts'
 import { ThemeGallery } from './ThemeGallery.ts'
 import { workDisplaySection } from './WorkDisplaySection.ts'
 
@@ -72,6 +73,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   PickedChatWidth: { chatWidth: ChatWidth },
   PickedComposerStyle: { composerStyle: ComposerStyle },
   PickedWorkDisplay: { workDisplay: WorkDisplay },
+  ToggledDithering: { dithering: Schema.Boolean },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
   FailedImage: { reason: BackgroundImageFailure },
@@ -236,6 +238,12 @@ export const AppearancePageNoDeps = Html.component({
       ),
     ChangedAppearance: ($, { preferences }) =>
       $.emit(AppearancePageEvents.RequestedPreferences({ preferences })),
+    ToggledDithering: ($, { dithering }) =>
+      $.emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, dithering },
+        }),
+      ),
     ChoseImage: ($, { files: [file] }) =>
       file === undefined || $.model.operation === 'Removing'
         ? $.model
@@ -325,6 +333,13 @@ export const AppearancePageNoDeps = Html.component({
               h.span.class('settings-row-title').children('Composer style'),
               composerStyles(h, preferences.composerStyle),
             ),
+          switchRow(h, {
+            id: 'settings-dithering',
+            title: 'Dithering',
+            detail: 'Draws usage bars and loading images with a dot pattern.',
+            checked: preferences.dithering,
+            toggled: (dithering) => AppearancePageMessage.ToggledDithering({ dithering }),
+          }),
         ),
         workDisplaySection(h, preferences.workDisplay, (workDisplay) =>
           AppearancePageMessage.PickedWorkDisplay({ workDisplay }),

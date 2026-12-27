@@ -15,6 +15,7 @@ import { lifecycleBlock } from '../lifecycle-actions.ts'
 import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { choices as lifecycle } from '../lifecycle-choices.ts'
 import { badgeLabel } from '../pull-request-label.ts'
+import { draggedReference } from '../reference-drag.ts'
 import { leavesRow } from '../row-focus.ts'
 import { completedGroupIds } from '../sidebar-groups.ts'
 import type { GroupAction } from '../sidebar-groups.ts'
@@ -320,9 +321,12 @@ const actionFailure = <M>(h: Html.H<M>, failure: ThreadActionFailure | null) =>
   failure !== null &&
   h.p.class('thread-row-error').attr('role', 'alert').children(threadActionFailureText(failure))
 
-const dragAttributes = (thread: ThreadSummary, enabled: boolean | undefined) =>
-  enabled && selectableThread(thread) && !isLifecycleHidden(thread)
-    ? { draggable: 'true' as const, 'data-drag-thread': thread.id }
+const dragAttributes = (thread: ThreadSummary, groups: boolean | undefined) =>
+  selectableThread(thread)
+    ? {
+        ...draggedReference({ _tag: 'Thread', id: thread.id }),
+        ...(groups && !isLifecycleHidden(thread) && { 'data-drag-thread': thread.id }),
+      }
     : {}
 
 const rowDetail = <M>(

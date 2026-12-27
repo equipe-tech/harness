@@ -384,6 +384,70 @@ textarea:focus-visible {
   display: inline;
   animation: thread-status-frames 1.2s steps(8) infinite;
 }
+.work-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--thread-status-box);
+  height: var(--thread-status-box);
+}
+.work-mark svg {
+  width: var(--thread-status-glyph);
+  height: var(--thread-status-glyph);
+  fill: currentcolor;
+}
+.work-mark rect {
+  opacity: var(--thread-status-dim);
+}
+.work-mark .lit {
+  opacity: 1;
+}
+.work-mark[data-live] {
+  color: var(--status-running);
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase] {
+  opacity: var(--thread-status-dim);
+  animation: work-mark-light 1.35s linear infinite;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='0'] {
+  animation-delay: -1350ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='1'] {
+  animation-delay: -1200ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='2'] {
+  animation-delay: -1050ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='3'] {
+  animation-delay: -900ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='4'] {
+  animation-delay: -750ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='5'] {
+  animation-delay: -600ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='6'] {
+  animation-delay: -450ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='7'] {
+  animation-delay: -300ms;
+}
+:where(:root:not([data-reduced-motion])) .work-mark rect[data-phase='8'] {
+  animation-delay: -150ms;
+}
+@keyframes work-mark-light {
+  0%,
+  100% {
+    opacity: var(--thread-status-dim);
+  }
+  12% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 0.45;
+  }
+}
 @keyframes thread-status-frames {
   to {
     transform: translateY(-800%);
@@ -1913,6 +1977,20 @@ textarea:focus-visible {
   border-radius: var(--rounded-full);
   background: var(--ink-text-muted);
 }
+:root[data-dither] :is(.metric, .usage-gauge, .quota) meter::-webkit-meter-optimum-value {
+  mask: url('/dither.svg') right top / 1024px 8px repeat-y;
+}
+:root[data-dither] :is(.metric, .usage-gauge, .quota) meter::-moz-meter-bar {
+  mask: url('/dither.svg') right top / 1024px 8px repeat-y;
+}
+@media (forced-colors: active) {
+  :root[data-dither] :is(.metric, .usage-gauge, .quota) meter::-webkit-meter-optimum-value {
+    mask: none;
+  }
+  :root[data-dither] :is(.metric, .usage-gauge, .quota) meter::-moz-meter-bar {
+    mask: none;
+  }
+}
 .metric[data-limit] meter::-webkit-meter-optimum-value,
 .usage-gauge[data-level='high'] meter::-webkit-meter-optimum-value {
   background: var(--status-waiting);
@@ -2191,32 +2269,47 @@ textarea:focus-visible {
 .message-actions .message-queued time {
   opacity: 1;
 }
+.mention-chip,
+.reference-chip {
+  --reference: var(--ink-text);
+}
+:is(.mention-chip, .reference-chip, .message-file-link)[data-reference='file'] {
+  --reference: var(--reference-file);
+}
+:is(.mention-chip, .reference-chip)[data-reference='conversation'] {
+  --reference: var(--reference-conversation);
+}
+.mention-chip[data-reference='tool'] {
+  --reference: var(--reference-tool);
+}
 .mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   max-width: 100%;
-  height: auto;
-  min-height: var(--badge-size);
-  padding-block: var(--space-0-5);
-  white-space: normal;
+  color: var(--reference);
+  font-weight: var(--type-weight-medium);
+  line-height: inherit;
   overflow-wrap: anywhere;
-  padding-inline: var(--space-1-5);
-  border-radius: var(--rounded-sm);
-  font: var(--type-weight-regular) var(--type-small-size) / 1 var(--type-sans);
-  vertical-align: middle;
+  vertical-align: bottom;
+}
+.mention-chip > .icon {
+  flex: none;
+  width: var(--badge-icon);
+  height: var(--badge-icon);
+  stroke-width: 2;
 }
 .mention-chip > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.mention-chip > .icon {
-  color: var(--ink-text-muted);
-  stroke-width: 2;
-}
 .message-user a.mention-chip {
+  color: var(--reference);
   text-decoration: none;
 }
-.message-user a.mention-chip:hover {
-  background: color-mix(in oklch, var(--ink-text) 18%, transparent);
+.message-user a.mention-chip:hover > span:last-child {
+  text-decoration: underline;
 }
 .mention-thumbnail {
   flex: none;
@@ -2288,6 +2381,19 @@ textarea:focus-visible {
   width: auto;
   height: 100%;
   margin-inline: auto;
+}
+.image-mosaic {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  color: var(--ink-text);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.image-mosaic[hidden] {
+  display: none;
 }
 .image-dialog {
   display: grid;
@@ -2369,18 +2475,15 @@ textarea:focus-visible {
   vertical-align: -0.125em;
 }
 :is(.markdown, .message-user, .command-row, .background-description) a.reference-chip {
-  padding: 1px var(--space-1-5);
-  border-radius: var(--rounded-xs);
-  background: var(--control-badge);
+  color: var(--reference);
   font-weight: var(--type-weight-medium);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
   white-space: nowrap;
-  transition: background-color 150ms var(--ease-out);
 }
 :is(.markdown, .message-user, .command-row, .background-description)
   a.reference-chip:is(:hover, [data-popup-open]) {
-  background: color-mix(in oklch, var(--ink-text) 18%, transparent);
+  text-decoration: underline;
 }
 .markdown a.thread-chip {
   display: inline-flex;
@@ -2799,6 +2902,17 @@ textarea:focus-visible {
   column-gap: var(--space-2);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.run-fold-reply > .run-fold-label {
+  flex-wrap: nowrap;
+}
+.run-fold-reply .run-fold-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-fold-reply .run-fold-detail {
+  flex: none;
 }
 .run-fold-detail {
   color: var(--ink-text-faint);
@@ -3519,6 +3633,7 @@ textarea:focus-visible {
   background: transparent;
 }
 .message-field .mention-chip[data-selected] {
+  border-radius: var(--rounded-xs);
   background: var(--ink-primary);
   color: var(--ink-on-primary);
 }
@@ -3832,6 +3947,10 @@ textarea:focus-visible {
   width: var(--badge-icon);
   height: var(--badge-icon);
   stroke-width: 2;
+}
+[data-reference-over] :is(.composer-raised, .question-card) {
+  outline: 2px solid var(--control-focus-ring);
+  outline-offset: -2px;
 }
 .image-drop {
   position: absolute;

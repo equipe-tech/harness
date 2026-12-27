@@ -3,6 +3,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount } from 'effect/ui'
 
+import { isElement, referenceTransfer } from '../reference-drag.ts'
 import { SidebarSelection, selectableThread } from '../sidebar-selection.ts'
 
 const transferType = 'application/x-harness-sidebar-threads'
@@ -29,9 +30,6 @@ type Gesture = { readonly source: Source; readonly rows: Rows }
 
 const indexRows = ({ rows }: typeof DragArgs.Type): Rows =>
   new Map(rows.map((row) => [row.id, row]))
-
-const isElement = (target: EventTarget | null): target is Element =>
-  target !== null && 'closest' in target
 
 const sameProject = ({ expectedMemberships, project }: Source, rows: Rows) =>
   expectedMemberships.every(({ thread }) => rows.get(thread)?.project === project)
@@ -91,7 +89,8 @@ const dropTarget = (root: HTMLElement, target: EventTarget | null, { rows, sourc
 }
 
 const carriesThreads = (transfer: DataTransfer | null) =>
-  transfer?.types.length === 1 && transfer.types[0] === transferType
+  transfer?.types.includes(transferType) === true &&
+  transfer.types.every((type) => type === transferType || type === referenceTransfer)
 
 type Target = ReturnType<typeof dropTarget>
 

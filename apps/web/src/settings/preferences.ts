@@ -74,6 +74,7 @@ export const Preferences = Schema.Struct({
   startInNewWorktree: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   startFromRemote: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   workDisplay: WorkDisplay.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultWorkDisplay))),
+  dithering: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 })
 
 export type Preferences = typeof Preferences.Type
@@ -114,6 +115,7 @@ export const defaultPreferences: Preferences = {
   startInNewWorktree: true,
   startFromRemote: false,
   workDisplay: defaultWorkDisplay,
+  dithering: true,
 }
 
 export const checkoutDefaults = ({
@@ -228,6 +230,7 @@ const appearance = {
   accent: Accent,
   windowOpacity: WindowOpacity,
   reduceMotion: ReduceMotion,
+  dithering: Schema.Boolean,
 }
 
 export const themeSettings = (preferences: Preferences) =>
@@ -235,7 +238,14 @@ export const themeSettings = (preferences: Preferences) =>
 
 export const applyTheme = (
   root: HTMLElement,
-  { theme, colors, accent, reduceMotion, windowOpacity }: ReturnType<typeof themeSettings>,
+  {
+    theme,
+    colors,
+    accent,
+    reduceMotion,
+    windowOpacity,
+    dithering,
+  }: ReturnType<typeof themeSettings>,
 ) => {
   root.dataset['theme'] = theme.toLowerCase()
 
@@ -244,6 +254,8 @@ export const applyTheme = (
   root.toggleAttribute('data-native-glass', nativeGlass())
 
   root.toggleAttribute('data-custom-accent', accent !== 'Theme')
+
+  root.toggleAttribute('data-dither', dithering)
 
   root.style.setProperty('--window-opacity', windowOpacity + '%')
 

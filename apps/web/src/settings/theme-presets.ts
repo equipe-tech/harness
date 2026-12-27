@@ -24,6 +24,24 @@ type Preset = {
 
 export const themePresets: ReadonlyArray<Preset> = [
   {
+    name: 'Horizon',
+    colors: {
+      canvas: ['#fafafb', '#0c0d0f'],
+      sidebar: ['#f3f3f5', '#08090a'],
+      surface: ['#f1f1f3', '#121316'],
+      surfaceRaised: ['#ffffff', '#1a1b1e'],
+      sidebarSelection: ['#e1e1e5', '#222326'],
+      messageSurface: ['#eeeef0', '#1d1e21'],
+      codeBackground: ['#f4f4f6', '#121316'],
+      text: ['#1b1c1f', '#f0f0f1'],
+      textMuted: ['#66686d', '#96989c'],
+      accent: ['#1d1e21', '#e1e2e4'],
+      keyword: ['#743fa0', '#c8b5ef'],
+      string: ['#176454', '#9acebd'],
+      entity: ['#234fa0', '#aac8f2'],
+    },
+  },
+  {
     name: 'Onyx',
     colors: {
       canvas: ['#ffffff', '#000000'],

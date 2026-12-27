@@ -76,14 +76,14 @@ const mentionView = <M>(
         key: mentionKey(thread, entry, part),
         props: { thread, attachmentId, label: part.label },
       }),
-    File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
+    File: ({ path }) => mentionChip(h, 'file', icon(h, 'fileCode'), fileName(path), path),
     Worker: ({ thread: worker }) =>
-      mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
+      mentionChip(h, 'conversation', workerIcon(h, workers, worker), part.label.slice(1)),
     Thread: ({ thread: id }) =>
       threadMention(h, mentionKey(thread, entry, part), id, pick, part.label.slice(1)),
     Group: ({ group }) =>
       groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
-    Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
+    Skill: ({ name }) => mentionChip(h, 'tool', icon(h, 'package'), name),
   })
 
 const fullPromptLength = 480

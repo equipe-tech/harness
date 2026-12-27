@@ -21,6 +21,9 @@ export const isUserMessage = (entry: TimelineEntry): entry is Message =>
 export const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
   isMessage(entry) && entry.role === 'Assistant'
 
+export const isFinalAnswer = (entry: TimelineEntry): entry is Message =>
+  isAssistantMessage(entry) && entry.final === true
+
 export const replySlots = Function.memoize((timeline: Timeline) => {
   const saved = new Map<number, number>()
   let next = 0

@@ -2,7 +2,8 @@ import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import { WorkDisplay } from '../settings/preferences.ts'
-import { isAssistantMessage, isUserMessage, startsTurn } from './turns.ts'
+import { isWakeTurn, replacedReplies, replyHeadline, replyText } from './reply-sections.ts'
+import { isAssistantMessage, isFinalAnswer, isUserMessage, startsTurn } from './turns.ts'
 import { callTotal, stoppedCounts, toolStatus, workDuration } from './work-summary.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
@@ -16,6 +17,7 @@ export type RunFold = {
   readonly expanded: boolean
   readonly title: string
   readonly detail: string | undefined
+  readonly reply?: true
 }
 
 export const RunFoldChoice = Schema.Struct({ display: WorkDisplay, expanded: Schema.Boolean })
@@ -59,8 +61,6 @@ export const isExpanded = (
 
   return choice?.display === display ? choice.expanded : display === 'Full'
 }
-
-const isFinalAnswer = (entry: TimelineEntry) => isAssistantMessage(entry) && entry.final === true
 
 const isIntermediate = (entry: TimelineEntry) =>
   entry._tag === 'Work' ||
@@ -222,6 +222,30 @@ export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
   { fold: undefined, entries },
 ]
 
+const staysVisible = (entry: TimelineEntry, index: number, turn: Timeline) =>
+  !isIntermediate(entry) && !isFinalAnswer(entry) && !(index === 0 && isWakeTurn(turn))
+
+const replyBlocks = (turn: Timeline, view: FoldView): ReadonlyArray<RunBlock> => {
+  const from = turn.findLastIndex((entry, index) => staysVisible(entry, index, turn)) + 1
+  const folded = turn.slice(from)
+  const [first] = folded
+
+  if (first === undefined || !folded.some(isFinalAnswer)) {
+    return turnBlocks(turn, view)
+  }
+
+  const fold = {
+    _tag: 'RunFold',
+    sequence: first.sequence,
+    through: folded.at(-1)?.sequence ?? first.sequence,
+    title: replyHeadline(replyText(folded)) || 'Earlier reply',
+    detail: foldDetail(folded, view),
+    reply: true,
+  } as const
+
+  return [...turnBlocks(turn.slice(0, from), view), { fold, entries: folded }]
+}
+
 const latestUpdate = (turn: Timeline) => {
   const last = turn.findLastIndex(isAssistantMessage)
 
@@ -256,6 +280,8 @@ export const foldRuns = (
   const running = limit && runningTurn(turns)
   const finished = settledTurns(turns, undefined)
   const settled = settledTurns(turns, running)
+  const replaced = replacedReplies(turns)
+  const readTo = limit?.through ?? Number.POSITIVE_INFINITY
 
   return (turn: Timeline) => {
     if (limit !== undefined && turn === running) {
@@ -267,6 +293,10 @@ export const foldRuns = (
     }
 
     const view = { shownSteps, live: false }
+
+    if (replaced.has(turn) && (turn.at(-1)?.sequence ?? 0) <= readTo) {
+      return replyBlocks(turn, view)
+    }
 
     return limit === undefined || finished.has(turn)
       ? turnBlocks(turn, view)

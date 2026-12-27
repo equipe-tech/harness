@@ -1,5 +1,7 @@
 import type { ThreadDetail, WorkStep } from '@harness/contracts/workspace-rpc'
 
+import type { WorkMarkName } from '#components/WorkMark'
+
 type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 
 type WorkerCall = 'Task' | 'WorkerMessage'
@@ -35,6 +37,14 @@ export const runActivity = ({ runningTools = [], streaming }: ThreadDetail) => {
   }
 
   return latest === undefined ? 'Thinking' : toolActivities[latest]
+}
+
+export const runActivityMark = (thread: ThreadDetail): WorkMarkName => {
+  if (thread.waitingFor !== undefined) {
+    return 'Waiting'
+  }
+
+  return thread.streaming ? 'Writing' : (thread.runningTools?.at(-1) ?? 'Thinking')
 }
 
 export const retryWait = ({ runningTools = [], streaming, timeline }: ThreadDetail) => {

@@ -60,6 +60,9 @@ type FieldOptions<T, R> = {
 type ChipField<T> = {
   readonly receive: (value: ChipText<T>, flags: FieldFlags) => void
   readonly focus: (caret: FocusCaret) => void
+  readonly insert: (
+    edit: (value: ChipText<T>, at: TextRange) => Pick<Edited<T>, 'value' | 'caret'>,
+  ) => void
   readonly detach: () => void
 }
 
@@ -132,7 +135,11 @@ export const attachChipField = <T, R>(
     options.changed(value, reported, rejected)
   }
 
-  const commitEdit = (edited: Edited<T>, kind: EditKind, rejected: ReadonlyArray<R> = []) => {
+  const commitEdit = (
+    edited: Pick<Edited<T>, 'value' | 'caret'>,
+    kind: EditKind,
+    rejected: ReadonlyArray<R> = [],
+  ) => {
     if (flags.readOnly || options.same(edited.value, value)) {
       paint()
 
@@ -474,6 +481,11 @@ export const attachChipField = <T, R>(
       surface.place(selection)
 
       report()
+    },
+    insert: (edit) => {
+      node.focus({ preventScroll: true })
+
+      commitEdit(edit(value, caretAt(selection.end)), 'Other')
     },
     detach: () => {
       observer.disconnect()

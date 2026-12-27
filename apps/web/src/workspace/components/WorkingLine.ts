@@ -3,7 +3,7 @@ import { Clock, Schedule, Schema, Stream } from 'effect'
 import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { threadStatus } from '#components/ThreadStatus'
+import { workMark, WorkMarkName } from '#components/WorkMark'
 
 import { workingElapsed } from '../work-summary.ts'
 import { usageSummary } from './UsageMeter.ts'
@@ -17,6 +17,7 @@ const runTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 export const WorkingLine = Html.component({
   name: 'WorkingLine',
   props: Schema.Struct({
+    mark: WorkMarkName,
     activity: Schema.String,
     retryAt: Schema.NullOr(Schema.Number),
     startedAt: ThreadDetail.fields.runStartedAt,
@@ -34,7 +35,7 @@ export const WorkingLine = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { activity, retryAt, startedAt, runUsage } = h.props
+    const { mark, activity, retryAt, startedAt, runUsage } = h.props
     const elapsed = workingElapsed(startedAt, model.now)
     const waiting = retryAt !== null && (model.now === null || model.now < retryAt)
 
@@ -45,7 +46,7 @@ export const WorkingLine = Html.component({
         h.span
           .class('working-activity')
           .children(
-            threadStatus(h, 'Running'),
+            workMark(h, waiting ? 'Retry' : mark, true),
             h.span.class('working-text').children(waiting ? 'Waiting to retry' : activity),
             elapsed !== undefined &&
               h.span.class('working-elapsed').attr('aria-hidden', 'true').children(elapsed),
