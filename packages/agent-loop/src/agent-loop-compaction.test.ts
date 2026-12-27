@@ -19,7 +19,7 @@ import type { ModelMessage } from './thread-projections.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
 
-const longAnswer = `long answer ${'x'.repeat(8000)}`
+const longAnswer = `long answer ${'x'.repeat(4000)}`
 
 const summary = [
   '# Compacted history',

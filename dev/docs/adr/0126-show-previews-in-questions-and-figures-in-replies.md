@@ -67,4 +67,4 @@ An older build reads a question event with previews and ignores them.
 
 ## Notes
 
-- 2026-12-27: Item 8 no longer applies. The [base prompt](../../../packages/thread-runtime/src/base-prompt.ts) explains the figures, and the `ask` definition offers the preview fields. A thread keeps the prompt that it started with, so an older thread sees the fields without the explanation of the figures.
+- 2026-12-27: Item 8 no longer applies. The [base prompt](../../../packages/thread-runtime/src/base-prompt.ts) explains the figures, and the `ask` definition of a coordinator offers the preview fields. A worker gets `ask` without them, because its coordinator receives only text. A thread keeps the prompt that it started with, so an older thread sees the fields without the explanation of the figures.

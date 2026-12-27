@@ -32,17 +32,12 @@ const askTypes: Record<AskType, QuestionField> = {
 
 const text = Schema.Trim.check(Schema.isNonEmpty())
 
-const AskOption = Schema.Struct({
+const TextOption = Schema.Struct({
   label: text,
   description: Schema.optionalKey(text),
-  preview: Schema.optionalKey(
-    previewText.annotate({
-      description: 'Markdown that shows what this option looks like. It can hold a figure.',
-    }),
-  ),
 })
 
-const AskQuestion = Schema.Struct({
+const questionFields = <Option extends Schema.Top>(option: Option) => ({
   header: Schema.optionalKey(text.check(Schema.isMaxLength(headerLength))),
   question: text,
   type: Schema.optionalKey(
@@ -52,11 +47,24 @@ const AskQuestion = Schema.Struct({
     }),
   ),
   options: Schema.optionalKey(
-    Schema.Array(AskOption)
+    Schema.Array(option)
       .check(Schema.isMaxLength(optionLimit))
       .annotate({
         description: `From 2 to ${optionLimit} distinct options. The user can also type an answer.`,
       }),
+  ),
+})
+
+const AskQuestion = Schema.Struct({
+  ...questionFields(
+    Schema.Struct({
+      ...TextOption.fields,
+      preview: Schema.optionalKey(
+        previewText.annotate({
+          description: 'Markdown that shows what this option looks like. It can hold a figure.',
+        }),
+      ),
+    }),
   ),
   preview: Schema.optionalKey(
     previewText.annotate({
@@ -72,16 +80,27 @@ const AskQuestion = Schema.Struct({
   ),
 })
 
-const AskArguments = Schema.Struct({
-  questions: Schema.Array(AskQuestion)
-    .check(Schema.isMinLength(1), Schema.isMaxLength(questionLimit))
-    .annotate({ description: `From 1 to ${questionLimit} questions.` }),
-})
+const askArguments = <Question extends Schema.Top>(question: Question) =>
+  Schema.Struct({
+    questions: Schema.Array(question)
+      .check(Schema.isMinLength(1), Schema.isMaxLength(questionLimit))
+      .annotate({ description: `From 1 to ${questionLimit} questions.` }),
+  })
+
+const AskArguments = askArguments(AskQuestion)
+
+const description = `Ask the user up to ${questionLimit} questions in one form and wait for the answers. Ask everything that you need at once. A header is a tab label of at most ${headerLength} characters. An option description is one short sentence. The user can skip a question or dismiss the form.`
 
 export const askTool = toolDefinition({
   name: 'ask',
-  description: `Ask the user up to ${questionLimit} questions in one form and wait for the answers. Ask everything that you need at once. A header is a tab label of at most ${headerLength} characters. An option description is one short sentence. The user can skip a question or dismiss the form. Add a preview when an option is easier to judge by sight, up to ${previewsLength} characters in one call.`,
+  description: `${description} Add a preview when an option is easier to judge by sight, up to ${previewsLength} characters in one call.`,
   inputSchema: AskArguments,
+})
+
+export const workerAskTool = toolDefinition({
+  name: askTool.name,
+  description,
+  inputSchema: askArguments(Schema.Struct(questionFields(TextOption))),
 })
 
 const decodeArguments = Schema.decodeUnknownResult(AskArguments, {
