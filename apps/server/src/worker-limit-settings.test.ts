@@ -103,15 +103,15 @@ test('uses the default for an invalid saved limit and lets the user replace it',
       using db = new Database(database)
       const limits = yield* limitsOf(database)
 
-      expect(yield* limits.get).toBe(16)
+      expect(yield* limits.get).toBe(64)
 
-      for (const value of ['64', 'many']) {
+      for (const value of ['125', 'many']) {
         db.run(
           "INSERT OR REPLACE INTO workspace_settings (name, value) VALUES ('worker_limit', ?)",
           [value],
         )
 
-        expect(yield* limits.get).toBe(16)
+        expect(yield* limits.get).toBe(64)
       }
 
       yield* limits.set(4)

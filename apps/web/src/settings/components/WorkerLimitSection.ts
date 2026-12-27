@@ -1,4 +1,4 @@
-import { WorkerLimit } from '@harness/contracts/worker-limit'
+import { maxWorkerLimit, WorkerLimit } from '@harness/contracts/worker-limit'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
@@ -73,8 +73,8 @@ const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
         .attr('id', 'worker-limit-detail')
         .children(
           invalid
-            ? 'Enter a whole number from 1 to 32.'
-            : 'The most workers one thread can have running at once, from 1 to 32.',
+            ? `Enter a whole number from 1 to ${maxWorkerLimit}.`
+            : `The most workers one thread can have running at once, from 1 to ${maxWorkerLimit}.`,
         ),
     ),
     h.div.class('settings-row-control').children(
