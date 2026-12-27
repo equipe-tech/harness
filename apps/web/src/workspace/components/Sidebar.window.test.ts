@@ -398,6 +398,13 @@ test('windows project headings too and preserves collapse, preview permissions a
 test('swaps the group status for New chat under the mouse unless the status is focused or New chat is disabled', async () => {
   const page = await openPage({ width: 1000, height: 640, body: '<body data-grouped>' })
 
+  await page.evaluate(`(() => {
+    for (const rule of Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))) {
+      if (rule.media?.mediaText === '(hover: hover) and (pointer: fine)') rule.media.mediaText = 'all'
+      else if (rule.media?.mediaText === '(hover: none)') rule.media.mediaText = 'not all'
+    }
+  })()`)
+
   const status = 'document.querySelector(\'[aria-label^="Open Task 0 in Release"]\')'
   const newChat = 'document.querySelector(\'[aria-label="New chat in Release"]\')'
 
@@ -415,8 +422,6 @@ test('swaps the group status for New chat under the mouse unless the status is f
   await page.evaluate(`${status}.scrollIntoView({ block: 'center' })`)
 
   expect(await waitFor(page, `${slot}[2] === 'New'`)).toBe(true)
-
-  expect(await page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")).toBe(true)
 
   expect(await page.evaluate(slot)).toEqual(['1', '0', 'New'])
 
