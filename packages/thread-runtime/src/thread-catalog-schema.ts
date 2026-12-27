@@ -45,7 +45,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group')) = 4
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group', 'threads_position')) = 5
     `.pipe(Effect.map((rows) => rows.length > 0))
 
     if (!(yield* schemaReady)) {

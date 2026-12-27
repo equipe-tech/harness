@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { accepted, ended, fixture, queued, run } from './thread-lifecycle.fixture.ts'
 import { threadCatalogLayer } from './thread-runtime.ts'
@@ -76,11 +77,16 @@ test('raises a thread only when it returns to the list and never for its activit
     }),
   ))
 
-test('places the threads of an older catalog by pin time or last activity without workers', () =>
+test.each([
+  ['the saved activity', true, 40],
+  ['the last event when the activity is not saved yet', false, 60],
+] as const)('places the threads of an older catalog by pin time or %s', (_, projected, activity) =>
   run(
     Effect.gen(function* () {
       const { catalog, filename, id, store } = yield* fixture
       const worker = ThreadId.make('worker')
+
+      yield* TestClock.setTime(60)
 
       yield* store.appendBatch(id, [queued, accepted, ended])
 
@@ -92,18 +98,52 @@ test('places the threads of an older catalog by pin time or last activity withou
         db.exec(`
           DROP TRIGGER place_new_thread;
           DROP TRIGGER raise_thread;
+          DROP INDEX threads_position;
           ALTER TABLE threads DROP COLUMN position;
           UPDATE thread_workspace_state SET last_activity_at = 40;
           INSERT INTO threads (id, cwd, system_prompt, model, thinking, speed, pinned_at)
           VALUES ('pinned', '/project', '', 'test', 'low', 'standard', 70);
         `)
+
+        if (!projected) {
+          const triggers = db
+            .query<{ name: string }, []>(
+              "SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'thread_workspace_state*'",
+            )
+            .all()
+
+          for (const { name } of triggers) {
+            db.run(`DROP TRIGGER ${name}`)
+          }
+
+          db.run('DROP TABLE thread_workspace_state')
+        }
       }
 
       yield* Layer.build(threadCatalogLayer(filename))
 
       using db = new Database(filename)
 
-      expect(positions(db)).toEqual({ [id]: 40, pinned: 70, [worker]: null })
+      expect(positions(db)).toEqual({ [id]: activity, pinned: 70, [worker]: null })
+    }),
+  ),
+)
+
+test('raises a thread above every other even when the clock has not passed their positions', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id, peer } = yield* fixture
+      const other = yield* peer()
+
+      using db = new Database(filename)
+
+      db.run('UPDATE threads SET position = 9e12 WHERE id = ?', [other])
+
+      db.run('UPDATE threads SET pinned_at = 5 WHERE id = ?', [id])
+
+      db.run('UPDATE threads SET pinned_at = 5 WHERE id = ?', [other])
+
+      expect(positions(db)).toEqual({ [id]: 9e12 + 1, [other]: 9e12 + 2 })
     }),
   ))
 

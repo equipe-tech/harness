@@ -910,12 +910,12 @@ test('lists the latest position first while each delta still follows the order o
     expect(yield* listed).toEqual(['b', 'c', 'a'])
 
     yield* send({
-      threads: [place('a', 40)],
+      threads: [place('b', 20)],
       preview: false,
-      sync: { _tag: 'Delta', from, cursor, indices: [0], removals: [] },
+      sync: { _tag: 'Delta', from, cursor, indices: [1], removals: [] },
     })
 
-    expect(yield* listed).toEqual(['a', 'b', 'c'])
+    expect(yield* listed).toEqual(['b', 'c', 'a'])
   }).pipe(
     Effect.scoped,
     Effect.provide(TestClock.layer()),

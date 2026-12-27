@@ -96,6 +96,11 @@ const restored = (thread: ThreadSummary) => {
   return row
 }
 
+const lastArchived = (left: ThreadSummary, right: ThreadSummary) =>
+  (right.archivedAt ?? 0) - (left.archivedAt ?? 0) ||
+  Order.String(left.project, right.project) ||
+  Order.String(left.id, right.id)
+
 const addLive = (live: Array<ThreadSummary>, row: ThreadSummary, returning: boolean) => {
   if (returning) {
     live.unshift(row)
@@ -138,7 +143,7 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
     live,
     completed,
     snoozed,
-    archived: archived.sort((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0)),
+    archived: archived.sort(lastArchived),
   }
 }
 

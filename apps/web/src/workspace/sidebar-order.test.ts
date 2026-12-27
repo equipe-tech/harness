@@ -242,6 +242,19 @@ test('keeps projects in path order when their threads arrive by position', () =>
   expect(ids(sidebarOrder(listed, { ...open, archives }))).toEqual(['a1', 'a2', 'b2', 'b1'])
 })
 
+test('keeps threads archived together in project and ID order whatever their position', () => {
+  const listed = {
+    preview: false,
+    threads: [
+      thread('b1', 'beta', 'Idle', { position: 40, archivedAt: 5 }),
+      thread('a2', 'alpha', 'Idle', { position: 30, archivedAt: 5 }),
+      thread('a1', 'alpha', 'Idle', { position: 20, archivedAt: 5 }),
+    ],
+  }
+
+  expect(ids(sidebarOrder(listed, { ...threads, view: 'Archived' }))).toEqual(['a1', 'a2', 'b1'])
+})
+
 test('steps through the order without wrapping and starts at an end from a hidden thread', () => {
   const order = sidebarOrder(workspace, threads)
 

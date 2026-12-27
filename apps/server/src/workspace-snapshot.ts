@@ -56,6 +56,7 @@ const activityOf = (row: ActiveEventRow, status: SummaryStatus, evidence?: Statu
       lastActivityAt: row.lastActivityAt,
       derivedTitle: row.derivedTitle,
       lifecycle: row.lifecycle,
+      ...(row.position !== undefined && { position: row.position }),
       lifecycleSequence: row.lifecycleSequence,
     },
   ] as const

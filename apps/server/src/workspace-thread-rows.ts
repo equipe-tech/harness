@@ -50,6 +50,7 @@ const ActiveEventRow = Schema.Struct({
   id: ThreadId,
   derivedTitle: Schema.NullOr(Schema.String),
   lifecycle: ThreadRow.fields.lifecycle,
+  position: ThreadRow.fields.position,
   waits: ThreadRow.fields.waits,
   ...activityFields,
 })
@@ -149,7 +150,7 @@ const threadQueries = (
   })
 
   const eventActivity = sql`t.id, ${derivedTitle} AS derivedTitle, ${columns.lifecycle} AS lifecycle,
-    ${columns.waits} AS waits, ${activity}`
+    ${columns.position} AS position, ${columns.waits} AS waits, ${activity}`
 
   const listByIds = SqlSchema.findAll({
     Request: Schema.Array(ThreadId),

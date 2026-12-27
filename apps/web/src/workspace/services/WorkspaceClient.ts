@@ -215,10 +215,18 @@ const observeWorkspace = (open: OpenWatch) => {
 const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
     let latest: typeof WatchedWorkspace.Type | undefined
+    let received: Workspace['threads'] | undefined
+    let listed: Workspace['threads'] = []
 
     return observeWorkspace(open).pipe(
       Stream.map((next) => {
-        latest = { ...next, threads: latestFirst(next.threads) }
+        if (next.threads !== received) {
+          received = next.threads
+
+          listed = latestFirst(received)
+        }
+
+        latest = { ...next, threads: listed }
 
         return latest
       }),
