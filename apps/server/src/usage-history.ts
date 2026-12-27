@@ -1,5 +1,3 @@
-import { join } from 'node:path'
-
 import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import { ModelUsage } from '@harness/contracts/thread-event'
 import type {
@@ -11,7 +9,6 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
   Clock,
-  Config,
   Context,
   Effect,
   Fiber,
@@ -25,101 +22,13 @@ import {
 import { HttpClient } from 'effect/http'
 import { SqlClient } from 'effect/sql'
 
-import { makeUsageIndex, unreadFile } from './usage-index.ts'
-import type { FileProgress, OriginalRecord, UsageGroup, UsageIndex } from './usage-index.ts'
+import { makeUsageIndex } from './usage-index.ts'
+import type { OriginalRecord, UsageGroup, UsageIndex } from './usage-index.ts'
 import { fetchPrices, promptThresholds, usageCost } from './usage-prices.ts'
 import type { PriceTable } from './usage-prices.ts'
-import { claudeTranscript, codexTranscript } from './usage-transcripts.ts'
-import type { TranscriptFormat } from './usage-transcripts.ts'
+import { pendingTranscripts } from './usage-transcript-files.ts'
+import type { TranscriptFolder } from './usage-transcript-files.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-type TranscriptFolder = {
-  readonly folder: string
-  readonly provider: OriginalRecord['provider']
-  readonly format: TranscriptFormat
-}
-
-const homeFolder = (name: string, fallback: string) =>
-  Config.schema(Schema.NonEmptyString, name).pipe(
-    Config.option,
-    Effect.map(Option.getOrElse(() => fallback)),
-    Effect.orElseSucceed(() => fallback),
-  )
-
-export const transcriptFolders = Effect.fnUntraced(function* (home: string) {
-  const claude = yield* homeFolder('CLAUDE_CONFIG_DIR', join(home, '.claude'))
-  const codex = yield* homeFolder('CODEX_HOME', join(home, '.codex'))
-
-  return [
-    {
-      folder: join(claude, 'projects'),
-      provider: 'Claude',
-      format: claudeTranscript,
-    },
-    { folder: join(codex, 'sessions'), provider: 'Codex', format: codexTranscript },
-    { folder: join(codex, 'archived_sessions'), provider: 'Codex', format: codexTranscript },
-  ] satisfies ReadonlyArray<TranscriptFolder>
-})
-
-const listTranscripts = ({ folder }: TranscriptFolder) =>
-  Effect.tryPromise(() =>
-    Array.fromAsync(new Bun.Glob('**/*.jsonl').scan({ cwd: folder, absolute: true })),
-  ).pipe(Effect.orElseSucceed(() => []))
-
-const chunkSize = 4 * 1024 * 1024
-const newline = 10
-
-const readTranscript = Effect.fnUntraced(function* (
-  path: string,
-  { provider, format }: TranscriptFolder,
-  progress: FileProgress,
-  save: UsageIndex['saveFile'],
-) {
-  const fs = yield* FileSystem.FileSystem
-  const file = yield* fs.open(path)
-  const buffer = Buffer.alloc(chunkSize)
-  let { offset, state } = progress
-  let position = offset
-  let rest = Buffer.alloc(0)
-
-  while (true) {
-    const bytesRead = yield* file.read(buffer, { position: BigInt(position) })
-
-    if (bytesRead === 0) {
-      return
-    }
-
-    position += bytesRead
-
-    const chunk = Buffer.concat([rest, buffer.subarray(0, bytesRead)])
-    const records: Array<OriginalRecord> = []
-    let start = 0
-
-    for (let end = chunk.indexOf(newline); end !== -1; end = chunk.indexOf(newline, start)) {
-      const line = chunk.subarray(start, end)
-
-      if (format.markers.some((marker) => line.includes(marker))) {
-        const reading = format.read(line.toString(), state)
-
-        state = reading.state
-
-        records.push(
-          ...reading.records.map((record) => ({ ...record, provider, source: 'Outside' as const })),
-        )
-      }
-
-      start = end + 1
-    }
-
-    rest = chunk.subarray(start)
-
-    offset = position - rest.length
-
-    yield* save(path, { offset, state }, records)
-
-    yield* Effect.yieldNow
-  }
-}, Effect.scoped)
 
 const pageSize = 100
 
@@ -215,6 +124,24 @@ const added = (left: UsageCost | undefined, right: Amounts): UsageCost => ({
   cacheWrite: (left?.cacheWrite ?? 0) + right.cacheWrite,
 })
 
+const mergedCost = (
+  previous: UsageEntry | undefined,
+  price: UsageCost | undefined,
+): Pick<UsageEntry, 'cost' | 'partialCost'> => {
+  const cost = price === undefined ? previous?.cost : added(previous?.cost, price)
+
+  if (cost === undefined) {
+    return {}
+  }
+
+  const partial =
+    price === undefined ||
+    previous?.partialCost === true ||
+    (previous !== undefined && previous.cost === undefined)
+
+  return { cost, ...(partial && { partialCost: true }) }
+}
+
 const reportEntries = (
   slot: number,
   groups: ReadonlyArray<UsageGroup>,
@@ -228,7 +155,6 @@ const reportEntries = (
     const project = projects.find((folder) => inside(folder, group.project)) ?? group.project
     const key = JSON.stringify([source, provider, model, project])
     const previous = entries.get(key)
-    const cost = usageCost(prices, group)
 
     entries.set(key, {
       slot,
@@ -238,7 +164,7 @@ const reportEntries = (
       project,
       responses: group.responses + (previous?.responses ?? 0),
       tokens: added(previous?.tokens, group),
-      ...(cost && { cost: added(previous?.cost, cost) }),
+      ...mergedCost(previous, usageCost(prices, group)),
     })
   }
 
@@ -303,29 +229,6 @@ const pendingThreads = Effect.fnUntraced(function* (index: UsageIndex) {
     .map((thread) => readThread(thread, read.get(thread.id) ?? 0, index.saveThread))
 })
 
-const pendingTranscripts = Effect.fnUntraced(function* (
-  index: UsageIndex,
-  folders: ReadonlyArray<TranscriptFolder>,
-) {
-  const read = yield* index.files
-
-  const pending = yield* Effect.forEach(folders, (folder) =>
-    Effect.map(listTranscripts(folder), (paths) =>
-      paths.flatMap((path) => {
-        const { size } = Bun.file(path)
-        const saved = read.get(path) ?? unreadFile
-        const progress = size < saved.offset ? unreadFile : saved
-
-        return size > progress.offset
-          ? [readTranscript(path, folder, progress, index.saveFile)]
-          : []
-      }),
-    ),
-  )
-
-  return pending.flat()
-})
-
 const skipped = (error: unknown) => Effect.logWarning('Skipped a usage source', error)
 
 const readSources = Effect.fnUntraced(function* (
@@ -388,7 +291,10 @@ export class UsageHistory extends Context.Service<
         const refreshing = yield* FiberHandle.make<void, unknown>()
 
         const opened = yield* Effect.cached(
-          makeUsageIndex(`${sources.database}.usage`).pipe(Scope.provide(scope)),
+          makeUsageIndex(`${sources.database}.usage`).pipe(
+            Scope.provide(scope),
+            Effect.provideService(FileSystem.FileSystem, fs),
+          ),
         )
 
         let progress: Progress | undefined
@@ -400,13 +306,19 @@ export class UsageHistory extends Context.Service<
 
             progress = current
 
-            yield* refreshPrices(index).pipe(
-              Effect.provideService(HttpClient.HttpClient, http),
-              Effect.catch((error) => Effect.logWarning('Could not refresh model prices', error)),
-            )
-
-            yield* refreshUsageIndex(index, sources, current).pipe(
-              Effect.provideService(FileSystem.FileSystem, fs),
+            yield* Effect.all(
+              [
+                refreshPrices(index).pipe(
+                  Effect.provideService(HttpClient.HttpClient, http),
+                  Effect.catch((error) =>
+                    Effect.logWarning('Could not refresh model prices', error),
+                  ),
+                ),
+                refreshUsageIndex(index, sources, current).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fs),
+                ),
+              ],
+              { concurrency: 'unbounded', discard: true },
             )
 
             refreshedAt = yield* Clock.currentTimeMillis
@@ -430,9 +342,14 @@ export class UsageHistory extends Context.Service<
             yield* Fiber.await(fiber).pipe(Effect.timeoutOption('1 second'))
           }
 
-          const read = yield* readUsageReport(index, request)
+          return yield* index.snapshot(
+            Effect.gen(function* () {
+              const indexing = progress && { ...progress }
+              const read = yield* readUsageReport(index, request)
 
-          return progress === undefined ? read : { ...read, indexing: { ...progress } }
+              return indexing === undefined ? read : { ...read, indexing }
+            }),
+          )
         })
 
         return {

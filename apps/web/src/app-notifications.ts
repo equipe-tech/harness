@@ -233,9 +233,10 @@ const observedQuota = AppDef.update('ObservedQuota', ($, { tag, body, exhausted 
     return $.model
   }
 
-  const viewingUsage = $.model.settings === 'Usage' || $.model.usageDialogOpen
+  const { settings, usageView, usageDialogOpen } = $.model
+  const viewingLimits = usageDialogOpen || (settings === 'Usage' && usageView === 'Limits')
 
-  if (channel === 'Sound' || (channel === 'Toast' && viewingUsage)) {
+  if (channel === 'Sound' || (channel === 'Toast' && viewingLimits)) {
     return $.model
   }
 

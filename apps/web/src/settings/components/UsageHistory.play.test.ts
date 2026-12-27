@@ -48,6 +48,11 @@ const report: UsageReport = {
   ],
 }
 
+const week: UsageReport = {
+  ...report,
+  entries: report.entries.slice(0, 1).map((entry) => ({ ...entry, model: 'week-only' })),
+}
+
 const start = (metric: 'Tokens' | 'Cost') =>
   Effect.gen(function* () {
     const asked: Array<UsageRequest> = []
@@ -58,7 +63,7 @@ const start = (metric: 'Tokens' | 'Cost') =>
           GetUsageReport: (request) => {
             asked.push(request)
 
-            return Effect.succeed(report)
+            return Effect.succeed(request.starts.length === 7 ? week : report)
           },
         }),
       ),
@@ -118,6 +123,37 @@ test('names the models that the estimated cost leaves out', async () => {
       yield* play.expect(row(/local-model No price 5K/u)).toExist()
 
       yield* play.expect(Locator.text('Not in the total: local-model. No public price.')).toExist()
+    }),
+  )
+})
+
+test('replaces the report when the period changes', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { play, asked } = yield* start('Tokens')
+
+      yield* play.expect(row(/claude-opus-5-6/u)).toExist()
+
+      yield* play.click(HtmlLocator.role('combobox', { name: 'Period' }))
+
+      yield* play.click(HtmlLocator.role('option', { name: '7 days' }))
+
+      yield* play.expect(row(/week-only/u)).toExist()
+
+      yield* play.expect(row(/claude-opus-5-6/u)).toBeAbsent()
+
+      expect(asked[1]).toEqual({
+        starts: [
+          new Date(2026, 11, 21).getTime(),
+          new Date(2026, 11, 22).getTime(),
+          new Date(2026, 11, 23).getTime(),
+          new Date(2026, 11, 24).getTime(),
+          new Date(2026, 11, 25).getTime(),
+          new Date(2026, 11, 26).getTime(),
+          new Date(2026, 11, 27).getTime(),
+        ],
+        end: new Date(2026, 11, 28).getTime(),
+      })
     }),
   )
 })

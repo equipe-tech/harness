@@ -36,14 +36,22 @@ const slotStart = (now: Date, unit: Unit, offset: number) => {
   }
 }
 
+const hour = 60 * 60_000
+
 export const periodRequest = (period: UsagePeriod, now: number): UsageRequest => {
   const { unit, count } = periods[period]
   const today = new Date(now)
   const first = unit === 'Hour' ? 0 : 1 - count
 
-  const starts = Arr.dedupe(Arr.makeBy(count, (index) => slotStart(today, unit, first + index)))
+  const start = slotStart(today, unit, first)
+  const end = slotStart(today, unit, first + count)
 
-  return { starts, end: slotStart(today, unit, first + count) }
+  const starts =
+    unit === 'Hour'
+      ? Arr.makeBy(Math.ceil((end - start) / hour), (index) => start + index * hour)
+      : Arr.makeBy(count, (index) => slotStart(today, unit, first + index))
+
+  return { starts, end }
 }
 
 const formats: Record<Unit, Intl.DateTimeFormat> = {
@@ -52,8 +60,18 @@ const formats: Record<Unit, Intl.DateTimeFormat> = {
   Month: new Intl.DateTimeFormat(undefined, { month: 'short', year: '2-digit' }),
 }
 
-export const slotLabel = (period: UsagePeriod, start: number) =>
-  formats[periods[period].unit].format(start)
+const zonedHour = new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZoneName: 'short' })
+
+export const slotLabel = (period: UsagePeriod, start: number) => {
+  const { unit } = periods[period]
+  const label = formats[unit].format(start)
+
+  const repeats =
+    unit === 'Hour' &&
+    [start - hour, start + hour].some((other) => formats.Hour.format(other) === label)
+
+  return repeats ? zonedHour.format(start) : label
+}
 
 export const slotName = (period: UsagePeriod) => periods[period].unit
 

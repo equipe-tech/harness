@@ -157,8 +157,22 @@ export const usageBreakdown = (
 
 export type UsageRow = ReturnType<typeof usageBreakdown>[number]
 
-export const unpricedModels = (entries: ReadonlyArray<UsageEntry>) =>
-  Arr.dedupe(entries.flatMap(({ cost, model }) => (cost === undefined ? [model] : [])))
+const modelsOf = (entries: ReadonlyArray<UsageEntry>) =>
+  Arr.dedupe(entries.map(({ model }) => model)).join(', ')
+
+export const priceNote = (entries: ReadonlyArray<UsageEntry>) => {
+  const missing = modelsOf(entries.filter(({ cost }) => cost === undefined))
+  const partial = modelsOf(entries.filter(({ partialCost }) => partialCost))
+
+  const notes = [
+    ...(missing === '' ? [] : [`Not in the total: ${missing}. No public price.`]),
+    ...(partial === ''
+      ? []
+      : [`Partly in the total: ${partial}. Some prompt sizes have no public price.`]),
+  ]
+
+  return notes.length > 0 ? notes.join(' ') : undefined
+}
 
 const tokenFormat = new Intl.NumberFormat('en-US', {
   notation: 'compact',

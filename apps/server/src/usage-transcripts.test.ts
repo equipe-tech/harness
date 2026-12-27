@@ -166,3 +166,30 @@ test('skips the history that a forked Codex session copies from its parent', () 
 
   expect(records.map(({ input, output }) => [input, output])).toEqual([[50, 4]])
 })
+
+const recorded = (id: string, usage: Tokens) => ({
+  timestamp: '2026-12-20T10:00:06.000Z',
+  type: 'token_usage_record',
+  payload: { response_id: id, usage },
+})
+
+test('replaces a Codex snapshot with the record of the same response that follows it', () => {
+  const first = tokens(100, 60, 8)
+  const second = tokens(50, 0, 4)
+
+  const records = readAll(codexTranscript, [
+    meta,
+    context,
+    count('2026-12-20T10:00:05.000Z', first, first),
+    recorded('first', first),
+    count('2026-12-20T10:00:07.000Z', second, tokens(150, 60, 12)),
+    recorded('second', second),
+  ])
+
+  const [snapshot, ...rest] = records
+
+  expect(rest.map(({ id, replaces, output }) => ({ id, replaces, output }))).toEqual([
+    { id: 'codex:first', replaces: snapshot?.id, output: 8 },
+    { id: 'codex:second', replaces: undefined, output: 4 },
+  ])
+})

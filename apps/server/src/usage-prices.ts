@@ -158,8 +158,13 @@ const speedRates = (tier: PriceTier, speed: string) => {
   }
 }
 
+const listedPrices = (prices: PriceTable, model: string) =>
+  Object.hasOwn(prices, model) ? prices[model] : undefined
+
 export const usageCost = (prices: PriceTable, usage: PricedUsage): UsageCost | undefined => {
-  const tiers = prices[usage.model] ?? prices[usage.model.replace(/\[1m\]$/u, '')]
+  const tiers =
+    listedPrices(prices, usage.model) ?? listedPrices(prices, usage.model.replace(/\[1m\]$/u, ''))
+
   const tier = tiers?.find(({ above }) => above <= usage.above)
 
   if (tier === undefined) {

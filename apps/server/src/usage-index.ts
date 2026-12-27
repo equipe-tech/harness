@@ -1,14 +1,15 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import type { ProviderName } from '@harness/contracts/provider-account'
 import type { UsageSource } from '@harness/contracts/usage-report'
-import { Context, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { claimPrivateFile } from './private-file.ts'
 import { PriceTable } from './usage-prices.ts'
 import { newTranscript, TranscriptState } from './usage-transcripts.ts'
 import type { UsageRecord } from './usage-transcripts.ts'
 
-const version = 1
+const version = 2
 
 const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const [current] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
@@ -47,6 +48,8 @@ const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
         CREATE TABLE usage_files (
           path TEXT PRIMARY KEY NOT NULL,
           offset INTEGER NOT NULL,
+          tail TEXT NOT NULL,
+          modified INTEGER NOT NULL,
           state TEXT NOT NULL
         ) WITHOUT ROWID
       `
@@ -81,16 +84,37 @@ type UsageOrigin = { readonly source: UsageSource; readonly provider: ProviderNa
 export type OriginalRecord = UsageRecord & UsageOrigin
 
 export type UsageGroup = UsageOrigin &
-  Omit<UsageRecord, 'id' | 'session' | 'at'> & {
+  Omit<UsageRecord, 'id' | 'session' | 'at' | 'replaces'> & {
     readonly above: number
     readonly responses: number
   }
 
-export type FileProgress = { readonly offset: number; readonly state: TranscriptState }
+export type FileProgress = {
+  readonly offset: number
+  readonly tail: string
+  readonly modified: number
+  readonly state: TranscriptState
+}
 
-export const unreadFile: FileProgress = { offset: 0, state: newTranscript }
+export const unreadFile: FileProgress = { offset: 0, tail: '', modified: 0, state: newTranscript }
+
+const claimFiles = Effect.fnUntraced(function* (filename: string) {
+  const fs = yield* FileSystem.FileSystem
+
+  yield* claimPrivateFile(filename)
+
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const companion = yield* Effect.option(fs.lstat(filename + suffix))
+
+    if (Option.isSome(companion)) {
+      yield* claimPrivateFile(filename + suffix)
+    }
+  }
+})
 
 export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
+  yield* claimFiles(filename)
+
   const sql = Context.get(yield* Layer.build(SqliteClient.layer({ filename })), SqlClient.SqlClient)
 
   yield* install(sql)
@@ -119,36 +143,53 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
     progress: Effect.Effect<unknown, E, R>,
   ) =>
     sql.withTransaction(
-      Effect.andThen(records.length === 0 ? Effect.void : insert(records), progress),
+      Effect.gen(function* () {
+        const replaced = records.flatMap(({ replaces }) => replaces ?? [])
+
+        if (records.length > 0) {
+          yield* insert(records)
+        }
+
+        if (replaced.length > 0) {
+          yield* sql`
+            DELETE FROM usage_responses
+            WHERE id IN (SELECT value FROM json_each(${JSON.stringify(replaced)}))
+          `
+        }
+
+        yield* progress
+      }),
     )
 
   return {
+    snapshot: sql.withTransaction,
     files: Effect.map(
-      sql<{ readonly path: string; readonly offset: number; readonly state: string }>`
-        SELECT path, offset, state FROM usage_files
+      sql<Omit<FileProgress, 'state'> & { readonly path: string; readonly state: string }>`
+        SELECT path, offset, tail, modified, state FROM usage_files
       `,
       (rows) =>
         new Map(
-          rows.map(({ path, offset, state }): [string, FileProgress] => [
+          rows.map(({ path, state, ...place }): [string, FileProgress] => [
             path,
             Option.match(decodeState(state), {
               onNone: () => unreadFile,
-              onSome: (saved) => ({ offset, state: saved }),
+              onSome: (saved) => ({ ...place, state: saved }),
             }),
           ]),
         ),
     ),
     saveFile: (
       path: string,
-      { offset, state }: FileProgress,
+      { offset, tail, modified, state }: FileProgress,
       records: ReadonlyArray<OriginalRecord>,
     ) =>
       save(
         records,
         sql`
-          INSERT INTO usage_files (path, offset, state)
-          VALUES (${path}, ${offset}, ${encodeState(state)})
-          ON CONFLICT (path) DO UPDATE SET offset = excluded.offset, state = excluded.state
+          INSERT INTO usage_files (path, offset, tail, modified, state)
+          VALUES (${path}, ${offset}, ${tail}, ${modified}, ${encodeState(state)})
+          ON CONFLICT (path) DO UPDATE SET offset = excluded.offset, tail = excluded.tail,
+            modified = excluded.modified, state = excluded.state
         `,
       ),
     threads: Effect.map(

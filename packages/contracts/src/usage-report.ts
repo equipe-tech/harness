@@ -17,10 +17,18 @@ export const UsageCost = amounts(Schema.Finite)
 
 export type UsageCost = typeof UsageCost.Type
 
+const longestRange = 400 * 24 * 60 * 60_000
+
 export const UsageRequest = Schema.Struct({
   starts: Schema.NonEmptyArray(Schema.Int).check(Schema.isMaxLength(400)),
   end: Schema.Int,
-})
+}).check(
+  Schema.makeFilter(
+    ({ starts, end }) =>
+      end - starts[0] <= longestRange &&
+      starts.every((start, slot) => start < (starts[slot + 1] ?? end)),
+  ),
+)
 
 export type UsageRequest = typeof UsageRequest.Type
 
@@ -33,6 +41,7 @@ export const UsageEntry = Schema.Struct({
   responses: Schema.Natural,
   tokens: UsageTokens,
   cost: Schema.optionalKey(UsageCost),
+  partialCost: Schema.optionalKey(Schema.Literal(true)),
 })
 
 export type UsageEntry = typeof UsageEntry.Type

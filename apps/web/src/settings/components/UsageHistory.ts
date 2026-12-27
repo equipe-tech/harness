@@ -19,7 +19,7 @@ import {
 import { columnTotal, UsageScale } from '../usage-plot.ts'
 import {
   originReport,
-  unpricedModels,
+  priceNote,
   usageBreakdown,
   usageColumns,
   usageCount,
@@ -237,20 +237,10 @@ const breakdown = (h: H, view: ReportView) => {
     )
 }
 
-const costRow = (h: H, { entries, pricedAt }: UsageReport) => {
-  const missing = unpricedModels(entries)
-
-  return pricedAt === null
+const costRow = (h: H, { entries, pricedAt }: UsageReport) =>
+  pricedAt === null
     ? status(h, 'Model prices are unavailable. Costs appear after the next update.')
-    : usageKindPanel(
-        h,
-        usageKinds(entries, 'Cost'),
-        'Cost',
-        missing.length > 0
-          ? `Not in the total: ${missing.join(', ')}. No public price.`
-          : undefined,
-      )
-}
+    : usageKindPanel(h, usageKinds(entries, 'Cost'), 'Cost', priceNote(entries))
 
 const report = (h: H, view: ReportView) => {
   const { entries } = view.report

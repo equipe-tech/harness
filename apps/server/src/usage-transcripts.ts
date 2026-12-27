@@ -12,6 +12,7 @@ export type UsageRecord = {
   readonly cacheRead: number
   readonly cacheWrite: number
   readonly cacheWriteHour: number
+  readonly replaces?: string
 }
 
 export const TranscriptState = Schema.Struct({
@@ -22,6 +23,7 @@ export const TranscriptState = Schema.Struct({
   total: Schema.String,
   identified: Schema.Boolean,
   copiedAt: Schema.NullOr(Schema.Natural),
+  snapshot: Schema.NullOr(Schema.Struct({ id: Schema.String, amounts: Schema.String })),
 })
 
 export type TranscriptState = typeof TranscriptState.Type
@@ -34,6 +36,7 @@ export const newTranscript: TranscriptState = {
   total: '',
   identified: false,
   copiedAt: null,
+  snapshot: null,
 }
 
 type Reading = {
@@ -255,7 +258,9 @@ const recorded = (
     return { state, records: [] }
   }
 
-  const { session, project, speed } = state
+  const { session, project, speed, snapshot } = state
+  const amounts = codexAmounts(payload.usage)
+  const replaces = snapshot?.amounts === JSON.stringify(amounts) ? snapshot.id : undefined
 
   const record = {
     id: `codex:${payload.response_id}`,
@@ -264,10 +269,14 @@ const recorded = (
     model,
     speed,
     at,
-    ...codexAmounts(payload.usage),
+    ...amounts,
+    ...(replaces !== undefined && { replaces }),
   }
 
-  return { state: { ...state, identified: true }, records: [record].filter(spent) }
+  return {
+    state: { ...state, identified: true, snapshot: null },
+    records: [record].filter(spent),
+  }
 }
 
 const copyGap = 1000
@@ -295,18 +304,23 @@ const counted = (
   }
 
   const { session, project, model, speed } = state
+  const id = `codex:${session}:${at}:${total}`
+  const amounts = codexAmounts(info.last_token_usage)
 
   const record = {
-    id: `codex:${session}:${at}:${total}`,
+    id,
     session,
     project,
     model,
     speed,
     at,
-    ...codexAmounts(info.last_token_usage),
+    ...amounts,
   }
 
-  return { state: next, records: [record].filter(spent) }
+  return {
+    state: { ...next, snapshot: { id, amounts: JSON.stringify(amounts) } },
+    records: [record].filter(spent),
+  }
 }
 
 const codexReading = (line: CodexLine, state: TranscriptState): Reading => {
@@ -322,6 +336,7 @@ const codexReading = (line: CodexLine, state: TranscriptState): Reading => {
           model: model ?? state.model,
           project: cwd ?? state.project,
           identified: false,
+          snapshot: null,
         },
         records: [],
       }
