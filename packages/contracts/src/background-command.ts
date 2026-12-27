@@ -36,6 +36,16 @@ export const BackgroundLog = Schema.Struct({ output: Schema.String, truncated: S
 
 export type BackgroundLog = typeof BackgroundLog.Type
 
+export const CommandLog = Schema.Struct({
+  ...BackgroundLog.fields,
+  command: Schema.optionalKey(BackgroundCommand.fields.command),
+  diagnostic: BackgroundCommand.fields.diagnostic,
+  finished: Schema.optionalKey(Schema.Literal(true)),
+  lastOutputAt: Schema.optionalKey(Schema.Natural),
+})
+
+export type CommandLog = typeof CommandLog.Type
+
 export const WatchBackgroundCommands = Rpc.make('WatchBackgroundCommands', {
   payload: { id: ThreadId },
   success: Schema.Array(CommandSummary),
@@ -45,7 +55,7 @@ export const WatchBackgroundCommands = Rpc.make('WatchBackgroundCommands', {
 
 export const WatchBackgroundLog = Rpc.make('WatchBackgroundLog', {
   payload: { id: ThreadId, commandId },
-  success: BackgroundLog,
+  success: CommandLog,
   error: WorkspaceError,
   stream: true,
 })

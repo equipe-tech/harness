@@ -3312,6 +3312,53 @@ textarea:focus-visible {
 .background-log > p {
   padding: var(--space-2);
 }
+.background-output > p {
+  margin: 0 0 auto;
+  font-family: var(--type-sans);
+}
+.background-log > .background-diagnostic {
+  padding-block: var(--space-1);
+  color: var(--status-failed);
+  overflow-wrap: anywhere;
+}
+.background-log > .background-meta {
+  padding-block: var(--space-1);
+}
+.command-text {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-height: 40%;
+  margin: var(--space-1);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  border-radius: var(--rounded-md);
+  background: var(--control-field);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.command-text > .clipped {
+  --clip-height: 48px;
+  flex: 1;
+  padding-block: var(--space-1);
+}
+.command-text .clipped-window[data-overflowing]:not([data-expanded]) {
+  mask-image: linear-gradient(to top, transparent, black var(--type-mini-leading));
+}
+.command-text > .copy-action {
+  position: sticky;
+  top: 0;
+}
+.command-text pre {
+  margin: 0;
+  font-family: var(--type-mono);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 @media (pointer: coarse) {
   .background-tools input {
     font-size: var(--type-large-size);
