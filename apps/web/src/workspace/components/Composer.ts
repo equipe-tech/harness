@@ -166,8 +166,8 @@ export const composerRow = <M, R = never>(
     .key('composer-row')
     .class('composer-row')
     .children(
-      attachmentPicker(h, images),
       editor,
+      attachmentPicker(h, images),
       h.div.class('composer-actions').children(...actions),
     )
 

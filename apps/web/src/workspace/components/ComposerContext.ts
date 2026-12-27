@@ -1,4 +1,4 @@
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -29,6 +29,21 @@ const fact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
     .class('context-fact')
     .attr('title', title)
     .children(...contextLabel(h, name, label))
+
+export const pendingContext = <M>(h: Html.H<M>, thread: ThreadSummary | ThreadDetail | undefined) =>
+  thread !== undefined &&
+  h.div
+    .key('pending-context')
+    .class('composer-area')
+    .children(
+      composerContext(h, {
+        place: [
+          fact(h, 'folder', thread.projectName, thread.project),
+          'branch' in thread && thread.branch !== undefined && fact(h, 'branch', thread.branch),
+        ],
+        run: [],
+      }),
+    )
 
 export const threadContext = <M, R = never>(
   h: Html.H<M>,

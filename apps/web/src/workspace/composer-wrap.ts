@@ -28,6 +28,12 @@ export const attachComposerWrap = (field: HTMLElement) => {
 
   resizes.observe(row)
 
+  for (const control of row.children) {
+    if (control !== field) {
+      resizes.observe(control)
+    }
+  }
+
   layOut()
 
   return () => {

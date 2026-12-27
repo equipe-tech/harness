@@ -24,7 +24,7 @@ import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
-import { threadContext } from './workspace/components/ComposerContext.ts'
+import { pendingContext, threadContext } from './workspace/components/ComposerContext.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
@@ -274,11 +274,17 @@ const threadView = (
   const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
-    return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
+    return [
+      workspaceNotice(h, workspace, thread, state.selected, pending?.text),
+      pendingContext(h, summary),
+    ]
   }
 
   if (data.starting) {
-    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread))
+    return [
+      threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
+      pendingContext(h, data),
+    ]
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)

@@ -3553,12 +3553,14 @@ textarea:focus-visible {
   padding-inline: calc((var(--composer-line) - var(--control-height-xs)) / 2)
     calc((var(--composer-line) - var(--control-height-xs)) / 2);
 }
+.composer-row:not([data-wrapped]) > .add-attachment {
+  order: -1;
+}
 .composer-row[data-wrapped] {
   flex-wrap: wrap;
 }
 .composer-row[data-wrapped] > .message-field {
   flex-basis: 100%;
-  order: -1;
   margin-block-end: calc(-1 * var(--space-1-5));
   padding-inline: var(--space-2);
 }
@@ -4468,6 +4470,9 @@ textarea:focus-visible {
 }
 .composer-area > .composer-context {
   margin-block-start: var(--space-1);
+}
+.composer-area > .composer-context:only-child {
+  margin-block-end: var(--space-1);
 }
 .composer-place,
 .composer-run {

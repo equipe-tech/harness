@@ -7,7 +7,23 @@ import { emptyMessage, MessageDraft } from '../message-draft.ts'
 import { chipEditor } from './ChipEditor.ts'
 import { composerRow, sendButton } from './Composer.ts'
 
-const Message = UiSchema.TaggedEnum({ Edited: { message: MessageDraft, caret: Caret } })
+const Message = UiSchema.TaggedEnum({
+  Edited: { message: MessageDraft, caret: Caret },
+  ChangedImages: {},
+})
+
+const images = document.body.hasAttribute('data-images')
+  ? {
+      images: [],
+      uploadErrors: [],
+      accepting: true,
+      sending: false,
+      add: () => Message.ChangedImages(),
+      remove: () => Message.ChangedImages(),
+      draggedIn: Message.ChangedImages(),
+      draggedOut: Message.ChangedImages(),
+    }
+  : undefined
 
 const Fixture = Html.component({
   name: 'ComposerRowWrapFixture',
@@ -15,12 +31,12 @@ const Fixture = Html.component({
   message: Message,
 }).make({
   init: () => emptyMessage,
-  update: { Edited: (_, { message }) => message },
+  update: { Edited: (_, { message }) => message, ChangedImages: ($) => $.model },
   view: (h, message) =>
     h.form.class('composer').children(
       composerRow(
         h,
-        undefined,
+        images,
         chipEditor(h, {
           autofocusKey: 'wrap',
           message,
