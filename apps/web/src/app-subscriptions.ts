@@ -94,9 +94,11 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
   HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
   HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
-  model.pendingPreferenceSaves === 0 &&
+  model.pendingAttentionSaves === 0 &&
     Subscription.make(
-      'notification-preferences',
+      model.pendingPreferenceSaves === 0
+        ? 'notification-preferences'
+        : 'pending-notification-preferences',
       Stream.map(notificationChanges(storageKeys(model)), (notifications) =>
         AppMessage.SyncedNotifications({ notifications }),
       ),

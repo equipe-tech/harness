@@ -24,7 +24,13 @@ import type { ThreadDraft } from './thread-draft.ts'
 const SavedMention = Schema.Struct({
   start: Schema.Int,
   end: Schema.Int,
-  target: Schema.Union([ChipTarget.cases.File, ChipTarget.cases.Worker, ChipTarget.cases.Skill]),
+  target: Schema.Union([
+    ChipTarget.cases.File,
+    ChipTarget.cases.Worker,
+    ChipTarget.cases.Thread,
+    ChipTarget.cases.Group,
+    ChipTarget.cases.Skill,
+  ]),
 })
 
 const SavedMessage = Schema.Struct({

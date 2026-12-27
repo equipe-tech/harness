@@ -64,8 +64,13 @@ export const databaseTaps = {
   try {
     const response = await dispatchRequest(message)
     wp.finish()
-    if (message._tag === 'Close') await wp.flush()
     self.postMessage(response)
+    if (response._tag === 'Closed') {
+      await wp.flush().then(
+        () => self.postMessage({ _tag: 'TraceSaved' }),
+        (cause) => self.postMessage({ _tag: 'TraceFailed', error: String(cause) }),
+      )
+    }
   } catch (error) {
     wp.finish()`,
       ],
@@ -91,7 +96,28 @@ export const databaseTaps = {
       [
         'worker.postMessage(init)',
         `const probe = hp.ticket(readonly)
+  const saved = Deferred.makeUnsafe<void>()
   worker.postMessage({ ...init, probe: hp.identity(probe.id) })`,
+      ],
+      [
+        '    closed = true',
+        "    closed = true\n    Deferred.doneUnsafe(saved, Effect.die(new Error('Worker exited before saving its trace')))",
+      ],
+      [
+        'MessageEvent<WorkerResponse | ProjectionNotice>',
+        "MessageEvent<WorkerResponse | ProjectionNotice | { _tag: 'TraceSaved' } | { _tag: 'TraceFailed'; error: string }>",
+      ],
+      [
+        'const response = event.data',
+        `const response = event.data
+    if (response._tag === 'TraceSaved' || response._tag === 'TraceFailed') {
+      Deferred.doneUnsafe(saved, response._tag === 'TraceSaved' ? Effect.void : Effect.die(new Error(response.error)))
+      return
+    }`,
+      ],
+      [
+        'closeTimeoutMs).pipe(',
+        'closeTimeoutMs).pipe(\n          Effect.tap(() => Deferred.await(saved)),',
       ],
       [
         'const item = pending.get(response.id)',

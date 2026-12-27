@@ -45,7 +45,7 @@ function* inlineCode(text: string, offset: number): Generator<Range> {
 const endsParagraph = (marker: string | undefined, info: string) =>
   marker === undefined || !marker.startsWith('`') || !info.includes('`')
 
-function* userCodeRanges(text: string): Generator<Range> {
+export function* userCodeRanges(text: string): Generator<Range> {
   const blockBoundary = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)|\r?\n[\t ]*\r?\n/gmu
   let fence: { marker: string; start: number } | undefined
   let offset = 0

@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
 import { activitySlots } from './app-activity.ts'
-import { threadCommandContext, threadDrawer } from './app-commands.ts'
+import { namedSources, threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
 import type { Triage } from './app-inbox-view.ts'
@@ -14,7 +14,7 @@ import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { stopRetry, submitDraft } from './app-stop-retry.ts'
+import { enterDraft, stopRetry, submitDraft } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
@@ -24,6 +24,8 @@ import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
+import { pendingContext, threadContext } from './workspace/components/ComposerContext.ts'
+import { shownRow } from './workspace/components/ComposerDrawer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
@@ -34,6 +36,7 @@ import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { threadModelLabel } from './workspace/model-menu.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
@@ -51,7 +54,7 @@ import {
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isRunning } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
-import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
+import { coversCoordinator } from './workspace/worker-panel.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
 
@@ -149,6 +152,7 @@ const questionArea = (
             AppMessage.SettledAnswer({ id: thread.id, toolCallId, accepted }),
         },
       }),
+      threadContext(h, thread, threadModelLabel(h, thread)),
     )
 }
 
@@ -238,7 +242,7 @@ const threadArea = (
   }
 
   if (retained) {
-    return retainedEditor(h, data, state)
+    return retainedEditor(h, data, state, mentions.scope)
   }
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary)
@@ -271,16 +275,22 @@ const threadView = (
   const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
-    return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
+    return [
+      workspaceNotice(h, workspace, thread, state.selected, pending?.text),
+      pendingContext(h, summary),
+    ]
   }
 
   if (data.starting) {
-    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread))
+    return [
+      threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
+      pendingContext(h, data),
+    ]
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-  const workers = AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, data) : []
-  const mentions = { ...sources, workers }
+  const mentions = { ...sources, ...namedSources(workspace, data, state) }
+  const { workers } = mentions
 
   const area = threadArea(
     h,
@@ -448,6 +458,7 @@ const renderDraft = (
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
   const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
+  const drawer = threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu)
 
   return {
     message: draft.message,
@@ -469,9 +480,10 @@ const renderDraft = (
     edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
       AppMessage.EditedDraft({ id, message, caret, rejected }),
     moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer: threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu),
+    drawer,
     modelMenu: state.modelMenu === id,
     changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
+    entered: enterDraft(id, shownRow(drawer)),
     submit: submitDraft(id),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     keys: {
@@ -479,6 +491,7 @@ const renderDraft = (
       previous: historyKey(thread, draft, mentionable.workers, 'Previous'),
       next: historyKey(thread, draft, mentionable.workers, 'Next'),
     },
+    mentionScope: mentionable.scope,
     changedSettingsSave: (change: typeof SettingsSave.Type) =>
       AppMessage.ChangedSettingsSave({ id, ...change }),
     images,

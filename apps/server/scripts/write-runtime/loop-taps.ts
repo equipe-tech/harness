@@ -1,6 +1,6 @@
 export const loopTaps = {
   'apps/server/scripts/benchmark-agent-loop.ts': {
-    hash: '938cc62f6c28aa37c9beb8d1ee282ad73b148be80ea27098a73775d8423083f1',
+    hash: 'ec642861ddef37a7b81a5bbd926129e2dc3212f8e574f4c0fec00ad24a919c3b',
     edits: [
       [
         "timeline.mark('submit')",
@@ -16,15 +16,15 @@ export const loopTaps = {
 `,
       ],
       [
-        'const program = Effect.gen(function* () {',
-        'const program = Effect.gen(function* () {\n  yield* hp.open',
+        'const fs = yield* FileSystem.FileSystem',
+        'const fs = yield* FileSystem.FileSystem\n  yield* hp.open',
       ],
       [
         "withCellWorker(cellWorker, join(root, 'bundle')),\n    Effect.scoped,\n  )",
         `withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,
   )
-  yield* hp.finish(database, saved.events)`,
+  yield* hp.finish(database, saved.events, group?.actors.map(({ id }) => id) ?? [threadId])`,
       ],
     ],
   },
@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: '6aafbbc4758a3b3c4735ae2075aea67806c73120ab9354f24923c66a4c64ed8e',
+    hash: '2f43f7926dc977ffb418b5a68e1eadf2dabf5e6ed9b594ec22bf78399ed233d9',
     edits: [
       [
         'const planned = withAcceptedInput(history, input, runId)',
@@ -128,7 +128,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/history-compaction.ts': {
-    hash: '44f06480f2f43bdab6e1e8fadaf3dfb709554c3ffb53618d109219cd7b268696',
+    hash: '28b28fbc394ac33071b1445a79e1df6a0722fc18606f3649b4356c123f3fc919',
     edits: [
       [
         'measuredContext(measuredEvents)',

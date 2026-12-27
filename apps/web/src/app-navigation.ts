@@ -17,12 +17,13 @@ import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
+import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
 import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
-import type { ThreadAction } from './workspace/thread-organization.ts'
+import type { ThreadAction, ThreadSubmenu } from './workspace/thread-organization.ts'
 
 const sidebarActions = (preview: boolean) => ({
   pickedThread: (id: ThreadId) => AppMessage.PickedThread({ id }),
@@ -59,6 +60,8 @@ const sidebarActions = (preview: boolean) => ({
   deletedThread: !preview && ((id: ThreadId) => AppMessage.RequestedDelete({ id })),
   changedThreadMenu:
     !preview && ((id: ThreadId, open: boolean) => AppMessage.ChangedThreadMenu({ id, open })),
+  changedThreadSubmenu: (id: ThreadId, submenu: ThreadSubmenu, open: boolean) =>
+    AppMessage.ChangedThreadSubmenu({ id, submenu, open }),
   pickedThreadAction: (id: ThreadId, action: ThreadAction) =>
     AppMessage.PickedThreadAction({ id, action }),
   editedThreadTitle: (title: string) => AppMessage.EditedThreadTitle({ title }),
@@ -135,6 +138,7 @@ export const navigation = (
     shown,
     {
       ...state,
+      lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),
       selected: sidebarSelected(state, workspace.value.preview),

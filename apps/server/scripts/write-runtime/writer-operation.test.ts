@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { ConfigProvider, Effect } from 'effect'
+import { ConfigProvider, Effect, FileSystem } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 
 import type { databasePool } from '../../../../packages/agent-loop/src/database-pool.ts'
@@ -12,7 +12,9 @@ import { hp } from './host-probe.ts'
 import { stageModule } from './staged-module.fixture.ts'
 
 const stagedWriter = Effect.gen(function* () {
-  const { directory, file, owner } = yield* stageModule('packages/agent-loop/src/database-pool.ts')
+  const fs = yield* FileSystem.FileSystem
+  const worker = yield* stageModule('packages/agent-loop/src/database-worker.ts')
+  const { directory, file } = yield* stageModule('packages/agent-loop/src/database-pool.ts')
 
   const { databasePool: pool }: { databasePool: typeof databasePool } = yield* Effect.promise(
     () => import(file),
@@ -23,29 +25,47 @@ const stagedWriter = Effect.gen(function* () {
   yield* hp.open.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
 
   const resident = yield* makeResidentHistory(1024)
-  const worker = () => new Worker(Bun.pathToFileURL(join(owner, 'database-worker.ts')))
 
-  const writer = yield* pool(
-    join(directory, 'database.sqlite'),
-    false,
-    worker,
-    undefined,
-    undefined,
-    resident.activity,
-  )
+  const replies: Array<string> = []
 
-  yield* writer.sql`CREATE TABLE observations (value INTEGER)`
+  const start = () => {
+    const instance = new Worker(Bun.pathToFileURL(worker.file))
 
-  const initial = resident.coverage()
+    instance.addEventListener('message', (event: MessageEvent<{ _tag: string }>) => {
+      replies.push(event.data._tag)
+    })
 
-  yield* writer.sql`INSERT INTO observations VALUES (42)`.pipe(
-    Effect.provideService(WriterOperation, 'Observation'),
-  )
+    return instance
+  }
 
-  const preserved = initial === resident.coverage()
-  const rows = yield* writer.sql`SELECT value FROM observations`
+  const results = yield* Effect.gen(function* () {
+    const writer = yield* pool(
+      join(directory, 'database.sqlite'),
+      false,
+      start,
+      undefined,
+      undefined,
+      resident.activity,
+    )
 
-  return { rows, preserved, invalidated: initial !== resident.coverage(), trace: hp.poolSnapshot() }
+    yield* writer.sql`CREATE TABLE observations (value INTEGER)`
+
+    const initial = resident.coverage()
+
+    yield* writer.sql`INSERT INTO observations VALUES (42)`.pipe(
+      Effect.provideService(WriterOperation, 'Observation'),
+    )
+
+    const preserved = initial === resident.coverage()
+    const rows = yield* writer.sql`SELECT value FROM observations`
+
+    return { rows, preserved, invalidated: initial !== resident.coverage() }
+  }).pipe(Effect.scoped)
+
+  const trace = hp.poolSnapshot()
+  const body = yield* fs.readFileString(join(env.PHASE3A_RAW, 'worker-1.json'))
+
+  return { ...results, trace, body, replies }
 })
 
 let result: Effect.Success<typeof stagedWriter>
@@ -79,5 +99,25 @@ test('an observation uses the SQL writer without invalidating resident history o
       ],
       batches: [],
     },
+  })
+})
+
+test('closing the transformed pool saves the same query that the host acknowledged', () => {
+  const query = result.trace.messages.findLast(({ tag }) => tag === 'Query')
+
+  expect(result.replies.slice(-2)).toEqual(['Closed', 'TraceSaved'])
+  expect(result.rows).toEqual([{ value: 42 }])
+  expect(query).toMatchObject({ worker: 1, id: 3, reply: 'Query' })
+  expect(result.trace.messages.at(-1)).toMatchObject({ worker: 1, tag: 'Close', reply: 'Closed' })
+
+  expect(JSON.parse(result.body)).toMatchObject({
+    worker: query?.worker,
+    requests: expect.arrayContaining([
+      expect.objectContaining({
+        id: query?.id,
+        tag: 'Query',
+        sqlSpans: [[expect.any(Number), expect.any(Number)]],
+      }),
+    ]),
   })
 })

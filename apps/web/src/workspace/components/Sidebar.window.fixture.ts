@@ -9,6 +9,7 @@ import { navigation } from '../../app-navigation.ts'
 import { AppMessage, AppModel, initialModel } from '../../app-state.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
 import { startedRename } from '../inline-rename.ts'
+import { keepRowFocus } from '../row-focus.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
@@ -81,7 +82,21 @@ const Fixture = Html.component({
         return $.evolve({ selected: message.id })
       case 'ChangedThreadMenu':
         return $.evolve({
-          threadMenu: message.open ? { id: message.id, opening: 1, location: null } : null,
+          threadMenu: message.open
+            ? { id: message.id, opening: 1, location: { path: '/work', branch: 'main' } }
+            : null,
+        })
+      case 'ChangedThreadSubmenu':
+        return $.evolve({
+          threadMenu: (menu) => {
+            if (menu === null) {
+              return null
+            }
+
+            const { submenu: _, ...closed } = menu
+
+            return message.open ? { ...closed, submenu: message.submenu } : closed
+          },
         })
       case 'ToggledShelf':
         return $.evolve({
@@ -96,6 +111,8 @@ const Fixture = Html.component({
   },
   view: (h, model) => h.div.class('shell').children(navigation(h, queries, model)),
 })
+
+keepRowFocus(document.body)
 
 BrowserHost.mount(Fixture, {}, document.body).pipe(
   Layer.provide(FetchHttpClient.layer),

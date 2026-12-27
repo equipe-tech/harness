@@ -1,10 +1,9 @@
-import type { InputId, RunId } from '@harness/contracts/ids'
+import type { InputId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
-import { referencesThread } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 
-import { contextProjection } from './context-prefix.ts'
+import { appendContext, contextProjection } from './context-prefix.ts'
 import { jsonText } from './event-text.ts'
 import { operationalState } from './history-lineage.ts'
 import { appendNotes, withMentionNotes } from './mention-notes.ts'
@@ -108,23 +107,38 @@ const deliveries = (context: ModelContext, through: Withheld) => {
   return groups.reverse().sort((a, b) => b.sequence - a.sequence)
 }
 
-const needsSelection = (entry: HistoryEntry) => {
-  if (entry._tag === 'Response') {
-    return entry.results.some((result) => result.attachments?.length)
+const projectMessage = (entry: HistoryEntry): HistoryEntry => {
+  if (entry._tag !== 'Message' || entry.message._tag !== 'UserMessage') {
+    return entry
   }
 
   const { message } = entry
 
-  return (
-    message._tag === 'UserMessage' &&
-    (message.attachments.length > 0 ||
-      message.mentions.length > 0 ||
-      referencesThread(message.text))
-  )
+  if (!message.mentions.length && !message.text.includes('[[')) {
+    return entry
+  }
+
+  const text = withMentionNotes(message.text, message.mentions)
+
+  return text === message.text ? entry : { ...entry, message: { ...message, text } }
 }
 
-const hasSelection = contextProjection(
-  ({ held, tail }) => held.some(needsSelection) || tail.some(needsSelection),
+const projectNotes = contextProjection(
+  (context): ModelContext => ({
+    ...context,
+    held: context.held.map(projectMessage),
+    tail: context.tail.map(projectMessage),
+  }),
+  appendContext,
+)
+
+const hasImages = (entry: HistoryEntry) =>
+  entry._tag === 'Message'
+    ? messageImages(entry.message).length > 0
+    : entry.results.some((result) => result.attachments?.length)
+
+const includesImages = contextProjection(
+  ({ held, tail }) => held.some(hasImages) || tail.some(hasImages),
   (earlier, recent) => earlier || recent,
 )
 
@@ -132,10 +146,11 @@ export const projectRequestInput = (
   context: ModelContext,
   model: ModelImageInput,
   through: Withheld = { input: 0, cell: 0 },
-  runId?: RunId,
 ): ModelContext => {
-  if (!hasSelection(context)) {
-    return context
+  const annotated = projectNotes(context)
+
+  if (!includesImages(context)) {
+    return annotated
   }
 
   let remaining = model.imageInput ? model.imageRequestByteLimit : 0
@@ -170,7 +185,7 @@ export const projectRequestInput = (
 
   const images = new Map<ModelMessage, ReturnType<typeof select>>()
 
-  for (const { message, withheld } of deliveries(context, through)) {
+  for (const { message, withheld } of deliveries(annotated, through)) {
     images.set(message, select(messageImages(message), withheld))
   }
 
@@ -198,24 +213,22 @@ export const projectRequestInput = (
 
     const { message } = entry
 
-    if (message._tag !== 'UserMessage') {
+    const selection = images.get(message)
+
+    if (message._tag !== 'UserMessage' || !selection) {
       return entry
     }
 
-    const reference = entry.runId === runId && referencesThread(message.text)
+    const { attachments, omitted } = selection
 
-    if (!message.attachments.length && !message.mentions.length && !reference) {
-      return entry
+    return {
+      ...entry,
+      message: { ...message, attachments, text: appendNotes(message.text, omitted) },
     }
-
-    const text = withMentionNotes(message.text, message.mentions, reference)
-    const { attachments, omitted } = images.get(message) ?? { attachments: [], omitted: [] }
-
-    return { ...entry, message: { ...message, attachments, text: appendNotes(text, omitted) } }
   }
 
-  const tail = context.tail.map(project)
-  const held = context.held.map(project)
+  const tail = annotated.tail.map(project)
+  const held = annotated.held.map(project)
 
   return { ...context, held, tail }
 }

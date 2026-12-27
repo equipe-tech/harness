@@ -2,7 +2,7 @@ import { beforeAll, expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
-import { InputId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { replyText } from '@harness/contracts/question'
 import { Deferred, Effect, Option, Stream } from 'effect'
@@ -20,7 +20,15 @@ const dismissed = { _tag: 'Dismissed' } as const
 const scenario = Effect.gen(function* () {
   const requested = yield* Deferred.make<ModelRequest>()
 
-  const { rpc, store, threads, id, waiting, directory } = yield* setup((request) =>
+  const {
+    rpc,
+    store,
+    threads,
+    id,
+    other: existing,
+    waiting,
+    directory,
+  } = yield* setup((request) =>
     Stream.fromEffect(Deferred.succeed(requested, request)).pipe(
       Stream.drain,
       Stream.concat(Stream.make(assistantText('Seen.'), responseEnded())),
@@ -109,6 +117,23 @@ const scenario = Effect.gen(function* () {
 
   const created = yield* rpc.CreateThread(create)
 
+  const references = {
+    text: '@A @B',
+    mentions: [
+      { start: 0, end: 2, target: { _tag: 'Thread', thread: ThreadId.make('unknown') } },
+      { start: 3, end: 5, target: { _tag: 'Group', group: 'missing' } },
+    ],
+  } as const
+
+  yield* rpc.SubmitThreadInput({ ...references, id: existing, inputId: InputId.make('reference') })
+
+  const started = yield* rpc.CreateThread({
+    ...create,
+    ...references,
+    attachmentIds: [],
+    inputId: InputId.make('new-reference'),
+  })
+
   return {
     rejected,
     before,
@@ -118,6 +143,7 @@ const scenario = Effect.gen(function* () {
     detail: yield* rpc.GetThread({ id }),
     history: yield* store.read(id),
     createdHistory: yield* store.read(created),
+    references: [yield* store.read(existing), yield* store.read(started)],
   }
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -148,5 +174,17 @@ test('records the exact text with its image and file mentions and sends the mode
 
   for (const events of [history, createdHistory]) {
     expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toMatchObject([{ text, mentions }])
+  }
+})
+
+test('stores thread and group mentions without a lookup on both submission paths', () => {
+  for (const events of observed.references) {
+    expect(events[0]).toMatchObject({
+      text: '@A @B',
+      mentions: [
+        { target: { _tag: 'Thread', thread: 'unknown' } },
+        { target: { _tag: 'Group', group: 'missing' } },
+      ],
+    })
   }
 })

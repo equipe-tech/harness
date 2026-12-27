@@ -1,14 +1,24 @@
 import type { DiffFile, DiffFiles } from '@harness/contracts/pull-request-detail'
 import { Effect } from 'effect'
 
-import { emptyTree } from './checkout-changes.ts'
+import {
+  checkoutRoot,
+  diffBase,
+  listedFiles,
+  rawFiles,
+  trackedArguments,
+  untrackedSlots,
+  untrackedPatches,
+  untrackedPaths,
+} from './checkout-diff-source.ts'
+import type { RawFile } from './checkout-diff-source.ts'
 import { readGitRefs } from './checkout-refs.ts'
-import { readGit, readGitOutput } from './git-read.ts'
+import { gitOutputLimit, readGit, readGitStream } from './git-read.ts'
 
-const listedFiles = 300
-const untrackedPatches = 50
 const patchLimit = 400_000
 const totalPatchLimit = 2_000_000
+const maxUtf8BytesPerCodeUnit = 3
+const maxPatchBytes = maxUtf8BytesPerCodeUnit * patchLimit
 
 const diffArguments = [
   '-c',
@@ -56,25 +66,6 @@ const stateOf = (status: string): DiffFile['state'] => {
   }
 }
 
-type RawFile = { readonly status: string; readonly from: string; readonly path: string }
-
-const rawFiles = (listed: string) => {
-  const records = listed.split('\0')
-  const files: Array<RawFile> = []
-
-  for (let index = 0; index + 1 < records.length;) {
-    const [record = '', from = '', to = ''] = records.slice(index, index + 3)
-    const status = record.split(' ')[4]?.[0] ?? ''
-    const moved = status === 'R' || status === 'C'
-
-    files.push({ status, from, path: moved ? to : from })
-
-    index += moved ? 3 : 2
-  }
-
-  return files
-}
-
 const escapeCharacter = (character: string) => {
   const code = character.charCodeAt(0)
 
@@ -91,15 +82,6 @@ const headerPath = (path: string) => {
   return escaped === path ? path : `"${escaped}"`
 }
 
-const patchesByFile = (patches: string) =>
-  new Map(
-    patches.split(/(?<=\n)(?=diff --git )/u).map((patch) => {
-      const moved = /^(?:rename|copy) from (.*)\n(?:rename|copy) to (.*)$/mu.exec(patch)
-
-      return [moved ? `${moved[1]}\n${moved[2]}` : patch.slice(0, patch.indexOf('\n')), patch]
-    }),
-  )
-
 const patchKey = ({ status, from, path }: RawFile) =>
   status === 'R' || status === 'C'
     ? `${headerPath(from)}\n${headerPath(path)}`
@@ -107,30 +89,182 @@ const patchKey = ({ status, from, path }: RawFile) =>
 
 const decoded = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
 
-const parseDiff = (output: string): ReadonlyArray<DiffFile> => {
-  const [listed = '', ...rest] = output.split('\0\0')
-  const patches = patchesByFile(rest.join('\0\0'))
+type KeepPatch = (patch: string | null) => string | null
 
-  return rawFiles(listed).flatMap((file) => {
-    const { status, from, path } = file
-    const section = patches.get(patchKey(file))
+class PatchSection {
+  private hunks: string | null = ''
+  private additions = 0
+  private deletions = 0
 
-    if (status === 'M' && section === undefined) {
-      return []
+  constructor(public key: string) {}
+
+  line(line: string) {
+    if (this.hunks === '' && !line.startsWith('@@ ')) {
+      const moved = /^(?:rename|copy) (from|to) (.*)$/u.exec(line)
+
+      if (moved) {
+        this.key = moved[1] === 'from' ? (moved[2] ?? '') : `${this.key}\n${moved[2]}`
+      }
+
+      return
     }
 
-    const patch = status === 'T' || section === undefined ? null : hunksOf(decoded(section))
+    this.additions += Number(line.startsWith('+'))
 
-    return [
-      {
-        path: decoded(path),
-        ...(status === 'R' && { previousPath: decoded(from) }),
-        state: stateOf(status),
-        ...countsOf(patch),
-        patch,
-      },
-    ]
-  })
+    this.deletions += Number(line.startsWith('-'))
+
+    if (this.hunks !== null) {
+      const next = this.hunks === '' ? line : `${this.hunks}\n${line}`
+
+      this.hunks = next.length > maxPatchBytes ? null : next
+    }
+  }
+
+  finish(keep: KeepPatch) {
+    return {
+      additions: this.additions,
+      deletions: this.deletions,
+      patch: this.hunks ? keep(decoded(this.hunks)) : null,
+    }
+  }
+}
+
+type TrackedFile = RawFile & { section?: ReturnType<PatchSection['finish']> }
+
+const trackedPatches = (listed: string, keep: KeepPatch) => {
+  const tracked = new Map<string, TrackedFile>(
+    rawFiles(listed).map((file) => [patchKey(file), file]),
+  )
+
+  let current: PatchSection | undefined
+  let pending = ''
+
+  const flush = () => {
+    if (current === undefined) {
+      return
+    }
+
+    const file = tracked.get(current.key)
+
+    if (file && file.status !== 'T') {
+      file.section = current.finish(keep)
+    }
+  }
+
+  const line = (text: string) => {
+    if (text.startsWith('diff --git ')) {
+      flush()
+
+      current = new PatchSection(text)
+    } else {
+      current?.line(text)
+    }
+  }
+
+  const push = (text: string) => {
+    const lines = text.split('\n')
+    const rest = lines.pop() ?? ''
+
+    for (const part of lines) {
+      line(pending + part)
+
+      pending = ''
+    }
+
+    pending += rest.slice(0, maxPatchBytes + 1 - pending.length)
+  }
+
+  const finish = () => {
+    if (pending !== '') {
+      line(pending)
+    }
+
+    flush()
+
+    const files: Array<DiffFile> = []
+    let total = 0
+
+    for (const { status, from, path, section } of tracked.values()) {
+      if (status === 'M' && section === undefined) {
+        continue
+      }
+
+      total++
+
+      if (files.length < listedFiles) {
+        files.push({
+          path: decoded(path),
+          ...(status === 'R' && { previousPath: decoded(from) }),
+          state: stateOf(status),
+          ...(section ?? { additions: 0, deletions: 0, patch: null }),
+        })
+      }
+    }
+
+    return { files, total }
+  }
+
+  return { push, finish }
+}
+
+const parseDiff = async (stdout: AsyncIterable<Uint8Array>, keep: KeepPatch) => {
+  let patches: ReturnType<typeof trackedPatches> | undefined
+  const listed: Array<string> = []
+  let size = 0
+  let last = ''
+
+  for await (const chunk of stdout) {
+    const text = Buffer.from(chunk).toString('latin1')
+
+    if (patches) {
+      patches.push(text)
+
+      continue
+    }
+
+    const combined = last + text
+    const end = combined.indexOf('\0\0')
+    const part = combined.slice(0, end)
+
+    size += part.length
+
+    if (size > gitOutputLimit) {
+      throw new Error('Git file list exceeds its limit')
+    }
+
+    listed.push(part)
+
+    if (end === -1) {
+      last = combined.slice(-1)
+    } else {
+      patches = trackedPatches(listed.join(''), keep)
+
+      listed.length = 0
+
+      patches.push(combined.slice(end + 2))
+    }
+  }
+
+  return patches?.finish() ?? { files: [], total: 0 }
+}
+
+export const checkoutPatches = () => {
+  let remaining = totalPatchLimit
+
+  const keep: KeepPatch = (patch) => {
+    if (patch === null || patch.length > Math.min(patchLimit, remaining)) {
+      return null
+    }
+
+    remaining -= patch.length
+
+    return patch
+  }
+
+  return {
+    tracked: (stdout: AsyncIterable<Uint8Array>) => parseDiff(stdout, keep),
+    untracked: (file: DiffFile) => ({ ...file, patch: keep(file.patch) }),
+  }
 }
 
 const untrackedFile = (cwd: string, path: string) =>
@@ -140,77 +274,26 @@ const untrackedFile = (cwd: string, path: string) =>
     Effect.map((patch): DiffFile => ({ path, state: 'Added', ...countsOf(patch), patch })),
   )
 
-const withinLimits = (files: ReadonlyArray<DiffFile>) => {
-  let total = 0
-
-  return files.map((file) => {
-    const size = file.patch?.length ?? 0
-
-    if (size > patchLimit || total + size > totalPatchLimit) {
-      return { ...file, patch: null }
-    }
-
-    total += size
-
-    return file
-  })
-}
-
-const baseOf = (cwd: string, remote: string | null, observedDefault: string | undefined) =>
-  Effect.gen(function* () {
-    const refs = yield* readGitRefs(cwd)
-    const name = remote ?? 'origin'
-    const branch = refs.defaults.get(name) ?? observedDefault
-
-    const candidates =
-      branch === undefined ? [] : [`refs/remotes/${name}/${branch}`, `refs/heads/${branch}`]
-
-    for (const candidate of candidates) {
-      const { code, stdout } = yield* readGit(cwd, ['merge-base', candidate, 'HEAD'])
-
-      if (code === 0 && branch !== undefined) {
-        return { base: branch, commit: stdout.trim() }
-      }
-    }
-
-    const head = yield* readGit(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD'])
-
-    return {
-      base: 'HEAD',
-      commit: head.code === 0 ? head.stdout.trim() : yield* emptyTree(cwd),
-    }
-  })
-
 export const readCheckoutDiff = (
   cwd: string,
   remote: string | null,
   observedDefault: string | undefined,
 ) =>
   Effect.gen(function* () {
-    const { base, commit } = yield* baseOf(cwd, remote, observedDefault)
+    const refs = yield* readGitRefs(cwd)
+    const { base, commit } = yield* diffBase(cwd, refs, { remote, observedDefault })
+    const root = yield* checkoutRoot(cwd)
 
-    const root = (yield* readGitOutput(cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/u, '')
+    const patches = checkoutPatches()
 
-    const tracked = parseDiff(
-      yield* readGitOutput(
-        root,
-        [
-          ...diffArguments,
-          '--diff-filter=ACDMRT',
-          '--find-renames',
-          '--raw',
-          '--patch',
-          '-z',
-          commit,
-          '--',
-        ],
-        'latin1',
-      ),
+    const tracked = yield* readGitStream(
+      root,
+      [...diffArguments, ...trackedArguments, '--patch', '-z', commit, '--'],
+      patches.tracked,
     )
 
-    const listed = yield* readGitOutput(root, ['ls-files', '--others', '--exclude-standard', '-z'])
-    const paths = listed.split('\0').filter((path) => path !== '')
-    const room = Math.max(0, listedFiles - tracked.length)
+    const paths = yield* untrackedPaths(root)
+    const room = untrackedSlots(tracked.total)
 
     const untracked = yield* Effect.forEach(
       paths.slice(0, room),
@@ -230,7 +313,7 @@ export const readCheckoutDiff = (
     return {
       base,
       head: null,
-      files: withinLimits([...tracked.slice(0, listedFiles), ...untracked]),
-      total: tracked.length + paths.length,
+      files: [...tracked.files, ...untracked.map(patches.untracked)],
+      total: tracked.total + paths.length,
     } satisfies DiffFiles
   })

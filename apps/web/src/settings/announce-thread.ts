@@ -1,18 +1,19 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Effect, Schema, Struct } from 'effect'
 import { Command } from 'effect/ui'
 import { Toaster } from 'effect/ui/kit'
 
 import { AlertContent, alertText } from './alert-content.ts'
 import { previewReader } from './alert-previews.ts'
 import { playCompletionSound } from './completion-sound.ts'
-import { CompletionSound, NotificationContent } from './preferences.ts'
+import { CompletionSound } from './preferences.ts'
 import { systemNotifier } from './system-notifications.ts'
 
 export const OpenAlert = Schema.Struct({
   id: ThreadId,
   key: Schema.String,
-  level: NotificationContent,
+  level: AlertContent.fields.level,
+  status: AlertContent.fields.status,
   channel: Schema.Literals(['Toast', 'System', 'Sound']),
 })
 
@@ -80,7 +81,7 @@ const announce = Effect.gen(function* () {
 
     const clicked = yield* system.show(
       { title, body: description, tag: notice.id },
-      notice.content.level,
+      Struct.pick(notice.content, ['level', 'status']),
     )
 
     return clicked ? notice.id : null

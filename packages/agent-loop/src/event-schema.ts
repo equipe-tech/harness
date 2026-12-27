@@ -22,6 +22,7 @@ import { ReadSavedHistory, reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
 import { serverDatabase, threadDatabaseWriter } from './thread-database.ts'
 import {
+  acceptedEvent,
   assistantText,
   deliverySettlement,
   lifecycleEvent,
@@ -44,6 +45,7 @@ const accountBinding = (sql: SqlClient.SqlClient) => sql`
 const storeIndexes = [
   'thread_events_account_binding',
   'thread_events_input_receipt',
+  'thread_events_accepted_run',
   'thread_events_requests',
   'thread_events_delivery_settled_case',
   'thread_events_assistant_text',
@@ -130,6 +132,12 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       CREATE INDEX IF NOT EXISTS thread_events_input_receipt
       ON thread_events (thread_id, json_extract(payload, '$.inputId'), sequence)
       WHERE ${receiptEvent(sql)}
+    `
+
+      yield* sql`
+      CREATE INDEX IF NOT EXISTS thread_events_accepted_run
+      ON thread_events (thread_id, json_extract(payload, '$.runId'), sequence, json_extract(payload, '$.inputId'))
+      WHERE ${acceptedEvent(sql)}
     `
 
       yield* sql`

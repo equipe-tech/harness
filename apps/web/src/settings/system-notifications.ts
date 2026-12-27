@@ -1,7 +1,8 @@
 import { Context, Effect, Schedule, Schema, Stream } from 'effect'
 
+import type { AlertContent } from './alert-content.ts'
 import { preferenceReader } from './preferences.ts'
-import type { NotificationContent } from './preferences.ts'
+import { allowsThreadAlert } from './thread-alerts.ts'
 
 export const NotificationAccess = Schema.Literals(['Granted', 'Default', 'Denied', 'Unsupported'])
 
@@ -67,9 +68,12 @@ export const systemNotifier = Effect.gen(function* () {
 
   return {
     currentAccess: host.currentAccess,
-    show: (notice: Notice, level: NotificationContent | null) =>
-      Effect.flatMap(read, ({ systemNotifications, notificationContent }) =>
-        systemNotifications && (level === null || level === notificationContent)
+    show: (notice: Notice, thread: Pick<typeof AlertContent.Type, 'level' | 'status'> | null) =>
+      Effect.flatMap(read, (preferences) =>
+        preferences.systemNotifications &&
+        (thread === null ||
+          (thread.level === preferences.notificationContent &&
+            allowsThreadAlert(thread.status, preferences)))
           ? host.showNotification(notice)
           : Effect.succeed(false),
       ),

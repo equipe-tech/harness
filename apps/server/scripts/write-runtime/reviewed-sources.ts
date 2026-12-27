@@ -14,6 +14,8 @@ export const boundaries = {
     '5916e2b64a54a0ef62493d5c95d71f45d68674aa3938ff8e756e1ce63e368502',
   'packages/agent-loop/src/model-context.ts':
     '79103ad05927d5234187795dc89cf59184b29f70742d0fe98daebd2d8d589fb5',
+  'packages/agent-loop/src/request-attachments.ts':
+    'f052e9efa682cb70322df18b51d74abeec5a56bab71d0db1937f32c42fac53a7',
   'packages/agent-loop/src/cell-worker-pool.ts':
     '7120480b50f09e8e812c79136c6a1c7d7fdf6fc6a6ab1f3ea297939b0645f4dd',
   'packages/agent-loop/src/cell-worker.ts':
@@ -27,7 +29,7 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-counter.ts':
     '77d6fdfbc3ab68a845715ad4ed245ab14fb6c02ae9ca0a473e700d666d5c8eb4',
   'apps/server/scripts/agent-loop-database.ts':
-    '3f8b48de1258fc7cd595be19a5535f161632a7166131b92822beca8eec9a0e71',
+    'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
     '3b6caf18bb7b7221b2b1269b31d1e4ad005185a8cab9293cfe74bd6a880e9daa',
   'packages/agent-loop/src/resident-history.ts':
@@ -37,7 +39,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     'fcf42cc341e948df324a7f7149687858e5c93807be49290482307c3aa004d012',
   'packages/agent-loop/src/thread-store.ts':
-    '35d70f1afd3ed7ec3d991e4f94aae87cb42bd46b545f914c242abad82879a9e8',
+    'be5854bf86bae21d88a377d9cfd1d660fc3079c07b6555f22e363fb2a9c0277f',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])
@@ -73,14 +75,6 @@ export const reviewedSyntax = (path: keyof typeof boundaries, source: string) =>
 
       return declaration?.type !== 'TSTypeAliasDeclaration' || !displayRows.has(declaration.id.name)
     })
-  }
-
-  if (path === 'packages/agent-loop/src/thread-store.ts') {
-    for (const node of program.body) {
-      if (node.type === 'ExportNamedDeclaration' && node.source && node.exportKind === 'value') {
-        node.specifiers = []
-      }
-    }
   }
 
   return fingerprint(JSON.stringify(program, syntax))

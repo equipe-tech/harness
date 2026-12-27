@@ -21,11 +21,14 @@ export const LineRange = Schema.Struct({
 
 export type LineRange = typeof LineRange.Type
 
+const CommentLocation = Schema.Struct({ selection: LineRange, alsoPost: Schema.Boolean })
+
 const PageChange = Schema.Struct({
   slot: Schema.String,
   sequence: Schema.Natural,
   status: Schema.Literals(['Pending', 'Failed']),
   detail: Schema.String,
+  line: Schema.optionalKey(CommentLocation),
 })
 
 const ConfirmedAutoMerge = Schema.Struct({
@@ -55,6 +58,13 @@ export const PullRequestPage = Schema.Struct({
   folders: Schema.Record(Schema.String, Schema.Boolean),
   tree: Schema.NullOr(Schema.Boolean),
   selection: Schema.NullOr(LineRange),
+  selectedPatch: Schema.NullOr(
+    Schema.Struct({
+      id: ThreadId,
+      cwd: Schema.String,
+      patch: Schema.String,
+    }),
+  ),
   alsoPost: Schema.Boolean,
   reply: Schema.NullOr(Schema.String),
   focused: Schema.NullOr(Schema.String),
@@ -71,6 +81,12 @@ export const PullRequestPage = Schema.Struct({
 
 export type PullRequestPage = typeof PullRequestPage.Type
 
+export const clearedDiffSelection = {
+  selection: null,
+  selectedPatch: null,
+  alsoPost: false,
+}
+
 const unopenedPage = {
   popover: null,
   file: null,
@@ -79,8 +95,7 @@ const unopenedPage = {
   entries: {},
   collapsed: {},
   folders: {},
-  selection: null,
-  alsoPost: false,
+  ...clearedDiffSelection,
   reply: null,
   focused: null,
   checks: false,
@@ -146,15 +161,33 @@ export const changeOf = ({ changes }: PullRequestPage, slot: string) =>
 export const sendingChange = (page: PullRequestPage, slot: string) =>
   changeOf(page, slot)?.status === 'Pending'
 
-export const startedChange = (page: PullRequestPage, slot: string): PullRequestPage => ({
+const recordedChange = (page: PullRequestPage, entry: typeof PageChange.Type): PullRequestPage => ({
   ...page,
-  popover: null,
   sequence: page.sequence + 1,
-  changes: [
-    ...page.changes.filter((change) => change.slot !== slot),
-    { slot, sequence: page.sequence, status: 'Pending', detail: '' },
-  ],
+  changes: [...page.changes.filter((change) => change.slot !== entry.slot), entry],
 })
+
+export const startedChange = (
+  page: PullRequestPage,
+  slot: string,
+  line?: typeof CommentLocation.Type,
+): PullRequestPage => ({
+  ...recordedChange(page, {
+    slot,
+    sequence: page.sequence,
+    status: 'Pending',
+    detail: '',
+    ...(line && { line }),
+  }),
+  popover: null,
+})
+
+export const failedLine = (
+  page: PullRequestPage,
+  slot: string,
+  line: typeof CommentLocation.Type,
+  detail: string,
+) => recordedChange(page, { slot, sequence: page.sequence, status: 'Failed', detail, line })
 
 export const settledChange = (
   page: PullRequestPage,
@@ -171,6 +204,32 @@ export const settledChange = (
             : change,
         ),
 })
+
+export const withoutLineFailure = (page: PullRequestPage, slot: string) => {
+  const change = changeOf(page, slot)
+
+  return change?.line && change.status === 'Failed'
+    ? settledChange(page, change.sequence, null)
+    : page
+}
+
+export const toggledPost = (page: PullRequestPage, slot: string | undefined): PullRequestPage => {
+  if (slot === undefined || sendingChange(page, slot)) {
+    return page
+  }
+
+  const alsoPost = !page.alsoPost
+
+  return {
+    ...page,
+    alsoPost,
+    changes: page.changes.map((change) =>
+      change.slot === slot && change.line
+        ? { ...change, line: { ...change.line, alsoPost } }
+        : change,
+    ),
+  }
+}
 
 export const withoutText = (page: PullRequestPage, slot: string, sent: string): PullRequestPage =>
   page.texts[slot]?.trim() === sent

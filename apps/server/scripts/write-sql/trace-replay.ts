@@ -1,5 +1,8 @@
 import type { Database } from 'bun:sqlite'
 
+import { BunFileSystem } from '@effect/platform-bun'
+import { Effect, FileSystem } from 'effect'
+
 import { checkpoint, openStorage } from '../event-storage.ts'
 import { makeInsertCheck } from './insert-attempts.ts'
 import { makeMeasures } from './measures.ts'
@@ -41,7 +44,9 @@ const restoreCookie = (path: string, start: Uint8Array) => {
 }
 
 const createDatabase = async (path: string, start: Uint8Array, arm: Arm) => {
-  await Bun.write(path, start)
+  await FileSystem.FileSystem.use((fs) =>
+    fs.writeFile(path, start, { flag: 'wx', mode: 0o600 }),
+  ).pipe(Effect.provide(BunFileSystem.layer), Effect.runPromise)
 
   const db = openStorage(path, false)
 

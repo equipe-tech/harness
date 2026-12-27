@@ -79,3 +79,23 @@ test('split moves the WAL once past the automatic limit and counts from its rest
 
     expect(summary().checkpoint?.count).toBe(1)
   }))
+
+test('a snapshot truncation preserves frames on both sides of the reset', () =>
+  withWal((db, path) => {
+    const settle = observeWal(db, path, 'split')
+    const { record, summary } = makeMeasures()
+
+    insertPages(db, 550)
+
+    const before = settle?.(record)
+
+    checkpoint(db)
+
+    expect(settle?.(record)).toBe(0)
+
+    insertPages(db, 550)
+
+    expect(before).toBeGreaterThan(550)
+    expect(settle?.(record)).toBeGreaterThan(550)
+    expect(summary().checkpoint).toBeUndefined()
+  }))

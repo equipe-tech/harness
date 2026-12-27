@@ -41,11 +41,35 @@ export const inputText = (
       ? text
       : `Attachments: ${attachments.map(({ name }) => JSON.stringify(name)).join(', ')}\n${text}`
 
-  return appendNotes(
-    limit === undefined ? body : clipExcerpt(body, limit),
-    mentionNotes(text, mentions),
-  )
+  const notes = mentionNotes(text, mentions)
+
+  if (limit === undefined) {
+    return appendNotes(body, notes)
+  }
+
+  const reserve = Math.min(body.length, Math.ceil(limit / 2))
+  let remaining = limit
+  const kept: Array<string> = []
+
+  for (const note of notes) {
+    const cost = note.length + 2
+
+    if (remaining - cost < reserve) {
+      break
+    }
+
+    kept.push(note)
+
+    remaining -= cost
+  }
+
+  return appendNotes(clipExcerpt(body, remaining), kept)
 }
+
+export const requestPreview = (item: SummaryExcerpt, limit: number, input?: PendingInput) => ({
+  ...item,
+  text: (input ? inputText(input, limit) : clipExcerpt(item.text, limit)).toWellFormed(),
+})
 
 export const jsonText = (value: Schema.Json) =>
   typeof value === 'string' ? value : JSON.stringify(value)

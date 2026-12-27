@@ -1,6 +1,5 @@
 import { RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { threadReference } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -19,30 +18,6 @@ import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
 import type { LogQuery, SavedLogQuery } from './thread-log.ts'
 import { ToolFailure, toolFailureOr } from './tool-registry.ts'
-import { workerInputPrefixes } from './worker-input-id.ts'
-
-export const referencesInRun = (
-  sql: SqlClient.SqlClient,
-  caller: ThreadId,
-  run: RunId,
-  source: ThreadId,
-) => sql`
-  SELECT 1 FROM thread_events a INDEXED BY thread_events_lifecycle
-  CROSS JOIN thread_events q INDEXED BY thread_events_input_receipt
-  WHERE a.thread_id = ${caller} AND ${lifecycleEvent(sql, sql`a.payload`)}
-    AND json_extract(a.payload, '$._tag') = 'InputAccepted'
-    AND json_extract(a.payload, '$.runId') = ${run}
-    AND q.thread_id = a.thread_id AND ${receiptEvent(sql, sql`q.payload`)}
-    AND json_extract(q.payload, '$.inputId') = json_extract(a.payload, '$.inputId')
-    AND q.sequence < a.sequence AND json_extract(q.payload, '$._tag') = 'InputQueued'
-    AND json_type(q.payload, '$.inputId') = 'text' AND json_extract(q.payload, '$.inputId') <> ''
-    AND json_type(q.payload, '$.continuation') IS NULL
-    AND json_type(q.payload, '$.origin') IS NULL
-    AND json_type(q.payload, '$.text') = 'text'
-    AND ${sql.and(workerInputPrefixes.map((prefix) => sql`instr(json_extract(q.payload, '$.inputId'), ${prefix}) <> 1`))}
-    AND instr(json_extract(q.payload, '$.text'), ${threadReference(source)}) > 0
-  LIMIT 1
-`
 
 const logByteLimit = 32 * 1024 * 1024
 

@@ -1,15 +1,17 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { ThreadEnvironment } from '@harness/contracts/pull-request'
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Equal, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { checkoutArgs, watchesCheckoutDiff } from './app-pull-request-queries.ts'
 import { listedThread, selectedId, startingThread } from './app-queries.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { RefreshCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { openedPage } from './workspace/pull-request-page.ts'
 import type { PullRequestPage } from './workspace/pull-request-page.ts'
@@ -20,7 +22,7 @@ import {
   reachesPullRequest,
 } from './workspace/pull-request-state.ts'
 import type { PullRequestPanel, PullRequestRequest } from './workspace/pull-request-state.ts'
-import { PullRequestWatch } from './workspace/services/WorkspaceClient.ts'
+import { PullRequestWatch } from './workspace/services/PullRequestWatch.ts'
 import { showsPullRequest } from './workspace/worker-panel.ts'
 
 const sameBadge = Schema.toEquivalence(PullRequestBadge)
@@ -33,15 +35,25 @@ const badgeSubscription = (generation: number) =>
     ),
   )
 
-const environmentSubscription = (id: ThreadId, attempt: number, generation: number) =>
-  Subscription.make('thread-environment', [id, attempt, generation], ([thread]) =>
-    Stream.unwrap(Effect.map(PullRequestWatch, (watch) => watch.environment(thread))).pipe(
-      Stream.map((value) => AppMessage.ReceivedEnvironment({ id: thread, value, failed: false })),
-      Stream.catch(() =>
-        Stream.make(AppMessage.ReceivedEnvironment({ id: thread, value: null, failed: true })),
+const environmentSubscription = (
+  id: ThreadId,
+  attempt: number,
+  generation: number,
+  watchDiff: boolean,
+) =>
+  Subscription.make(
+    watchDiff ? 'checkout-environment' : 'thread-environment',
+    [id, attempt, generation],
+    ([thread]) =>
+      Stream.unwrap(
+        Effect.map(PullRequestWatch, (watch) => watch.environment(thread, watchDiff)),
+      ).pipe(
+        Stream.map((value) => AppMessage.ReceivedEnvironment({ id: thread, value, failed: false })),
+        Stream.catch(() =>
+          Stream.make(AppMessage.ReceivedEnvironment({ id: thread, value: null, failed: true })),
+        ),
+        Stream.prepend([AppMessage.StartedEnvironmentWatch({ id: thread })]),
       ),
-      Stream.prepend([AppMessage.StartedEnvironmentWatch({ id: thread })]),
-    ),
   )
 
 const showsEnvironment = ({
@@ -83,7 +95,13 @@ export const pullRequestSubscriptions = (scope: AppScope) => {
 
   return [
     badgeSubscription(generation),
-    id !== undefined && environmentSubscription(id, scope.model.pullRequests.attempt, generation),
+    id !== undefined &&
+      environmentSubscription(
+        id,
+        scope.model.pullRequests.attempt,
+        generation,
+        watchesCheckoutDiff(scope, id),
+      ),
   ]
 }
 
@@ -135,6 +153,15 @@ const followedPage = (
     ? openedPage(page, null)
     : page
 
+const changedDiff = (before: ThreadEnvironment | null, after: ThreadEnvironment | null) =>
+  before !== null &&
+  after !== null &&
+  before.cwd === after.cwd &&
+  after.diffRevision !== null &&
+  (after.diffRevision === undefined
+    ? !Equal.equals(before.changes, after.changes)
+    : before.diffRevision !== after.diffRevision)
+
 const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value, failed }) => {
   if (selectedId($.queries.workspace, $.model, $.props.selected) !== id) {
     return $.model
@@ -144,7 +171,7 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
   const previous = panel.snapshot?.id === id ? panel.snapshot.value : null
   const status = failed ? 'Failed' : value === null ? 'Unsupported' : 'Loaded'
 
-  return $.evolve({
+  const next = $.evolve({
     pullRequests: () => ({
       ...panel,
       snapshot: { id, status, value: failed ? previous : value, current: !failed },
@@ -159,6 +186,10 @@ const receivedEnvironment = AppDef.update('ReceivedEnvironment', ($, { id, value
       page: value === null ? panel.page : followedPage(panel.page, id, value),
     }),
   })
+
+  const args = checkoutArgs($, id)
+
+  return args && changedDiff(previous, value) ? next.run(RefreshCheckoutFiles.make(args)) : next
 })
 
 const startedWatch = AppDef.update('StartedEnvironmentWatch', ($, { id }) => {

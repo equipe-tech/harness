@@ -28,7 +28,10 @@ const readWalIndex = (path: string) => {
 }
 
 const writtenFrames = (before: Wal, after: Wal) => {
-  if (after.frames === before.frames && after.checkpointed === before.checkpointed) {
+  if (
+    after.frames === 0 ||
+    (after.frames === before.frames && after.checkpointed === before.checkpointed)
+  ) {
     return 0
   }
 

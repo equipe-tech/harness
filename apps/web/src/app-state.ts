@@ -27,6 +27,7 @@ import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-d
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
+import { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import {
   ArchiveChange,
   ArchiveNotice,
@@ -65,7 +66,12 @@ import {
 } from './workspace/sidebar-views.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
-import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
+import {
+  ThreadAction,
+  ThreadActionFailure,
+  ThreadMenu,
+  ThreadSubmenu,
+} from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -103,6 +109,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedProjectSettings: { project: Schema.String },
   PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
   ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
+  ChangedThreadSubmenu: { id: ThreadId, submenu: ThreadSubmenu, open: Schema.Boolean },
   LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
   FailedThreadAction: { failure: ThreadActionFailure },
   PickedThreadAction: { id: ThreadId, action: ThreadAction },
@@ -187,6 +194,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RemovedImage: { id: ThreadId, key: ImageKey },
   DraggedFilesIn: {},
   DraggedFilesOut: {},
+  EnteredDraft: { id: ThreadId, newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   SavedSubmission: { id: ThreadId, inputId: InputId, pending: Schema.Boolean },
   AcceptedDraft: { id: ThreadId, inputId: InputId },
@@ -271,7 +279,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPreferences: { preferences: Preferences },
   ChangedSystemDark: { dark: Schema.Boolean },
   SyncedNotifications: { notifications: NotificationPreferences },
-  SettledPreferences: { saved: Schema.Boolean },
+  SettledPreferences: { saved: Schema.Boolean, editedAttention: Schema.Boolean },
   ChangedWindowFocus: { focused: Schema.Boolean },
   ChangedVisibility: { visible: Schema.Boolean },
   OpenedAlert: { key: Schema.String },
@@ -373,6 +381,7 @@ export const AppModel = Schema.Struct({
   preferences: Preferences,
   systemDark: Schema.NullOr(Schema.Boolean),
   pendingPreferenceSaves: Schema.Natural,
+  pendingAttentionSaves: Schema.Natural,
   preferencesSaved: Schema.Boolean,
   usageDialogOpen: Schema.Boolean,
   focused: Schema.Boolean,
@@ -478,6 +487,7 @@ export const initialModel = (
   preferences,
   systemDark: null,
   pendingPreferenceSaves: 0,
+  pendingAttentionSaves: 0,
   preferencesSaved: true,
   usageDialogOpen: false,
   focused: true,

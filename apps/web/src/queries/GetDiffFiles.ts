@@ -13,7 +13,7 @@ import { WorkspaceClient } from '../workspace/services/WorkspaceClient.ts'
 export class GetDiffFiles extends Query.Service<GetDiffFiles>()('workspace/GetDiffFiles', {
   args: {
     id: ThreadId,
-    target: Schema.NullOr(PullRequestTarget),
+    target: PullRequestTarget,
     version: Schema.String,
     revision: Schema.Natural,
   },
@@ -27,10 +27,9 @@ export class GetDiffFiles extends Query.Service<GetDiffFiles>()('workspace/GetDi
       WorkspaceClient,
       (client) =>
         ({ id, target }) =>
-          (target === null
-            ? client.GetCheckoutFiles({ id })
-            : client.GetPullRequestFiles({ id, target })
-          ).pipe(Effect.mapError(pullRequestActionFailure)),
+          client
+            .GetPullRequestFiles({ id, target })
+            .pipe(Effect.mapError(pullRequestActionFailure)),
     ),
   )
 }

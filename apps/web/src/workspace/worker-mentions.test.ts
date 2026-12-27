@@ -34,7 +34,16 @@ const shown = (
   query: string,
   shownWorkers: ReadonlyArray<ThreadSummary> = workers,
 ) => {
-  const { groups, empty, searching } = mentionDrawer(files, shownWorkers, query, (chip) => chip)
+  const {
+    groups = [],
+    empty,
+    searching,
+  } = mentionDrawer(
+    files,
+    { workers: shownWorkers, scope: undefined, now: null },
+    query,
+    (chip) => chip,
+  ) ?? {}
 
   return {
     rows: groups.flatMap(({ label, rows }) =>
@@ -45,16 +54,9 @@ const shown = (
   }
 }
 
-test('lists the matching workers under Agents after Files with provider, status, and chip', () => {
+test('lists the workers whose title starts with the query before Files with provider, status, and chip', () => {
   expect(shown(AsyncResult.success(['src/quote-draft.ts']), 'QUO')).toEqual({
     rows: [
-      [
-        'Files',
-        'fileCode',
-        'quote-draft.ts',
-        'src',
-        { label: '@src/quote-draft.ts', target: { _tag: 'File', path: 'src/quote-draft.ts' } },
-      ],
       [
         'Agents',
         { provider: 'Codex' },
@@ -74,6 +76,13 @@ test('lists the matching workers under Agents after Files with provider, status,
           label: '@Quota report',
           target: { _tag: 'Worker', thread: ThreadId.make('worker-quota'), provider: 'Codex' },
         },
+      ],
+      [
+        'Files',
+        'fileCode',
+        'quote-draft.ts',
+        'src',
+        { label: '@src/quote-draft.ts', target: { _tag: 'File', path: 'src/quote-draft.ts' } },
       ],
     ],
     empty: 'No matching file or agent',
@@ -154,5 +163,33 @@ test('puts a worker title with line breaks on one line in its chip', () => {
         target: { _tag: 'Worker', thread: ThreadId.make('worker-split'), provider: 'Codex' },
       },
     ],
+  ])
+})
+
+test('tells equal threads apart by their last activity', () => {
+  const hour = 3_600_000
+  const { coordinator: _, ...thread } = worker('one', 'Release plan', 'Codex', 'Idle')
+
+  const threads = [
+    { ...thread, lastActivityAt: 9 * hour },
+    { ...thread, id: ThreadId.make('two'), lastActivityAt: 7 * hour },
+  ]
+
+  const drawer = mentionDrawer(
+    AsyncResult.success([]),
+    {
+      workers: [],
+      scope: { threads, project: thread.project, from: null },
+      now: 10 * hour,
+    },
+    'release',
+    (chip) => chip,
+  )
+
+  expect(
+    drawer?.groups.flatMap(({ rows }) => rows.map((row) => [row.description, row.aside])),
+  ).toEqual([
+    ['Idle', '1h ago'],
+    ['Idle', '3h ago'],
   ])
 })

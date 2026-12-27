@@ -33,8 +33,9 @@ const members = [
 ]
 
 const trace = {
-  version: 2,
+  version: 3,
   unit: 'ms',
+  roster: ['left', 'right'],
   periods: [{ phase: 'warm', first: 2, count: 1 }],
   turns: [
     { ...left, turn: 1, marks: { ...marks, returned: 300 } },
@@ -108,4 +109,10 @@ test('an incomplete turn or an inverted span cannot contribute a zero cost', () 
   const reversed = { ...trace, plans: trace.plans.map((row) => ({ ...row, currentSpan: [8, 7] })) }
 
   expect(() => turnCoverage(JSON.stringify(reversed), 1)).toThrow(Error)
+})
+
+test('a thread missing all completed turns cannot disappear from the report', () => {
+  const incomplete = { ...trace, turns: trace.turns.filter(({ thread }) => thread === 'left') }
+
+  expect(() => turnCoverage(JSON.stringify(incomplete), 1)).toThrow('thread roster')
 })

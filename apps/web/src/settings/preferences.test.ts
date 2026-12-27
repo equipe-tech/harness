@@ -37,6 +37,7 @@ test('an older tab can edit settings without resetting preferences or losing the
     yield* SavePreferences.make({
       theme: 'Light',
       systemNotifications: true,
+      attentionOnly: true,
       completionSound: 'Glass',
     }).effect
 
@@ -69,10 +70,16 @@ test('an older tab can edit settings without resetting preferences or losing the
   expect(result.edited).toMatchObject({
     theme: 'System',
     systemNotifications: true,
+    attentionOnly: true,
     completionSound: 'Glass',
   })
 
-  expect(result.muted).toMatchObject({ chatWidth: 'Wide', completionSound: 'None' })
+  expect(result.muted).toMatchObject({
+    chatWidth: 'Wide',
+    completionSound: 'None',
+    attentionOnly: true,
+  })
+
   expect(result.restored.completionSound).toBe('Chime')
 })
 
@@ -121,6 +128,8 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
       }),
     )
 
+    yield* SavePreferences.make({ attentionOnly: true }).effect
+
     yield* edit.effect
 
     return yield* loadPreferences
@@ -134,6 +143,7 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
     systemNotifications: false,
     notificationContent: 'Private',
     inAppNotifications: true,
+    attentionOnly: true,
     completionSound: 'Chime',
   })
 })
@@ -155,6 +165,14 @@ test('sync ignores other keys and resets only notification preferences on storag
       notificationChanges(Stream.make('harness/drafts/x', 'harness/preferences')),
     )
 
+    yield* SavePreferences.make({ attentionOnly: true }).effect
+
+    const muted = yield* Stream.runCollect(
+      notificationChanges(Stream.make('harness/attention-only')),
+    )
+
+    yield* SavePreferences.make({ attentionOnly: false }).effect
+
     yield* store.set(
       'harness/preferences',
       JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Chime' }),
@@ -170,25 +188,38 @@ test('sync ignores other keys and resets only notification preferences on storag
 
     const cleared = yield* Stream.runCollect(notificationChanges(Stream.make(null)))
 
-    return [...saved, ...sound, ...cleared]
-  }).pipe(Effect.provide(KeyValueStore.layerMemory), Effect.runPromise)
+    return [...saved, ...muted, ...sound, ...cleared]
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
 
   expect(changes).toEqual([
     {
       inAppNotifications: false,
       systemNotifications: true,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'Ping',
     },
     {
       inAppNotifications: false,
       systemNotifications: true,
+      attentionOnly: true,
+      notificationContent: 'Private',
+      completionSound: 'Ping',
+    },
+    {
+      inAppNotifications: false,
+      systemNotifications: true,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'Wire',
     },
     {
       inAppNotifications: false,
       systemNotifications: false,
+      attentionOnly: false,
       notificationContent: 'Private',
       completionSound: 'None',
     },
@@ -209,6 +240,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     chatWidth: 'Default',
     inAppNotifications: false,
     systemNotifications: true,
+    attentionOnly: false,
     notificationContent: 'Private',
     completionSound: 'Ping',
     background: {

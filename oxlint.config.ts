@@ -53,7 +53,7 @@ const realClockWaits = [
 ]
 
 const identityBoundQueries =
-  'BrowseFolders|GetProjectCheckout|GetProjectNamingSettings|GetThread|GetThreadAttachment|InspectProjectTarget|ListSkills|SearchFiles'
+  'BrowseFolders|GetCheckoutFiles|GetDiffFiles|GetProjectCheckout|GetProjectNamingSettings|GetThread|GetThreadAttachment|InspectProjectTarget|ListSkills|SearchFiles'
 
 const currentResult = {
   selector:

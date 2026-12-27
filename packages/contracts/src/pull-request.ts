@@ -207,6 +207,7 @@ export const ThreadEnvironment = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   repository: Schema.NullOr(GitHubRemote),
   changes: Schema.NullOr(CheckoutChanges),
+  diffRevision: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
   pullRequests: Schema.Array(LinkedPullRequest),
   checked: Schema.Boolean,
   merge: Schema.NullOr(
@@ -281,7 +282,7 @@ export const pullRequestLiveRpcs = [
     stream: true,
   }),
   Rpc.make('WatchThreadEnvironment', {
-    payload: { id: ThreadId },
+    payload: { id: ThreadId, watchDiff: Schema.optionalKey(Schema.Boolean) },
     success: ThreadEnvironment,
     error: WorkspaceError,
     stream: true,

@@ -4,7 +4,7 @@ import { Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { followedRecords } from '../followed-records.ts'
-import { PullRequestWatch } from '../services/WorkspaceClient.ts'
+import { PullRequestWatch } from '../services/PullRequestWatch.ts'
 
 export const FollowedRecords = Schema.NullOr(
   Schema.Struct({ byKey: Schema.Record(Schema.String, FollowedPullRequest) }),

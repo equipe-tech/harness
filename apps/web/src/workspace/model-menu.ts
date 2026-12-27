@@ -1,11 +1,15 @@
-import type { ModelChoice } from '@harness/contracts/workspace-rpc'
+import type { Quota } from '@harness/contracts/provider-quota'
+import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 import { RadioGroup, Switch } from 'effect/ui/kit'
 
 import { icon, providerIcon } from '#components/Icon'
 
+import { quotaResetTitle, quotaWindowName } from '../settings/quota-window.ts'
+import { usageLevel, usageRing } from './components/UsageMeter.ts'
 import { accountSummary, availabilitySummary } from './model-accounts.ts'
 import type { PickerAccount } from './model-accounts.ts'
+import { shortModelName } from './model-name.ts'
 import { modelPicker } from './model-picker.ts'
 import type { ChosenModel, ModelSettings, ModelSummary } from './model-settings.ts'
 
@@ -13,24 +17,6 @@ const speedNames = new Map([
   ['fast', 'Fast mode'],
   ['ultrafast', 'Ultrafast'],
 ])
-
-type ChipModel = Omit<ModelSummary, 'name'> & { readonly name?: string | undefined }
-
-const modelChip = <M>(h: Html.H<M>, model: ChipModel) => [
-  providerIcon(h, model.provider),
-  h.span.class('truncate').children(model.name ?? model.model),
-  h.span.class('muted').children(`\u00b7 ${model.thinking}`),
-  model.speed !== 'standard' &&
-    h.span
-      .class('model-speed')
-      .children(
-        icon(h, 'bolt'),
-        h.span.class('visually-hidden').children(speedNames.get(model.speed) ?? model.speed),
-      ),
-]
-
-export const modelLabel = <M>(h: Html.H<M>, model: ChipModel) =>
-  h.div.class('model-label').children(...modelChip(h, model))
 
 const thinkingNames = new Map([
   ['off', 'Off'],
@@ -43,6 +29,43 @@ const thinkingNames = new Map([
 ])
 
 const thinkingName = (level: string) => thinkingNames.get(level) ?? level
+
+type ChipModel = Omit<ModelSummary, 'name'> & { readonly name?: string | undefined }
+
+const quotaTitle = ({ usedPercent, window, resetsAt }: Quota) =>
+  [`${usedPercent}% of the ${quotaWindowName(window)} used`, quotaResetTitle(resetsAt)]
+    .filter(Boolean)
+    .join(' · ')
+
+const modelQuota = <M>(h: Html.H<M>, quota: Quota) =>
+  h.span
+    .class('model-usage')
+    .attrs({ title: quotaTitle(quota), 'data-level': usageLevel(quota.usedPercent) })
+    .children(
+      usageRing(h, quota.usedPercent),
+      h.span.class('visually-hidden').children('Quota '),
+      `${quota.usedPercent}%`,
+    )
+
+const modelChip = <M>(h: Html.H<M>, model: ChipModel, quota: Quota | undefined) => [
+  providerIcon(h, model.provider),
+  h.span.class('truncate').children(shortModelName(model.name ?? model.model)),
+  h.span.class('model-effort').children(thinkingName(model.thinking).toLowerCase()),
+  model.speed !== 'standard' &&
+    h.span
+      .class('model-speed')
+      .children(
+        icon(h, 'bolt'),
+        h.span.class('visually-hidden').children(speedNames.get(model.speed) ?? model.speed),
+      ),
+  quota && modelQuota(h, quota),
+]
+
+export const modelLabel = <M>(h: Html.H<M>, model: ChipModel, quota?: Quota) =>
+  h.div.class('model-label').children(...modelChip(h, model, quota))
+
+export const threadModelLabel = <M>(h: Html.H<M>, thread: ThreadDetail) =>
+  modelLabel(h, thread, thread.meters?.quota)
 
 const speedRank = ['standard', 'fast', 'ultrafast']
 
@@ -245,6 +268,7 @@ type ModelMenu<M> = {
   readonly accounts: ReadonlyArray<PickerAccount>
   readonly chosen: ChosenModel
   readonly summary: ModelSummary
+  readonly quota?: Quota | undefined
   readonly open: boolean
   readonly search: string
   readonly disabled: boolean
@@ -264,7 +288,7 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
     key: menu.key,
     models,
     value: chosen.choice === undefined ? null : chosen.model,
-    trigger: modelChip(h, menu.summary),
+    trigger: modelChip(h, menu.summary, menu.quota),
     details: chosen.choice && modelDetails(h, chosen, chosen.choice, menu.accounts, pick),
     open: menu.open,
     search: menu.search,
