@@ -128,7 +128,7 @@ const workerBrief =
   'You are a worker. Your coordinator, another agent, gave you this task. You cannot see its conversation. If you need a decision, call ask, and the coordinator answers. Your final message is the result that it receives. State what you did, what you checked, and what you could not verify.'
 
 const workerWaitRule =
-  'Harness does not wake a worker, so completion "resume" is not available to you. Wait for a long command in this turn: start it with exec_command and collect it with write_stdin, using a long yield_time_ms.'
+  'Harness does not wake a worker, so completion "resume" is not available to you. Wait for a long command in this turn: start it with exec_command and collect it with write_stdin, using a long yield_time_ms. write_stdin returns when the command exits or that time ends, not on new output. To react to a line while the command runs, use a short yield_time_ms and check each result. Do not use sleep, or a shell loop that watches a log file.'
 
 export const workerPrompt = (role?: WorkerRole) =>
   [
