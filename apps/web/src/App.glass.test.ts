@@ -18,6 +18,15 @@ const surfaces = `['.composer', '.composer-raised'].map((name) => {
   return [backgroundColor, boxShadow]
 })`
 
+const alphas = `['.composer', '.composer-raised'].map((name) => {
+  const context = document.createElement('canvas').getContext('2d')
+
+  context.fillStyle = getComputedStyle(document.querySelector(name)).backgroundColor
+  context.fillRect(0, 0, 1, 1)
+
+  return context.getImageData(0, 0, 1, 1).data[3]
+})`
+
 const glass = (on: boolean) => `document.documentElement.toggleAttribute('data-glass', ${on})`
 
 test('glass keeps the composer solid and moves nothing in a thread or in Settings', async () => {
@@ -36,6 +45,8 @@ test('glass keeps the composer solid and moves nothing in a thread or in Setting
   await page.evaluate(glass(true))
 
   expect(await page.evaluate(surfaces)).toEqual(solid)
+
+  expect(await page.evaluate(alphas)).toEqual([255, 255])
 
   expect(await page.evaluate(layout)).toBe(thread)
 

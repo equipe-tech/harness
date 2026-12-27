@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 
 import { Array } from 'effect'
 
-import { accentPalette, tintPalette } from './theme-accent.ts'
+import { quickAccentVariables } from './quick-accent.ts'
+import { accentPalette } from './theme-accent.ts'
 import { builtInThemes, generatePalette, themeVariables } from './theme-colors.ts'
 
 const harness = Array.getUnsafe(builtInThemes, 0)
@@ -94,16 +95,16 @@ test('an accent leaves pressed, selected, action, sidebar and status colors alon
   })
 })
 
-test('the quick accent tints action controls with readable text and leaves the rest alone', () => {
-  const purple = themeVariables(tintPalette(light, '#8e4ec6'), tintPalette(dark, '#8e4ec6'))
-  const yellow = themeVariables(tintPalette(light, '#ffb224'), tintPalette(dark, '#ffb224'))
+test('the quick accent keeps the strongest text on primary controls at the lowest contrast', () => {
+  const purple = quickAccentVariables(light, dark, '#8e4ec6', 75)
+  const yellow = quickAccentVariables(light, dark, '#ffb224', 75)
 
   expect(purple).toMatchObject({
     '--control-primary': 'light-dark(#8e4ec6, #8e4ec6)',
-    '--control-on-primary': 'light-dark(#ffffff, #ffffff)',
-    '--state-selected': 'light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.08))',
-    '--status-ready': 'light-dark(#33903c, #43a84c)',
+    '--control-on-primary': '#ffffff',
   })
 
-  expect(yellow['--control-on-primary']).toBe('light-dark(#000000, #000000)')
+  expect(yellow['--control-on-primary']).toBe('#000000')
+
+  expect(Object.keys(purple).filter((name) => /state|status|sidebar/u.test(name))).toEqual([])
 })

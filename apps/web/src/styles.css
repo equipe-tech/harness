@@ -1903,6 +1903,10 @@ textarea:focus-visible {
   --timeline-cover: max(0px, var(--composer-block, 0px) - var(--timeline-fade));
   grid-area: 2 / 1 / 4;
 }
+.shell[data-chat-width='wide'] .sheet > .timeline {
+  --timeline-fade: var(--timeline-start);
+  --timeline-cover: 0px;
+}
 .sheet > .timeline .timeline-content {
   --timeline-end: calc(var(--space-6) + var(--composer-block, 0px));
 }
@@ -5172,6 +5176,10 @@ textarea:focus-visible {
   gap: var(--space-4);
   min-height: var(--space-12);
   padding: var(--space-2) var(--space-4);
+}
+.settings-row:has(> .segmented) {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
 }
 .settings-row + .settings-row {
   border-block-start: var(--edge-hairline-width) solid var(--edge-soft);
