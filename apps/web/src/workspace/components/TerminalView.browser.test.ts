@@ -8,6 +8,7 @@ const openPage = serveBrowserFixture(import.meta.resolve('./TerminalView.fixture
 })
 
 const calls = "JSON.parse(document.body.dataset.calls ?? '[]')"
+const writes = `${calls}.filter((call) => call.startsWith('write'))`
 const alert = "(document.querySelector('[role=alert]')?.textContent ?? '')"
 
 const send = (page: Bun.WebView, name: string) =>
@@ -36,9 +37,9 @@ test('holds early input until the shell starts and says when the screen is behin
 
   await send(page, 'accept')
 
-  expect(await waitFor(page, `${calls}.length > 2 && ${alert} === ''`)).toBe(true)
+  expect(await waitFor(page, `${writes}.length > 0 && ${alert} === ''`)).toBe(true)
 
-  expect(await page.evaluate(`${calls}.slice(2).join('')`)).toBe('write 4 early')
+  expect(await page.evaluate(writes)).toEqual(['write 4 early'])
 
   await send(page, 'interrupt')
 
