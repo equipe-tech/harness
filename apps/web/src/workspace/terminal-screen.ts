@@ -59,11 +59,17 @@ const mirrorBlockedStyles = (element: HTMLElement) => {
   const { sheet, remove } = adoptSheet()
 
   const screen = element.querySelector('.xterm-screen') ?? element
+  let current = ''
 
   const mirror = () => {
     const styles = Array.from(screen.querySelectorAll(':scope > style'))
+    const text = styles.map(({ textContent }) => textContent).join('\n')
 
-    sheet.replaceSync(styles.map(({ textContent }) => textContent).join('\n'))
+    if (text !== current) {
+      current = text
+
+      sheet.replaceSync(text)
+    }
 
     for (const style of styles) {
       observer.observe(style, { childList: true, characterData: true, subtree: true })
