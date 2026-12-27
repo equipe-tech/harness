@@ -1,34 +1,97 @@
-import { Function, Schema } from 'effect'
-import { UiSchema } from 'effect/ui'
+import { Effect, Function, Queue, Schema, Stream } from 'effect'
+import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
 import { WorkDisplay } from '../../settings/preferences.ts'
 import type { conversationPages } from '../conversation-pages.ts'
-import { RunFoldChoice, RunFoldChoices } from '../run-folds.ts'
+import { RunFoldChoice, RunFoldChoices, RunFoldLimit } from '../run-folds.ts'
 import type { RunFold } from '../run-folds.ts'
+import { isNearTimelineEnd } from '../timeline-scroll.ts'
 
 const RunFoldsMessage = UiSchema.TaggedEnum({
   ToggledRunFold: { sequence: Schema.Natural, choice: RunFoldChoice },
+  ChangedFoldLimit: { limit: Schema.NullOr(RunFoldLimit) },
 })
 
 export const RunFolds = Html.component({
   name: 'RunFolds',
-  model: Schema.Struct({ choices: RunFoldChoices }),
+  model: Schema.Struct({ choices: RunFoldChoices, limit: Schema.NullOr(RunFoldLimit) }),
   message: RunFoldsMessage,
   shares: {
     schema: RunFoldChoices,
     value: ({ model }) => model.choices,
-    receives: ['ToggledRunFold'],
+    receives: ['ToggledRunFold', 'ChangedFoldLimit'],
   },
 }).make({
-  init: () => ({ choices: {} }),
+  init: () => ({ choices: {}, limit: null }),
   update: {
     ToggledRunFold: ($, { sequence, choice }) =>
       $.evolve({ choices: (choices) => ({ ...choices, [sequence]: choice }) }),
+    ChangedFoldLimit: ($, { limit }) => $.evolve({ limit }),
   },
-  parts: (_parts, model) => ({ folds: { choices: model.choices } }),
+  parts: (_parts, model) => ({ folds: model }),
+})
+
+const isPaused = (timeline: HTMLElement) =>
+  !timeline.hasAttribute('data-following') &&
+  (timeline.hasAttribute('data-paused') || !isNearTimelineEnd(timeline))
+
+const WatchReading = Mount.makeStream('WatchReading', {}, (node: HTMLElement) =>
+  Stream.callback<boolean>((queue) =>
+    Effect.gen(function* () {
+      if (typeof MutationObserver === 'undefined') {
+        return
+      }
+
+      const timeline = node.closest<HTMLElement>('.timeline')
+
+      if (timeline === null) {
+        return
+      }
+
+      const report = () => Queue.offerUnsafe(queue, isPaused(timeline))
+      const follows = new MutationObserver(report)
+
+      follows.observe(timeline, { attributeFilter: ['data-following', 'data-paused'] })
+
+      timeline.addEventListener('scroll', report, { passive: true })
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          follows.disconnect()
+
+          timeline.removeEventListener('scroll', report)
+        }),
+      )
+    }),
+  ).pipe(Stream.changes),
+)
+
+const RunFoldPauseMessage = UiSchema.TaggedEnum({ ChangedReading: { paused: Schema.Boolean } })
+
+export const RunFoldPause = Html.component({
+  name: 'RunFoldPause',
+  props: Schema.Struct({ through: Schema.Natural }),
+  model: Schema.Struct({}),
+  reads: { choices: { owner: RunFolds } },
+  message: RunFoldPauseMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    ChangedReading: ($, { paused }) =>
+      $.send(
+        RunFolds,
+        RunFoldsMessage.ChangedFoldLimit({ limit: paused ? { through: $.props.through } : null }),
+      ),
+  },
+  view: (h) =>
+    h.span
+      .attr('hidden', '')
+      .onMount(
+        WatchReading().pipe(Mount.map((paused) => RunFoldPauseMessage.ChangedReading({ paused }))),
+      ),
 })
 
 const RunFoldRowProps = Schema.Struct({
@@ -96,7 +159,6 @@ export const RunFoldStates = Schema.Array(
     sequence: Schema.Natural,
     through: Schema.Natural,
     expanded: Schema.Boolean,
-    live: Schema.optionalKey(Schema.Literal(true)),
   }),
 )
 
@@ -111,7 +173,6 @@ const foldsOf = Function.memoize(({ items }: Pages['history']) =>
               sequence: row.sequence,
               through: row.through,
               expanded: row.expanded,
-              ...(row.live && { live: row.live }),
             },
           ]
         : [],

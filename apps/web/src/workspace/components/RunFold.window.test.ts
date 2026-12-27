@@ -166,14 +166,14 @@ test('folds earlier work under a followed run and stays at its latest update', a
 
   await page.evaluate('frames()')
 
-  expect(await page.evaluate('answer().textContent.includes("Next update.")')).toBe(true)
+  expect(await page.evaluate('answer().textContent.includes("Next update 0.")')).toBe(true)
 
   expect(await page.evaluate('jump.inert && !latest().querySelector("[data-entry=\'700\']")')).toBe(
     true,
   )
 })
 
-test('keeps a paused reader in place when the update they are reading would fold', async () => {
+test('folds nothing new while reading is paused and catches up at the end', async () => {
   const page = await open('data-progress')
 
   await page.evaluate(`(() => {
@@ -187,17 +187,53 @@ test('keeps a paused reader in place when the update they are reading would fold
 
   await page.evaluate('document.querySelector("#append").click()')
 
-  expect(await waitFor(page, 'fold()?.ariaExpanded === "true" && update()')).toBe(true)
+  await page.evaluate('document.querySelector("#append").click()')
+
+  expect(await waitFor(page, 'answer().dataset.entry === "910"')).toBe(true)
 
   await page.evaluate('frames()')
 
-  expect(await page.evaluate('Math.abs(offset(update()) - before) < 1 && !jump.inert')).toBe(true)
+  expect(
+    await page.evaluate('!fold() && !jump.inert && Math.abs(offset(update()) - before) < 1'),
+  ).toBe(true)
+
+  await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
+
+  expect(await waitFor(page, 'fold()?.ariaExpanded === "false" && jump.inert')).toBe(true)
+
+  expect(
+    await page.evaluate(
+      '!latest().querySelector("[data-entry=\'900\']") && answer().dataset.entry === "910"',
+    ),
+  ).toBe(true)
+})
+
+test('keeps focus and an opened fold unchanged while the run goes on', async () => {
+  const page = await open('data-progress')
 
   await page.evaluate('document.querySelector("#append").click()')
 
+  expect(await waitFor(page, 'fold()')).toBe(true)
+
   await page.evaluate('frames()')
 
-  expect(await page.evaluate('Math.abs(offset(update()) - before) < 1')).toBe(true)
+  await page.click('.turn-latest .run-fold')
+
+  expect(await waitFor(page, 'fold().ariaExpanded === "true" && !jump.inert')).toBe(true)
+
+  const button = '[data-entry="700"] .copy-action button'
+
+  await page.evaluate(`latest().querySelector('${button}').focus({ preventScroll: true })`)
+
+  await page.evaluate('document.querySelector("#append").click()')
+
+  expect(await waitFor(page, 'answer().dataset.entry === "910"')).toBe(true)
+
+  await page.evaluate('frames()')
+
+  expect(await page.evaluate(`document.activeElement.matches('${button}')`)).toBe(true)
+
+  expect(await page.evaluate('fold().ariaExpanded')).toBe('true')
 })
 
 test.each([

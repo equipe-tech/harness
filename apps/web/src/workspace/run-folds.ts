@@ -16,7 +16,6 @@ export type RunFold = {
   readonly expanded: boolean
   readonly title: string
   readonly detail: string | undefined
-  readonly live?: true
 }
 
 export const RunFoldChoice = Schema.Struct({ display: WorkDisplay, expanded: Schema.Boolean })
@@ -27,6 +26,10 @@ export const RunFoldChoices = Schema.Record(Schema.String, RunFoldChoice)
 
 export type RunFoldChoices = typeof RunFoldChoices.Type
 
+export const RunFoldLimit = Schema.Struct({ through: Schema.Number })
+
+export type RunFoldLimit = typeof RunFoldLimit.Type
+
 export type RunBlock = {
   readonly fold: Omit<RunFold, 'expanded'> | undefined
   readonly entries: Timeline
@@ -36,8 +39,23 @@ type ShownSteps = (work: Work) => ReadonlyArray<WorkStep> | undefined
 
 type FoldView = { readonly shownSteps: ShownSteps; readonly live: boolean }
 
-export const isExpanded = (sequence: number, display: WorkDisplay, choices: RunFoldChoices) => {
-  const choice = choices[sequence]
+const choiceWithin = (
+  { sequence, through }: Pick<RunFold, 'sequence' | 'through'>,
+  choices: RunFoldChoices,
+) => {
+  const earlier = Object.keys(choices).find(
+    (key) => sequence < Number(key) && Number(key) <= through,
+  )
+
+  return choices[sequence] ?? (earlier === undefined ? undefined : choices[earlier])
+}
+
+export const isExpanded = (
+  fold: Pick<RunFold, 'sequence' | 'through'>,
+  display: WorkDisplay,
+  choices: RunFoldChoices,
+) => {
+  const choice = choiceWithin(fold, choices)
 
   return choice?.display === display ? choice.expanded : display === 'Full'
 }
@@ -168,7 +186,6 @@ const segmentFold = (
     through: segment.at(-1)?.sequence ?? first.sequence,
     title: duration === undefined ? 'Worked' : `Worked for ${duration}`,
     detail: foldDetail(segment, view),
-    ...(view.live && { live: true }),
   }
 }
 
@@ -211,29 +228,49 @@ const latestUpdate = (turn: Timeline) => {
   return turn.slice(0, last + 1).findLastIndex((entry) => !isAssistantMessage(entry)) + 1
 }
 
-const liveBlocks = (turn: Timeline, shownSteps: ShownSteps): ReadonlyArray<RunBlock> => {
-  const update = latestUpdate(turn)
-  const earlier = turnBlocks(turn.slice(0, update), { shownSteps, live: true })
+const limitedBlocks = (
+  turn: Timeline,
+  end: number,
+  { through }: RunFoldLimit,
+  view: FoldView,
+): ReadonlyArray<RunBlock> => {
+  const within = turn.slice(0, end).filter(({ sequence }) => sequence <= through)
 
-  return [
-    ...earlier.map(({ fold, entries }, index) => ({
-      fold: fold && index === earlier.length - 1 ? { ...fold, title: 'Working' } : fold,
-      entries,
-    })),
-    { fold: undefined, entries: turn.slice(update) },
-  ]
+  return [...turnBlocks(within, view), ...unfolded(turn.slice(within.length))]
 }
 
-export const foldRuns = (turns: ReadonlyArray<Timeline>, shownSteps: ShownSteps, live: boolean) => {
-  const running = live ? runningTurn(turns) : undefined
+const liveBlocks = (turn: Timeline, limit: RunFoldLimit, shownSteps: ShownSteps) => {
+  const blocks = limitedBlocks(turn, latestUpdate(turn), limit, { shownSteps, live: true })
+  const last = blocks.at(-2)
+
+  return blocks.map((block) =>
+    block === last && block.fold ? { ...block, fold: { ...block.fold, title: 'Working' } } : block,
+  )
+}
+
+export const foldRuns = (
+  turns: ReadonlyArray<Timeline>,
+  shownSteps: ShownSteps,
+  limit: RunFoldLimit | undefined,
+) => {
+  const running = limit && runningTurn(turns)
+  const finished = settledTurns(turns, undefined)
   const settled = settledTurns(turns, running)
 
   return (turn: Timeline) => {
-    if (turn === running) {
-      return liveBlocks(turn, shownSteps)
+    if (limit !== undefined && turn === running) {
+      return liveBlocks(turn, limit, shownSteps)
     }
 
-    return settled.has(turn) ? turnBlocks(turn, { shownSteps, live: false }) : unfolded(turn)
+    if (!settled.has(turn)) {
+      return unfolded(turn)
+    }
+
+    const view = { shownSteps, live: false }
+
+    return limit === undefined || finished.has(turn)
+      ? turnBlocks(turn, view)
+      : limitedBlocks(turn, turn.length, limit, view)
   }
 }
 

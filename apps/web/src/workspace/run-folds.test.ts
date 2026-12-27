@@ -142,7 +142,6 @@ test('folds the earlier work of a running run and keeps its latest update and cu
       expanded: false,
       title: 'Working',
       detail: '2 calls',
-      live: true,
     },
   ])
 
@@ -176,6 +175,64 @@ test('folds the earlier turns of a steered run while its last turn is still runn
   expect(rows(conversationPages(steered, 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
 
   expect(rows(conversationPages(separate, 'Summary'))).toEqual([1, 2, 3, 4, 5, 6])
+})
+
+test('folds nothing new while reading is paused, also when the run is steered', () => {
+  const timeline = [user(1), said(2), work(3), said(4), work(5), said(6)]
+  const next = [...timeline, work(7), said(8)]
+  const steered = [...next, joined(9), said(10), work(11), said(12)]
+
+  const paused = (entries: ReadonlyArray<TimelineEntry>, through: number) =>
+    rows(conversationPages(live(entries), 'Summary', {}, { through }))
+
+  expect(paused(next, 5)).toEqual([1, 'fold 2', 6, 7, 8])
+
+  expect(paused(next, 0)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+
+  expect(paused(steered, 5)).toEqual([1, 'fold 2', 6, 7, 8, 9, 10, 11, 12])
+
+  expect(rows(conversationPages(live(steered), 'Summary'))).toEqual([1, 'fold 2', 9, 'fold 10', 12])
+
+  expect(paused([user(1), said(2), work(3), final(4), user(5), said(6)], 0)).toEqual([
+    1,
+    'fold 2',
+    4,
+    5,
+    6,
+  ])
+})
+
+test('shows every turn of a steered run again when it is cancelled', () => {
+  const timeline = [user(1), said(2), work(3), joined(4), said(5), work(6)]
+
+  expect(rows(conversationPages(live(timeline), 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
+
+  expect(
+    rows(
+      conversationPages(
+        thread([...timeline, { _tag: 'RunStopped', sequence: 7, cause: 'Cancelled' }]),
+        'Summary',
+      ),
+    ),
+  ).toEqual([1, 2, 3, 4, 5, 6, 7])
+})
+
+test('keeps a fold open when the full history gives it an earlier start', () => {
+  const timeline = [user(1), said(2), work(3), said(4), work(5), said(6)]
+  const partial = { 4: { display: 'Summary', expanded: true } } as const
+  const closed = { ...partial, 2: { display: 'Summary', expanded: false } } as const
+
+  expect(rows(conversationPages(live(timeline), 'Summary', partial))).toEqual([
+    1,
+    'fold 2',
+    2,
+    3,
+    4,
+    5,
+    6,
+  ])
+
+  expect(rows(conversationPages(live(timeline), 'Summary', closed))).toEqual([1, 'fold 2', 6])
 })
 
 test('opens a running run from its latest entries with the same visible rows', () => {

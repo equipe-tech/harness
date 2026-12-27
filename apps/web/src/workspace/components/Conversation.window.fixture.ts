@@ -195,7 +195,21 @@ const progressRun = (updates: number): ReadonlyArray<TimelineEntry> => [
     open: updates === 0,
     steps: [readStep(800, 'a.ts'), readStep(801, 'b.ts')],
   },
-  ...Array.from({ length: updates }, (_, index) => reply(900 + index, 'Next update.')),
+  ...Array.from({ length: updates }, (_, index): ReadonlyArray<TimelineEntry> => [
+    reply(900 + index * 10, `Next update ${index}.`),
+    ...(index < updates - 1
+      ? [
+          {
+            _tag: 'Work' as const,
+            sequence: 905 + index * 10,
+            startedAt: null,
+            finishedAt: null,
+            open: false,
+            steps: [readStep(905 + index * 10, 'c.ts')],
+          },
+        ]
+      : []),
+  ]).flat(),
 ]
 
 const runReplies = (count: number, props: typeof fixtureProps.Type) =>

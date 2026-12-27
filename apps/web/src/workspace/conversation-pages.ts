@@ -3,7 +3,7 @@ import { Function } from 'effect'
 
 import type { WorkDisplay } from '../settings/preferences.ts'
 import { foldRuns, isExpanded, unfolded } from './run-folds.ts'
-import type { RunBlock, RunFold, RunFoldChoices } from './run-folds.ts'
+import type { RunBlock, RunFold, RunFoldChoices, RunFoldLimit } from './run-folds.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
 
@@ -32,6 +32,8 @@ type Section = (choices: RunFoldChoices) => ReadonlyArray<Page>
 const pageSize = 4
 
 const noChoices: RunFoldChoices = {}
+
+const noLimit: RunFoldLimit = { through: Number.POSITIVE_INFINITY }
 
 export const standaloneTool = ({ open, steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => {
   const only = !open && steps.length === 1 ? steps[0] : undefined
@@ -76,14 +78,14 @@ const paginate = (
   timeline: ThreadDetail['timeline'],
   mode: 'Coordinator' | 'Worker' | 'Zen',
   display: WorkDisplay,
-  live: boolean,
+  limit: RunFoldLimit | undefined,
   question: Pick<ThreadDetail, 'pendingQuestion'> = {},
 ) => {
   const transcript = mode === 'Zen' ? zenTranscript(timeline) : timeline
   const { lead, turns } = turnsOf(transcript)
   const shownSteps = mode === 'Worker' ? allSteps : visibleSteps
-  const runs = live && turns.length === 0 ? [lead] : turns
-  const blocksOf = mode === 'Zen' ? unfolded : foldRuns(runs, shownSteps, live)
+  const runs = limit !== undefined && turns.length === 0 ? [lead] : turns
+  const blocksOf = mode === 'Zen' ? unfolded : foldRuns(runs, shownSteps, limit)
   const latest = turns.pop()
 
   const pages = (
@@ -164,9 +166,7 @@ const paginate = (
         pages(row.expanded ? entries : [], turn, follows, row),
       )
 
-      result.push((choices) =>
-        foldPages(isExpanded(fold.sequence, display, choices) ? expanded : collapsed),
-      )
+      result.push((choices) => foldPages(isExpanded(fold, display, choices) ? expanded : collapsed))
 
       continued = true
     }
@@ -193,14 +193,18 @@ const paginate = (
   })
 }
 
-const cachedPages = (mode: Parameters<typeof paginate>[1], display: WorkDisplay, live = false) =>
+const cachedPages = (
+  mode: Parameters<typeof paginate>[1],
+  display: WorkDisplay,
+  limit?: RunFoldLimit,
+) =>
   Function.memoize((timeline: ThreadDetail['timeline']) =>
-    Function.memoize(paginate(timeline, mode, display, live)),
+    Function.memoize(paginate(timeline, mode, display, limit)),
   )
 
-const cachedDisplay = (display: WorkDisplay, live = false) => ({
-  coordinator: cachedPages('Coordinator', display, live),
-  worker: cachedPages('Worker', display, live),
+const cachedDisplay = (display: WorkDisplay, limit?: RunFoldLimit) => ({
+  coordinator: cachedPages('Coordinator', display, limit),
+  worker: cachedPages('Worker', display, limit),
 })
 
 const displayPages = {
@@ -209,11 +213,11 @@ const displayPages = {
   Full: cachedDisplay('Full'),
 }
 
-const livePages = {
-  Summary: cachedDisplay('Summary', true),
-  Recent: cachedDisplay('Recent', true),
+const livePages = Function.memoize((limit: RunFoldLimit) => ({
+  Summary: cachedDisplay('Summary', limit),
+  Recent: cachedDisplay('Recent', limit),
   Full: displayPages.Full,
-}
+}))
 
 const zenPages = cachedPages('Zen', 'Zen')
 
@@ -221,15 +225,16 @@ export const conversationPages = (
   thread: ThreadDetail,
   display: WorkDisplay,
   choices = noChoices,
+  limit: RunFoldLimit | null = null,
 ) => {
   if (display === 'Zen') {
     return thread.pendingQuestion === undefined
       ? zenPages(thread.timeline)(noChoices)
-      : paginate(thread.timeline, 'Zen', display, false, thread)(noChoices)
+      : paginate(thread.timeline, 'Zen', display, undefined, thread)(noChoices)
   }
 
   const live = thread.status === 'Running' || thread.status === 'Waiting'
-  const pages = (live ? livePages : displayPages)[display]
+  const pages = (live ? livePages(limit ?? noLimit) : displayPages)[display]
   const byTimeline = thread.coordinator === undefined ? pages.coordinator : pages.worker
 
   return byTimeline(thread.timeline)(choices)
