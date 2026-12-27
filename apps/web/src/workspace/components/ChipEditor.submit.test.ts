@@ -82,7 +82,7 @@ test('undo reveals the earlier focus of a backward selection across multiple scr
     return {
       anchor: selection.anchorOffset,
       focus: selection.focusOffset,
-      visible: focus.height > 0 && focus.top >= box.top + 12 && focus.bottom <= box.bottom - 8
+      visible: focus.height > 0 && focus.top >= box.top + 10 && focus.bottom <= box.bottom - 10
     }
   })()`)
 
@@ -100,7 +100,7 @@ test('keeps the edited line visible across wrapping, blank lines and history', a
     }))
     const visible = rect => {
       const box = field.getBoundingClientRect()
-      return rect.height > 0 && rect.top >= box.top + 12 && rect.bottom <= box.bottom - 8
+      return rect.height > 0 && rect.top >= box.top + 10 && rect.bottom <= box.bottom - 10
     }
     const caretVisible = () => visible(selection.getRangeAt(0).getBoundingClientRect())
     field.focus()

@@ -45,6 +45,7 @@ const scene = () =>
   threadScene({ threads: [active, other], preview: false })(detail).expectMount(blankEditor)
 
 const menu = `thread-menu-${other.id}`
+const copyMenu = `${menu}-Copy`
 const opened = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
 const closed = MenuEvents.RequestedClose({ reason: 'escape-key' })
 const picked = (value: string) => MenuEvents.Picked({ value })
@@ -176,7 +177,8 @@ test('ignores a location from an earlier menu opening and reports a refused copy
     .childEmit(Menu, menu, opened)
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'old-branch' })
     .keepPending(GetThreadLocation)
-    .childEmit(Menu, menu, picked('CopyBranch'))
+    .childEmit(Menu, copyMenu, opened)
+    .childEmit(Menu, copyMenu, picked('CopyBranch'))
     .expect(alert)
     .toHaveText('Could not copy to the clipboard.')
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'new-branch' })
@@ -184,7 +186,8 @@ test('ignores a location from an earlier menu opening and reports a refused copy
     .expect(alert)
     .toBeAbsent()
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'new-branch' })
-    .childEmit(Menu, menu, picked('CopyBranch'))
+    .childEmit(Menu, copyMenu, opened)
+    .childEmit(Menu, copyMenu, picked('CopyBranch'))
     .expectExact(issued(CopyText.make({ text: 'new-branch' })))
     .fail(CopyText, 'Denied')
     .expect(alert)
@@ -227,6 +230,7 @@ test('copies the chosen thread reference even while its folder is loading', () =
   scene()
     .childEmit(Menu, menu, opened)
     .keepPending(GetThreadLocation)
-    .childEmit(Menu, menu, picked('CopyReference'))
+    .childEmit(Menu, copyMenu, opened)
+    .childEmit(Menu, copyMenu, picked('CopyReference'))
     .expectExact(GetThreadLocation, issued(CopyText.make({ text: '[[thread:thread-other]]' })))
 })

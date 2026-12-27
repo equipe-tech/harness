@@ -5,10 +5,11 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { uploadFailureText } from './workspace/attachment-draft.ts'
 import { chipEditor } from './workspace/components/ChipEditor.ts'
-import { composerFrame, composerToolbar, sendButton } from './workspace/components/Composer.ts'
+import { composerFrame, composerRow, sendButton } from './workspace/components/Composer.ts'
+import { threadContext } from './workspace/components/ComposerContext.ts'
 import type { MentionScope } from './workspace/mention-catalog.ts'
 import { withLengthNotice } from './workspace/message-draft.ts'
-import { modelLabel } from './workspace/model-menu.ts'
+import { threadModelLabel } from './workspace/model-menu.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
 export const retainedEditor = (
@@ -27,23 +28,25 @@ export const retainedEditor = (
     notice: withLengthNotice(uploadFailureText(draft.uploadErrors), draft.message),
     submit: undefined,
     raised: [
-      chipEditor(h, {
-        message: draft.message,
-        placeholder: 'Reply',
-        readOnly: draft.sending,
-        edit: (message, caret, rejected) =>
-          AppMessage.EditedDraft({ id, message, caret, rejected }),
-        moved: (caret) => AppMessage.MovedCaret({ id, caret }),
-        entered: undefined,
-        images: undefined,
-        drawer: undefined,
-        mentionScope,
-        autofocusKey: id,
-      }),
-      composerToolbar(h, modelLabel(h, thread), undefined, [
-        sendButton(h, { sending: false, disabled: true }),
-      ]),
+      composerRow(
+        h,
+        undefined,
+        chipEditor(h, {
+          message: draft.message,
+          placeholder: 'Reply',
+          readOnly: draft.sending,
+          edit: (message, caret, rejected) =>
+            AppMessage.EditedDraft({ id, message, caret, rejected }),
+          moved: (caret) => AppMessage.MovedCaret({ id, caret }),
+          entered: undefined,
+          images: undefined,
+          drawer: undefined,
+          mentionScope,
+          autofocusKey: id,
+        }),
+        [sendButton(h, { sending: false, disabled: true })],
+      ),
     ],
-    context: undefined,
+    context: threadContext(h, thread, threadModelLabel(h, thread)),
   })
 }

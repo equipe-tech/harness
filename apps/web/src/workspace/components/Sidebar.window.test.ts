@@ -24,6 +24,13 @@ const mount = (width: number, height: number, projects = false) =>
 
 const sidebar = "document.getElementById('workspace-sidebar')"
 const row = (index: number) => `document.querySelector('button[title^="Task ${index} ("]')`
+
+const complete = (index: number) =>
+  `document.querySelector('[aria-label="Complete Task ${index}"]')`
+
+const item = (label: string) =>
+  `document.activeElement.role === 'menuitem' && document.activeElement.textContent === '${label}'`
+
 const rows = "document.querySelectorAll('button[data-status]').length"
 const search = "document.querySelector('input[type=search]')"
 
@@ -146,6 +153,66 @@ test('bounds the narrow sidebar and keeps the focused thread, its neighbors and 
   await page.evaluate(`${row(238)}.click()`)
 
   expect(await waitFor(page, `${row(238)}.ariaCurrent === 'true'`)).toBe(true)
+})
+
+test('reaches the archive, complete and menu buttons of a row with the Tab key', async () => {
+  const page = await mount(1200, 640)
+
+  expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
+  const mouse = await page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")
+
+  const actions = ['Archive Task 1', 'Complete Task 1', 'Task 1 options']
+
+  await page.evaluate(`${row(1)}.focus()`)
+
+  for (const label of mouse ? actions : ['Select Task 1', ...actions]) {
+    await page.press('Tab')
+
+    expect(await waitFor(page, `document.activeElement.ariaLabel === '${label}'`)).toBe(true)
+
+    expect(
+      await page.evaluate(
+        "getComputedStyle(document.activeElement.closest('.row-actions') ?? document.activeElement).opacity",
+      ),
+    ).toBe('1')
+  }
+
+  await page.press('Enter')
+
+  expect(await waitFor(page, item('Pin to top'))).toBe(true)
+
+  await page.press('End')
+
+  await page.press('ArrowUp')
+
+  await page.press('ArrowUp')
+
+  expect(await waitFor(page, item('Copy'))).toBe(true)
+
+  await page.press('ArrowRight')
+
+  expect(await waitFor(page, item('Thread reference'))).toBe(true)
+
+  await page.press('ArrowLeft')
+
+  expect(await waitFor(page, item('Copy'))).toBe(true)
+})
+
+test('moves the focus to the next row when the keyboard completes a thread', async () => {
+  const page = await mount(1200, 640)
+
+  expect(await waitFor(page, `${row(120)}?.ariaCurrent === 'true'`)).toBe(true)
+
+  await page.evaluate(`${row(1)}.focus()`)
+
+  while (!(await page.evaluate(`document.activeElement === ${complete(1)}`))) {
+    await page.press('Tab')
+  }
+
+  await page.press('Enter')
+
+  expect(await waitFor(page, `document.activeElement === ${row(2)}`)).toBe(true)
 })
 
 test('gives active and idle rows one height and keeps the scroll extent to the end', async () => {

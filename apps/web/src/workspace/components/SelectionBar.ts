@@ -11,7 +11,7 @@ import type { BulkAction, BulkPlan } from '../bulk-threads.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { selectionMenuKey } from '../selection-actions.ts'
 import type { SidebarSelection } from '../sidebar-selection.ts'
-import { choiceMenu } from './ChoiceMenu.ts'
+import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
 
 type Plans = (action: BulkAction) => BulkPlan
@@ -96,15 +96,8 @@ const grouping = ({ expectedMemberships }: SidebarSelection): ReadonlyArray<Sele
   ]
 }
 
-const divided = (sections: ReadonlyArray<ReadonlyArray<SelectionChoice>>) =>
-  sections
-    .filter((section) => section.length > 0)
-    .flatMap((section, index) =>
-      section.map((choice, position) => ({ ...choice, divided: index > 0 && position === 0 })),
-    )
-
 const selectionChoices = (workspace: Workspace, selection: SidebarSelection, plans: Plans) =>
-  divided([
+  choiceSections([
     lifecycle(workspace, selection),
     [
       ...bulkChoice(plans('Pin'), 'pin'),

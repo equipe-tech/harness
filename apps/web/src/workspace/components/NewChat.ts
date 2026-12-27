@@ -81,14 +81,14 @@ import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
   composerImages,
-  composerToolbar,
+  composerRow,
   acceptedImages,
   sendButton,
 } from './Composer.ts'
+import { composerContext } from './ComposerContext.ts'
 import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
 import { sidebarTime } from './Sidebar.ts'
 import { UploadImage } from './UploadImage.ts'
-import { usageMeter } from './UsageMeter.ts'
 
 export class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
   args: CreateThreadRequest.fields,
@@ -229,6 +229,7 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
 
   const composer = h.div.class('new-chat').children(
+    h.p.class('new-chat-greeting').children('What’s next?'),
     composerFrame(h, {
       drawer,
       label: 'New chat',
@@ -237,34 +238,39 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
       submit,
       raised: [
         composerImages(h, images),
-        chipEditor(h, {
-          message: model.message,
-          placeholder: 'Ask anything · @ mentions · / commands · $ skills',
-          readOnly: model.sending,
-          edit: (message, caret, rejected) =>
-            NewChatMessage.EditedDraft({ message, caret, rejected }),
-          moved: (caret) => NewChatMessage.MovedCaret({ caret }),
-          entered: () =>
-            NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
-          images: acceptedImages(images),
-          drawer: fieldDrawer(h, drawer),
-          mentionScope,
-          historyScope: editScope(project, model),
-          autofocusKey: 'new-chat',
-        }),
-        composerToolbar(h, modelChoiceMenu(h, data, model, chosen), images, [
-          settings.meters && usageMeter(h, 'Quota', settings.meters.quota.usedPercent),
-        ]),
+        composerRow(
+          h,
+          images,
+          chipEditor(h, {
+            message: model.message,
+            placeholder: 'Ask anything · @ mentions · / commands · $ skills',
+            readOnly: model.sending,
+            edit: (message, caret, rejected) =>
+              NewChatMessage.EditedDraft({ message, caret, rejected }),
+            moved: (caret) => NewChatMessage.MovedCaret({ caret }),
+            entered: () =>
+              NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
+            images: acceptedImages(images),
+            drawer: fieldDrawer(h, drawer),
+            mentionScope,
+            historyScope: editScope(project, model),
+            autofocusKey: 'new-chat',
+          }),
+          [
+            sendButton(h, {
+              sending: model.sending,
+              disabled: !ready || sendBlocked(model),
+            }),
+          ],
+        ),
       ],
-      context: [
-        projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
-        loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
-        machineMenu(h, data, model),
-        sendButton(h, {
-          sending: model.sending,
-          disabled: !ready || sendBlocked(model),
-        }),
-      ],
+      context: composerContext(h, {
+        place: [
+          projectMenu(h, data, model, project, availableFolders(h.queries.folders), target),
+          loaded && offersBranches(loaded, checkout) && branchMenu(h, loaded, model, checkout),
+        ],
+        run: [modelChoiceMenu(h, data, model, chosen), machineMenu(h, data, model)],
+      }),
     }),
     h.slots.recovery,
     ...projectSources(h, model),

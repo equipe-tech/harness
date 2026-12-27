@@ -66,7 +66,12 @@ import {
 } from './workspace/sidebar-views.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
-import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
+import {
+  ThreadAction,
+  ThreadActionFailure,
+  ThreadMenu,
+  ThreadSubmenu,
+} from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -104,6 +109,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedProjectSettings: { project: Schema.String },
   PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
   ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
+  ChangedThreadSubmenu: { id: ThreadId, submenu: ThreadSubmenu, open: Schema.Boolean },
   LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
   FailedThreadAction: { failure: ThreadActionFailure },
   PickedThreadAction: { id: ThreadId, action: ThreadAction },
