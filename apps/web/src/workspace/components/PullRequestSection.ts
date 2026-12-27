@@ -3,93 +3,90 @@ import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import type { IconName } from '#components/Icon'
 import { ReturnFocus } from '#components/ReturnFocus'
 
+import { foldRows } from '../finished-fold.ts'
 import {
   actionLabel,
+  fixAction,
+  menuActions,
   primaryPullRequest,
   pullRequestAction,
-  secondaryActions,
 } from '../pull-request-action.ts'
-import type { ActionScope, PullRequestAction } from '../pull-request-action.ts'
+import type { ActionScope, AgentAction, PullRequestAction } from '../pull-request-action.ts'
 import { holdText } from '../pull-request-label.ts'
+import { listedStatus } from '../pull-request-stack-view.ts'
 import { pullRequestKey } from '../pull-request-state.ts'
-import { actionMessage, isBusy, requestFor } from '../pull-request-view.ts'
+import { actionMessage, requestFor } from '../pull-request-view.ts'
 import type { PullRequestActions, PullRequestView } from '../pull-request-view.ts'
-import { outbound } from './ExternalLink.ts'
+import { finishedToggle } from './ActivityRow.ts'
 import { clockTime } from './MessageTime.ts'
-import { pullRequestCard } from './PullRequestCard.ts'
-import { linkForm, linkOpener } from './PullRequestLinkForm.ts'
+import { pullRequestCard, requestFailure } from './PullRequestCard.ts'
+import { firstLinkOpener, linkForm, linkOpener } from './PullRequestLinkForm.ts'
+import { menuChoices, pullRequestMenu } from './PullRequestMenu.ts'
+import { compactRow } from './PullRequestStackList.ts'
 
-const actionButton = <M>(h: Html.H<M>, label: string, pending: boolean, message: M | undefined) => {
+const agentButton = <M>(
+  h: Html.H<M>,
+  view: PullRequestView,
+  { primary }: ActionScope,
+  action: AgentAction,
+  {
+    label,
+    variant,
+    glyph,
+  }: {
+    readonly label: string
+    readonly variant: 'secondary' | 'ghost'
+    readonly glyph?: IconName
+  },
+  actions: PullRequestActions<M>,
+) => {
+  const key = primary === undefined ? null : pullRequestKey(primary.pullRequest)
+  const request = { _tag: 'Agent' as const, action }
+  const message = actionMessage(view, request, key, actions)
+  const pending = view.asking(action, primary)
+
   const button = h.button
     .key('primary')
-    .class(`pull-request-primary ${buttonClass({ size: 'xs' })}`)
-    .attrs({ type: 'button', 'aria-busy': `${pending}` })
+    .class(`pull-request-primary ${buttonClass({ variant, size: 'xs' })}`)
+    .attrs({ type: 'button', title: actionLabel(request), 'aria-busy': `${pending}` })
     .disabled(pending || message === undefined)
     .onMount(
       ReturnFocus({ container: '.pull-request-section', target: '.pull-request-menu-trigger' }),
     )
 
-  return (message === undefined ? button : button.on('click', message)).children(label)
+  return (message === undefined ? button : button.on('click', message)).children(
+    glyph !== undefined && icon(h, glyph),
+    label,
+  )
 }
 
-const externalControl = <M>(h: Html.H<M>, label: string, href: string) =>
-  h.a
-    .key('primary')
-    .class(`pull-request-primary ${buttonClass({ size: 'xs' })}`)
-    .attrs({ ...outbound, href })
-    .children(label)
-
-const blockerControl = <M>(
-  h: Html.H<M>,
-  action: Extract<PullRequestAction, { _tag: 'OpenBlocker' }>,
-  primary: LinkedPullRequest,
-  actions: PullRequestActions<M>,
-) => {
-  const thread = primary.layerThreads.find(({ number }) => number === action.number)?.thread
-
-  if (thread !== undefined) {
-    return actionButton(h, actionLabel(action), false, actions.pickedThread(thread))
-  }
-
-  const layer = primary.pullRequest.stack?.layers.find(({ number }) => number === action.number)
-
-  return layer !== undefined && externalControl(h, actionLabel(action), layer.url)
-}
-
-const busyLabels: Partial<Record<PullRequestAction['_tag'], string>> = {
-  Ready: 'Marking as ready…',
-  Merge: 'Merging…',
-}
-
-const requestStatus = (view: PullRequestView, action: PullRequestAction, key: string | null) =>
-  key !== null && (action._tag === 'Ready' || action._tag === 'Merge')
-    ? requestFor(view, key, action._tag)?.status
-    : undefined
-
-const commandControl = <M>(
+const fixControl = <M>(
   h: Html.H<M>,
   view: PullRequestView,
-  action: PullRequestAction,
-  primary: LinkedPullRequest | undefined,
+  scope: ActionScope,
   actions: PullRequestActions<M>,
 ) => {
-  const key = primary === undefined ? null : pullRequestKey(primary.pullRequest)
-  const status = requestStatus(view, action, key)
+  const fix = fixAction(scope)
 
-  const pending =
-    isBusy(status) ||
-    action._tag === 'Merging' ||
-    (action._tag === 'Archive' && view.archiving) ||
-    (action._tag === 'Agent' && view.asking(action.action, primary))
-
-  const label = (status === 'Pending' ? busyLabels[action._tag] : undefined) ?? actionLabel(action)
-
-  return actionButton(h, label, pending, actionMessage(view, action, key, actions))
+  return (
+    fix !== undefined &&
+    view.live &&
+    !view.archived &&
+    agentButton(
+      h,
+      view,
+      scope,
+      fix.action,
+      { label: 'Fix', variant: 'ghost', glyph: 'wrench' },
+      actions,
+    )
+  )
 }
 
-const primaryControl = <M>(
+const createControl = <M>(
   h: Html.H<M>,
   view: PullRequestView,
   scope: ActionScope,
@@ -97,19 +94,37 @@ const primaryControl = <M>(
 ) => {
   const action = pullRequestAction(scope)
 
-  if (action._tag === 'None' || action._tag === 'Waiting' || !view.live || view.archived) {
-    return undefined
+  return (
+    action._tag === 'Agent' &&
+    view.live &&
+    !view.archived &&
+    agentButton(
+      h,
+      view,
+      scope,
+      action.action,
+      { label: actionLabel(action), variant: 'secondary' },
+      actions,
+    )
+  )
+}
+
+const progressText = (
+  view: PullRequestView,
+  action: PullRequestAction,
+  primary: LinkedPullRequest,
+) => {
+  const key = pullRequestKey(primary.pullRequest)
+
+  if (action._tag === 'Merging' || requestFor(view, key, 'Merge')?.status === 'Pending') {
+    return 'Merging…'
   }
 
-  if (action._tag === 'OpenBlocker') {
-    return scope.primary && blockerControl(h, action, scope.primary, actions)
+  if (requestFor(view, key, 'Ready')?.status === 'Pending') {
+    return 'Marking as ready…'
   }
 
-  if (action._tag === 'MergeOnGitHub') {
-    return externalControl(h, actionLabel(action), action.url)
-  }
-
-  return commandControl(h, view, action, scope.primary, actions)
+  return action._tag === 'Waiting' ? action.text : undefined
 }
 
 export const holdLine = <M>(
@@ -145,20 +160,51 @@ const mergeFailure = <M>(h: Html.H<M>, { merge }: ThreadEnvironment) =>
     .attr('role', 'alert')
     .children(merge.detail ?? `Could not merge #${merge.number}.`)
 
-const otherCards = <M>(
+const otherRow = <M>(
+  h: Html.H<M>,
+  view: PullRequestView,
+  linked: LinkedPullRequest,
+  actions: PullRequestActions<M>,
+) => {
+  const { pullRequest } = linked
+  const status = listedStatus(linked, pullRequest, pullRequest)
+
+  return h.li
+    .key(pullRequestKey(pullRequest))
+    .on('focusin', actions.focusedOther(pullRequestKey(pullRequest)))
+    .children(
+      h.div
+        .class('pull-request-other')
+        .children(
+          compactRow(h, pullRequest, pullRequest, status, actions),
+          pullRequestMenu(h, view, pullRequest, menuChoices(view, linked, [], actions), actions),
+        ),
+      requestFailure(h, view, pullRequest),
+    )
+}
+
+const otherPullRequests = <M>(
   h: Html.H<M>,
   view: PullRequestView,
   others: ReadonlyArray<LinkedPullRequest>,
   actions: PullRequestActions<M>,
-) =>
-  others.length > 0 &&
-  h.details
-    .key('others')
-    .class('environment-disclosure')
-    .children(
-      h.summary.children(icon(h, 'chevronRight'), h.span.children(`${others.length} more`)),
-      others.map((item) => pullRequestCard(h, view, item, [], actions)),
-    )
+) => {
+  const { shown, folded } = foldRows(
+    others,
+    view.expanded,
+    ({ pullRequest }) => pullRequestKey(pullRequest) === view.focusedRow,
+  )
+
+  return (
+    others.length > 0 &&
+    h.div
+      .key('others')
+      .children(
+        h.ul.attr('role', 'list').children(shown.map((item) => otherRow(h, view, item, actions))),
+        finishedToggle(h, folded, view.expanded, actions.toggledOthers),
+      )
+  )
+}
 
 export const offersLink = (view: PullRequestView, { checked, pullRequests }: ThreadEnvironment) =>
   (checked || pullRequests.length > 0) && view.live && !view.archived
@@ -183,19 +229,27 @@ const loadedSection = <M>(
   const action = pullRequestAction(scope)
 
   const others = linked.filter((item) => item !== primary)
+  const linkable = offersLink(view, environment)
 
   return [
     holdLine(h, environment, actions),
     primary === undefined
       ? emptyLine(h, environment.checked)
-      : pullRequestCard(h, view, primary, secondaryActions(scope), actions, {
-          waiting: action._tag === 'Waiting' ? action.text : undefined,
-          control: primaryControl(h, view, scope, actions),
+      : pullRequestCard(h, view, primary, menuActions(scope), actions, {
+          waiting: progressText(view, action, primary),
+          control: fixControl(h, view, scope, actions),
         }),
-    primary === undefined && primaryControl(h, view, scope, actions),
+    primary === undefined &&
+      h.div
+        .key('actions')
+        .class('pull-request-actions')
+        .children(
+          createControl(h, view, scope, actions),
+          linkable && linked.length === 0 && firstLinkOpener(h, view, actions),
+        ),
     mergeFailure(h, environment),
-    otherCards(h, view, others, actions),
-    offersLink(view, environment) && linkForm(h, view, linked.length > 0, actions),
+    otherPullRequests(h, view, others, actions),
+    linkable && linkForm(h, view, actions),
   ]
 }
 

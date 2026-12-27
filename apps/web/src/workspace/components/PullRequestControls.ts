@@ -20,8 +20,6 @@ const methodLabels = {
   Rebase: 'Rebase and merge',
 }
 
-type ControlSize = 'xs' | 'sm'
-
 const reviewerChoices = <M>(
   { detail, target, key }: PageView,
   actions: PageActions<M>,
@@ -64,10 +62,9 @@ export const stepControl = <M>(
   h: Html.H<M>,
   view: PageView,
   { label, step, look }: VerdictStep,
-  size: ControlSize,
   actions: PageActions<M>,
 ) => {
-  const className = buttonClass({ variant: look, size })
+  const className = buttonClass({ variant: look, size: 'xs' })
 
   if (step._tag === 'RequestReview') {
     return requestReview(h, view, 'ReviewStep', { label, look: className }, actions)
@@ -120,7 +117,7 @@ const mergeMenu = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => 
       open: view.page.popover === 'Merge',
       label: 'Merge options',
       wrapperClass: 'pull-request-menu merge-menu',
-      look: buttonClass({ size: 'sm', iconOnly: true }),
+      look: buttonClass({ size: 'xs', iconOnly: true }),
       side: view.wide ? 'bottom' : 'top',
       content: icon(h, 'chevronDown'),
       choices,
@@ -141,6 +138,6 @@ const namedStep = ({ linked, method }: PageView, step: VerdictStep): VerdictStep
 
 export const verdictControls = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) =>
   h.div.class('page-controls').children(
-    view.verdict.steps.map((step) => stepControl(h, view, namedStep(view, step), 'sm', actions)),
+    view.verdict.steps.map((step) => stepControl(h, view, namedStep(view, step), actions)),
     mergeMenu(h, view, actions),
   )

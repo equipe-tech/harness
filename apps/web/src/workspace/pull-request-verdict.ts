@@ -10,6 +10,8 @@ import type {
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
 import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 
+import type { IconName } from '#components/Icon'
+
 import { counted, listed } from './count-label.ts'
 import { fileName } from './file-mentions.ts'
 import { actionLabel, elsewhere, mergeable, mergeLanding } from './pull-request-action.ts'
@@ -17,7 +19,7 @@ import type { AgentAction, PullRequestAction } from './pull-request-action.ts'
 import { groupedActivity } from './pull-request-activity.ts'
 import type { ActivityGroup } from './pull-request-activity.ts'
 import { checksLabel, passedNote, pendingNote } from './pull-request-checks.ts'
-import { holdText, restackLook, statusLook } from './pull-request-label.ts'
+import { holdText, restackLook, statusIcons, statusLook } from './pull-request-label.ts'
 import type { Tone } from './pull-request-label.ts'
 import { activityAge } from './thread-summary.ts'
 
@@ -38,6 +40,7 @@ export type VerdictStep = {
 }
 
 export type Verdict = {
+  readonly icon: IconName
   readonly tone: Tone
   readonly title: string | null
   readonly note: string
@@ -120,6 +123,7 @@ const unreachable = ({ hold, linked, now, time }: VerdictScope): Verdict | undef
   const signedOut = hold.reason === 'SignedOut' || hold.reason === 'MissingCli'
 
   return {
+    icon: 'alert',
     tone: 'Quiet',
     title: hold.reason === 'RateLimited' ? 'GitHub rate limit reached' : 'Couldn’t reach GitHub',
     note:
@@ -166,6 +170,7 @@ const closed = ({ detail, now }: VerdictScope): Holding => ({
 })
 
 const restack = (scope: VerdictScope): Verdict => ({
+  icon: 'branch',
   tone: restackLook.tone,
   title: restackLook.text,
   note:
@@ -292,8 +297,6 @@ const awaitingReview = ({ linked }: VerdictScope): Holding => ({
   steps: [act('Request review', { _tag: 'RequestReview' }, 'secondary')],
 })
 
-const quiet = (title: string, note = ''): Verdict => ({ tone: 'Quiet', title, note, steps: [] })
-
 const queued = ({ linked }: VerdictScope): Holding => {
   const position = linked.pullRequest.queue?.position ?? null
 
@@ -405,7 +408,7 @@ const statusVerdict = (scope: VerdictScope): Verdict => {
   const { title = text, note, steps } = holdings[status.kind](scope)
   const several = activePullRequest(pullRequest) ? blockersTitle(pullRequest) : undefined
 
-  return { tone, title: several ?? title, note, steps }
+  return { icon: statusIcons[status.kind], tone, title: several ?? title, note, steps }
 }
 
 export const pullRequestVerdict = (scope: VerdictScope): Verdict => {
@@ -421,7 +424,7 @@ export const pullRequestVerdict = (scope: VerdictScope): Verdict => {
   }
 
   if (scope.merging) {
-    return quiet('Merging…')
+    return { icon: 'pullRequestMerged', tone: 'Quiet', title: 'Merging…', note: '', steps: [] }
   }
 
   return scope.linked.restack === null ? statusVerdict(scope) : restack(scope)

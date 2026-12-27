@@ -1,6 +1,7 @@
 import { InputId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEnvironment } from '@harness/contracts/pull-request'
+import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
@@ -24,6 +25,7 @@ import { stackPopover } from './workspace/components/PullRequestStackPopover.ts'
 import type { PullRequestTabs } from './workspace/components/PullRequestTabs.ts'
 import { counted } from './workspace/count-label.ts'
 import { openConversationCounts } from './workspace/diff-files.ts'
+import { stateMark } from './workspace/pull-request-label.ts'
 import { listsPullRequests, pullRequestCount } from './workspace/pull-request-list.ts'
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
@@ -226,7 +228,13 @@ const listBody = (
     : missingBody(h, scope, actions)
 }
 
-const noBadge = { number: undefined, state: undefined }
+const shownSummary = (view: PageView | undefined, state: AppModel, id: ThreadId) => {
+  const pullRequest = view?.linked.pullRequest
+
+  return pullRequest === undefined
+    ? state.pullRequestBadges[id]
+    : { ...pullRequest, status: pullRequestStatus(pullRequest) }
+}
 
 const tabFacts = (
   view: PageView | undefined,
@@ -236,16 +244,17 @@ const tabFacts = (
   const count = pullRequestCount(state, id)
 
   if (shown !== undefined && view === undefined) {
-    return { count, number: shown.target.number, state: undefined, changes: null }
+    return { count, number: shown.target.number, mark: undefined, changes: null }
   }
 
   const pullRequest = view?.linked.pullRequest
-  const { number, state: status } = pullRequest ?? state.pullRequestBadges[id] ?? noBadge
+
+  const summary = shownSummary(view, state, id)
 
   return {
     count,
-    number,
-    state: status,
+    number: summary?.number,
+    mark: summary && stateMark(summary.state, summary.status),
     changes: pullRequest ?? environmentOf(state.pullRequests, id)?.value?.changes ?? null,
   }
 }
