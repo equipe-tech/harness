@@ -12,6 +12,7 @@ import { listenForFocus } from '../composer-field.ts'
 import type { ComposerField } from '../composer-field.ts'
 import { attachComposerFocus } from '../composer-focus.ts'
 import { Caret } from '../composer-trigger.ts'
+import { attachComposerWrap } from '../composer-wrap.ts'
 import { fileName } from '../file-mentions.ts'
 import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
@@ -141,6 +142,11 @@ export const ChipEditor = Mount.makeStream(
             yield* Effect.acquireRelease(
               Effect.sync(() => listenForFocus(node, () => field.focus('Kept'))),
               (stop) => Effect.sync(stop),
+            )
+
+            yield* Effect.acquireRelease(
+              Effect.sync(() => attachComposerWrap(node)),
+              (detach) => Effect.sync(detach),
             )
 
             yield* Stream.runForEach(changes, (next) =>

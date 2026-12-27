@@ -24,6 +24,7 @@ import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
+import { pendingContext, threadContext } from './workspace/components/ComposerContext.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
@@ -34,6 +35,7 @@ import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
+import { threadModelLabel } from './workspace/model-menu.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
@@ -149,6 +151,7 @@ const questionArea = (
             AppMessage.SettledAnswer({ id: thread.id, toolCallId, accepted }),
         },
       }),
+      threadContext(h, thread, threadModelLabel(h, thread)),
     )
 }
 
@@ -271,11 +274,17 @@ const threadView = (
   const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
-    return workspaceNotice(h, workspace, thread, state.selected, pending?.text)
+    return [
+      workspaceNotice(h, workspace, thread, state.selected, pending?.text),
+      pendingContext(h, summary),
+    ]
   }
 
   if (data.starting) {
-    return threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread))
+    return [
+      threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
+      pendingContext(h, data),
+    ]
   }
 
   const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)

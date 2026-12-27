@@ -6,6 +6,7 @@ import { BrowserHost, Html } from 'effect/ui/html'
 
 import { badge } from '../pull-request.test-utils.ts'
 import { threadTitleBar } from './ThreadTitleBar.ts'
+import { threadUsage } from './ThreadUsage.ts'
 import { triageControls } from './TriageControls.ts'
 
 const thread: ThreadDetail = {
@@ -23,7 +24,7 @@ const thread: ThreadDetail = {
   model: 'gpt-6.2-sol',
   thinking: 'medium',
   speed: 'standard',
-  meters: { context: 38, quota: { window: 300, observedAt: 1, resetsAt: 2, usedPercent: 62 } },
+  meters: { context: 38 },
 }
 
 const threadBadge = badge({ id: thread.id, number: 305 })
@@ -53,6 +54,7 @@ const Fixture = Html.component({
           { thread, position: 1, total: 4, hold: null },
           { stepped: () => pressed, requested: () => pressed },
         ),
+        threadUsage(h, thread),
         h.div.class('thread-options').children('…'),
         h.button.class('toggle-workers button button-ghost button-icon'),
       ),

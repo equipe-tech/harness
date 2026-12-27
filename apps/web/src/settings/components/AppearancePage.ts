@@ -115,13 +115,9 @@ const previewComposer = (h: H) =>
       h.div
         .class('backdrop-preview-field composer-raised')
         .children(
+          icon(h, 'plus'),
           h.span.class('backdrop-preview-placeholder').children('Ask anything'),
-          h.div
-            .class('backdrop-preview-bar')
-            .children(
-              icon(h, 'plus'),
-              h.span.class('backdrop-preview-send').children(icon(h, 'send')),
-            ),
+          h.span.class('backdrop-preview-send').children(icon(h, 'send')),
         ),
     )
 

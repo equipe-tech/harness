@@ -20,13 +20,14 @@ import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts
 import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
 import type { MessageDraft } from '../message-draft.ts'
-import { modelLabel } from '../model-menu.ts'
+import { threadModelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
 import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { isRunning } from '../thread-summary.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
 import type { FieldKeys } from './ChipEditor.ts'
+import { threadContext } from './ComposerContext.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
 import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
@@ -53,12 +54,6 @@ export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
 ) {
   static readonly layer = this.toLayer(workspaceCall((client) => client.CancelThreadRun))
 }
-
-export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
-  icon(h, name),
-  h.span.class('truncate').children(label),
-  detail && h.span.class('muted context-detail').children(`· ${detail}`),
-]
 
 export type ImageControls<M> = {
   readonly images: ReadonlyArray<DraftImage>
@@ -161,17 +156,18 @@ export const imageDropArea = <M, R, Node extends HTMLElement, Tag extends 'main'
   }
 }
 
-export const composerToolbar = <M, R = never>(
+export const composerRow = <M, R = never>(
   h: Html.H<M>,
-  model: View.Content<M, R>,
   images: ImageControls<M> | undefined,
+  editor: View.Content<M, R>,
   actions: View.Children<M, R>,
 ) =>
   h.div
-    .class('composer-toolbar')
+    .key('composer-row')
+    .class('composer-row')
     .children(
+      editor,
       attachmentPicker(h, images),
-      model,
       h.div.class('composer-actions').children(...actions),
     )
 
@@ -249,7 +245,7 @@ type Frame<M, R, S> = {
   readonly noticeAction?: View.Content<M> | undefined
   readonly submit: (() => M) | undefined
   readonly raised: View.Children<M, R>
-  readonly context: View.Children<M, R> | undefined
+  readonly context: View.Content<M, R> | undefined
 } & ComposerSlots<M, S>
 
 type ComposerSlots<M, R = never> = {
@@ -281,7 +277,7 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
             .key('composer-raised')
             .class('composer-raised')
             .children(...frame.raised),
-          frame.context && h.div.class('composer-context').children(...frame.context),
+          frame.context,
         ),
     )
 
@@ -363,21 +359,23 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
     notice: undefined,
     submit: undefined,
     raised: [
-      chipEditor(h, {
-        message: { text: '', mentions: [] },
-        placeholder: '',
-        readOnly: true,
-        edit: undefined,
-        moved: undefined,
-        submit: undefined,
-        images: undefined,
-        drawer: undefined,
-      }),
-      composerToolbar(h, modelLabel(h, thread), undefined, [
-        sendButton(h, { sending: false, disabled: true }),
-      ]),
+      composerRow(
+        h,
+        undefined,
+        chipEditor(h, {
+          message: { text: '', mentions: [] },
+          placeholder: '',
+          readOnly: true,
+          edit: undefined,
+          moved: undefined,
+          submit: undefined,
+          images: undefined,
+          drawer: undefined,
+        }),
+        [sendButton(h, { sending: false, disabled: true })],
+      ),
     ],
-    context: undefined,
+    context: threadContext(h, thread, threadModelLabel(h, thread)),
   })
 
 const liveComposer = <M, R>(
@@ -401,44 +399,48 @@ const liveComposer = <M, R>(
     submit: controls.submit,
     raised: [
       composerImages(h, controls.images),
-      chipEditor(h, {
-        message: controls.message,
-        placeholder: 'Reply · @ files · / commands · $ skills',
-        readOnly: controls.sending,
-        edit: controls.edit,
-        moved: controls.moved,
-        submit: controls.submit,
-        images: acceptedImages(controls.images),
-        drawer: fieldDrawer(h, controls.drawer),
-        keys: controls.keys,
-        autofocusKey: thread.id,
-        ref: ComposerField,
-      }),
-      composerToolbar(
+      composerRow(
         h,
-        ThreadModelMenu(h, {
-          key: thread.id,
-          props: {
-            id: thread.id,
-            provider: thread.provider,
-            model: thread.model,
-            thinking: thread.thinking,
-            speed: thread.speed,
-            ...(thread.account && { account: thread.account }),
-            editable: modelEditable(thread),
-            open: controls.modelMenu,
-            picker: controls.picker,
-          },
-          onEmit: {
-            ChangedSave: controls.changedSettingsSave,
-            RequestedOpen: ({ open }) => controls.changedModelMenu(open),
-          },
-        }),
         controls.images,
+        chipEditor(h, {
+          message: controls.message,
+          placeholder: 'Reply · @ files · / commands · $ skills',
+          readOnly: controls.sending,
+          edit: controls.edit,
+          moved: controls.moved,
+          submit: controls.submit,
+          images: acceptedImages(controls.images),
+          drawer: fieldDrawer(h, controls.drawer),
+          keys: controls.keys,
+          autofocusKey: thread.id,
+          ref: ComposerField,
+        }),
         composerActions(h, controls, quotaPaused(thread)),
       ),
     ],
-    context: undefined,
+    context: threadContext(
+      h,
+      thread,
+      ThreadModelMenu(h, {
+        key: thread.id,
+        props: {
+          id: thread.id,
+          provider: thread.provider,
+          model: thread.model,
+          thinking: thread.thinking,
+          speed: thread.speed,
+          ...(thread.account && { account: thread.account }),
+          ...(thread.meters?.quota && { quota: thread.meters.quota }),
+          editable: modelEditable(thread),
+          open: controls.modelMenu,
+          picker: controls.picker,
+        },
+        onEmit: {
+          ChangedSave: controls.changedSettingsSave,
+          RequestedOpen: ({ open }) => controls.changedModelMenu(open),
+        },
+      }),
+    ),
   })
 
 export const composer = <M, R = never>(
