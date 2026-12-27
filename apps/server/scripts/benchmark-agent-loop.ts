@@ -383,7 +383,14 @@ const benchmark = (
     }
   })
 
-const program = Effect.gen(function* () {
+export const runBenchmark = Effect.fnUntraced(function* <E>(
+  capture:
+    | {
+        readonly worker: typeof Worker
+        readonly finish: Effect.Effect<void, E, FileSystem.FileSystem>
+      }
+    | undefined,
+) {
   const fs = yield* FileSystem.FileSystem
   const temporary = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-agent-loop-' })
   const root = yield* fs.realPath(temporary)
@@ -416,29 +423,34 @@ const program = Effect.gen(function* () {
   yield* benchmark(database, authority, project, home, saved, group).pipe(
     Effect.provideService(Statement.CurrentTransformer, agentStatements.transformer),
     Effect.provide(localWorkspace(database, authority)),
-    Effect.provide(agentLoopWorkers(database, appends)),
+    Effect.provide(agentLoopWorkers(database, appends, undefined, capture?.worker)),
     withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,
   )
-})
 
-const exit = await program.pipe(
-  Effect.scoped,
-  Effect.provide(BunServices.layer),
-  Effect.runPromiseExit,
-)
+  if (capture) {
+    yield* capture.finish
+  }
+}, Effect.scoped)
 
-if (Exit.isFailure(exit)) {
-  const where =
-    concurrency === undefined
-      ? `at turn ${currentTurn}${failedRequest()}`
-      : 'during concurrent execution'
-
-  await Effect.runPromise(
-    Console.error(`Agent loop benchmark failed ${where}:\n${Cause.pretty(exit.cause)}`),
+if (import.meta.main) {
+  const exit = await runBenchmark(undefined).pipe(
+    Effect.provide(BunServices.layer),
+    Effect.runPromiseExit,
   )
 
-  process.exit(1)
-}
+  if (Exit.isFailure(exit)) {
+    const where =
+      concurrency === undefined
+        ? `at turn ${currentTurn}${failedRequest()}`
+        : 'during concurrent execution'
 
-process.exit(0)
+    await Effect.runPromise(
+      Console.error(`Agent loop benchmark failed ${where}:\n${Cause.pretty(exit.cause)}`),
+    )
+
+    process.exit(1)
+  }
+
+  process.exit(0)
+}
