@@ -360,3 +360,30 @@ test('counts a referenced prefix the same way in the sent request and the next m
   expect(estimateContext({ ...request, events: first }).tokens).toBe(72)
   expect(measured).toEqual({ tokens: 85, charactersPerToken: 3.888 })
 })
+
+test('names the group and drops the image of the same message for a model without images', () => {
+  const inputId = InputId.make('input')
+
+  const events = sequenced([
+    {
+      _tag: 'InputQueued',
+      inputId,
+      text: '@Team',
+      delivery: 'Interrupt',
+      attachments: [imageAttachment],
+      mentions: [{ start: 0, end: 5, target: { _tag: 'Group', group: 'team' } }],
+    },
+    { _tag: 'InputAccepted', inputId, runId: RunId.make('run') },
+  ])
+
+  const [message] = contextMessages(
+    projectRequestInput(modelContext(events), { imageInput: false }),
+  )
+
+  expect(message).toMatchObject({
+    attachments: [],
+    text: expect.stringMatching(
+      /\["@Team" is \[\[group:team\]\]\.\][^]*\[Image not sent: "calibration\.png" \(model does not accept images\)\.\]$/u,
+    ),
+  })
+})

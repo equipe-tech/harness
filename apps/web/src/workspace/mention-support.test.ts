@@ -6,7 +6,7 @@ import { CreateThread, SubmitThreadInput, WorkspaceError } from '@harness/contra
 import { Effect, Layer, Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
-import { workspaceHttp } from '../workspace-rpc.test-utils.ts'
+import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
 import { SendThreadInput } from './components/Composer.ts'
 import { CreateThread as StartThread } from './components/NewChat.ts'
 import { WorkspaceClient } from './services/WorkspaceClient.ts'
@@ -89,6 +89,32 @@ test('asks for an update when an older server cannot read a thread or group ment
   )
 
   expect(reasons).toEqual(['ServerOutdated', 'ServerOutdated', 'ServerOutdated'])
+})
+
+test('reports a defect of a server that read the reference as a send that could not be confirmed', async () => {
+  const current = workspaceRequests('SubmitThreadInput')
+  const received: Array<unknown> = []
+
+  const failing = WorkspaceClient.layer.pipe(
+    Layer.provide(workspaceHttp(current)),
+    Layer.provide(
+      current.toLayer({
+        SubmitThreadInput: ({ mentions: read }) => {
+          received.push(read)
+
+          return Effect.die('broken')
+        },
+      }),
+    ),
+  )
+
+  const reason = await reply([file, thread]).pipe(
+    Effect.provide(SendThreadInput.layer.pipe(Layer.provide(failing))),
+    Effect.scoped,
+    Effect.runPromise,
+  )
+
+  expect([received, reason]).toEqual([[[file, thread]], 'Unavailable'])
 })
 
 test('reports any other defect as a send that could not be confirmed', async () => {

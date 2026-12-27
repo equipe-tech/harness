@@ -105,6 +105,24 @@ test('an accepted reference stays readable when saved memory is off', async () =
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
+test('keeps a reference for the run that a pause interrupts, not for the next run', async () => {
+  await Effect.gen(function* () {
+    const { caller, store, source, reference, read, references } = yield* project
+
+    yield* store.appendBatch(caller, [
+      queued('address', reference),
+      accepted('address'),
+      { _tag: 'RunPaused', runId, reason: 'UsageLimitReached', message: 'Limit reached' },
+    ])
+
+    expect(yield* read).toMatchObject([{ text: 'Warehouse 5' }, { _tag: 'InputAccepted' }])
+
+    const later = references.access(caller, RunId.make('later'))
+
+    expect(yield* Effect.result(store.readLog(source, {}, later))).toMatchObject(denied)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('revokes a saved reference when its project is removed', async () => {
   await Effect.gen(function* () {
     const { catalog, caller, store, reference, read } = yield* project
@@ -304,6 +322,11 @@ test('pages and searches current project members, preserving the encoded group b
     })
 
     expect(yield* recall(next)).toEqual({ sessions: [{ thread: 'order%2FQ1', at: 0 }] })
+
+    expect(yield* recall({ sessions: { group, before: { at: 0, thread: 'order%2FQ1' } } })).toEqual(
+      { sessions: [] },
+    )
+
     expect(yield* Effect.result(recall(next, RunId.make('later')))).toMatchObject(denied)
     expect(yield* Effect.result(recall({ sessions: {} }))).toMatchObject(denied)
     expect(yield* Effect.result(recall({ log: { thread: 'foreign' } }))).toMatchObject(denied)
