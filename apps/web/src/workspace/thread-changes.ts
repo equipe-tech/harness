@@ -180,6 +180,8 @@ const changedRow = (
   }
 }
 
+const unpinnedAt = (edits: Changes) => edits.findLast(({ edit }) => edit._tag === 'Unpin')?.sequence
+
 export const changedWorkspace = (workspace: Workspace, changes: Changes): Workspace => {
   const pending = pendingThreadChanges(changes, workspace)
 
@@ -192,6 +194,7 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     : 0
 
   const byThread = Map.groupBy(pending, (change) => change.id)
+  const raised: Array<{ readonly row: ThreadSummary; readonly sequence: number }> = []
   const threads: Array<ThreadSummary> = []
 
   for (const row of workspace.threads) {
@@ -200,9 +203,18 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     if (edits === undefined) {
       threads.push(row)
     } else if (!deletingThread(edits, row.id)) {
-      threads.push(edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row))
+      const changed = edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row)
+      const sequence = unpinnedAt(edits)
+
+      if (sequence === undefined) {
+        threads.push(changed)
+      } else {
+        raised.push({ row: changed, sequence })
+      }
     }
   }
 
-  return { ...workspace, threads }
+  raised.sort((left, right) => right.sequence - left.sequence)
+
+  return { ...workspace, threads: [...raised.map(({ row }) => row), ...threads] }
 }

@@ -75,5 +75,8 @@ export const activityAge = (timestamp: number, now: number) => {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
+export const latestFirst = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads.toSorted((left, right) => (right.position ?? 0) - (left.position ?? 0))
+
 export const pinnedFirst = (threads: ReadonlyArray<ThreadSummary>) =>
   threads.toSorted((left, right) => (right.pinnedAt ?? -1) - (left.pinnedAt ?? -1))

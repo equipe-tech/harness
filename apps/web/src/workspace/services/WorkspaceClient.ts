@@ -26,6 +26,7 @@ import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, St
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { latestFirst } from '../thread-summary.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import {
   followThreadFrame,
@@ -214,10 +215,18 @@ const observeWorkspace = (open: OpenWatch) => {
 const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
     let latest: typeof WatchedWorkspace.Type | undefined
+    let received: Workspace['threads'] | undefined
+    let listed: Workspace['threads'] = []
 
     return observeWorkspace(open).pipe(
       Stream.map((next) => {
-        latest = next
+        if (next.threads !== received) {
+          received = next.threads
+
+          listed = latestFirst(received)
+        }
+
+        latest = { ...next, threads: listed }
 
         return latest
       }),
