@@ -31,6 +31,8 @@ const start = async () => {
     },
     resized: ({ cols }) => {
       body.dataset['cols'] = String(cols)
+
+      body.dataset['resizes'] = String(Number(body.dataset['resizes'] ?? 0) + 1)
     },
     searched: () => {
       body.dataset['searched'] = 'true'
@@ -47,7 +49,7 @@ const start = async () => {
 
   await screen.show({
     _tag: 'Snapshot',
-    output: 'replayed\u001B[6n\u001B[c\u001B]11;?\u0007',
+    output: '\u001B[91mreplayed\u001B[0m\u001B[6n\u001B[c\u001B]11;?\u0007',
   })
 
   body.dataset['replayed'] = JSON.stringify(typed)
@@ -66,6 +68,12 @@ const start = async () => {
 
   document.addEventListener('find', () => {
     screen.find({ query: 'app', direction: 'Next', step: 0 })
+  })
+
+  document.addEventListener('recolor', () => {
+    document.documentElement.dataset['theme'] = 'system'
+
+    screen.restyle({ ...defaultTerminal, theme: 'Catppuccin' })
   })
 
   document.addEventListener('restyle', () => {

@@ -1,6 +1,6 @@
-import { Effect, Stream } from 'effect'
-import { Component, Mount } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Effect, Schema, Stream } from 'effect'
+import { Component, Mount, UiSchema } from 'effect/ui'
+import { Html } from 'effect/ui/html'
 
 import { loadTerminalScreen } from '../../workspace/terminal-screen.ts'
 import { TerminalPreferences } from '../terminal-preferences.ts'
@@ -15,6 +15,8 @@ const sampleOutput = [
   '\u001B[90m2 tests\u001B[0m \u001B[92m✓ passed\u001B[0m \u001B[94mhttp://localhost:3000\u001B[0m',
   '\u001B[1;32m❯\u001B[0m ',
 ].join('\r\n')
+
+const TerminalSampleMessage = UiSchema.TaggedEnum({ FailedSample: {} })
 
 const ShowSample = Mount.make(
   'ShowTerminalSample',
@@ -31,11 +33,30 @@ const ShowSample = Mount.make(
       yield* Effect.promise(() => screen.show({ _tag: 'Snapshot', output: sampleOutput }))
 
       yield* Stream.runForEach(changes, (next) => Effect.sync(() => screen.restyle(next.look)))
-    }).pipe(Effect.ignore, Effect.as(Component.noop)),
+    }).pipe(
+      Effect.as(Component.noop),
+      Effect.catch(() => Effect.succeed(TerminalSampleMessage.FailedSample())),
+    ),
 )
 
-export const terminalSample = <M>(h: Html.H<M>, look: TerminalPreferences) =>
-  h.div
-    .class('terminal-screen terminal-sample')
-    .attrs({ role: 'img', 'aria-label': 'Terminal preview', inert: '' })
-    .onMount(ShowSample({ look }))
+export const TerminalSample = Html.component({
+  name: 'TerminalSample',
+  props: Schema.Struct({ look: TerminalPreferences }),
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: TerminalSampleMessage,
+}).make({
+  init: () => ({ failed: false }),
+  update: { FailedSample: ($) => $.evolve({ failed: true }) },
+  view: (h, { failed }) =>
+    failed
+      ? h.p.class('background-alert').attr('role', 'alert').children('Could not load the preview.')
+      : h.div
+          .class('terminal-sample')
+          .attrs({ role: 'img', 'aria-label': 'Terminal preview' })
+          .children(
+            h.div
+              .class('terminal-screen')
+              .attr('inert', '')
+              .onMount(ShowSample({ look: h.props.look })),
+          ),
+})

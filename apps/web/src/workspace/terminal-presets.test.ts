@@ -14,6 +14,8 @@ test('gives every bundled theme a complete palette and follows the mode only whe
 
       expect(colors).toHaveLength(22)
 
+      expect(colors).not.toContain('#808080')
+
       expect(colors.every((color) => /^#[0-9a-f]{6}$/u.test(String(color)))).toBe(true)
     }
   }

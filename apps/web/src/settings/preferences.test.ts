@@ -100,6 +100,33 @@ test('two tabs that each flip one checkout switch keep both changes', async () =
   expect(saved).toMatchObject({ startInNewWorktree: false, startFromRemote: true })
 })
 
+test('two tabs that each change one terminal choice keep both, and a reset replaces them all', async () => {
+  const { merged, reset } = await Effect.gen(function* () {
+    const opened = yield* loadPreferences
+    const { terminal } = opened
+
+    yield* savePreferences(opened, { ...opened, terminal: { ...terminal, theme: 'Dracula' } })
+      .effect
+
+    const resized = { ...opened, terminal: { ...terminal, fontSize: 18 } }
+
+    yield* savePreferences(opened, resized).effect
+
+    const merged = yield* loadPreferences
+
+    yield* savePreferences(resized, opened).effect
+
+    return { merged, reset: yield* loadPreferences }
+  }).pipe(
+    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
+    Effect.runPromise,
+  )
+
+  expect(merged.terminal).toMatchObject({ theme: 'Dracula', fontSize: 18 })
+
+  expect(reset.terminal).toMatchObject({ theme: 'Harness', fontSize: 12 })
+})
+
 test('queued edits cannot restore another tab’s revoked system channel or preview content', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
@@ -341,7 +368,15 @@ test('an unknown composer style or terminal theme falls back alone and keeps the
     JSON.stringify({
       theme: 'Light',
       composerStyle: 'Retired',
-      terminal: { theme: 'Retired', fontSize: 14 },
+      terminal: {
+        theme: 'Retired',
+        font: '',
+        fontSize: 14,
+        lineHeight: 120,
+        cursor: 'Block',
+        cursorBlink: true,
+        scrollback: 5,
+      },
       chatWidth: 'Wide',
       systemNotifications: true,
       completionSound: 'Ping',

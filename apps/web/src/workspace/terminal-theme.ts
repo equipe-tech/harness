@@ -1,8 +1,8 @@
 import type { ITheme } from '@xterm/xterm'
 import { Record } from 'effect'
 
-import { luminance } from '../settings/rgb-color.ts'
 import type { TerminalTheme } from '../settings/terminal-preferences.ts'
+import { darkAppearance } from '../settings/window-appearance.ts'
 import { terminalPalette, terminalTokens } from './terminal-palette.ts'
 import { presetPalette } from './terminal-presets.ts'
 
@@ -51,14 +51,7 @@ const harnessTheme = (container: Element) => {
   return terminalPalette(colors)
 }
 
-export const terminalTheme = (container: Element, name: TerminalTheme): ITheme => {
-  const harness = harnessTheme(container)
-
-  if (name === 'Harness') {
-    return harness
-  }
-
-  const light = luminance(harness.background) > luminance(harness.foreground)
-
-  return presetPalette(name, light ? 'light' : 'dark')
-}
+export const terminalTheme = (container: Element, name: TerminalTheme): ITheme =>
+  name === 'Harness'
+    ? harnessTheme(container)
+    : presetPalette(name, darkAppearance(document.documentElement) ? 'dark' : 'light')

@@ -142,6 +142,10 @@ const StoredPreferences = Preferences.mapFields((fields) => ({
   appearanceRevision: Schema.optionalKey(Schema.String),
 }))
 
+type PreferenceChanges = Partial<Omit<Preferences, 'terminal'>> & {
+  readonly terminal?: Partial<TerminalPreferences>
+}
+
 const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   const preferences = KeyValueStore.toSchemaStore(store, StoredPreferences)
   const themes = themeCompatibility(store)
@@ -171,7 +175,7 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
     return isExtraSound(sound) ? { ...settings, completionSound: sound } : settings
   })
 
-  const save = Effect.fnUntraced(function* (changes: Partial<Preferences>) {
+  const save = Effect.fnUntraced(function* (changes: PreferenceChanges) {
     if (changes.attentionOnly !== undefined) {
       yield* changes.attentionOnly ? store.set(attentionKey, 'true') : store.remove(attentionKey)
 
@@ -181,7 +185,12 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
     }
 
     const previous = yield* saved
-    const next = { ...previous, ...changes }
+
+    const next = {
+      ...previous,
+      ...changes,
+      terminal: { ...previous.terminal, ...changes.terminal },
+    }
 
     const extra = isExtraSound(next.completionSound)
 
@@ -264,7 +273,12 @@ const withPreferencesLock = withStorageLock(preferencesKey)
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
   {
-    args: Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+    args: {
+      ...Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+      terminal: Schema.optionalKey(
+        Schema.Struct(Struct.map(TerminalPreferences.fields, Schema.optionalKey)),
+      ),
+    },
     error: Schema.Literal('Unsaved'),
     mode: 'queue',
   },
@@ -281,12 +295,28 @@ export class SavePreferences extends Command.Service<SavePreferences>()(
   )
 }
 
+const terminalChanges = (
+  previous: TerminalPreferences,
+  next: TerminalPreferences,
+): Partial<TerminalPreferences> =>
+  Equal.equals(next, defaultTerminal)
+    ? next
+    : Struct.pick(
+        next,
+        Struct.keys(next).filter((key) => previous[key] !== next[key]),
+      )
+
 export const savePreferences = (previous: Preferences, next: Preferences) => {
   const changed = Struct.keys(Preferences.fields).filter(
     (key) => !Equal.equals(previous[key], next[key]),
   )
 
-  return SavePreferences.make(Struct.pick(next, changed))
+  const { terminal, ...changes }: Partial<Preferences> = Struct.pick(next, changed)
+
+  return SavePreferences.make({
+    ...changes,
+    ...(terminal && { terminal: terminalChanges(previous.terminal, terminal) }),
+  })
 }
 
 export class ApplyTheme extends Command.Service<ApplyTheme>()('settings/ApplyTheme', {
