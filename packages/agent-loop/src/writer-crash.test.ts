@@ -151,6 +151,7 @@ const beforeReply = Effect.fnUntraced(function* (filename: string) {
   const crashed = yield* crash('BeforeReply', filename)
   const wal = yield* Effect.promise(() => Bun.file(filename + '-wal').stat())
   const saved = projections(filename, after)
+  const sequences = journalSequences(filename, after)
 
   const receipts = savedReceipts(filename, true).map((rows, index) =>
     rows.slice(earlier[index]?.length),
@@ -158,8 +159,28 @@ const beforeReply = Effect.fnUntraced(function* (filename: string) {
 
   const resumed = yield* reopen(filename, resume(filename))
 
-  return { crashed, wal: wal.size, saved, receipts, resumed, events: savedEvents(filename) }
+  return {
+    crashed,
+    wal: wal.size,
+    saved,
+    after,
+    sequences,
+    receipts,
+    resumed,
+    events: savedEvents(filename),
+  }
 })
+
+const journalSequences = (filename: string, after: number) => {
+  using db = new Database(filename, { readonly: true })
+
+  return db
+    .query<{ sequence: number }, [number]>(
+      'SELECT sequence FROM workspace_changes WHERE sequence > ? ORDER BY sequence',
+    )
+    .all(after)
+    .map(({ sequence }) => sequence)
+}
 
 const saveTasks = `
   INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES
@@ -346,6 +367,13 @@ test('a writer killed after the commit but before its reply keeps every accepted
 
   expect(wal).toBeGreaterThan(0)
   expect(saved).toEqual(projected)
+})
+
+test('the committed batch has no gaps after the pre-crash workspace cursor', () => {
+  const { after, sequences } = observed.beforeReply
+
+  expect(sequences.length).toBeGreaterThan(0)
+  expect(sequences).toEqual(sequences.map((_, index) => after + index + 1))
 })
 
 test('the next process continues after a lost reply without repeating the input or the cell', () => {
