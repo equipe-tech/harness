@@ -92,7 +92,12 @@ export const runFoldRow = <M>(
   })
 
 export const RunFoldStates = Schema.Array(
-  Schema.Struct({ sequence: Schema.Natural, through: Schema.Natural, expanded: Schema.Boolean }),
+  Schema.Struct({
+    sequence: Schema.Natural,
+    through: Schema.Natural,
+    expanded: Schema.Boolean,
+    live: Schema.optionalKey(Schema.Literal(true)),
+  }),
 )
 
 type Pages = ReturnType<typeof conversationPages>
@@ -101,7 +106,14 @@ const foldsOf = Function.memoize(({ items }: Pages['history']) =>
   items.flatMap(({ rows }) =>
     rows.flatMap((row) =>
       row._tag === 'RunFold'
-        ? [{ sequence: row.sequence, through: row.through, expanded: row.expanded }]
+        ? [
+            {
+              sequence: row.sequence,
+              through: row.through,
+              expanded: row.expanded,
+              ...(row.live && { live: row.live }),
+            },
+          ]
         : [],
     ),
   ),

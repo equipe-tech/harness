@@ -92,6 +92,7 @@ const fixtureProps = Schema.Struct({
   answer: Schema.Natural,
   trailing: Schema.Natural,
   answers: Schema.Boolean,
+  progress: Schema.Boolean,
 })
 
 const thoughtStep = (index: number, long: boolean): WorkStep => ({
@@ -167,7 +168,7 @@ const answeredRun = (completed: boolean): ReadonlyArray<TimelineEntry> => {
         reply: { _tag: 'Text', text: 'That one.' },
       },
     ]).flat(),
-    ...Array.from({ length: 71 }, (_, index) => reply(1100 + index, 'Checking files.')),
+    ...Array.from({ length: 70 }, (_, index) => reply(1100 + index, 'Checking files.')),
     ...Array.from({ length: 80 }, (_, index) => ({
       ...reply(1200 + index, 'Answer part ' + index + '.'),
       ...(completed && { final: true as const }),
@@ -183,6 +184,22 @@ const finalReply = (sequence: number): TimelineEntry => ({
   sentAt: null,
   final: true,
 })
+
+const progressRun = (updates: number): ReadonlyArray<TimelineEntry> => [
+  reply(700, 'Checking files.' + paragraphs(40)),
+  {
+    _tag: 'Work',
+    sequence: 800,
+    startedAt: null,
+    finishedAt: null,
+    open: updates === 0,
+    steps: [readStep(800, 'a.ts'), readStep(801, 'b.ts')],
+  },
+  ...Array.from({ length: updates }, (_, index) => reply(900 + index, 'Next update.')),
+]
+
+const runReplies = (count: number, props: typeof fixtureProps.Type) =>
+  props.progress ? progressRun(count - props.count) : narration(count, props)
 
 const latestReplies = (
   start: number,
@@ -205,7 +222,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
   const replies = props.answers
     ? answeredRun(props.completed)
     : props.narrated
-      ? narration(count, props)
+      ? runReplies(count, props)
       : latestReplies(602 + count, props)
 
   const history = props.zen ? continuation : props.tall ? tallReplies : transcript
@@ -420,6 +437,7 @@ BrowserHost.mount(
     answer: Number(document.body.dataset['answer'] ?? 0),
     trailing: Number(document.body.dataset['trailing'] ?? 0),
     answers: document.body.hasAttribute('data-answers'),
+    progress: document.body.hasAttribute('data-progress'),
   },
   document.body,
 ).pipe(

@@ -6,6 +6,7 @@ type Fold = {
   readonly sequence: number
   readonly through: number
   readonly expanded: boolean
+  readonly live?: true
 }
 
 type Seen = { readonly entry: number; readonly top: number }
@@ -119,7 +120,28 @@ export const keepReadingPlace = (
     }
   }
 
+  const reopenLiveFold = (folds: ReadonlyArray<Fold>) => {
+    for (const { entry, top } of seen) {
+      const fold = holding(folds, entry)
+      const row = fold?.live && !fold.expanded ? find(`[data-fold="${fold.sequence}"]`) : null
+
+      if (row !== null) {
+        row.click()
+
+        wanted = entryPlace(entry, top)
+
+        return true
+      }
+    }
+
+    return false
+  }
+
   const keepEntry = (folds: ReadonlyArray<Fold>) => {
+    if (reopenLiveFold(folds)) {
+      return
+    }
+
     for (const { entry, top } of seen) {
       const node = entryNode(entry)
 

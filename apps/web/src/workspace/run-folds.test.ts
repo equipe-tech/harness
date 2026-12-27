@@ -58,6 +58,11 @@ const thread = (
   timeline,
 })
 
+const live = (timeline: ReadonlyArray<TimelineEntry>): ThreadDetail => ({
+  ...thread(timeline),
+  status: 'Running',
+})
+
 const pagesOf = ({ history, latest }: ReturnType<typeof conversationPages>) => [
   ...history.items,
   ...latest.items,
@@ -101,7 +106,7 @@ test('folds a finished run behind one row and leaves every part of the final ans
 })
 
 test('leaves running and stopped runs itemized, also before a later successful run', () => {
-  const running = thread([user(1), said(2), work(3), said(4)])
+  const running = live([user(1), said(2), work(3), said(4)])
 
   const stopped = thread([
     user(1),
@@ -112,7 +117,7 @@ test('leaves running and stopped runs itemized, also before a later successful r
     final(6),
   ])
 
-  expect(rows(conversationPages(running, 'Summary'))).toEqual([1, 2, 3, 4])
+  expect(rows(conversationPages(running, 'Full'))).toEqual([1, 2, 3, 4])
 
   expect(rows(conversationPages(stopped, 'Summary'))).toEqual([1, 2, 3, 4, 5, 6])
 })
@@ -121,6 +126,62 @@ test('folds every turn of a steered run once its last turn has the final answer'
   const steered = thread([user(1), said(2), work(3), joined(4), said(5), work(6), final(7)])
 
   expect(rows(conversationPages(steered, 'Recent'))).toEqual([1, 'fold 2', 4, 'fold 5', 7])
+})
+
+test('folds the earlier work of a running run and keeps its latest update and current work', () => {
+  const timeline = [user(1), said(2), work(3), said(4), work(5), said(6), said(7), work(8)]
+  const pages = conversationPages(live(timeline), 'Summary')
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 6, 7, 8])
+
+  expect(folds(pages)).toEqual([
+    {
+      _tag: 'RunFold',
+      sequence: 2,
+      through: 5,
+      expanded: false,
+      title: 'Working',
+      detail: '2 calls',
+      live: true,
+    },
+  ])
+
+  expect(rows(conversationPages(live(timeline.slice(0, 3)), 'Summary'))).toEqual([1, 2, 3])
+
+  expect(rows(conversationPages(live(timeline), 'Zen'))).toEqual([1])
+})
+
+test('keeps an answer visible while the work around it folds in a running run', () => {
+  const answer: TimelineEntry = {
+    _tag: 'Answer',
+    sequence: 4,
+    questions: ['Which?'],
+    reply: { _tag: 'Text', text: 'A' },
+  }
+
+  const timeline = [user(1), said(2), work(3), answer, work(5), said(6), work(7), said(8)]
+  const pages = conversationPages({ ...thread(timeline), status: 'Waiting' }, 'Recent')
+
+  expect(rows(pages)).toEqual([1, 'fold 2', 4, 'fold 5', 8])
+
+  expect(folds(pages).map(({ title }) => title)).toEqual(['Worked', 'Working'])
+
+  expect(rows(conversationPages(live(timeline.slice(0, 5)), 'Recent'))).toEqual([1, 2, 3, 4, 5])
+})
+
+test('folds the earlier turns of a steered run while its last turn is still running', () => {
+  const steered = live([user(1), said(2), work(3), joined(4), said(5), work(6)])
+  const separate = live([user(1), said(2), work(3), user(4), said(5), work(6)])
+
+  expect(rows(conversationPages(steered, 'Summary'))).toEqual([1, 'fold 2', 4, 5, 6])
+
+  expect(rows(conversationPages(separate, 'Summary'))).toEqual([1, 2, 3, 4, 5, 6])
+})
+
+test('opens a running run from its latest entries with the same visible rows', () => {
+  const cut = withoutCutRun([work(3), said(4), work(5), said(6), work(7)])
+
+  expect(rows(conversationPages(live(cut), 'Summary'))).toEqual(['fold 3', 6, 7])
 })
 
 test('keeps the only reply of a run without a final answer when a later run succeeds', () => {

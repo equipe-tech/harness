@@ -2,7 +2,7 @@ import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/w
 import { Function } from 'effect'
 
 import type { WorkDisplay } from '../settings/preferences.ts'
-import { foldSettledRuns, isExpanded, unfolded } from './run-folds.ts'
+import { foldRuns, isExpanded, unfolded } from './run-folds.ts'
 import type { RunBlock, RunFold, RunFoldChoices } from './run-folds.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
@@ -76,12 +76,14 @@ const paginate = (
   timeline: ThreadDetail['timeline'],
   mode: 'Coordinator' | 'Worker' | 'Zen',
   display: WorkDisplay,
+  live: boolean,
   question: Pick<ThreadDetail, 'pendingQuestion'> = {},
 ) => {
   const transcript = mode === 'Zen' ? zenTranscript(timeline) : timeline
   const { lead, turns } = turnsOf(transcript)
   const shownSteps = mode === 'Worker' ? allSteps : visibleSteps
-  const blocksOf = mode === 'Zen' ? unfolded : foldSettledRuns(turns, shownSteps)
+  const runs = live && turns.length === 0 ? [lead] : turns
+  const blocksOf = mode === 'Zen' ? unfolded : foldRuns(runs, shownSteps, live)
   const latest = turns.pop()
 
   const pages = (
@@ -177,7 +179,7 @@ const paginate = (
   const first = transcript.find(isMessage)
 
   const history = [
-    ...sections(unfolded(lead)),
+    ...sections(blocksOf(lead)),
     ...turns.flatMap((turn) => sections(blocksOf(turn), turn[0]?.sequence)),
   ]
 
@@ -191,20 +193,26 @@ const paginate = (
   })
 }
 
-const cachedPages = (mode: Parameters<typeof paginate>[1], display: WorkDisplay) =>
+const cachedPages = (mode: Parameters<typeof paginate>[1], display: WorkDisplay, live = false) =>
   Function.memoize((timeline: ThreadDetail['timeline']) =>
-    Function.memoize(paginate(timeline, mode, display)),
+    Function.memoize(paginate(timeline, mode, display, live)),
   )
 
-const cachedDisplay = (display: WorkDisplay) => ({
-  coordinator: cachedPages('Coordinator', display),
-  worker: cachedPages('Worker', display),
+const cachedDisplay = (display: WorkDisplay, live = false) => ({
+  coordinator: cachedPages('Coordinator', display, live),
+  worker: cachedPages('Worker', display, live),
 })
 
 const displayPages = {
   Summary: cachedDisplay('Summary'),
   Recent: cachedDisplay('Recent'),
   Full: cachedDisplay('Full'),
+}
+
+const livePages = {
+  Summary: cachedDisplay('Summary', true),
+  Recent: cachedDisplay('Recent', true),
+  Full: displayPages.Full,
 }
 
 const zenPages = cachedPages('Zen', 'Zen')
@@ -217,10 +225,11 @@ export const conversationPages = (
   if (display === 'Zen') {
     return thread.pendingQuestion === undefined
       ? zenPages(thread.timeline)(noChoices)
-      : paginate(thread.timeline, 'Zen', display, thread)(noChoices)
+      : paginate(thread.timeline, 'Zen', display, false, thread)(noChoices)
   }
 
-  const pages = displayPages[display]
+  const live = thread.status === 'Running' || thread.status === 'Waiting'
+  const pages = (live ? livePages : displayPages)[display]
   const byTimeline = thread.coordinator === undefined ? pages.coordinator : pages.worker
 
   return byTimeline(thread.timeline)(choices)

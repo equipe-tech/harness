@@ -16,6 +16,7 @@ export type RunFold = {
   readonly expanded: boolean
   readonly title: string
   readonly detail: string | undefined
+  readonly live?: true
 }
 
 export const RunFoldChoice = Schema.Struct({ display: WorkDisplay, expanded: Schema.Boolean })
@@ -33,6 +34,8 @@ export type RunBlock = {
 
 type ShownSteps = (work: Work) => ReadonlyArray<WorkStep> | undefined
 
+type FoldView = { readonly shownSteps: ShownSteps; readonly live: boolean }
+
 export const isExpanded = (sequence: number, display: WorkDisplay, choices: RunFoldChoices) => {
   const choice = choices[sequence]
 
@@ -49,19 +52,26 @@ const isIntermediate = (entry: TimelineEntry) =>
 const joinsEarlierTurn = ([start]: Timeline) =>
   (start?._tag === 'Message' || start?._tag === 'RunContinued') && start.joined === true
 
-const settledTurns = (turns: ReadonlyArray<Timeline>) => {
+const isStop = ({ _tag }: TimelineEntry) => _tag === 'RunStopped'
+
+const runningTurn = (turns: ReadonlyArray<Timeline>) => {
+  const latest = turns.at(-1)
+
+  return latest?.some((entry) => isFinalAnswer(entry) || isStop(entry)) ? undefined : latest
+}
+
+const settledTurns = (turns: ReadonlyArray<Timeline>, running: Timeline | undefined) => {
   const settled = new Set<Timeline>()
   let carried = false
 
   for (const turn of turns.toReversed()) {
-    const done: boolean =
-      turn.some(isFinalAnswer) || (carried && !turn.some(({ _tag }) => _tag === 'RunStopped'))
+    const done: boolean = turn.some(isFinalAnswer) || (carried && !turn.some(isStop))
 
     if (done) {
       settled.add(turn)
     }
 
-    carried = done && joinsEarlierTurn(turn)
+    carried = (done || turn === running) && joinsEarlierTurn(turn)
   }
 
   return settled
@@ -113,7 +123,7 @@ const endTime = (segment: Timeline, after: TimelineEntry | undefined) => {
   return segment.map(knownEnd).findLast((time) => time !== null) ?? null
 }
 
-const foldDetail = (segment: Timeline, shownSteps: ShownSteps) => {
+const foldDetail = (segment: Timeline, { shownSteps, live }: FoldView) => {
   const calls = segment
     .flatMap((entry) => (entry._tag === 'Work' ? (shownSteps(entry) ?? []) : []))
     .filter((step) => step._tag === 'Tool')
@@ -124,7 +134,7 @@ const foldDetail = (segment: Timeline, shownSteps: ShownSteps) => {
 
   const parts = [
     ...(calls.length > 0 ? [callTotal(calls.length)] : []),
-    ...stoppedCounts([...calls.map((call) => toolStatus(call, false)), ...failedCommands]),
+    ...stoppedCounts([...calls.map((call) => toolStatus(call, live)), ...failedCommands]),
   ]
 
   return parts.length > 0 ? parts.join(' · ') : undefined
@@ -134,13 +144,13 @@ const segmentFold = (
   turn: Timeline,
   from: number,
   to: number,
-  shownSteps: ShownSteps,
+  view: FoldView,
 ): RunBlock['fold'] => {
   const segment = turn.slice(from, to)
   const [first] = segment
 
   const visible = segment.filter(
-    (entry) => entry._tag !== 'Work' || shownSteps(entry) !== undefined,
+    (entry) => entry._tag !== 'Work' || view.shownSteps(entry) !== undefined,
   )
 
   if (first === undefined || (visible.length < 2 && !segment.some(isAssistantMessage))) {
@@ -157,11 +167,12 @@ const segmentFold = (
     sequence: first.sequence,
     through: segment.at(-1)?.sequence ?? first.sequence,
     title: duration === undefined ? 'Worked' : `Worked for ${duration}`,
-    detail: foldDetail(segment, shownSteps),
+    detail: foldDetail(segment, view),
+    ...(view.live && { live: true }),
   }
 }
 
-const turnBlocks = (turn: Timeline, shownSteps: ShownSteps) => {
+const turnBlocks = (turn: Timeline, view: FoldView) => {
   const answered = turn.findLastIndex(isFinalAnswer)
   const limit = answered < 0 ? turn.length : answered
   const blocks: Array<RunBlock> = []
@@ -169,7 +180,7 @@ const turnBlocks = (turn: Timeline, shownSteps: ShownSteps) => {
 
   const close = (to: number) => {
     if (from < to) {
-      blocks.push({ fold: segmentFold(turn, from, to, shownSteps), entries: turn.slice(from, to) })
+      blocks.push({ fold: segmentFold(turn, from, to, view), entries: turn.slice(from, to) })
     }
   }
 
@@ -194,10 +205,36 @@ export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
   { fold: undefined, entries },
 ]
 
-export const foldSettledRuns = (turns: ReadonlyArray<Timeline>, shownSteps: ShownSteps) => {
-  const settled = settledTurns(turns)
+const latestUpdate = (turn: Timeline) => {
+  const last = turn.findLastIndex(isAssistantMessage)
 
-  return (turn: Timeline) => (settled.has(turn) ? turnBlocks(turn, shownSteps) : unfolded(turn))
+  return turn.slice(0, last + 1).findLastIndex((entry) => !isAssistantMessage(entry)) + 1
+}
+
+const liveBlocks = (turn: Timeline, shownSteps: ShownSteps): ReadonlyArray<RunBlock> => {
+  const update = latestUpdate(turn)
+  const earlier = turnBlocks(turn.slice(0, update), { shownSteps, live: true })
+
+  return [
+    ...earlier.map(({ fold, entries }, index) => ({
+      fold: fold && index === earlier.length - 1 ? { ...fold, title: 'Working' } : fold,
+      entries,
+    })),
+    { fold: undefined, entries: turn.slice(update) },
+  ]
+}
+
+export const foldRuns = (turns: ReadonlyArray<Timeline>, shownSteps: ShownSteps, live: boolean) => {
+  const running = live ? runningTurn(turns) : undefined
+  const settled = settledTurns(turns, running)
+
+  return (turn: Timeline) => {
+    if (turn === running) {
+      return liveBlocks(turn, shownSteps)
+    }
+
+    return settled.has(turn) ? turnBlocks(turn, { shownSteps, live: false }) : unfolded(turn)
+  }
 }
 
 export const withoutCutRun = (timeline: Timeline) => {

@@ -97,7 +97,7 @@
 [data-glass] .sidebar {
   --ink-text-muted: color-mix(in srgb, var(--theme-sidebar-muted) 60%, var(--theme-sidebar-text));
 }
-[data-glass] .settings-page .settings-rows {
+[data-glass] .settings-page :is(.settings-rows, .work-preview) {
   background: var(--glass-raised);
 }
 [data-glass] .settings-page .settings-row-detail {
@@ -5270,6 +5270,54 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+.work-displays {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.work-display {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--rounded-lg);
+  text-align: start;
+}
+.work-display:focus-visible {
+  outline-offset: var(--space-1);
+}
+.work-display-name {
+  font-size: var(--type-small-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-small-leading);
+}
+.work-preview {
+  width: 100%;
+  height: 88px;
+  margin-block-end: var(--space-3);
+  padding-block: var(--space-2);
+  border-radius: var(--rounded-lg);
+  background: var(--surface-tray);
+}
+.work-display:hover .work-preview {
+  box-shadow: inset 0 0 0 var(--edge-hairline-width) var(--ink-text-faint);
+}
+.work-display[data-checked] .work-preview {
+  box-shadow: inset 0 0 0 var(--control-focus-width) var(--ink-text-muted);
+}
+.work-preview-prompt {
+  fill: var(--ink-text-faint);
+  opacity: 0.3;
+}
+.work-preview-text {
+  fill: var(--ink-text-muted);
+}
+.work-preview-work {
+  fill: var(--ink-text-faint);
+  opacity: 0.6;
+}
+.work-preview-work path {
+  fill: none;
+  stroke: var(--ink-text-faint);
 }
 .worker-limit {
   flex: none;

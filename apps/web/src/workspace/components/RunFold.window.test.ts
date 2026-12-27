@@ -151,6 +151,55 @@ const readAt = async (page: Bun.WebView, entry: number) => {
   })`)
 }
 
+test('folds earlier work under a followed run and stays at its latest update', async () => {
+  const page = await open('data-progress')
+
+  await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
+
+  expect(await waitFor(page, 'atEnd() && jump.inert && !fold()')).toBe(true)
+
+  await page.evaluate('frames()')
+
+  await page.evaluate('document.querySelector("#append").click()')
+
+  expect(await waitFor(page, 'fold()?.ariaExpanded === "false"')).toBe(true)
+
+  await page.evaluate('frames()')
+
+  expect(await page.evaluate('answer().textContent.includes("Next update.")')).toBe(true)
+
+  expect(await page.evaluate('jump.inert && !latest().querySelector("[data-entry=\'700\']")')).toBe(
+    true,
+  )
+})
+
+test('keeps a paused reader in place when the update they are reading would fold', async () => {
+  const page = await open('data-progress')
+
+  await page.evaluate(`(() => {
+    window.update = () => latest().querySelector('[data-entry="700"]')
+    timeline.scrollTop += offset(update()) + 300
+  })()`)
+
+  expect(await waitFor(page, '!jump.inert')).toBe(true)
+
+  await page.evaluate('frames().then(() => { window.before = offset(update()) })')
+
+  await page.evaluate('document.querySelector("#append").click()')
+
+  expect(await waitFor(page, 'fold()?.ariaExpanded === "true" && update()')).toBe(true)
+
+  await page.evaluate('frames()')
+
+  expect(await page.evaluate('Math.abs(offset(update()) - before) < 1 && !jump.inert')).toBe(true)
+
+  await page.evaluate('document.querySelector("#append").click()')
+
+  await page.evaluate('frames()')
+
+  expect(await page.evaluate('Math.abs(offset(update()) - before) < 1')).toBe(true)
+})
+
 test.each([
   ['a folded message', 1140, '[data-fold="1100"]'],
   ['an unfolded part of the answer', 1240, '[data-entry="1240"]'],
@@ -207,7 +256,7 @@ test('restores the focused copy button after revealing a repaginated answer', as
   await page.evaluate(`latest().querySelector('${button}').focus({ preventScroll: true })`)
 
   expect(
-    await page.evaluate(`document.activeElement.matches('[data-page="1239"] ${button}')`),
+    await page.evaluate(`document.activeElement.matches('[data-page="1237"] ${button}')`),
   ).toBe(true)
 
   await page.evaluate('document.querySelector("#finish").click()')
