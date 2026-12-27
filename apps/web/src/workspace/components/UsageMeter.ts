@@ -36,6 +36,24 @@ export const usageSummary = <M>(h: Html.H<M>, usage: RunUsage) => {
     )
 }
 
+const nearLimit = 90
+
+export const usageLevel = (percent: number) => (percent >= nearLimit ? 'high' : undefined)
+
+const ringShape = { cx: '10', cy: '10', r: '8.5', pathLength: '100' }
+
+export const usageRing = <M>(h: Html.H<M>, percent: number) =>
+  h.svg
+    .class('usage-ring')
+    .attrs({ viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-level': usageLevel(percent) })
+    .children(
+      h.circle.class('usage-ring-track').attrs(ringShape),
+      percent > 0 &&
+        h.circle
+          .class('usage-ring-value')
+          .attrs({ ...ringShape, 'stroke-dasharray': `${percent} 100` }),
+    )
+
 export const usageMeter = <M>(h: Html.H<M>, label: string, value: number) =>
   h.span
     .class('metric')

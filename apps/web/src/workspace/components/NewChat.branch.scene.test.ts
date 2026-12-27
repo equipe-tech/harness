@@ -6,7 +6,12 @@ import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
+import {
+  fixtureCheckout,
+  fixtureChoices,
+  newChatEditor,
+  newChatProps,
+} from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const opened = ComboboxEvents.RequestedOpen({ reason: 'trigger-press' })
@@ -17,12 +22,7 @@ const searched = (inputValue: string) =>
 const picked = (value: string) => ComboboxEvents.Picked({ value, reason: 'item-press' })
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 
-const restored = ChipEditor({
-  value: { text: 'Hello', mentions: [] },
-  readOnly: false,
-  acceptsImages: false,
-  autofocus: true,
-})
+const restored = newChatEditor({ text: 'Hello', mentions: [] })
 
 const action = HtmlLocator.role('option', { name: /^Name new branch:/ })
 
@@ -30,9 +30,7 @@ const composer = () =>
   HtmlScene.start(NewChatNoDeps, newChatProps)
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', { ...fixtureCheckout, current: 'main', branches: ['main'] })
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(emptyMessage))
     .mounted(ChipEditor, {
       _tag: 'Edited',
       message: { text: 'Hello', mentions: [] },

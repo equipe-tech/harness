@@ -47,10 +47,19 @@ const choices: NewChat = {
       imageInput: true,
       contextWindow: 1_000_000,
     },
+    {
+      id: 'sonnet',
+      name: 'Sonnet',
+      provider: 'Claude',
+      thinkingLevels: ['low', 'high'],
+      speeds: ['standard'],
+      contextWindow: 1_000_000,
+    },
   ],
   accounts: [
     { provider: 'Codex', id: 'work', label: 'work@example.com' },
     { provider: 'Codex', id: 'personal', label: 'personal@example.com' },
+    { provider: 'Claude', id: 'claude-work', label: 'work@example.com' },
   ],
   model: 'sol',
   thinking: 'low',
@@ -102,8 +111,12 @@ const pick = (settings: {
   account?: string | null
 }) => ThreadModelMenuMessage.PickedModelSettings({ settings })
 
-const start = (initial: typeof props & { readonly account?: string }) =>
-  Story.start(ThreadModelMenuNoDeps, initial).emitted(saved).loaded('choices', choices)
+const start = (
+  initial: Omit<typeof props, 'provider'> & {
+    readonly provider: ThreadDetail['provider']
+    readonly account?: string
+  },
+) => Story.start(ThreadModelMenuNoDeps, initial).emitted(saved).loaded('choices', choices)
 
 test('shows a picked model on the thread and its sidebar row while the change is saved', () => {
   const story = start(props)
@@ -140,6 +153,53 @@ test('shows a picked model on the thread and its sidebar row while the change is
   expect(Query.applyPatches(optimistic, WatchWorkspace, {}, workspace).threads).toEqual([
     { ...summary, provider: 'Claude' },
   ])
+})
+
+test('keeps the thread quota only while the pick stays on its provider and account', () => {
+  const quota = { window: 'seven_day', observedAt: 1, resetsAt: 2, usedPercent: 61 }
+  const metered: ThreadDetail = { ...thread, account: 'work', meters: { context: 38, quota } }
+
+  const metersAfter = (settings: Parameters<typeof pick>[0]) => {
+    const story = start({ ...props, account: 'work' })
+
+    story.send(pick(settings))
+
+    return Query.applyPatches(
+      story.pending.flatMap(({ command }) => command.optimistic),
+      GetThread,
+      { id, preview: false },
+      metered,
+    ).meters
+  }
+
+  const settings = { thinking: 'high', speed: 'standard', account: 'work' }
+
+  expect(metersAfter({ ...settings, model: 'astra' })).toEqual({ context: 38, quota })
+  expect(metersAfter({ ...settings, model: 'opus' })).toEqual({ context: 38 })
+  expect(metersAfter({ ...settings, model: 'sol', account: 'personal' })).toEqual({ context: 38 })
+})
+
+test('drops the thread quota when the pick changes the Claude model family', () => {
+  const account = 'claude-work'
+  const settings = { model: 'sonnet', thinking: 'high', speed: 'standard', account }
+
+  for (const window of ['seven_day', 'seven_day_opus']) {
+    const quota = { window, observedAt: 1, resetsAt: 2, usedPercent: 40 }
+    const claude = { ...thread, provider: 'Claude' as const, model: 'opus', account }
+    const story = start({ ...props, provider: 'Claude', model: 'opus', account })
+
+    story.send(pick(settings))
+
+    const changed = Query.applyPatches(
+      story.pending.flatMap(({ command }) => command.optimistic),
+      GetThread,
+      { id, preview: false },
+      { ...claude, meters: { context: 38, quota } },
+    )
+
+    expect(changed).toMatchObject({ model: 'sonnet', account })
+    expect(changed.meters).toEqual({ context: 38 })
+  }
 })
 
 test('reports the failure of the latest pick only, until its save ends', () => {

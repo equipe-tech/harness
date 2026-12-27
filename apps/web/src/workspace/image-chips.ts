@@ -96,10 +96,18 @@ export const editedChips = <D extends ChipDraft>(
   rejected: ReadonlyArray<FileRejection> = [],
 ) => {
   const kept = new Set(chipKeys(message))
+  const cut = rejected.filter((reason) => reason === 'TextTooLong')
+  const refused = rejected.filter((reason) => reason !== 'TextTooLong')
+  const errors = draft.uploadErrors.filter((reason) => reason !== 'TextTooLong')
+
+  const noticed = (edited: D): D => ({
+    ...edited,
+    uploadErrors: [...edited.uploadErrors, ...cut],
+  })
 
   const trimmed = chipKeys(draft.message)
     .filter((key) => !kept.has(key))
-    .reduce(removedImage, { ...draft, message, error: null })
+    .reduce(removedImage, { ...draft, message, error: null, uploadErrors: errors })
 
   const present = new Set(trimmed.images.map(({ key }) => key))
 
@@ -107,17 +115,17 @@ export const editedChips = <D extends ChipDraft>(
     .filter(({ key }) => !present.has(key))
     .map(({ key, file }) => ({ key, file }))
 
-  const { draft: added, uploads } = addedImages(trimmed, arrived, rejected)
+  const { draft: added, uploads } = addedImages(trimmed, arrived, refused)
   const { insert } = editBetween(draft.message, message)
 
-  const attempted = arrived.length > 0 || rejected.length > 0
+  const attempted = arrived.length > 0 || refused.length > 0
 
   const onlyRejected =
     attempted && uploads.length === 0 && withoutChips(insert, () => true).text.trim() === ''
 
   return onlyRejected
     ? { draft: { ...draft, uploadErrors: added.uploadErrors }, uploads, attempted }
-    : { draft: withChipsOfImages(added), uploads, attempted }
+    : { draft: noticed(withChipsOfImages(added)), uploads, attempted }
 }
 
 export const uploadedChipImage = <D extends ChipDraft>(
@@ -165,6 +173,8 @@ export const submittedMentions = (draft: Pick<ChipDraft, 'message' | 'images'>) 
         Image: () => attachment && { _tag: 'Image' as const, attachmentId: attachment.id },
         File: ({ path }) => ({ _tag: 'File' as const, path }),
         Worker: ({ thread }) => ({ _tag: 'Worker' as const, thread }),
+        Thread: ({ thread }) => ({ _tag: 'Thread' as const, thread }),
+        Group: ({ group }) => ({ _tag: 'Group' as const, group }),
         Skill: ({ name, source }) => ({ _tag: 'Skill' as const, name, source }),
       })
 

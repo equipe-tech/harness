@@ -336,7 +336,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,
-          WatchThreadEnvironment: ({ id }) => pullRequests.watch(id),
+          WatchThreadEnvironment: ({ id, watchDiff }) => pullRequests.watch(id, watchDiff),
           WatchThread: ({ id }, { headers }) => {
             const frames = watchThread(watches, execution, id, {
               metadata: headers[threadMetadataHeader] === '1',

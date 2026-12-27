@@ -78,6 +78,32 @@ test('keeps the status of a hidden thread, so its return announces nothing', () 
   expect(threadAlerts(returned, threadStatuses(hidden, previous), false, sound)).toEqual([])
 })
 
+test('attention only skips explicit and inferred completions but keeps questions, failures and usage pauses', () => {
+  const current = observedThreads({
+    preview: false,
+    threads: [
+      thread('finished', { status: 'Done', alert: { kind: 'Done', sequence: 4 } }),
+      thread('between', { status: 'Done' }),
+      thread('read', { status: 'Idle' }),
+      thread('asking', { status: 'Waiting', alert: { kind: 'Waiting', sequence: 5, count: 1 } }),
+      thread('lost', {
+        status: 'Failed',
+        alert: { kind: 'Failed', sequence: 6, reason: 'RunInterrupted', paused: false },
+      }),
+      thread('limited', {
+        status: 'Failed',
+        alert: { kind: 'Failed', sequence: 7, reason: 'UsageLimitReached', paused: true },
+      }),
+    ],
+  })
+
+  expect(threadAlerts(current, previous, false, { ...sound, attentionOnly: true })).toEqual([
+    { id: ThreadId.make('asking'), status: 'Waiting' },
+    { id: ThreadId.make('lost'), status: 'Failed' },
+    { id: ThreadId.make('limited'), status: 'Failed' },
+  ])
+})
+
 test('records hidden causes silently and alerts only for new causes on wake', () => {
   const done = { kind: 'Done', sequence: 7 } as const
   const snoozed = { state: 'Snoozed', revision: 'a', at: 5 } as const

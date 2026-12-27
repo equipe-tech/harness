@@ -3,10 +3,13 @@ import { join } from 'node:path'
 
 import { Effect, FileSystem } from 'effect'
 
-import { readCheckoutChanges } from './checkout-changes.ts'
+import { readCheckoutSnapshot } from './checkout-changes.ts'
 import { git } from './git-checkout.ts'
 import { commit, push, repository } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+
+const readCheckoutChanges = (cwd: string) =>
+  readCheckoutSnapshot(cwd).pipe(Effect.map((snapshot) => snapshot?.changes ?? null))
 
 test('reports renamed, conflicted, deleted and untracked paths with their line counts', () =>
   run(

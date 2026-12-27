@@ -8,7 +8,11 @@ export type TextRange = { readonly start: number; readonly end: number }
 
 export type Selection = TextRange & { readonly direction: 'forward' | 'backward' | 'none' }
 
-export type Edited<T> = { readonly value: ChipText<T>; readonly caret: number }
+export type Edited<T> = {
+  readonly value: ChipText<T>
+  readonly caret: number
+  readonly cut?: boolean
+}
 
 export type ChipLabel<T> = { readonly label: string; readonly target: T }
 
@@ -68,6 +72,13 @@ const shifted = <T>(chip: Chip<T>, by: number): Chip<T> => ({
   end: chip.end + by,
 })
 
+export const slicedChips = <T>(value: ChipText<T>, { start, end }: TextRange): ChipText<T> => ({
+  text: value.text.slice(start, end),
+  mentions: value.mentions
+    .filter((chip) => chip.start >= start && chip.end <= end)
+    .map((chip) => shifted(chip, -start)),
+})
+
 export const applyEdit = <T>(
   value: ChipText<T>,
   range: TextRange,
@@ -87,6 +98,7 @@ export const applyEdit = <T>(
       ],
     },
     caret: start + kept.text.length,
+    ...(kept !== insert && { cut: true }),
   }
 }
 
@@ -309,12 +321,7 @@ export const editBetween = <T>(before: ChipText<T>, after: ChipText<T>): TextEdi
 
   return {
     range: { start: prefix, end: before.text.length - suffix },
-    insert: {
-      text: after.text.slice(prefix, end),
-      mentions: after.mentions
-        .filter((chip) => chip.start >= prefix && chip.end <= end)
-        .map((chip) => shifted(chip, -prefix)),
-    },
+    insert: slicedChips(after, { start: prefix, end }),
   }
 }
 

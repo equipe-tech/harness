@@ -6,7 +6,8 @@ import type { Html } from 'effect/ui/html'
 import { icon, providerIcon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
-import type { OpenTrigger, Trigger, TriggerCharacter } from '../composer-trigger.ts'
+import { Trigger } from '../composer-trigger.ts'
+import type { OpenTrigger, TriggerCharacter } from '../composer-trigger.ts'
 
 const visibleDrawerLines = 9
 
@@ -45,6 +46,7 @@ export type DrawerContent<M> = {
   readonly empty: string
   readonly status?: string
   readonly searching?: boolean
+  readonly unchosen?: 'Wait' | 'Send'
 }
 
 type DrawerTable<M> = Readonly<Record<TriggerCharacter, (query: string) => DrawerContent<M>>>
@@ -60,8 +62,14 @@ export type Drawer<M> = DrawerContent<M> &
     readonly highlighted: (index: number) => M
     readonly rows: ReadonlyArray<DrawerRow<M>>
     readonly active: number
-    readonly character: TriggerCharacter
+    readonly waits: boolean
+    readonly trigger: OpenTrigger
   }
+
+export const ShownRow = Schema.Struct({
+  trigger: Trigger.cases.Open,
+  row: Schema.NullOr(Schema.String),
+})
 
 type KeyPress = { readonly key: string; readonly shift: boolean }
 
@@ -84,15 +92,16 @@ export const openDrawer = <M>(
   const messages = actions(trigger)
   const content = table[character](query)
   const rows = content.groups.flatMap((group) => group.rows)
+  const { unchosen } = content
+  const implicit = unchosen === undefined ? 0 : -1
 
   return {
     ...content,
-    character,
+    trigger,
     rows,
-    active: Math.max(
-      0,
-      rows.findIndex(({ key }) => key === active),
-    ),
+    active: active === null ? implicit : rows.findIndex(({ key }) => key === active),
+    waits:
+      active !== null || (unchosen !== 'Send' && (rows.length > 0 || content.searching === true)),
     ...messages,
     highlighted: (index) => messages.highlighted(rows[index]?.key ?? null),
   }
@@ -111,12 +120,43 @@ export const hasDrawerChoice = <M>(
     : Equal.equals(drawer.rows[drawer.active]?.picked, choice)
 }
 
+export const shownRow = <M>(drawer: Drawer<M> | undefined): typeof ShownRow.Type | null =>
+  drawer === undefined
+    ? null
+    : { trigger: drawer.trigger, row: drawer.rows[drawer.active]?.key ?? null }
+
+export const typedAhead = (
+  shown: typeof ShownRow.Type | null,
+  { character, start, query }: OpenTrigger,
+) =>
+  shown?.trigger.character !== character ||
+  shown.trigger.start !== start ||
+  shown.trigger.query !== query
+
+const changedRow = <M>(
+  { trigger }: Drawer<M>,
+  shown: typeof ShownRow.Type | null,
+  row: DrawerRow<M> | undefined,
+) => Equal.equals(shown?.trigger, trigger) && shown?.row !== row?.key
+
+export const enteredRow = <M>(
+  drawer: Drawer<M>,
+  shown: typeof ShownRow.Type | null,
+): M | 'Wait' | undefined => {
+  const row = drawer.rows[drawer.active]
+  const replaced = changedRow(drawer, shown, row)
+
+  if (row !== undefined && !replaced) {
+    return row.picked
+  }
+
+  return drawer.waits || (replaced && shown?.row !== null) ? 'Wait' : undefined
+}
+
 const steps = new Map([
   ['ArrowDown', 1],
   ['ArrowUp', -1],
 ])
-
-const choices = new Set(['Enter', 'Tab'])
 
 const pressedKey =
   <M>(drawer: Drawer<M>) =>
@@ -129,14 +169,16 @@ const pressedKey =
     }
 
     if (step !== undefined && rows.length > 0) {
-      return drawer.highlighted((active + step + rows.length) % rows.length)
+      const from = step < 0 ? Math.max(0, active) : active
+
+      return drawer.highlighted((from + step + rows.length) % rows.length)
     }
 
-    if (press.shift || !choices.has(press.key)) {
+    if (press.shift || press.key !== 'Tab') {
       return undefined
     }
 
-    return rows[active]?.picked ?? (drawer.searching ? drawer.highlighted(active) : undefined)
+    return rows[active]?.picked ?? (drawer.waits ? drawer.highlighted(active) : undefined)
   }
 
 const listId = <M>(h: Html.H<M>) => h.id('composer-drawer')
@@ -146,7 +188,7 @@ const rowId = <M>(h: Html.H<M>, index: number) => h.id('composer-drawer-row', in
 export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
   drawer && {
     list: drawer.rows.length > 0 ? listId(h) : undefined,
-    active: drawer.rows.length > 0 ? rowId(h, drawer.active) : undefined,
+    active: drawer.rows[drawer.active] && rowId(h, drawer.active),
     pressed: pressedKey(drawer),
   }
 
@@ -198,11 +240,11 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
     .attrs({
       role: 'listbox',
       'aria-label': groups.map(({ label }) => label).join(', '),
-      'data-trigger': drawer.character,
+      'data-trigger': drawer.trigger.character,
     })
 
   const scrolls =
-    drawer.character === '@' && drawer.rows.length + groups.length >= visibleDrawerLines
+    drawer.trigger.character === '@' && drawer.rows.length + groups.length >= visibleDrawerLines
 
   return (scrolls ? list.onMount(RevealDrawerRow({ active: drawer.active })) : list).children(
     drawer.status &&

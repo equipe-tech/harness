@@ -1,7 +1,6 @@
 import { DesktopUpdateInstallResult, DesktopUpdateState } from '@harness/contracts/desktop-update'
 import { GitHubRemote } from '@harness/contracts/github-links'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import { InputAttachment } from '@harness/contracts/input-attachment'
 import { PullRequestBadge } from '@harness/contracts/pull-request'
 import {
   ArchiveReceipt,
@@ -23,7 +22,6 @@ import { NotificationPreferences, Preferences } from './settings/preferences.ts'
 import { QuotaNotice } from './settings/quota-alerts.ts'
 import { SettingsArea } from './settings/settings-area.ts'
 import { ThreadStatuses } from './settings/thread-alerts.ts'
-import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-draft.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
@@ -34,20 +32,17 @@ import {
 } from './workspace/components/ThreadArchive.ts'
 import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
-import { CommandName } from './workspace/composer-commands.ts'
-import { Caret, Trigger } from './workspace/composer-trigger.ts'
+import { composerMessages } from './workspace/composer-messages.ts'
 import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
 import { LifecycleBatch, lifecycleMessages } from './workspace/lifecycle-actions.ts'
-import { ChipTarget, MessageDraft } from './workspace/message-draft.ts'
 import {
   DraftSave,
   GroupDraft,
   NewChatDraft,
   restoredGroupDrafts,
 } from './workspace/new-chat-draft.ts'
-import { HistoryStep } from './workspace/prompt-history.ts'
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
@@ -64,8 +59,13 @@ import {
   sidebarViewMessages,
 } from './workspace/sidebar-views.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
-import { DraftFailure, PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
-import { ThreadAction, ThreadActionFailure, ThreadMenu } from './workspace/thread-organization.ts'
+import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
+import {
+  ThreadAction,
+  ThreadActionFailure,
+  ThreadMenu,
+  ThreadSubmenu,
+} from './workspace/thread-organization.ts'
 import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -103,6 +103,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedProjectSettings: { project: Schema.String },
   PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
   ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
+  ChangedThreadSubmenu: { id: ThreadId, submenu: ThreadSubmenu, open: Schema.Boolean },
   LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
   FailedThreadAction: { failure: ThreadActionFailure },
   PickedThreadAction: { id: ThreadId, action: ThreadAction },
@@ -160,51 +161,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
-  EditedDraft: { id: ThreadId, message: MessageDraft, caret: Caret, rejected: FileRejections },
-  MovedCaret: { id: ThreadId, caret: Caret },
-  SteppedPromptHistory: { id: ThreadId, step: HistoryStep },
-  HighlightedDrawerRow: {
-    id: ThreadId,
-    row: Schema.NullOr(Schema.String),
-    trigger: Trigger.cases.Open,
-  },
-  ClosedDrawer: { id: ThreadId, trigger: Trigger.cases.Open },
-  RanCommand: {
-    id: ThreadId,
-    name: CommandName,
-    clicked: Schema.optionalKey(Schema.Literal(true)),
-  },
-  PickedMention: {
-    id: ThreadId,
-    label: Schema.NonEmptyString,
-    target: ChipTarget,
-    clicked: Schema.optionalKey(Schema.Literal(true)),
-  },
-  ChangedModelMenu: { id: ThreadId, open: Schema.Boolean },
-  AddedImages: { id: ThreadId, images: PickedImages },
-  UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
-  FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },
-  RemovedImage: { id: ThreadId, key: ImageKey },
-  DraggedFilesIn: {},
-  DraggedFilesOut: {},
-  SubmittedDraft: { id: ThreadId, newInputId: InputId },
-  SavedSubmission: { id: ThreadId, inputId: InputId, pending: Schema.Boolean },
-  AcceptedDraft: { id: ThreadId, inputId: InputId },
-  EchoedDraft: { id: ThreadId, inputId: InputId },
-  DelayedDraftEcho: { id: ThreadId, inputId: InputId },
-  DisconnectedDraft: { id: ThreadId, inputId: InputId },
-  ReconnectedDraft: { id: ThreadId, inputId: InputId },
-  CancelledDraftRetry: { id: ThreadId, inputId: InputId },
-  SettledEditorSave: { id: ThreadId, cancellation: Schema.NullOr(InputId), saved: Schema.Boolean },
-  RetryQueuedDraft: { id: ThreadId, inputId: InputId },
-  RejectedDraft: {
-    id: ThreadId,
-    inputId: InputId,
-    reason: DraftFailure,
-    restoreAutosave: Schema.optionalKey(Schema.Boolean),
-  },
-  ElapsedDraftSaveDelay: {},
-  RequestedDraftFlush: {},
+  ...composerMessages,
   RequestedStop: { id: ThreadId, runId: RunId },
   StoppedRun: { id: ThreadId, runId: RunId },
   FailedStop: { id: ThreadId, runId: RunId, reason: WorkspaceError.fields.reason },
@@ -272,7 +229,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedPreferences: { preferences: Preferences },
   ChangedSystemDark: { dark: Schema.Boolean },
   SyncedNotifications: { notifications: NotificationPreferences },
-  SettledPreferences: { saved: Schema.Boolean },
+  SettledPreferences: { saved: Schema.Boolean, editedAttention: Schema.Boolean },
   ChangedWindowFocus: { focused: Schema.Boolean },
   ChangedVisibility: { visible: Schema.Boolean },
   OpenedAlert: { key: Schema.String },
@@ -377,6 +334,7 @@ export const AppModel = Schema.Struct({
   preferences: Preferences,
   systemDark: Schema.NullOr(Schema.Boolean),
   pendingPreferenceSaves: Schema.Natural,
+  pendingAttentionSaves: Schema.Natural,
   preferencesSaved: Schema.Boolean,
   usageDialogOpen: Schema.Boolean,
   focused: Schema.Boolean,
@@ -485,6 +443,7 @@ export const initialModel = (
   preferences,
   systemDark: null,
   pendingPreferenceSaves: 0,
+  pendingAttentionSaves: 0,
   preferencesSaved: true,
   usageDialogOpen: false,
   focused: true,

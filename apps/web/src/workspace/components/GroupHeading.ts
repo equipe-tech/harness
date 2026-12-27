@@ -80,7 +80,10 @@ const groupChoices = <M>(
 
   const choices = newChat ? [choice('New', 'New chat in group', 'newChat')] : []
 
-  choices.push(choice('Edit', 'Edit group name and icon…', 'pen'))
+  choices.push(
+    choice('CopyReference', 'Copy group reference', 'copy', []),
+    choice('Edit', 'Edit group name and icon…', 'pen'),
+  )
 
   if (rows.length > 0) {
     choices.push(

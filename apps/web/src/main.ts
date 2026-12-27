@@ -17,6 +17,7 @@ import { applyTheme, loadPreferences } from './settings/preferences.ts'
 import { pageInView } from './settings/system-notifications.ts'
 import { applyWindow, systemDark, systemMotion } from './settings/window-appearance.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { keepRowFocus } from './workspace/row-focus.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
 import { openedSocketLayer } from './workspace/services/opened-socket.ts'
 import { workspaceRecoveryReports } from './workspace/services/workspace-recovery.ts'
@@ -68,6 +69,8 @@ if (container) {
     },
     { once: true },
   )
+
+  keepRowFocus(container)
 
   const http = Layer.effect(
     HttpClient.HttpClient,

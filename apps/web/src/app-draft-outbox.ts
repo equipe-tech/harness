@@ -16,6 +16,7 @@ import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
+import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
@@ -41,13 +42,47 @@ export const submissionOutbox = (
 const automatic = (outbox: ThreadDraft['outbox'] | undefined) =>
   outbox && outbox !== 'Manual' ? outbox : undefined
 
-export const disconnectedOutbox = (draft: ThreadDraft, workspace: WorkspaceResult) => {
+const disconnectedOutbox = (draft: ThreadDraft, workspace: WorkspaceResult) => {
   const current = automatic(draft.outbox)
 
   return current && (current.disconnected || isReconnecting(workspace))
     ? { ...current, disconnected: true }
     : undefined
 }
+
+const correctableThreadFailure = (error: ThreadDraft['error']) =>
+  isCheckoutFailure(error) || error === 'InvalidAccount' || error === 'InvalidSettings'
+
+const rejectedOutbox = (
+  draft: ThreadDraft,
+  error: ThreadDraft['error'],
+  workspace: WorkspaceResult,
+): ThreadDraft['outbox'] => {
+  if (error === 'Unavailable') {
+    return disconnectedOutbox(draft, workspace) ?? draft.outbox
+  }
+
+  const { submission } = draft
+
+  return draft.outbox === 'Manual' &&
+    submission?.restored &&
+    submission.input.attachmentIds?.length &&
+    (draft.message.text.trim() === '' || correctableThreadFailure(error))
+    ? 'Manual'
+    : null
+}
+
+export const rejectedSubmission = (
+  draft: ThreadDraft,
+  error: ThreadDraft['error'],
+  workspace: WorkspaceResult,
+): ThreadDraft => ({
+  ...draft,
+  sending: false,
+  error,
+  continuedStop: null,
+  outbox: rejectedOutbox(draft, error, workspace),
+})
 
 const activeOutbox = (model: AppModel, id: ThreadId) => {
   const draft = model.drafts[id]

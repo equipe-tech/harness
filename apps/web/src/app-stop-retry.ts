@@ -6,12 +6,16 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
+import type { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
 export const submitDraft = (id: ThreadId) => () =>
   AppMessage.SubmittedDraft({ id, newInputId: InputId.make(crypto.randomUUID()) })
+
+export const enterDraft = (id: ThreadId, shown: typeof ShownRow.Type | null) => () =>
+  AppMessage.EnteredDraft({ id, newInputId: InputId.make(crypto.randomUUID()), shown })
 
 export const stopRetry = (
   thread: ThreadDetail,

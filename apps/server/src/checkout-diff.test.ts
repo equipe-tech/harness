@@ -1,12 +1,162 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { Effect, FileSystem } from 'effect'
+import { Effect, FileSystem, Stream } from 'effect'
 
-import { readCheckoutDiff } from './checkout-diff.ts'
+import { checkoutPatches, readCheckoutDiff } from './checkout-diff.ts'
 import { git } from './git-checkout.ts'
 import { commit, repository } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+
+test('keeps the tracked diff when the raw separator spans two chunks', async () => {
+  const stdout = Stream.make(
+    Buffer.from(':100644 100644 1234567 89abcde M\0a.txt\0'),
+    Buffer.from('\0diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n+new\n'),
+  )
+
+  expect(await checkoutPatches().tracked(Stream.toAsyncIterable(stdout))).toEqual({
+    total: 1,
+    files: [
+      {
+        path: 'a.txt',
+        state: 'Modified',
+        additions: 1,
+        deletions: 1,
+        patch: '@@ -1 +1 @@\n-old\n+new',
+      },
+    ],
+  })
+})
+
+test('keeps the counts and surrounding patches when a tracked file exceeds the Git output limit', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped()
+      const cwd = yield* repository(join(root, 'project'))
+      const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
+
+      yield* write('middle.txt', 'old\n')
+
+      yield* write('old name', 'one\ntwo\nthree\nfour\n')
+
+      yield* git(cwd, ['add', '.'])
+
+      yield* commit(cwd, 'files')
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+
+      yield* write('a.txt', 'first\n')
+
+      yield* write('middle.txt', 'abcde0123456789\n'.repeat(600_000))
+
+      yield* git(cwd, ['mv', 'old name', 'z.txt'])
+
+      yield* write('z.txt', 'one\ntwo\nthree\nfive\n')
+
+      yield* git(cwd, ['add', '.'])
+
+      const { files, total } = yield* readCheckoutDiff(cwd, 'origin', undefined)
+
+      expect(total).toBe(3)
+
+      expect(files).toEqual([
+        {
+          path: 'a.txt',
+          state: 'Added',
+          additions: 1,
+          deletions: 0,
+          patch: '@@ -0,0 +1 @@\n+first',
+        },
+        {
+          path: 'middle.txt',
+          state: 'Modified',
+          additions: 600_000,
+          deletions: 1,
+          patch: null,
+        },
+        {
+          path: 'z.txt',
+          previousPath: 'old name',
+          state: 'Renamed',
+          additions: 1,
+          deletions: 1,
+          patch: '@@ -1,4 +1,4 @@\n one\n two\n three\n-four\n+five',
+        },
+      ])
+    }),
+  ))
+
+test('counts a split oversized line and keeps the following lines and files in sync', async () => {
+  const stdout = Stream.make(
+    Buffer.from(
+      ':000000 100644 0000000 1234567 A\0a.txt\0:000000 100644 0000000 89abcde A\0z.txt\0\0',
+    ),
+    Buffer.from('diff --git a/a.txt b/a.txt\n@@ -0,0 +1,2 @@\n+'),
+    Buffer.from('x'.repeat(1_210_000)),
+    Buffer.from('\n+next\ndiff --git a/z.txt b/z.txt\n@@ -0,0 +1 @@\n+last\n'),
+  )
+
+  expect(await checkoutPatches().tracked(Stream.toAsyncIterable(stdout))).toEqual({
+    total: 2,
+    files: [
+      { path: 'a.txt', state: 'Added', additions: 2, deletions: 0, patch: null },
+      {
+        path: 'z.txt',
+        state: 'Added',
+        additions: 1,
+        deletions: 0,
+        patch: '@@ -0,0 +1 @@\n+last',
+      },
+    ],
+  })
+})
+
+test('skips patches that exceed the combined budget but keeps a later small patch', () =>
+  run(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* fs.makeTempDirectoryScoped()
+      const cwd = yield* repository(join(root, 'project'))
+      const line = '界'.repeat(350_000)
+
+      yield* fs.writeFileString(join(cwd, '0.txt'), 'x'.repeat(410_000))
+
+      for (let index = 1; index <= 9; index++) {
+        yield* fs.writeFileString(join(cwd, `${index}.txt`), `${line}\n`)
+      }
+
+      yield* fs.writeFileString(join(cwd, 'z.txt'), 'last\n')
+
+      yield* git(cwd, ['add', '.'])
+
+      yield* fs.writeFileString(join(cwd, 'draft.txt'), 'd'.repeat(250_000) + '\n')
+
+      const { files, total } = yield* readCheckoutDiff(cwd, 'origin', undefined)
+
+      expect(total).toBe(12)
+      expect(files[0]?.patch).toBeNull()
+      expect(files[5]?.patch?.length).toBe(350_015)
+
+      expect(files[6]).toEqual({
+        path: '6.txt',
+        state: 'Added',
+        additions: 1,
+        deletions: 0,
+        patch: null,
+      })
+
+      expect(files[10]?.patch).toBe('@@ -0,0 +1 @@\n+last')
+
+      expect(files[11]).toEqual({
+        path: 'draft.txt',
+        state: 'Added',
+        additions: 1,
+        deletions: 0,
+        patch: null,
+      })
+    }),
+  ))
 
 test('compares committed, local and untracked work with the default branch', () =>
   run(

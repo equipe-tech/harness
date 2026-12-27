@@ -29,7 +29,17 @@ import {
 
 const id = ThreadId.make('thread-saved')
 const file = ChipTarget.File({ path: 'src/app.ts' })
-const restored = { text: 'Open @src/app.ts', mentions: [{ start: 5, end: 16, target: file }] }
+const plan = ChipTarget.Thread({ thread: ThreadId.make('plan') })
+const ship = ChipTarget.Group({ group: 'ship' })
+
+const restored = {
+  text: 'Open @src/app.ts @Plan @Ship',
+  mentions: [
+    { start: 5, end: 16, target: file },
+    { start: 17, end: 22, target: plan },
+    { start: 23, end: 28, target: ship },
+  ],
+}
 
 const savedArgs = (story: ReturnType<typeof Story.start<typeof AppNoDeps>>) =>
   story.pending.flatMap(({ command }) => (command.name === SaveDraft.key ? [command.args] : []))
@@ -304,11 +314,13 @@ test('a matching echo clears only the restored form of a message sent with image
   const submitted = {
     id,
     inputId,
-    text: 'Open calibration.png@src/app.ts',
+    text: 'Open calibration.png@src/app.ts @Plan @Ship',
     attachmentIds: [imageAttachment.id],
     mentions: [
       { start: 5, end: 20, target: { _tag: 'Image' as const, attachmentId: imageAttachment.id } },
       { start: 20, end: 31, target: file },
+      { start: 32, end: 37, target: plan },
+      { start: 38, end: 43, target: ship },
     ],
   }
 

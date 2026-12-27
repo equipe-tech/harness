@@ -22,6 +22,26 @@ export const recorded = <S>(history: EditHistory<S>, before: S, kind: EditKind):
   return { undo: [...history.undo, before].slice(-depth), redo: [], typedAt }
 }
 
+export const fieldHistory = <S>() => {
+  let history: EditHistory<S> = emptyHistory
+
+  return {
+    clear: () => {
+      history = emptyHistory
+    },
+    record: (before: S, kind: EditKind) => {
+      history = recorded(history, before, kind)
+    },
+    travel: (step: typeof undone<S>, from: S) => {
+      const moved = step(history, from)
+
+      history = moved?.history ?? history
+
+      return moved?.state
+    },
+  }
+}
+
 type Step<S> = { readonly history: EditHistory<S>; readonly state: S }
 
 export const undone = <S>(history: EditHistory<S>, current: S): Step<S> | undefined => {

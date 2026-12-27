@@ -7,6 +7,7 @@ import {
   cellImageNames,
   clipExcerpt,
   inputExcerpt,
+  requestPreview,
   outcomeStatus,
 } from './event-text.ts'
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
@@ -133,14 +134,19 @@ const yieldedCells = (events: ReadonlyArray<ThreadEvent>) => {
 
 const queuedInputs = (events: ReadonlyArray<ThreadEvent>) => {
   const inputs = new Map<PendingInput['inputId'], PendingInput>()
+  const mentioned = new Map<number, PendingInput>()
 
   for (const event of events) {
     if (event._tag === 'InputQueued') {
       inputs.set(event.inputId, event)
+
+      if (event.mentions.length) {
+        mentioned.set(event.sequence, event)
+      }
     }
   }
 
-  return inputs
+  return { inputs, mentioned }
 }
 
 const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
@@ -158,7 +164,7 @@ const indexEvents = (events: ReadonlyArray<ThreadEvent>) => {
     return event.sequence
   }
 
-  return { calls, yielded: yieldedCells(events), inputs: queuedInputs(events), entrySequence }
+  return { calls, yielded: yieldedCells(events), ...queuedInputs(events), entrySequence }
 }
 
 type Sources = ReturnType<typeof indexEvents> & {
@@ -290,7 +296,7 @@ const eventExcerpts = (
   const preferred =
     sources.ownResults.size > 0 ? frequentRequests(events, sources.calls, from, until, added) : []
 
-  return { added, preferred }
+  return { added, preferred, mentioned: sources.mentioned }
 }
 
 const mergeExcerpts = (
@@ -345,6 +351,7 @@ const fitRequests = (
   requests: ReadonlyArray<SummaryExcerpt>,
   preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
   available: number,
+  mentioned: ReadonlyMap<number, PendingInput>,
 ) => {
   for (const limit of [Infinity, followingLimit, followingLimit / 2]) {
     const views = new Map<SummaryExcerpt, SummaryExcerpt>()
@@ -361,7 +368,7 @@ const fitRequests = (
       const view =
         direct || item.text.length <= limit
           ? item
-          : { ...item, text: clipExcerpt(item.text, limit).toWellFormed() }
+          : requestPreview(item, limit, mentioned.get(item.source))
 
       views.set(item, view)
 
@@ -445,7 +452,12 @@ export const compileSummary = ({
   readonly budget: number
   readonly fileOperations: FileOperations
 }) => {
-  const { added, preferred: groups } = eventExcerpts(events, from, until, fileOperations, answers)
+  const {
+    added,
+    preferred: groups,
+    mentioned,
+  } = eventExcerpts(events, from, until, fileOperations, answers)
+
   const preferred = new Map<SummaryExcerpt, SummaryExcerpt>()
 
   if (groups.length) {
@@ -461,7 +473,7 @@ export const compileSummary = ({
     let available = Math.min(budget / 4, room - (reserved ? lineCost(reserved) : 0))
 
     for (const group of groups) {
-      const selection = fitRequests(group, preferred, available)
+      const selection = fitRequests(group, preferred, available, mentioned)
 
       if (selection) {
         for (const [item, view] of selection.views) {

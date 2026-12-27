@@ -5,12 +5,12 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
-import { ChipEditor } from './ChipEditor.ts'
-import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
-import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { atlasCheckout, atlasChoices, newChatEditor, newChatProps } from './NewChat.test-utils.ts'
+import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const checkout = {
   ...atlasCheckout,
@@ -49,9 +49,7 @@ const missingCheckout = (saved: NewChatDraft, missing: RegExp, loaded = checkout
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', loaded)
-    .expectMount(
-      ChipEditor({ value: saved.message, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(saved.message, saved))
     .expect(HtmlLocator.role('combobox', { name: missing }))
     .toHaveAttribute('aria-invalid', 'true')
     .expect(send)
@@ -107,14 +105,7 @@ const openedBranches = (saved: NewChatDraft, remoteBases: ReadonlyArray<string>)
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', { ...checkout, remoteBases })
-    .expectMount(
-      ChipEditor({
-        value: saved.message,
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
-      }),
-    )
+    .expectMount(newChatEditor(saved.message, saved))
     .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
 
 const remoteOption = HtmlLocator.role('option', { name: /^Start from remote/ })
@@ -310,9 +301,7 @@ test('shows the live target and blocks Enter when only a different project has t
     .loaded('newChat', atlasChoices)
     .loaded('checkout', checkout)
     .loaded('workspace', { preview: false, threads: [member] })
-    .expectMount(
-      ChipEditor({ value: draft.message, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(draft.message, draft))
     .expect(Locator.text('Release reviews'))
     .toExist()
     .expect(send)

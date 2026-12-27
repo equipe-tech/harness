@@ -1,6 +1,8 @@
 import type { CheckoutChanges } from '@harness/contracts/pull-request'
 import { Effect } from 'effect'
 
+import { emptyTree } from './checkout-diff-source.ts'
+import type { GitRefs } from './checkout-refs.ts'
 import { branchHead, readGitRefs, readGitRemotes } from './checkout-refs.ts'
 import { readGit, readGitOutput } from './git-read.ts'
 
@@ -8,7 +10,9 @@ const listedFiles = 200
 
 type ChangedFile = CheckoutChanges['files'][number]
 
-export type CheckoutRead = CheckoutChanges & { readonly commit: string | null }
+export type CheckoutRead = CheckoutChanges & {
+  readonly commit: string | null
+}
 
 const changed = (path: string, staged: string): ChangedFile => ({
   path,
@@ -80,11 +84,6 @@ const countLines = (numstat: string) => {
   return { additions, deletions }
 }
 
-export const emptyTree = (cwd: string) =>
-  readGitOutput(cwd, ['hash-object', '-t', 'tree', '/dev/null']).pipe(
-    Effect.map((output) => output.trim()),
-  )
-
 const unsentCommits = (cwd: string, head: string, branch: string, remotes: ReadonlyArray<string>) =>
   readGitOutput(cwd, [
     'rev-list',
@@ -95,15 +94,19 @@ const unsentCommits = (cwd: string, head: string, branch: string, remotes: Reado
     '--remotes',
   ]).pipe(Effect.map((output) => Number(output.trim())))
 
-const publication = (cwd: string, branch: string | null, head: string | null) =>
+const publication = (
+  cwd: string,
+  branch: string | null,
+  head: string | null,
+  refs: GitRefs | undefined,
+) =>
   Effect.gen(function* () {
     const unpublished = { published: false, ahead: 0, behind: 0 }
 
-    if (branch === null || head === null) {
+    if (branch === null || head === null || refs === undefined) {
       return unpublished
     }
 
-    const refs = yield* readGitRefs(cwd)
     const remotes = yield* readGitRemotes(cwd)
 
     const { remoteRef, headBranch } = branchHead(branch, refs, remotes, () => undefined)
@@ -129,20 +132,22 @@ const publication = (cwd: string, branch: string | null, head: string | null) =>
     return { published: true, ahead, behind }
   })
 
-export const readCheckoutChanges = (cwd: string) =>
+export const readCheckoutSnapshot = (cwd: string) =>
   Effect.gen(function* () {
-    const status = parseStatus(
-      yield* readGitOutput(cwd, ['status', '--porcelain=v2', '--branch', '-z']),
-    )
-
-    const base = status.commit === null ? yield* emptyTree(cwd) : 'HEAD'
+    const output = yield* readGitOutput(cwd, ['status', '--porcelain=v2', '--branch', '-z'])
+    const status = parseStatus(output)
+    const base = status.commit ?? (yield* emptyTree(cwd))
     const numstat = yield* readGit(cwd, ['diff', '--numstat', '-z', base, '--'])
 
-    return {
+    const refs = status.branch && status.commit ? yield* readGitRefs(cwd) : undefined
+
+    const changes = {
       commit: status.commit,
       files: status.files.slice(0, listedFiles),
       total: status.files.length,
       ...countLines(numstat.stdout),
-      ...(yield* publication(cwd, status.branch, status.commit)),
+      ...(yield* publication(cwd, status.branch, status.commit, refs)),
     } satisfies CheckoutRead
+
+    return { changes, refs, base }
   }).pipe(Effect.orElseSucceed(() => null))

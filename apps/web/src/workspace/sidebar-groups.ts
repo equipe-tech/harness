@@ -35,6 +35,7 @@ export const GroupAction = Schema.Literals([
   ...GroupLifecycle.literals,
   'ArchiveCompleted',
   'New',
+  'CopyReference',
   'Edit',
   'Select',
   'Ungroup',
@@ -72,6 +73,8 @@ const GroupEditor = Schema.Union([
 
 export type GroupEditor = typeof GroupEditor.Type
 
+const GroupFailure = Schema.Union([WorkspaceError.fields.reason, Schema.Literal('CopyDenied')])
+
 const membershipFields = {
   project: GroupThreads.fields.project,
   expectedMemberships: SidebarSelection.fields.expectedMemberships,
@@ -94,6 +97,7 @@ export const sidebarGroupMessages = {
   EditedGroupTitle: { name: Schema.String },
   PickedGroupIcon: { icon: Schema.NullOr(ThreadGroupIcon) },
   SubmittedGroup: {},
+  FailedGroupCopy: {},
   ClosedGroupEditor: {},
   SettledGroupChange: {
     sequence: Schema.Natural,
@@ -107,7 +111,7 @@ export const sidebarGroupFields = {
   groupEditor: Schema.NullOr(GroupEditor),
   groupSequence: Schema.Natural,
   groupPending: Schema.Boolean,
-  groupError: Schema.NullOr(WorkspaceError.fields.reason),
+  groupError: Schema.NullOr(GroupFailure),
 }
 
 export const initialSidebarGroups = {

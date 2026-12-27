@@ -23,7 +23,13 @@ const thread = threadDetail({
   lastActivityAt: null,
 })
 
-const nothing = { files: AsyncResult.initial(), workers: [], skills: AsyncResult.initial() }
+const nothing = {
+  files: AsyncResult.initial(),
+  workers: [],
+  scope: undefined,
+  now: null,
+  skills: AsyncResult.initial(),
+}
 
 const typed = (query: string) => ({
   ...blankDraft,

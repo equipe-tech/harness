@@ -7,29 +7,31 @@ import { Command, Subscription } from 'effect/ui'
 import {
   activeComposer,
   editedDraft,
+  enteredDrawerRow,
   pickedMention,
+  placedMention,
   ranCommand,
   steppedPromptHistory,
 } from './app-composer.ts'
 import { AppDef, AppEvents } from './app-definition.ts'
 import {
   deliveryTarget,
-  disconnectedOutbox,
   outboxUpdates,
+  rejectedSubmission,
   retryOutbox,
   sendInput,
   submissionOutbox,
 } from './app-draft-outbox.ts'
 import { newChatDraftUpdates, saveChatDrafts, settledNewChatSave } from './app-new-chat-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
-import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
+import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -186,42 +188,10 @@ const confirmedDraft = (
     ? { ...blankDraft, continuedStop: draft.continuedStop, awaitingEcho }
     : { ...draft, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
 
-  return persistedDraft($, input.id, next)
+  return persistedDraft($, input.id, next).evolve({
+    pullRequests: (panel) => confirmedAgentDelivery(panel, input.id, input.inputId),
+  })
 }
-
-const correctableThreadFailure = (error: ThreadDraft['error']) =>
-  isCheckoutFailure(error) || error === 'InvalidAccount' || error === 'InvalidSettings'
-
-const rejectedOutbox = (
-  draft: ThreadDraft,
-  error: ThreadDraft['error'],
-  workspace: WorkspaceResult,
-): ThreadDraft['outbox'] => {
-  if (error === 'Unavailable') {
-    return disconnectedOutbox(draft, workspace) ?? draft.outbox
-  }
-
-  const { submission } = draft
-
-  return draft.outbox === 'Manual' &&
-    submission?.restored &&
-    submission.input.attachmentIds?.length &&
-    (draft.message.text.trim() === '' || correctableThreadFailure(error))
-    ? 'Manual'
-    : null
-}
-
-const rejectedSubmission = (
-  draft: ThreadDraft,
-  error: ThreadDraft['error'],
-  workspace: WorkspaceResult,
-): ThreadDraft => ({
-  ...draft,
-  sending: false,
-  error,
-  continuedStop: null,
-  outbox: rejectedOutbox(draft, error, workspace),
-})
 
 const retrying = ({ awaitingEcho }: ThreadDraft, inputId: InputId) =>
   awaitingEcho?.inputId === inputId && awaitingEcho.retry?.status === 'Retrying'
@@ -359,16 +329,43 @@ const rejectedDraft = AppDef.update(
   },
 )
 
+const savedMention = AppDef.update('PickedMention', ($, { id }) =>
+  $.combine(pickedMention, changedDraft($.model, id)),
+)
+
+const savedEnteredMention = AppDef.update('PickedMention', ($, { id }) =>
+  $.combine(placedMention, changedDraft($.model, id)),
+)
+
+const savedCommand = AppDef.update('RanCommand', ($, { id }) =>
+  $.combine(ranCommand, changedDraft($.model, id)),
+)
+
+const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }) => {
+  const entered = enteredDrawerRow($, id, shown)
+
+  if (entered === undefined) {
+    return submittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
+  }
+
+  if (entered === 'Wait') {
+    return $.model
+  }
+
+  return entered._tag === 'RanCommand'
+    ? savedCommand($, entered)
+    : entered._tag === 'PickedMention'
+      ? savedEnteredMention($, entered)
+      : $.model
+})
+
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
     $.combine(editedDraft, changedDraft($.model, id)),
   ),
-  PickedMention: AppDef.update('PickedMention', ($, { id }) =>
-    $.combine(pickedMention, changedDraft($.model, id)),
-  ),
-  RanCommand: AppDef.update('RanCommand', ($, { id }) =>
-    $.combine(ranCommand, changedDraft($.model, id)),
-  ),
+  PickedMention: savedMention,
+  RanCommand: savedCommand,
+  EnteredDraft: enteredDraft,
   SteppedPromptHistory: AppDef.update('SteppedPromptHistory', ($, { id }) =>
     $.combine(steppedPromptHistory, changedDraft($.model, id)),
   ),
@@ -457,6 +454,7 @@ export const savedDraftUpdates = {
       selected: (selected) => (selected === id ? null : selected),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,
       savingEditors: (count) => count + 1,
+      pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
       archiveNotice: (notice) => (notice?.id === id ? null : notice),

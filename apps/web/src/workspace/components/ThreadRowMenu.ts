@@ -8,28 +8,26 @@ import { icon } from '#components/Icon'
 import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { selectableThread } from '../sidebar-selection.ts'
-import type { ThreadAction, ThreadMenu } from '../thread-organization.ts'
+import type { ThreadAction, ThreadMenu, ThreadSubmenu } from '../thread-organization.ts'
 import { canMarkUnread, isArchived } from '../thread-summary.ts'
-import { choiceMenu } from './ChoiceMenu.ts'
+import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
 
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
   readonly menu: ThreadMenu | null
-  readonly archiveDisabled: boolean
   readonly picked: boolean
 }
 
 type ThreadRowMenuActions<M> = {
   readonly changedOpen: (open: boolean) => M
+  readonly changedSubmenu: (submenu: ThreadSubmenu, open: boolean) => M
   readonly picked: (action: ThreadAction) => M
   readonly toggle: M | undefined
   readonly archiveCompleted: M | undefined
   readonly groupAction: ((id: ThreadId, action: 'Move' | 'Remove') => M) | undefined
   readonly requestedLifecycle: ((id: ThreadId, action: LifecycleAction) => M) | undefined
   readonly groupingDisabled: boolean | undefined
-  readonly archived: ((id: ThreadId) => M) | false
-  readonly unarchived: ((id: ThreadId) => M) | false
   readonly deleted: ((id: ThreadId) => M) | false
 }
 
@@ -39,20 +37,20 @@ const copying = <M>(
 ): ReadonlyArray<Choice<M>> => [
   {
     value: 'CopyReference',
-    label: 'Copy thread reference',
+    label: 'Thread reference',
     icon: 'copy',
     message: picked('CopyReference'),
   },
   {
     value: 'CopyPath',
-    label: 'Copy path',
-    icon: 'copy',
+    label: 'Path',
+    icon: 'folder',
     message: picked('CopyPath'),
     disabled: (menu?.location ?? null) === null,
   },
   {
     value: 'CopyBranch',
-    label: 'Copy branch name',
+    label: 'Branch name',
     icon: 'branch',
     message: picked('CopyBranch'),
     disabled: (menu?.location?.branch ?? null) === null,
@@ -77,11 +75,11 @@ const pinning = <M>(
       ]
 }
 
-const organizing = <M>(
-  { thread, menu }: ThreadRowMenu,
+const naming = <M>(
+  { thread }: ThreadRowMenu,
   picked: ThreadRowMenuActions<M>['picked'],
 ): ReadonlyArray<Choice<M>> => [
-  ...copying(menu, picked),
+  ...pinning(thread, picked),
   { value: 'Rename', label: 'Rename thread', icon: 'pen', message: picked('Rename') },
   ...(canMarkUnread(thread)
     ? [
@@ -93,37 +91,56 @@ const organizing = <M>(
         },
       ]
     : []),
-  ...pinning(thread, picked),
-  { value: 'Reveal', label: 'Open in file manager', icon: 'folder', message: picked('Reveal') },
 ]
 
-const grouping = <M>(
+const nested = <M>(
+  { menu }: ThreadRowMenu,
+  { changedSubmenu }: ThreadRowMenuActions<M>,
+  submenu: ThreadSubmenu,
+  icon: Choice<M>['icon'],
+  choices: ReadonlyArray<Choice<M>>,
+): ReadonlyArray<Choice<M>> =>
+  choices.length < 2
+    ? choices
+    : [
+        {
+          value: submenu,
+          label: submenu,
+          ...(icon !== undefined && { icon }),
+          message: undefined,
+          submenu: {
+            open: menu?.submenu === submenu,
+            changed: (open) => changedSubmenu(submenu, open),
+            choices,
+          },
+        },
+      ]
+
+const selecting = <M>(
   { thread, picked }: ThreadRowMenu,
-  { toggle, groupAction, archiveCompleted, groupingDisabled = false }: ThreadRowMenuActions<M>,
+  { toggle, groupingDisabled = false }: ThreadRowMenuActions<M>,
+): ReadonlyArray<Choice<M>> =>
+  toggle === undefined || !selectableThread(thread)
+    ? []
+    : [
+        {
+          value: 'Select',
+          label: picked ? 'Deselect' : 'Select',
+          icon: 'circleCheck',
+          message: toggle,
+          disabled: groupingDisabled,
+        },
+      ]
+
+const grouping = <M>(
+  { thread }: ThreadRowMenu,
+  { groupAction, archiveCompleted, groupingDisabled = false }: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> => {
   if (!selectableThread(thread)) {
     return []
   }
 
   const choices: Array<Choice<M>> = []
-
-  if (archiveCompleted !== undefined) {
-    choices.push({
-      value: 'ArchiveCompleted',
-      label: 'Archive completed in group…',
-      icon: 'archive',
-      message: archiveCompleted,
-    })
-  }
-
-  if (toggle !== undefined) {
-    choices.push({
-      value: 'Select',
-      label: picked ? 'Deselect' : 'Select',
-      icon: 'circleCheck',
-      message: toggle,
-    })
-  }
 
   if (groupAction) {
     choices.push({
@@ -143,6 +160,15 @@ const grouping = <M>(
     }
   }
 
+  if (archiveCompleted !== undefined) {
+    choices.push({
+      value: 'ArchiveCompleted',
+      label: 'Archive completed in group…',
+      icon: 'archive',
+      message: archiveCompleted,
+    })
+  }
+
   return choices.map((choice) => ({ ...choice, disabled: groupingDisabled }))
 }
 
@@ -151,62 +177,50 @@ const lifecycle = <M>(
   { requestedLifecycle }: ThreadRowMenuActions<M>,
 ): ReadonlyArray<Choice<M>> =>
   requestedLifecycle && selectableThread(thread)
-    ? lifecycleChoices([thread], true).map((choice) => ({
-        ...choice,
-        message: requestedLifecycle(thread.id, choice.value),
-      }))
+    ? lifecycleChoices([thread], true)
+        .filter(({ value }) => value !== 'Complete' && value !== 'Reopen')
+        .map((choice) => ({ ...choice, message: requestedLifecycle(thread.id, choice.value) }))
     : []
 
 const removal = <M>(
-  { thread, archiveDisabled }: ThreadRowMenu,
-  actions: ThreadRowMenuActions<M>,
-): ReadonlyArray<Choice<M>> => {
-  const archived = isArchived(thread)
-  const change = archived ? actions.unarchived : actions.archived
-
-  return [
-    ...(change === false
-      ? []
-      : [
-          {
-            value: archived ? 'Unarchive' : 'Archive',
-            label: archived ? 'Unarchive' : 'Archive',
-            icon: archived ? ('unarchive' as const) : ('archive' as const),
-            message: change(thread.id),
-            disabled: archiveDisabled,
-          },
-        ]),
-    ...(actions.deleted === false
-      ? []
-      : [
-          {
-            value: 'Delete',
-            label: 'Delete',
-            icon: 'trash' as const,
-            message: actions.deleted(thread.id),
-            danger: true,
-          },
-        ]),
-  ]
-}
+  { thread }: ThreadRowMenu,
+  { deleted }: ThreadRowMenuActions<M>,
+): ReadonlyArray<Choice<M>> =>
+  deleted === false
+    ? []
+    : [
+        {
+          value: 'Delete',
+          label: 'Delete',
+          icon: 'trash',
+          message: deleted(thread.id),
+          danger: true,
+        },
+      ]
 
 export const threadRowMenu = <M>(
   h: Html.H<M>,
   row: ThreadRowMenu,
   actions: ThreadRowMenuActions<M>,
 ) => {
-  const choices = [
-    ...lifecycle(row, actions),
-    ...grouping(row, actions),
-    ...organizing(row, actions.picked),
-    ...removal(row, actions),
-  ]
+  const { thread, menu } = row
+  const { picked } = actions
 
-  const { thread } = row
+  const choices = choiceSections([
+    naming(row, picked),
+    lifecycle(row, actions),
+    [
+      ...selecting(row, actions),
+      ...nested(row, actions, 'Group', 'stack', grouping(row, actions)),
+      ...nested(row, actions, 'Copy', 'copy', copying(menu, picked)),
+      { value: 'Reveal', label: 'Open in file manager', icon: 'folder', message: picked('Reveal') },
+    ],
+    removal(row, actions),
+  ])
 
   return choiceMenu(h, {
     key: `thread-menu-${thread.id}`,
-    open: row.menu !== null,
+    open: menu !== null,
     label: `${thread.title} options`,
     title: 'Thread options',
     look: `row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,

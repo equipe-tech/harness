@@ -42,6 +42,20 @@ const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) =
   )
 })
 
+const changedThreadSubmenu = AppDef.update('ChangedThreadSubmenu', ($, { id, submenu, open }) =>
+  $.evolve({
+    threadMenu: (menu) => {
+      if (menu?.id !== id || (!open && menu.submenu !== submenu)) {
+        return menu
+      }
+
+      const { submenu: _, ...closed } = menu
+
+      return open ? { ...closed, submenu } : closed
+    },
+  }),
+)
+
 const loadedThreadLocation = AppDef.update('LoadedThreadLocation', ($, { id, opening, location }) =>
   $.evolve({
     threadMenu: (menu) =>
@@ -204,6 +218,7 @@ const submittedThreadTitle = AppDef.update('SubmittedThreadTitle', ($) => {
 
 export const threadOrganizationUpdates = {
   ChangedThreadMenu: changedThreadMenu,
+  ChangedThreadSubmenu: changedThreadSubmenu,
   LoadedThreadLocation: loadedThreadLocation,
   PickedThreadAction: pickedThreadAction,
   FailedThreadAction: AppDef.update('FailedThreadAction', ($, { failure }) =>

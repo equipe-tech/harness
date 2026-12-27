@@ -14,9 +14,10 @@ import { icon } from '#components/Icon'
 import { projectSourceDialog } from '../projects/components/ProjectSourceDialog.ts'
 import { folderMeta } from '../projects/folder-meta.ts'
 import { sourcesMenu } from '../projects/project-sources.ts'
-import { contextLabel } from './components/Composer.ts'
+import { contextLabel } from './components/ComposerContext.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
+import { branchLabel } from './new-chat-branch-label.ts'
 import {
   baseBranch,
   canNameWorktree,
@@ -108,10 +109,7 @@ export const projectMenu = (
         .children(
           combobox
             .trigger(h.button.class('selector').attr('type', 'button'))
-            .children(
-              ...contextLabel(h, 'folder', current?.name ?? 'Choose project'),
-              combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
-            ),
+            .children(...contextLabel(h, 'folder', current?.name ?? 'Choose project')),
           combobox.positioner(h.div.class('menu-positioner')).children(
             combobox.popup(h.div.class('menu menu-project')).children(
               h.div
@@ -174,58 +172,6 @@ export const projectMenu = (
           ),
         ),
   })
-}
-
-const missingLabel = (model: NewChatModel) => ({
-  label:
-    model.worktree === null
-      ? `Missing branch: ${model.base}`
-      : `Missing worktree: ${model.worktree}`,
-  detail: undefined,
-})
-
-const existingBranchPlace = (checkout: ProjectCheckout, branch: string) =>
-  checkout.current === branch ? 'current checkout' : 'worktree'
-
-const newWorktreeLabel = (
-  { branchName }: NewChatModel,
-  { base, fromRemote }: Extract<Checkout, { readonly _tag: 'NewWorktree' }>,
-) => {
-  if (branchName !== null) {
-    return { label: branchName, detail: 'new branch' }
-  }
-
-  return { label: base, detail: fromRemote === true ? 'remote worktree base' : 'worktree base' }
-}
-
-const branchLabel = (
-  checkout: ProjectCheckout,
-  model: NewChatModel,
-  choice: Checkout | undefined,
-) => {
-  if (choice === undefined) {
-    return missingLabel(model)
-  }
-
-  if (choice._tag === 'Worktree') {
-    const worktree = checkout.worktrees.find(({ path }) => path === choice.path)
-
-    const label = worktree ? (worktree.branch ?? worktree.name) : choice.path
-
-    return { label, detail: 'worktree' }
-  }
-
-  if (choice._tag === 'BranchWorktree') {
-    return { label: choice.branch, detail: existingBranchPlace(checkout, choice.branch) }
-  }
-
-  if (choice._tag === 'NewWorktree') {
-    return newWorktreeLabel(model, choice)
-  }
-
-  const label = choice._tag === 'Branch' ? choice.branch : (checkout.current ?? 'Current checkout')
-
-  return { label, detail: undefined }
 }
 
 export const offersBranches = (checkout: ProjectCheckout, choice: Checkout | undefined) =>
@@ -297,7 +243,7 @@ export const branchMenu = (
   const base = baseBranch(checkout, model)
   const naming = hasBranches && canNameWorktree(model)
   const placeholder = naming ? 'Search branches or name a new branch' : 'Search branches'
-  const { label, detail } = branchLabel(checkout, model, choice)
+  const { label, detail, shown, title } = branchLabel(checkout, model, choice)
   const modes = checkoutModes(checkout, choice, base)
 
   const exactName =
@@ -360,15 +306,12 @@ export const branchMenu = (
           .trigger(
             h.button.class('selector').attrs({
               type: 'button',
-              title: choice === undefined ? label : undefined,
+              title,
               'aria-label': `Choose branch: ${label}`,
               'aria-invalid': choice === undefined ? 'true' : undefined,
             }),
           )
-          .children(
-            ...contextLabel(h, 'branch', label, detail),
-            combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
-          ),
+          .children(...contextLabel(h, 'branch', shown, detail)),
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('menu menu-branch')).children(
             h.div
@@ -439,10 +382,7 @@ export const machineMenu = (h: H, data: NewChatData, model: NewChatModel) => {
       h.div.class('selector-menu').children(
         combobox
           .trigger(h.button.class('selector host-context').attr('type', 'button'))
-          .children(
-            ...contextLabel(h, 'screen', data.host),
-            combobox.icon(h.span.class('selector-chevron')).children(icon(h, 'chevronDown')),
-          ),
+          .children(...contextLabel(h, 'screen', data.host)),
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('menu menu-machine')).children(
             h.div
@@ -482,12 +422,16 @@ export const modelChoiceMenu = (
 ) => {
   const state = menuState(model, 'Model')
 
+  const { summary, meters } = modelSettings(data, chosen)
+
   return modelMenu(h, {
     key: 'model',
     models: data.models,
     accounts: data.accounts,
     chosen,
-    summary: modelSettings(data, chosen).summary,
+    summary,
+    quota: meters?.quota,
+    align: 'end',
     open: state.open && !model.sending,
     search: state.search,
     disabled: model.sending,

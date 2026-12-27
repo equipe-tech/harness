@@ -1,7 +1,8 @@
 import type { GroupThreads } from '@harness/contracts/coordination'
+import { groupReference } from '@harness/contracts/mention'
 import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Subscription } from 'effect/ui'
+import { Command, Component, Subscription } from 'effect/ui'
 
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import { startedChat } from './app-composer.ts'
@@ -24,6 +25,7 @@ import {
 } from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
+import { CopyText } from './workspace/thread-organization.ts'
 import { isLifecycleHidden } from './workspace/thread-summary.ts'
 import { currentWorkspace } from './workspace/workspace-connection.ts'
 
@@ -182,6 +184,29 @@ const groupTarget = (
   return { project, members, original, selection }
 }
 
+const startGroupChat = (
+  $: Update,
+  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
+  project: string,
+  group: string,
+) =>
+  currentGroup(workspace.threads, project, group)
+    ? $.combine(
+        ($) => $.evolve({ ...startPanel, selection: null }),
+        ($) => startedChat($, AppMessage.StartedChat({ project, group })),
+      )
+    : $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
+
+const copyGroupReference = ($: Update, group: string) =>
+  $.evolve(closePanel).run(
+    CopyText.make({ text: groupReference(group) }).pipe(
+      Command.match({
+        onSuccess: () => Component.noop,
+        onFailure: () => AppMessage.FailedGroupCopy(),
+      }),
+    ),
+  )
+
 const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
   const workspace = visibleWorkspace($)
 
@@ -199,12 +224,9 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
 
   switch (pick.action) {
     case 'New':
-      return currentGroup(workspace.threads, project, original.id)
-        ? $.combine(
-            ($) => $.evolve({ ...startPanel, selection: null }),
-            ($) => startedChat($, AppMessage.StartedChat({ project, group: original.id })),
-          )
-        : $.evolve({ ...startPanel, groupError: 'InvalidSettings' })
+      return startGroupChat($, workspace, project, original.id)
+    case 'CopyReference':
+      return copyGroupReference($, original.id)
     case 'Edit':
       return $.evolve({
         ...startPanel,
@@ -237,7 +259,7 @@ const applySelectionAction = (
   $: Update,
   workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
   selection: SidebarSelection,
-  action: Exclude<GroupAction, 'New' | 'Edit' | 'Ungroup'>,
+  action: Exclude<GroupAction, 'New' | 'CopyReference' | 'Edit' | 'Ungroup'>,
 ) => {
   if (groupLifecycle(action)) {
     const ids = selection.expectedMemberships.map(({ thread }) => thread)
@@ -347,6 +369,7 @@ export const sidebarGroupUpdates = {
 
     return request ? submitGroup($, request) : $.model
   }),
+  FailedGroupCopy: AppDef.update('FailedGroupCopy', ($) => $.evolve({ groupError: 'CopyDenied' })),
   ClosedGroupEditor: AppDef.update('ClosedGroupEditor', ($) => $.evolve(closePanel)),
   SettledGroupChange: AppDef.update('SettledGroupChange', ($, { sequence, error }) => {
     if (!$.model.groupPending || $.model.groupSequence !== sequence) {

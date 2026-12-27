@@ -15,7 +15,11 @@ import { HttpClient, HttpClientResponse, HttpServerRequest, HttpServerResponse }
 import type { Rpc, RpcMessage } from 'effect/rpc'
 import { RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc'
 
-const watchedThread = Schema.decodeUnknownSync(Schema.Struct({ id: ThreadId }))
+import type { PullRequestWatch } from './workspace/services/PullRequestWatch.ts'
+
+const watchedThread = Schema.decodeUnknownSync(
+  Schema.Struct({ id: ThreadId, watchDiff: Schema.optionalKey(Schema.Boolean) }),
+)
 
 const watchedLog = Schema.decodeUnknownSync(WatchBackgroundLog.payloadSchema)
 
@@ -57,7 +61,11 @@ export const requestProtocol = (
 export const workspaceProtocol = (
   workspace: Stream.Stream<Workspace, WorkspaceError>,
   thread: (id: ThreadId) => Stream.Stream<ThreadDetail | ThreadFrame | ThreadPart, WorkspaceError>,
-  background?: BackgroundStreams,
+  background: BackgroundStreams = { commands: () => Stream.succeed([]), log: () => Stream.empty },
+  pulls: Pick<PullRequestWatch['Service'], 'badges' | 'environment'> = {
+    badges: Stream.empty,
+    environment: () => Stream.empty,
+  },
 ) =>
   requestProtocol((request, write) => {
     const send = <A>(frames: Stream.Stream<A, WorkspaceError>) =>
@@ -84,12 +92,19 @@ export const workspaceProtocol = (
             ),
           ),
         )
+      case 'WatchPullRequestStatuses':
+        return send(pulls.badges)
+      case 'WatchThreadEnvironment': {
+        const { id, watchDiff } = watchedThread(request.payload)
+
+        return send(pulls.environment(id, watchDiff))
+      }
       case 'WatchBackgroundCommands':
-        return send(background?.commands(watchedThread(request.payload).id) ?? Stream.succeed([]))
+        return send(background.commands(watchedThread(request.payload).id))
       case 'WatchBackgroundLog': {
         const { id, commandId } = watchedLog(request.payload)
 
-        return send(background?.log(id, commandId) ?? Stream.empty)
+        return send(background.log(id, commandId))
       }
       default:
         return Effect.void
