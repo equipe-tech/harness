@@ -8,7 +8,7 @@ import { buttonClass } from '#components/Button'
 import { inputClass } from '#components/Input'
 import { ReturnFocus } from '#components/ReturnFocus'
 
-import { BackgroundWatch } from '../services/WorkspaceClient.ts'
+import { BackgroundWatch } from '../services/BackgroundWatch.ts'
 import { activityAge } from '../thread-summary.ts'
 import { ClippedContent } from './ClippedContent.ts'
 import { CopyButton } from './CopyButton.ts'

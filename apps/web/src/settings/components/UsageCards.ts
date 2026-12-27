@@ -21,7 +21,7 @@ const paceSummary = ({ pace }: Pick<Reading, 'pace'>) =>
   pace &&
   (pace.status === 'Limit reached' ? pace.status : `${pace.status} · ${pace.target}% target`)
 
-const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
+export const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
   const { percent, pace } = reading
   const hint = paceHint(reading)
 
@@ -163,73 +163,4 @@ export const usageList = <M>(
           .children(reorderStatus(list.announcement, cards)),
       ),
   })
-}
-
-const compactOverflow = (index: number) => (index >= 2 ? '' : undefined)
-
-export const usageSummary = <M>(h: Html.H<M>, { cards, selected }: UsageCards) => {
-  const pins = cards.flatMap((card) =>
-    card.windows
-      .filter(({ id }) => selected.includes(id))
-      .map((window) => ({
-        ...window,
-        card,
-        description: `${card.heading} · ${window.name} · ${window.value}`,
-      })),
-  )
-
-  if (pins.length === 0) {
-    return {
-      label: 'Usage',
-      content: [icon(h, 'history'), h.span.class('shortcut-label').children('Usage')],
-    }
-  }
-
-  const shown = pins.length > 4 ? pins.slice(0, 3) : pins
-
-  const accounts = Map.groupBy(
-    shown.map((pin, index) => ({ ...pin, index })),
-    ({ card }) => card,
-  )
-
-  return {
-    label: `Usage: ${pins.map(({ description }) => description).join(', ')}`,
-    content: h.span.class('usage-summary').children(
-      [...accounts].map(([card, readings]) =>
-        h.span
-          .key(card.id)
-          .class('usage-account')
-          .attr('data-overflow', compactOverflow(readings[0]?.index ?? 0))
-          .children(
-            h.span
-              .class('usage-source')
-              .children(providerIcon(h, card.provider), card.number ?? false),
-            readings.map((pin) =>
-              h.span
-                .key(pin.id)
-                .class('usage-slot')
-                .attr('data-overflow', compactOverflow(pin.index))
-                .attr('title', [pin.description, paceSummary(pin)].filter(Boolean).join(' · '))
-                .children(
-                  h.span
-                    .class('usage-reading')
-                    .children(
-                      quotaBar(h, pin.percent, pin.description),
-                      h.span
-                        .class('usage-value')
-                        .children(
-                          `${pin.percent}%`,
-                          h.span.class('usage-period').children(` ${pin.short}`),
-                        ),
-                    ),
-                ),
-            ),
-          ),
-      ),
-      pins.length > 2 &&
-        h.span.class('usage-overflow usage-compact-count').children(`+${pins.length - 2}`),
-      shown.length < pins.length &&
-        h.span.class('usage-overflow usage-wide-count').children(`+${pins.length - shown.length}`),
-    ),
-  }
 }

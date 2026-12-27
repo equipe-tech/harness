@@ -64,6 +64,7 @@ import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
 import { appSubscriptions } from './app-subscriptions.ts'
+import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from './app-terminals.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
@@ -101,6 +102,7 @@ import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
+import { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
@@ -337,6 +339,7 @@ export const AppNoDeps = AppDef.make({
     ...pullRequestActionUpdates,
     ...pullRequestAgentUpdates,
     ...pullRequestPageUpdates,
+    ...terminalUpdates,
     RetriedCommands: ($) => $.evolve({ commandAttempt: (attempt) => attempt + 1 }),
     OpenedCommand: ($, { target }) =>
       $.evolve({
@@ -449,6 +452,9 @@ export const App = AppNoDeps.pipe(
       ChangeThreadGroup.layer,
       PlaceThreads.layer,
       DeleteBackgroundCommand.layer,
+      OpenTerminal.layer,
+      CloseTerminal.layer,
+      RestartTerminal.layer,
       GetInboxPreviews.layer,
       GetNewChat.layer,
       GetPullRequestDetail.layer,
@@ -474,6 +480,10 @@ export const App = AppNoDeps.pipe(
       ...threadOrganizationLayers,
       ...pullRequestLayers,
       settingsLayer,
-    ).pipe(Layer.provideMerge(WorkspaceClient.layer), Layer.provideMerge(Toaster.layer)),
+    ).pipe(
+      Layer.provideMerge(TerminalInput.layer),
+      Layer.provideMerge(WorkspaceClient.layer),
+      Layer.provideMerge(Toaster.layer),
+    ),
   ),
 )

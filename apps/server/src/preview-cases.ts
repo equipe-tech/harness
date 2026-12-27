@@ -184,6 +184,31 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
     .say('The total now rounds once, after tax.')
     .end()
 
+  const narrating = record('narrating', now - 95_000)
+    .input(request)
+    .after(2)
+    .say('I will trace where the invoice total rounds, then fix the job.')
+    .call('search', { pattern: 'round(' })
+    .after(2)
+    .finish()
+    .call('read', { path: 'src/billing/invoices.ts' })
+    .after(1)
+    .finish()
+    .after(2)
+    .say('The API rounds each line. I will move the rounding to the total.')
+    .call('apply_patch', { input: patch })
+    .after(1)
+    .finish()
+    .call('exec_command', { cmd: 'bun test ./src/billing' })
+    .after(12)
+    .finish(exited(1))
+    .after(2)
+    .say('One test still expects the old rounding. I will update it.')
+    .call('read', { path: 'src/billing/invoices.test.ts' })
+    .after(1)
+    .finish()
+    .call('exec_command', { cmd: 'bun test ./src/billing' })
+
   const codeMode = record('code-mode', now - 40 * minute)
     .input(request)
     .after(2)
@@ -374,6 +399,13 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       title: 'GitHub references',
       status: 'Done',
       events: references.events,
+    },
+    {
+      id: 'case-narrating',
+      title: 'Narrating a live run',
+      status: 'Running',
+      events: narrating.events,
+      detail: { runId: narrating.runId, runStartedAt: now - 95_000 },
     },
     { id: 'case-narrated', title: 'Narrated mid-run', status: 'Done', events: narrated.events },
     { id: 'case-code-mode', title: 'Code mode cell', status: 'Done', events: codeMode.events },

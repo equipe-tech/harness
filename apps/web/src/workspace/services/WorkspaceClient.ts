@@ -1,4 +1,3 @@
-import type { CommandLog, CommandSummary } from '@harness/contracts/background-command'
 import type { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -27,7 +26,9 @@ import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { latestFirst } from '../thread-summary.ts'
+import { BackgroundWatch } from './BackgroundWatch.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
+import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
   joinThreadParts,
@@ -281,16 +282,6 @@ export class WorkspaceWatch extends Context.Service<
   Stream.Stream<typeof WatchedWorkspace.Type, WorkspaceError>
 >()('web/WorkspaceWatch') {}
 
-export class BackgroundWatch extends Context.Service<
-  BackgroundWatch,
-  {
-    readonly commands: (
-      id: ThreadId,
-    ) => Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError>
-    readonly log: (id: ThreadId, commandId: number) => Stream.Stream<CommandLog, WorkspaceError>
-  }
->()('web/BackgroundWatch') {}
-
 export class AccountSignInStream extends Context.Service<
   AccountSignInStream,
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
@@ -479,6 +470,17 @@ export const workspaceWatches = (
     }),
     conversationWatches(open),
     pullRequestWatch(open),
+    Layer.succeed(TerminalWatch, {
+      list: (id) =>
+        open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(
+          Stream.retry(watchRetry),
+        ),
+      screen: (target, interrupted) =>
+        open((client, headers) => client.WatchTerminal(target, { headers })).pipe(
+          Stream.tapError(() => interrupted),
+          Stream.retry(watchRetry),
+        ),
+    }),
     Layer.succeed(AccountSignInStream, (provider) =>
       open((client, headers) => client.AddAccount({ provider }, { headers })),
     ),

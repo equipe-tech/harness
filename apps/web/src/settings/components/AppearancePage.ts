@@ -71,7 +71,6 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   ChangedWidthMenu: { open: Schema.Boolean },
   PickedChatWidth: { chatWidth: ChatWidth },
   PickedComposerStyle: { composerStyle: ComposerStyle },
-  ChangedWorkDisplayMenu: { open: Schema.Boolean },
   PickedWorkDisplay: { workDisplay: WorkDisplay },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
@@ -91,7 +90,6 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
 
 const AppearancePageModel = Schema.Struct({
   widthMenu: Schema.Boolean,
-  workDisplayMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
   operation: WallpaperOperation,
   failure: Schema.NullOr(BackgroundImageFailure),
@@ -210,7 +208,6 @@ export const AppearancePageNoDeps = Html.component({
 }).make({
   init: () => ({
     widthMenu: false,
-    workDisplayMenu: false,
     effectMenu: false,
     operation: 'Idle',
     failure: null,
@@ -231,9 +228,8 @@ export const AppearancePageNoDeps = Html.component({
           preferences: { ...$.props.preferences, composerStyle },
         }),
       ),
-    ChangedWorkDisplayMenu: ($, { open }) => $.evolve({ workDisplayMenu: open }),
     PickedWorkDisplay: ($, { workDisplay }) =>
-      $.evolve({ workDisplayMenu: false }).emit(
+      $.emit(
         AppearancePageEvents.RequestedPreferences({
           preferences: { ...$.props.preferences, workDisplay },
         }),
@@ -330,10 +326,9 @@ export const AppearancePageNoDeps = Html.component({
               composerStyles(h, preferences.composerStyle),
             ),
         ),
-        workDisplaySection(h, preferences.workDisplay, model.workDisplayMenu, {
-          picked: (workDisplay) => AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
-          changedOpen: (open) => AppearancePageMessage.ChangedWorkDisplayMenu({ open }),
-        }),
+        workDisplaySection(h, preferences.workDisplay, (workDisplay) =>
+          AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
+        ),
         h.section
           .class('settings-section')
           .attr('aria-labelledby', 'settings-background')

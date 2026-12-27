@@ -29,7 +29,7 @@ import { HistoryWindow } from './HistoryWindow.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
-import { runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import { RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -456,8 +456,9 @@ export const conversation = <M>(
 
   return RunFolds(h, {
     key: thread.id,
-    view: ({ folds: { choices } }) => {
-      const pages = conversationPages(thread, workDisplay, choices)
+    view: ({ folds: { choices, limit } }) => {
+      const pages = conversationPages(thread, workDisplay, choices, limit)
+      const through = shownFolds(pages).folds?.at(-1)?.through ?? 0
 
       const content = contentView(
         h,
@@ -486,7 +487,10 @@ export const conversation = <M>(
         .attr('aria-label', label)
         .attr('tabindex', '0')
         .onMount(followSelection(thread, pages, retained, pending))
-        .children(WorkViews(h, { key: thread.id, view: () => blocks }))
+        .children(
+          WorkViews(h, { key: thread.id, view: () => blocks }),
+          RunFoldPause(h, { key: `fold-pause-${thread.id}`, props: { through } }),
+        )
     },
   })
 }

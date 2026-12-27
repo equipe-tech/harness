@@ -12,6 +12,7 @@ import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { groupingAvailable } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
@@ -115,8 +116,9 @@ type Previews = AsyncResult.AsyncResult<ReadonlyArray<ThreadAlertPreview>, Works
 const settingsArea = (workspace: WorkspaceResult, state: AppModel) =>
   AsyncResult.isSuccess(workspace) ? state.settings : null
 
-const updatePill = (h: H, { desktopUpdate }: AppModel) =>
+const updateIndicator = (h: H, { desktopUpdate }: AppModel) =>
   desktopUpdate !== null &&
+  updatePill(desktopUpdate) !== null &&
   UpdatePill(h, {
     props: { update: desktopUpdate },
     onEmit: { Requested: ({ action }) => AppMessage.RequestedDesktopUpdate({ action }) },
@@ -157,7 +159,7 @@ export const navigation = (
     },
     workspace.value.preview ? previewActions : groupActions(workspace, state),
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
-    updatePill(h, state),
+    updateIndicator(h, state),
     sidebarGroups(h, state, shown),
   )
 }

@@ -35,6 +35,7 @@
     "./thread-watch": "./src/thread-watch.ts",
     "./timeline-patch": "./src/timeline-patch.ts",
     "./turn-item": "./src/turn-item.ts",
+    "./user-terminal": "./src/user-terminal.ts",
     "./worker-limit": "./src/worker-limit.ts",
     "./worker-profile": "./src/worker-profile.ts",
     "./worker-role": "./src/worker-role.ts",

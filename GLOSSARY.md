@@ -28,6 +28,10 @@ _Avoid_: Function, action, command
 A shell command that a thread can read from or send input to across tool calls and runs.
 _Avoid_: Provider session, cell
 
+**Terminal**:
+An interactive shell that the user opens in the working directory of a thread, apart from the tools of the agent.
+_Avoid_: Console, command session
+
 **Code mode**:
 The way a model works through scripts: it sends JavaScript to the `exec` tool, and the script calls other tools.
 _Avoid_: Code interpreter, sandbox

@@ -1,4 +1,4 @@
-# ADR-0124: Place threads by dragging them
+# ADR-0125: Place threads by dragging them
 
 **Date:** 2026-12-27
 

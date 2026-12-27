@@ -1,8 +1,10 @@
-import { constants, userInfo } from 'node:os'
+import { constants } from 'node:os'
 import { basename, delimiter, resolve } from 'node:path'
 
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import { Result } from 'effect'
+
+import { userShell } from './user-shell.ts'
 
 type CommandLaunch = {
   readonly cmd: string
@@ -27,14 +29,6 @@ type Capture = {
   readonly drained: Promise<void>
   readonly write: (text: string) => Promise<void | ToolFailure>
   readonly close: () => Promise<void>
-}
-
-const userShell = (env: NodeJS.ProcessEnv) => {
-  try {
-    return env.SHELL || userInfo().shell || undefined
-  } catch {
-    return undefined
-  }
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", String.raw`'\''`)}'`

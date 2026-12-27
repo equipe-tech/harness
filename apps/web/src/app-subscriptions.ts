@@ -20,6 +20,7 @@ import type { AppScope } from './app-sheet.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { terminalSubscriptions } from './app-terminals.ts'
 import { archiveSubscriptions } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
@@ -91,6 +92,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ),
   commandSubscription(commandThread({ model, props, queries }), model.commandAttempt),
   ...pullRequestSubscriptions({ model, props, queries }),
+  ...terminalSubscriptions({ model, props, queries }),
   HtmlSubscription.onWindow('focus', AppMessage.ChangedWindowFocus({ focused: true })),
   HtmlSubscription.onWindow('blur', AppMessage.ChangedWindowFocus({ focused: false })),
   HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
