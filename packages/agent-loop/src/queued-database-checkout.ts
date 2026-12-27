@@ -25,7 +25,9 @@ export const makeQueuedCheckout = <Worker, Member extends object, A>(
     worker: Worker,
     members: ReadonlyArray<Member>,
   ) => Effect.Effect<Replies<Member, A>, SqlError>,
+  { writer = false }: { readonly writer?: boolean } = {},
 ) => {
+  const acquire = writer ? Effect.interruptible(lease) : lease
   const collecting = new Map<string, Checkout<Member, A>>()
 
   const close = (queue: string, group: Group<Member>) => {
@@ -63,10 +65,14 @@ export const makeQueuedCheckout = <Worker, Member extends object, A>(
     const group: Group<Member> = { waiting: new Map([[key, member]]), dispatched: false }
 
     const work = Effect.scoped(
-      Effect.flatMap(lease, (worker) => Effect.uninterruptible(send(queue, group, worker))),
+      Effect.flatMap(acquire, (worker) => Effect.uninterruptible(send(queue, group, worker))),
     ).pipe(Effect.ensuring(Effect.sync(() => close(queue, group))))
 
-    const fiber = yield* Effect.forkIn(work, scope, { startImmediately: true })
+    const fiber = yield* Effect.forkIn(work, scope, {
+      startImmediately: true,
+      uninterruptible: writer,
+    })
+
     const current = { group, fiber }
 
     if (!group.dispatched && !fiber.pollUnsafe()) {
