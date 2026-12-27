@@ -197,6 +197,54 @@ test('sends the latest text on Enter when an edit closed the drawer that was dra
     .expectExact(SaveDraft)
 })
 
+test('keeps the draft when the row that was drawn is gone and no other is left', () => {
+  const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
+
+  const kept = story()
+    .loaded('workspace', { ...workspace, threads: [own] })
+    .send(typing('Read @rele'))
+    .loaded('files', [])
+    .send(pressed({ trigger, row: 'thread:plan' }))
+    .expectNone()
+
+  expect(kept.model.drafts[id]?.message.text).toBe('Read @rele')
+})
+
+test('applies the row that Enter found while the settled files order the rows another way', () => {
+  const ordered = { ...release, title: 'Order the shipping' }
+
+  const picked = story()
+    .loaded('workspace', { ...workspace, threads: [own, ordered, audit] })
+    .send(typing('Read @shippin'))
+    .keepPending('files')
+    .send(typing('Read @shipping'))
+    .loaded('files', [])
+    .send(
+      pressed({
+        trigger: Trigger.Open({ character: '@', start: 5, query: 'shippin', active: null }),
+        row: 'group:ship',
+      }),
+    )
+
+  expect(picked.model.drafts[id]?.message.mentions).toMatchObject([
+    { target: { _tag: 'Group', group: 'ship' } },
+  ])
+})
+
+test('runs no command that replaced a mention before its drawer was drawn', () => {
+  const trigger = Trigger.Open({ character: '@', start: 0, query: 'model', active: null })
+
+  const kept = story()
+    .send(typing('@model'))
+    .keepPending('files')
+    .send(typing('/model'))
+    .keepPending('skills')
+    .send(pressed({ trigger, row: null }))
+    .expectNone()
+
+  expect([kept.model.drafts[id]?.message.text, kept.model.modelMenu]).toEqual(['/model', null])
+})
+
 test('leaves the row alone when another one took its place under the same query', () => {
   const trigger = Trigger.Open({ character: '@', start: 5, query: 'rele', active: null })
 

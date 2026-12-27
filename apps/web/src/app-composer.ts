@@ -208,21 +208,23 @@ export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id, trigger }) =
     : $.model,
 )
 
-export const pickedMention = AppDef.update('PickedMention', ($, choice) => {
-  const { id, label, target } = choice
-  const current = currentDrawer($, id)
+export const placedMention = AppDef.update('PickedMention', ($, { id, label, target }) => {
+  const draft = $.model.drafts[id]
 
-  if (!current || !hasDrawerChoice(current.drawer, choice)) {
+  if (draft?.trigger._tag !== 'Open') {
     return $.model
   }
 
-  const { draft, trigger } = current
-  const message = withTriggerChip(draft.message, trigger, { label, target })
+  const message = withTriggerChip(draft.message, draft.trigger, { label, target })
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, message, trigger: closedTrigger } }),
   })
 })
+
+export const pickedMention = AppDef.update('PickedMention', ($, choice) =>
+  hasDrawerChoice(currentDrawer($, choice.id)?.drawer, choice) ? placedMention($, choice) : $.model,
+)
 
 export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),

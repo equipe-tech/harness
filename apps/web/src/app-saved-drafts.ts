@@ -9,6 +9,7 @@ import {
   editedDraft,
   enteredDrawerRow,
   pickedMention,
+  placedMention,
   ranCommand,
   steppedPromptHistory,
 } from './app-composer.ts'
@@ -266,6 +267,10 @@ const savedMention = AppDef.update('PickedMention', ($, { id }) =>
   $.combine(pickedMention, changedDraft($.model, id)),
 )
 
+const savedEnteredMention = AppDef.update('PickedMention', ($, { id }) =>
+  $.combine(placedMention, changedDraft($.model, id)),
+)
+
 const savedCommand = AppDef.update('RanCommand', ($, { id }) =>
   $.combine(ranCommand, changedDraft($.model, id)),
 )
@@ -284,7 +289,7 @@ const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }
   return entered._tag === 'RanCommand'
     ? savedCommand($, entered)
     : entered._tag === 'PickedMention'
-      ? savedMention($, entered)
+      ? savedEnteredMention($, entered)
       : $.model
 })
 

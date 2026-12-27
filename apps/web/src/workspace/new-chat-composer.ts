@@ -42,17 +42,20 @@ export const ranCommand = NewChatDef.update('RanCommand', ($, choice) => {
       )
 })
 
-export const pickedMention = NewChatDef.update('PickedMention', ($, choice) => {
+const placedMention = NewChatDef.update('PickedMention', ($, { label, target }) => {
   const { trigger } = $.model
-  const { label, target } = choice
 
-  return trigger._tag !== 'Open' || !hasDrawerChoice(currentDrawer($), choice)
+  return trigger._tag !== 'Open'
     ? $.model
     : $.evolve({
         message: withTriggerChip($.model.message, trigger, { label, target }),
         trigger: closedTrigger,
       })
 })
+
+export const pickedMention = NewChatDef.update('PickedMention', ($, choice) =>
+  hasDrawerChoice(currentDrawer($), choice) ? placedMention($, choice) : $.model,
+)
 
 export const highlightedDrawerRow = NewChatDef.update(
   'HighlightedDrawerRow',
@@ -85,6 +88,6 @@ export const enteredChoice = ($: NewChatUpdate, shown: typeof ShownRow.Type | nu
   }
 
   return entered !== 'Wait' && entered._tag === 'PickedMention'
-    ? pickedMention($, entered)
+    ? placedMention($, entered)
     : $.model
 }

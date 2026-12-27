@@ -125,17 +125,32 @@ export const shownRow = <M>(drawer: Drawer<M> | undefined): typeof ShownRow.Type
     ? null
     : { trigger: drawer.trigger, row: drawer.rows[drawer.active]?.key ?? null }
 
-export const typedAhead = (shown: typeof ShownRow.Type | null, { start, query }: OpenTrigger) =>
-  shown?.trigger.start !== start || shown.trigger.query !== query
+export const typedAhead = (
+  shown: typeof ShownRow.Type | null,
+  { character, start, query }: OpenTrigger,
+) =>
+  shown?.trigger.character !== character ||
+  shown.trigger.start !== start ||
+  shown.trigger.query !== query
+
+const changedRow = <M>(
+  { trigger }: Drawer<M>,
+  shown: typeof ShownRow.Type | null,
+  row: DrawerRow<M> | undefined,
+) => Equal.equals(shown?.trigger, trigger) && shown?.row !== row?.key
 
 export const enteredRow = <M>(
   drawer: Drawer<M>,
   shown: typeof ShownRow.Type | null,
 ): M | 'Wait' | undefined => {
   const row = drawer.rows[drawer.active]
-  const replaced = Equal.equals(shown?.trigger, drawer.trigger) && shown?.row !== row?.key
+  const replaced = changedRow(drawer, shown, row)
 
-  return row === undefined || replaced ? (drawer.waits ? 'Wait' : undefined) : row.picked
+  if (row !== undefined && !replaced) {
+    return row.picked
+  }
+
+  return drawer.waits || (replaced && shown?.row !== null) ? 'Wait' : undefined
 }
 
 const steps = new Map([
