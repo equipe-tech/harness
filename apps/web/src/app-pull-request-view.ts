@@ -27,7 +27,13 @@ import { listsPullRequests, pullRequestCount } from './workspace/pull-request-li
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
-import { environmentOf, pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import {
+  environmentOf,
+  pullRequestKey,
+  pullRequestNotice,
+  shownPullRequest,
+} from './workspace/pull-request-state.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
 
@@ -77,11 +83,14 @@ const warning = (h: H, text: string) =>
 
 const progress = (h: H, text: string) => h.p.class('environment-note page-missing').children(text)
 
-const dockStatus = (h: H, notice: string | undefined) =>
-  h.div
+const dockStatus = (h: H, { thread: { id }, state }: PageScope) => {
+  const notice = pullRequestNotice(state.pullRequests, id, state.drafts[id] ?? blankDraft)
+
+  return h.div
     .key('notice')
     .attr('role', 'status')
     .children(notice && h.p.class('environment-note page-footer').children(notice))
+}
 
 const reviewedDiff = (id: ThreadId, { key, target, linked }: PageView) => ({
   key,
@@ -105,7 +114,7 @@ const diffSubject = (id: ThreadId, view: PageView | undefined) =>
       }
 
 const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
-  const { thread, base, state, queries, wide } = scope
+  const { thread, workspace, state, queries, wide } = scope
   const { files } = queries
   const { id } = thread
 
@@ -126,7 +135,7 @@ const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boo
       wide,
       split: wide && state.workerPanel.splitDiff,
       conversations: openConversationCounts(view?.detail?.activity ?? []),
-      live: base.live,
+      live: pullRequestView(workspace, thread, state).live,
       ...diffSubject(id, view),
     },
     diffActions,
@@ -150,9 +159,10 @@ const missingNote = ({ changes }: ThreadEnvironment) =>
 
 const missingBody = (
   h: H,
-  { base: view }: PageScope,
+  { thread, workspace, state }: PageScope,
   { base }: PageActions<typeof AppMessage.Type>,
 ) => {
+  const view = pullRequestView(workspace, thread, state)
   const environment = view.snapshot?.value ?? null
 
   if (view.snapshot?.status === 'Failed' && environment === null) {
@@ -199,11 +209,17 @@ const listBody = (
   shown: ShownPullRequest | undefined,
   actions: PageActions<typeof AppMessage.Type>,
 ) => {
-  const { base } = scope
-  const environment = base.snapshot?.value
+  const { workspace, thread, state } = scope
+  const environment = environmentOf(state.pullRequests, thread.id)?.value
 
   return environment
-    ? pullRequestList(h, base, environment, shown && pullRequestKey(shown.target), actions.base)
+    ? pullRequestList(
+        h,
+        pullRequestView(workspace, thread, state),
+        environment,
+        shown && pullRequestKey(shown.target),
+        actions.base,
+      )
     : missingBody(h, scope, actions)
 }
 
@@ -264,8 +280,7 @@ export const pullRequestTabs = (
   }
 
   const wide = state.workerPanel.maximized && !state.overlaidPanel
-  const base = pullRequestView(workspace, thread, state)
-  const scope: PageScope = { base, thread, state, queries, wide }
+  const scope: PageScope = { workspace, thread, state, queries, wide }
   const shown = shownPullRequest(state.pullRequests, id, state.pullRequestBadges[id]?.number)
   const view = shown && pageView(scope, shown)
   const actions = pageActions(id, project, workspace.value.preview)
@@ -283,7 +298,7 @@ export const pullRequestTabs = (
     bar: view && !listing ? barOf(h, view, changes, actions) : undefined,
     body: () => [
       changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody(),
-      (changes || (!listing && !view)) && dockStatus(h, base.notice),
+      (changes || (!listing && !view)) && dockStatus(h, scope),
     ],
   }
 }

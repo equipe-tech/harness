@@ -10,6 +10,8 @@ import type { ThreadDetail, WorkspaceError } from '@harness/contracts/workspace-
 import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
+import { pullRequestView } from './app-environment.ts'
+import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { clockTime } from './workspace/components/MessageTime.ts'
 import { pullRequestCount } from './workspace/pull-request-list.ts'
@@ -18,7 +20,6 @@ import type { PageView } from './workspace/pull-request-page-view.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
 import { environmentOf, pullRequestKey } from './workspace/pull-request-state.ts'
 import { pullRequestVerdict } from './workspace/pull-request-verdict.ts'
-import type { PullRequestView } from './workspace/pull-request-view.ts'
 
 type ActionError = WorkspaceError | PullRequestError
 
@@ -28,7 +29,7 @@ export type PageQueries = {
 }
 
 export type PageScope = {
-  readonly base: PullRequestView
+  readonly workspace: Extract<WorkspaceResult, { _tag: 'Success' }>
   readonly thread: ThreadDetail
   readonly state: AppModel
   readonly queries: PageQueries
@@ -105,8 +106,9 @@ const verdictOf = (
 }
 
 export const pageView = (scope: PageScope, shown: ShownPullRequest): PageView | undefined => {
-  const { base, thread, state, queries, wide } = scope
+  const { workspace, thread, state, queries, wide } = scope
   const { id } = thread
+  const base = pullRequestView(workspace, thread, state)
   const { page } = state.pullRequests
 
   const detail = detailFor(Option.getOrNull(AsyncResult.value(queries.detail)), shown.target, page)

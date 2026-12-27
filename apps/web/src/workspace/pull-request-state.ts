@@ -149,7 +149,11 @@ const deliveryText = (delivery: typeof AgentDelivery.Type, draft: ThreadDraft) =
   return draft.error === null ? undefined : 'Could not confirm delivery.'
 }
 
-const noticeText = ({ notice, deliveries }: PullRequestPanel, id: ThreadId, draft: ThreadDraft) => {
+export const pullRequestNotice = (
+  { notice, deliveries }: PullRequestPanel,
+  id: ThreadId,
+  draft: ThreadDraft,
+) => {
   const feedback = notice?.id === id ? notice.text : undefined
   const delivery = deliveries[id]
   const status = delivery && deliveryText(delivery, draft)
@@ -162,7 +166,7 @@ export const panelOf = (panel: PullRequestPanel, id: ThreadId, draft: ThreadDraf
   requests: panel.requests.filter((request) => request.id === id),
   menu: panel.menu?.id === id ? panel.menu.pullRequest : null,
   link: panel.links[id] ?? null,
-  notice: noticeText(panel, id, draft),
+  notice: pullRequestNotice(panel, id, draft),
 })
 
 export const pullRequestKey = ({ owner, name, number }: PullRequestTarget) =>
