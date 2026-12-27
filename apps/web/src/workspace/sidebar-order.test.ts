@@ -311,10 +311,10 @@ test('interleaves pins across groups and loose threads before any unpinned row i
   }
 
   expect(ids(sidebarOrder(grouped, threads))).toEqual([
-    'latest',
+    'old',
     'middle',
     'solo',
-    'old',
+    'latest',
     'loose',
     'member',
     'other',

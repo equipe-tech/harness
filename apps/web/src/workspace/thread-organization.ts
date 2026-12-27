@@ -32,35 +32,40 @@ export const ThreadMenu = Schema.Struct({
 
 export const ThreadActionFailure = Schema.Struct({
   id: ThreadId,
-  action: ThreadAction,
+  action: Schema.Literals([...ThreadAction.literals, 'Place']),
   reason: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
 export type ThreadActionFailure = typeof ThreadActionFailure.Type
+
+const copyFailure = 'Could not copy to the clipboard.'
+
+const failureText: Readonly<Record<ThreadActionFailure['action'], string>> = {
+  CopyReference: copyFailure,
+  CopyPath: copyFailure,
+  CopyBranch: copyFailure,
+  Reveal: 'Could not open the thread folder.',
+  MarkUnread: 'Could not mark the thread as unread.',
+  Pin: 'Could not pin the thread.',
+  Unpin: 'Could not unpin the thread.',
+  Rename: 'Could not change the thread.',
+  Place: 'Could not move the thread.',
+}
 
 export const threadActionFailureText = ({ action, reason }: ThreadActionFailure) => {
   if (reason === 'ReadOnly') {
     return 'This workspace is read-only.'
   }
 
-  switch (action) {
-    case 'CopyReference':
-    case 'CopyPath':
-    case 'CopyBranch':
-      return 'Could not copy to the clipboard.'
-    case 'Reveal':
-      return reason === 'NotFound'
-        ? 'The thread folder no longer exists.'
-        : 'Could not open the thread folder.'
-    case 'MarkUnread':
-      return 'Could not mark the thread as unread.'
-    case 'Pin':
-      return 'Could not pin the thread.'
-    case 'Unpin':
-      return 'Could not unpin the thread.'
-    default:
-      return 'Could not change the thread.'
+  if (action === 'Reveal' && reason === 'NotFound') {
+    return 'The thread folder no longer exists.'
   }
+
+  if (action === 'Place' && reason === 'InvalidSettings') {
+    return 'The list changed. Move the thread again.'
+  }
+
+  return failureText[action]
 }
 
 export type ThreadMenu = typeof ThreadMenu.Type

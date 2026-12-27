@@ -32,7 +32,7 @@ import { currentWorkspace } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
-const visibleWorkspace = ($: Update) => {
+export const visibleWorkspace = ($: Update) => {
   const workspace = currentWorkspace($.queries.workspace)
 
   if (!workspace) {
@@ -44,14 +44,17 @@ const visibleWorkspace = ($: Update) => {
   return liveSidebar(workspace.value, $.queries.thread, selected, $.model.threadChanges)
 }
 
-const locked = ({ groupPending, bulkThreads, lifecycleBatch }: AppModel) =>
+export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch }: AppModel) =>
   groupPending ||
   bulkPending(bulkThreads) ||
   bulkThreads?.phase === 'Review' ||
   lifecycleBatch?.phase === 'Pending'
 
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
-  currentWorkspace(workspace) !== undefined && !locked(model)
+  currentWorkspace(workspace) !== undefined && !groupingLocked(model)
+
+export const acceptsDrops = ({ groupEditor, view, search }: AppModel) =>
+  groupEditor === null && view === 'Threads' && search === null
 
 const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: AppScope) => {
   if (!AsyncResult.isSuccess(workspace)) {
@@ -77,7 +80,7 @@ const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, group
 const startPanel = { ...closePanel, lifecycleBatch: null }
 
 const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
-  if (locked($.model)) {
+  if (groupingLocked($.model)) {
     return $.model
   }
 
@@ -129,7 +132,7 @@ const chooseGroup = (
   selection: SidebarSelection,
   action: 'Move' | 'Create' | 'Remove',
 ) => {
-  if (locked($.model)) {
+  if (groupingLocked($.model)) {
     return $.model
   }
 
@@ -212,7 +215,7 @@ const copyGroupReference = ($: Update, group: string) =>
 const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
   const workspace = visibleWorkspace($)
 
-  if (!workspace || locked($.model)) {
+  if (!workspace || groupingLocked($.model)) {
     return $.evolve({ groupMenu: null, threadMenu: null })
   }
 
@@ -297,7 +300,7 @@ const applySelectionAction = (
 const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
   const workspace = visibleWorkspace($)
 
-  if (!workspace || locked($.model)) {
+  if (!workspace || groupingLocked($.model)) {
     return $.model
   }
 
@@ -316,7 +319,7 @@ export const sidebarGroupUpdates = {
   PickedRowGroup: AppDef.update('PickedRowGroup', ($, { id, action }) => {
     const workspace = visibleWorkspace($)
 
-    if (!workspace || locked($.model)) {
+    if (!workspace || groupingLocked($.model)) {
       return $.evolve({ threadMenu: null })
     }
 
@@ -335,7 +338,7 @@ export const sidebarGroupUpdates = {
     $.model.selection ? chooseGroup($, $.model.selection, action) : $.model,
   ),
   DroppedThreads: AppDef.update('DroppedThreads', ($, drop) => {
-    if ($.model.groupEditor || $.model.view !== 'Threads' || $.model.search !== null) {
+    if (!acceptsDrops($.model)) {
       return $.model
     }
 

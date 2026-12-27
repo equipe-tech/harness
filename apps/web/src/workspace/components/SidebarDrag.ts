@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount } from 'effect/ui'
@@ -12,6 +13,7 @@ const Row = Schema.Struct({
   id: ThreadId,
   project: Schema.String,
   group: Schema.NullOr(Schema.String),
+  pinned: Schema.Boolean,
 })
 
 const DragArgs = Schema.Struct({
@@ -23,7 +25,12 @@ type Rows = ReadonlyMap<string, typeof Row.Type>
 
 type Source = Omit<SidebarSelection, 'anchor'>
 
-export type SidebarDrop = Source & { readonly group: string | null }
+type Destination = {
+  readonly group?: string | null
+  readonly place?: { readonly anchor: ThreadId; readonly side: PlacementSide }
+}
+
+export type SidebarDrop = Source & Destination
 
 type Gesture = { readonly source: Source; readonly rows: Rows }
 
@@ -58,9 +65,7 @@ const destination = (element: HTMLElement, rows: Rows) => {
   const thread = element.dataset['dragThread']
 
   if (thread !== undefined) {
-    const member = rows.get(thread)
-
-    return member?.group ? member : undefined
+    return rows.get(thread)
   }
 
   const project = element.dataset['dropProject']
@@ -69,7 +74,41 @@ const destination = (element: HTMLElement, rows: Rows) => {
   return project && group !== '' ? { project, group } : undefined
 }
 
-const dropTarget = (root: HTMLElement, target: EventTarget | null, { rows, source }: Gesture) => {
+const threadDestination = (
+  { id, group, pinned }: typeof Row.Type,
+  { source, rows }: Gesture,
+  side: PlacementSide,
+): Destination | undefined => {
+  const threads = source.expectedMemberships.map(({ thread }) => thread)
+
+  if (threads.includes(id)) {
+    return undefined
+  }
+
+  if (threads.every((thread) => rows.get(thread)?.pinned === pinned)) {
+    return { place: { anchor: id, side }, ...(!pinned && { group }) }
+  }
+
+  return group === null ? undefined : { group }
+}
+
+const sideAt = (element: Element, pointer: number): PlacementSide => {
+  const { top, height } = element.getBoundingClientRect()
+
+  return pointer < top + height / 2 ? 'Above' : 'Below'
+}
+
+const changesThreads = ({ expectedMemberships }: Source, { place, group }: Destination) =>
+  place !== undefined || expectedMemberships.some((member) => member.group !== group)
+
+const dropTarget = (
+  root: HTMLElement,
+  target: EventTarget | null,
+  pointer: number,
+  gesture: Gesture,
+) => {
+  const { rows, source } = gesture
+
   const element = isElement(target)
     ? target.closest<HTMLElement>(`[data-drop-project], ${rowSelector}`)
     : null
@@ -80,14 +119,14 @@ const dropTarget = (root: HTMLElement, target: EventTarget | null, { rows, sourc
 
   const to = destination(element, rows)
 
-  if (
-    to?.project !== source.project ||
-    source.expectedMemberships.every(({ group }) => group === to.group)
-  ) {
+  if (to?.project !== source.project) {
     return undefined
   }
 
-  return { element, group: to.group }
+  const next =
+    'id' in to ? threadDestination(to, gesture, sideAt(element, pointer)) : { group: to.group }
+
+  return next && changesThreads(source, next) ? { element, pointer, to: next } : undefined
 }
 
 const carriesThreads = (transfer: DataTransfer | null) =>
@@ -95,7 +134,19 @@ const carriesThreads = (transfer: DataTransfer | null) =>
 
 type Target = ReturnType<typeof dropTarget>
 
-const sameTarget = (a: Target, b: Target) => a?.element === b?.element && a?.group === b?.group
+const sameDestination = (a: Destination | undefined, b: Destination | undefined) =>
+  a?.group === b?.group && a?.place?.side === b?.place?.side
+
+const sameTarget = (a: Target, b: Target) =>
+  a?.element === b?.element && sameDestination(a?.to, b?.to)
+
+const dropLook = ({ place, group }: Destination) => {
+  if (place) {
+    return place.side === 'Above' ? 'above' : 'below'
+  }
+
+  return group === null ? 'remove' : 'move'
+}
 
 const attachDrag = (
   root: HTMLElement,
@@ -119,7 +170,7 @@ const attachDrag = (
     hovered = next
 
     if (next) {
-      next.element.dataset['sidebarDrop'] = next.group === null ? 'remove' : 'move'
+      next.element.dataset['sidebarDrop'] = dropLook(next.to)
     }
   }
 
@@ -154,7 +205,10 @@ const attachDrag = (
 
     active = { source: active.source, rows }
 
-    if (hovered && dropTarget(root, hovered.element, active)?.group !== hovered.group) {
+    if (
+      hovered &&
+      !sameTarget(dropTarget(root, hovered.element, hovered.pointer, active), hovered)
+    ) {
       highlight()
     }
   }
@@ -201,7 +255,7 @@ const attachDrag = (
     const dropping = event.type === 'drop'
 
     const current = carriesThreads(dataTransfer)
-      ? dropTarget(root, event.target, active)
+      ? dropTarget(root, event.target, event.clientY, active)
       : undefined
 
     const target = dropping && !sameTarget(current, hovered) ? undefined : current
@@ -221,7 +275,7 @@ const attachDrag = (
     dataTransfer.dropEffect = 'move'
 
     if (dropping) {
-      submit({ ...source, group: target.group })
+      submit({ ...source, ...target.to })
     }
   }
 
@@ -273,17 +327,19 @@ const SidebarDrag = Mount.makeStream(
   'SidebarDrag',
   { args: DragArgs },
   (root: HTMLElement, initial, changes) =>
-    Stream.callback<SidebarDrop>((queue) =>
-      Effect.gen(function* () {
-        const drag = attachDrag(root, initial, (drop) => Queue.offerUnsafe(queue, drop))
+    typeof DragEvent === 'undefined'
+      ? Stream.empty
+      : Stream.callback<SidebarDrop>((queue) =>
+          Effect.gen(function* () {
+            const drag = attachDrag(root, initial, (drop) => Queue.offerUnsafe(queue, drop))
 
-        yield* Effect.addFinalizer(() => Effect.sync(drag.detach))
+            yield* Effect.addFinalizer(() => Effect.sync(drag.detach))
 
-        yield* Stream.runForEach(changes, (next) => Effect.sync(() => drag.receive(next))).pipe(
-          Effect.forkScoped,
-        )
-      }),
-    ),
+            yield* Stream.runForEach(changes, (next) => Effect.sync(() => drag.receive(next))).pipe(
+              Effect.forkScoped,
+            )
+          }),
+        ),
 )
 
 export const sidebarDrag = <M>(
@@ -295,7 +351,12 @@ export const sidebarDrag = <M>(
     rows: threads
       .values()
       .filter(selectableThread)
-      .map(({ id, project, group }) => ({ id, project, group: group?.id ?? null }))
+      .map(({ id, project, group, pinnedAt }) => ({
+        id,
+        project,
+        group: group?.id ?? null,
+        pinned: pinnedAt !== undefined,
+      }))
       .toArray(),
     selection,
   }).pipe(Mount.map(onDrop))

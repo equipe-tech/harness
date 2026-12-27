@@ -1,9 +1,11 @@
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { PlacementSide } from '@harness/contracts/thread-placement'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
+import { placedThreads, raisedThread } from './thread-arrangement.ts'
 import { canMarkUnread } from './thread-summary.ts'
 
 const UnreadResult = Schema.Struct({
@@ -48,6 +50,13 @@ const ThreadEdit = Schema.TaggedUnion({
     previous: Schema.NullOr(ThreadGroup.fields.id),
     group: Schema.NullOr(ThreadGroup),
   },
+  Place: {
+    operation: Schema.Natural,
+    anchor: ThreadId,
+    side: PlacementSide,
+    group: Schema.optionalKey(Schema.NullOr(ThreadGroup)),
+    position: Schema.NullOr(Schema.Finite),
+  },
   Delete: {},
 })
 
@@ -63,6 +72,20 @@ export type ThreadChange = typeof ThreadChange.Type
 
 type Changes = ReadonlyArray<ThreadChange>
 
+type MoveEdit = Extract<ThreadChange['edit'], { _tag: 'Pin' | 'Unpin' | 'Place' }>
+
+const movesThread = (edit: ThreadChange['edit']): edit is MoveEdit =>
+  edit._tag === 'Pin' || edit._tag === 'Unpin' || edit._tag === 'Place'
+
+const withoutEarlierPlace = (changes: Changes, id: ThreadId): Changes =>
+  changes.flatMap((change) => {
+    if (change.id !== id || change.edit._tag !== 'Place') {
+      return [change]
+    }
+
+    return change.sending ? [{ ...change, overlay: false }] : []
+  })
+
 export const startedThreadChange = (
   state: { readonly threadChanges: Changes; readonly threadChangeSequence: number },
   id: ThreadId,
@@ -70,9 +93,13 @@ export const startedThreadChange = (
 ) => {
   const sequence = state.threadChangeSequence + 1
 
+  const earlier = movesThread(edit)
+    ? withoutEarlierPlace(state.threadChanges, id)
+    : state.threadChanges
+
   return {
     threadChangeSequence: sequence,
-    threadChanges: [...state.threadChanges, { id, sequence, edit, sending: true, overlay: true }],
+    threadChanges: [...earlier, { id, sequence, edit, sending: true, overlay: true }],
   }
 }
 
@@ -103,12 +130,19 @@ export const withoutThreadChange = (changes: Changes, removed: ThreadChange): Ch
 const stillPinned = ({ pinnedAt }: ThreadSummary, previous: number | null) =>
   pinnedAt !== undefined && (previous === null || pinnedAt === previous)
 
-const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
+const outstandingMove = (row: ThreadSummary, edit: MoveEdit) => {
   switch (edit._tag) {
     case 'Pin':
       return row.pinnedAt === undefined
     case 'Unpin':
       return stillPinned(row, edit.previous)
+    case 'Place':
+      return edit.position === null || row.position !== edit.position
+  }
+}
+
+const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
+  switch (edit._tag) {
     case 'MarkUnread':
       return canMarkUnread(row) && sameResult(row, edit.result)
     case 'Rename':
@@ -117,6 +151,8 @@ const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
       return (row.group?.id ?? null) === edit.previous
     case 'Delete':
       return true
+    default:
+      return outstandingMove(row, edit)
   }
 }
 
@@ -153,14 +189,16 @@ export const deletingThread = (changes: Changes, id: ThreadId | null) =>
 export const openedThreadChanges = (changes: Changes, id: ThreadId | null) =>
   changes.filter((change) => change.id !== id || change.edit._tag !== 'MarkUnread')
 
-const changedRow = (
-  row: ThreadSummary,
-  { edit, sequence }: ThreadChange,
-  latestPin: number,
-): ThreadSummary => {
+const regrouped = (row: ThreadSummary, group: typeof ThreadGroup.Type | null): ThreadSummary => {
+  const { group: _, ...ungrouped } = row
+
+  return group ? { ...ungrouped, group } : ungrouped
+}
+
+const changedRow = (row: ThreadSummary, { edit, sequence }: ThreadChange): ThreadSummary => {
   switch (edit._tag) {
     case 'Pin':
-      return { ...row, pinnedAt: latestPin + sequence }
+      return { ...row, pinnedAt: sequence }
     case 'Unpin': {
       const { pinnedAt: _, ...unpinned } = row
 
@@ -170,17 +208,37 @@ const changedRow = (
       return row.status === 'Failed' ? { ...row, unseenFailure: true } : { ...row, status: 'Done' }
     case 'Rename':
       return { ...row, title: edit.title }
-    case 'Group': {
-      const { group: _, ...ungrouped } = row
-
-      return edit.group ? { ...ungrouped, group: edit.group } : ungrouped
-    }
+    case 'Group':
+      return regrouped(row, edit.group)
+    case 'Place':
+      return edit.group === undefined ? row : regrouped(row, edit.group)
     case 'Delete':
       return row
   }
 }
 
-const unpinnedAt = (edits: Changes) => edits.findLast(({ edit }) => edit._tag === 'Unpin')?.sequence
+const arrangedThreads = (threads: Workspace['threads'], pending: Changes) => {
+  const placed = new Set<number>()
+  let listed = threads
+
+  for (const { edit, id } of pending) {
+    if (edit._tag === 'Pin' || edit._tag === 'Unpin') {
+      listed = raisedThread(listed, id)
+    } else if (edit._tag === 'Place' && !placed.has(edit.operation)) {
+      const { operation, anchor, side } = edit
+
+      placed.add(operation)
+
+      const ids = pending.flatMap((other) =>
+        other.edit._tag === 'Place' && other.edit.operation === operation ? [other.id] : [],
+      )
+
+      listed = placedThreads(listed, new Set(ids), anchor, side)
+    }
+  }
+
+  return listed
+}
 
 export const changedWorkspace = (workspace: Workspace, changes: Changes): Workspace => {
   const pending = pendingThreadChanges(changes, workspace)
@@ -189,12 +247,7 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     return workspace
   }
 
-  const latestPin = pending.some(({ edit }) => edit._tag === 'Pin')
-    ? workspace.threads.reduce((latest, row) => Math.max(latest, row.pinnedAt ?? 0), 0)
-    : 0
-
   const byThread = Map.groupBy(pending, (change) => change.id)
-  const raised: Array<{ readonly row: ThreadSummary; readonly sequence: number }> = []
   const threads: Array<ThreadSummary> = []
 
   for (const row of workspace.threads) {
@@ -203,18 +256,9 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     if (edits === undefined) {
       threads.push(row)
     } else if (!deletingThread(edits, row.id)) {
-      const changed = edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row)
-      const sequence = unpinnedAt(edits)
-
-      if (sequence === undefined) {
-        threads.push(changed)
-      } else {
-        raised.push({ row: changed, sequence })
-      }
+      threads.push(edits.reduce(changedRow, row))
     }
   }
 
-  raised.sort((left, right) => right.sequence - left.sequence)
-
-  return { ...workspace, threads: [...raised.map(({ row }) => row), ...threads] }
+  return { ...workspace, threads: arrangedThreads(threads, pending) }
 }

@@ -146,6 +146,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             threadGroups
               .group(request)
               .pipe(Effect.tap(() => Effect.sync(execution.changes.publishGroups))),
+          PlaceThreads: (request) =>
+            threadGroups
+              .place(request)
+              .pipe(Effect.tap(() => Effect.sync(execution.changes.publishGroups))),
           GetWorkerLimit: () => workerLimit.get,
           SetWorkerLimit: ({ limit }) => workerLimit.set(limit),
           GetCheckout: ({ id }) => maintenance.inspect(id),

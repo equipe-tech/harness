@@ -58,6 +58,7 @@ import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-i
 import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
+import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
@@ -287,6 +288,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
+  placementRpc,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
     success: ProjectGroups,

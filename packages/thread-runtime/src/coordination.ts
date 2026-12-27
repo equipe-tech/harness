@@ -6,12 +6,14 @@ import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/
 import { ThreadGroup } from '@harness/contracts/coordination'
 import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { PlaceThreads } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { directoryRows } from './coordination-directory.ts'
 import {
+  confirmsGroups,
   confirmsMembers,
   invalidMembers as invalid,
   placementGroup,
@@ -19,6 +21,7 @@ import {
 } from './group-members.ts'
 import { storedProjects } from './saved-projects.ts'
 import { assignGroup, groupMetadata, healGroups, readGroups } from './thread-groups.ts'
+import { placeThreads } from './thread-placements.ts'
 
 const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 
@@ -81,12 +84,7 @@ const matchesMemberships = (
     return action !== 'add' || expectedGroup !== undefined
   }
 
-  const groups = new Map(expectedMemberships.map(({ thread, group }) => [thread, group]))
-
-  return (
-    members.length === expectedMemberships.length &&
-    members.every(({ id, groupId }) => groups.get(id) === groupId)
-  )
+  return confirmsGroups(members, expectedMemberships)
 }
 
 const selectedThreads = Effect.fnUntraced(function* (
@@ -325,6 +323,8 @@ export const makeCoordination = (database: string) => {
           return yield* projectGroups(sql, project)
         }),
       ),
+    place: (input: typeof PlaceThreads.Type) =>
+      write((sql) => Effect.andThen(requireProject(sql, input.project), placeThreads(sql, input))),
     started: (source: ThreadId, target: ThreadId) =>
       write((sql) => recordStart(sql, source, target)),
     access: (source: ThreadId, target?: ThreadId) => read((sql) => access(sql, source, target)),

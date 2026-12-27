@@ -15,6 +15,7 @@ import { AppNoDeps } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
+import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
@@ -440,6 +441,7 @@ test('keeps Undo visible through a delayed archive snapshot until its own revisi
     .expect(row(second))
     .toExist()
     .loaded('workspace', { threads: [first, second], preview: false, archiveRevision: 9 })
+    .expectMount(sidebarDrag([first, second], null, AppMessage.DroppedThreads))
     .subscription('reflected-archives', AppMessage.ReflectedArchives())
     .loaded('workspace', {
       threads: [first, archived(second)],

@@ -1,7 +1,9 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Layer, Redacted, Stream } from 'effect'
@@ -122,6 +124,39 @@ test('publishes creates, renames and ungrouping to a live workspace and keeps pr
         yield* client.EditThreadGroup({ ...ungroup, name: 'Client' })
 
         expect(yield* summary).not.toHaveProperty('group')
+
+        const peer = ThreadId.make('peer')
+
+        yield* Effect.sync(() => {
+          using db = new Database(database)
+
+          db.run(
+            `INSERT INTO threads (id, cwd, project, system_prompt, model, thinking, speed, position)
+            SELECT 'peer', cwd, project, system_prompt, model, thinking, speed, 1 FROM threads WHERE id = ?`,
+            [id],
+          )
+        })
+
+        const place = {
+          project,
+          expectedMemberships: [{ thread: id, group: null }],
+          anchor: peer,
+          side: 'Below',
+        } as const
+
+        const [placed] = yield* client.PlaceThreads(place)
+
+        const moved = pull.pipe(
+          Effect.map(([frame]) => frame.threads.find((row) => row.id === id)?.position),
+          Effect.repeat({ until: (position) => position === placed?.position }),
+        )
+
+        expect(yield* moved).toBeLessThan(1)
+
+        expect(yield* Effect.flip(passive.PlaceThreads(place))).toMatchObject({
+          reason: 'ReadOnly',
+        })
+
         expect(yield* groups.get(project)).toEqual({ project, groups: [] })
       }).pipe(Effect.scoped, Effect.provide(threadDatabaseWorkers(database)))
     }),

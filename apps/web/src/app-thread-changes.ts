@@ -105,6 +105,11 @@ export const threadChangeSubscriptions = (scope: Scope) => {
   )
 }
 
+type OtherEdit = Extract<ThreadChange['edit'], { _tag: 'Delete' | 'Group' | 'Place' }>
+
+const settlesElsewhere = (edit: ThreadChange['edit']): edit is OtherEdit =>
+  edit._tag === 'Delete' || edit._tag === 'Group' || edit._tag === 'Place'
+
 const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence, error }) => {
   const changes = $.model.threadChanges
   const change = changes.find((entry) => entry.sequence === sequence && entry.sending)
@@ -127,8 +132,7 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
   const threadChanges = withoutThreadChange(changes, change)
 
   if (
-    edit._tag === 'Delete' ||
-    edit._tag === 'Group' ||
+    settlesElsewhere(edit) ||
     deletingThread(changes, id) ||
     threadChanges.some((entry) => entry.sequence > sequence && sameThreadField(entry, change))
   ) {

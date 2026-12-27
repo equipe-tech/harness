@@ -208,18 +208,18 @@ const ranked = (title: string, pinnedAt?: number): ThreadSummary => ({
   ...(pinnedAt !== undefined && { pinnedAt }),
 })
 
-test('lists the latest pin first, then the other threads in their activity order', () => {
+test('lists the pins first and keeps the saved order in both parts', () => {
   const ordered = pinnedFirst([
     ranked('newest'),
-    ranked('older-pin', 10),
+    ranked('raised-pin', 10),
     ranked('newer'),
-    ranked('latest-pin', 20),
+    ranked('later-pin', 20),
     ranked('oldest'),
   ])
 
   expect(ordered.map(({ title }) => title)).toEqual([
-    'latest-pin',
-    'older-pin',
+    'raised-pin',
+    'later-pin',
     'newest',
     'newer',
     'oldest',

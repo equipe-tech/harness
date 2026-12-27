@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
@@ -9,6 +10,7 @@ import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import type { ThreadAction, ThreadMenu, ThreadSubmenu } from '../thread-organization.ts'
+import type { NeighborSides } from '../thread-placement.ts'
 import { canMarkUnread, isArchived } from '../thread-summary.ts'
 import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
 import type { Choice } from './ChoiceMenu.ts'
@@ -17,6 +19,7 @@ type ThreadRowMenu = {
   readonly thread: ThreadSummary
   readonly menu: ThreadMenu | null
   readonly picked: boolean
+  readonly neighbors: NeighborSides | undefined
 }
 
 type ThreadRowMenuActions<M> = {
@@ -26,6 +29,7 @@ type ThreadRowMenuActions<M> = {
   readonly toggle: M | undefined
   readonly archiveCompleted: M | undefined
   readonly groupAction: ((id: ThreadId, action: 'Move' | 'Remove') => M) | undefined
+  readonly movedThread: ((id: ThreadId, side: PlacementSide) => M) | undefined
   readonly requestedLifecycle: ((id: ThreadId, action: LifecycleAction) => M) | undefined
   readonly groupingDisabled: boolean | undefined
   readonly deleted: ((id: ThreadId) => M) | false
@@ -182,6 +186,29 @@ const lifecycle = <M>(
         .map((choice) => ({ ...choice, message: requestedLifecycle(thread.id, choice.value) }))
     : []
 
+const placing = <M>(
+  { thread, neighbors }: ThreadRowMenu,
+  { movedThread, groupingDisabled = false }: ThreadRowMenuActions<M>,
+): ReadonlyArray<Choice<M>> =>
+  movedThread === undefined || neighbors === undefined || neighbors === 'None'
+    ? []
+    : [
+        {
+          value: 'MoveUp',
+          label: 'Move up',
+          icon: 'chevronUp',
+          message: movedThread(thread.id, 'Above'),
+          disabled: groupingDisabled || neighbors === 'Below',
+        },
+        {
+          value: 'MoveDown',
+          label: 'Move down',
+          icon: 'chevronDown',
+          message: movedThread(thread.id, 'Below'),
+          disabled: groupingDisabled || neighbors === 'Above',
+        },
+      ]
+
 const removal = <M>(
   { thread }: ThreadRowMenu,
   { deleted }: ThreadRowMenuActions<M>,
@@ -208,6 +235,7 @@ export const threadRowMenu = <M>(
 
   const choices = choiceSections([
     naming(row, picked),
+    placing(row, actions),
     lifecycle(row, actions),
     [
       ...selecting(row, actions),

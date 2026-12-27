@@ -29,6 +29,7 @@
     "./server-status": "./src/server-status.ts",
     "./server-trace": "./src/server-trace.ts",
     "./thread-lifecycle": "./src/thread-lifecycle.ts",
+    "./thread-placement": "./src/thread-placement.ts",
     "./thread-event": "./src/thread-event.ts",
     "./thread-settings": "./src/thread-settings.ts",
     "./thread-watch": "./src/thread-watch.ts",

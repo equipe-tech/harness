@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { NewChat, ThreadAlertPreview, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 
@@ -87,6 +88,7 @@ const liveActions = {
     ids: ReadonlyArray<ThreadId>,
   ) => AppMessage.PickedGroupAction({ project, group, action, ids }),
   droppedThreads: (drop: SidebarDrop) => AppMessage.DroppedThreads(drop),
+  movedThread: (id: ThreadId, side: PlacementSide) => AppMessage.MovedThread({ id, side }),
 }
 
 const heldActions = { ...liveActions, groupingDisabled: true }
