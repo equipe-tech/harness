@@ -144,6 +144,18 @@ const groupCount = <M>(h: Html.H<M>, count: number, pinned: number) =>
       pinned > 0 && pinned < count ? `${pinned}/${count}` : String(count),
     )
 
+const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M) =>
+  h.button
+    .class(`group-new-chat ${control}`)
+    .attrs({
+      type: 'button',
+      'aria-label': `New chat in ${name}`,
+      title: disabled ? 'Waiting for the connection' : 'New chat in group',
+    })
+    .disabled(disabled)
+    .on('click', start)
+    .children(icon(h, 'newChat'))
+
 const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
   const { name, project, groupId, members, count, collapsed } = section
   const glyph = members[0]?.group?.icon
@@ -176,17 +188,26 @@ export const groupHeading = <M>(
   open: boolean,
   actions: GroupActions<M>,
 ) =>
-  h.div.class('thread-group-heading').children(
-    groupToggle(h, section, actions.toggle),
-    groupIndicator(h, section, actions.pick),
-    actions.menu !== false &&
-      choiceMenu(h, {
-        key: `group-options-${section.key}`,
-        open,
-        label: `Group options for ${section.name}`,
-        look: control,
-        content: icon(h, 'more'),
-        choices: groupChoices(section, actions),
-        changed: actions.menu,
-      }),
-  )
+  h.div
+    .class('thread-group-heading')
+    .attr('data-menu-open', open ? '' : undefined)
+    .children(
+      groupToggle(h, section, actions.toggle),
+      h.span
+        .class('group-indicator')
+        .children(
+          groupIndicator(h, section, actions.pick),
+          actions.newChat &&
+            groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
+        ),
+      actions.menu !== false &&
+        choiceMenu(h, {
+          key: `group-options-${section.key}`,
+          open,
+          label: `Group options for ${section.name}`,
+          look: control,
+          content: icon(h, 'more'),
+          choices: groupChoices(section, actions),
+          changed: actions.menu,
+        }),
+    )

@@ -103,6 +103,17 @@ test('opens the highest priority hidden member and falls back to running only af
     .toBeAbsent()
 })
 
+test('starts a chat in the group from its heading with or without a thread to open', () => {
+  const newChat = button(/^New chat in Release$/u)
+
+  HtmlScene.start(Heading, { members: [running], collapsed: true, preview: false })
+    .click(newChat)
+    .emitted('New')
+    .props((props) => ({ ...props, members: [seen] }))
+    .click(newChat)
+    .emitted('New')
+})
+
 test('identifies the drop destination and distinguishes pinned members above from collapsed members', () => {
   const expanded = button(/^Release, 2 threads, 1 pinned above$/u)
   const collapsed = button(/^Release, 2 threads, 1 pinned$/u)

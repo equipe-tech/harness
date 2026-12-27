@@ -251,7 +251,7 @@ const projects = <M>(
                       picked ? picked(project, groupId, action, ids) : toggle,
                     completed: state.groupMenu === key ? lists.completed : [],
                     newChat:
-                      state.groupMenu === key &&
+                      picked !== undefined &&
                       [lists.live, lists.completed, lists.snoozed].some(
                         (rows) => currentGroup(rows, project, groupId) !== undefined,
                       ),
