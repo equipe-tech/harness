@@ -1,6 +1,7 @@
 import type { TerminalFrame, TerminalSize } from '@harness/contracts/user-terminal'
 import type { Terminal } from '@xterm/xterm'
 
+import { adoptSheet, installRenderer, symbolFont } from './terminal-renderer.ts'
 import { isTerminalShortcut } from './terminal-shortcut.ts'
 import { terminalTheme } from './terminal-theme.ts'
 
@@ -42,53 +43,6 @@ const openLink = (_event: MouseEvent, address: string) => {
   }
 }
 
-const adoptSheet = () => {
-  const sheet = new CSSStyleSheet()
-
-  document.adoptedStyleSheets.push(sheet)
-
-  return {
-    sheet,
-    remove: () => {
-      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet)
-    },
-  }
-}
-
-const mirrorBlockedStyles = (element: HTMLElement) => {
-  const { sheet, remove } = adoptSheet()
-
-  const screen = element.querySelector('.xterm-screen') ?? element
-  let current = ''
-
-  const mirror = () => {
-    const styles = Array.from(screen.querySelectorAll(':scope > style'))
-    const text = styles.map(({ textContent }) => textContent).join('\n')
-
-    if (text !== current) {
-      current = text
-
-      sheet.replaceSync(text)
-    }
-
-    for (const style of styles) {
-      observer.observe(style, { childList: true, characterData: true, subtree: true })
-    }
-  }
-
-  const observer = new MutationObserver(mirror)
-
-  observer.observe(screen, { childList: true })
-
-  mirror()
-
-  return () => {
-    observer.disconnect()
-
-    remove()
-  }
-}
-
 export const loadTerminalScreen = async () => {
   const [xterm, fit, webgl, links, styles] = await Promise.all([
     import('@xterm/xterm'),
@@ -105,7 +59,7 @@ export const loadTerminalScreen = async () => {
     base.sheet.replaceSync(styles.default)
 
     const terminal = new xterm.Terminal({
-      fontFamily: getComputedStyle(container).getPropertyValue('--type-mono'),
+      fontFamily: `${symbolFont}, ${getComputedStyle(container).getPropertyValue('--type-mono')}`,
       fontSize: 12,
       lineHeight: 1.2,
       cursorBlink: true,
@@ -117,7 +71,6 @@ export const loadTerminalScreen = async () => {
 
     const fitting = new fit.FitAddon()
     let replaying = false
-    let releaseStyles: (() => void) | undefined
 
     terminal.loadAddon(fitting)
 
@@ -129,25 +82,7 @@ export const loadTerminalScreen = async () => {
 
     terminal.open(container)
 
-    const renderInDom = () => {
-      if (terminal.element) {
-        releaseStyles = mirrorBlockedStyles(terminal.element)
-      }
-    }
-
-    try {
-      const renderer = new webgl.WebglAddon()
-
-      renderer.onContextLoss(() => {
-        renderer.dispose()
-
-        renderInDom()
-      })
-
-      terminal.loadAddon(renderer)
-    } catch {
-      renderInDom()
-    }
+    const releaseRenderer = installRenderer(terminal, webgl.WebglAddon)
 
     const resize = () => {
       const size = fitting.proposeDimensions()
@@ -200,9 +135,9 @@ export const loadTerminalScreen = async () => {
 
         themes.disconnect()
 
-        terminal.dispose()
+        releaseRenderer()
 
-        releaseStyles?.()
+        terminal.dispose()
 
         base.remove()
       },

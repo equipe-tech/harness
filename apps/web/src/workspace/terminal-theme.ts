@@ -1,27 +1,6 @@
-import type { ITheme } from '@xterm/xterm'
+import { Record } from 'effect'
 
-const themeTokens = {
-  background: '--surface-frame',
-  foreground: '--ink-text',
-  cursor: '--ink-text',
-  cursorAccent: '--surface-frame',
-  black: '--surface-raised',
-  brightBlack: '--ink-text-faint',
-  white: '--ink-text-muted',
-  brightWhite: '--ink-text',
-  red: '--status-failed',
-  brightRed: '--status-failed',
-  green: '--status-ready',
-  brightGreen: '--status-ready',
-  yellow: '--status-waiting',
-  brightYellow: '--status-waiting',
-  blue: '--status-progress',
-  brightBlue: '--status-progress',
-  magenta: '--status-merged',
-  brightMagenta: '--status-merged',
-  cyan: '--status-running',
-  brightCyan: '--status-running',
-} as const satisfies Partial<Record<keyof ITheme, string>>
+import { terminalPalette, terminalTokens } from './terminal-palette.ts'
 
 const hex = (channel: number) => channel.toString(16).padStart(2, '0')
 
@@ -36,7 +15,7 @@ const pixelReader = () => {
 
   return (color: string) => {
     if (!context) {
-      return undefined
+      return '#808080'
     }
 
     context.clearRect(0, 0, 1, 1)
@@ -51,21 +30,19 @@ const pixelReader = () => {
   }
 }
 
-export const terminalTheme = (container: Element): ITheme => {
+export const terminalTheme = (container: Element) => {
   const probe = document.createElement('span')
   const read = pixelReader()
 
   container.append(probe)
 
-  const colors = Object.fromEntries(
-    Object.entries(themeTokens).map(([name, token]) => {
-      probe.style.color = `var(${token})`
+  const colors = Record.map(terminalTokens, (token) => {
+    probe.style.color = `var(${token})`
 
-      return [name, read(getComputedStyle(probe).color)]
-    }),
-  )
+    return read(getComputedStyle(probe).color)
+  })
 
   probe.remove()
 
-  return { ...colors, selectionBackground: `${colors['brightBlack'] ?? '#808080'}66` }
+  return terminalPalette(colors)
 }
