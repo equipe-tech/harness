@@ -17,6 +17,7 @@ import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
 import { UpdatePill } from './workspace/components/UpdatePill.ts'
+import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
@@ -137,6 +138,7 @@ export const navigation = (
     shown,
     {
       ...state,
+      lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),
       selected: sidebarSelected(state, workspace.value.preview),

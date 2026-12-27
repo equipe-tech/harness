@@ -15,6 +15,7 @@ import { lifecycleBlock } from '../lifecycle-actions.ts'
 import type { LifecycleAction } from '../lifecycle-actions.ts'
 import { choices as lifecycle } from '../lifecycle-choices.ts'
 import { badgeLabel } from '../pull-request-label.ts'
+import { leavesRow } from '../row-focus.ts'
 import { completedGroupIds } from '../sidebar-groups.ts'
 import type { GroupAction } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -38,6 +39,7 @@ export type ThreadRowState = {
   readonly search?: string | null
   readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
+  readonly lifecycleHold?: (id: ThreadId) => string | null
   readonly dragProjects?: ReadonlySet<string>
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
@@ -180,16 +182,17 @@ const lifecycleButton = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
   { requestedLifecycle }: ThreadRowActions<M>,
+  hold: string | null | undefined,
 ) => {
   if (!requestedLifecycle || !selectableThread(thread)) {
     return null
   }
 
   const action = thread.lifecycle?.state === 'Completed' ? 'Reopen' : 'Complete'
-  const block = lifecycleBlock[action](thread)
+  const block = lifecycleBlock[action](thread) ?? hold ?? null
 
   return h.button
-    .class(rowAction)
+    .class(rowAction, leavesRow)
     .attrs({
       type: 'button',
       'aria-label': `${action} ${thread.title}`,
@@ -241,6 +244,7 @@ const rowActions = <M>(
   archiveDisabled: boolean,
   pick: PickState,
   archiveCompleted: M | undefined,
+  hold: string | null | undefined,
 ) => {
   const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
@@ -263,7 +267,7 @@ const rowActions = <M>(
       },
     )
 
-  const complete = lifecycleButton(h, thread, actions)
+  const complete = lifecycleButton(h, thread, actions, hold)
 
   return archive === null && complete === null && options === false
     ? null
@@ -377,6 +381,7 @@ const listedRow = <M>(
   archiveCompleted: M | undefined,
   triaged: boolean,
   search: ThreadRowState['search'],
+  hold: string | null | undefined,
 ) => {
   const title = rowTitle(thread, tree)
 
@@ -411,7 +416,7 @@ const listedRow = <M>(
         .children(rowContent(h, thread, tree, age, detail, badge, triaged, search)),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
-        rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted),
+        rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted, hold),
       actionFailure(h, failure),
     )
 }
@@ -452,4 +457,5 @@ export const threadRow = <M>(
         archiveCompletedGroup(thread, state, actions),
         state.inboxTexts !== undefined,
         state.search,
+        state.lifecycleHold?.(thread.id),
       )

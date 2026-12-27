@@ -85,6 +85,7 @@ const item = (name: string) => HtmlLocator.role('menuitem', { name })
 
 test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
   const pick = HtmlLocator.role('button', { name: 'Select Docs' })
+  const complete = HtmlLocator.role('button', { name: 'Complete Docs' })
 
   threadScene(workspace)(threadDetail(grouped))
     .expectMount(blankEditor)
@@ -97,7 +98,13 @@ test('disables grouping controls while the workspace reconnects and restores the
     .toHaveAttribute('aria-disabled', 'true')
     .expect(pick)
     .toBeDisabled()
+    .expect(complete)
+    .toBeDisabled()
+    .expect(complete)
+    .toHaveAttribute('title', 'Waiting for the connection')
     .loaded('workspace', workspace)
+    .expect(complete)
+    .toBeDisabled(false)
     .expect(item('New chat in group'))
     .toHaveAttribute('aria-disabled', false)
     .expect(pick)
