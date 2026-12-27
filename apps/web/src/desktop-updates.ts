@@ -16,7 +16,12 @@ type DesktopUpdateBridge = {
 }
 
 declare global {
-  var harnessDesktop: { readonly updates?: DesktopUpdateBridge } | undefined
+  var harnessDesktop:
+    | {
+        readonly updates?: DesktopUpdateBridge
+        readonly onFlushDrafts?: (flush: () => Promise<boolean>) => () => void
+      }
+    | undefined
 }
 
 export const DesktopUpdate = Schema.Struct({

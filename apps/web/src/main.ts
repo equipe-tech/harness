@@ -8,6 +8,7 @@ import { BrowserHost } from 'effect/ui/html'
 import { openAccess } from './Access.ts'
 import { AppMessage } from './app-state.ts'
 import { App } from './App.ts'
+import { desktopDrafts } from './desktop-drafts.ts'
 import { pairBrowser } from './Pairing.ts'
 import { BrowserAccessSignal } from './queries/GetRecentThread.ts'
 import { loadBackgroundImage } from './settings/background-image.ts'
@@ -116,6 +117,8 @@ if (container) {
       Effect.forkScoped,
     )
 
+    const drafts = desktopDrafts()
+
     const root = yield* BrowserHost.mountEffect(
       App,
       {
@@ -128,7 +131,10 @@ if (container) {
         initialLayout,
       },
       container,
+      { onEmit: drafts.settled },
     )
+
+    drafts.listen(root, access.signal)
 
     yield* Effect.andThen(animationFrame, animationFrame)
 

@@ -8,7 +8,9 @@ const setup = (paired = Promise.resolve()) => {
 
   const reply = startupReply({
     waiting: () => events.push('waiting'),
-    update: (updating) => events.push(updating ? 'updating' : 'updated'),
+    update: async (updating) => {
+      events.push(updating ? 'updating' : 'updated')
+    },
     connect: async () => {
       events.push('pair')
 

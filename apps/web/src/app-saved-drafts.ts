@@ -2,7 +2,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import { Effect, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Subscription } from 'effect/ui'
+import { Command, Subscription } from 'effect/ui'
 
 import {
   activeComposer,
@@ -13,22 +13,21 @@ import {
   ranCommand,
   steppedPromptHistory,
 } from './app-composer.ts'
-import { AppDef } from './app-definition.ts'
+import { AppDef, AppEvents } from './app-definition.ts'
 import {
   deliveryTarget,
-  disconnectedOutbox,
   outboxUpdates,
+  rejectedSubmission,
   retryOutbox,
   sendInput,
   submissionOutbox,
 } from './app-draft-outbox.ts'
-import { newChatDraftUpdates, saveChatDrafts } from './app-new-chat-drafts.ts'
+import { newChatDraftUpdates, saveChatDrafts, settledNewChatSave } from './app-new-chat-drafts.ts'
 import { composerThread, openThread } from './app-sheet.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
-import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
@@ -49,10 +48,8 @@ const withoutUnsaved = (unsaved: ReadonlyArray<ThreadId>, id: ThreadId) =>
 const saveEditor = (id: ThreadId, draft: ThreadDraft) => {
   const { submission } = draft
 
-  const settled = (saved: boolean) =>
-    submission?.cancellation
-      ? AppMessage.SettledDraftCancellation({ id, inputId: submission.input.inputId, saved })
-      : Component.noop
+  const cancellation = submission?.cancellation ? submission.input.inputId : null
+  const settled = (saved: boolean) => AppMessage.SettledEditorSave({ id, cancellation, saved })
 
   return SaveDraft.make(savedDraft(id, draft)).pipe(
     Command.match({ onSuccess: () => settled(true), onFailure: () => settled(false) }),
@@ -75,10 +72,13 @@ export const changedDraft = (before: AppModel, id: ThreadId) =>
       : $.evolve({ unsavedDrafts: (unsaved) => withUnsaved(unsaved, id) })
   })
 
-export const draftSaveSubscription = ({ unsavedDrafts, newChatSave, groupDrafts }: AppModel) =>
-  (newChatSave === 'Dirty' ||
-    unsavedDrafts.length > 0 ||
-    Record.some(groupDrafts, (entry) => entry.save === 'Dirty')) &&
+const dirtyDrafts = ({ unsavedDrafts, newChatSave, groupDrafts }: AppModel) =>
+  newChatSave === 'Dirty' ||
+  unsavedDrafts.length > 0 ||
+  Record.some(groupDrafts, (entry) => entry.save === 'Dirty')
+
+export const draftSaveSubscription = (model: AppModel) =>
+  dirtyDrafts(model) &&
   Subscription.make(
     'draft-save',
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
@@ -121,6 +121,7 @@ const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) =
   const autosavePending = $.model.unsavedDrafts.includes(id)
 
   return $.evolve({
+    savingEditors: (count) => count + 1,
     drafts: (drafts) => ({ ...drafts, [id]: sending }),
     unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
     stops: (stops) => (stops[id]?.error ? { ...stops, [id]: idleStop } : stops),
@@ -172,6 +173,7 @@ export const draftEchoSubscription = ({ drafts }: AppModel, thread: ThreadResult
 
 const persistedDraft = ($: Parameters<typeof submittedDraft>[0], id: ThreadId, next: ThreadDraft) =>
   $.evolve({
+    savingEditors: (count) => count + 1,
     drafts: (drafts) => ({ ...drafts, [id]: next }),
     unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
   }).run(saveEditor(id, next))
@@ -190,40 +192,6 @@ const confirmedDraft = (
     pullRequests: (panel) => confirmedAgentDelivery(panel, input.id, input.inputId),
   })
 }
-
-const correctableThreadFailure = (error: ThreadDraft['error']) =>
-  isCheckoutFailure(error) || error === 'InvalidAccount' || error === 'InvalidSettings'
-
-const rejectedOutbox = (
-  draft: ThreadDraft,
-  error: ThreadDraft['error'],
-  workspace: WorkspaceResult,
-): ThreadDraft['outbox'] => {
-  if (error === 'Unavailable') {
-    return disconnectedOutbox(draft, workspace) ?? draft.outbox
-  }
-
-  const { submission } = draft
-
-  return draft.outbox === 'Manual' &&
-    submission?.restored &&
-    submission.input.attachmentIds?.length &&
-    (draft.message.text.trim() === '' || correctableThreadFailure(error))
-    ? 'Manual'
-    : null
-}
-
-const rejectedSubmission = (
-  draft: ThreadDraft,
-  error: ThreadDraft['error'],
-  workspace: WorkspaceResult,
-): ThreadDraft => ({
-  ...draft,
-  sending: false,
-  error,
-  continuedStop: null,
-  outbox: rejectedOutbox(draft, error, workspace),
-})
 
 const retrying = ({ awaitingEcho }: ThreadDraft, inputId: InputId) =>
   awaitingEcho?.inputId === inputId && awaitingEcho.retry?.status === 'Retrying'
@@ -265,6 +233,101 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
         drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Retrying') }),
       }).run(sendInput(input))
 })
+
+const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancellation, saved }) => {
+  const draft = $.model.drafts[id]
+
+  if (draft?.submission?.input.inputId !== cancellation || !draft.submission.cancellation) {
+    return $.model
+  }
+
+  const submission = saved
+    ? Struct.omit(draft.submission, ['cancellation'])
+    : { ...draft.submission, cancellation: 'Failed' as const }
+
+  return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, submission } }) })
+})
+
+const saveDirtyDrafts = AppDef.update(($) =>
+  dirtyDrafts($.model)
+    ? $.combine(saveChatDrafts, ($) =>
+        $.evolve({
+          savingEditors: (count) => count + $.model.unsavedDrafts.length,
+          unsavedDrafts: [],
+        }).run(
+          ...$.model.unsavedDrafts.map((thread) =>
+            saveEditor(thread, $.model.drafts[thread] ?? blankDraft),
+          ),
+        ),
+      )
+    : $.model,
+)
+
+const finishDraftFlush = AppDef.update(($) => {
+  if (!$.model.flushingDrafts) {
+    return $.model
+  }
+
+  return $.combine(saveDirtyDrafts, ($) => {
+    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts } = $.model
+
+    if (
+      savingEditors > 0 ||
+      newChatSave === 'Saving' ||
+      Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
+    ) {
+      return $.model
+    }
+
+    const saved =
+      failedEditorSaves.length === 0 &&
+      newChatSave === 'Saved' &&
+      Record.every(groupDrafts, ({ save }) => save === 'Saved')
+
+    return $.evolve({ flushingDrafts: false }).emit(AppEvents.FlushedDrafts({ saved }))
+  })
+})
+
+const settledEditorSave = (id: ThreadId, saved: boolean) =>
+  AppDef.update(($) =>
+    $.combine(
+      ($) =>
+        $.evolve({
+          savingEditors: (count) => count - 1,
+          failedEditorSaves: (failed) =>
+            saved ? withoutUnsaved(failed, id) : withUnsaved(failed, id),
+        }),
+      finishDraftFlush,
+    ),
+  )
+
+const rejectedDraft = AppDef.update(
+  'RejectedDraft',
+  ($, { id, inputId, reason, restoreAutosave }) => {
+    const draft = $.model.drafts[id]
+
+    if (draft && retrying(draft, inputId)) {
+      return $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Ready', reason) }),
+      })
+    }
+
+    if (!draft?.sending || draft.submission?.input.inputId !== inputId) {
+      return $.model
+    }
+
+    const rejected = rejectedSubmission(draft, reason, $.queries.workspace)
+
+    if (draft.outbox && rejected.outbox === null && reason !== 'Unsaved') {
+      return persistedDraft($, id, rejected)
+    }
+
+    return $.evolve({
+      drafts: (drafts) => ({ ...drafts, [id]: rejected }),
+      unsavedDrafts: (unsaved) => (restoreAutosave ? withUnsaved(unsaved, id) : unsaved),
+    })
+  },
+)
 
 const savedMention = AppDef.update('PickedMention', ($, { id }) =>
   $.combine(pickedMention, changedDraft($.model, id)),
@@ -317,6 +380,9 @@ export const savedDraftUpdates = {
       : $.model
   }),
   ...outboxUpdates,
+  SavedSubmission: AppDef.update('SavedSubmission', ($, { id }) =>
+    $.combine(outboxUpdates.SavedSubmission, settledEditorSave(id, true)),
+  ),
   CancelledDraftRetry: AppDef.update('CancelledDraftRetry', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]
 
@@ -332,46 +398,17 @@ export const savedDraftUpdates = {
         })
       : $.model
   }),
-  SettledDraftCancellation: AppDef.update(
-    'SettledDraftCancellation',
-    ($, { id, inputId, saved }) => {
-      const draft = $.model.drafts[id]
-
-      if (draft?.submission?.input.inputId !== inputId || !draft.submission.cancellation) {
-        return $.model
-      }
-
-      const submission = saved
-        ? Struct.omit(draft.submission, ['cancellation'])
-        : { ...draft.submission, cancellation: 'Failed' as const }
-
-      return $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: { ...draft, submission } }) })
-    },
+  SettledEditorSave: AppDef.update('SettledEditorSave', ($, { id, saved }) =>
+    $.combine(settledCancellation, settledEditorSave(id, saved)),
   ),
-  RejectedDraft: AppDef.update('RejectedDraft', ($, { id, inputId, reason, restoreAutosave }) => {
-    const draft = $.model.drafts[id]
-
-    if (draft && retrying(draft, inputId)) {
-      return $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Ready', reason) }),
-      })
-    }
-
-    if (!draft?.sending || draft.submission?.input.inputId !== inputId) {
-      return $.model
-    }
-
-    const rejected = rejectedSubmission(draft, reason, $.queries.workspace)
-
-    if (draft.outbox && rejected.outbox === null && reason !== 'Unsaved') {
-      return persistedDraft($, id, rejected)
-    }
-
-    return $.evolve({
-      drafts: (drafts) => ({ ...drafts, [id]: rejected }),
-      unsavedDrafts: (unsaved) => (restoreAutosave ? withUnsaved(unsaved, id) : unsaved),
-    })
-  }),
+  SettledNewChatSave: AppDef.update('SettledNewChatSave', ($) =>
+    $.combine(settledNewChatSave, finishDraftFlush),
+  ),
+  RejectedDraft: AppDef.update('RejectedDraft', ($, event) =>
+    event.restoreAutosave === undefined
+      ? rejectedDraft($, event)
+      : $.combine(rejectedDraft, settledEditorSave(event.id, false)),
+  ),
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]
 
@@ -416,6 +453,7 @@ export const savedDraftUpdates = {
       deletion: (prompt) => deletedThread(prompt, id, worktree),
       selected: (selected) => (selected === id ? null : selected),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,
+      savingEditors: (count) => count + 1,
       pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
@@ -423,13 +461,8 @@ export const savedDraftUpdates = {
     }).run(saveEditor(id, blankDraft)),
   ),
   ...newChatDraftUpdates,
-  ElapsedDraftSaveDelay: AppDef.update('ElapsedDraftSaveDelay', ($) =>
-    $.combine(saveChatDrafts, ($) =>
-      $.evolve({ unsavedDrafts: [] }).run(
-        ...$.model.unsavedDrafts.map((thread) =>
-          saveEditor(thread, $.model.drafts[thread] ?? blankDraft),
-        ),
-      ),
-    ),
+  ElapsedDraftSaveDelay: saveDirtyDrafts,
+  RequestedDraftFlush: AppDef.update('RequestedDraftFlush', ($) =>
+    $.combine(($) => $.evolve({ flushingDrafts: true }), finishDraftFlush),
   ),
 }

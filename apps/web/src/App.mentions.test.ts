@@ -163,6 +163,36 @@ const pressed = (shown: Parameters<typeof AppMessage.EnteredDraft>[0]['shown'] =
 const story = () =>
   Story.start(AppNoDeps, { selected: id }).loaded('workspace', workspace).loaded('thread', thread)
 
+test.each([
+  ['Enter', pressed()],
+  [
+    'a click',
+    AppMessage.PickedMention({
+      id,
+      clicked: true,
+      label: '@Release plan',
+      target: { _tag: 'Thread', thread: plan },
+    }),
+  ],
+])('desktop close saves the mention picked with %s after autosave', (_name, pick) => {
+  const view = story()
+    .send(typing('Read @rele'))
+    .keepPending('files')
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .resolve(SaveDraft, Component.noop)
+    .send(pick)
+    .send(AppMessage.RequestedDraftFlush())
+    .expectExact(SaveDraft)
+
+  expect(view.pending[0]?.command.args).toEqual({
+    thread: id,
+    message: {
+      text: 'Read @Release plan ',
+      mentions: [{ start: 5, end: 18, target: { _tag: 'Thread', thread: plan } }],
+    },
+  })
+})
+
 test('decides an Enter from the latest edit when no drawer was drawn yet', () => {
   const picked = story().send(typing('Read @rele')).keepPending('files').send(pressed())
 

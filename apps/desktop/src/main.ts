@@ -13,8 +13,10 @@ import { showProgress } from './startup-page.ts'
 import { startupReply } from './startup-reply.ts'
 import type { Connection } from './startup-reply.ts'
 import { startUpdates } from './update.ts'
+import { windowDrafts } from './window-drafts.ts'
 import { windowPlacement } from './window-state.ts'
 import { bindWorkspace } from './workspace-proxy.ts'
+import { workspaceReplacement } from './workspace-replacement.ts'
 
 type Workspace = {
   readonly origin: string
@@ -102,7 +104,8 @@ const openWindow = () => {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      ...(updates && { preload: join(app.getAppPath(), 'preload.cjs') }),
+      preload: join(import.meta.dirname, 'preload.cjs'),
+      additionalArguments: updates ? ['--harness-updates'] : [],
     },
   })
 
@@ -111,6 +114,7 @@ const openWindow = () => {
   let pending = true
   let connecting = true
   let quitting = false
+  let draftsConfirmed = false
 
   window.on('close', () => placement.capture(window))
 
@@ -122,9 +126,7 @@ const openWindow = () => {
     watchWorkspace(
       window,
       () => {
-        smokePassed = true
-
-        window.close()
+        smokePassed = draftsConfirmed && !isClosing()
       },
       fail,
     )
@@ -134,6 +136,8 @@ const openWindow = () => {
     active === undefined ? 'Blocked' : destination(active.origin, url)
 
   const trusted = (url: string) => targetOf(url) === 'Workspace'
+
+  const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
 
   if (app.isPackaged) {
     startUpdates({ window, smoke, workspace: () => (pending ? undefined : active), trusted })
@@ -150,6 +154,8 @@ const openWindow = () => {
   )
 
   const canInteract = () => !quitting && !isClosing() && !window.isDestroyed()
+
+  const replaceWorkspace = workspaceReplacement(window, saveDrafts, canInteract)
 
   const confirm = async (url: string) => {
     if (!controls || !active || pending || !canInteract() || !trusted(contents.getURL())) {
@@ -247,16 +253,44 @@ const openWindow = () => {
 
     autoUpdater.once('before-quit-for-update', beginQuit)
 
-    window.on('close', (event) => {
-      if (!quitting && !isClosing()) {
-        event.preventDefault()
-
-        window.hide()
-      }
-    })
-
     window.once('ready-to-show', () => app.on('activate', restore))
   }
+
+  let closingWindow = false
+
+  window.on('close', (event) => {
+    if (process.platform === 'darwin' && !smoke && !quitting && !isClosing()) {
+      event.preventDefault()
+
+      window.hide()
+
+      void saveDrafts()
+
+      return
+    }
+
+    if (trusted(contents.getURL())) {
+      event.preventDefault()
+
+      if (!closingWindow) {
+        quitting = true
+
+        closingWindow = true
+
+        window.hide()
+
+        void saveDrafts()
+          .then((saved) => {
+            draftsConfirmed = saved === true
+          })
+          .finally(() => {
+            if (!window.isDestroyed()) {
+              window.destroy()
+            }
+          })
+      }
+    }
+  })
 
   window.once('ready-to-show', () => placement.show(window))
 
@@ -279,19 +313,23 @@ const openWindow = () => {
       return
     }
 
-    const close = await bindWorkspace(contents.session, link, socket)
+    const load = async () => {
+      const close = await bindWorkspace(contents.session, link, socket)
 
-    if (isClosing() || window.isDestroyed()) {
-      close()
+      if (!canInteract()) {
+        close()
 
-      return
+        return
+      }
+
+      active?.close()
+
+      active = { origin, socket, owned, close }
+
+      await window.loadURL(link.href)
     }
 
-    active?.close()
-
-    active = { origin, socket, owned, close }
-
-    await window.loadURL(link.href)
+    return active ? replaceWorkspace(load) : load()
   }
 
   return startupReply({
@@ -302,7 +340,7 @@ const openWindow = () => {
         void showProgress(window, 'restart')
       }
     },
-    update: (started) => {
+    update: async (started) => {
       if (!connecting || !canInteract()) {
         return
       }
@@ -310,7 +348,7 @@ const openWindow = () => {
       deadline.update(started)
 
       if (started) {
-        void showProgress(window, 'update')
+        await replaceWorkspace(() => showProgress(window, 'update'))
       }
     },
     quit: () => shutdown(false),
@@ -319,16 +357,20 @@ const openWindow = () => {
 
       dialog.showErrorBox('Could not restart the Harness service', message)
     },
-    confirm: (action) => {
+    confirm: async (action) => {
       deadline.end()
 
-      return confirmServiceUpgrade(action)
+      const accepted = await confirmServiceUpgrade(action)
+
+      if (accepted && action === 'restart') {
+        await replaceWorkspace(() => showProgress(window, 'restart'))
+      }
+
+      return accepted
     },
     request: (action) => {
       if (canInteract()) {
-        if (action === 'restart') {
-          void showProgress(window, 'restart')
-        } else {
+        if (action !== 'restart') {
           deadline.start()
         }
 

@@ -2354,6 +2354,95 @@ test('retries the queued request after reload without overwriting the next draft
   )
 })
 
+test('desktop close waits for storage and drains edits made while a draft write is pending', async () => {
+  await Effect.gen(function* () {
+    const memory = yield* KeyValueStore.KeyValueStore
+    const release = yield* Deferred.make<void>()
+
+    const store = Layer.succeed(KeyValueStore.KeyValueStore, {
+      ...memory,
+      set: (key, value) =>
+        key === 'harness/new-chat-draft'
+          ? Deferred.await(release).pipe(Effect.andThen(memory.set(key, value)))
+          : memory.set(key, value),
+    })
+
+    const group = { id: 'review', name: 'Release review' }
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, {
+        store,
+        workspace: liveValue({ threads: [{ ...snapshot, group }], preview: false }),
+      }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Thread reply'))
+
+    play.root.send({ _tag: 'StartedChat', project: snapshot.project, group: group.id })
+
+    yield* play.expectMount(draftEditor(''))
+
+    yield* play.mounted(ChipEditor, edited('Review notes'))
+
+    yield* play.click(button('New chat'))
+
+    yield* play.mounted(ChipEditor, edited('First'))
+
+    expect(yield* loadSavedDrafts).toEqual([])
+
+    play.root.send({ _tag: 'RequestedDraftFlush' })
+
+    yield* TestHost.settle
+
+    expect(play.root.emitted).toEqual([])
+    expect(yield* loadNewChatDraft).toBeNull()
+
+    expect(yield* loadSavedDrafts).toEqual([
+      { thread: id, message: { text: 'Thread reply', mentions: [] } },
+    ])
+
+    expect(yield* loadGroupDrafts).toMatchObject([
+      { group: 'review', project: '/work/harness', message: { text: 'Review notes' } },
+    ])
+
+    yield* play.mounted(ChipEditor, edited('Final edit'))
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* TestHost.settle
+
+    expect(play.root.emitted).toEqual([{ _tag: 'FlushedDrafts', saved: true }])
+    expect((yield* loadNewChatDraft)?.message.text).toBe('Final edit')
+  }).pipe(
+    Effect.scoped,
+    Effect.provide([alertHost, KeyValueStore.layerMemory]),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+})
+
+test('desktop close reports a refused editor write instead of confirming it', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store: KeyValueStore.layerStorage(() => fullStorage) }),
+      { selected: id },
+    )
+
+    yield* play.expect(transcript).toHaveText(answer)
+
+    yield* play.mounted(ChipEditor, edited('Cannot save'))
+
+    play.root.send({ _tag: 'RequestedDraftFlush' })
+
+    yield* TestHost.settle
+
+    expect(play.root.emitted).toEqual([{ _tag: 'FlushedDrafts', saved: false }])
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
 test('saves the latest draft half a second after the first unsaved edit', async () => {
   const saved = await Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore

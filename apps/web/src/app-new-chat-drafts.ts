@@ -144,11 +144,12 @@ export const acceptedGroupChat = AppDef.update('CreatedThread', ($, { submitted 
     return $.model
   }
 
-  const { key, revision } = submitted
+  const { key } = submitted
+  const revision = entry.revision + 1
 
-  return $.evolve({ groupDrafts: { ...groupDrafts, [key]: { ...entry, save: 'Saving' } } }).run(
-    writeNewChat(null, revision, key),
-  )
+  return $.evolve({
+    groupDrafts: { ...groupDrafts, [key]: { ...entry, revision, save: 'Saving' } },
+  }).run(writeNewChat(null, revision, key))
 })
 
 const rejectedGroupChat = AppDef.update('RejectedGroupChat', ($, { draft, revision, reason }) => {
@@ -202,7 +203,7 @@ const discardedGroupDraft = AppDef.update(
   },
 )
 
-const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, event) => {
+export const settledNewChatSave = AppDef.update('SettledNewChatSave', ($, event) => {
   const { revision, saved, key, newerKept } = event
   const save = saved ? 'Saved' : 'Failed'
 
@@ -240,10 +241,9 @@ export const newChatDraftUpdates = {
   ChangedNewChatDraft: changedNewChatDraft,
   DiscardedGroupDraft: discardedGroupDraft,
   RejectedGroupChat: rejectedGroupChat,
-  SettledNewChatSave: settledNewChatSave,
 }
 
-export const saveChatDrafts = AppDef.update('ElapsedDraftSaveDelay', ($) => {
+export const saveChatDrafts = AppDef.update(($) => {
   const { newChatDraft, newChatSave, newChatRevision, groupDrafts } = $.model
 
   const writes = Record.toEntries(groupDrafts).flatMap(([key, entry]) =>

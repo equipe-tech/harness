@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { PullRequestError } from '@harness/contracts/pull-request'
 import type { PullRequestBadge, ThreadEnvironment } from '@harness/contracts/pull-request'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -518,6 +518,23 @@ test('submits an agent request like a typed message when the thread is idle and 
   expect(draft?.sending).toBe(true)
   expect(draft?.submission?.input.inputId).toBe(InputId.make('agent-request'))
   expect(draft?.submission?.input.text).toStartWith('Fix the failing checks of pull request #236')
+})
+
+test('deleting a thread drops its pending agent request but desktop close waits for the clear', () => {
+  const view = overview()
+    .send(received(failing))
+    .send(asked('Checks'))
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .resolve(FocusComposer, Component.noop)
+    .keepPending(SaveDraft)
+    .send(AppMessage.DeletedThread({ id, worktree: WorktreeOutcome.cases.None.make({}) }))
+    .send(AppMessage.RequestedDraftFlush())
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SaveDraft)
+
+  expect(view.model.pullRequests.deliveries[id]).toBeUndefined()
+
+  view.fail(SaveDraft, 'Unsaved').emitted({ _tag: 'FlushedDrafts', saved: false }).expectNone()
 })
 
 test('appends an agent request once to a draft with text instead of sending it', () => {
