@@ -33,6 +33,7 @@ const paths = {
   screen: 'M3 4h18v13H3V4Zm9 13v3m-4 0h8',
   server:
     'M5 4h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 8h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2ZM7 8h1m-1 8h1',
+  download: 'M12 4v16m-6-6 6 6 6-6',
   importFile: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
   exportFile: 'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
   send: 'M12 20V4m-6 6 6-6 6 6',

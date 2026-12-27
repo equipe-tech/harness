@@ -10,7 +10,7 @@ import {
   savePreferences,
 } from './preferences.ts'
 import { builtInThemes } from './theme-colors.ts'
-import { defaultUsage, usageCards } from './usage-preferences.ts'
+import { defaultUsage, pinnedAccounts, usageCards } from './usage-preferences.ts'
 
 const stored = (value: string) =>
   Effect.gen(function* () {
@@ -259,7 +259,13 @@ test('preserves older browser preferences and fills in missing settings', async 
       ditherStrength: 100,
       ditherContrast: 55,
     },
-    usage: { sidebar: true, percentages: 'Used', pins: null, order: [] },
+    usage: {
+      sidebar: true,
+      sidebarPercentages: false,
+      percentages: 'Used',
+      pins: null,
+      order: [],
+    },
     models: { default: null, picker: null },
     skillsInSlashMenu: true,
     escapeStopsRun: false,
@@ -402,7 +408,35 @@ test('keeps live windows unpinned when the stored selection is empty', async () 
   expect(selected).toEqual([])
 })
 
-test('moves the default pin to the next live window at reset without a new reading', () => {
-  expect(usageCards(accounts, defaultUsage, 499_999).selected).toEqual(['["Codex","lab",300]'])
-  expect(usageCards(accounts, defaultUsage, 500_000).selected).toEqual(['["Codex","lab",10080]'])
+const tightest = (...input: Parameters<typeof usageCards>) =>
+  pinnedAccounts(usageCards(...input)).map((account) => account.tightest.value)
+
+test('shows the tightest live window and moves to the next one at reset without a new reading', () => {
+  expect(tightest(accounts, defaultUsage, 499_999)).toEqual(['32% used'])
+  expect(tightest(accounts, defaultUsage, 500_000)).toEqual(['14% used'])
+})
+
+test('a full model window reaches the sidebar only when pinned', () => {
+  const window = { observedAt: 0, resetsAt: 900_000 }
+
+  const claude = [
+    {
+      provider: 'Claude',
+      id: 'studio',
+      label: 'Studio',
+      windows: [
+        { ...window, window: 'five_hour', usedPercent: 12 },
+        { ...window, window: 'seven_day', usedPercent: 40 },
+        { ...window, window: 'seven_day_opus', usedPercent: 100 },
+      ],
+    },
+  ] as const
+
+  const remaining = { ...defaultUsage, percentages: 'Remaining' } as const
+
+  const pins = ['["Claude","studio","five_hour"]', '["Claude","studio","seven_day_opus"]']
+
+  expect(tightest(claude, remaining, 0)).toEqual(['60% remaining'])
+  expect(tightest(claude, { ...remaining, pins }, 0)).toEqual(['0% remaining'])
+  expect(tightest(claude, { ...remaining, pins: [] }, 0)).toEqual([])
 })

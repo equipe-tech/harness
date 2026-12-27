@@ -1,13 +1,14 @@
 import type { AccountUsage } from '@harness/contracts/provider-account'
 import type { Quota } from '@harness/contracts/provider-quota'
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
-import { currentWindows, quotaPace, quotaPeriodLabel, quotaWindowName } from './quota-window.ts'
+import { accountWide, currentWindows, quotaPace, quotaWindowName } from './quota-window.ts'
 
 export const Percentages = Schema.Literals(['Used', 'Remaining'])
 
 export const UsagePreferences = Schema.Struct({
   sidebar: Schema.Boolean,
+  sidebarPercentages: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   percentages: Percentages,
   pins: Schema.NullOr(Schema.Array(Schema.NonEmptyString)),
   order: Schema.Array(Schema.NonEmptyString),
@@ -17,6 +18,7 @@ export type UsagePreferences = typeof UsagePreferences.Type
 
 export const defaultUsage: UsagePreferences = {
   sidebar: true,
+  sidebarPercentages: false,
   percentages: 'Used',
   pins: null,
   order: [],
@@ -41,7 +43,6 @@ const usageWindow = (
   return {
     id: JSON.stringify([account.provider, account.id, quota.window]),
     name: quotaWindowName(quota.window),
-    short: quotaPeriodLabel(quota.window),
     percent,
     pace: pace && {
       status: pace.status,
@@ -66,6 +67,14 @@ const accountNumbers = (accounts: ReadonlyArray<AccountUsage>) => {
   }
 
   return numbers
+}
+
+type UsageWindow = ReturnType<typeof usageWindow>
+
+const defaultPins = (windows: ReadonlyArray<UsageWindow>) => {
+  const shared = windows.filter(({ quota }) => accountWide(quota.window))
+
+  return (shared.length > 0 ? shared : windows.slice(0, 1)).map(({ id }) => id)
 }
 
 export const usageCards = (
@@ -98,9 +107,28 @@ export const usageCards = (
     })
     .sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length))
 
-  const selected = pins ?? cards.flatMap(({ windows }) => windows.slice(0, 1).map(({ id }) => id))
+  const selected = pins ?? cards.flatMap(({ windows }) => defaultPins(windows))
 
   return { cards, selected }
 }
 
 export type UsageCards = ReturnType<typeof usageCards>
+
+export const pinnedAccounts = ({ cards, selected }: UsageCards) =>
+  cards.flatMap((card) => {
+    const pins = card.windows.filter(({ id }) => selected.includes(id))
+    const [first, ...others] = pins
+
+    if (first === undefined) {
+      return []
+    }
+
+    const tightest = others.reduce(
+      (current, pin) => (pin.quota.usedPercent > current.quota.usedPercent ? pin : current),
+      first,
+    )
+
+    return [{ card, pins, tightest }]
+  })
+
+export type PinnedAccount = ReturnType<typeof pinnedAccounts>[number]

@@ -50,8 +50,7 @@ test('glass keeps the composer solid and moves nothing in a thread or in Setting
 
   expect(await page.evaluate(layout)).toBe(thread)
 
-  await page.evaluate(`[...document.querySelectorAll('.sidebar-footer button')]
-    .find(({ textContent }) => textContent === 'Settings').click()`)
+  await page.evaluate(`document.querySelector('.sidebar-footer [aria-label="Settings"]').click()`)
 
   expect(await waitFor(page, "document.querySelector('.settings-header') !== null")).toBe(true)
 
@@ -97,8 +96,7 @@ test('picking a composer style in Settings restyles the open thread without a re
 
   expect(await page.evaluate(inset)).toEqual([0, 0])
 
-  await page.evaluate(`[...document.querySelectorAll('.sidebar-footer button')]
-    .find(({ textContent }) => textContent === 'Settings').click()`)
+  await page.evaluate(`document.querySelector('.sidebar-footer [aria-label="Settings"]').click()`)
 
   const option = `[...document.querySelectorAll('[aria-label="Composer style"] [role=radio]')]
     .find(({ textContent }) => textContent === 'Soft')`

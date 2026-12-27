@@ -5,6 +5,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
+import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -37,6 +38,8 @@ import { shelfGroups } from './SidebarShelves.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
+
+const iconButton = buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true })
 
 export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
   Stream.repeat(Schedule.spaced('2 seconds')),
@@ -374,6 +377,23 @@ const listControls = <M>(
   return [state.search === null && !replaced && sidebarHeading(h, state, actions), selection, panel]
 }
 
+const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M) => [
+  h.span
+    .class('visually-hidden')
+    .attrs({ role: 'status', 'aria-live': 'polite' })
+    .children(reconnecting ? 'Reconnecting' : ''),
+  reconnecting &&
+    h.button
+      .class(iconButton, 'sidebar-reconnecting')
+      .attrs({
+        type: 'button',
+        'aria-label': 'Reconnecting - Open Server settings',
+        title: 'Reconnecting',
+      })
+      .on('click', opened)
+      .children(icon(h, 'server')),
+]
+
 export const sidebar = <M, R, U>(
   h: Html.H<M>,
   shown: Workspace,
@@ -385,7 +405,6 @@ export const sidebar = <M, R, U>(
 ) => {
   const lists = sidebarLists(shown, state.archives)
   const { live, archived, completed } = lists
-  const connection = shown.preview ? 'Preview' : state.reconnecting ? 'Reconnecting' : 'Connected'
 
   const groups = projectSections(live, shown.preview, state)
 
@@ -434,26 +453,23 @@ export const sidebar = <M, R, U>(
       state.search === null ? views[state.view]() : search(h, lists, state, actions, state.search),
       h.div.class('sidebar-footer').children(
         archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
-        usage,
-        update,
-        h.div.class('sidebar-settings').children(
-          h.button
-            .class('shortcut')
-            .attr('type', 'button')
-            .on('click', actions.openedSettings)
-            .children(icon(h, 'sliders'), h.span.class('shortcut-label').children('Settings')),
-          h.button
-            .class('shortcut', 'sidebar-connection')
-            .attrs({
-              type: 'button',
-              'data-connection': connection,
-              'aria-label': `${connection} - Open Server settings`,
-              'aria-live': 'polite',
-              title: 'Open Server settings',
-            })
-            .on('click', actions.openedServerSettings)
-            .children(connection),
-        ),
+        h.div
+          .class('sidebar-tools')
+          .attr('data-reconnecting', state.reconnecting ? '' : undefined)
+          .children(
+            usage,
+            h.div
+              .class('sidebar-controls')
+              .children(
+                reconnection(h, state.reconnecting, actions.openedServerSettings),
+                update,
+                h.button
+                  .class(iconButton)
+                  .attrs({ type: 'button', 'aria-label': 'Settings', title: 'Settings' })
+                  .on('click', actions.openedSettings)
+                  .children(icon(h, 'sliders')),
+              ),
+          ),
       ),
     )
 }
