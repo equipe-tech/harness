@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { Effect } from 'effect'
 
+import { basePrompt } from './base-prompt.ts'
 import { makeProjectPrompt, personalInstructions } from './project-prompt.ts'
 
 let root = ''
@@ -19,8 +20,11 @@ const prompt = (cwd: string, home: string) =>
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
-const instructionSections = (text: string) =>
-  text.slice(text.indexOf('This thread started on ')).split('\n\n').slice(1)
+const instructionSections = (text: string) => {
+  expect(text).toStartWith(`${basePrompt}\n\nThis thread started on `)
+
+  return text.slice(basePrompt.length).split('\n\n').slice(2)
+}
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'harness-project-prompt-'))
