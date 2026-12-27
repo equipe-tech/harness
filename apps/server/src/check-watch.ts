@@ -37,15 +37,10 @@ export const checkDelay = (
   now: number,
 ) => Math.min(target.interval * second * 2 ** failures, longestDelay, Math.max(deadline - now, 0))
 
-export const checkLog = ({ command }: CheckTarget, last: LastCheck | undefined) =>
+export const checkLog = ({ at, exitCode, output }: LastCheck) =>
   [
-    `$ ${command}`,
-    ...(last
-      ? [
-          `Last check ${new Date(last.at).toISOString()}: ${last.exitCode === undefined ? 'could not run' : `exit ${last.exitCode}`}`,
-          last.output,
-        ]
-      : []),
+    `Last check ${new Date(at).toISOString()}: ${exitCode === undefined ? 'could not run' : `exit ${exitCode}`}`,
+    output,
   ]
     .filter(Boolean)
     .join('\n')

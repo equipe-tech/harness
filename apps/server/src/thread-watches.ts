@@ -3,7 +3,7 @@ import type { PendingWatch } from '@harness/agent-loop/background-waits'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { BackgroundLog, CommandSummary } from '@harness/contracts/background-command'
+import type { CommandLog, CommandSummary } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
   CheckTarget,
@@ -105,11 +105,10 @@ const summary = ({ id, name, watch }: Active): CommandSummary => ({
   }),
 })
 
-const watchLog = ({ watch: { target }, last, reading }: Active): BackgroundLog => ({
-  output:
-    target.kind === 'check' ? checkLog(target, last) : readingLog(reading ?? readingOf(target)),
-  truncated: false,
-})
+const watchLog = ({ watch: { target }, last, reading }: Active): CommandLog =>
+  target.kind === 'check'
+    ? { command: target.command, output: last ? checkLog(last) : '', truncated: false }
+    : { output: readingLog(reading ?? readingOf(target)), truncated: false }
 
 const savedStore =
   (access: typeof threadDatabaseReader | typeof threadDatabaseWriter, database: string) =>

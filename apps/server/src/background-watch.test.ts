@@ -32,7 +32,7 @@ test('publishes only status metadata to the list and streams output to the open 
 
     const watch = backgroundWatch({
       list: () => [command],
-      log: () => ({ output, truncated: false }),
+      detail: () => ({ command: command.command, output, truncated: false }),
       subscribe: (listener) => {
         listeners.add(listener)
 
@@ -54,7 +54,11 @@ test('publishes only status metadata to the list and streams output to the open 
 
     const log = yield* Stream.toPull(watch.WatchBackgroundLog({ id, commandId: 17 }))
 
-    expect((yield* log)[0]).toEqual({ output: 'first', truncated: false })
+    expect((yield* log)[0]).toEqual({
+      command: 'build --token private',
+      output: 'first',
+      truncated: false,
+    })
 
     const nextList = yield* Effect.forkChild(list, { startImmediately: true })
     const nextLog = yield* Effect.forkChild(log, { startImmediately: true })
@@ -65,7 +69,7 @@ test('publishes only status metadata to the list and streams output to the open 
 
     yield* TestClock.adjust('1 second')
 
-    expect((yield* Fiber.join(nextLog))[0]).toEqual({ output: 'first\nsecond', truncated: false })
+    expect((yield* Fiber.join(nextLog))[0]).toMatchObject({ output: 'first\nsecond' })
     expect(nextList.pollUnsafe()).toBeUndefined()
 
     const failed: CommandSummary = { ...summary, status: 'error', finishedAt: 1010, exitCode: 1 }

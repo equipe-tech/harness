@@ -161,7 +161,11 @@ test('delivers a background exit once after the browser reads and dismisses the 
         .WatchBackgroundLog({ id, commandId: command.id })
         .pipe(Stream.runHead)
 
-      expect(Option.getOrThrow(log)).toEqual({ output: 'failed', truncated: false })
+      expect(Option.getOrThrow(log)).toMatchObject({
+        command: 'printf failed; exit 7',
+        output: 'failed',
+        truncated: false,
+      })
 
       const next = yield* Stream.toPull(watch.WatchBackgroundCommands({ id }))
       const target = { id, commandId: command.id, startedAt: command.startedAt }

@@ -1,5 +1,9 @@
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
-import type { BackgroundCommand, BackgroundLog } from '@harness/contracts/background-command'
+import type {
+  BackgroundCommand,
+  BackgroundLog,
+  CommandLog,
+} from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Result, Struct } from 'effect'
 import type { Clock } from 'effect'
@@ -42,6 +46,7 @@ export type BackgroundCommands = {
   readonly delivered: (thread: ThreadId, ids: ReadonlyArray<number>) => void
   readonly list: (threadId: ThreadId, view?: View) => ReadonlyArray<BackgroundCommand>
   readonly log: (threadId: ThreadId, id: number) => BackgroundLog | undefined
+  readonly detail: (threadId: ThreadId, id: number) => CommandLog | undefined
   readonly stop: (threadId: ThreadId, id: number) => BackgroundCommand | undefined
   readonly dismiss: (threadId: ThreadId, id: number, startedAt: number) => boolean
   readonly pending: (threadId: ThreadId, id: number) => boolean
@@ -74,6 +79,7 @@ export class BackgroundSession {
   published = false
   acknowledged = false
   dismissOnExit = false
+  private lastOutputAt: number | undefined
   private readonly output = new BackgroundOutput()
   private readonly changed: Changed
   private readonly clock: Clock.Clock
@@ -97,6 +103,17 @@ export class BackgroundSession {
     return this.output.snapshot()
   }
 
+  get detail(): CommandLog {
+    const { command, diagnostic } = this.command
+
+    return {
+      ...this.log,
+      command,
+      ...(diagnostic !== undefined && { diagnostic }),
+      ...(this.lastOutputAt !== undefined && { lastOutputAt: this.lastOutputAt }),
+    }
+  }
+
   append(text: string): void {
     if (!text || this.command.finishedAt !== undefined) {
       return
@@ -105,6 +122,7 @@ export class BackgroundSession {
     const lastLine = this.output.append(text)
 
     this.command = { ...this.command, lastLine }
+    this.lastOutputAt = this.clock.currentTimeMillisUnsafe()
 
     if (this.published) {
       this.changed(this.command, 'Output')
@@ -303,6 +321,7 @@ export const makeBackgroundCommands = (
       })
     },
     log: (threadId, id) => visible(byThread.get(threadId), id)?.log,
+    detail: (threadId, id) => visible(byThread.get(threadId), id)?.detail,
     stop: (threadId, id) => {
       const sessions = byThread.get(threadId)
       const job = visible(sessions, id)

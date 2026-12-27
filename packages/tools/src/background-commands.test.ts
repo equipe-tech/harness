@@ -503,6 +503,11 @@ test('a fractional timeout releases the checkout on exit and retains a resumable
         exitCode: 137,
       })
 
+      expect(sessions.background.detail(threadId, id)).toMatchObject({
+        command: blocked.command,
+        diagnostic: expect.stringContaining('0.5'),
+      })
+
       expect(yield* checkout).toEqual(Option.some('idle'))
       expect(releases).toBe(1)
       expect(sessions.background.list(threadId)).toEqual([result])
