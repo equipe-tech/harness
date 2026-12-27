@@ -7042,7 +7042,7 @@ textarea:focus-visible {
 :is(.sidebar-account-ring, .sidebar-update-trigger) .usage-ring-track {
   stroke: var(--control-badge);
 }
-.sidebar-account:is(:hover, [data-popup-open])
+:is(.sidebar-account, .sidebar-update-trigger):is(:hover, [data-popup-open])
   .usage-ring[data-level='normal']
   > .usage-ring-value {
   stroke: var(--ink-text);
@@ -7115,18 +7115,11 @@ textarea:focus-visible {
 .sidebar-update-trigger[aria-disabled='true'] {
   cursor: default;
 }
-.sidebar-update-ready {
-  display: grid;
-  place-items: center;
-  width: var(--badge-height);
-  height: var(--badge-height);
-  border-radius: var(--rounded-full);
-  background: var(--control-primary);
-  color: var(--control-on-primary);
+.sidebar-update-trigger[data-ready] {
+  color: var(--ink-text);
 }
-.sidebar-update-ready > .icon {
-  width: var(--badge-icon);
-  height: var(--badge-icon);
+.sidebar-update-trigger:has(> .usage-ring):hover:not(:disabled) {
+  background: none;
 }
 .release-notes {
   display: flex;

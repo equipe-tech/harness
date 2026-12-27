@@ -45,11 +45,11 @@ const mark = (h: H, action: UpdateAction | null, percent: number | null) => {
     return [usageRing(h, percent, 'normal'), icon(h, 'download')]
   }
 
-  if (action?._tag === 'Install') {
-    return h.span.class('sidebar-update-ready').children(icon(h, 'send'))
+  if (action?._tag === 'Open') {
+    return icon(h, 'download')
   }
 
-  return icon(h, action === null ? 'retry' : action._tag === 'Open' ? 'download' : 'alert')
+  return icon(h, action?._tag === 'Check' ? 'alert' : 'retry')
 }
 
 const cardBody = (h: H, update: DesktopUpdate) => {
@@ -126,6 +126,7 @@ export const UpdatePill = Html.component({
                   'aria-disabled': action === null ? 'true' : undefined,
                   'aria-busy': update.pending === null ? undefined : 'true',
                   'data-alert': action?._tag === 'Check' ? '' : undefined,
+                  'data-ready': action?._tag === 'Install' ? '' : undefined,
                 })
                 .on('keyup', ({ key }) =>
                   key === 'Tab' ? UpdatePillMessage.ChangedCard({ open: true }) : undefined,
