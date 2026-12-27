@@ -53,9 +53,8 @@ export const createThread = (database: string, cwd: string) =>
     }),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
 
-export const threadProject = Effect.gen(function* () {
+export const threadProjectAt = Effect.fnUntraced(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-thread-' })
   const database = join(directory, 'threads.sqlite')
   const cwd = join(directory, 'project')
 
@@ -65,6 +64,10 @@ export const threadProject = Effect.gen(function* () {
 
   return { fs, directory, database, cwd, id }
 })
+
+export const threadProject = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'harness-thread-' }), threadProjectAt),
+)
 
 export const serve = (
   database: string,

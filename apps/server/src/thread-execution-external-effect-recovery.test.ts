@@ -13,8 +13,11 @@ import {
   signal,
   stop,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { crashProcess } from '../../../packages/agent-loop/src/process-crash.test-utils.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import {
+  crashDirectory,
+  crashProcess,
+} from '../../../packages/agent-loop/src/process-crash.test-utils.ts'
+import { run, threadProjectAt } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import {
   appendCall,
@@ -22,6 +25,8 @@ import {
   appendRequest,
   durablePrefix,
 } from './thread-execution-external-effect-recovery.fixture.ts'
+
+const crashProject = Effect.flatMap(crashDirectory, threadProjectAt)
 
 const crash = (database: string, id: ThreadId, boundary: string) =>
   crashProcess(
@@ -40,7 +45,7 @@ const workspaceTail = (database: string, id: ThreadId) => {
 const loseReply = Effect.fnUntraced(function* (
   boundary: 'InputQueued' | 'InputAccepted' | 'ItemCompleted' | 'ToolCallStarted',
 ) {
-  const { fs, database, id } = yield* threadProject
+  const { fs, database, id } = yield* crashProject
   const child = yield* crash(database, id, boundary)
   const prefix = durablePrefix(database, id)
   const tail = workspaceTail(database, id)
@@ -86,7 +91,7 @@ const loseReply = Effect.fnUntraced(function* (
 })
 
 const recover = Effect.gen(function* () {
-  const { fs, database, id } = yield* threadProject
+  const { fs, database, id } = yield* crashProject
   const killed = yield* crash(database, id, 'Effect')
   const wal = yield* fs.stat(`${database}-wal`)
   const tailAtCrash = workspaceTail(database, id)

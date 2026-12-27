@@ -9,7 +9,7 @@ import { Effect, FileSystem } from 'effect'
 import { loopLayer, scriptedProvider } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { replacedTaskTriggers } from './open-task-runs.ts'
-import { crashProcess } from './process-crash.test-utils.ts'
+import { crashDirectory, crashProcess } from './process-crash.test-utils.ts'
 import { residentDatabaseWorkers } from './thread-database.ts'
 import { readInputReceiptEvents, readOpenTaskRuns, ThreadStore } from './thread-store.ts'
 import {
@@ -246,7 +246,7 @@ const beforeUpgradeCommit = Effect.fnUntraced(function* (filename: string) {
 
 const scenario = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+  const directory = yield* crashDirectory
 
   const saved = join(directory, 'saved.sqlite')
   const commit = join(directory, 'commit.sqlite')

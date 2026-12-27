@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
-import { Effect, Schema } from 'effect'
+import { Effect, FileSystem, Schema } from 'effect'
 
 const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
@@ -23,19 +23,43 @@ const databaseName = Schema.decodeUnknownSync(
   ]),
 )
 
-export const crashDatabase = () => {
-  const token = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID(4)))(Bun.argv[2])
-  const directory = realpathSync(process.cwd())
+const crashRoot = () => {
+  const root = realpathSync(tmpdir())
+  const user = process.getuid?.()
+
+  for (let path = root; ; path = dirname(path)) {
+    const info = lstatSync(path)
+    const trusted = info.uid === user || info.uid === 0
+    const replaceable = (info.mode & 0o022) !== 0 && (info.mode & 0o1000) === 0
+
+    if (!info.isDirectory() || !trusted || replaceable) {
+      throw new Error(`Untrusted crash fixture directory: ${path}`)
+    }
+
+    if (path === dirname(path)) {
+      return root
+    }
+  }
+}
+
+export const crashDirectory = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  fs.makeTempDirectoryScoped({ directory: crashRoot(), prefix: 'harness-crash-' }),
+)
+
+const privateDirectory = (path: string) => {
+  const directory = realpathSync(path)
   const { uid, mode } = lstatSync(directory)
 
-  if (
-    dirname(directory) !== realpathSync(tmpdir()) ||
-    uid !== process.getuid?.() ||
-    (mode & 0o077) !== 0
-  ) {
+  if (dirname(directory) !== crashRoot() || uid !== process.getuid?.() || (mode & 0o077) !== 0) {
     throw new Error('Expected a private temporary directory for the crash fixture.')
   }
 
+  return directory
+}
+
+export const crashDatabase = () => {
+  const token = Schema.decodeUnknownSync(Schema.String.check(Schema.isUUID(4)))(Bun.argv[2])
+  const directory = privateDirectory(process.cwd())
   const ticket = join(directory, token)
   const database = join(directory, databaseName(readFileSync(ticket, 'utf8')))
 
@@ -54,7 +78,7 @@ export const reportCrash = (database: string, value: Schema.Json) =>
 export const crashProcess = (fixture: string, database: string, ...args: ReadonlyArray<string>) =>
   Effect.acquireUseRelease(
     Effect.sync(() => {
-      const directory = dirname(database)
+      const directory = privateDirectory(dirname(database))
       const token = crypto.randomUUID()
 
       writeFileSync(join(directory, token), databaseName(basename(database)), { flag: 'wx' })
