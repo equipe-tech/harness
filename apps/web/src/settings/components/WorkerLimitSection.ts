@@ -74,7 +74,7 @@ const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
         .children(
           invalid
             ? `Enter a whole number from 1 to ${maxWorkerLimit}.`
-            : `The most workers one thread can have running at once, from 1 to ${maxWorkerLimit}.`,
+            : `The most workers one thread can wait for at once, from 1 to ${maxWorkerLimit}. Lowering it stops no running worker.`,
         ),
     ),
     h.div.class('settings-row-control').children(
