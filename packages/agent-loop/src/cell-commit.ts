@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 
 import { CellWrites, mergeCellValues } from './cell-values.ts'
 import type { CellValues } from './cell-values.ts'
+import { storedTagIn } from './thread-event-filters.ts'
 
 export type CellEnd = Extract<ThreadEventData, { _tag: 'CellEnded' }>
 
@@ -15,13 +16,10 @@ export const CellCommit = Schema.TaggedStruct('Commit', {
   ),
 })
 
-export const cellLifecycle = `
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
-    IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END
-`
+export const cellLifecycle = storedTagIn(['CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded'])
 
 export const cellLifecycleSql = `
-  SELECT json_extract(payload, '$._tag') AS tag FROM thread_events INDEXED BY thread_events_cell_lifecycle
+  SELECT json_extract(payload, '$._tag') AS tag FROM thread_events INDEXED BY thread_events_cell_lifecycle_case
   WHERE thread_id = ? AND ${cellLifecycle}
     AND json_extract(payload, '$.runId') = ?
     AND COALESCE(json_extract(payload, '$.cellId'), '') IN ('', ?)

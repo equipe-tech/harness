@@ -159,7 +159,7 @@ test('worker recovery upgrades old indexes to cover background reads before the 
 
     return {
       open,
-      progress: columns.values('thread_events_worker_progress').flat(),
+      progress: columns.values('thread_events_worker_progress_case').flat(),
       lifecycle: columns.values('thread_events_lifecycle').flat(),
       activity: columns.values('thread_events_activity_time').flat(),
     }

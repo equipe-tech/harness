@@ -31,7 +31,7 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-database.ts':
     'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
-    'a0aee6ea1226fda062ba499e30cdc085554c8f9aba0c8cef2a95a506994a8900',
+    '3b6caf18bb7b7221b2b1269b31d1e4ad005185a8cab9293cfe74bd6a880e9daa',
   'packages/agent-loop/src/resident-history.ts':
     '2e3d75c7b05b48a2ea60cb029d2c5c9f3da3eaf27ff1f35430ad3f61912053cf',
   'packages/agent-loop/src/run-end.ts':
@@ -39,7 +39,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     'fcf42cc341e948df324a7f7149687858e5c93807be49290482307c3aa004d012',
   'packages/agent-loop/src/thread-store.ts':
-    'e87e01a250accb9e711d1f09cbbae73cad07f710acfe0542f482c26435bc09e5',
+    'be5854bf86bae21d88a377d9cfd1d660fc3079c07b6555f22e363fb2a9c0277f',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])

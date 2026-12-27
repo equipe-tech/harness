@@ -405,7 +405,7 @@ test('upgrades existing history and notifies readers only after cell writes beco
 
         yield* database.writer.sql`DROP TRIGGER thread_cell_values_delete`
 
-        yield* database.writer.sql`DROP INDEX thread_events_cell_lifecycle`
+        yield* database.writer.sql`DROP INDEX thread_events_cell_lifecycle_case`
 
         yield* database.writer.sql`DROP TABLE thread_cell_values`
 

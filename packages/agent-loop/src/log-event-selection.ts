@@ -1,8 +1,14 @@
 import type { CellId, RunId, ThreadId } from '@harness/contracts/ids'
+import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { cellLifecycle } from './cell-commit.ts'
-import { assistantText, lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
+import {
+  assistantText,
+  indexedEventSource,
+  lifecycleEvent,
+  receiptEvent,
+} from './thread-event-filters.ts'
 import type { LogQuery } from './thread-log.ts'
 
 export const sourceFilter = (sql: SqlClient.SqlClient, source: LogQuery['source']) => {
@@ -42,18 +48,27 @@ export const runStart = (
   ), 1)`
 }
 
-export const cellStart = (
+export const cellStart = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   runs: ReadonlySet<RunId>,
   cells: ReadonlySet<CellId>,
   through: number,
-) => sql`(
-  SELECT CASE WHEN COUNT(DISTINCT json_extract(payload, '$.cellId')) = ${cells.size}
-    THEN MIN(sequence) ELSE 1 END
-  FROM thread_events INDEXED BY thread_events_cell_lifecycle
-  WHERE thread_id = ${id} AND ${sql.literal(cellLifecycle)} AND sequence < ${through}
-    AND json_extract(payload, '$.runId') IN (SELECT value FROM json_each(${JSON.stringify([...runs])}))
-    AND COALESCE(json_extract(payload, '$.cellId'), '') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
-    AND json_extract(payload, '$._tag') = 'CellStarted'
-)`
+) {
+  const events = yield* indexedEventSource(
+    sql,
+    'thread_events_cell_lifecycle',
+    sql.literal(cellLifecycle),
+    sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag')
+      IN ('CellStarted', 'CellEnded', 'RunCancelled', 'RunEnded') END`,
+  )
+
+  return sql`(
+    SELECT CASE WHEN COUNT(DISTINCT json_extract(payload, '$.cellId')) = ${cells.size}
+      THEN MIN(sequence) ELSE 1 END
+    FROM ${events} AND thread_id = ${id} AND sequence < ${through}
+      AND json_extract(payload, '$.runId') IN (SELECT value FROM json_each(${JSON.stringify([...runs])}))
+      AND COALESCE(json_extract(payload, '$.cellId'), '') IN (SELECT value FROM json_each(${JSON.stringify([...cells])}))
+      AND json_extract(payload, '$._tag') = 'CellStarted'
+  )`
+})

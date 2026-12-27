@@ -11,7 +11,7 @@ import { launchRuntime } from './packaged-runtime.ts'
 import { schedule } from './startup-deadline.ts'
 
 const updatedIndexes = [
-  'thread_events_delivery_settled',
+  'thread_events_delivery_settled_case',
   'thread_events_requests',
   'thread_events_workspace_waits',
 ]

@@ -73,7 +73,7 @@ const requestEvents = (sql: SqlClient.SqlClient, source: ThreadId) => {
     SELECT ${saved} FROM thread_events INDEXED BY thread_events_requests
     WHERE thread_id = ${source} AND ${requestedEvent(sql)}
     UNION ALL
-    SELECT ${saved} FROM thread_events INDEXED BY thread_events_delivery_settled
+    SELECT ${saved} FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE thread_id = ${source} AND ${deliverySettlement(sql)}
     UNION ALL
     SELECT sequence, payload, NULL, recorded_at FROM thread_events INDEXED BY thread_events_lifecycle

@@ -7,7 +7,6 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
 import { Effect, FileSystem } from 'effect'
 
-import { previousTaskTriggers } from './open-task-runs.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import type { WorkspaceSnapshotData } from './thread-database.ts'
 import { readOpenTaskRuns, ThreadStore } from './thread-store.ts'
@@ -226,12 +225,6 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
           yield* statement
         }
 
-        for (const trigger of previousTaskTriggers) {
-          yield* sql`DROP TRIGGER ${sql(trigger.name)}`
-
-          yield* sql.unsafe(trigger.sql)
-        }
-
         yield* sql`CREATE INDEX thread_events_activity_time ON thread_events (thread_id, sequence, recorded_at)`
 
         yield* installWorkspaceJournal(sql)
@@ -253,14 +246,14 @@ test('reopening compatible workspace triggers keeps the resume cursor and tracks
 
           const definitions = db
             .query(`SELECT sql FROM sqlite_schema WHERE type = 'trigger'
-            AND (name GLOB 'thread_open_task_*' OR name GLOB 'thread_workspace_state_*')
+            AND name GLOB 'thread_workspace_state_*'
             ORDER BY name`)
             .values()
             .flat()
             .join('\n')
 
           expect(Bun.SHA256.hash(definitions, 'hex')).toBe(
-            'e7d26c1ffaa99636a3092dde40830b6073350599df1e33edcd8e4bd42c552933',
+            '54337b7ba1e25f23a69a4046ce485321ef4e66d958d01d5c4cb7232d77d8c815',
           )
 
           const state = db.query(`

@@ -62,29 +62,32 @@ export const readTaskProgressWorker = (
   db: Database,
   cache: WorkerQueryCache,
   threads: ReadonlyArray<ThreadId> | null,
-): ReadonlyArray<TaskProgressRow> | null => {
-  const version = schemaVersion(db)
+): ReadonlyArray<TaskProgressRow> | null =>
+  db.transaction(() => {
+    const version = schemaVersion(db)
 
-  if (cache.task === null || cache.task.schemaVersion !== version) {
-    cache.task = { schemaVersion: version, mode: workerTaskMode(db) }
-  }
+    if (cache.task === null || cache.task.schemaVersion !== version) {
+      cache.task = { schemaVersion: version, mode: workerTaskMode(db) }
+    }
 
-  if (cache.task.mode === 'Empty') {
-    return []
-  }
+    const { mode } = cache.task
 
-  if (cache.task.mode === 'Fallback') {
-    return null
-  }
+    if (mode === 'Empty') {
+      return []
+    }
 
-  if (threads === null) {
-    return db.query<TaskProgressRow, []>(openTaskRunsSql(true)).all()
-  }
+    if (!mode.projected || !mode.index) {
+      return null
+    }
 
-  return db
-    .query<TaskProgressRow, [string]>(threadTaskProgressSql(true))
-    .all(JSON.stringify(threads))
-}
+    if (threads === null) {
+      return db.query<TaskProgressRow, []>(openTaskRunsSql(true)).all()
+    }
+
+    return db
+      .query<TaskProgressRow, [string]>(threadTaskProgressSql(mode.index))
+      .all(JSON.stringify(threads))
+  })()
 
 const usesUtf8 = (db: Database) =>
   db.query("SELECT 1 FROM pragma_encoding WHERE encoding = 'UTF-8'").get() !== null
