@@ -142,9 +142,14 @@ const delivery = [
 ] as const
 
 describe.each([
-  { held: 'ItemCompleted', prefix: inputs, receipt: item },
-  { held: 'ToolCallStarted', prefix: closed, receipt: start },
-] as const)('Interrupt during the $held reply', ({ held, prefix, receipt }) => {
+  { held: 'ItemCompleted', prefix: inputs, receipt: item, notification: { sequence: 3 } },
+  {
+    held: 'ToolCallStarted',
+    prefix: closed,
+    receipt: start,
+    notification: { sequence: 4, toolCallId: 'live' },
+  },
+] as const)('Interrupt during the $held reply', ({ held, prefix, receipt, notification }) => {
   describe.each(delivery)('$mode', ({ waitForSubmit, outcomes }) => {
     let observed: Effect.Success<ReturnType<typeof interrupt>>
 
@@ -180,6 +185,10 @@ describe.each([
 
       expect(before.filter((event) => event._tag === 'ItemCompleted')).toMatchObject([
         { runId, responseId, item: { _tag: 'ToolCall', toolCallId: 'live' } },
+      ])
+
+      expect(before.filter((event) => event._tag === held)).toMatchObject([
+        { ...notification, runId },
       ])
 
       expect(before.filter((event) => event._tag === 'ToolCallFinished')).toEqual(finished)
