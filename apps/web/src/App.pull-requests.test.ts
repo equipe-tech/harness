@@ -8,7 +8,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
-import { Dialog, DialogEvents } from 'effect/ui/kit'
+import { Dialog, DialogEvents, Menu } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -38,6 +38,7 @@ import {
 import { badge, commit, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
+import { CopyText } from './workspace/thread-organization.ts'
 
 const id = ThreadId.make('alpha')
 const other = ThreadId.make('beta')
@@ -879,14 +880,14 @@ const fixingChecks = () =>
     .expect(primaryButton)
     .toBeDisabled(false)
     .click(primaryButton)
+    .expect(primaryButton)
+    .toBeDisabled()
     .resolve(HtmlCommand.WaitForPaint, undefined)
     .resolve(FocusComposer, Component.noop)
     .expectExact(SaveDraft)
 
 test('reports a check request as sent only after the matching receipt', () => {
   const view = fixingChecks()
-    .expect(primaryButton)
-    .toBeDisabled()
     .expect(agentNotice)
     .toHaveText('Sending to the agent…')
     .resolve(SaveDraft, Component.noop)
@@ -900,6 +901,37 @@ test('reports a check request as sent only after the matching receipt', () => {
     .toHaveText('Sent to the agent.')
     .expect(primaryButton)
     .toBeDisabled()
+})
+
+test('keeps link feedback and confirms the check request that was sending during the copy', () => {
+  const view = fixingChecks().resolve(SaveDraft, Component.noop)
+  const { inputId } = sentInput(view)
+
+  view
+    .keepPending(SendThreadInput)
+    .childEmit(Menu, 'pull-request-menu-acme/app#236', { _tag: 'Picked', value: 'copy' })
+    .resolve(CopyText, Component.noop)
+    .expect(agentNotice)
+    .toHaveText('Link copied. Sending to the agent…')
+    .resolve(SendThreadInput, inputId)
+    .expect(agentNotice)
+    .toHaveText('Link copied. Sent to the agent.')
+})
+
+test('does not repeat an earlier confirmation for a different request refused before the echo', () => {
+  const view = fixingChecks().resolve(SaveDraft, Component.noop)
+
+  view
+    .resolve(SendThreadInput, sentInput(view).inputId)
+    .resolve(SaveDraft, Component.noop)
+    .subscription(
+      environmentKey,
+      received(environment({ pullRequests: [linked({ merge: 'Conflict' })] })),
+    )
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Resolve conflicts' })))
+    .expectNone()
+    .expect(agentNotice)
+    .toHaveText('A message is still waiting to be delivered. Try again after it is sent.')
 })
 
 test('keeps an unsaved check request editable without reporting delivery', () => {

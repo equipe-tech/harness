@@ -60,10 +60,7 @@ export const MergePrompt = Schema.Struct({
 
 export type MergePrompt = typeof MergePrompt.Type
 
-const PullRequestNotice = Schema.Union([
-  Schema.Struct({ id: ThreadId, text: Schema.String }),
-  Schema.Struct({ id: ThreadId, inputId: InputId }),
-])
+const AgentDelivery = Schema.Struct({ inputId: InputId, confirmed: Schema.Boolean })
 
 export const PullRequestPanel = Schema.Struct({
   snapshot: Schema.NullOr(EnvironmentSnapshot),
@@ -74,7 +71,8 @@ export const PullRequestPanel = Schema.Struct({
   submissions: Schema.Natural,
   merge: Schema.NullOr(MergePrompt),
   method: MergeMethodChoice,
-  notice: Schema.NullOr(PullRequestNotice),
+  notice: Schema.NullOr(Schema.Struct({ id: ThreadId, text: Schema.String })),
+  deliveries: Schema.Record(Schema.String, AgentDelivery),
   page: PullRequestPage,
 })
 
@@ -90,6 +88,7 @@ export const emptyPullRequestPanel: PullRequestPanel = {
   merge: null,
   method: null,
   notice: null,
+  deliveries: {},
   page: emptyPullRequestPage,
 }
 
@@ -123,19 +122,19 @@ export const shownMergePrompt = ({
   settings === null && !composing && pullRequests.merge?.id === selected ? pullRequests.merge : null
 
 export const confirmedAgentDelivery = (panel: PullRequestPanel, id: ThreadId, inputId: InputId) => {
-  const { notice } = panel
+  const { deliveries } = panel
 
-  return notice?.id === id && 'inputId' in notice && notice.inputId === inputId
-    ? { ...panel, notice: { id, text: 'Sent to the agent.' } }
+  return deliveries[id]?.inputId === inputId
+    ? { ...panel, deliveries: { ...deliveries, [id]: { inputId, confirmed: true } } }
     : panel
 }
 
-const noticeText = (notice: typeof PullRequestNotice.Type, draft: ThreadDraft) => {
-  if ('text' in notice) {
-    return notice.text
+const deliveryText = (delivery: typeof AgentDelivery.Type, draft: ThreadDraft) => {
+  if (delivery.confirmed) {
+    return 'Sent to the agent.'
   }
 
-  if (draft.submission?.input.inputId !== notice.inputId) {
+  if (draft.submission?.input.inputId !== delivery.inputId) {
     return undefined
   }
 
@@ -150,12 +149,20 @@ const noticeText = (notice: typeof PullRequestNotice.Type, draft: ThreadDraft) =
   return draft.error === null ? undefined : 'Could not confirm delivery.'
 }
 
+const noticeText = ({ notice, deliveries }: PullRequestPanel, id: ThreadId, draft: ThreadDraft) => {
+  const feedback = notice?.id === id ? notice.text : undefined
+  const delivery = deliveries[id]
+  const status = delivery && deliveryText(delivery, draft)
+
+  return feedback && status ? `${feedback} ${status}` : (feedback ?? status)
+}
+
 export const panelOf = (panel: PullRequestPanel, id: ThreadId, draft: ThreadDraft) => ({
   snapshot: environmentOf(panel, id),
   requests: panel.requests.filter((request) => request.id === id),
   menu: panel.menu?.id === id ? panel.menu.pullRequest : null,
   link: panel.links[id] ?? null,
-  notice: panel.notice?.id === id ? noticeText(panel.notice, draft) : undefined,
+  notice: noticeText(panel, id, draft),
 })
 
 export const pullRequestKey = ({ owner, name, number }: PullRequestTarget) =>
