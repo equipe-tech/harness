@@ -1,7 +1,6 @@
 import { Database } from 'bun:sqlite'
 
-import { BunFileSystem } from '@effect/platform-bun'
-import { Cause, Effect, Predicate } from 'effect'
+import { Effect, Predicate } from 'effect'
 
 import type {
   AppendResult,
@@ -58,9 +57,6 @@ const traceStep = (request: WorkerRequest, reply: Reply): TraceStep | undefined 
   }
 }
 
-const movesCheckpoint = (request: WorkerRequest) =>
-  request._tag === 'Query' && /^\s*PRAGMA\s+wal_checkpoint/iu.test(request.text)
-
 export const makeRecording = (filename: string, output: string) => {
   const pending = new Map<number, WorkerRequest>()
   const steps: Array<TraceStep> = []
@@ -106,9 +102,7 @@ export const makeRecording = (filename: string, output: string) => {
       pending.delete(reply.id)
 
       const step =
-        request === undefined || start === undefined || movesCheckpoint(request)
-          ? undefined
-          : traceStep(request, reply)
+        request === undefined || start === undefined ? undefined : traceStep(request, reply)
 
       if (step !== undefined) {
         steps.push(step)
@@ -128,24 +122,26 @@ const writerFile = (message: WorkerInbound) =>
     : undefined
 
 export const recordedWorker = (output: string) => {
-  let writers = 0
+  let writer: ReturnType<typeof makeRecording> | undefined
+  let closed = false
 
-  return class RecordedWorker extends Worker {
-    static published = false
+  const finish = Effect.gen(function* () {
+    if (!writer || !closed) {
+      throw new Error('The writer did not close successfully')
+    }
+
+    return yield* writer.publish
+  })
+
+  class RecordedWorker extends Worker {
     private recording: ReturnType<typeof makeRecording> | undefined
 
     override postMessage(
       message: unknown,
       options?: Array<Bun.Transferable> | Bun.StructuredSerializeOptions,
     ) {
-      if (isInbound(message)) {
-        if (message._tag !== 'Close') {
-          this.record(message)
-        } else if (this.recording) {
-          this.finish(this.recording, message)
-
-          return
-        }
+      if (isInbound(message) && message._tag !== 'Close') {
+        this.record(message)
       }
 
       if (Array.isArray(options)) {
@@ -155,46 +151,32 @@ export const recordedWorker = (output: string) => {
       }
     }
 
-    private finish(
-      recording: ReturnType<typeof makeRecording>,
-      message: Extract<WorkerRequest, { readonly _tag: 'Close' }>,
-    ) {
-      const close = Effect.matchCause(recording.publish, {
-        onFailure: (cause) => {
-          process.stderr.write(Cause.pretty(cause) + '\n')
-        },
-        onSuccess: () => {
-          RecordedWorker.published = true
-        },
-      })
-
-      close.pipe(
-        Effect.andThen(Effect.sync(() => super.postMessage(message))),
-        Effect.provide(BunFileSystem.layer),
-        Effect.runFork,
-      )
-    }
-
     private record(message: Exclude<WorkerInbound, { readonly _tag: 'Close' }>) {
       const filename = writerFile(message)
 
       if (filename !== undefined) {
-        writers += 1
-
-        if (writers > 1) {
+        if (writer) {
           throw new Error('The trace covers one writer. The benchmark started another.')
         }
 
         const recording = makeRecording(filename, output)
 
+        writer = recording
+
         this.recording = recording
 
-        this.addEventListener('message', ({ data }: MessageEvent<Reply>) =>
-          recording.received(data),
-        )
+        this.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
+          if (data._tag === 'Closed') {
+            closed = true
+          } else {
+            recording.received(data)
+          }
+        })
       } else if (message._tag !== 'Init' && message._tag !== 'Monitor') {
         this.recording?.sent(message)
       }
     }
   }
+
+  return { worker: RecordedWorker, finish }
 }

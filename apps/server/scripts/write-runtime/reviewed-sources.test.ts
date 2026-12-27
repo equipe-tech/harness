@@ -31,10 +31,14 @@ test('the reviewed protocol rejects changed wait IDs but tolerates display-only 
 const storeSyntax = (source: string) =>
   reviewedSyntax('packages/agent-loop/src/thread-store.ts', source)
 
-test('reviewing an append protects its arguments, not commas or unrelated re-export names', () => {
+test('reviewing an append protects its arguments, re-export names and sources but not trailing commas', () => {
   const original = storeSyntax("export { read } from './events.ts'; append(events, unless)")
 
-  expect(storeSyntax("export { read, list } from './events.ts'; append( events, unless, )")).toBe(
+  expect(storeSyntax("export { read } from './events.ts'; append( events, unless, )")).toBe(
+    original,
+  )
+
+  expect(storeSyntax("export { read, list } from './events.ts'; append(events, unless)")).not.toBe(
     original,
   )
 

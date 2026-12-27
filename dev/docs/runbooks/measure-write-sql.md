@@ -29,7 +29,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
    SEED="$WORK/agent-loop-code-mode-2-threads-$THREADS.sqlite"
    ```
 
-2. Record the workload. Pass `--turns` explicitly. The capture forwards every argument to the benchmark. Use a fresh output path on a local filesystem that supports hard links. The capture stages the trace privately until the benchmark exits successfully, then publishes it with mode 0600 only if the path is still free. Omit `--resume` to start from empty threads.
+2. Record the workload. Pass `--turns` explicitly. The capture uses the benchmark options directly. Use a fresh output path on a local filesystem that supports hard links. For capture and replay, use a volume whose resolved ancestors belong to you or root. Group- or world-writable directories must have the sticky bit set. The capture waits for database close before computing the final digests. It publishes the staged trace with mode 0600 after the benchmark succeeds and only if the path is still free. Omit `--resume` to start from empty threads.
 
    ```sh
    TRACE="$WORK/writer-$THREADS.trace"
@@ -37,7 +37,7 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
      --threads "$THREADS" --turns 20 --resume "$SEED" > "$WORK/capture-$THREADS.ndjson"
    ```
 
-   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. Version 2 compares each SQLite storage class and value, retaining full integer precision and the bytes of text and blobs. The capture includes Append, Query and Values after setup, except for explicit WAL checkpoints. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Cell completion uses the decision in the writer receipt, not a later read of the stop flag. An append group error prevents publication. Ignore the timings that the benchmark prints during a capture.
+   The trace is one SQLite file with the database as it was before the first append, the requests in writer order with their original transaction groups, append outcomes and receipts, and a digest of every table at the end. Version 2 compares each SQLite storage class and value, retaining full integer precision and the bytes of text and blobs. The capture includes Append, Query and Values after setup, including explicit WAL checkpoints for snapshots. Older version 2 captures omitted these requests. Regenerate captures made with snapshot checkpoints before comparing WAL behavior. Other operations are not replayed. For Query and Values it compares failure status, not returned rows. Cell completion uses the decision in the writer receipt, not a later read of the stop flag. An append group error prevents publication. Ignore the timings that the benchmark prints during a capture.
 
 3. List the indexes and triggers that the database really has.
 
@@ -123,7 +123,7 @@ Each contrast is a difference inside one block, reported as the median, minimum 
 | `*_prepare` | The statement lookup, or its compilation after a cache miss |
 
 - `wal_frames` counts committed WAL frames sampled outside transactions. It excludes spills that roll back and does not measure physical writes. With `--checkpoint auto` the count is unavailable (`null`).
-- `--checkpoint none` leaves every frame in the WAL. Compare it with `split` to see how a checkpoint affects later commits. The first commit after a checkpoint restarts the WAL and syncs its header.
+- `--checkpoint none` disables periodic checkpoints. Every policy replays explicit snapshot checkpoints in order as writer statements. Their WAL truncations do not subtract previously committed frames. Compare it with `split` to see how a checkpoint affects later commits. The first commit after a checkpoint restarts the WAL and syncs its header.
 - `--synchronous default` keeps the level that SQLite gives the writer. `pragmas` reports it. The other levels are diagnostic and change durability.
 - With `--probe statements`, `inserts` counts attempts, failures among those attempts and submitted events skipped before insertion. A successful insert may still roll back.
 - `--rollbacks N` reuses up to N of the last groups with at least two committed members without cell operations or guards. It repeats those members after the replay and faults each after its own last successful insert. The writer rolls back to its savepoint. The summary separates the injected workload, sample counts and timing contrasts under `rollback`. It is null when disabled and reports zero groups if none qualify. Do not infer a real rollback frequency from injected faults.

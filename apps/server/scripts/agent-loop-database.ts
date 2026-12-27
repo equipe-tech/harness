@@ -13,9 +13,10 @@ export const agentLoopWorkers = (
   database: string,
   counter: AppendCounter,
   workers = residentDatabaseWorkers,
+  WorkerType = Worker,
 ) =>
   workers(database, (url, readonly) => {
-    const worker = new Worker(url)
+    const worker = new WorkerType(url)
 
     const observe = readonly ? counter.reader : counter.observe
 

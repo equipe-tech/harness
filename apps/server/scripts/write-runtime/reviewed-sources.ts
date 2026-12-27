@@ -29,7 +29,7 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-counter.ts':
     '77d6fdfbc3ab68a845715ad4ed245ab14fb6c02ae9ca0a473e700d666d5c8eb4',
   'apps/server/scripts/agent-loop-database.ts':
-    '3f8b48de1258fc7cd595be19a5535f161632a7166131b92822beca8eec9a0e71',
+    'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
     'a0aee6ea1226fda062ba499e30cdc085554c8f9aba0c8cef2a95a506994a8900',
   'packages/agent-loop/src/resident-history.ts':
@@ -39,7 +39,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     'fcf42cc341e948df324a7f7149687858e5c93807be49290482307c3aa004d012',
   'packages/agent-loop/src/thread-store.ts':
-    'cb598f843bd409d5c3277af81bf76c43e144b0f26ce5394da370c0e69506e232',
+    'e87e01a250accb9e711d1f09cbbae73cad07f710acfe0542f482c26435bc09e5',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])
@@ -75,14 +75,6 @@ export const reviewedSyntax = (path: keyof typeof boundaries, source: string) =>
 
       return declaration?.type !== 'TSTypeAliasDeclaration' || !displayRows.has(declaration.id.name)
     })
-  }
-
-  if (path === 'packages/agent-loop/src/thread-store.ts') {
-    for (const node of program.body) {
-      if (node.type === 'ExportNamedDeclaration' && node.source && node.exportKind === 'value') {
-        node.specifiers = []
-      }
-    }
   }
 
   return fingerprint(JSON.stringify(program, syntax))

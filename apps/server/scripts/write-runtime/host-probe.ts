@@ -67,7 +67,11 @@ const durableRows = (database: string, seed: number) => {
     .values(seed)
 }
 
-const finish = Effect.fnUntraced(function* (database: string, seed: number) {
+const finish = Effect.fnUntraced(function* (
+  database: string,
+  seed: number,
+  roster: ReadonlyArray<string>,
+) {
   const { directory, cap } = session()
   const fs = yield* FileSystem.FileSystem
   const snapshot = pool.poolSnapshot()
@@ -87,7 +91,8 @@ const finish = Effect.fnUntraced(function* (database: string, seed: number) {
   }
 
   const result = {
-    version: 2,
+    version: 3,
+    roster,
     unit: 'ms',
     cap,
     seed,

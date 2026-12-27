@@ -1,6 +1,6 @@
 export const loopTaps = {
   'apps/server/scripts/benchmark-agent-loop.ts': {
-    hash: '938cc62f6c28aa37c9beb8d1ee282ad73b148be80ea27098a73775d8423083f1',
+    hash: 'ec642861ddef37a7b81a5bbd926129e2dc3212f8e574f4c0fec00ad24a919c3b',
     edits: [
       [
         "timeline.mark('submit')",
@@ -16,15 +16,15 @@ export const loopTaps = {
 `,
       ],
       [
-        'const program = Effect.gen(function* () {',
-        'const program = Effect.gen(function* () {\n  yield* hp.open',
+        'const fs = yield* FileSystem.FileSystem',
+        'const fs = yield* FileSystem.FileSystem\n  yield* hp.open',
       ],
       [
         "withCellWorker(cellWorker, join(root, 'bundle')),\n    Effect.scoped,\n  )",
         `withCellWorker(cellWorker, join(root, 'bundle')),
     Effect.scoped,
   )
-  yield* hp.finish(database, saved.events)`,
+  yield* hp.finish(database, saved.events, group?.actors.map(({ id }) => id) ?? [threadId])`,
       ],
     ],
   },

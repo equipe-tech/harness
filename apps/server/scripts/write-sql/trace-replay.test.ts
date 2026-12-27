@@ -50,7 +50,7 @@ const schemaCookie = (sql: SqlClient.SqlClient) =>
   )
 
 const recordTurns = (filename: string, output: string, finalCheckpoint = false) => {
-  const Recorded = recordedWorker(output)
+  const { worker: Recorded, finish } = recordedWorker(output)
 
   return Effect.gen(function* () {
     const store = yield* ThreadStore
@@ -132,6 +132,8 @@ const recordTurns = (filename: string, output: string, finalCheckpoint = false) 
   }).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new Recorded(url))),
+    Effect.andThen(finish),
+    Effect.asVoid,
   )
 }
 
@@ -154,7 +156,7 @@ const openedWait = (id: number) =>
   }) as const
 
 const recordReleasedWait = (filename: string, output: string) => {
-  const Recorded = recordedWorker(output)
+  const { worker: Recorded, finish } = recordedWorker(output)
   const thread = ThreadId.make('waits')
 
   return Effect.gen(function* () {
@@ -189,6 +191,8 @@ const recordReleasedWait = (filename: string, output: string) => {
   }).pipe(
     Effect.provide(ThreadStore.sqlite(filename)),
     Effect.provide(threadDatabaseWorkers(filename, (url) => new Recorded(url))),
+    Effect.andThen(finish),
+    Effect.asVoid,
   )
 }
 
@@ -366,3 +370,41 @@ test('a run end retried after a wait was released replays its guards as one comp
 
   expect(phases.warm.measures.auxiliary?.count).toBe(2)
 })
+
+test('a changed statement status fails even when all tables match', async () => {
+  const changed: WriterTrace = {
+    ...trace,
+    steps: [
+      ...trace.steps,
+      { _tag: 'Query', text: 'SELECT 1', params: [], safeIntegers: false, failed: true },
+    ],
+  }
+
+  await expect(replay(changed, 'product', 0)).rejects.toThrow(
+    '0 append outcomes and 1 statements differ, tables match',
+  )
+})
+
+test('a replay never overwrites an existing destination', () =>
+  inDirectory((directory) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = join(directory, 'replay.sqlite')
+
+      yield* fs.writeFileString(file, 'keep')
+
+      yield* Effect.promise(() =>
+        expect(
+          replayTrace(trace, file, {
+            arm: 'product',
+            probe: 'transaction',
+            checkpoint: 'auto',
+            synchronous: 'default',
+            rollbacks: 0,
+          }),
+        ).rejects.toThrow(),
+      )
+
+      expect(yield* fs.readFileString(file)).toBe('keep')
+    }),
+  ))

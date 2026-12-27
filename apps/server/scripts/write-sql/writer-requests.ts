@@ -4,6 +4,7 @@ import { Predicate } from 'effect'
 
 import type { AppendWrite } from '../../../../packages/agent-loop/src/database-protocol.ts'
 import { appendEvents } from '../../../../packages/agent-loop/src/database-worker-append.ts'
+import { checkpoint } from '../event-storage.ts'
 import type { Record } from './observed-database.ts'
 import type { StatementStep, TraceWrite } from './writer-trace.ts'
 
@@ -76,6 +77,12 @@ const binding = (value: unknown): SQLQueryBindings => {
 }
 
 const execute = (db: Database, { _tag, text, params, safeIntegers }: StatementStep) => {
+  if (params.length === 0 && text === 'PRAGMA wal_checkpoint(TRUNCATE)') {
+    checkpoint(db)
+
+    return
+  }
+
   if (params.length === 0 && text.trim() === 'BEGIN IMMEDIATE') {
     beginImmediate(db)
 

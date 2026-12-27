@@ -44,7 +44,8 @@ const Attempt = Schema.Struct({
 })
 
 const Trace = Schema.Struct({
-  version: Schema.Literal(2),
+  version: Schema.Literal(3),
+  roster: Schema.Array(Schema.NonEmptyString),
   unit: Schema.Literal('ms'),
   periods: Schema.Array(
     Schema.Struct({
@@ -155,7 +156,7 @@ const summary = (values: ReadonlyArray<number>) => ({
 })
 
 export const turnCoverage = (text: string, window: number) => {
-  const { turns, plans, batches, periods } = read(text)
+  const { roster, turns, plans, batches, periods } = read(text)
   const warm = periods.find(({ phase }) => phase === 'warm')
 
   if (!warm || !Number.isSafeInteger(window) || window <= 0 || window > warm.count) {
@@ -177,6 +178,14 @@ export const turnCoverage = (text: string, window: number) => {
   )
 
   const threads = Map.groupBy(turns, ({ thread }) => thread)
+
+  if (
+    roster.length !== threads.size ||
+    new Set(roster).size !== threads.size ||
+    roster.some((id) => !threads.has(id))
+  ) {
+    throw new Error('Completed turns do not match the benchmark thread roster')
+  }
 
   const costs = Array.from(threads.values()).flatMap((records) => {
     const selected = records.slice(-window)
