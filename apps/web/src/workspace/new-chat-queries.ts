@@ -7,7 +7,13 @@ import { GetProviderUsage } from '../queries/GetProviderUsage.ts'
 import { ListSkills } from '../queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from '../queries/SearchFiles.ts'
 import { WatchWorkspace } from '../queries/WatchWorkspace.ts'
-import { chosenProject, isPath, newChatFileSearch, newChatSkillList } from './new-chat-state.ts'
+import {
+  chosenProject,
+  isPath,
+  listsMentions,
+  newChatFileSearch,
+  newChatSkillList,
+} from './new-chat-state.ts'
 import type { NewChatLoaded, NewChatModel } from './new-chat-state.ts'
 
 export const newChatQueries = {
@@ -16,7 +22,7 @@ export const newChatQueries = {
     query: WatchWorkspace,
     restore: false as const,
     args: ({ model }: { readonly model: NewChatModel }) =>
-      model.group === undefined ? undefined : {},
+      model.group === undefined && !listsMentions(model) ? undefined : {},
   },
   usage: {
     query: GetProviderUsage,

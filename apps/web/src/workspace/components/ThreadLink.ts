@@ -1,3 +1,4 @@
+import type { ThreadGroupIcon } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -8,7 +9,7 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { threadHref } from '../thread-reference-links.ts'
 
-const ThreadTargetsProps = Schema.Struct({
+export const ThreadTargetsProps = Schema.Struct({
   from: ThreadId,
   threads: Schema.Record(
     Schema.String,
@@ -23,7 +24,10 @@ const ThreadTargetsProps = Schema.Struct({
 
 export type PickThread<M> = (link: { readonly id: ThreadId; readonly from: ThreadId }) => M
 
-export type ThreadLinks<M> = typeof ThreadTargetsProps.Type & { readonly pick: PickThread<M> }
+export type ThreadLinks<M> = typeof ThreadTargetsProps.Type & {
+  readonly pick: PickThread<M>
+  readonly groups?: Readonly<Record<string, ThreadGroupIcon>>
+}
 
 export const ThreadTargets = Html.component({
   name: 'ThreadTargets',

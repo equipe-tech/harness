@@ -1,4 +1,10 @@
-import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadDetail,
+  ThreadSummary,
+  Workspace,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel, Stop } from './app-state.ts'
@@ -11,12 +17,15 @@ import { commandRows } from './workspace/composer-commands.ts'
 import type { ComposerCommand } from './workspace/composer-commands.ts'
 import { closedTrigger } from './workspace/composer-trigger.ts'
 import type { FileSearch } from './workspace/file-mentions.ts'
+import { leavingThreads } from './workspace/leaving-threads.ts'
 import type { ChipTarget } from './workspace/message-draft.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 import { mentionDrawer } from './workspace/worker-mentions.ts'
+import type { NamedSources } from './workspace/worker-mentions.ts'
+import { workersOf } from './workspace/worker-panel.ts'
 
 type ThreadCommandContext = {
   readonly thread: ThreadDetail
@@ -80,12 +89,33 @@ export const threadCommandContext = (
 
 export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }
 
-export type Mentionable = MentionSources & { readonly workers: ReadonlyArray<ThreadSummary> }
+export type Mentionable = MentionSources & NamedSources
+
+export const namedSources = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  detail: ThreadDetail,
+  state: Pick<AppModel, 'threadChanges' | 'archives' | 'sidebarNow'>,
+): NamedSources => {
+  const now = state.sidebarNow
+
+  if (!AsyncResult.isSuccess(workspace)) {
+    return { workers: [], scope: undefined, now }
+  }
+
+  const { threads } = workspace.value
+  const { project, id: from } = detail
+
+  return {
+    workers: workersOf(workspace.value, detail),
+    scope: { threads, project, from, leaving: leavingThreads(state) },
+    now,
+  }
+}
 
 export const threadDrawer = (
   draft: ThreadDraft,
   context: ThreadCommandContext,
-  { files, workers, skills }: Mentionable,
+  { files, skills, ...named }: Mentionable,
   skillsInSlashMenu: boolean,
 ) => {
   const { id } = context.thread
@@ -104,7 +134,7 @@ export const threadDrawer = (
           query,
           picked,
         ),
-      '@': (query) => mentionDrawer(files, workers, query, picked),
+      '@': (query) => mentionDrawer(files, named, query, picked),
       $: (query) => skillDrawer(skills, query, picked),
     },
     (trigger) => ({

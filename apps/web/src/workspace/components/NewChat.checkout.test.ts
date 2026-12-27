@@ -5,12 +5,13 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
 import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
-import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const checkout = {
   ...atlasCheckout,

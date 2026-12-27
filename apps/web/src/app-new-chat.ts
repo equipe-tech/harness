@@ -1,3 +1,4 @@
+import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 
 import { groupDraftRecovery } from './app-group-draft-recovery.ts'
@@ -7,6 +8,8 @@ import type { AppModel } from './app-state.ts'
 import type { CheckoutDefaults } from './settings/checkout-defaults.ts'
 import { checkoutDefaults } from './settings/preferences.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { leavingThreads } from './workspace/leaving-threads.ts'
+import { mentionRows } from './workspace/mention-rows.ts'
 import { groupDraftKey, startedDraft } from './workspace/new-chat-draft.ts'
 
 const normalDraft = ({ chatProject, newChatDraft, newChatSave }: AppModel) => {
@@ -55,6 +58,8 @@ export const newChat = (
       models,
       skillsInSlashMenu,
       checkoutDefaults: defaults,
+      leaving: leavingThreads(model),
+      ...(AsyncResult.isSuccess(workspace) && { threads: mentionRows(workspace.value.threads) }),
       ...editor,
     },
     onEmit: {

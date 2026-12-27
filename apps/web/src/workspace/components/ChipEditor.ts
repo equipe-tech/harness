@@ -14,13 +14,21 @@ import { attachComposerFocus } from '../composer-focus.ts'
 import { Caret } from '../composer-trigger.ts'
 import { fileName } from '../file-mentions.ts'
 import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
+import { groupIcon } from '../mention-catalog.ts'
+import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
+import { copiedText, pastedMessage } from '../reference-text.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
 
 const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
   toEquivalence: () => sameMessage,
 })
+
+interface MessageField extends HTMLElement {
+  mentionScope?: MentionScope | undefined
+  historyScope?: string | undefined
+}
 
 const imagePreview = (document: Document, file: File) => {
   const thumbnail = document.createElement('span')
@@ -38,7 +46,11 @@ const imagePreview = (document: Document, file: File) => {
   return thumbnail
 }
 
-const chipFace = (document: Document, target: ChipTarget, label: string) =>
+const chipFace = (
+  { ownerDocument: document, mentionScope: scope }: MessageField,
+  target: ChipTarget,
+  label: string,
+) =>
   ChipTarget.match(target, {
     Image: ({ file }) => ({ mark: imagePreview(document, file), name: label }),
     File: ({ path }) => ({ mark: iconElement(document, 'fileCode'), name: fileName(path) }),
@@ -46,14 +58,20 @@ const chipFace = (document: Document, target: ChipTarget, label: string) =>
       mark: providerIconElement(document, provider),
       name: label.slice(1),
     }),
+    Thread: () => ({ mark: iconElement(document, 'thought'), name: label.slice(1) }),
+    Group: ({ group }) => ({
+      mark: iconElement(document, groupIcon(scope, group) ?? 'folder'),
+      name: label.slice(1),
+    }),
     Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),
   })
 
-const chipNodes = (document: Document): ChipNodes<ChipTarget> => ({
+const chipNodes = (field: MessageField): ChipNodes<ChipTarget> => ({
   make: (target, label) => {
+    const document = field.ownerDocument
     const chip = document.createElement('span')
     const name = document.createElement('span')
-    const face = chipFace(document, target, label)
+    const face = chipFace(field, target, label)
 
     chip.className = mentionChipClass
 
@@ -79,6 +97,12 @@ export type FieldChange = typeof FieldChange.Type
 
 export const imageDropZone = 'data-image-drop'
 
+declare global {
+  interface HTMLElementTagNameMap {
+    'message-field': MessageField
+  }
+}
+
 const messageField = Html.customElement({
   tag: 'message-field',
   events: { 'field-change': FieldChange },
@@ -95,7 +119,7 @@ export const ChipEditor = Mount.makeStream(
       autofocus: Schema.optionalKey(Schema.Boolean),
     },
   },
-  (node: HTMLElement, { value, readOnly, acceptsImages, autofocus, unchipped }, changes) =>
+  (node: MessageField, { value, readOnly, acceptsImages, autofocus, unchipped }, changes) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
       : Stream.callback<FieldChange>((queue) => {
@@ -119,8 +143,12 @@ export const ChipEditor = Mount.makeStream(
                   {
                     zone: node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node,
                     same: sameMessage,
-                    chips: chipNodes(node.ownerDocument),
+                    chips: chipNodes(node),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
+                    pasted: (text, around) => pastedMessage(text, node.mentionScope, around),
+                    tooLong: 'TextTooLong',
+                    historyScope: () => node.historyScope,
+                    copied: ({ text, mentions }) => copiedText(text, mentions),
                     renewed: renewedChip,
                     changed: (message, caret, rejected) =>
                       publish({ _tag: 'Edited', message, caret, rejected }),
@@ -173,10 +201,12 @@ type Field<M> = {
     | ((message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) => M)
     | undefined
   readonly moved: ((caret: Caret) => M) | undefined
-  readonly submit: (() => M) | undefined
+  readonly entered: (() => M) | undefined
   readonly images: ReadonlyArray<DraftImage> | undefined
   readonly drawer: FieldDrawer<M> | undefined
   readonly keys?: FieldKeys<M>
+  readonly mentionScope?: MentionScope | undefined
+  readonly historyScope?: string
   readonly autofocusKey?: string
   readonly ref?: typeof ComposerField
 }
@@ -198,10 +228,17 @@ const plainKey = <M>(keys: FieldKeys<M> | undefined, press: Html.KeyPayload) =>
     ? keys[plainKeys[press.key]]
     : undefined
 
-const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) =>
-  field.drawer?.pressed(press) ??
-  (press.key === 'Enter' && !press.shift ? field.submit?.() : undefined) ??
-  (field.drawer === undefined ? plainKey(field.keys, press) : undefined)
+const pressedKey = <M>(field: Field<M>, press: Html.KeyPayload) => {
+  if (press.repeat && !press.shift && (press.key === 'Enter' || press.key === 'Tab')) {
+    return undefined
+  }
+
+  if (press.key === 'Enter' && !press.shift) {
+    return field.entered?.()
+  }
+
+  return field.drawer === undefined ? plainKey(field.keys, press) : field.drawer.pressed(press)
+}
 
 const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
   const host = messageField(h)
@@ -227,6 +264,8 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-controls': field.drawer?.list,
       'aria-activedescendant': field.drawer?.active,
     })
+    .prop('mentionScope', field.mentionScope)
+    .prop('historyScope', field.historyScope)
     .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
     .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
       preventDefault: true,

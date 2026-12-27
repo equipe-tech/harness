@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test'
 
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
+import { Locator, Story } from 'effect/ui/testing'
 
+import { edited } from '../../app-scene.test-utils.ts'
 import { ChipTarget, emptyMessage } from '../message-draft.ts'
+import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import type { FieldChange } from './ChipEditor.ts'
 import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
@@ -16,12 +18,6 @@ const opened = (skillsInSlashMenu = true) =>
     .expectMount(
       ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
     )
-
-const edited = (text: string): FieldChange => ({
-  _tag: 'Edited',
-  message: { text, mentions: [] },
-  caret: { start: text.length, end: text.length },
-})
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const rows = HtmlLocator.role('option')
@@ -81,6 +77,7 @@ test('searches the files of the chosen project on @ and creates the chat with th
   })
 
   view
+    .keepPending('workspace')
     .loaded('files', [path])
     .click(Locator.inside(rows, Locator.text('schema.sql', { exact: true })))
     .expectMount(
@@ -101,6 +98,108 @@ test('searches the files of the chosen project on @ and creates the chat with th
     text: `Check ${label} `,
     mentions: [{ start: 6, end: 6 + label.length, target: { _tag: 'File', path } }],
   })
+})
+
+test('creates the chat with a thread of the chosen project picked from the workspace', () => {
+  const thread = {
+    id: ThreadId.make('plan'),
+    project: '/fixture',
+    projectName: 'fixture',
+    title: 'Release plan',
+    provider: 'Codex' as const,
+    status: 'Done' as const,
+    lastActivityAt: null,
+  }
+
+  const foreign = { ...thread, id: ThreadId.make('foreign'), project: '/other' }
+
+  const view = opened()
+    .mounted(ChipEditor, edited('Follow @release'))
+    .loaded('workspace', { threads: [foreign, thread], preview: false })
+    .keepPending('files')
+    .expect(rows)
+    .toHaveCount(1)
+    .keydown(draft, 'Enter')
+    .keydown(draft, 'Enter')
+    .expectExact(CreateThread)
+
+  expect(view.pending.at(-1)?.command.args).toMatchObject({
+    text: 'Follow @Release plan ',
+    mentions: [{ start: 7, end: 20, target: { _tag: 'Thread', thread: 'plan' } }],
+  })
+})
+
+test('follows the workspace and the clock only while @ is open', () => {
+  const thread = {
+    id: ThreadId.make('plan'),
+    project: '/fixture',
+    projectName: 'fixture',
+    title: 'Release plan',
+    provider: 'Codex' as const,
+    status: 'Idle' as const,
+    lastActivityAt: 0,
+  }
+
+  const view = HtmlScene.start(NewChatNoDeps, { ...newChatProps, threads: [thread] })
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', fixtureCheckout)
+    .expectMount(
+      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
+    )
+
+  const followed = () => ({
+    workspace: view.queryInfo.find(({ name }) => name === 'workspace')?.args,
+    clock: view.subscriptions.includes('mention-clock'),
+  })
+
+  const idle = { workspace: undefined, clock: false }
+
+  expect(followed()).toEqual(idle)
+
+  view.mounted(ChipEditor, edited('Follow @release')).keepPending('files').keepPending('workspace')
+
+  expect(followed()).toEqual({ workspace: {}, clock: true })
+
+  view
+    .subscription('mention-clock', NewChatMessage.UpdatedMentionTime({ now: 7_200_000 }))
+    .expect(rows)
+    .toHaveText('Release planIdle2h ago')
+    .mounted(ChipEditor, edited('Follow it'))
+
+  expect(followed()).toEqual(idle)
+})
+
+test('decides an Enter from the latest edit and offers no leaving thread', () => {
+  const thread = {
+    id: ThreadId.make('plan'),
+    project: '/fixture',
+    projectName: 'fixture',
+    title: 'Release plan',
+    provider: 'Codex' as const,
+    status: 'Done' as const,
+    lastActivityAt: null,
+  }
+
+  const entered = (text: string, leaving: ReadonlyArray<ThreadId> = []) =>
+    Story.start(NewChatNoDeps, { ...newChatProps, leaving, threads: [thread] })
+      .loaded('newChat', fixtureChoices)
+      .loaded('checkout', fixtureCheckout)
+      .send(
+        NewChatMessage.EditedDraft({
+          message: { text, mentions: [] },
+          caret: { start: text.length, end: text.length },
+        }),
+      )
+      .keepPending('files')
+      .keepPending('workspace')
+      .send(NewChatMessage.EnteredDraft({ newInputId: InputId.make('entered'), shown: null }))
+      .expectNone().model.message.text
+
+  expect([
+    entered('Follow @release'),
+    entered('Follow @release', [thread.id]),
+    entered('Follow @plan.md'),
+  ]).toEqual(['Follow @Release plan ', 'Follow @release', 'Follow @plan.md'])
 })
 
 test('lists the skills of the chosen project after Commands and creates the chat with the picked skill', () => {

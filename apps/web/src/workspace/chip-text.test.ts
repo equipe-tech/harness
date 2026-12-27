@@ -46,6 +46,7 @@ describe('applyEdit', () => {
     expect(applyEdit(full, caretAt(0), { text: 'ab c.png', mentions: [chip(3, 8, 'c')] })).toEqual({
       value: { text: `ab ${full.text}`, mentions: [] },
       caret: 3,
+      cut: true,
     })
   })
 

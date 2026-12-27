@@ -5,6 +5,7 @@ import { Schema } from 'effect'
 import { caretAt, mappedSelection, withoutChips } from './chip-text.ts'
 import type { Chip } from './chip-text.ts'
 import { Caret } from './composer-trigger.ts'
+import { withoutTargets } from './demoted-chips.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { isUserMessage } from './turns.ts'
@@ -17,7 +18,7 @@ export const PromptRecall = Schema.Struct({ sequence: Schema.Int, caret: Caret, 
 
 type PromptRecall = typeof PromptRecall.Type
 
-type SentChip = Chip<ChipTarget | null>
+type SentChip = Chip<ChipTarget | 'Image' | 'Gone'>
 
 const sentChip = (
   { start, end, target }: Mention,
@@ -25,25 +26,30 @@ const sentChip = (
 ): ReadonlyArray<SentChip> => {
   switch (target._tag) {
     case 'Image':
-      return [{ start, end, target: null }]
+      return [{ start, end, target: 'Image' }]
     case 'File':
       return [{ start, end, target: ChipTarget.File({ path: target.path }) }]
     case 'Skill':
       return [
         { start, end, target: ChipTarget.Skill({ name: target.name, source: target.source }) },
       ]
+    case 'Thread':
+      return [{ start, end, target: ChipTarget.Thread({ thread: target.thread }) }]
+    case 'Group':
+      return [{ start, end, target: ChipTarget.Group({ group: target.group }) }]
     case 'Worker': {
       const worker = workers.find(({ id }) => id === target.thread)
 
-      return worker === undefined
-        ? []
-        : [
-            {
-              start,
-              end,
-              target: ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
-            },
-          ]
+      return [
+        {
+          start,
+          end,
+          target:
+            worker === undefined
+              ? 'Gone'
+              : ChipTarget.Worker({ thread: worker.id, provider: worker.provider }),
+        },
+      ]
     }
   }
 }
@@ -54,12 +60,13 @@ const recallable = (
   workers: ReadonlyArray<ThreadSummary>,
 ): MessageDraft => {
   const sent = { text, mentions: mentions.flatMap((mention) => sentChip(mention, workers)) }
-  const kept = withoutChips(sent, (target) => target === null)
+  const named = withoutTargets(sent, (target) => target === 'Gone')
+  const kept = withoutChips(named, (target) => target === 'Image')
 
   return {
     text: kept.text,
     mentions: kept.mentions.flatMap(({ start, end, target }) =>
-      target === null ? [] : [{ start, end, target }],
+      typeof target === 'string' ? [] : [{ start, end, target }],
     ),
   }
 }

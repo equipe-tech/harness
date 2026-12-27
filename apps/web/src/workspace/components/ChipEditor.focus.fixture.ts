@@ -28,7 +28,7 @@ const Fixture = Html.component({
         readOnly: retained,
         edit: undefined,
         moved: undefined,
-        submit: undefined,
+        entered: undefined,
         images: undefined,
         drawer: undefined,
       }),

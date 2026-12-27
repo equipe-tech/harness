@@ -2141,6 +2141,12 @@ textarea:focus-visible {
   color: var(--ink-text-muted);
   stroke-width: 2;
 }
+.message-user a.mention-chip {
+  text-decoration: none;
+}
+.message-user a.mention-chip:hover {
+  background: color-mix(in oklch, var(--ink-text) 18%, transparent);
+}
 .mention-thumbnail {
   flex: none;
   width: var(--badge-icon);

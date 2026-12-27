@@ -121,6 +121,15 @@ describe('foundTrigger', () => {
   })
 })
 
+const mentionAt = (query: string) => Trigger.Open({ character: '@', start: 4, query, active: null })
+
+const matches = (name: string) => (query: string) => name.includes(query)
+
+const typed = (previous: Trigger, text: string, named = matches('policy import')) =>
+  nextTrigger(previous, plain(text), at(text.length), named)
+
+const anything = () => true
+
 describe('nextTrigger', () => {
   test('keeps the active row while the query stays and starts at the first row when it changes', () => {
     const moved = nextTrigger(open(0, 'st', 'stop'), plain('/st'), at(3))
@@ -131,6 +140,44 @@ describe('nextTrigger', () => {
 
   test('closes when the caret leaves the trigger', () => {
     expect(nextTrigger(open(4, 'mo'), plain('Fix /mo'), at(2))).toEqual(closedTrigger)
+  })
+
+  test('keeps an open @ across spaces only while a name matches, on one line', () => {
+    const spaced = typed(mentionAt('policy'), 'Use @policy ')
+
+    expect([
+      spaced,
+      typed(spaced, 'Use @policy im'),
+      typed(mentionAt('policy im'), 'Use @policy in'),
+      typed(mentionAt('policy'), 'Use @policy\n'),
+      typed(mentionAt(''), 'Use @ '),
+      nextTrigger(mentionAt('policy'), plain('Use /policy '), at(12), () => true),
+    ]).toEqual([
+      mentionAt('policy '),
+      mentionAt('policy im'),
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+      closedTrigger,
+    ])
+  })
+
+  test('never opens an @ on prose that was closed, dismissed, an address, or a path', () => {
+    expect([
+      typed(closedTrigger, 'Use @policy im', anything),
+      typed(Trigger.Dismissed({ start: 4 }), 'Use @policy im', anything),
+      typed(closedTrigger, 'ask me@host now', anything),
+      typed(mentionAt('src/app.ts'), 'Use @src/app.ts fix', anything),
+      typed(mentionAt('app.ts'), 'Use @app.ts fix', anything),
+    ]).toEqual([closedTrigger, closedTrigger, closedTrigger, closedTrigger, closedTrigger])
+  })
+
+  test('replaces a whole query with spaces by the picked chip', () => {
+    const found = Trigger.Open({ character: '@', start: 4, query: 'policy im', active: 'row' })
+
+    expect(
+      withTriggerChip(plain('Use @policy import now'), found, { label: '@Plan', target: 'p' }),
+    ).toEqual({ text: 'Use @Plan now', mentions: [{ start: 4, end: 9, target: 'p' }] })
   })
 
   test('keeps a dismissed trigger closed while the user types the same word and opens the next one', () => {

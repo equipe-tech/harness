@@ -5,10 +5,16 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { chipEditor } from './workspace/components/ChipEditor.ts'
 import { composerFrame, composerToolbar, sendButton } from './workspace/components/Composer.ts'
+import type { MentionScope } from './workspace/mention-catalog.ts'
 import { modelLabel } from './workspace/model-menu.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
-export const retainedEditor = (h: H, thread: ThreadDetail, state: AppModel) => {
+export const retainedEditor = (
+  h: H,
+  thread: ThreadDetail,
+  state: AppModel,
+  mentionScope: MentionScope | undefined,
+) => {
   const { id } = thread
   const draft = state.drafts[id] ?? blankDraft
 
@@ -25,9 +31,10 @@ export const retainedEditor = (h: H, thread: ThreadDetail, state: AppModel) => {
         readOnly: draft.sending,
         edit: (message, caret) => AppMessage.EditedDraft({ id, message, caret }),
         moved: (caret) => AppMessage.MovedCaret({ id, caret }),
-        submit: undefined,
+        entered: undefined,
         images: undefined,
         drawer: undefined,
+        mentionScope,
         autofocusKey: id,
       }),
       composerToolbar(h, modelLabel(h, thread), undefined, [

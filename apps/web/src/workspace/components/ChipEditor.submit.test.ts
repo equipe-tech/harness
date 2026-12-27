@@ -135,6 +135,150 @@ test('keeps the edited line visible across wrapping, blank lines and history', a
   })
 })
 
+test('pastes a reference as one undoable chip and copies it back as a reference', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const result = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    const chips = () => [...field.querySelectorAll('.mention-chip')].map((chip) => chip.textContent)
+    const read = () => [field.textContent.replaceAll('\\u200b', ''), chips()]
+    const clipboard = (type, text) => {
+      const clipboardData = new DataTransfer()
+      if (text !== undefined) clipboardData.setData('text/plain', text)
+      field.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }))
+      return clipboardData.getData('text/plain')
+    }
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+    const before = read()
+    clipboard('paste', '\\r\\n(🚀[[thread:plan]]) [[thread:gone]]')
+    const pasted = read()
+    getSelection().selectAllChildren(field)
+    document.dispatchEvent(new Event('selectionchange'))
+    const copied = clipboard('copy')
+    field.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'historyUndo', bubbles: true, cancelable: true
+    }))
+    const undone = read()
+    return { pasted, copied, restored: JSON.stringify(undone) === JSON.stringify(before) }
+  })()`)
+
+  expect(result).toEqual({
+    pasted: ['Check a.ts 678\n(🚀Release plan) [[thread:gone]]', ['a.ts', 'Release plan']],
+    copied: 'Check @src/a.ts 678\n(🚀[[thread:plan]]) [[thread:gone]]',
+    restored: true,
+  })
+})
+
+const fieldTools = `
+  const field = document.querySelector('[role=textbox]')
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
+  const chips = () => [...field.querySelectorAll('.mention-chip')].map((chip) => chip.textContent)
+  const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
+    inputType, data, bubbles: true, cancelable: true
+  }))
+  const paste = (text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }
+  const kept = (key, more) => field.dispatchEvent(new KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true, ...more
+  }))
+  const press = (label) =>
+    [...document.querySelectorAll('button')].find((button) => button.textContent === label).click()
+  field.focus()
+  getSelection().selectAllChildren(field)
+  document.dispatchEvent(new Event('selectionchange'))
+`
+
+test('never undoes a project change into the chips of the project before it', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const result = await page.evaluate(`(async () => {${fieldTools}
+    paste('[[thread:plan]] and [[group:ship]]')
+    await settled()
+    const pasted = chips()
+    press('Move project')
+    await settled()
+    edit('historyUndo')
+    await settled()
+    const undone = [field.textContent.replaceAll('\\u200b', ''), chips()]
+    edit('historyRedo')
+    edit('insertText', ' now')
+    await settled()
+    edit('historyUndo')
+    return { pasted, undone, typing: field.textContent, after: chips() }
+  })()`)
+
+  expect(result).toEqual({
+    pasted: ['Release plan', 'Shipping'],
+    undone: ['@Release plan and @Shipping', []],
+    typing: '@Release plan and @Shipping',
+    after: [],
+  })
+})
+
+test('shows the icon of the group on its chip', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const path = await page.evaluate(`(() => {${fieldTools}
+    paste('[[group:ship]]')
+    return field.querySelector('.mention-chip path').getAttribute('d')
+  })()`)
+
+  expect(path).toBe('M13 3 5 13.5h6L11 21l8-10.5h-6L13 3Z')
+})
+
+test('says that a paste was cut when a chip did not fit below the limit, until the next edit', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const notices = await page.evaluate(`(async () => {${fieldTools}
+    const notice = () => document.querySelector('[role=alert]')?.textContent ?? null
+    paste('a'.repeat(9990))
+    await settled()
+    const full = notice()
+    paste('[[thread:plan]]')
+    await settled()
+    const cut = [notice(), field.textContent.replaceAll('\\u200b', '').length]
+    edit('insertText', 'b')
+    await settled()
+    return { full, cut, typed: notice() }
+  })()`)
+
+  expect(notices).toEqual({
+    full: null,
+    cut: ['Messages are limited to 10,000 characters. Text beyond that is not added.', 9990],
+    typed: null,
+  })
+})
+
+test('swallows a held Enter and a held Tab, but lets a Tab held from elsewhere pass', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const passed = await page.evaluate(`(() => {${fieldTools}
+    let submissions = 0
+    document.addEventListener('submitted', () => { submissions += 1 })
+    const enter = kept('Enter', { repeat: true })
+    const line = kept('Enter', { repeat: true, shiftKey: true })
+    kept('Tab')
+    const tab = kept('Tab', { repeat: true })
+    field.blur()
+    field.focus()
+    return { enter, line, tab, traversing: kept('Tab', { repeat: true }), submissions }
+  })()`)
+
+  expect(passed).toEqual({
+    enter: false,
+    line: true,
+    tab: false,
+    traversing: true,
+    submissions: 0,
+  })
+})
+
 test.each(['h1', '[role=textbox]'])(
   'places an image dropped on %s at the text caret, not under the pointer',
   async (target) => {

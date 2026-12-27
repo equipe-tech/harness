@@ -8,11 +8,12 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { DraftImage, ImageKey } from '../attachment-draft.ts'
+import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
 import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
-import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 import { UploadImage } from './UploadImage.ts'
 
 test('restoring New chat resumes only the unfinished image and sends both attachment IDs in order', () => {

@@ -12,14 +12,17 @@ import { icon, providerIcon } from '#components/Icon'
 import { fileName } from '../file-mentions.ts'
 import { isGitHubUrl } from '../github-links.ts'
 import type { messageLinkParts } from '../message-links.ts'
+import { copiedText } from '../reference-text.ts'
 import { userMessageParts } from '../user-message-parts.ts'
 import { CopyButton } from './CopyButton.ts'
 import { externalLink } from './ExternalLink.ts'
 import { gitHubLink } from './GitHubLink.ts'
 import { mentionChip } from './MentionChip.ts'
 import type { mentionParts } from './MentionChip.ts'
+import { groupMention, threadMention } from './MentionTargets.ts'
 import { messageTime } from './MessageTime.ts'
 import { SentImageMention, SentImages } from './SentImages.ts'
+import type { PickThread } from './ThreadLink.ts'
 
 type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
@@ -56,22 +59,30 @@ const linkView = <M>(
 
 type MentionPart = Exclude<ReturnType<typeof mentionParts>[number], string>
 
+const mentionKey = (thread: ThreadId, { sequence }: Message, { mention }: MentionPart) =>
+  `mention-${thread}-${sequence}-${mention.start}`
+
 const mentionView = <M>(
   h: Html.H<M>,
   thread: ThreadId,
   workers: Workers,
   entry: Message,
   part: MentionPart,
+  pick: PickThread<M> | undefined,
 ) =>
   MentionTarget.match(part.mention.target, {
     Image: ({ attachmentId }) =>
       SentImageMention(h, {
-        key: `mention-${thread}-${entry.sequence}-${part.mention.start}`,
+        key: mentionKey(thread, entry, part),
         props: { thread, attachmentId, label: part.label },
       }),
     File: ({ path }) => mentionChip(h, icon(h, 'fileCode'), fileName(path), path),
     Worker: ({ thread: worker }) =>
       mentionChip(h, workerIcon(h, workers, worker), part.label.slice(1)),
+    Thread: ({ thread: id }) =>
+      threadMention(h, mentionKey(thread, entry, part), id, pick, part.label.slice(1)),
+    Group: ({ group }) =>
+      groupMention(h, mentionKey(thread, entry, part), group, part.label.slice(1)),
     Skill: ({ name }) => mentionChip(h, icon(h, 'package'), name),
   })
 
@@ -128,6 +139,7 @@ const userText = <M>(
   thread: ThreadId,
   workers: Workers,
   entry: Message,
+  pick: PickThread<M> | undefined,
   end?: number,
 ) =>
   Array.from(visibleParts(entry, end), (part, index) => {
@@ -136,7 +148,7 @@ const userText = <M>(
     }
 
     return 'mention' in part
-      ? mentionView(h, thread, workers, entry, part)
+      ? mentionView(h, thread, workers, entry, part, pick)
       : linkView(h, thread, `${thread}-${entry.sequence}-link-${index}`, part)
   })
 
@@ -224,6 +236,7 @@ export const userMessage = <M>(
   workers: Workers,
   sentAt: number | null,
   sendsAt?: number | null,
+  pick?: PickThread<M>,
 ) => {
   const { text, sequence, attachments = [] } = entry
   const queued = sendsAt !== undefined
@@ -243,7 +256,7 @@ export const userMessage = <M>(
       hasText &&
         CopyButton(h, {
           key: `copy-${thread}-${sequence}`,
-          props: { text, label: 'Copy prompt' },
+          props: { text: copiedText(text, entry.mentions ?? []), label: 'Copy prompt' },
         }),
     )
 
@@ -253,7 +266,7 @@ export const userMessage = <M>(
       h.p
         .class('message message-user')
         .attrs({ id: fold?.id, 'aria-label': attachments.length === 0 ? entry.role : undefined })
-        .children(userText(h, thread, workers, entry, fold?.end))
+        .children(userText(h, thread, workers, entry, pick, fold?.end))
 
     const body =
       attachments.length === 0

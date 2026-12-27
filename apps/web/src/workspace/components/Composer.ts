@@ -6,6 +6,7 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
 import { Command } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -19,10 +20,16 @@ import { attachmentIds, isFull, isUploading } from '../attachment-draft.ts'
 import type { DraftImage, FileRejection, ImageKey } from '../attachment-draft.ts'
 import { ComposerField } from '../composer-field.ts'
 import type { Caret } from '../composer-trigger.ts'
+import type { MentionScope } from '../mention-catalog.ts'
+import { rejectsReference } from '../mention-support.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { modelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
-import { workspaceCall } from '../services/WorkspaceClient.ts'
+import {
+  requireServerSupport,
+  workspaceCall,
+  WorkspaceClient,
+} from '../services/WorkspaceClient.ts'
 import { isRunning } from '../thread-summary.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
@@ -44,7 +51,15 @@ export class SendThreadInput extends Command.Service<SendThreadInput>()(
     error: WorkspaceError,
   },
 ) {
-  static readonly layer = this.toLayer(workspaceCall((client) => client.SubmitThreadInput))
+  static readonly layer = this.toLayer(
+    Effect.map(
+      WorkspaceClient,
+      (client) => (input) =>
+        requireServerSupport(client.SubmitThreadInput(input), (defect) =>
+          rejectsReference(defect, input.mentions),
+        ),
+    ),
+  )
 }
 
 export class CancelThreadRun extends Command.Service<CancelThreadRun>()(
@@ -305,9 +320,11 @@ type Controls<M> = {
   readonly drawer: Drawer<M> | undefined
   readonly modelMenu: boolean
   readonly changedModelMenu: (open: boolean) => M
+  readonly entered: () => M
   readonly submit: () => M
   readonly stop: (() => M) | undefined
   readonly keys: FieldKeys<M>
+  readonly mentionScope: MentionScope | undefined
   readonly changedSettingsSave: (save: {
     readonly saving: boolean
     readonly failure: SettingsFailure | null
@@ -369,7 +386,7 @@ const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: Composer
         readOnly: true,
         edit: undefined,
         moved: undefined,
-        submit: undefined,
+        entered: undefined,
         images: undefined,
         drawer: undefined,
       }),
@@ -403,14 +420,15 @@ const liveComposer = <M, R>(
       composerImages(h, controls.images),
       chipEditor(h, {
         message: controls.message,
-        placeholder: 'Reply · @ files · / commands · $ skills',
+        placeholder: 'Reply · @ mentions · / commands · $ skills',
         readOnly: controls.sending,
         edit: controls.edit,
         moved: controls.moved,
-        submit: controls.submit,
+        entered: controls.entered,
         images: acceptedImages(controls.images),
         drawer: fieldDrawer(h, controls.drawer),
         keys: controls.keys,
+        mentionScope: controls.mentionScope,
         autofocusKey: thread.id,
         ref: ComposerField,
       }),

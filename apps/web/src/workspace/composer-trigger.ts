@@ -63,14 +63,60 @@ export const foundTrigger = <T>(value: ChipText<T>, caret: Caret) => {
     : undefined
 }
 
+const typedAt = <T>(
+  value: ChipText<T>,
+  trigger: Pick<OpenTrigger, 'character' | 'start' | 'query'>,
+) => {
+  const typed = trigger.character + trigger.query
+  const end = trigger.start + typed.length
+
+  return (
+    value.text.startsWith(typed, trigger.start) &&
+    (trigger.start === 0 || /\s/u.test(value.text.charAt(trigger.start - 1))) &&
+    !value.mentions.some((chip) => chip.end > trigger.start && chip.start < end)
+  )
+}
+
+const spacedName = /^[^\s./]+[^\S\n\r\u2028\u2029][^\n\r\u2028\u2029]*$/u
+
+export const isSpaced = (query: string) => /\s/u.test(query)
+
+const continuedTrigger = <T>(
+  previous: Trigger,
+  value: ChipText<T>,
+  caret: Caret,
+  named: (query: string) => boolean,
+) => {
+  if (
+    previous._tag !== 'Open' ||
+    previous.character !== '@' ||
+    caret === null ||
+    caret.start !== caret.end
+  ) {
+    return undefined
+  }
+
+  const { character, start } = previous
+  const found = { character, start, query: value.text.slice(start + 1, caret.end) }
+
+  return spacedName.test(found.query) && typedAt(value, found) && named(found.query)
+    ? found
+    : undefined
+}
+
 const keepsRow = (previous: Trigger, found: NonNullable<ReturnType<typeof foundTrigger>>) =>
   previous._tag === 'Open' &&
   previous.start === found.start &&
   previous.character === found.character &&
   previous.query === found.query
 
-export const nextTrigger = <T>(previous: Trigger, value: ChipText<T>, caret: Caret): Trigger => {
-  const found = foundTrigger(value, caret)
+export const nextTrigger = <T>(
+  previous: Trigger,
+  value: ChipText<T>,
+  caret: Caret,
+  named: (query: string) => boolean = () => false,
+): Trigger => {
+  const found = foundTrigger(value, caret) ?? continuedTrigger(previous, value, caret, named)
 
   if (found === undefined) {
     return previous._tag === 'Closed' ? previous : closedTrigger
@@ -105,17 +151,6 @@ export const highlightedRow = (trigger: Trigger, row: string | null): Trigger =>
 
 export const dismissedTrigger = (trigger: Trigger): Trigger =>
   trigger._tag === 'Open' ? Trigger.Dismissed({ start: trigger.start }) : trigger
-
-const typedAt = <T>(value: ChipText<T>, trigger: OpenTrigger) => {
-  const typed = trigger.character + trigger.query
-  const end = trigger.start + typed.length
-
-  return (
-    value.text.startsWith(typed, trigger.start) &&
-    (trigger.start === 0 || /\s/u.test(value.text.charAt(trigger.start - 1))) &&
-    !value.mentions.some((chip) => chip.end > trigger.start && chip.start < end)
-  )
-}
 
 export const withoutTriggerText = <T>(value: ChipText<T>, trigger: OpenTrigger) =>
   typedAt(value, trigger)

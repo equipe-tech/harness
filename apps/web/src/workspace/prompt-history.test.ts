@@ -81,6 +81,17 @@ test('recalls the newest user message with its file, skill, and worker chips, wi
   })
 })
 
+test('recalls the thread and group chips of a sent message', () => {
+  const mentions = [
+    { start: 0, end: 5, target: { _tag: 'Thread' as const, thread: ThreadId.make('plan') } },
+    { start: 6, end: 11, target: { _tag: 'Group' as const, group: 'ship' } },
+  ]
+
+  expect(
+    steppedPrompt(blank, thread(sent(1, '@Plan @Ship', mentions)), [], 'Previous')?.message,
+  ).toEqual({ text: '@Plan @Ship', mentions })
+})
+
 test('steps back to older messages and forward again to the empty draft', () => {
   const history = thread(
     sent(1, 'one'),
@@ -158,4 +169,18 @@ test('keeps stepping from the recalled message after a newer prompt arrives', ()
     { message: plain('one'), recall: placedAt(1, 3) },
     { message: plain('three'), recall: placedAt(3, 5) },
   ])
+})
+
+test('recalls the old label of a gone worker without a reference inside it', () => {
+  const text = 'Ask @Fix [[[group:ship]] now'
+
+  const history = thread(
+    sent(1, text, [
+      { start: 4, end: 24, target: { _tag: 'Worker', thread: ThreadId.make('gone') } },
+    ]),
+  )
+
+  expect(steppedPrompt(blank, history, [], 'Previous')?.message).toEqual(
+    plain('Ask @Fix [group:ship]] now'),
+  )
 })

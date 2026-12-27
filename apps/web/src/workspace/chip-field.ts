@@ -1,11 +1,17 @@
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Equal } from 'effect'
 
 import {
   arrows,
-  characterDeletions,
+  collapsed,
+  deletedRange,
   deletions,
+  heldChoice,
   isModified,
+  filesOf,
   lineBreaks,
+  lines,
+  plain,
 } from './chip-field-input.ts'
 import { fieldSurface, ordered } from './chip-field-surface.ts'
 import type { ChipNodes } from './chip-field-surface.ts'
@@ -16,11 +22,12 @@ import {
   mappedSelection,
   nextStop,
   restoredChips,
+  slicedChips,
   snappedSelection,
 } from './chip-text.ts'
 import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
-import { emptyHistory, recorded, redone, undone } from './edit-history.ts'
-import type { EditHistory, EditKind } from './edit-history.ts'
+import { redone, scopedHistory, undone } from './edit-history.ts'
+import type { EditKind } from './edit-history.ts'
 
 type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
 
@@ -37,6 +44,13 @@ type FieldOptions<T, R> = {
     at: TextRange,
     files: ReadonlyArray<File>,
   ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
+  readonly pasted: (
+    text: string,
+    around: { readonly before: string; readonly after: string },
+  ) => ChipText<T>
+  readonly tooLong: R
+  readonly historyScope: () => string | undefined
+  readonly copied: (value: ChipText<T>) => string
   readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
   readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
   readonly moved: (caret: FieldCaret) => void
@@ -52,12 +66,6 @@ type Snapshot<T> = { readonly value: ChipText<T>; readonly selection: Selection 
 
 type Held<T> = { readonly value: ChipText<T>; readonly wasReadOnly: boolean }
 
-const plain = (text: string) => ({ text: text.replaceAll(/\r\n?/gu, '\n'), mentions: [] })
-
-const filesOf = (transfer: DataTransfer | null) => [...(transfer?.files ?? [])]
-
-const collapsed = (range: TextRange) => range.start === range.end
-
 export const attachChipField = <T, R>(
   node: HTMLElement,
   initial: ChipText<T>,
@@ -68,10 +76,11 @@ export const attachChipField = <T, R>(
   const surface = fieldSurface(node, options.chips)
   let value = initial
   let selection = caretAt(initial.text.length)
-  let history: EditHistory<Snapshot<T>> = emptyHistory
+  const history = scopedHistory<Snapshot<T>>(options.historyScope)
   let sent: ReadonlyArray<ChipText<T>> = []
   let composing = false
   let held: Held<T> | undefined
+  const choice = heldChoice()
   let flags = initialFlags
   let reported: FieldCaret | undefined
 
@@ -124,10 +133,14 @@ export const attachChipField = <T, R>(
     if (flags.readOnly || options.same(edited.value, value)) {
       paint()
 
+      if (rejected.length > 0) {
+        options.changed(value, caretNow(), rejected)
+      }
+
       return
     }
 
-    history = recorded(history, { value, selection }, kind)
+    history.record({ value, selection }, kind)
 
     show({ value: edited.value, selection: caretAt(edited.caret) })
 
@@ -137,17 +150,25 @@ export const attachChipField = <T, R>(
   const commit = (range: TextRange, insert: ChipText<T> | undefined, kind: EditKind) =>
     commitEdit(applyEdit(value, range, insert), kind)
 
+  const commitPaste = (text: string, at: TextRange) => {
+    const insert = options.pasted(lines(text), {
+      before: value.text.slice(0, at.start),
+      after: value.text.slice(at.end),
+    })
+
+    const edited = applyEdit(value, at, insert)
+    const short = edited.cut && edited.value.text.length < threadInputLength
+
+    commitEdit(edited, 'Other', short ? [options.tooLong] : [])
+  }
+
   const travel = (step: typeof undone<Snapshot<T>>) => {
-    const moved = flags.readOnly ? undefined : step(history, { value, selection })
+    const state = flags.readOnly ? undefined : history.travel(step, { value, selection })
 
-    if (moved !== undefined) {
-      const { state } = moved
-
+    if (state !== undefined) {
       const restored = restoredChips(value, state.value, (target) =>
         options.renewed(target, flags.acceptsFiles),
       )
-
-      history = moved.history
 
       show({
         value: restored,
@@ -167,32 +188,11 @@ export const attachChipField = <T, R>(
     commitEdit(applyEdit(value, range, insert), kind)
   }
 
-  const targetRange = (event: InputEvent): TextRange | undefined => {
-    const [range] = event.getTargetRanges()
-    const start = range && surface.offsetOf(range.startContainer, range.startOffset)
-    const end = range && surface.offsetOf(range.endContainer, range.endOffset)
-
-    return start === undefined || end === undefined || start === end
-      ? undefined
-      : { start: Math.min(start, end), end: Math.max(start, end) }
-  }
-
-  const deletionRange = (event: InputEvent, at: Selection, direction: -1 | 1): TextRange => {
-    if (!collapsed(at)) {
-      return at
-    }
-
-    const step = nextStop(value, at.start, direction)
-    const stepped = { start: Math.min(at.start, step), end: Math.max(at.start, step) }
-
-    return characterDeletions.has(event.inputType) ? stepped : (targetRange(event) ?? stepped)
-  }
-
   const inserted = (event: InputEvent, at: Selection) => {
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? ''
 
     if (event.inputType === 'insertReplacementText') {
-      commit(targetRange(event) ?? at, plain(text), 'Other')
+      commit(surface.targetRange(event) ?? at, plain(text), 'Other')
     } else if (event.inputType === 'insertText') {
       commit(at, plain(text), { typedAt: event.timeStamp })
     } else if (lineBreaks.has(event.inputType)) {
@@ -218,7 +218,13 @@ export const attachChipField = <T, R>(
     } else if (direction === undefined) {
       inserted(event, current())
     } else {
-      commit(deletionRange(event, current(), direction), undefined, 'Other')
+      commit(
+        deletedRange(value, event.inputType, current(), direction, () =>
+          surface.targetRange(event),
+        ),
+        undefined,
+        'Other',
+      )
     }
   }
 
@@ -266,6 +272,12 @@ export const attachChipField = <T, R>(
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (choice.repeats(event) && !event.isComposing && !composing) {
+      event.preventDefault()
+
+      return
+    }
+
     const command =
       event.defaultPrevented || event.isComposing || composing ? undefined : keyCommand(event)
 
@@ -298,11 +310,7 @@ export const attachChipField = <T, R>(
     if (flags.acceptsFiles && files.length > 0) {
       const { edited, rejected } = options.fileEdit(value, at, files)
 
-      if (edited.value === value) {
-        options.changed(value, caretNow(), rejected)
-      } else {
-        commitEdit(edited, 'Other', rejected)
-      }
+      commitEdit(edited, 'Other', rejected)
     }
   }
 
@@ -318,7 +326,7 @@ export const attachChipField = <T, R>(
     if (text === '') {
       insertFiles(filesOf(event.clipboardData), current())
     } else {
-      commit(current(), plain(text), 'Other')
+      commitPaste(text, current())
     }
   }
 
@@ -340,7 +348,7 @@ export const attachChipField = <T, R>(
 
       node.focus({ preventScroll: true })
 
-      commit(at, plain(text), 'Other')
+      commitPaste(text, at)
     }
   }
 
@@ -372,7 +380,7 @@ export const attachChipField = <T, R>(
 
     event.preventDefault()
 
-    event.clipboardData?.setData('text/plain', value.text.slice(at.start, at.end))
+    event.clipboardData?.setData('text/plain', options.copied(slicedChips(value, at)))
 
     if (cut) {
       commit(at, undefined, 'Other')
@@ -389,9 +397,9 @@ export const attachChipField = <T, R>(
     }
 
     if (wasReadOnly) {
-      history = emptyHistory
-    } else if (sent.length === 0) {
-      history = recorded(history, { value, selection }, 'Other')
+      history.clear()
+    } else if (!history.left() && sent.length === 0) {
+      history.record({ value, selection }, 'Other')
     }
 
     sent = []
@@ -448,6 +456,8 @@ export const attachChipField = <T, R>(
   node.addEventListener('focus', report, { signal })
 
   node.addEventListener('blur', () => tell(null), { signal })
+
+  node.addEventListener('blur', choice.left, { signal })
 
   document.addEventListener('selectionchange', onSelectionChange, { signal })
 

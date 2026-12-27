@@ -7,6 +7,7 @@ import { HtmlScene } from 'effect/ui/html/testing'
 import { AppNoDeps, RailWidth } from './App.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
@@ -37,6 +38,12 @@ export const threadDetail = (thread: ThreadSummary): ThreadDetail => ({
   model: 'gpt-6.2-sol',
   thinking: 'medium',
   speed: 'standard',
+})
+
+export const edited = (text: string): FieldChange => ({
+  _tag: 'Edited',
+  message: { text, mentions: [] },
+  caret: { start: text.length, end: text.length },
 })
 
 export const blankEditor = ChipEditor({

@@ -26,6 +26,7 @@ import { answerCard } from './AnswerCard.ts'
 import { CodeWraps } from './CodeBlock.ts'
 import { CopyButton } from './CopyButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
+import { mentionTargets } from './MentionTargets.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
@@ -147,6 +148,7 @@ const messageView = <M>(
     mentionsWorker ? participants.workers : noWorkers,
     sentAt,
     queuedTime(entry, thread),
+    participants.links?.pick,
   )
 }
 
@@ -479,7 +481,7 @@ export const conversation = <M>(
       const targets = ThreadTargets(h, {
         key: thread.id,
         props: { from: links?.from ?? thread.id, threads: links?.threads ?? {} },
-        view: () => messages,
+        view: () => mentionTargets(h, thread, links, messages),
       })
 
       const blocks = CodeWraps(h, { key: thread.id, view: () => targets })

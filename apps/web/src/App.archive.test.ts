@@ -14,10 +14,11 @@ import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
-import { NewChat, NewChatEvents } from './workspace/components/NewChat.ts'
+import { NewChat } from './workspace/components/NewChat.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
+import { NewChatEvents } from './workspace/new-chat-definition.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
 const id = ThreadId.make('thread-active')

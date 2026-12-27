@@ -2535,7 +2535,7 @@ test('keeps a group draft and explains the refusal when an older server cannot p
     yield* play
       .expect(HtmlLocator.role('alert'))
       .toHaveText(
-        'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
+        'The Harness server is older than this page and cannot start this chat. Update the server, then send again.',
       )
 
     yield* play.expectMount(draftEditor(title))

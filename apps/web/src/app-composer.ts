@@ -3,7 +3,7 @@ import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
-import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
+import { namedSources, threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
 import {
@@ -24,7 +24,8 @@ import {
 } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
-import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
+import { enteredRow, hasDrawerChoice, typedAhead } from './workspace/components/ComposerDrawer.ts'
+import type { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -47,6 +48,7 @@ import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { namesMention } from './workspace/worker-mentions.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 
 type Update = Parameters<typeof startedChat>[0]
@@ -64,7 +66,7 @@ export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) 
 export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret, rejected }) => {
   const current = $.model.drafts[id] ?? blankDraft
   const { draft, uploads, attempted } = editedChips(current, message, rejected)
-  const trigger = nextTrigger(current.trigger, message, caret)
+  const trigger = nextTrigger(current.trigger, message, caret, namedIn($, id))
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, trigger, recall: null } }),
@@ -83,15 +85,16 @@ const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trig
 
 export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
   const draft = $.model.drafts[id] ?? blankDraft
+  const trigger = nextTrigger(draft.trigger, draft.message, caret, namedIn($, id))
 
   return draft.recall === null
-    ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret))
+    ? withTrigger($, id, () => trigger)
     : $.evolve({
         drafts: (drafts) => ({
           ...drafts,
           [id]: {
             ...draft,
-            trigger: nextTrigger(draft.trigger, draft.message, caret),
+            trigger,
             recall: movedRecall(draft.recall, caret),
           },
         }),
@@ -138,7 +141,11 @@ const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
 export const activeComposer = ($: Update, id: ThreadId) =>
   activeThread($, id) && !startingThread($.queries, id)
 
-const currentDrawer = ($: Update, id: ThreadId) => {
+const currentDrawer = (
+  $: Update,
+  id: ThreadId,
+  shownFiles: typeof $.queries.files = $.queries.files,
+) => {
   const { model, queries } = $
   const draft = model.drafts[id]
 
@@ -150,7 +157,7 @@ const currentDrawer = ($: Update, id: ThreadId) => {
     return undefined
   }
 
-  const { thread, files, skills } = queries
+  const { thread, skills } = queries
   const state = { ...model, selected: id }
   const workspace = titledWorkspace(queries.workspace, state)
   const detail = composerThread(workspace, thread, state)
@@ -159,22 +166,39 @@ const currentDrawer = ($: Update, id: ThreadId) => {
     return undefined
   }
 
-  const workers =
-    draft.trigger.character === '@' && AsyncResult.isSuccess(workspace)
-      ? workersOf(workspace.value, detail)
-      : []
-
   const context = threadCommandContext(detail, model, listedThread(workspace, id))
 
   const drawer = threadDrawer(
     draft,
     context,
-    { files, skills, workers },
+    { files: shownFiles, skills, ...namedSources(workspace, detail, model) },
     model.preferences.skillsInSlashMenu,
   )
 
   return drawer && { drawer, draft, trigger: draft.trigger, context }
 }
+
+export const enteredDrawerRow = ($: Update, id: ThreadId, shown: typeof ShownRow.Type | null) => {
+  const trigger = $.model.drafts[id]?.trigger
+
+  if (trigger?._tag !== 'Open') {
+    return undefined
+  }
+
+  const ahead = typedAhead(shown, trigger)
+  const current = currentDrawer($, id, ahead ? AsyncResult.initial(true) : $.queries.files)
+  const entered = current && enteredRow(current.drawer, shown)
+
+  return ahead && entered !== 'Wait' && entered?._tag === 'RanCommand' ? 'Wait' : entered
+}
+
+const namedIn =
+  ({ queries, model }: Update, id: ThreadId) =>
+  (query: string) => {
+    const detail = AsyncResult.isSuccess(queries.thread) ? queries.thread.value : undefined
+
+    return detail?.id === id && namesMention(namedSources(queries.workspace, detail, model), query)
+  }
 
 export const highlightedDrawerRow = AppDef.update(
   'HighlightedDrawerRow',
