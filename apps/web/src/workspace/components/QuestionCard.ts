@@ -6,7 +6,6 @@ import {
   QuestionReply,
   Questions,
   replyText,
-  takesFreeText,
 } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -25,10 +24,14 @@ import {
   draftAnswer,
   editedDraft,
   pickedDraft,
+  proposedText,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
 import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
+import { DockedPreview } from '../worker-panel.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
+import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
+import { visualPreview } from './VisualPreview.ts'
 
 export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
   'workspace/AnswerThreadQuestion',
@@ -63,6 +66,8 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedOption: { label: Schema.String },
   EditedText: { text: Schema.String },
   PressedDigit: { digit: Schema.Number },
+  PointedOption: { label: Schema.String },
+  ToggledPreviewPanel: {},
   PressedPrimary: { newInputId: InputId },
   PressedDismiss: { newInputId: InputId },
   SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
@@ -70,6 +75,7 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
 
 export const QuestionCardEvents = UiSchema.TaggedEnum({
   Edited: { draft: AnswerDraft },
+  ChangedPreview: { question: Schema.Number, option: Schema.NullOr(Schema.String) },
   Submitted: { inputId: InputId },
   Settled: { accepted: Schema.Boolean },
 })
@@ -84,9 +90,11 @@ const QuestionCardDef = Html.component({
     saved: Schema.optionalKey(AnswerDraft),
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
+    docked: Schema.optionalKey(DockedPreview),
   }),
   model: Schema.Struct({
     ...AnswerDraft.fields,
+    pointed: Schema.NullOr(Schema.String),
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
   }),
@@ -100,6 +108,23 @@ const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
 type Props = typeof QuestionCardDef.props.Type
 
 type Model = typeof QuestionCardDef.model.Type
+
+const dockedOption = ({ docked }: Props, active: number) =>
+  docked?.question === active ? docked.option : undefined
+
+const changedPreview = ({ questions }: Props, { drafts, pointed }: Model, question: number) =>
+  QuestionCardEvents.ChangedPreview({
+    question,
+    option: previewAt(questions, drafts, question, pointed),
+  })
+
+const moved = <A extends { readonly emit: (event: typeof QuestionCardEvents.Type) => A }>(
+  step: A & { readonly model: Model },
+  props: Props,
+) =>
+  props.docked === undefined
+    ? kept(step)
+    : kept(step).emit(changedPreview(props, step.model, step.model.active))
 
 const redrafted = (
   { questions }: Props,
@@ -166,12 +191,15 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       inputId: null,
       dismissed: false,
       ...$.props.saved,
+      pointed: null,
       sending: false,
       failure: null,
     }),
   update: {
     PickedTab: ($, { index }) =>
-      index >= 0 && index < $.props.questions.length ? kept($.evolve({ active: index })) : $.model,
+      index >= 0 && index < $.props.questions.length
+        ? moved($.evolve({ active: index, pointed: null }), $.props)
+        : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
     EditedText: ($, { text }) =>
@@ -183,9 +211,24 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         ? $.model
         : kept($.evolve(redrafted($.props, $.model, pickedDraft, option.label)))
     },
+    PointedOption: ($, { label }) => {
+      const next = $.evolve({ pointed: label })
+
+      const docked = dockedOption($.props, $.model.active)
+
+      return docked === undefined || docked === label
+        ? next
+        : next.emit(QuestionCardEvents.ChangedPreview({ question: $.model.active, option: label }))
+    },
+    ToggledPreviewPanel: ($) =>
+      $.emit(
+        dockedOption($.props, $.model.active) === undefined
+          ? changedPreview($.props, $.model, $.model.active)
+          : QuestionCardEvents.ChangedPreview({ question: $.model.active, option: null }),
+      ),
     PressedPrimary: ($, { newInputId }) => {
       if ($.model.active < $.props.questions.length - 1) {
-        return kept($.evolve({ active: $.model.active + 1 }))
+        return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
       }
 
       const reply = replyOf($.props, $.model)
@@ -226,6 +269,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
     const { questions } = h.props
     const question = questions[model.active] ?? questions[0]
     const draft = model.drafts[model.active] ?? blankDraft
+    const docked = dockedOption(h.props, model.active)
 
     if (question === undefined) {
       return h.div.class('question-area')
@@ -242,14 +286,22 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         .on('keydown', digitMessage, { preventDefault: true })
         .children(
           questions.length > 1 && questionTabs(h, questions, model.drafts, model.active),
-          h.div
-            .class('question-body')
-            .children(
-              questionPrompt(h, question, h.props.arrived === true),
-              hasChoices(question)
-                ? optionList(h, question, draft, model.sending)
-                : answerField(h, question, draft, model.sending),
-            ),
+          h.div.class('question-body').children(
+            questionPrompt(h, h.props, question, docked !== undefined),
+            hasChoices(question)
+              ? [
+                  questionContext(h, h.props, question, false),
+                  questionOptions(h, optionMessages, {
+                    thread: h.props.id,
+                    question,
+                    draft,
+                    sending: model.sending,
+                    pointed: docked ?? model.pointed,
+                    docked: docked !== undefined,
+                  }),
+                ]
+              : answerField(h, h.props, question, draft, model.sending),
+          ),
           questionActions(h, h.props, model),
         ),
     )
@@ -287,7 +339,37 @@ const primaryLabel = (last: boolean, answered: boolean) => {
 
 type H = Html.H<typeof QuestionCardMessage.Type>
 
-const questionPrompt = (h: H, question: Question, arrived: boolean) => {
+const optionMessages = {
+  picked: (label: string) => QuestionCardMessage.PickedOption({ label }),
+  pointed: (label: string) => QuestionCardMessage.PointedOption({ label }),
+  edited: (text: string) => QuestionCardMessage.EditedText({ text }),
+}
+
+const questionContext = (h: H, { id }: Props, question: Question, answerable: boolean) =>
+  question.preview !== undefined &&
+  visualPreview(
+    h,
+    id,
+    `question-${question.question}`,
+    question.preview,
+    answerable
+      ? (text) => QuestionCardMessage.EditedText({ text: proposedText(question, text) })
+      : undefined,
+  ).class('question-context')
+
+const previewToggle = (h: H, docked: boolean) => {
+  const label = docked ? 'Close the preview panel' : 'Open the preview in the side panel'
+
+  return h.button
+    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+    .attrs({ type: 'button', 'aria-label': label, title: label, 'aria-pressed': `${docked}` })
+    .on('click', QuestionCardMessage.ToggledPreviewPanel())
+    .children(icon(h, 'panelRight'))
+}
+
+const questionPrompt = (h: H, props: Props, question: Question, docked: boolean) => {
+  const arrived = props.arrived === true
+
   const text = h.p
     .class('question-text')
     .attrs({ id: 'question-text', ...arrivalAttributes(arrived) })
@@ -299,6 +381,7 @@ const questionPrompt = (h: H, question: Question, arrived: boolean) => {
       arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
       question.field === 'MultipleChoice' &&
         h.p.class('question-hint').children('Choose any that apply'),
+      splitsPreviews(question) && previewToggle(h, docked),
     )
 }
 
@@ -362,71 +445,16 @@ const questionTabs = (
     h.span.class('question-count').children(`${active + 1} of ${questions.length}`),
   )
 
-const marker = (h: H, chosen: boolean, number: number) =>
-  h.span
-    .class('question-marker')
-    .attr('aria-hidden', 'true')
-    .children(chosen ? icon(h, 'check') : String(number))
-
-const optionList = (h: H, question: Question, draft: QuestionDraft, sending: boolean) => {
-  const multiple = question.field === 'MultipleChoice'
-  const other = draft.text.trim() !== ''
-
-  return h.div
-    .key(question.question)
-    .class('question-options')
-    .attrs({ role: multiple ? 'group' : 'radiogroup', 'aria-labelledby': 'question-text' })
-    .children(
-      question.options.map(({ label, description }, index) => {
-        const chosen = draft.choices.includes(label)
-
-        return h.button
-          .key(label)
-          .class('question-option')
-          .attrs({
-            type: 'button',
-            role: multiple ? 'checkbox' : 'radio',
-            'aria-checked': `${chosen}`,
-            'data-chosen': `${chosen}`,
-          })
-          .disabled(sending)
-          .on('click', QuestionCardMessage.PickedOption({ label }))
-          .children(
-            marker(h, chosen, index + 1),
-            h.span
-              .class('question-option-text')
-              .children(
-                h.span.class('question-option-label').children(label),
-                description !== undefined &&
-                  h.span.class('question-option-description').children(description),
-              ),
-          )
-      }),
-      takesFreeText(question) &&
-        h.label
-          .key('other')
-          .class('question-option question-other')
-          .attr('data-chosen', `${other}`)
-          .children(
-            marker(h, other, question.options.length + 1),
-            h.input
-              .attrs({
-                type: 'text',
-                placeholder: 'Type something…',
-                'aria-label': 'Your own answer',
-                maxlength: String(threadInputLength),
-                readonly: sending ? '' : undefined,
-              })
-              .value(draft.text)
-              .on('input', ({ value }) => QuestionCardMessage.EditedText({ text: value })),
-          ),
-    )
-}
-
 const edited = ({ value }: { readonly value: string }) =>
   QuestionCardMessage.EditedText({ text: value })
 
-const answerField = (h: H, question: Question, draft: QuestionDraft, sending: boolean) => {
+const answerField = (
+  h: H,
+  props: Props,
+  question: Question,
+  draft: QuestionDraft,
+  sending: boolean,
+) => {
   const attributes = {
     placeholder: 'Your answer',
     'aria-labelledby': 'question-text',
@@ -438,6 +466,7 @@ const answerField = (h: H, question: Question, draft: QuestionDraft, sending: bo
     .key(question.question)
     .class('question-field')
     .children(
+      questionContext(h, props, question, !sending),
       question.field === 'LongText'
         ? h.textarea
             .attrs({ ...attributes, rows: '5' })

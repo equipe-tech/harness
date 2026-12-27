@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { withoutPreviews } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option } from 'effect'
@@ -26,7 +27,7 @@ const taskEvent = (
   reply: WorkerReply | Unstarted,
 ): ThreadEventData =>
   reply._tag === 'Asked'
-    ? { _tag: 'TaskAsked', runId, toolCallId, questions: reply.questions }
+    ? { _tag: 'TaskAsked', runId, toolCallId, questions: withoutPreviews(reply.questions) }
     : { _tag: 'TaskFinished', runId, toolCallId }
 
 type CollectedReply = {

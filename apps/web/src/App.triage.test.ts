@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, Story } from 'effect/ui/testing'
 
+import { expiredPreview } from './app-inbox.ts'
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
@@ -350,4 +352,15 @@ test('disables Complete with its reason while a held message would refuse the re
     .toBeDisabled()
     .expect(complete)
     .toHaveAttribute('title', 'Complete: A message to this thread is still being sent')
+})
+
+test('retires a docked preview once its question closes elsewhere', () => {
+  const story = triaging([first, second], second).send(
+    AppMessage.PickedPreview({ preview: { toolCallId, question: 0, option: 'Side' } }),
+  )
+
+  const closed = threadDetail({ ...second, status: 'Running' })
+
+  expect(expiredPreview(story.model, AsyncResult.success(asked(second)))).toBe(false)
+  expect(expiredPreview(story.model, AsyncResult.success(closed))).toBeTruthy()
 })

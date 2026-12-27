@@ -1,5 +1,7 @@
 import { Effect, Queue, Schema, Stream } from 'effect'
 
+import { nearViewport } from './near-viewport.ts'
+
 export const MermaidImage = Schema.Struct({
   file: Schema.instanceOf(Blob),
   alt: Schema.String,
@@ -234,28 +236,6 @@ const themedImage = (
 
   return { alt, ratio, file: new Blob([source], { type: 'image/svg+xml' }) }
 }
-
-const nearViewport = (host: HTMLElement) =>
-  Effect.callback<void>((resume) => {
-    if (typeof IntersectionObserver === 'undefined') {
-      return resume(Effect.void)
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          observer.disconnect()
-
-          resume(Effect.void)
-        }
-      },
-      { rootMargin: '400px' },
-    )
-
-    observer.observe(host)
-
-    return Effect.sync(() => observer.disconnect())
-  })
 
 export const renderMermaid = (host: HTMLElement, code: string) => {
   if (code.length > sourceLimit || !code.trim()) {

@@ -16,7 +16,6 @@ import { threadStatus } from '#components/ThreadStatus'
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
-import { counted } from '../count-label.ts'
 import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
 import { activityAge } from '../thread-summary.ts'
@@ -28,14 +27,17 @@ import {
   showsTerminals,
   shownWorker,
 } from '../worker-panel.ts'
-import type { WorkerPanel } from '../worker-panel.ts'
+import type { DockedPreview, WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
+import { previewPanel } from './PreviewPanel.ts'
+import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
 import type { TerminalTab } from './Terminals.ts'
+import { activeGroups } from './WorkerBadges.ts'
 import { identityText, workerIdentity } from './WorkerIdentity.ts'
 
 type Status = ThreadSummary['status']
@@ -49,6 +51,8 @@ export type WorkerActions<M> = {
   readonly toggledFinished: (list: FinishedList) => M
   readonly focusedRow: (row: string | null) => M
   readonly openedCommand: (target: CommandTarget) => M
+  readonly pickedPreview: (preview: DockedPreview) => M
+  readonly closedPreview: M
   readonly toggledCommands: M
   readonly closedCommand: M
   readonly deletedCommand: (id: ThreadId, target: CommandTarget) => M
@@ -61,67 +65,6 @@ export type WorkerActions<M> = {
   readonly cancelledResize: M
   readonly nudgedWidth: (steps: number) => M
 }
-
-const activeStatuses = ['Running', 'Waiting'] as const
-
-const activeGroups = (workers: ReadonlyArray<ThreadSummary>) =>
-  activeStatuses.flatMap((status) => {
-    const members = workers.filter((worker) => worker.status === status)
-
-    return members.length === 0 ? [] : [{ status, members }]
-  })
-
-export const workerBadge = <M>(
-  h: Html.H<M>,
-  workers: ReadonlyArray<ThreadSummary>,
-  actions: WorkerActions<M>,
-) => {
-  const shown = activeGroups(workers).map(({ status, members }) => ({
-    status,
-    label: `${members.length} ${status.toLowerCase()}`,
-  }))
-
-  return h.button
-    .class('worker-badge')
-    .attrs({
-      type: 'button',
-      'aria-label': `Workers: ${shown.map(({ label }) => label).join(', ')}`,
-      'aria-expanded': 'false',
-    })
-    .on('click', actions.toggledTray)
-    .children(
-      shown.map(({ status, label }) =>
-        h.span.key(status).class('worker-count').children(threadStatus(h, status), label),
-      ),
-      icon(h, 'chevronUp'),
-    )
-}
-
-export const commandBadge = <M>(h: Html.H<M>, count: number, actions: WorkerActions<M>) =>
-  h.button
-    .class('worker-badge command-badge')
-    .attrs({
-      type: 'button',
-      'aria-label': 'Background commands',
-      'aria-description': `${count} active`,
-      'aria-expanded': 'false',
-    })
-    .on('click', actions.toggledCommands)
-    .children(
-      h.span.class('worker-count').children(icon(h, 'terminal'), counted(count, 'command')),
-      icon(h, 'chevronUp'),
-    )
-
-export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
-  h.button
-    .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
-    .attrs({
-      type: 'button',
-      'aria-label': 'Open the environment panel',
-      title: 'Environment',
-    })
-    .on('click', actions.openedOverview)
-    .children(icon(h, 'panelRight'))
 
 const workerAge = (worker: ThreadSummary, now: number | null) =>
   worker.lastActivityAt === null || now === null
@@ -233,6 +176,14 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
     resizerActions(actions),
   )
 
+const closeTab = <M>(h: Html.H<M>, label: string, close: M) =>
+  h.button
+    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
+    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .onMount(ReturnFocus({ container: '.worker-tab-list', target: '[data-worker-overview]' }))
+    .on('click', close)
+    .children(icon(h, 'close'))
+
 const activityTab = <M>(
   h: Html.H<M>,
   title: string,
@@ -249,12 +200,7 @@ const activityTab = <M>(
       panelTab(h, active, open)
         .attr('title', title)
         .children(threadStatus(h, status), h.span.class('truncate').children(title)),
-      h.button
-        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-        .attrs({ type: 'button', 'aria-label': label, title: label })
-        .onMount(ReturnFocus({ container: '.worker-tab-list', target: '[data-worker-overview]' }))
-        .on('click', close)
-        .children(icon(h, 'close')),
+      closeTab(h, label, close),
     )
 
 const workerOverview = <M, R>(
@@ -317,6 +263,7 @@ type PanelView<M, R> = {
   readonly workDisplay: WorkDisplay
   readonly environment?: View.Input<M, R>
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
+  readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
 }
 
@@ -383,27 +330,34 @@ const panelActions = <M, R>(
   )
 }
 
+const openedTab = <M, R>({ panel, pullRequest, terminal, preview }: PanelView<M, R>) => ({
+  pullRequest: showsPullRequest(panel) ? pullRequest : undefined,
+  terminal: showsTerminals(panel) ? terminal : undefined,
+  preview: panel.view === 'Preview' ? preview : undefined,
+})
+
 const panelSelection = <M, R>(view: PanelView<M, R>) => {
-  const { panel, list, workers, pullRequest: tabs } = view
+  const { panel, list, workers } = view
   const command = list?.commands.find((item) => sameCommand(item, panel.command))
   const selected = panel.view === 'Command' ? command : undefined
   const worker = workers.find(({ id }) => id === panel.worker)
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
+  const tab = openedTab(view)
+  const overview = !(selected ?? shown ?? tab.pullRequest ?? tab.terminal ?? tab.preview)
 
-  const pullRequest = showsPullRequest(panel) ? tabs : undefined
-  const terminal = showsTerminals(panel) ? view.terminal : undefined
-
-  const overview = !selected && !shown && !pullRequest && !terminal
-
-  return { command, selected, worker, shown, pullRequest, terminal, overview }
+  return { command, selected, worker, shown, ...tab, overview }
 }
 
 const panelBody = <M, R>(
   h: Html.H<M>,
   view: PanelView<M, R>,
-  { selected, shown, pullRequest, terminal }: ReturnType<typeof panelSelection<M, R>>,
+  { selected, shown, pullRequest, terminal, preview }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) => {
+  if (preview) {
+    return previewPanel(h, view.id, preview, actions.pickedPreview)
+  }
+
   if (selected) {
     return commandDetail(h, view.id, selected, view.now)
   }
@@ -415,6 +369,74 @@ const panelBody = <M, R>(
   return (pullRequest ?? terminal)?.body() ?? overview(h, view, actions)
 }
 
+const previewTab = <M>(
+  h: Html.H<M>,
+  { preview }: ShownPreview,
+  active: boolean,
+  actions: WorkerActions<M>,
+) =>
+  h.div
+    .key('preview')
+    .class('worker-tab')
+    .children(
+      panelTab(h, active, actions.pickedPreview(preview)).children('Preview'),
+      closeTab(h, 'Close preview tab', actions.closedPreview),
+    )
+
+const panelTabs = <M, R>(
+  h: Html.H<M>,
+  { panel, pullRequest: tabs, terminal: terminals, preview: docked }: PanelView<M, R>,
+  {
+    command,
+    selected,
+    worker,
+    shown,
+    terminal,
+    preview,
+    overview,
+  }: ReturnType<typeof panelSelection<M, R>>,
+  actions: WorkerActions<M>,
+) =>
+  h.nav
+    .class('worker-tab-list')
+    .attr('aria-label', 'Environment views')
+    .children(
+      h.div
+        .class('worker-tab')
+        .children(
+          panelTab(h, overview, actions.openedOverview)
+            .attr('data-worker-overview', '')
+            .children('Overview'),
+        ),
+      tabs && pullRequestTabList(h, panel, tabs),
+      terminals &&
+        h.div
+          .key('terminal')
+          .class('worker-tab pull-request-tab')
+          .children(panelTab(h, terminal !== undefined, terminals.opened).children('Terminal')),
+      docked && previewTab(h, docked, preview !== undefined, actions),
+      worker &&
+        activityTab(
+          h,
+          worker.title,
+          worker.status,
+          shown !== undefined,
+          actions.openedWorker(worker.id),
+          actions.closedTab,
+          'Close worker tab',
+        ),
+      command &&
+        activityTab(
+          h,
+          command.name,
+          commandGlyph(command),
+          selected !== undefined,
+          actions.openedCommand(targetOf(command)),
+          actions.closedCommand,
+          'Close command tab',
+        ),
+    )
+
 export const workerPanel = <M, R>(
   h: Html.H<M>,
   view: PanelView<M, R>,
@@ -422,7 +444,7 @@ export const workerPanel = <M, R>(
 ) => {
   const { panel } = view
   const selection = panelSelection(view)
-  const { command, selected, worker, shown, pullRequest, terminal } = selection
+  const { selected, shown, pullRequest } = selection
 
   return h.div
     .class('worker-dock')
@@ -433,52 +455,13 @@ export const workerPanel = <M, R>(
         .class('worker-panel')
         .attr('aria-label', selected ? 'Background commands' : 'Environment')
         .children(
-          h.header.class('worker-tabs').children(
-            pullRequest && panel.maximized && backToChat(h, actions.toggledMaximized),
-            h.nav
-              .class('worker-tab-list')
-              .attr('aria-label', 'Environment views')
-              .children(
-                h.div
-                  .class('worker-tab')
-                  .children(
-                    panelTab(h, selection.overview, actions.openedOverview)
-                      .attr('data-worker-overview', '')
-                      .children('Overview'),
-                  ),
-                view.pullRequest && pullRequestTabList(h, panel, view.pullRequest),
-                view.terminal &&
-                  h.div
-                    .key('terminal')
-                    .class('worker-tab pull-request-tab')
-                    .children(
-                      panelTab(h, terminal !== undefined, view.terminal.opened).children(
-                        'Terminal',
-                      ),
-                    ),
-                worker &&
-                  activityTab(
-                    h,
-                    worker.title,
-                    worker.status,
-                    shown !== undefined,
-                    actions.openedWorker(worker.id),
-                    actions.closedTab,
-                    'Close worker tab',
-                  ),
-                command &&
-                  activityTab(
-                    h,
-                    command.name,
-                    commandGlyph(command),
-                    selected !== undefined,
-                    actions.openedCommand(targetOf(command)),
-                    actions.closedCommand,
-                    'Close command tab',
-                  ),
-              ),
-            panelActions(h, view, actions),
-          ),
+          h.header
+            .class('worker-tabs')
+            .children(
+              pullRequest && panel.maximized && backToChat(h, actions.toggledMaximized),
+              panelTabs(h, view, selection, actions),
+              panelActions(h, view, actions),
+            ),
           workerHeader(h, view, shown),
           panelBody(h, view, selection, actions),
         ),

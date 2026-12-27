@@ -23,7 +23,7 @@ import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
-import { workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
+import { dockedPreview, workerProfilesOf, workersOf } from './workspace/worker-panel.ts'
 
 const showingNewChat = (workspace: WorkspaceResult, state: AppModel, maximized: boolean) =>
   !maximized &&
@@ -117,6 +117,7 @@ export const workerDock = (
       detail: worker,
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
+      preview: dockedPreview(state.workerPanel, coordinator.pendingQuestion),
       environment: environmentSections(h, workspace, coordinator, state),
       pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
       terminal: terminalTab(h, workspace, coordinator, state),

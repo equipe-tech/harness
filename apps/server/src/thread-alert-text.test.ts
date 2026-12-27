@@ -58,3 +58,11 @@ test('drops an address up to a direction control or a zero-width space', () => {
 
   expect(threadAlertText('Waiting', '`https://private.test\u200bthen retry`')).toBe('then retry')
 })
+
+test('drops the delimiters of a figure but keeps ordinary text with colons', () => {
+  expect(threadAlertText('Done', ':::Flow{label="Today"}\n- Build -> Test\n:::')).toBe(
+    'Build -> Test',
+  )
+
+  expect(threadAlertText('Done', '::Status: build passed')).toBe('::Status: build passed')
+})

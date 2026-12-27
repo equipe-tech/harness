@@ -192,6 +192,17 @@ _Avoid_: Approval request, run pause
 The questions of one `ask` call. The user answers or dismisses the whole form with one input, and can skip a single question.
 _Avoid_: Survey, questionnaire
 
+**Option preview**:
+A drawing of an option inside a question form. The chosen one stays with the answer in the timeline.
+_Avoid_: Card, suggestion
+
+**Figure**:
+A read-only chart, flow or page inside a reply or an option preview.
+_Avoid_: Widget, artifact
+
+**Visual page**:
+A figure made of HTML that runs isolated from the app.
+
 **Thread status**:
 The thread's current state projected from its history, live run owner, background waits, and read sequence. The states are running, waiting, failed, done, and idle. A thread with a background wait is running, and waiting means a pending question.
 

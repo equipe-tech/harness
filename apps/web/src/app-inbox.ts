@@ -133,3 +133,14 @@ export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: Thread
     Stream.make(AppMessage.SettledAnswer({ id, toolCallId, accepted: true })),
   )
 }
+
+export const expiredPreview = ({ workerPanel: { preview } }: AppModel, thread: ThreadResult) =>
+  preview !== null &&
+  AsyncResult.isSuccess(thread) &&
+  !thread.waiting &&
+  !thread.value.incomplete &&
+  thread.value.pendingQuestion?.toolCallId !== preview.toolCallId &&
+  Subscription.make(
+    `expired-preview-${preview.toolCallId}`,
+    Stream.make(AppMessage.ClosedPreview()),
+  )

@@ -461,7 +461,12 @@ const delegateFiles = () =>
 const askFolder = () =>
   Stream.make(
     toolCall('ask', 'question', {
-      questions: [{ question: 'Which folder?', options: [{ label: 'src' }, { label: 'test' }] }],
+      questions: [
+        {
+          question: 'Which folder?',
+          options: [{ label: 'src', preview: 'folder drawing' }, { label: 'test' }],
+        },
+      ],
     }),
     responseEnded('ToolUse'),
   )
@@ -557,6 +562,8 @@ test('gives a worker question to the coordinator and finishes the task with the 
         },
         { _tag: 'WorkerMessaged', toolCallId: 'reply', worker, text: 'The source folder.' },
       ])
+
+      expect(JSON.stringify(messaged)).not.toContain('folder drawing')
 
       expect(projectThreadStatus(messaged, 0, false)).toMatchObject({ status: 'Running' })
 

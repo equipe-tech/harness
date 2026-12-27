@@ -1,0 +1,39 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { Html } from 'effect/ui/html'
+
+import { CopyButton } from './CopyButton.ts'
+import { messageMarkdown } from './MessageMarkdown.ts'
+import { messageTime } from './MessageTime.ts'
+import type { PickThread } from './ThreadLink.ts'
+import { usageSummary } from './UsageMeter.ts'
+
+type Message = Extract<TimelineEntry, { _tag: 'Message' }>
+
+export const replyOrigin = ({ coordinator }: Pick<ThreadDetail, 'coordinator'>) =>
+  coordinator === undefined ? 'Thread' : 'Worker'
+
+export const assistantMessage = <M>(
+  h: Html.H<M>,
+  entry: Message,
+  thread: ThreadId,
+  sentAt: number | null,
+  slot: number,
+  origin: 'Thread' | 'Worker',
+  pick?: PickThread<M>,
+) =>
+  h.div
+    .key(String(entry.sequence))
+    .class('message message-assistant')
+    .attrs({ 'aria-label': entry.role, 'data-entry': String(entry.sequence) })
+    .children(
+      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot, origin, pick),
+      h.div.class('message-actions').children(
+        entry.runUsage && usageSummary(h, entry.runUsage),
+        sentAt !== null && messageTime(h, sentAt),
+        CopyButton(h, {
+          key: `copy-${thread}-${entry.sequence}`,
+          props: { text: entry.text, label: 'Copy message' },
+        }),
+      ),
+    )
