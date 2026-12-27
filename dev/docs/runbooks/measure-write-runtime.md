@@ -62,7 +62,10 @@ The tabs are live server watchers, not browser tabs or paint timings. Check watc
 
 ## Verify
 
-Require exit status zero, the expected benchmark phases, `main.json`, one `worker-N.json` for each worker from 1 through `main.workers` and no `.recording` marker. Each database worker acknowledges close before saving its file. The pool waits separately for trace completion before retiring the worker. A close reply alone is not proof of a saved trace. Compare request digests, event counts, seed and window before comparing timings. Keep evidence outside the repository.
+For both runs, require exit status zero and the expected benchmark phases. Compare request digests, event counts, seed and window before comparing timings. Keep evidence outside the repository.
+
+- For the instrumented run, require `main.json`, one `worker-N.json` for each worker from 1 through `main.workers` and no `.recording` marker. Each database worker acknowledges close before saving its file. The pool waits separately for trace completion before retiring the worker. A close reply alone is not proof of a saved trace.
+- For the uninstrumented control, use the benchmark output and SQLite snapshot, not worker traces. Check consecutive sequences per thread, matching input and call IDs, outcomes, workspace tails and the retained change journal. Do not equate event counts with append requests or physical commits.
 
 On any drift, discard the partial tree. Run `bun test ./apps/server/scripts/write-runtime/reviewed-sources.test.ts` to check the source pins and parse each transformation without copying the workspace. Still run the stager to check the snapshot, install the dependencies and verify the manifest.
 
@@ -90,6 +93,22 @@ On any drift, discard the partial tree. Run `bun test ./apps/server/scripts/writ
 - A successful run now reads `background_waits` even when the result is empty. Include the read in query traffic, not history tail checks. With waits, the host member's `guard` is `waits` (other guards: `events`, `coordination`). The worker member's `guardSpan` measures the check, including the query. A changed set yields `Superseded`: no sequence lookup, insert or receipt. A fresh read and append are separate attempts. Count only the committed attempt toward turn coverage. Do not confuse a new attempt with a busy retry of `BEGIN IMMEDIATE`.
 - Worker appends expose `prepareSpan`, `begin..begun`, retry count `retried` when present, `commit..committed` and optional transaction `rollbackSpan`. Inside each member's `start..stop`, use `maxSequenceSpan` and `maxBefore` for the real SELECT, `insertSpans` for inserts including triggers, optional `cellSpan`, and `savepointSpan`, `releaseSpan`, `rollbackSpan` for executed savepoint operations. Missing operations are not samples of zero duration.
 - Count a transaction and IPC exchange only once by worker and ID. For per-thread coverage clip the relevant intervals to the chosen window, merge overlaps and subtract their union for time outside writes. Distinguish a caller's wait for a shared commit from worker busy time. Do not add inclusive parent and child times, or overlapping thread times as wall time.
+
+### Check recovery
+
+Neither a clean snapshot nor a trace tests crash recovery. Return to the original, uninstrumented checkout root and run:
+
+```sh
+bun test --isolate=modules \
+  ./packages/agent-loop/src/writer-crash.test.ts \
+  ./apps/server/src/thread-execution-external-effect-recovery.test.ts \
+  ./apps/server/src/thread-execution-live-interrupt.test.ts \
+  ./packages/agent-loop/src/agent-loop-external-effect-cancellation.test.ts
+```
+
+The first two files kill only their own disposable child processes. The last two check live interruption and cancellation without a restart.
+
+A missing reply does not establish rollback. [Recovery](../adr/0012-run-the-agent-loop-item-by-item.md) distinguishes a closed call without a start (`NotRunAfterRestart`) from a start without a result (`InterruptedByRestart`). In the latter case, check the target system before retrying a non-idempotent action. Process death does not simulate loss of power.
 
 ## Back out
 
