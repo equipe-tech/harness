@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-08
 
-**Status:** Accepted
+**Status:** Accepted. Item 8 amended by [ADR-0120](0120-mention-threads-and-groups-by-identity.md).
 
 ## Context
 
