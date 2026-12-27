@@ -21,8 +21,10 @@ export const staticAssets = [
   'src/math.css',
   'src/pull-request.css',
   'src/message-file.css',
+  'src/terminal.css',
   'assets/geist.woff2',
   'assets/geist-mono.woff2',
+  'assets/symbols-nerd-font-mono.woff2',
   'assets/grain.svg',
   'assets/favicon.svg',
 ]

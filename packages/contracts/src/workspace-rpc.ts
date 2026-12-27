@@ -61,6 +61,7 @@ import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
+import { terminalLiveRpcs, terminalRpcs } from './user-terminal.ts'
 import { workerLimitRpcs } from './worker-limit.ts'
 import { WorkerProfile } from './worker-profile.ts'
 import { WorkspaceError } from './workspace-error.ts'
@@ -284,6 +285,7 @@ const GitHubRepositoryRequest = Schema.UndefinedOr(
 
 export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
+  ...terminalRpcs,
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
@@ -452,6 +454,7 @@ export const WorkspaceRpc = RpcGroup.make(
 
 export const WorkspaceLiveRpc = RpcGroup.make(
   ...pullRequestLiveRpcs,
+  ...terminalLiveRpcs,
   WatchBackgroundCommands,
   WatchBackgroundLog,
   Rpc.make('WatchWorkspace', { success: WireWorkspace, error: WorkspaceError, stream: true }),

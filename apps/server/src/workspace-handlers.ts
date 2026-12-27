@@ -34,6 +34,7 @@ import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
+import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -139,6 +140,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           GetMemory: ({ project }) => memory.read(project),
+          ...terminalHandlers(execution.terminals),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
@@ -333,6 +335,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
               : workspace.watch,
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
+          ...terminalWatches(execution.terminals),
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,

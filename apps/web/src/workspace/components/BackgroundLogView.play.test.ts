@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { interruptibleWatch } from '../../workspace-rpc.test-utils.ts'
-import { BackgroundWatch } from '../services/WorkspaceClient.ts'
+import { BackgroundWatch } from '../services/BackgroundWatch.ts'
 import { BackgroundLogView } from './BackgroundLogView.ts'
 
 const Command = Html.component({

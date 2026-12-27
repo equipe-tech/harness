@@ -58,6 +58,7 @@ import {
   sidebarViewFields,
   sidebarViewMessages,
 } from './workspace/sidebar-views.ts'
+import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
 import {
@@ -75,6 +76,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...inboxMessages,
   ...sidebarViewMessages,
   ...pullRequestMessages,
+  ...terminalMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   ExpiredPreviousThread: { id: ThreadId },
@@ -324,6 +326,7 @@ export const AppModel = Schema.Struct({
   commandAttempt: Schema.Natural,
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
+  terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
   pullRequests: PullRequestPanel,
   overlaidPanel: Schema.Boolean,
@@ -433,6 +436,7 @@ export const initialModel = (
   commandAttempt: 0,
   commandRequest: 0,
   workerPanel: closedWorkerPanel,
+  terminals: emptyTerminalPanel,
   pullRequestBadges: {},
   pullRequests: emptyPullRequestPanel,
   overlaidPanel: false,

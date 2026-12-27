@@ -86,6 +86,7 @@ const enforceTimeout = (session: Session, timeout: number) =>
 export class CommandSessions extends Context.Service<
   CommandSessions,
   {
+    readonly environment: Readonly<NodeJS.ProcessEnv>
     readonly background: BackgroundCommands
     readonly startBackground: (
       args: BackgroundStart,
@@ -471,6 +472,7 @@ export class CommandSessions extends Context.Service<
         })
 
         return CommandSessions.of({
+          environment: env,
           background,
           startBackground,
           exec,

@@ -23,6 +23,7 @@ export const writeBrowserClient = async (client: string) => {
     'locked.html',
     'pair.html',
     'assets/OFL-Geist.txt',
+    'assets/MIT-Symbols-Nerd-Font.txt',
     ...staticAssets,
   ]) {
     await Bun.write(join(client, path), Bun.file(new URL(path, web)))

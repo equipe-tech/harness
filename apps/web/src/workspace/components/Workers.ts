@@ -21,7 +21,13 @@ import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
-import { isActiveWorker, panelWidthLimits, showsPullRequest, shownWorker } from '../worker-panel.ts'
+import {
+  isActiveWorker,
+  panelWidthLimits,
+  showsPullRequest,
+  showsTerminals,
+  shownWorker,
+} from '../worker-panel.ts'
 import type { WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
@@ -29,6 +35,7 @@ import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
+import type { TerminalTab } from './Terminals.ts'
 import { identityText, workerIdentity } from './WorkerIdentity.ts'
 
 type Status = ThreadSummary['status']
@@ -310,6 +317,7 @@ type PanelView<M, R> = {
   readonly workDisplay: WorkDisplay
   readonly environment?: View.Input<M, R>
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
+  readonly terminal?: TerminalTab<M, R> | undefined
 }
 
 const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => {
@@ -375,21 +383,25 @@ const panelActions = <M, R>(
   )
 }
 
-const panelSelection = <M, R>({ panel, list, workers, pullRequest: tabs }: PanelView<M, R>) => {
+const panelSelection = <M, R>(view: PanelView<M, R>) => {
+  const { panel, list, workers, pullRequest: tabs } = view
   const command = list?.commands.find((item) => sameCommand(item, panel.command))
   const selected = panel.view === 'Command' ? command : undefined
   const worker = workers.find(({ id }) => id === panel.worker)
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
 
   const pullRequest = showsPullRequest(panel) ? tabs : undefined
+  const terminal = showsTerminals(panel) ? view.terminal : undefined
 
-  return { command, selected, worker, shown, pullRequest }
+  const overview = !selected && !shown && !pullRequest && !terminal
+
+  return { command, selected, worker, shown, pullRequest, terminal, overview }
 }
 
 const panelBody = <M, R>(
   h: Html.H<M>,
   view: PanelView<M, R>,
-  { selected, shown, pullRequest }: ReturnType<typeof panelSelection<M, R>>,
+  { selected, shown, pullRequest, terminal }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) => {
   if (selected) {
@@ -400,7 +412,7 @@ const panelBody = <M, R>(
     return workerView(h, view, shown.id)
   }
 
-  return pullRequest ? pullRequest.body() : overview(h, view, actions)
+  return (pullRequest ?? terminal)?.body() ?? overview(h, view, actions)
 }
 
 export const workerPanel = <M, R>(
@@ -410,7 +422,7 @@ export const workerPanel = <M, R>(
 ) => {
   const { panel } = view
   const selection = panelSelection(view)
-  const { command, selected, worker, shown, pullRequest } = selection
+  const { command, selected, worker, shown, pullRequest, terminal } = selection
 
   return h.div
     .class('worker-dock')
@@ -427,12 +439,23 @@ export const workerPanel = <M, R>(
               .class('worker-tab-list')
               .attr('aria-label', 'Environment views')
               .children(
-                h.div.class('worker-tab').children(
-                  panelTab(h, !selected && !shown && !pullRequest, actions.openedOverview)
-                    .attr('data-worker-overview', '')
-                    .children('Overview'),
-                ),
+                h.div
+                  .class('worker-tab')
+                  .children(
+                    panelTab(h, selection.overview, actions.openedOverview)
+                      .attr('data-worker-overview', '')
+                      .children('Overview'),
+                  ),
                 view.pullRequest && pullRequestTabList(h, panel, view.pullRequest),
+                view.terminal &&
+                  h.div
+                    .key('terminal')
+                    .class('worker-tab pull-request-tab')
+                    .children(
+                      panelTab(h, terminal !== undefined, view.terminal.opened).children(
+                        'Terminal',
+                      ),
+                    ),
                 worker &&
                   activityTab(
                     h,

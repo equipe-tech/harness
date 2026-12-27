@@ -30,11 +30,25 @@ import type { Scope } from 'effect'
 
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
+import type { CheckoutAccess } from './checkout-access.ts'
 import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
+import type { RemoteCommands } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
+import { terminalThread } from './terminal-thread.ts'
 import { makeThreadWatches } from './thread-watches.ts'
-import type { WatchHost } from './thread-watches.ts'
+import type { WatchHost, WatchList } from './thread-watches.ts'
+import { makeUserTerminals } from './user-terminals.ts'
+import type { UserTerminals } from './user-terminals.ts'
 import { readWorkerLimit } from './worker-limit-settings.ts'
+import { unavailable } from './workspace-unavailable.ts'
+
+export type EnvironmentAccess = {
+  readonly background?: CommandSessions['Service']['background']
+  readonly watches?: WatchList
+  readonly terminals?: UserTerminals
+  readonly remoteCommands: RemoteCommands
+  readonly checkout: CheckoutAccess
+}
 
 const invalidSettings = () => new WorkspaceError({ reason: 'InvalidSettings' })
 
@@ -111,6 +125,17 @@ export const makeThreadEnvironment = <E>(
         Effect.mapError(() => new WorkspaceError({ reason: 'WorkingDirectoryMissing' })),
       )
 
+    const terminals = yield* makeUserTerminals(
+      (id) =>
+        terminalThread(id).pipe(
+          Effect.tap(workingDirectory),
+          Effect.provide(catalog),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.mapError((error) => (error instanceof WorkspaceError ? error : unavailable())),
+        ),
+      sessions.environment,
+    )
+
     const runtime = (thread: SavedThread) =>
       Effect.gen(function* () {
         yield* checkout.use(thread.cwd)
@@ -142,6 +167,7 @@ export const makeThreadEnvironment = <E>(
       checkout,
       background: sessions.background,
       watches,
+      terminals,
       remoteCommands,
       workingDirectory,
       runtime,
@@ -149,6 +175,7 @@ export const makeThreadEnvironment = <E>(
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(
+          Effect.andThen(terminals.closeThreads(ids)),
           Effect.andThen(watches.restart(ids)),
           Effect.andThen(Effect.sync(() => ids.forEach(watchHost.settled))),
         ),
