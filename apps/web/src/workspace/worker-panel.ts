@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
@@ -12,12 +12,31 @@ export const overlaidPanelQuery = '(max-width: 1020px)'
 
 export const PullRequestView = Schema.Literals(['Pulls', 'PullRequest', 'Changes'])
 
+export const DockedPreview = Schema.Struct({
+  toolCallId: ToolCallId,
+  question: Schema.Number,
+  option: Schema.String,
+})
+
+export type DockedPreview = typeof DockedPreview.Type
+
+const PanelView = Schema.Literals([
+  'Overview',
+  ...PullRequestView.literals,
+  'Worker',
+  'Command',
+  'Terminal',
+  'Preview',
+])
+
 export const WorkerPanel = Schema.Struct({
   tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
   open: Schema.Boolean,
   worker: Schema.NullOr(ThreadId),
-  view: Schema.Literals(['Overview', ...PullRequestView.literals, 'Worker', 'Command', 'Terminal']),
+  view: PanelView,
   command: Schema.NullOr(CommandTarget),
+  preview: Schema.NullOr(DockedPreview),
+  coveredView: Schema.NullOr(PanelView),
   maximized: Schema.Boolean,
   width: Schema.Number,
   splitDiff: Schema.Boolean,
@@ -34,6 +53,8 @@ export const closedWorkerPanel: WorkerPanel = {
   worker: null,
   view: 'Overview',
   command: null,
+  preview: null,
+  coveredView: null,
   maximized: false,
   width: 420,
   splitDiff: true,
@@ -83,6 +104,62 @@ export const closedCommandTab = (panel: WorkerPanel): WorkerPanel => ({
   command: null,
   view: panel.view === 'Command' ? 'Overview' : panel.view,
 })
+
+const coveredView = ({ open, view, coveredView: covered }: WorkerPanel) => {
+  if (!open) {
+    return null
+  }
+
+  return view === 'Preview' ? covered : view
+}
+
+const restoredView = ({ worker, command }: WorkerPanel, view: WorkerPanel['view']) =>
+  (view === 'Worker' && worker === null) || (view === 'Command' && command === null)
+    ? 'Overview'
+    : view
+
+export const openedPreview = (panel: WorkerPanel, preview: DockedPreview): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'Preview',
+  preview,
+  coveredView: coveredView(panel),
+})
+
+export const closedPreview = (panel: WorkerPanel): WorkerPanel => {
+  if (panel.view !== 'Preview') {
+    return { ...panel, preview: null, coveredView: null }
+  }
+
+  return panel.coveredView === null
+    ? closedPanel(panel)
+    : {
+        ...panel,
+        preview: null,
+        coveredView: null,
+        view: restoredView(panel, panel.coveredView),
+      }
+}
+
+export const dockedPreview = (
+  { preview }: WorkerPanel,
+  pending: ThreadDetail['pendingQuestion'],
+) => {
+  if (preview === null || !pending) {
+    return undefined
+  }
+
+  const question =
+    preview.toolCallId === pending.toolCallId ? pending.questions[preview.question] : undefined
+
+  const option = question?.options.find(({ label }) => label === preview.option)
+
+  return question && option ? { preview, question, option } : undefined
+}
+
+export const shownPreview = (panel: WorkerPanel, pending: ThreadDetail['pendingQuestion']) =>
+  panel.open && panel.view === 'Preview' ? dockedPreview(panel, pending) : undefined
 
 export const showsTerminals = ({ open, view }: WorkerPanel) => open && view === 'Terminal'
 

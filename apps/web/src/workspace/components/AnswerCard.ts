@@ -1,8 +1,13 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { answerLine, isAnswered } from '@harness/contracts/question'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import type { HttpClient } from 'effect/http'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
+
+import { visualPreview } from './VisualPreview.ts'
 
 type Answer = Extract<TimelineEntry, { _tag: 'Answer' }>
 
@@ -16,7 +21,13 @@ const heading = ({ questions, reply }: Answer, worker: boolean) => {
   return `${who} dismissed ${questions.length === 1 ? 'the question' : 'the questions'}`
 }
 
-const pair = <M>(h: Html.H<M>, index: number, question: string, answer: string | undefined) =>
+const pair = <M>(
+  h: Html.H<M>,
+  index: number,
+  question: string,
+  answer: string | undefined,
+  previews: View.Input<M, HttpClient.HttpClient> = false,
+) =>
   h.div
     .key(String(index))
     .class('answer-pair')
@@ -25,6 +36,7 @@ const pair = <M>(h: Html.H<M>, index: number, question: string, answer: string |
       answer === undefined
         ? h.dd.class('answer-text answer-skipped').children('Skipped')
         : h.dd.class('answer-text').children(answer),
+      previews,
     )
 
 const questionRows = <M>(h: Html.H<M>, questions: Answer['questions']) =>
@@ -35,7 +47,29 @@ const questionRows = <M>(h: Html.H<M>, questions: Answer['questions']) =>
       .children(h.dt.class('answer-question').children(question)),
   )
 
-const pairs = <M>(h: Html.H<M>, { questions, reply }: Answer) => {
+const chosenPreviews = <M>(
+  h: Html.H<M>,
+  thread: ThreadId,
+  { sequence, previews }: Answer,
+  index: number,
+) => {
+  const chosen = previews?.[index] ?? []
+
+  return (
+    chosen.length > 0 &&
+    h.dd
+      .class('answer-previews')
+      .children(
+        chosen.map((preview, choice) =>
+          visualPreview(h, thread, `answer-${sequence}-${index}-${choice}`, preview),
+        ),
+      )
+  )
+}
+
+const pairs = <M>(h: Html.H<M>, thread: ThreadId, entry: Answer) => {
+  const { questions, reply } = entry
+
   switch (reply._tag) {
     case 'Answered':
       return questions.map((question, index) => {
@@ -46,6 +80,7 @@ const pairs = <M>(h: Html.H<M>, { questions, reply }: Answer) => {
           index,
           question,
           answer !== undefined && isAnswered(answer) ? answerLine(answer) : undefined,
+          chosenPreviews(h, thread, entry, index),
         )
       })
     case 'Dismissed':
@@ -63,7 +98,7 @@ const pairs = <M>(h: Html.H<M>, { questions, reply }: Answer) => {
   }
 }
 
-export const answerCard = <M>(h: Html.H<M>, answer: Answer, worker: boolean) =>
+export const answerCard = <M>(h: Html.H<M>, thread: ThreadId, answer: Answer, worker: boolean) =>
   h.section
     .key(`answer-${answer.sequence}`)
     .class('answer-card')
@@ -75,5 +110,5 @@ export const answerCard = <M>(h: Html.H<M>, answer: Answer, worker: boolean) =>
           icon(h, answer.reply._tag === 'Dismissed' ? 'close' : 'check'),
           heading(answer, worker),
         ),
-      h.dl.class('answer-pairs').children(...pairs(h, answer)),
+      h.dl.class('answer-pairs').children(...pairs(h, thread, answer)),
     )

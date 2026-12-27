@@ -6,13 +6,15 @@ import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 
-import { assistantMarkdown, parseAssistantMarkdown } from '../assistant-markdown.ts'
+import { assistantMarkdown, parseStreamingMarkdown, plainMarkdown } from '../assistant-markdown.ts'
 import { isGitHubUrl } from '../github-links.ts'
+import { plainText } from '../markdown-text.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
 import { threadLinkTarget } from '../thread-reference-links.ts'
 import { CodeBlock } from './CodeBlock.ts'
 import { externalLink, outbound } from './ExternalLink.ts'
+import { figureView } from './Figure.ts'
 import { gitHubLink } from './GitHubLink.ts'
 import { MarkdownTable } from './MarkdownTable.ts'
 import { MathFormula } from './MathFormula.ts'
@@ -30,33 +32,21 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
-const plainText = (content: ReadonlyArray<Markdown.Inline>): string =>
-  content
-    .map((inline) => {
-      switch (inline._tag) {
-        case 'Text':
-        case 'InlineCode':
-          return inline.value
-        case 'Emphasis':
-        case 'Strong':
-        case 'Strikethrough':
-          return plainText(inline.content)
-        default:
-          return ' '
-      }
-    })
-    .join('')
-
-type Origin = 'Thread' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+type Origin = 'Thread' | 'Worker' | 'Agent' | 'UnlistedAgent' | 'GitHub'
 
 const origins: Record<
   Origin,
-  { readonly files: 'Inline' | 'Preview' | 'Text'; readonly threads: boolean }
+  {
+    readonly files: 'Inline' | 'Preview' | 'Text'
+    readonly threads: boolean
+    readonly pages: boolean
+  }
 > = {
-  Thread: { files: 'Inline', threads: true },
-  Agent: { files: 'Preview', threads: true },
-  UnlistedAgent: { files: 'Text', threads: true },
-  GitHub: { files: 'Text', threads: false },
+  Thread: { files: 'Inline', threads: true, pages: true },
+  Worker: { files: 'Inline', threads: true, pages: false },
+  Agent: { files: 'Preview', threads: true, pages: false },
+  UnlistedAgent: { files: 'Text', threads: true, pages: false },
+  GitHub: { files: 'Text', threads: false, pages: false },
 }
 
 const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
@@ -189,7 +179,7 @@ const tableView = <M>(scope: string): Views<M>['Table'] => {
 const views = <M>(
   thread: ThreadId,
   scope: string,
-  slot: number,
+  slot: number | string,
   streaming: boolean,
   parsed: Parsed,
   origin: Origin,
@@ -232,21 +222,54 @@ const views = <M>(
     (isHeader ? h.th : h.td).class(alignments[alignment]).children(content),
 })
 
+const figureIslands = <M>(
+  scope: string,
+  streaming: boolean,
+  { figures }: Parsed,
+  pages: boolean,
+  answered: ((text: string) => M) | undefined,
+): Markdown.Islands<M, HttpClient.HttpClient> => ({
+  Figure: (h, { index }, content) => {
+    const figure = figures[Number(index)]
+
+    return (
+      figure &&
+      figureView(h, `${scope}-figure-${index}`, figure, content, { streaming, pages, answered })
+    )
+  },
+})
+
+const parsedMarkdown = (text: string, streaming: boolean, origin: Origin) => {
+  if (origin === 'GitHub') {
+    return plainMarkdown(text)
+  }
+
+  return streaming ? parseStreamingMarkdown(text) : assistantMarkdown(text)
+}
+
 const markdownView = <M>(
   h: Html.H<M>,
   thread: ThreadId,
   scope: string,
   text: string,
-  slot: number,
+  slot: number | string,
   origin: Origin,
   pick?: PickThread<M>,
+  answered?: (text: string) => M,
 ) => {
   const streaming = scope === 'streaming'
-  const parsed = streaming ? parseAssistantMarkdown(text) : assistantMarkdown(text)
+  const parsed = parsedMarkdown(text, streaming, origin)
 
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
       views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin, pick),
+      islands: figureIslands<M>(
+        `${thread}-${scope}`,
+        streaming,
+        parsed,
+        origins[origin].pages,
+        answered,
+      ),
     }),
   )
 }
@@ -256,10 +279,11 @@ export const messageMarkdown = <M>(
   thread: ThreadId,
   scope: string,
   text: string,
-  slot: number,
+  slot: number | string,
   origin: Origin = 'Thread',
   pick?: PickThread<M>,
+  answered?: (text: string) => M,
 ) =>
   scope === 'streaming'
     ? h.div.children(h.lazy(markdownView<M>, thread, scope, text, slot, origin, pick))
-    : markdownView(h, thread, scope, text, slot, origin, pick)
+    : markdownView(h, thread, scope, text, slot, origin, pick, answered)

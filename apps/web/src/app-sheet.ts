@@ -9,10 +9,11 @@ import type { Mentionable, MentionSources } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
+import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
-import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { enterDraft, stopRetry, submitDraft } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
@@ -24,23 +25,20 @@ import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
-import { pendingContext, threadContext } from './workspace/components/ComposerContext.ts'
+import { pendingContext } from './workspace/components/ComposerContext.ts'
 import { shownRow } from './workspace/components/ComposerDrawer.ts'
 import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
-import { QuestionCard } from './workspace/components/QuestionCard.ts'
-import { threadChangeFailureText, idleArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import type { Caret } from './workspace/composer-trigger.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
-import { threadModelLabel } from './workspace/model-menu.ts'
 import { steppedPrompt } from './workspace/prompt-history.ts'
 import type { HistoryStep } from './workspace/prompt-history.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
-import { composerNotice, outboxNotice, runNotice } from './workspace/run-notice.ts'
+import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -106,54 +104,6 @@ const composerSlots = (
   })
 
   return { above: h.div.class('composer-pills').children(jump, pullRequest, badge, commands), tray }
-}
-
-const questionArea = (
-  h: H,
-  thread: ThreadDetail,
-  question: NonNullable<ThreadDetail['pendingQuestion']>,
-  live: boolean,
-  state: AppModel,
-  slots: ReturnType<typeof composerSlots>,
-  next: string | undefined,
-) => {
-  const { toolCallId } = question
-  const archive = state.archives[thread.id] ?? idleArchiveChange
-  const kept = state.answerDrafts[thread.id]
-
-  const notice =
-    archive.error === null
-      ? runNotice(thread, blankDraft, state.stops[thread.id] ?? idleStop)
-      : threadChangeFailureText(archive.error, 'archive')
-
-  return h.section
-    .class('composer-area')
-    .attr('aria-label', question.questions.length === 1 ? 'Question' : 'Questions')
-    .children(
-      slots.above,
-      slots.tray,
-      notice !== undefined && h.p.class('composer-notice').attr('role', 'alert').children(notice),
-      QuestionCard(h, {
-        key: `${thread.id}-${toolCallId}`,
-        props: {
-          id: thread.id,
-          toolCallId,
-          questions: question.questions,
-          live,
-          ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
-          ...(next !== undefined && { next }),
-          ...(state.arrival === 'Question' && { arrived: true }),
-        },
-        onEmit: {
-          Edited: ({ draft }) => AppMessage.EditedAnswer({ id: thread.id, toolCallId, draft }),
-          Submitted: ({ inputId }) =>
-            AppMessage.SubmittedAnswer({ id: thread.id, toolCallId, inputId }),
-          Settled: ({ accepted }) =>
-            AppMessage.SettledAnswer({ id: thread.id, toolCallId, accepted }),
-        },
-      }),
-      threadContext(h, thread, threadModelLabel(h, thread)),
-    )
 }
 
 const turnNavigator = (

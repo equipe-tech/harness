@@ -56,9 +56,18 @@ import type { WorkspaceReader } from './workspace.ts'
 
 const securityHeaders = {
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; frame-src blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' blob: https://avatars.githubusercontent.com; frame-src 'self' blob:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
+}
+
+const visualPagePath = '/visual-page'
+
+const visualPageHeaders = {
+  ...securityHeaders,
+  'Cache-Control': 'no-cache',
+  'Content-Security-Policy':
+    "sandbox allow-scripts; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; form-action 'none'; frame-ancestors 'self'; base-uri 'none'",
 }
 
 const headers = {
@@ -70,12 +79,21 @@ const revalidatedAssets = new Set([
   '/main.js',
   '/dither-worker.js',
   '/highlight-worker.js',
+  '/visual-page.js',
   ...staticAssets.map((path) => `/${basename(path)}`),
 ])
 
 const responseHeaders = (method: string, path: string, status: number) => {
   if ((method !== 'GET' && method !== 'HEAD') || (status !== 200 && status !== 304)) {
     return headers
+  }
+
+  if (path === visualPagePath) {
+    return visualPageHeaders
+  }
+
+  if (path.endsWith('.woff2') && revalidatedAssets.has(path)) {
+    return { 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*', ...securityHeaders }
   }
 
   if (path.startsWith('/chunks/')) {
@@ -137,7 +155,12 @@ type Authorize = (authorization: string | undefined) => Effect.Effect<boolean>
 
 const scriptRoute = (
   client: BrowserAssets['scripts'],
-  name: '/main.js' | '/dither-worker.js' | '/highlight-worker.js' | '/chunks/:name',
+  name:
+    | '/main.js'
+    | '/dither-worker.js'
+    | '/highlight-worker.js'
+    | '/visual-page.js'
+    | '/chunks/:name',
 ) =>
   HttpRouter.add(
     'GET',
@@ -167,6 +190,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
   return Layer.mergeAll(
     HttpRouter.add('GET', '/', fileResponse('index.html')),
     HttpRouter.add('GET', '/locked', fileResponse('locked.html')),
+    HttpRouter.add('GET', visualPagePath, fileResponse('visual-page.html')),
     sessions === undefined
       ? Layer.empty
       : Layer.mergeAll(
@@ -177,6 +201,7 @@ const pages = (sessions: BrowserSessions | undefined, { scripts, file }: Browser
     scriptRoute(scripts, '/main.js'),
     scriptRoute(scripts, '/dither-worker.js'),
     scriptRoute(scripts, '/highlight-worker.js'),
+    scriptRoute(scripts, '/visual-page.js'),
     scriptRoute(scripts, '/chunks/:name'),
     ...staticAssets.map((path) => HttpRouter.add('GET', `/${basename(path)}`, fileResponse(path))),
   )

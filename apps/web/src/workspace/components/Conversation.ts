@@ -23,10 +23,9 @@ import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
+import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
 import { CodeWraps } from './CodeBlock.ts'
-import { CopyButton } from './CopyButton.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
-import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
 import { RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
@@ -34,8 +33,7 @@ import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
 import { threadTargets } from './ThreadLink.ts'
-import type { PickThread, ThreadLinks } from './ThreadLink.ts'
-import { usageSummary } from './UsageMeter.ts'
+import type { ThreadLinks } from './ThreadLink.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
@@ -90,30 +88,6 @@ type Participants<M> = {
   readonly links: ThreadLinks<M> | undefined
 }
 
-const assistantMessage = <M>(
-  h: Html.H<M>,
-  entry: Message,
-  thread: ThreadId,
-  sentAt: number | null,
-  slot: number,
-  pick?: PickThread<M>,
-) =>
-  h.div
-    .key(String(entry.sequence))
-    .class('message message-assistant')
-    .attrs({ 'aria-label': entry.role, 'data-entry': String(entry.sequence) })
-    .children(
-      messageMarkdown(h, thread, String(entry.sequence), entry.text, slot, 'Thread', pick),
-      h.div.class('message-actions').children(
-        entry.runUsage && usageSummary(h, entry.runUsage),
-        sentAt !== null && messageTime(h, sentAt),
-        CopyButton(h, {
-          key: `copy-${thread}-${entry.sequence}`,
-          props: { text: entry.text, label: 'Copy message' },
-        }),
-      ),
-    )
-
 const noWorkers: Workers = []
 
 const queuedTime = (entry: Message, thread: ThreadDetail) =>
@@ -135,7 +109,15 @@ const messageView = <M>(
   if (entry.role === 'Assistant') {
     const slot = replySlots(thread.timeline).saved.get(entry.sequence) ?? entry.sequence
 
-    return h.lazy(assistantMessage<M>, entry, thread.id, sentAt, slot, participants.links?.pick)
+    return h.lazy(
+      assistantMessage<M>,
+      entry,
+      thread.id,
+      sentAt,
+      slot,
+      replyOrigin(thread),
+      participants.links?.pick,
+    )
   }
 
   const mentionsWorker = entry.mentions?.some(({ target }) => target._tag === 'Worker')
@@ -207,7 +189,7 @@ const entryView = <M>(
         display,
       )
     case 'Answer':
-      return answerCard(h, entry, thread.coordinator !== undefined)
+      return answerCard(h, thread.id, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
       return h.p
         .key(String(entry.sequence))

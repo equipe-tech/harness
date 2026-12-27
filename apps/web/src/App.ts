@@ -114,7 +114,9 @@ import { PlaceThreads } from './workspace/thread-placement.ts'
 import {
   closedPanel,
   closedCommandTab,
+  closedPreview,
   openedOverview,
+  openedPreview,
   toggledFinished,
   openedWorker,
 } from './workspace/worker-panel.ts'
@@ -346,6 +348,9 @@ export const AppNoDeps = AppDef.make({
         workerPanel: (panel) => ({ ...panel, view: 'Command', open: true, command: target }),
       }),
     ClosedCommandTab: ($) => $.evolve({ workerPanel: closedCommandTab }),
+    PickedPreview: ($, { preview }) =>
+      $.evolve({ workerPanel: (panel) => openedPreview(panel, preview) }),
+    ClosedPreview: ($) => $.evolve({ workerPanel: closedPreview }),
     OpenedWorker: ($, { id }) => $.evolve({ workerPanel: (panel) => openedWorker(panel, id) }),
     ToggledFinished: ($, { list }) =>
       $.evolve({ workerPanel: (panel) => toggledFinished(panel, list) }),
