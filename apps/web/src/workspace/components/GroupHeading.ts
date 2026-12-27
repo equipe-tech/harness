@@ -130,7 +130,7 @@ const groupIndicator = <M>(
   const label = `Open ${target.title} in ${name} (${status}). Needs attention: ${queue.length}. Running: ${running.length}.`
 
   return h.button
-    .class(control)
+    .class(`group-status ${control}`)
     .attrs({ type: 'button', 'aria-label': label, title: label })
     .on('click', pick(target.id))
     .children(threadStatus(h, target.status))

@@ -394,3 +394,63 @@ test('windows project headings too and preserves collapse, preview permissions a
     true,
   )
 })
+
+test('swaps the group status for New chat under the mouse unless the status is focused or New chat is disabled', async () => {
+  const page = await openPage({ width: 1000, height: 640, body: '<body data-grouped>' })
+
+  const status = 'document.querySelector(\'[aria-label^="Open Task 0 in Release"]\')'
+  const newChat = 'document.querySelector(\'[aria-label="New chat in Release"]\')'
+
+  const slot = `(() => {
+    const { x, y, width, height } = ${status}.getBoundingClientRect()
+    const target = document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button')
+
+    return [getComputedStyle(${status}).opacity, getComputedStyle(${newChat}).opacity, target?.ariaLabel?.split(' ')[0]]
+  })()`
+
+  await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
+
+  expect(await waitFor(page, `!!${status} && !!${newChat}`)).toBe(true)
+
+  await page.evaluate(`${status}.scrollIntoView({ block: 'center' })`)
+
+  expect(await waitFor(page, `${slot}[2] === 'New'`)).toBe(true)
+
+  expect(await page.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")).toBe(true)
+
+  expect(await page.evaluate(slot)).toEqual(['1', '0', 'New'])
+
+  const point = await page.evaluate<{ x: number; y: number }>(`(() => {
+    const { x, y, height } = ${status}.closest('.thread-group-heading').getBoundingClientRect()
+
+    return { x: x + 40, y: y + height / 2 }
+  })()`)
+
+  await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+
+  expect(await waitFor(page, `getComputedStyle(${newChat}).opacity === '1'`)).toBe(true)
+
+  expect(await page.evaluate(slot)).toEqual(['0', '1', 'New'])
+
+  await page.evaluate(
+    `${status}.closest('.thread-group-heading').querySelector('.project-row').focus()`,
+  )
+
+  await page.press('Tab')
+
+  expect(await page.evaluate(`document.activeElement === ${status}`)).toBe(true)
+
+  expect(await page.evaluate(slot)).toEqual(['1', '0', 'Open'])
+
+  await page.press('Tab')
+
+  expect(await page.evaluate(`document.activeElement === ${newChat}`)).toBe(true)
+
+  expect(await page.evaluate(slot)).toEqual(['0', '1', 'New'])
+
+  await page.evaluate(`${newChat}.blur()`)
+
+  await page.evaluate(`${newChat}.disabled = true`)
+
+  expect(await page.evaluate(slot)).toEqual(['1', '0', 'Open'])
+})

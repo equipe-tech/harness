@@ -235,6 +235,27 @@ test('offers no new chat in a group whose only visible member never finished sta
     .toBeAbsent()
 })
 
+test('offers a new chat on the group heading once a snoozed member can hold it', () => {
+  const failed = {
+    ...grouped,
+    id: ThreadId.make('failed'),
+    status: 'Failed' as const,
+    starting: true as const,
+  }
+
+  const newChat = HtmlLocator.role('button', { name: 'New chat in Release' })
+
+  threadScene({ ...workspace, threads: [docs, failed] })(threadDetail(docs))
+    .expectMount(blankEditor)
+    .expect(button('Group options for Release'))
+    .toExist()
+    .expect(newChat)
+    .toBeAbsent()
+    .loaded('workspace', { ...workspace, threads: [docs, failed, snoozed] })
+    .expect(newChat)
+    .toBeDisabled(false)
+})
+
 test('replaces the list heading with only the actions that apply to the selected threads', () => {
   const heading = HtmlLocator.role('heading', { name: 'Projects' })
   const running: ThreadSummary = { ...api, id: ThreadId.make('build'), title: 'Build', pinnedAt: 3 }

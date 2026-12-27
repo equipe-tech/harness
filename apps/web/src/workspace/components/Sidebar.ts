@@ -14,7 +14,6 @@ import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
-import { currentGroup } from '../sidebar-groups.ts'
 import {
   attentionQueue,
   inboxCount,
@@ -22,6 +21,7 @@ import {
   searchGroups,
   sidebarLists,
   sidebarShelves,
+  startableGroups,
   statusGroups,
 } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -166,6 +166,8 @@ const projectSections = (live: Lists['live'], preview: boolean, state: SidebarSt
 
 const noDragProjects: ReadonlySet<string> = new Set()
 
+const noGroups: ReadonlySet<string> = new Set()
+
 const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   const targets = new Set<string>()
 
@@ -227,6 +229,8 @@ const projects = <M>(
     return noProjectThreads(h, state, actions)
   }
 
+  const startable = actions.pickedGroupAction ? startableGroups(lists) : noGroups
+
   const list = sidebarList(
     h,
     {
@@ -250,11 +254,7 @@ const projects = <M>(
                     action: (action, ids) =>
                       picked ? picked(project, groupId, action, ids) : toggle,
                     completed: state.groupMenu === key ? lists.completed : [],
-                    newChat:
-                      picked !== undefined &&
-                      [lists.live, lists.completed, lists.snoozed].some(
-                        (rows) => currentGroup(rows, project, groupId) !== undefined,
-                      ),
+                    newChat: startable.has(key),
                     disabled: actions.groupingDisabled,
                   })
                 : projectHeading(

@@ -644,35 +644,36 @@ textarea:focus-visible {
 .group-indicator > .button {
   grid-area: 1 / 1;
 }
-.group-new-chat:not(:only-child, :focus-visible) {
+.group-status + .group-new-chat:not(:focus-visible) {
   opacity: 0;
   pointer-events: none;
 }
-.group-indicator:has(> .group-new-chat:focus-visible) > .button:not(.group-new-chat) {
+.group-status:has(+ .group-new-chat:focus-visible) {
   opacity: 0;
 }
 @media (hover: hover) and (pointer: fine) {
-  .group-new-chat:not(:focus-visible) {
-    opacity: 0;
-  }
-  .group-indicator > .group-new-chat:not(:only-child) {
-    pointer-events: auto;
-  }
-  .group-indicator:has(> .group-new-chat) > .button:not(.group-new-chat) {
-    pointer-events: none;
-  }
   .thread-group-heading:hover {
     background: var(--state-hover);
   }
-  .thread-group-heading:hover .group-new-chat {
+  .group-new-chat:not(:focus-visible) {
+    opacity: 0;
+  }
+  .thread-group-heading:hover .group-new-chat:only-child {
     opacity: 1;
   }
-  .thread-group-heading:hover .group-new-chat:disabled {
+  .thread-group-heading:hover .group-new-chat:only-child:disabled {
     opacity: 0.5;
   }
-  .thread-group-heading:hover
-    .group-indicator:has(> .group-new-chat)
-    > .button:not(.group-new-chat) {
+  .group-status:not(:focus-visible) + .group-new-chat:enabled {
+    pointer-events: auto;
+  }
+  .group-status:not(:focus-visible):has(+ .group-new-chat:enabled) {
+    pointer-events: none;
+  }
+  .thread-group-heading:hover .group-status:not(:focus-visible) + .group-new-chat:enabled {
+    opacity: 1;
+  }
+  .thread-group-heading:hover .group-status:not(:focus-visible):has(+ .group-new-chat:enabled) {
     opacity: 0;
   }
 }
