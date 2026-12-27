@@ -43,7 +43,7 @@ const number = (value: number) => value.toLocaleString(undefined, { maximumFract
 const measured = (value: number, unit: string) =>
   `${number(value)}${unit === '' || unit === '%' ? unit : ` ${unit}`}`
 
-const gridLines = (h: H, { ticks, y, left, width }: Scale, unit: string) =>
+const gridLines = (h: H, { ticks, labeled, y, left, width }: Scale, unit: string) =>
   ticks.map((tick) =>
     h.g.children(
       h.line.class('chart-rule').attrs({
@@ -52,9 +52,10 @@ const gridLines = (h: H, { ticks, y, left, width }: Scale, unit: string) =>
         y1: String(y(tick)),
         y2: String(y(tick)),
       }),
-      h.svgText
-        .attrs({ x: String(left - 10), y: String(y(tick) + 4), 'text-anchor': 'end' })
-        .children(measured(tick, unit)),
+      labeled &&
+        h.svgText
+          .attrs({ x: String(left - 10), y: String(y(tick) + 4), 'text-anchor': 'end' })
+          .children(measured(tick, unit)),
     ),
   )
 
@@ -76,6 +77,7 @@ const axisLabels = (h: H, labels: ReadonlyArray<string>, { x, every }: Scale) =>
 const pointTip = (h: H, chart: ChartData, scale: Scale, index: number) => {
   const x = scale.x(index)
   const flipped = x + tipWidth > scale.width
+  const width = Math.min(tipWidth, scale.width)
 
   return h.g.class('chart-point').children(
     h.line.attrs({
@@ -89,9 +91,9 @@ const pointTip = (h: H, chart: ChartData, scale: Scale, index: number) => {
     ),
     h.foreignObject
       .attrs({
-        x: String(flipped ? x - tipWidth - 8 : x + 8),
+        x: String(flipped ? Math.max(0, x - width - 8) : x + 8),
         y: '0',
-        width: String(tipWidth),
+        width: String(width),
         height: String(height),
       })
       .children(

@@ -20,7 +20,7 @@ const branchRow = (
   last: FlowRow | undefined,
   [origin, ...rest]: ReadonlyArray<FlowStep>,
   fresh: ReadonlyArray<FlowCell>,
-): FlowRow | undefined => {
+): FlowRow | 'Overflow' | undefined => {
   const offset = last?.cells.findIndex(({ label }) => label === origin?.label) ?? -1
 
   if (last === undefined || offset < 0 || rest.length === 0) {
@@ -30,7 +30,7 @@ const branchRow = (
   const start = last.start + offset
 
   return start + rest.length > columnLimit
-    ? undefined
+    ? 'Overflow'
     : { start, branched: true, cells: fresh.slice(1) }
 }
 
@@ -51,7 +51,13 @@ export const flowRows = (
   for (const path of paths) {
     const cells = path.map((step) => ({ ...step, repeated: placed.has(step.label) }))
 
-    rows.push(branchRow(rows.at(-1), path, cells) ?? { start: 0, branched: false, cells })
+    const branch = branchRow(rows.at(-1), path, cells)
+
+    if (branch === 'Overflow') {
+      return undefined
+    }
+
+    rows.push(branch ?? { start: 0, branched: false, cells })
 
     for (const { label } of path) {
       placed.add(label)

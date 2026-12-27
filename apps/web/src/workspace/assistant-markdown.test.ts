@@ -66,6 +66,7 @@ test('reads a chart, a flow with a branch and a page from a reply', () => {
 test.each([
   ['a value that is not a number', '| Monday | fast |', 'Table'],
   ['a single point', '', 'Table'],
+  ['a value too large to draw', `| Monday | ${'9'.repeat(309)} |`, 'Table'],
 ])('keeps the table of a chart with %s', (_name, row, kept) => {
   const rows = [chart.split('\n').slice(0, 4).join('\n'), row, ':::'].filter(Boolean)
   const { document, figures } = assistantMarkdown(rows.join('\n'))
@@ -83,4 +84,24 @@ test('never shows an unfinished directive as text while a reply streams', () => 
   )
 
   expect(shown.filter((document) => document.includes('::'))).toEqual([])
+})
+
+test('keeps ordinary text that starts with a colon while a reply streams', () => {
+  const { document, figures } = parseStreamingMarkdown(`${chart}\n\n: service ready`)
+
+  expect(figures).toHaveLength(1)
+
+  expect(document.blocks.at(-1)).toMatchObject({
+    _tag: 'Paragraph',
+    content: [{ _tag: 'Text', value: ': service ready' }],
+  })
+})
+
+test('keeps the list of a flow when a branch does not fit', () => {
+  const { document, figures } = assistantMarkdown(
+    [':::Flow', '- A -> B -> C -> D -> E -> F', '- F -> G -> H', ':::'].join('\n'),
+  )
+
+  expect(figures).toEqual([])
+  expect(document.blocks).toMatchObject([{ _tag: 'List' }])
 })

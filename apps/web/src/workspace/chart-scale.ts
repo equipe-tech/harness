@@ -8,6 +8,8 @@ const endInset = 6
 
 const labelGap = 90
 
+const plotShare = 0.55
+
 const steps = [1, 2, 2.5, 5, 10]
 
 const tickStep = (range: number) => {
@@ -41,12 +43,15 @@ export const chartScale = (
   const lowest = ticks[0] ?? 0
   const highest = ticks.at(-1) ?? 1
   const longest = Math.max(...ticks.map((tick) => tick.toLocaleString().length))
-  const left = Math.round((longest + (unit === '' ? 0 : unit.length + 1)) * 6.2) + 12
+  const inset = Math.round((longest + (unit === '' ? 0 : unit.length + 1)) * 6.2) + 12
+  const labeled = width - inset >= width * plotShare
+  const left = labeled ? inset : endInset
   const bottom = height - axisHeight
-  const span = width - left - endInset
+  const span = Math.max(1, width - left - endInset)
 
   return {
     ticks,
+    labeled,
     left,
     width,
     top: topInset,

@@ -57,11 +57,21 @@ const pointLimit = 400
 
 const pageWidths = { min: 240, max: 1600 }
 
+const magnitudes = { min: 1e-12, max: 1e15 }
+
+const drawableNumber = (value: number) => {
+  const magnitude = Math.abs(value)
+
+  return magnitude === 0 || (magnitude >= magnitudes.min && magnitude <= magnitudes.max)
+    ? value
+    : undefined
+}
+
 const finite = (text: string | undefined) => {
   const trimmed = text?.trim()
 
   return trimmed !== undefined && /^[+-]?(?:\d+\.?\d*|\.\d+)$/u.test(trimmed)
-    ? Number(trimmed)
+    ? drawableNumber(Number(trimmed))
     : undefined
 }
 
@@ -256,7 +266,7 @@ export const withFigures = (document: Markdown.Document, restore: Restore) => {
           _tag: 'Island',
           name: 'Figure',
           attributes: { index },
-          blocks: figure._tag === 'Chart' ? block.blocks : [],
+          blocks: figure._tag === 'Flow' ? [] : block.blocks,
         },
       ]
     })

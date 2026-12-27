@@ -76,10 +76,25 @@ const parseMarkdown = (text: string, islands: Markdown.IslandDefinitions) => {
   }
 }
 
-const openDirective = /(^|\n):[^\n]*$/u
+const figureNames = Object.keys(figureIslands)
+
+const opensFigure = (line: string) => {
+  const [, name = '', rest = ''] = /^:{3,}(\w*)(.*)$/u.exec(line) ?? []
+
+  return figureNames.some((figure) => (rest === '' ? figure.startsWith(name) : figure === name))
+}
+
+const withoutOpenDirective = (text: string) => {
+  const start = text.lastIndexOf('\n') + 1
+  const line = text.slice(start)
+
+  return /^:{1,2}$/u.test(line) || (line.startsWith(':::') && opensFigure(line))
+    ? text.slice(0, start)
+    : text
+}
 
 export const parseStreamingMarkdown = (text: string) =>
-  parseMarkdown(text.replace(openDirective, '$1'), figureIslands)
+  parseMarkdown(withoutOpenDirective(text), figureIslands)
 
 export const assistantMarkdown = boundedMemo(400_000, (text) => parseMarkdown(text, figureIslands))
 

@@ -34,6 +34,9 @@ const plainText: Bun.markdown.RenderCallbacks = {
   codespan: (text) => text.replaceAll('\0', ''),
 }
 
+const figureDirective =
+  /^:{3,}(?:Chart|Flow|Page)(?:\{[^\n]*\})?[ \t]*\n([\s\S]*?)\n:{3,}[ \t]*$/gmu
+
 const clean = (text: string) =>
   text
     .replaceAll(/\p{Cc}/gu, ' ')
@@ -49,9 +52,7 @@ export const threadAlertText = (kind: 'Done' | 'Waiting', text: string | null) =
     return null
   }
 
-  const source = Bun.stripANSI(text)
-    .replaceAll('\0', ' ')
-    .replaceAll(/^:{2,}(?:[A-Z]\w*\{?.*)?$/gmu, '')
+  const source = Bun.stripANSI(text).replaceAll('\0', ' ').replaceAll(figureDirective, '$1')
 
   const rendered = Bun.markdown
     .render(source, plainText, { autolinks: true })
