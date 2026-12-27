@@ -9,7 +9,7 @@ const inhibitor = (command: string, args: ReadonlyArray<string>) =>
   ChildProcess.make(command, args, { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' })
 
 const inhibitors: Partial<Record<NodeJS.Platform, (pid: string) => ChildProcess.Command>> = {
-  darwin: (pid) => inhibitor('caffeinate', ['-i', '-w', pid]),
+  darwin: (pid) => inhibitor('caffeinate', ['-i', '-s', '-w', pid]),
   linux: (pid) =>
     inhibitor('systemd-inhibit', [
       '--what=sleep',

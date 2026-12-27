@@ -36,6 +36,7 @@ import {
 import type { PlatformError } from 'effect'
 
 import { sessionKeyLength } from './browser-session.ts'
+import { activeWork, continuableWaits } from './continuable-waits.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
@@ -279,9 +280,11 @@ const serve = Effect.fnUntraced(function* (
     worktrees.recovery,
     requests.service,
   ).pipe(
-    Layer.tap((execution) =>
-      Effect.forkScoped(keepAwake(Context.get(execution, ThreadExecution).working)),
-    ),
+    Layer.tap((context) => {
+      const { working, changes } = Context.get(context, ThreadExecution)
+
+      return Effect.forkScoped(keepAwake(activeWork(working, continuableWaits(database), changes)))
+    }),
     Layer.provide(BunServices.layer),
   )
 
