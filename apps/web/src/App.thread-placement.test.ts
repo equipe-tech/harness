@@ -201,7 +201,7 @@ const groupOf = ({ model, queries }: ReturnType<typeof story>, id: ThreadId) => 
   ).threads.find((row) => row.id === id)?.group
 }
 
-test('keeps a pending group through a menu move and after a refused drop out of it', () => {
+test('keeps a pending group through a menu move and after a refused queued drop out of it', () => {
   const x = inGroup('x', 60)
   const y = inGroup('y', 50)
 
@@ -214,10 +214,13 @@ test('keeps a pending group through a menu move and after a refused drop out of 
   expect(groupOf(view, c.id)).toEqual(api)
   expect(order(view)).toEqual(['a', 'x', 'c', 'y'])
 
+  view.send(drop({ ...c, group: api }, a, 'Above'))
+
+  expect(groupOf(view, c.id)).toBeUndefined()
+
   view
     .resolve(PlaceThreads, [{ thread: c.id, position: 45 }])
     .resolve(PlaceThreads, [{ thread: c.id, position: 55 }])
-    .send(drop({ ...c, group: api }, a, 'Above'))
 
   expect(groupOf(view, c.id)).toBeUndefined()
 

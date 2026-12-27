@@ -35,7 +35,7 @@ const placed = (saved: Readonly<Record<string, number>>) =>
       db
         .query<{ id: string; position: number; groupId: string | null }, []>(
           `SELECT id, position, json_extract(thread_group, '$.id') AS groupId FROM threads
-          WHERE coordinator IS NULL ORDER BY position DESC, COALESCE(project, cwd), id`,
+          WHERE coordinator IS NULL ORDER BY COALESCE(position, 0) DESC, COALESCE(project, cwd), id`,
         )
         .all()
 
