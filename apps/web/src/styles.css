@@ -7027,8 +7027,8 @@ textarea:focus-visible {
   min-height: var(--title-bar);
   app-region: drag;
 }
-.sheet-header :is(button, .thread-options),
-.worker-tabs :is(.worker-tab-list, .worker-actions) {
+.sheet-header :is(button, .thread-options, [popover]),
+.worker-tabs :is(.worker-tab-list, .worker-actions, [popover]) {
   app-region: no-drag;
 }
 .settings-header {
