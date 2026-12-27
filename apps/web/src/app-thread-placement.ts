@@ -3,6 +3,7 @@ import type { PlaceThreads as Placement } from '@harness/contracts/thread-placem
 import { Command } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import { selectedId } from './app-queries.ts'
 import {
   acceptsDrops,
   groupingLocked,
@@ -12,10 +13,10 @@ import {
 import { AppMessage } from './app-state.ts'
 import { bulkTargets } from './workspace/bulk-threads.ts'
 import { currentGroup } from './workspace/sidebar-groups.ts'
-import { sidebarLists } from './workspace/sidebar-order.ts'
+import { projectGroups, sidebarLists, sidebarSelected } from './workspace/sidebar-order.ts'
 import { selectableThread } from './workspace/sidebar-selection.ts'
 import { placedThreads } from './workspace/thread-arrangement.ts'
-import { startedThreadChange } from './workspace/thread-changes.ts'
+import { placementOrigin, startedThreadChange, supersedesMove } from './workspace/thread-changes.ts'
 import { PlaceThreads, threadNeighbors } from './workspace/thread-placement.ts'
 
 type Update = Parameters<typeof visibleWorkspace>[0]
@@ -69,21 +70,26 @@ const submitPlacement = ($: Update, workspace: Workspace, request: Request) => {
   const { anchor, side } = request
   const operation = $.model.threadChangeSequence + 1
 
-  const changes = request.expectedMemberships.reduce(
-    (state, { thread }) =>
-      startedThreadChange(state, thread, {
-        _tag: 'Place',
-        operation,
-        anchor,
-        side,
-        position: null,
-        ...(target.group !== undefined && { group: target.group }),
-      }),
-    {
-      threadChanges: $.model.threadChanges,
-      threadChangeSequence: $.model.threadChangeSequence,
-    },
-  )
+  const moved = new Set<string>(request.expectedMemberships.map(({ thread }) => thread))
+
+  const changes = workspace.threads
+    .filter(({ id }) => moved.has(id))
+    .reduce(
+      (state, row) =>
+        startedThreadChange(state, row.id, {
+          _tag: 'Place',
+          operation,
+          anchor,
+          side,
+          previous: placementOrigin($.model.threadChanges, row),
+          position: null,
+          ...(target.group !== undefined && { group: target.group }),
+        }),
+      {
+        threadChanges: $.model.threadChanges,
+        threadChangeSequence: $.model.threadChangeSequence,
+      },
+    )
 
   return $.evolve({ ...changes, groupError: null, threadActionFailure: null }).run(
     PlaceThreads.make(request).pipe(
@@ -97,8 +103,48 @@ const submitPlacement = ($: Update, workspace: Workspace, request: Request) => {
   )
 }
 
-const failedThread = (changes: Update['model']['threadChanges'], operation: number) =>
-  changes.find(({ edit }) => edit._tag === 'Place' && edit.operation === operation)?.id
+const shownSections = ($: Update, workspace: Workspace) => {
+  const { model, props, queries } = $
+  const selected = selectedId(queries.workspace, model, props.selected) ?? null
+  const { live } = sidebarLists(workspace, model.archives)
+
+  return projectGroups(live, false, model.collapsed, sidebarSelected({ ...model, selected }, false))
+}
+
+type Changes = Update['model']['threadChanges']
+
+const placedBy = ({ edit }: Changes[number], operation: number) =>
+  edit._tag === 'Place' && edit.operation === operation
+
+const failedThread = (changes: Changes, operation: number) =>
+  changes.find(
+    (change) =>
+      placedBy(change, operation) && !changes.some((later) => supersedesMove(later, change)),
+  )?.id
+
+const settledPlacement = (
+  changes: Changes,
+  operation: number,
+  positions: ReadonlyMap<ThreadId, number>,
+): Changes =>
+  changes.flatMap((change) => {
+    const { edit, id, overlay } = change
+    const position = positions.get(id)
+
+    if (edit._tag !== 'Place') {
+      return [change]
+    }
+
+    if (edit.operation === operation) {
+      return overlay && position !== undefined
+        ? [{ ...change, sending: false, edit: { ...edit, position } }]
+        : []
+    }
+
+    return edit.operation > operation && edit.previous !== null && position !== undefined
+      ? [{ ...change, edit: { ...edit, previous: [...edit.previous, position] } }]
+      : [change]
+  })
 
 export const threadPlacementUpdates = {
   DroppedThreads: AppDef.update('DroppedThreads', ($, drop) => {
@@ -133,8 +179,7 @@ export const threadPlacementUpdates = {
       return $.evolve({ threadMenu: null })
     }
 
-    const { live } = sidebarLists(workspace, $.model.archives)
-    const anchor: ThreadId | undefined = threadNeighbors(live, row)[side]
+    const anchor: ThreadId | undefined = threadNeighbors(shownSections($, workspace), row)[side]
 
     return $.combine(
       ($) => $.evolve({ threadMenu: null }),
@@ -155,19 +200,7 @@ export const threadPlacementUpdates = {
       const changes = $.model.threadChanges
       const saved = new Map(positions.map(({ thread, position }) => [thread, position]))
 
-      const threadChanges = changes.flatMap((change) => {
-        const { edit, id, overlay } = change
-
-        if (edit._tag !== 'Place' || edit.operation !== operation) {
-          return [change]
-        }
-
-        const position = saved.get(id)
-
-        return overlay && position !== undefined
-          ? [{ ...change, sending: false, edit: { ...edit, position } }]
-          : []
-      })
+      const threadChanges = settledPlacement(changes, operation, saved)
 
       const failed = error === null ? undefined : failedThread(changes, operation)
 

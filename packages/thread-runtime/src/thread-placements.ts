@@ -15,7 +15,7 @@ const openSpace = 60_000
 const orderedRows = (sql: SqlClient.SqlClient, moved: ReadonlyArray<ThreadId>) => {
   const select = (where: Statement.Fragment, order: Statement.Fragment, limit: number) => sql<Row>`
     SELECT id, COALESCE(project, cwd) AS owner, position FROM threads
-    WHERE coordinator IS NULL AND position IS NOT NULL AND NOT (id IN ${sql.in(moved)}) AND ${where}
+    WHERE coordinator IS NULL AND NOT (id IN ${sql.in(moved)}) AND ${where}
     ORDER BY ${order} LIMIT ${limit}
   `
 
@@ -40,23 +40,13 @@ const orderedRows = (sql: SqlClient.SqlClient, moved: ReadonlyArray<ThreadId>) =
 }
 
 const readAnchor = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
-  const read = sql<{
-    readonly id: ThreadId
-    readonly owner: string
-    readonly position: number | null
-  }>`SELECT id, COALESCE(project, cwd) AS owner, position FROM threads WHERE id = ${id}`
+  yield* sql`UPDATE threads SET position = 0 WHERE position IS NULL AND coordinator IS NULL`
 
-  const [saved] = yield* read
+  const [anchor] = yield* sql<Row>`
+    SELECT id, COALESCE(project, cwd) AS owner, position FROM threads WHERE id = ${id}
+  `
 
-  if (!saved) {
-    return yield* invalidMembers()
-  }
-
-  if (saved.position === null) {
-    yield* sql`UPDATE threads SET position = 0 WHERE position IS NULL AND coordinator IS NULL`
-  }
-
-  return { ...saved, position: saved.position ?? 0 }
+  return anchor ?? (yield* invalidMembers())
 })
 
 const newPositions = Effect.fnUntraced(function* (

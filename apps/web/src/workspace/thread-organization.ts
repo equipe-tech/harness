@@ -1,10 +1,11 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadLocation, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
-import { WorkspaceClient, workspaceCall } from './services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall, workspaceFailure } from './services/WorkspaceClient.ts'
 import { markThreadRead } from './thread-read.ts'
+import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export const ThreadAction = Schema.Literals([
   'CopyReference',
@@ -82,10 +83,16 @@ export class RenameThread extends Command.Service<RenameThread>()('workspace/Ren
 export class PinThread extends Command.Service<PinThread>()('workspace/PinThread', {
   args: { id: ThreadId, pinned: Schema.Boolean },
   error: WorkspaceError,
-  mode: 'queue',
-  group: ['id'],
 }) {
-  static readonly layer = this.toLayer(workspaceCall((client) => client.PinThread))
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const inOrder = yield* ThreadWriteOrder
+
+      return (request) =>
+        client.PinThread(request).pipe(Effect.mapError(workspaceFailure), inOrder([request.id]))
+    }),
+  ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }
 
 export class MarkThreadRead extends Command.Service<MarkThreadRead>()('workspace/MarkThreadRead', {

@@ -3,42 +3,44 @@ import { PlaceThreads as Placement, ThreadPositions } from '@harness/contracts/t
 import type { PlacementSide } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Layer } from 'effect'
 import { Command } from 'effect/ui'
 
 import { requireServerSupport, WorkspaceClient } from './services/WorkspaceClient.ts'
 import { selectableThread } from './sidebar-selection.ts'
+import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export class PlaceThreads extends Command.Service<PlaceThreads>()('workspace/PlaceThreads', {
   args: Placement.fields,
   success: ThreadPositions,
   error: WorkspaceError,
-  mode: 'queue',
-  group: ['project'],
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      WorkspaceClient,
-      (client) => (request) => requireServerSupport(client.PlaceThreads(request)),
-    ),
-  )
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const inOrder = yield* ThreadWriteOrder
+
+      return (request) =>
+        requireServerSupport(client.PlaceThreads(request)).pipe(
+          inOrder([...request.expectedMemberships.map(({ thread }) => thread), request.anchor]),
+        )
+    }),
+  ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }
 
-export const threadNeighbors = (
-  live: ReadonlyArray<ThreadSummary>,
-  thread: ThreadSummary,
-): Readonly<Record<PlacementSide, ThreadId | undefined>> => {
-  const pinned = thread.pinnedAt !== undefined
+type Sections = ReadonlyArray<{ readonly threads: ReadonlyArray<ThreadSummary> }>
 
-  const listed = live.filter(
-    (row) =>
-      row.project === thread.project &&
-      selectableThread(row) &&
-      (row.pinnedAt !== undefined) === pinned &&
-      (pinned || row.group?.id === thread.group?.id),
+export const threadNeighbors = (
+  sections: Sections,
+  { id, pinnedAt }: ThreadSummary,
+): Readonly<Record<PlacementSide, ThreadId | undefined>> => {
+  const section = sections.find(({ threads }) => threads.some((row) => row.id === id))
+
+  const listed = (section?.threads ?? []).filter(
+    (row) => selectableThread(row) && (row.pinnedAt === undefined) === (pinnedAt === undefined),
   )
 
-  const index = listed.findIndex(({ id }) => id === thread.id)
+  const index = listed.findIndex((row) => row.id === id)
 
   return {
     Above: index > 0 ? listed[index - 1]?.id : undefined,
@@ -48,11 +50,8 @@ export const threadNeighbors = (
 
 export type NeighborSides = PlacementSide | 'Both' | 'None'
 
-export const neighborSides = (
-  live: ReadonlyArray<ThreadSummary>,
-  thread: ThreadSummary,
-): NeighborSides => {
-  const { Above, Below } = threadNeighbors(live, thread)
+export const neighborSides = (sections: Sections, thread: ThreadSummary): NeighborSides => {
+  const { Above, Below } = threadNeighbors(sections, thread)
 
   if (Above !== undefined) {
     return Below === undefined ? 'Above' : 'Both'

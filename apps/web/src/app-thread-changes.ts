@@ -12,6 +12,7 @@ import {
   deletingThread,
   pendingThreadChanges,
   sameThreadField,
+  supersedesMove,
   withoutThreadChange,
 } from './workspace/thread-changes.ts'
 import type { ThreadChange } from './workspace/thread-changes.ts'
@@ -32,7 +33,8 @@ const expiredThreadChange = AppDef.update('ExpiredThreadChange', ($, { sequence,
 
   return $.evolve({
     threadChanges: changes.flatMap((change) =>
-      change.sequence <= sequence && sameThreadField(change, expired)
+      (change.sequence <= sequence && sameThreadField(change, expired)) ||
+      supersedesMove(expired, change)
         ? retiredOverlay(change)
         : [change],
     ),
@@ -156,12 +158,18 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
 export const threadChangeUpdates = {
   SettledThreadChange: settledThreadChange,
   ExpiredThreadChange: expiredThreadChange,
-  ReflectedThreadChange: AppDef.update('ReflectedThreadChange', ($, { sequence }) =>
-    $.evolve({
-      threadChanges: (changes) =>
-        changes.flatMap((change) =>
-          change.sequence === sequence ? retiredOverlay(change) : [change],
-        ),
-    }),
-  ),
+  ReflectedThreadChange: AppDef.update('ReflectedThreadChange', ($, { sequence }) => {
+    const changes = $.model.threadChanges
+    const reflected = changes.find((change) => change.sequence === sequence)
+
+    return reflected === undefined
+      ? $.model
+      : $.evolve({
+          threadChanges: changes.flatMap((change) =>
+            change === reflected || supersedesMove(reflected, change)
+              ? retiredOverlay(change)
+              : [change],
+          ),
+        })
+  }),
 }

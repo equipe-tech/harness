@@ -133,6 +133,25 @@ test('places a thread that has no position yet', () =>
       yield* place(['a'], 'Below', 'b')
 
       expect(order()).toEqual(['b', 'a', 'c'])
+
+      db.run("UPDATE threads SET position = CASE id WHEN 'a' THEN 10 WHEN 'b' THEN 20 END")
+
+      yield* place(['b'], 'Below', 'a')
+
+      expect(order()).toEqual(['a', 'b', 'c'])
+    }),
+  ))
+
+test('makes room between threads of different projects', () =>
+  run(
+    Effect.gen(function* () {
+      const { db, order, place } = yield* placed({ a: 40, b: 30, other: 39.9999 })
+
+      db.run("UPDATE threads SET project = '/other' WHERE id = 'other'")
+
+      yield* place(['b'], 'Below', 'a')
+
+      expect(order()).toEqual(['a', 'b', 'other'])
     }),
   ))
 

@@ -405,7 +405,7 @@ export const sidebar = <M, R, U>(
           ...state,
           completed,
           dragProjects: draggable,
-          neighbors: (thread) => neighborSides(live, thread),
+          neighbors: (thread) => neighborSides(groups, thread),
         },
         actions,
         lists,

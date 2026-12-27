@@ -55,6 +55,7 @@ const ThreadEdit = Schema.TaggedUnion({
     anchor: ThreadId,
     side: PlacementSide,
     group: Schema.optionalKey(Schema.NullOr(ThreadGroup)),
+    previous: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Finite))),
     position: Schema.NullOr(Schema.Finite),
   },
   Delete: {},
@@ -77,14 +78,31 @@ type MoveEdit = Extract<ThreadChange['edit'], { _tag: 'Pin' | 'Unpin' | 'Place' 
 const movesThread = (edit: ThreadChange['edit']): edit is MoveEdit =>
   edit._tag === 'Pin' || edit._tag === 'Unpin' || edit._tag === 'Place'
 
-const withoutEarlierPlace = (changes: Changes, id: ThreadId): Changes =>
-  changes.flatMap((change) => {
-    if (change.id !== id || change.edit._tag !== 'Place') {
-      return [change]
+export const supersedesMove = (later: ThreadChange, earlier: ThreadChange) =>
+  later.id === earlier.id &&
+  later.sequence > earlier.sequence &&
+  movesThread(later.edit) &&
+  movesThread(earlier.edit)
+
+export const placementOrigin = (changes: Changes, { id, position }: ThreadSummary) => {
+  const known = new Set<number | null>([position ?? null])
+
+  for (const { edit, id: moved } of changes) {
+    if (moved !== id || !movesThread(edit)) {
+      continue
     }
 
-    return change.sending ? [{ ...change, overlay: false }] : []
-  })
+    if (edit._tag !== 'Place' || edit.previous === null) {
+      return null
+    }
+
+    for (const earlier of [...edit.previous, edit.position]) {
+      known.add(earlier)
+    }
+  }
+
+  return [...known]
+}
 
 export const startedThreadChange = (
   state: { readonly threadChanges: Changes; readonly threadChangeSequence: number },
@@ -93,13 +111,9 @@ export const startedThreadChange = (
 ) => {
   const sequence = state.threadChangeSequence + 1
 
-  const earlier = movesThread(edit)
-    ? withoutEarlierPlace(state.threadChanges, id)
-    : state.threadChanges
-
   return {
     threadChangeSequence: sequence,
-    threadChanges: [...earlier, { id, sequence, edit, sending: true, overlay: true }],
+    threadChanges: [...state.threadChanges, { id, sequence, edit, sending: true, overlay: true }],
   }
 }
 
@@ -130,6 +144,15 @@ export const withoutThreadChange = (changes: Changes, removed: ThreadChange): Ch
 const stillPinned = ({ pinnedAt }: ThreadSummary, previous: number | null) =>
   pinnedAt !== undefined && (previous === null || pinnedAt === previous)
 
+const unplaced = (row: ThreadSummary, edit: Extract<MoveEdit, { _tag: 'Place' }>) => {
+  const position = row.position ?? null
+
+  return (
+    (edit.position === null || position !== edit.position) &&
+    (edit.previous === null || edit.previous.includes(position))
+  )
+}
+
 const outstandingMove = (row: ThreadSummary, edit: MoveEdit) => {
   switch (edit._tag) {
     case 'Pin':
@@ -137,7 +160,7 @@ const outstandingMove = (row: ThreadSummary, edit: MoveEdit) => {
     case 'Unpin':
       return stillPinned(row, edit.previous)
     case 'Place':
-      return edit.position === null || row.position !== edit.position
+      return unplaced(row, edit)
   }
 }
 
@@ -156,22 +179,41 @@ const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
   }
 }
 
+const awaitsEarlierMove = (changes: Changes, change: ThreadChange) =>
+  change.edit._tag === 'Place' &&
+  changes.some((earlier) => earlier.sending && supersedesMove(change, earlier))
+
+const continues = (prior: ThreadChange, change: ThreadChange) =>
+  sameThreadField(prior, change) ||
+  (prior.id === change.id &&
+    change.edit._tag === 'Group' &&
+    prior.edit._tag === 'Place' &&
+    prior.edit.group !== undefined)
+
 export const pendingThreadChanges = (changes: Changes, workspace: Workspace): Changes => {
   const pending: Array<ThreadChange> = []
+  const reflected: Array<ThreadChange> = []
 
   for (const change of changes) {
     const row = workspace.threads.find((thread) => thread.id === change.id)
 
-    if (
-      change.overlay &&
-      row &&
-      (outstanding(row, change.edit) || pending.some((prior) => sameThreadField(prior, change)))
-    ) {
+    if (!change.overlay || !row) {
+      continue
+    }
+
+    const waits =
+      outstanding(row, change.edit) ||
+      awaitsEarlierMove(changes, change) ||
+      (change.edit._tag !== 'Place' && pending.some((prior) => continues(prior, change)))
+
+    if (waits) {
       pending.push(change)
+    } else {
+      reflected.push(change)
     }
   }
 
-  return pending
+  return pending.filter((change) => !reflected.some((later) => supersedesMove(later, change)))
 }
 
 export const deletedThreadChanges = (changes: Changes, id: ThreadId): Changes =>

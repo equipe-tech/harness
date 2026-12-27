@@ -17,6 +17,9 @@ export const PlaceThreads = Schema.Struct({
   side: PlacementSide,
 })
 
+export const joinsGroup = ({ group, expectedMemberships }: typeof PlaceThreads.Type) =>
+  group !== undefined && expectedMemberships.some((member) => member.group !== group)
+
 export const ThreadPositions = Schema.Array(
   Schema.Struct({ thread: ThreadId, position: Schema.Finite }),
 )
