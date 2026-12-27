@@ -30,7 +30,7 @@
 body {
   display: flow-root;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 h1,
 h2,
@@ -74,7 +74,7 @@ textarea {
   padding: var(--space-1-5) var(--space-2);
   border: 0;
   border-radius: var(--rounded-md);
-  background: var(--control-field);
+  background: var(--control-badge);
 }
 input:is([type='checkbox'], [type='radio']) {
   accent-color: var(--ink-text);

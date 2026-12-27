@@ -96,6 +96,38 @@ test('blocks the requests of a hostile page and keeps it away from the app and i
     expect(address).toBe(url.origin)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
+test('runs a page that declares the same short names as the script of the app', () =>
+  Effect.gen(function* () {
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      workspace: previewWorkspace,
+      folders: previewProjectFolders,
+    })
+
+    const names = Array.from({ length: 26 }, (_, index) => String.fromCodePoint(97 + index))
+    const html = `<script>const ${names.map((name) => `${name} = 1`).join(', ')}; harness.answer('ran')</script>`
+
+    const output = yield* Effect.promise(async () => {
+      const page = await openPage(1280, 800)
+
+      await page.navigate(new URL('/', url).href)
+
+      return page.evaluate<string>(`new Promise((resolve) => {
+        const frame = document.createElement('iframe')
+        frame.sandbox = 'allow-scripts'
+        addEventListener('message', ({ source, data }) => {
+          if (source !== frame.contentWindow) return
+          if (data._tag === 'Opened') source.postMessage({ _tag: 'Render', html: ${JSON.stringify(html)} }, '*')
+          if (data._tag === 'Answered' || data._tag === 'Failed') resolve(data._tag)
+        })
+        frame.src = '/visual-page'
+        document.body.append(frame)
+      })`)
+    })
+
+    expect(output).toBe('Answered')
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
 test('draws a page and writes its answer into the question', () =>
   Effect.gen(function* () {
     const { url } = yield* serveWorkspace({
