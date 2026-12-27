@@ -13,10 +13,12 @@ import {
 } from './checkout-diff-source.ts'
 import type { RawFile } from './checkout-diff-source.ts'
 import { readGitRefs } from './checkout-refs.ts'
-import { readGit, readGitOutput } from './git-read.ts'
+import { gitOutputLimit, readGit, readGitStream } from './git-read.ts'
 
 const patchLimit = 400_000
 const totalPatchLimit = 2_000_000
+const maxUtf8BytesPerCodeUnit = 3
+const maxPatchBytes = maxUtf8BytesPerCodeUnit * patchLimit
 
 const diffArguments = [
   '-c',
@@ -80,15 +82,6 @@ const headerPath = (path: string) => {
   return escaped === path ? path : `"${escaped}"`
 }
 
-const patchesByFile = (patches: string) =>
-  new Map(
-    patches.split(/(?<=\n)(?=diff --git )/u).map((patch) => {
-      const moved = /^(?:rename|copy) from (.*)\n(?:rename|copy) to (.*)$/mu.exec(patch)
-
-      return [moved ? `${moved[1]}\n${moved[2]}` : patch.slice(0, patch.indexOf('\n')), patch]
-    }),
-  )
-
 const patchKey = ({ status, from, path }: RawFile) =>
   status === 'R' || status === 'C'
     ? `${headerPath(from)}\n${headerPath(path)}`
@@ -96,30 +89,177 @@ const patchKey = ({ status, from, path }: RawFile) =>
 
 const decoded = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
 
-const parseDiff = (output: string): ReadonlyArray<DiffFile> => {
-  const [listed = '', ...rest] = output.split('\0\0')
-  const patches = patchesByFile(rest.join('\0\0'))
+const patchBudget = () => {
+  let remaining = totalPatchLimit
 
-  return rawFiles(listed).flatMap((file) => {
-    const { status, from, path } = file
-    const section = patches.get(patchKey(file))
-
-    if (status === 'M' && section === undefined) {
-      return []
+  return (patch: string | null) => {
+    if (patch === null || patch.length > Math.min(patchLimit, remaining)) {
+      return null
     }
 
-    const patch = status === 'T' || section === undefined ? null : hunksOf(decoded(section))
+    remaining -= patch.length
 
-    return [
-      {
-        path: decoded(path),
-        ...(status === 'R' && { previousPath: decoded(from) }),
-        state: stateOf(status),
-        ...countsOf(patch),
-        patch,
-      },
-    ]
-  })
+    return patch
+  }
+}
+
+type KeepPatch = ReturnType<typeof patchBudget>
+
+class PatchSection {
+  private hunks: string | null = ''
+  private additions = 0
+  private deletions = 0
+
+  constructor(public key: string) {}
+
+  line(line: string) {
+    if (this.hunks === '' && !line.startsWith('@@ ')) {
+      const moved = /^(?:rename|copy) (from|to) (.*)$/u.exec(line)
+
+      if (moved) {
+        this.key = moved[1] === 'from' ? (moved[2] ?? '') : `${this.key}\n${moved[2]}`
+      }
+
+      return
+    }
+
+    this.additions += Number(line.startsWith('+'))
+
+    this.deletions += Number(line.startsWith('-'))
+
+    if (this.hunks !== null) {
+      const next = this.hunks === '' ? line : `${this.hunks}\n${line}`
+
+      this.hunks = next.length > maxPatchBytes ? null : next
+    }
+  }
+
+  finish(keep: KeepPatch) {
+    return {
+      additions: this.additions,
+      deletions: this.deletions,
+      patch: this.hunks ? keep(decoded(this.hunks)) : null,
+    }
+  }
+}
+
+type TrackedFile = RawFile & { section?: ReturnType<PatchSection['finish']> }
+
+const trackedPatches = (listed: string, keep: KeepPatch) => {
+  const tracked = new Map<string, TrackedFile>(
+    rawFiles(listed).map((file) => [patchKey(file), file]),
+  )
+
+  let current: PatchSection | undefined
+  let pending = ''
+
+  const flush = () => {
+    if (current === undefined) {
+      return
+    }
+
+    const file = tracked.get(current.key)
+
+    if (file && file.status !== 'T') {
+      file.section = current.finish(keep)
+    }
+  }
+
+  const line = (text: string) => {
+    if (text.startsWith('diff --git ')) {
+      flush()
+
+      current = new PatchSection(text)
+    } else {
+      current?.line(text)
+    }
+  }
+
+  const push = (text: string) => {
+    const lines = text.split('\n')
+    const rest = lines.pop() ?? ''
+
+    for (const part of lines) {
+      line(pending + part)
+
+      pending = ''
+    }
+
+    pending += rest.slice(0, maxPatchBytes + 1 - pending.length)
+  }
+
+  const finish = () => {
+    if (pending !== '') {
+      line(pending)
+    }
+
+    flush()
+
+    const files: Array<DiffFile> = []
+    let total = 0
+
+    for (const { status, from, path, section } of tracked.values()) {
+      if (status === 'M' && section === undefined) {
+        continue
+      }
+
+      total++
+
+      if (files.length < listedFiles) {
+        files.push({
+          path: decoded(path),
+          ...(status === 'R' && { previousPath: decoded(from) }),
+          state: stateOf(status),
+          ...(section ?? { additions: 0, deletions: 0, patch: null }),
+        })
+      }
+    }
+
+    return { files, total }
+  }
+
+  return { push, finish }
+}
+
+const parseDiff = async (stdout: AsyncIterable<Uint8Array>, keep: KeepPatch) => {
+  let patches: ReturnType<typeof trackedPatches> | undefined
+  const listed: Array<string> = []
+  let size = 0
+  let last = ''
+
+  for await (const chunk of stdout) {
+    const text = Buffer.from(chunk).toString('latin1')
+
+    if (patches) {
+      patches.push(text)
+
+      continue
+    }
+
+    const combined = last + text
+    const end = combined.indexOf('\0\0')
+    const part = combined.slice(0, end)
+
+    size += part.length
+
+    if (size > gitOutputLimit) {
+      throw new Error('Git file list exceeds its limit')
+    }
+
+    listed.push(part)
+
+    if (end === -1) {
+      last = combined.slice(-1)
+    } else {
+      patches = trackedPatches(listed.join(''), keep)
+
+      listed.length = 0
+
+      patches.push(combined.slice(end + 2))
+    }
+  }
+
+  return patches?.finish() ?? { files: [], total: 0 }
 }
 
 const untrackedFile = (cwd: string, path: string) =>
@@ -128,22 +268,6 @@ const untrackedFile = (cwd: string, path: string) =>
     Effect.orElseSucceed(() => null),
     Effect.map((patch): DiffFile => ({ path, state: 'Added', ...countsOf(patch), patch })),
   )
-
-const withinLimits = (files: ReadonlyArray<DiffFile>) => {
-  let total = 0
-
-  return files.map((file) => {
-    const size = file.patch?.length ?? 0
-
-    if (size > patchLimit || total + size > totalPatchLimit) {
-      return { ...file, patch: null }
-    }
-
-    total += size
-
-    return file
-  })
-}
 
 export const readCheckoutDiff = (
   cwd: string,
@@ -155,16 +279,16 @@ export const readCheckoutDiff = (
     const { base, commit } = yield* diffBase(cwd, refs, { remote, observedDefault })
     const root = yield* checkoutRoot(cwd)
 
-    const tracked = parseDiff(
-      yield* readGitOutput(
-        root,
-        [...diffArguments, ...trackedArguments, '--patch', '-z', commit, '--'],
-        'latin1',
-      ),
+    const keep = patchBudget()
+
+    const tracked = yield* readGitStream(
+      root,
+      [...diffArguments, ...trackedArguments, '--patch', '-z', commit, '--'],
+      (stdout) => parseDiff(stdout, keep),
     )
 
     const paths = yield* untrackedPaths(root)
-    const room = untrackedSlots(tracked.length)
+    const room = untrackedSlots(tracked.total)
 
     const untracked = yield* Effect.forEach(
       paths.slice(0, room),
@@ -184,7 +308,7 @@ export const readCheckoutDiff = (
     return {
       base,
       head: null,
-      files: withinLimits([...tracked.slice(0, listedFiles), ...untracked]),
-      total: tracked.length + paths.length,
+      files: [...tracked.files, ...untracked.map((file) => ({ ...file, patch: keep(file.patch) }))],
+      total: tracked.total + paths.length,
     } satisfies DiffFiles
   })
