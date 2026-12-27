@@ -205,11 +205,11 @@ export const commandDetail = <M>(
     .children(
       h.div
         .class('background-description background-meta')
+        .attr('title', `#${command.id}`)
         .children(
           [
             commandStatus(command),
             commandTime(command, now),
-            `#${command.id}`,
             command.watch
               ? 'Resumes the thread when it ends'
               : completionLabels[command.completion],
@@ -221,6 +221,6 @@ export const commandDetail = <M>(
         ),
       BackgroundLogView(h, {
         key: `log-${id}-${command.id}-${command.startedAt}`,
-        props: { id, commandId: command.id },
+        props: { id, commandId: command.id, active: activeCommand(command), now },
       }),
     )

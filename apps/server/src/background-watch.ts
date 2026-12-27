@@ -14,7 +14,7 @@ import { unavailable } from './workspace-unavailable.ts'
 
 type Commands = CommandSessions['Service']['background']
 
-type CommandSource = Pick<Commands, 'list' | 'log' | 'subscribe'>
+type CommandSource = Pick<Commands, 'list' | 'detail' | 'subscribe'>
 
 const subscribeWatches = (
   watches: WatchList | undefined,
@@ -99,7 +99,7 @@ export const backgroundWatch = (commands: CommandSource | undefined, watches?: W
           { commands, watches },
           id,
           commandId,
-          () => commands.log(id, commandId) ?? watches?.log(id, commandId),
+          () => commands.detail(id, commandId) ?? watches?.log(id, commandId),
         )
       : Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
 })

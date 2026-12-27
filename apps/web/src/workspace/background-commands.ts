@@ -58,14 +58,12 @@ export const commandOutcome = ({
 }
 
 export const commandStatus = (command: CommandSummary) =>
-  command.status === 'running' && command.completion === 'resume'
-    ? 'Waiting'
-    : commandOutcome(command)
+  command.status === 'running' && command.watch ? 'Waiting' : commandOutcome(command)
 
 export const commandGlyph = (command: CommandSummary): ThreadSummary['status'] => {
   switch (command.status) {
     case 'running':
-      return command.completion === 'resume' ? 'Waiting' : 'Running'
+      return command.watch ? 'Waiting' : 'Running'
     case 'stopping':
       return 'Waiting'
     case 'completed':

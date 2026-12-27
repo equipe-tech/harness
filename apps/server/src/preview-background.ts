@@ -1,6 +1,6 @@
 import type {
   BackgroundCommand,
-  BackgroundLog,
+  CommandLog,
   CommandSummary,
 } from '@harness/contracts/background-command'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -16,7 +16,7 @@ import type { PreviewCase } from './preview-recorder.ts'
 type Sample = {
   readonly command: BackgroundCommand
   readonly pullRequest?: CommandSummary['pullRequest']
-  readonly log: BackgroundLog
+  readonly log: CommandLog
 }
 
 type CommandCase = PreviewCase & {
@@ -29,7 +29,12 @@ const sample = (
   truncated = false,
 ): Sample => ({
   command: { ...fields, lastLine: lines.at(-1) ?? '' },
-  log: { output: lines.join('\n'), truncated },
+  log: {
+    output: lines.join('\n'),
+    truncated,
+    command: fields.command,
+    ...(fields.diagnostic !== undefined && { diagnostic: fields.diagnostic }),
+  },
 })
 
 const checks = (now: number) => [
@@ -124,11 +129,17 @@ export const previewBackground = (now: number) => {
       serverLog(120 + Math.floor((at - now) / 3000)),
     )
 
-  const tests = sample(
+  const running = sample(
     {
       id: 4012,
       name: 'Integration tests',
-      command: 'bun test ./tests/integration',
+      command: [
+        'set -euo pipefail',
+        'docker compose up --wait database',
+        'bun run migrate --database invoices_test',
+        'bun test ./tests/integration --timeout 60000 --bail 5',
+        'docker compose down',
+      ].join('\n'),
       completion: 'resume',
       status: 'running',
       startedAt: now - 68_000,
@@ -139,6 +150,8 @@ export const previewBackground = (now: number) => {
     ],
     true,
   )
+
+  const tests = { ...running, log: { ...running.log, lastOutputAt: now - 45_000 } }
 
   const stopping = sample(
     {
@@ -234,7 +247,6 @@ export const previewBackground = (now: number) => {
   const releaseCheck = 'curl -fs https://example.com/version | grep -qx 2.4.0'
 
   const watched = sample({ ...release, command: releaseCheck }, [
-    `$ ${releaseCheck}`,
     `Last check ${new Date(now - 34_000).toISOString()}: exit 1`,
   ])
 
@@ -253,12 +265,12 @@ export const previewBackground = (now: number) => {
     watch: true,
   } as const
 
-  const reviewed = {
-    ...sample({ ...review, command: review.name }, [
-      'equipe-tech/harness#215',
-      'Commit: 9c41e07',
-      'Status: checks running',
-    ]),
+  const reviewed: Sample = {
+    command: { ...review, command: review.name, lastLine: '' },
+    log: {
+      output: ['equipe-tech/harness#215', 'Commit: 9c41e07', 'Status: checks running'].join('\n'),
+      truncated: false,
+    },
     pullRequest: { owner: 'equipe-tech', name: 'harness', number: 215 },
   }
 

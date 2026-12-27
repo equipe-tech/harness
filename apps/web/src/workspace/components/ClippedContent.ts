@@ -3,6 +3,7 @@ import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { ReturnFocus } from '#components/ReturnFocus'
 
 const MeasureClip = Mount.makeStream('MeasureClip', {}, (content: HTMLElement) =>
   Stream.callback<boolean>((queue) =>
@@ -66,6 +67,7 @@ export const ClippedContent = Html.component({
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs' }))
           .attrs({ type: 'button', 'aria-expanded': `${expanded}` })
+          .onMount(ReturnFocus({ container: '.worker-panel', target: '[data-worker-overview]' }))
           .on('click', ClippedContentMessage.ToggledClip())
           .children(expanded ? 'Show less' : 'Show more'),
     ),
