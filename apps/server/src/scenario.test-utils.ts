@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest, ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId } from '@harness/contracts/ids'
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -160,6 +161,15 @@ export const runShell = (command: string, cwd: string) =>
 
 export const reply = (text: string) => () =>
   Stream.make<ReadonlyArray<ProviderEvent>>(assistantText(text), responseEnded())
+
+export const appendEvents = (
+  database: string,
+  id: ThreadId,
+  events: ReadonlyArray<ThreadEventData>,
+) =>
+  Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+  )
 
 export const tagged = <Tag extends ThreadEvent['_tag']>(
   events: ReadonlyArray<ThreadEvent>,
