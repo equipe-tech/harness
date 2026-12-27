@@ -24,6 +24,18 @@ export const requireMembers = Effect.fnUntraced(function* (
   return members
 })
 
+export const confirmsGroups = (
+  members: ReadonlyArray<{ readonly id: ThreadId; readonly groupId: string | null }>,
+  expected: ReadonlyArray<{ readonly thread: ThreadId; readonly group: string | null }>,
+) => {
+  const groups = new Map(expected.map(({ thread, group }) => [thread, group]))
+
+  return (
+    members.length === expected.length &&
+    members.every(({ id, groupId }) => groups.get(id) === groupId)
+  )
+}
+
 export const confirmsMembers = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   project: string,

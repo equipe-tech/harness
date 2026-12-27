@@ -106,10 +106,11 @@ test('keeps the chosen result page while replies settle and ignores paging for a
 
   story
     .send(request(story, 'Pin'))
+    .keepPending(PinThread)
+    .keepPending(PinThread)
     .send(AppMessage.PagedBulkThreads({ request: 1, page: 1 }))
     .send(AppMessage.PagedBulkThreads({ request: 0, page: 2 }))
-    .resolve(PinThread, Component.noop)
-    .keepPending(PinThread)
+    .resolve(issued(PinThread.make({ id: first.id, pinned: true })), Component.noop)
 
   expect(story.model.bulkThreads).toMatchObject({
     page: 1,

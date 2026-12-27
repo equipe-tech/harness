@@ -2,6 +2,7 @@ import type { GitHubPreview, GitHubRemote } from '@harness/contracts/github-link
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ProviderName, ProviderUsage } from '@harness/contracts/provider-account'
 import { workspaceRecoverySpan } from '@harness/contracts/server-trace'
+import { joinsGroup } from '@harness/contracts/thread-placement'
 import {
   threadFailureReadHeader,
   threadMetadataHeader,
@@ -148,6 +149,18 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             threadGroups
               .group(request)
               .pipe(Effect.tap(() => Effect.sync(execution.changes.publishGroups))),
+          PlaceThreads: (request) =>
+            threadGroups
+              .place(request)
+              .pipe(
+                Effect.tap(() =>
+                  Effect.sync(() =>
+                    joinsGroup(request)
+                      ? execution.changes.publishGroups()
+                      : execution.changes.publishWorkspace(),
+                  ),
+                ),
+              ),
           GetWorkerLimit: () => workerLimit.get,
           SetWorkerLimit: ({ limit }) => workerLimit.set(limit),
           GetCheckout: ({ id }) => maintenance.inspect(id),

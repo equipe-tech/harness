@@ -307,7 +307,7 @@ test('shows each grouped pin once and steps past a collapsed group with Alt+Up',
     pinnedAt: 20,
   }
 
-  const threads = [first, release, review]
+  const threads = [first, review, release]
 
   const view = threadScene({ threads, preview: false })(firstDetail)
     .expectMount(blankEditor)
@@ -334,13 +334,13 @@ test('shows each grouped pin once and steps past a collapsed group with Alt+Up',
     .expectExact(RememberThread.make({ id: review.id }))
 })
 
-test('enables dragging only in a project that gains a group and submits the observed membership', () => {
+test('enables dragging only in a project with another place for the thread and submits the observed membership', () => {
   const other = { ...first, id: ThreadId.make('other'), project: '/other' }
   const threads = [first, { ...second, group: { id: 'docs', name: 'Docs' } }, other]
   const source = Locator.attr('data-drag-thread', first.id)
   const drag = sidebarDrag(threads, null, AppMessage.DroppedThreads)
 
-  scene(firstDetail)
+  threadScene({ preview: false, threads: [first, other] })(firstDetail)
     .expectMount(blankEditor)
     .expect(source)
     .toBeAbsent()

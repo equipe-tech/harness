@@ -69,6 +69,7 @@ import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
+import { threadPlacementUpdates } from './app-thread-placement.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
@@ -109,6 +110,7 @@ import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { deletingThread, startedThreadChange } from './workspace/thread-changes.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
+import { PlaceThreads } from './workspace/thread-placement.ts'
 import {
   closedPanel,
   closedCommandTab,
@@ -267,6 +269,7 @@ export const AppNoDeps = AppDef.make({
     ...bulkThreadUpdates,
     ...lifecycleUpdates,
     ...sidebarGroupUpdates,
+    ...threadPlacementUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     RequestedDelete: ($, { id }) =>
       $.model.deletion !== null || deletingThread($.model.threadChanges, id)
@@ -447,6 +450,7 @@ export const App = AppNoDeps.pipe(
     Layer.mergeAll(
       WatchWorkspace.layer,
       ChangeThreadGroup.layer,
+      PlaceThreads.layer,
       DeleteBackgroundCommand.layer,
       OpenTerminal.layer,
       CloseTerminal.layer,

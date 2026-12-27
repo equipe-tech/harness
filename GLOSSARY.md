@@ -213,10 +213,10 @@ A notice that a coordinator finished a run, needs an answer, paused, or stopped 
 The highest thread event sequence a client has acknowledged seeing. Only Mark as unread moves it backward, to zero.
 
 **Thread position**:
-The saved place of a coordinator in the sidebar, the latest first. Creating, pinning, unpinning, unarchiving, reopening or waking a thread raises it. Its activity does not.
+The saved place of a coordinator in the sidebar, the latest first. Creating, pinning, unpinning, unarchiving, reopening or waking a thread raises it, and a person can place it next to another thread. Its activity does not move it.
 
 **Pinned thread**:
-A coordinator that the sidebar lists first in its project, ordered by pin time.
+A coordinator that the sidebar lists first in its project, ordered by thread position.
 _Avoid_: Favorite, starred thread
 
 **Live run owner**:
