@@ -53,7 +53,7 @@ The user compares real options in the same form that already collects decisions.
 
 A page can use CPU time while it is open. Its scripts cannot be reviewed before they run, so isolation is the only control.
 
-Network isolation is not complete, and no browser policy closes it. A page that means to evade it can get a new WebRTC constructor from a nested `srcdoc` frame or by navigating itself to a `blob:` document, and Chrome ignores the `webrtc` directive of the policy. A `preconnect` link also opens a connection to another origin, even in a frame without scripts, so removing scripts would not complete the isolation. Such a page can send out only its own HTML, the theme and what the user does inside it. The agent that wrote the HTML already has shell access, so this gives it no new access to data. The CLI prints the options without previews, and a coordinator receives a worker question without them.
+We accept that network isolation is not complete for the pages of the thread's own agent. We found no browser policy that closes it. A page that means to evade it can get a new WebRTC constructor from a nested `srcdoc` frame or by navigating itself to a `blob:` document, and Chrome ignores the `webrtc` directive of the policy. A `preconnect` link also opens a connection to another origin, even in a frame without scripts, so removing scripts would not complete the isolation. Such a page can send out only its own HTML, the theme and what the user does inside it. The agent that wrote the HTML already has shell access, so this gives it no new access to data. The CLI prints the options without previews, and a coordinator receives a worker question without them.
 
 An older build reads a question event with previews and ignores them.
 
