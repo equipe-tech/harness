@@ -1900,7 +1900,7 @@ textarea:focus-visible {
 }
 .sheet > .timeline {
   --timeline-fade: var(--space-6);
-  --timeline-cover: max(0px, var(--composer-block, 0px) - var(--timeline-fade));
+  --timeline-cover: max(0px, var(--composer-cover, 0px) - var(--timeline-fade));
   grid-area: 2 / 1 / 4;
 }
 .shell[data-chat-width='wide'] .sheet > .timeline {
