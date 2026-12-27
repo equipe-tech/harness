@@ -60,3 +60,46 @@ test('restyles an open terminal in place, with its text and a new size', async (
     ),
   ).toBe(true)
 })
+
+test('marks each command by its result, finds text and opens a printed path', async () => {
+  const page = await openPage({ width: 700, height: 403, head, body: '<body data-without-webgl>' })
+
+  expect(await waitFor(page, 'document.body.dataset.typed !== undefined')).toBe(true)
+
+  await page.evaluate("document.dispatchEvent(new Event('commands'))")
+
+  const marks = "Array.from(document.querySelectorAll('.terminal-command'))"
+
+  expect(await waitFor(page, `${marks}.length === 2`)).toBe(true)
+
+  expect(
+    await page.evaluate(`${marks}.map(({ dataset, title }) => [dataset.result, title])`),
+  ).toEqual([
+    ['Succeeded', ''],
+    ['Failed', 'Exit code 2'],
+  ])
+
+  const rows = "Array.from(document.querySelectorAll('.xterm-rows > div'))"
+  const tops = `${marks}.map((mark) => ${rows}.findIndex((row) => Math.abs(row.getBoundingClientRect().top - mark.getBoundingClientRect().top) < 2))`
+
+  expect(await page.evaluate(`${tops}.map((row) => ${rows}[row]?.textContent.trim())`)).toEqual([
+    '~/app',
+    '~/app',
+  ])
+
+  await page.evaluate("document.dispatchEvent(new Event('find'))")
+
+  expect(await waitFor(page, "document.body.dataset.matches === '0/3'")).toBe(true)
+
+  await page.evaluate(`(() => {
+    const row = ${rows}.find((row) => row.textContent.startsWith('src/cart.ts'))
+    const { left, top, height } = row.getBoundingClientRect()
+    const at = { clientX: left + 20, clientY: top + height / 2, bubbles: true, button: 0 }
+    const screen = document.querySelector('.xterm-screen')
+    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, at))
+  })()`)
+
+  expect(await waitFor(page, "document.body.dataset.file === '/work/app/src/cart.ts|12|5'")).toBe(
+    true,
+  )
+})
