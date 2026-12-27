@@ -62,11 +62,18 @@ test('publishes local revisions for a move and a rewrite with the same totals', 
 
       const panel = yield* follow(service.watch(id, true))
 
+      const passing = TestClock.adjust('200 millis').pipe(
+        Effect.andThen(TestClock.withLive(Effect.sleep('10 millis'))),
+        Effect.forever,
+      )
+
       const read = (previous?: string) =>
         Effect.gen(function* () {
-          const value = yield* panel.until(
-            (entry) => typeof entry.diffRevision === 'string' && entry.diffRevision !== previous,
-          )
+          const value = yield* panel
+            .until(
+              (entry) => typeof entry.diffRevision === 'string' && entry.diffRevision !== previous,
+            )
+            .pipe(Effect.raceFirst(passing))
 
           const revision = value.diffRevision ?? ''
 
