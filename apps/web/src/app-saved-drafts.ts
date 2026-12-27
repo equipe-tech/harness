@@ -293,31 +293,42 @@ const saveDirtyDrafts = AppDef.update(($) =>
     : $.model,
 )
 
-const finishDraftFlush = (saved: boolean) =>
-  AppDef.update(($) => {
-    if ($.model.draftFlush === null) {
+const finishDraftFlush = AppDef.update(($) => {
+  if (!$.model.flushingDrafts) {
+    return $.model
+  }
+
+  return $.combine(saveDirtyDrafts, ($) => {
+    const { savingEditors, failedEditorSaves, newChatSave, groupDrafts } = $.model
+
+    if (
+      savingEditors > 0 ||
+      newChatSave === 'Saving' ||
+      Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
+    ) {
       return $.model
     }
 
-    const success = $.model.draftFlush === 'Saving' && saved
+    const saved =
+      failedEditorSaves.length === 0 &&
+      newChatSave === 'Saved' &&
+      Record.every(groupDrafts, ({ save }) => save === 'Saved')
 
-    return $.combine(saveDirtyDrafts, ($) => {
-      const { savingEditors, newChatSave, groupDrafts } = $.model
-
-      const saving =
-        savingEditors > 0 ||
-        newChatSave === 'Saving' ||
-        Record.some(groupDrafts, ({ save }) => save === 'Saving' || save === 'Discarding')
-
-      return saving
-        ? $.evolve({ draftFlush: success ? 'Saving' : 'Failed' })
-        : $.evolve({ draftFlush: null }).emit(AppEvents.FlushedDrafts({ saved: success }))
-    })
+    return $.evolve({ flushingDrafts: false }).emit(AppEvents.FlushedDrafts({ saved }))
   })
+})
 
-const settledEditorSave = (saved: boolean) =>
+const settledEditorSave = (id: ThreadId, saved: boolean) =>
   AppDef.update(($) =>
-    $.combine(($) => $.evolve({ savingEditors: (count) => count - 1 }), finishDraftFlush(saved)),
+    $.combine(
+      ($) =>
+        $.evolve({
+          savingEditors: (count) => count - 1,
+          failedEditorSaves: (failed) =>
+            saved ? withoutUnsaved(failed, id) : withUnsaved(failed, id),
+        }),
+      finishDraftFlush,
+    ),
   )
 
 const rejectedDraft = AppDef.update(
@@ -372,8 +383,8 @@ export const savedDraftUpdates = {
       : $.model
   }),
   ...outboxUpdates,
-  SavedSubmission: AppDef.update('SavedSubmission', ($) =>
-    $.combine(outboxUpdates.SavedSubmission, settledEditorSave(true)),
+  SavedSubmission: AppDef.update('SavedSubmission', ($, { id }) =>
+    $.combine(outboxUpdates.SavedSubmission, settledEditorSave(id, true)),
   ),
   CancelledDraftRetry: AppDef.update('CancelledDraftRetry', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]
@@ -390,16 +401,16 @@ export const savedDraftUpdates = {
         })
       : $.model
   }),
-  SettledEditorSave: AppDef.update('SettledEditorSave', ($, { saved }) =>
-    $.combine(settledCancellation, settledEditorSave(saved)),
+  SettledEditorSave: AppDef.update('SettledEditorSave', ($, { id, saved }) =>
+    $.combine(settledCancellation, settledEditorSave(id, saved)),
   ),
-  SettledNewChatSave: AppDef.update('SettledNewChatSave', ($, { saved }) =>
-    $.combine(settledNewChatSave, finishDraftFlush(saved)),
+  SettledNewChatSave: AppDef.update('SettledNewChatSave', ($) =>
+    $.combine(settledNewChatSave, finishDraftFlush),
   ),
   RejectedDraft: AppDef.update('RejectedDraft', ($, event) =>
     event.restoreAutosave === undefined
       ? rejectedDraft($, event)
-      : $.combine(rejectedDraft, settledEditorSave(false)),
+      : $.combine(rejectedDraft, settledEditorSave(event.id, false)),
   ),
   AcceptedDraft: AppDef.update('AcceptedDraft', ($, { id, inputId }) => {
     const draft = $.model.drafts[id]
@@ -454,6 +465,6 @@ export const savedDraftUpdates = {
   ...newChatDraftUpdates,
   ElapsedDraftSaveDelay: saveDirtyDrafts,
   RequestedDraftFlush: AppDef.update('RequestedDraftFlush', ($) =>
-    $.combine(($) => $.evolve({ draftFlush: 'Saving' }), finishDraftFlush(true)),
+    $.combine(($) => $.evolve({ flushingDrafts: true }), finishDraftFlush),
   ),
 }

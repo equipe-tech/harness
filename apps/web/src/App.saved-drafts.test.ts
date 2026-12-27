@@ -47,6 +47,46 @@ const newChatEdit = (text: string) =>
     draft: { ...blankNewChatDraft, message: { text, mentions: [] } },
   })
 
+test('desktop close remembers a failed thread autosave until that thread saves again', () => {
+  const edit = AppMessage.EditedDraft({ id, message: restored, caret: null })
+
+  Story.start(AppNoDeps, { selected: id })
+    .keepPending('workspace')
+    .send(edit)
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .fail(SaveDraft, 'Unsaved')
+    .send(newChatEdit('Unrelated'))
+    .send(AppMessage.RequestedDraftFlush())
+    .resolve(SaveNewChatDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: false })
+    .send(AppMessage.EditedDraft({ id, message: emptyMessage, caret: null }))
+    .send(AppMessage.RequestedDraftFlush())
+    .resolve(SaveDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: true })
+})
+
+test('desktop close reports a failed New chat autosave even before another edit', () => {
+  Story.start(AppNoDeps, { selected: null })
+    .keepPending('workspace')
+    .send(newChatEdit('First'))
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .fail(SaveNewChatDraft, 'Unsaved')
+    .send(AppMessage.RequestedDraftFlush())
+    .emitted({ _tag: 'FlushedDrafts', saved: false })
+})
+
+test('a successful newer edit supersedes an older failure during desktop close', () => {
+  Story.start(AppNoDeps, { selected: null })
+    .keepPending('workspace')
+    .send(newChatEdit('First'))
+    .send(AppMessage.RequestedDraftFlush())
+    .keepPending(SaveNewChatDraft)
+    .send(newChatEdit('Second'))
+    .fail(SaveNewChatDraft, 'Unsaved')
+    .resolve(SaveNewChatDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: true })
+})
+
 test('a late New chat save failure does not settle a newer edit or cancel its save', () => {
   const story = Story.start(AppNoDeps, { selected: null })
     .keepPending('workspace')

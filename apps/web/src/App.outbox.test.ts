@@ -59,6 +59,16 @@ const paused = () =>
     .resolve(SaveDraft, Component.noop)
     .expectNone()
 
+test('desktop close confirms an online save without waiting for delivery', () => {
+  start()
+    .send(submit)
+    .keepPending(SaveDraft)
+    .send(AppMessage.RequestedDraftFlush())
+    .resolve(SaveDraft, Component.noop)
+    .emitted({ _tag: 'FlushedDrafts', saved: true })
+    .expectExact(SendThreadInput)
+})
+
 test('desktop close waits for an in-flight outbox write without requeuing or sending it', () => {
   const story = start()
     .loaded('workspace', offline)
