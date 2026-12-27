@@ -44,7 +44,7 @@ type TaskExecution = WorkerCancellation & {
 
 type WatchReason = 'Wake' | 'Tick'
 
-const concurrentWorkers = 32
+const concurrentDeliveries = 32
 
 type Watch = {
   readonly sequence: number
@@ -222,7 +222,7 @@ export const makeDelegatedTasks = <E>(
         const deliveries = yield* Effect.forEach(
           pending,
           ({ task, call }) => deliver(id, task, call, attempted),
-          { concurrency: concurrentWorkers },
+          { concurrency: concurrentDeliveries },
         )
 
         const settingUp = calls.flatMap((call, index) =>
@@ -268,7 +268,7 @@ export const makeDelegatedTasks = <E>(
             ? Effect.sync(() => taskFinished(coordinator, runId))
             : stops.stopClosedTask(worker, { coordinator, reason: 'Closed', task }, events),
         {
-          concurrency: concurrentWorkers,
+          concurrency: 'unbounded',
           discard: true,
         },
       )
@@ -301,7 +301,7 @@ export const makeDelegatedTasks = <E>(
       Effect.forEach(
         stops.due(reason === 'Tick'),
         ([worker, { coordinator }]) => stopPendingWorker(worker, coordinator, 'Retry'),
-        { concurrency: concurrentWorkers, discard: true },
+        { concurrency: 'unbounded', discard: true },
       )
 
     const stopClosedTasks = Effect.suspend(() =>

@@ -395,3 +395,44 @@ test('stops a paused run that recovery left once its closed task is scanned', ()
       queued: { task: taskInput('a'), failures: 1 },
     })
   }).pipe(Effect.runPromise))
+
+test('keeps stopping workers while earlier worktree snapshots are still held', () =>
+  run(
+    Effect.gen(function* () {
+      const workers = Array.from({ length: 33 }, (_, index) => ThreadId.make(`worker-${index}`))
+      const settling = new Set<ThreadId>()
+      const all = yield* Deferred.make<void>()
+
+      const stops = makeWorkerStops(
+        {
+          checkouts: {
+            settle: (_, worker) =>
+              Effect.suspend(() => {
+                settling.add(worker)
+
+                return settling.size === workers.length
+                  ? Effect.asVoid(Deferred.succeed(all, undefined))
+                  : Effect.never
+              }),
+          },
+          cancel: () => Effect.succeedNone,
+          withdrawInput: () => Effect.void,
+        },
+        () => Effect.succeed([]),
+      )
+
+      yield* Effect.forEach(
+        workers,
+        (worker) =>
+          stops.stopWorker(worker, {
+            coordinator: ThreadId.make('coordinator'),
+            reason: 'Recovery',
+          }),
+        { concurrency: 'unbounded', discard: true },
+      ).pipe(Effect.forkScoped)
+
+      yield* Deferred.await(all).pipe(Effect.timeoutOption('2 seconds'))
+
+      expect(workers.filter((worker) => !settling.has(worker))).toEqual([])
+    }),
+  ))
