@@ -32,6 +32,7 @@ const actions: ThreadRowActions<string> = {
   unarchivedThread: false,
   deletedThread: false,
   changedThreadMenu: () => 'Menu',
+  changedThreadSubmenu: (_, submenu, opened) => `${opened ? 'Open' : 'Close'} ${submenu}`,
   pickedThreadAction: (_, action) => action,
   editedThreadTitle: () => 'Edit',
   submittedThreadTitle: 'Submit',
@@ -56,7 +57,9 @@ const Row = Html.component({
         selected: null,
         selection: h.props.selection,
         sidebarNow: 300_000,
-        threadMenu: null,
+        threadMenu: h.props.thread.group
+          ? { id: h.props.thread.id, opening: 1, location: null, submenu: 'Group' }
+          : null,
         threadRename: null,
         threadActionFailure: null,
         pullRequestBadges: {},
@@ -70,7 +73,9 @@ const Row = Html.component({
 
 const open = HtmlLocator.role('button', { name: 'Notes' })
 const select = HtmlLocator.role('button', { name: 'Select Notes' })
+const complete = HtmlLocator.role('button', { name: 'Complete Notes' })
 const menu = 'thread-menu-notes'
+const groupMenu = 'thread-menu-notes-Group'
 
 test('gives every project row a second line with its state or last activity', () => {
   const detail = Locator.className('thread-detail')
@@ -122,9 +127,8 @@ test('allows snoozing a run and a quota pause but not a question, without offeri
   const scene = HtmlScene.start(Row, { thread: { ...thread, status: 'Running' }, selection: null })
     .childEmit(Menu, menu, snooze)
     .emitted('Snooze notes')
-    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Complete' }))
-
-  expect(scene.current.emitted).toEqual([])
+    .expect(complete)
+    .toBeDisabled()
 
   scene
     .props({ thread: quota, selection: null })
@@ -144,15 +148,19 @@ test('allows snoozing a run and a quota pause but not a question, without offeri
 test('offers the inverse action for the row and its automatic completion setting until archived', () => {
   const lifecycle = { state: 'Completed', at: 5, revision: 'done', never: true } as const
   const completed = { ...thread, lifecycle }
-  const reopen = MenuEvents.Picked({ value: 'Reopen' })
+  const reopen = HtmlLocator.role('button', { name: 'Reopen Notes' })
 
   const scene = HtmlScene.start(Row, { thread, selection: null })
+    .click(complete)
+    .emitted('Complete notes')
     .childEmit(Menu, menu, MenuEvents.Picked({ value: 'CompleteNext' }))
     .emitted('CompleteNext notes')
     .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Never' }))
     .emitted('Never notes')
     .props({ thread: completed, selection: null })
-    .childEmit(Menu, menu, reopen)
+    .expect(complete)
+    .toBeAbsent()
+    .click(reopen)
     .emitted('Reopen notes')
     .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Inherit' }))
     .emitted('Inherit notes')
@@ -162,9 +170,8 @@ test('offers the inverse action for the row and its automatic completion setting
 
   scene
     .props({ thread: { ...completed, archivedAt: 6 }, selection: null })
-    .childEmit(Menu, menu, reopen)
-
-  expect(scene.current.emitted).toEqual([])
+    .expect(reopen)
+    .toBeAbsent()
 
   scene
     .props({
@@ -226,9 +233,9 @@ test('offers removal only for a group member and no selection or grouping for an
 
   scene
     .props({ thread: { ...thread, group: { id: 'api', name: 'Release' } }, selection: null })
-    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Move' }))
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'Move' }))
     .emitted('Move notes')
-    .childEmit(Menu, menu, MenuEvents.Picked({ value: 'Remove' }))
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'Remove' }))
     .emitted('Remove notes')
     .props({ thread: { ...thread, archivedAt: 0 }, selection: null })
     .expect(select)

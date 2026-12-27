@@ -15,7 +15,12 @@ import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { GetThreadLocation, MarkThreadUnread, PinThread } from './workspace/thread-organization.ts'
+import {
+  CopyText,
+  GetThreadLocation,
+  MarkThreadUnread,
+  PinThread,
+} from './workspace/thread-organization.ts'
 
 const project = '/service'
 
@@ -85,6 +90,7 @@ const item = (name: string) => HtmlLocator.role('menuitem', { name })
 
 test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
   const pick = HtmlLocator.role('button', { name: 'Select Docs' })
+  const complete = HtmlLocator.role('button', { name: 'Complete Docs' })
 
   threadScene(workspace)(threadDetail(grouped))
     .expectMount(blankEditor)
@@ -97,13 +103,20 @@ test('disables grouping controls while the workspace reconnects and restores the
     .toHaveAttribute('aria-disabled', 'true')
     .expect(pick)
     .toBeDisabled()
+    .expect(complete)
+    .toBeDisabled()
+    .expect(complete)
+    .toHaveAttribute('title', 'Waiting for the connection')
     .loaded('workspace', workspace)
+    .expect(complete)
+    .toBeDisabled(false)
     .expect(item('New chat in group'))
     .toHaveAttribute('aria-disabled', false)
     .expect(pick)
     .toBeDisabled(false)
     .childEmit(Menu, 'thread-menu-server', opened)
     .resolve(GetThreadLocation, { path: '/service', branch: 'main' })
+    .childEmit(Menu, 'thread-menu-server-Group', opened)
     .expect(item('Remove from group'))
     .toHaveAttribute('aria-disabled', false)
     .loaded('workspace', { ...workspace, reconnecting: true })
@@ -326,6 +339,20 @@ test('uses the checked membership for bulk completion and replaces it for a grou
     )
 })
 
+test('copies the reference of a group and reports a refused clipboard', () => {
+  const scene = groupScene()
+    .childEmit(Menu, groupMenu, opened)
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'CopyReference' }))
+    .fail(issued(CopyText.make({ text: '[[group:release]]' })), 'Denied')
+
+  scene
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Could not copy to the clipboard.')
+    .click(button('Dismiss'))
+    .expect(HtmlLocator.role('alert'))
+    .toBeAbsent()
+})
+
 test('does not add new members or follow a captured group member into a hidden state', () => {
   const pick = AppMessage.PickedGroupAction({
     project,
@@ -422,9 +449,10 @@ test('reviews a completed-only group from a completed row without including anot
     .click(HtmlLocator.role('button', { name: /^Completed/u }))
     .childEmit(Menu, 'thread-menu-done', opened)
     .resolve(GetThreadLocation, { path: project, branch: 'main' })
+    .childEmit(Menu, 'thread-menu-done-Group', opened)
     .expect(HtmlLocator.role('menuitem', { name: 'Archive completed in group…' }))
     .toExist()
-    .childEmit(Menu, 'thread-menu-done', MenuEvents.Picked({ value: 'ArchiveCompleted' }))
+    .childEmit(Menu, 'thread-menu-done-Group', MenuEvents.Picked({ value: 'ArchiveCompleted' }))
     .expectExact()
     .click(button('Confirm archive (2)'))
     .expectExact(

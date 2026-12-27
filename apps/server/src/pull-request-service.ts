@@ -97,7 +97,11 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
     const published = <A, E>(compose: Effect.Effect<A, E>) =>
       Stream.unwrap(Effect.flatMap(sync.audience.subscribe(), (inbox) => follow(inbox, compose)))
 
-    const environment = (id: ThreadId, watch: Effect.Success<ReturnType<typeof session>>) =>
+    const environment = (
+      id: ThreadId,
+      watch: Effect.Success<ReturnType<typeof session>>,
+      watchDiff: boolean,
+    ) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {
         const checkout = sync.checkouts.find(id)
 
@@ -107,7 +111,7 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
 
         const shown = checkout.coordinator === null ? shownPullRequests(checkout, sync.store) : []
 
-        const { changes, restack } = watch.view()
+        const { changes, restack, diffRevision, cwd } = watch.view(watchDiff)
         const checkouts = sync.checkouts.list()
 
         return Effect.succeed({
@@ -117,6 +121,8 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
           branch: checkout.branch,
           repository: checkout.head?.repository ?? null,
           changes: unlandedChanges(changes, shown),
+          diffRevision:
+            watchDiff && shown.length === 0 && cwd === checkout.cwd ? diffRevision : null,
           pullRequests: shown.map(({ source, current, pullRequest }, index) => ({
             source,
             current,
@@ -163,7 +169,7 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
           !links.some((link) => sync.reads.merges.has(pullRequestKey(link)))
         )
       },
-      watch: (id) =>
+      watch: (id, watchDiff = false) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const inbox = yield* sync.audience.subscribe(id)
@@ -172,9 +178,9 @@ const makePullRequests = (database: string, activity: ExecutionActivity) =>
 
             const watch = yield* session(id)
 
-            yield* watch.listen(() => inbox.wake('Interactive'))
+            yield* watch.listen(() => inbox.wake('Interactive'), watchDiff)
 
-            return yield* follow(inbox, environment(id, watch))
+            return yield* follow(inbox, environment(id, watch, watchDiff))
           }),
         ),
       ...actions,

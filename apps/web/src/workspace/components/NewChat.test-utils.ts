@@ -1,6 +1,11 @@
 import type { NewChat, ProjectCheckout } from '@harness/contracts/workspace-rpc'
 
 import { noModelPreferences } from '../../settings/model-preferences.ts'
+import type { MessageDraft } from '../message-draft.ts'
+import { editScope } from '../new-chat-checkout.ts'
+import { blankNewChatDraft } from '../new-chat-draft.ts'
+import type { NewChatDraft } from '../new-chat-draft.ts'
+import { ChipEditor } from './ChipEditor.ts'
 
 export const newChatProps = {
   project: null,
@@ -52,3 +57,18 @@ export const atlasCheckout: ProjectCheckout = {
   branches: ['main', 'release'],
   worktrees: [],
 }
+
+const fixtureDraft = { ...blankNewChatDraft, project: '/fixture', newWorktree: true }
+
+export const newChatEditor = (
+  value: MessageDraft,
+  target: NewChatDraft = fixtureDraft,
+  acceptsImages = false,
+) =>
+  ChipEditor({
+    value,
+    readOnly: false,
+    acceptsImages,
+    historyScope: editScope(target.project ?? undefined, target),
+    autofocus: true,
+  })

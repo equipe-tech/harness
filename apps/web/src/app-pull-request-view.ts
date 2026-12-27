@@ -9,6 +9,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { pullRequestActions, pullRequestView } from './app-environment.ts'
 import { failedQuery, pageView } from './app-pull-request-page-view.ts'
 import type { PageQueries, PageScope } from './app-pull-request-page-view.ts'
+import { selectionMatches } from './app-pull-request-queries.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -27,7 +28,13 @@ import { listsPullRequests, pullRequestCount } from './workspace/pull-request-li
 import type { PageActions, PageView } from './workspace/pull-request-page-view.ts'
 import { lineSlot, viewedSlot } from './workspace/pull-request-page.ts'
 import type { ShownPullRequest } from './workspace/pull-request-page.ts'
-import { environmentOf, pullRequestKey, shownPullRequest } from './workspace/pull-request-state.ts'
+import {
+  environmentOf,
+  pullRequestKey,
+  pullRequestNotice,
+  shownPullRequest,
+} from './workspace/pull-request-state.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 
 const newInputId = () => InputId.make(crypto.randomUUID())
 
@@ -77,6 +84,15 @@ const warning = (h: H, text: string) =>
 
 const progress = (h: H, text: string) => h.p.class('environment-note page-missing').children(text)
 
+const dockStatus = (h: H, { thread: { id }, state }: PageScope) => {
+  const notice = pullRequestNotice(state.pullRequests, id, state.drafts[id] ?? blankDraft)
+
+  return h.div
+    .key('notice')
+    .attr('role', 'status')
+    .children(notice && h.p.class('environment-note page-footer').children(notice))
+}
+
 const reviewedDiff = (id: ThreadId, { key, target, linked }: PageView) => ({
   key,
   url: linked.pullRequest.url,
@@ -100,7 +116,7 @@ const diffSubject = (id: ThreadId, view: PageView | undefined) =>
 
 const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boolean) => {
   const { thread, workspace, state, queries, wide } = scope
-  const { files } = queries
+  const files = shown ? queries.diffFiles : queries.checkoutFiles
   const { id } = thread
 
   if (failedQuery(files)) {
@@ -116,6 +132,8 @@ const diffBody = (h: H, scope: PageScope, view: PageView | undefined, shown: boo
     {
       id,
       files: files.value,
+      refreshing: files.waiting,
+      staleSelection: !selectionMatches(state, id, queries, shown),
       page: state.pullRequests.page,
       wide,
       split: wide && state.workerPanel.splitDiff,
@@ -281,6 +299,9 @@ export const pullRequestTabs = (
     ...tabFacts(view, shown, scope),
     opened: (next) => AppMessage.OpenedPullRequestView({ view: next }),
     bar: view && !listing ? barOf(h, view, changes, actions) : undefined,
-    body: () => (changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody()),
+    body: () => [
+      changes ? diffBody(h, scope, view, shown !== undefined) : pullsBody(),
+      (changes || (!listing && !view)) && dockStatus(h, scope),
+    ],
   }
 }

@@ -2,6 +2,7 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { LinkedPullRequest, ThreadEnvironment } from '@harness/contracts/pull-request'
 import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { HtmlCommand } from 'effect/ui/html'
 
@@ -50,10 +51,16 @@ const writable = ($: Update, id: ThreadId) =>
   selectedId($.queries.workspace, $.model, $.props.selected) === id &&
   !archivedThread($, id)
 
-const appended = (draft: ThreadDraft, prompt: string) => {
+const withRequest = (draft: ThreadDraft, prompt: string): ThreadDraft => {
   const { text } = draft.message
 
-  return text.trim() === '' ? prompt : `${text.replace(/\n+$/u, '')}\n\n${prompt}`
+  if (text.includes(prompt)) {
+    return draft
+  }
+
+  const appended = text.trim() === '' ? prompt : `${text.replace(/\n+$/u, '')}\n\n${prompt}`
+
+  return { ...draft, message: { ...draft.message, text: appended }, recall: null }
 }
 
 const focusLater = (id: ThreadId) =>
@@ -68,8 +75,24 @@ const shownComposer = ($: Update) => {
   })
 }
 
-const noticed = ($: Update, id: ThreadId, text: string) =>
-  $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, menu: null, notice: { id, text } }) })
+const agentFeedback = (
+  $: Update,
+  id: ThreadId,
+  result: { inputId: InputId } | { text: string },
+) => {
+  const selected = selectedId($.queries.workspace, $.model, $.props.selected) === id
+
+  return $.evolve({
+    pullRequests: (panel) => ({
+      ...panel,
+      ...(selected && { menu: null, notice: 'text' in result ? { id, text: result.text } : null }),
+      deliveries:
+        'inputId' in result
+          ? { ...panel.deliveries, [id]: { inputId: result.inputId, confirmed: false } }
+          : Record.remove(panel.deliveries, id),
+    }),
+  })
+}
 
 const refusal = (draft: ThreadDraft) => {
   if (draft.sending) {
@@ -83,12 +106,12 @@ const refusal = (draft: ThreadDraft) => {
 
 const revealedComposer = (id: ThreadId) => ($: Update) => shownComposer($).run(focusLater(id))
 
-export const delivered = (
+export const preparedDelivery = (
   $: Update,
   id: ThreadId,
   prompt: string,
   newInputId: InputId,
-  accepted: (next: Update) => ReturnType<typeof shownComposer> = revealedComposer(id),
+  kind: 'Action' | 'Line',
 ) => {
   const draft = $.model.drafts[id] ?? blankDraft
 
@@ -97,37 +120,61 @@ export const delivered = (
     selected: id,
   })
 
-  if (repeats(pendingMessage(draft, detail)?.text, prompt)) {
-    return $.model
+  const pending = pendingMessage(draft, detail)?.text
+
+  if (kind === 'Line' ? pending?.includes(prompt) : repeats(pending, prompt)) {
+    return { error: null }
+  }
+
+  const written = withRequest(draft, prompt)
+
+  if (written.message.text.length > threadInputLength) {
+    return {
+      error:
+        prompt.length > threadInputLength
+          ? 'This comment is too long to send to the agent. Shorten it and try again.'
+          : 'The message draft is too long to add this request.',
+    }
   }
 
   const refused = refusal(draft)
 
   if (refused !== undefined) {
-    return noticed($, id, refused)
+    return { error: refused, busy: true }
   }
 
   const direct = detail !== undefined && submitsDirectly($, detail, draft)
-  const text = appended(draft, prompt)
 
-  if (!direct && text.length > threadInputLength) {
-    return noticed($, id, 'The message draft is too long to add this request.')
+  return {
+    send: (afterWrite: (next: Update) => ReturnType<typeof shownComposer>) =>
+      $.combine(
+        ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
+        changedDraft($.model, id),
+        ($) =>
+          direct
+            ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
+            : $.model,
+        ($) =>
+          agentFeedback(
+            $,
+            id,
+            $.model.drafts[id]?.sending
+              ? { inputId: newInputId }
+              : { text: 'Added to the message draft.' },
+          ),
+        afterWrite,
+      ),
+  }
+}
+
+export const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: InputId) => {
+  const delivery = preparedDelivery($, id, prompt, newInputId, 'Action')
+
+  if (delivery.send === undefined) {
+    return delivery.error === null ? $.model : agentFeedback($, id, { text: delivery.error })
   }
 
-  const written = draft.message.text.includes(prompt)
-    ? draft
-    : { ...draft, message: { ...draft.message, text }, recall: null }
-
-  return $.combine(
-    ($) => noticed($, id, direct ? 'Sent to the agent.' : 'Added to the message draft.'),
-    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
-    changedDraft($.model, id),
-    ($) =>
-      direct
-        ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
-        : $.model,
-    accepted,
-  )
+  return delivery.send(revealedComposer(id))
 }
 
 const targetsCheckout = (

@@ -19,8 +19,13 @@ export const ThreadAction = Schema.Literals([
 
 export type ThreadAction = typeof ThreadAction.Type
 
+export const ThreadSubmenu = Schema.Literals(['Copy', 'Group'])
+
+export type ThreadSubmenu = typeof ThreadSubmenu.Type
+
 export const ThreadMenu = Schema.Struct({
   id: ThreadId,
+  submenu: Schema.optionalKey(ThreadSubmenu),
   opening: Schema.Natural,
   location: Schema.NullOr(ThreadLocation),
 })

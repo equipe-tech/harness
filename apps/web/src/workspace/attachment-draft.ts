@@ -5,7 +5,7 @@ import {
   ImageMediaType,
   InputAttachment,
 } from '@harness/contracts/input-attachment'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Array, Equivalence, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
@@ -33,8 +33,12 @@ export const DraftImage = UiSchema.TaggedEnum({
 
 export type DraftImage = typeof DraftImage.Type
 
-const noRoom = Schema.Literal('ImageNameTooLong')
+const noRoom = Schema.Literals(['ImageNameTooLong', 'TextTooLong'])
 const FileRejection = Schema.Union([AttachmentRejection, noRoom])
+
+const lengthLimit = threadInputLength.toLocaleString('en-US')
+
+export const lengthNotice = `Messages are limited to ${lengthLimit} characters. Text beyond that is not added.`
 
 export type FileRejection = typeof FileRejection.Type
 
@@ -61,12 +65,20 @@ export const attachmentFailureCopy: Record<AttachmentRejection, string> = {
 
 type UploadError = Reason | FileRejection
 
-const uploadFailureCopy = (reason: UploadError) =>
-  reason === 'ImageNameTooLong'
-    ? 'An image name did not fit. Shorten the message or use the attachment picker.'
-    : Schema.is(AttachmentRejection)(reason)
-      ? attachmentFailureCopy[reason]
-      : 'Could not upload the images. Select them again to retry.'
+const roomCopy = {
+  ImageNameTooLong: 'An image name did not fit. Shorten the message or use the attachment picker.',
+  TextTooLong: lengthNotice,
+}
+
+const uploadFailureCopy = (reason: UploadError) => {
+  if (Schema.is(noRoom)(reason)) {
+    return roomCopy[reason]
+  }
+
+  return Schema.is(AttachmentRejection)(reason)
+    ? attachmentFailureCopy[reason]
+    : 'Could not upload the images. Select them again to retry.'
+}
 
 export const uploadFailureText = (reasons: ReadonlyArray<UploadError>) =>
   reasons.length === 0 ? undefined : Array.dedupe(reasons.map(uploadFailureCopy)).join(' ')

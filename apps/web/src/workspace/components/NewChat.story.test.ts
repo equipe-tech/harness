@@ -8,9 +8,10 @@ import { Story } from 'effect/ui/testing'
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
 import { ImageKey } from '../attachment-draft.ts'
 import { ChipTarget } from '../message-draft.ts'
+import { NewChatEvents } from '../new-chat-definition.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
-import { CreateThread, NewChatEvents, NewChatNoDeps } from './NewChat.ts'
+import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 import { UploadImage } from './UploadImage.ts'
 
 const startedChat = (loaded: ProjectCheckout = fixtureCheckout) =>
@@ -335,6 +336,31 @@ test('turns file chips into plain text when the project or the checkout changes'
   ])
 })
 
+test('keeps a thread and a group mention across checkouts but not across projects', () => {
+  const message = {
+    text: '@Plan and @Shipping',
+    mentions: [
+      { start: 0, end: 5, target: ChipTarget.Thread({ thread: ThreadId.make('plan') }) },
+      { start: 10, end: 19, target: ChipTarget.Group({ group: 'ship' }) },
+    ],
+  }
+
+  const story = Story.start(NewChatNoDeps, newChatProps)
+    .loaded('newChat', {
+      ...fixtureChoices,
+      projects: [...fixtureChoices.projects, { name: 'other', path: '/other' }],
+    })
+    .loaded('checkout', fixtureCheckout)
+    .send(NewChatMessage.EditedDraft({ message, caret: null }))
+    .send(NewChatMessage.PickedCheckout({ value: 'worktree:new' }))
+
+  expect(story.model.message).toEqual(message)
+
+  story.send(NewChatMessage.PickedProject({ value: 'project:/other' }))
+
+  expect(story.model.message).toEqual({ text: '@Plan and @Shipping', mentions: [] })
+})
+
 test('creates the chat with a fresh input ID after only the branch changes', () => {
   const story = startedChat({
     ...fixtureCheckout,
@@ -355,4 +381,25 @@ test('creates the chat with a fresh input ID after only the branch changes', () 
     { inputId: 'first', checkout: { _tag: 'Branch', branch: 'audit' } },
     { inputId: 'second', checkout: { _tag: 'Branch', branch: 'fix' } },
   ])
+})
+
+test('turns a file chip into text that refers to nothing when the project or checkout changes', () => {
+  const label = '@docs/[[group:ship]].md'
+
+  const message = {
+    text: `Read ${label} and [[group:own]]`,
+    mentions: [{ start: 5, end: 28, target: ChipTarget.File({ path: 'docs/[[group:ship]].md' }) }],
+  }
+
+  const moved = (pick: typeof NewChatMessage.Type) =>
+    startedChat({ ...fixtureCheckout, branches: ['main'] })
+      .send(NewChatMessage.EditedDraft({ message, caret: null }))
+      .send(pick).model.message
+
+  const text = { text: 'Read @docs/[group:ship]].md and [[group:own]]', mentions: [] }
+
+  expect([
+    moved(NewChatMessage.PickedCheckout({ value: 'worktree:new' })),
+    moved(NewChatMessage.PickedCheckout({ value: 'branch:main' })),
+  ]).toEqual([text, text])
 })

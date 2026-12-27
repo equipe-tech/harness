@@ -6,7 +6,7 @@ import {
   spacer,
 } from './chip-field-layout.ts'
 import type { Piece } from './chip-field-layout.ts'
-import type { Chip, ChipText, Selection } from './chip-text.ts'
+import type { Chip, ChipText, Selection, TextRange } from './chip-text.ts'
 
 export type ChipNodes<T> = {
   readonly make: (target: T, label: string) => HTMLElement
@@ -17,7 +17,7 @@ type FieldSurface<T> = {
   readonly paint: (value: ChipText<T>) => void
   readonly place: (selection: Selection, reveal?: boolean) => void
   readonly mark: (selection: Selection) => void
-  readonly offsetOf: (container: Node | null, offset: number) => number | undefined
+  readonly targetRange: (event: InputEvent) => TextRange | undefined
   readonly offsetAt: (x: number, y: number) => number | undefined
   readonly readSelection: () => Selection | undefined
   readonly read: () => ChipText<T>
@@ -224,6 +224,16 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     return piece === undefined ? length : offsetInText(piece, container === child ? offset : 1)
   }
 
+  const targetRange = (event: InputEvent) => {
+    const [range] = event.getTargetRanges()
+    const start = range && offsetOf(range.startContainer, range.startOffset)
+    const end = range && offsetOf(range.endContainer, range.endOffset)
+
+    return start === undefined || end === undefined || start === end
+      ? undefined
+      : { start: Math.min(start, end), end: Math.max(start, end) }
+  }
+
   const readSelection = () => {
     const selected = document.getSelection()
 
@@ -297,7 +307,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
     paint,
     place,
     mark,
-    offsetOf,
+    targetRange,
     offsetAt,
     readSelection,
     read,

@@ -1,12 +1,16 @@
 import { inaccessible } from '@harness/agent-loop/thread-store'
 import type { LogAccess, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { FileOperations, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import type { RunId } from '@harness/contracts/ids'
 import { threadReferenceId } from '@harness/contracts/mention'
 import { Context, Effect, Schema } from 'effect'
 
 export const referenceId = Schema.StringFromUriComponent.pipe(Schema.decodeTo(ThreadId))
+
+const groupId = Schema.StringFromUriComponent.pipe(Schema.decodeTo(ThreadGroup.fields.id))
+const encodeGroup = Schema.encodeSync(groupId)
 
 const Cursor = Schema.Struct({ at: Schema.Natural, thread: referenceId })
 
@@ -20,7 +24,11 @@ export class ThreadReferences extends Context.Service<
       caller: ThreadId,
       limit: number,
       before?: typeof Cursor.Type,
-    ) => Effect.Effect<ReadonlyArray<Session>, ToolFailure>
+      scope?: { readonly group: string; readonly run: RunId },
+    ) => Effect.Effect<
+      { readonly members: ReadonlyArray<Session>; readonly access: LogAccess },
+      ToolFailure
+    >
   }
 >()('@harness/tools/ThreadReferences') {}
 
@@ -57,17 +65,19 @@ export const filters = {
 
 export const Sessions = Schema.Struct({
   ...filters,
+  group: Schema.optionalKey(groupId),
   before: Schema.optionalKey(Cursor),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 6 }))),
 }).annotate({
   description:
-    'When sharing is enabled, list recent threads in this project. With filters, return matching excerpts per thread. Follow next even on empty pages. Use log.thread to open a result.',
+    'List shared project threads or current members of a referenced group. Filters return excerpts. Follow next even on empty pages. Open with log.thread.',
 })
 
 export const recallSessions = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   references: ThreadReferences['Service'] | undefined,
   caller: ThreadId,
+  run: RunId,
   request: typeof Sessions.Type,
   files: FileOperations,
 ) {
@@ -75,12 +85,18 @@ export const recallSessions = Effect.fnUntraced(function* (
     return yield* inaccessible()
   }
 
-  const { limit = 5, before, ...query } = request
-  const list = yield* references.list(caller, limit + 1, before)
-  const page = list.slice(0, limit)
+  const { limit = 5, before, group, ...query } = request
+
+  const { members, access } = yield* references.list(
+    caller,
+    limit + 1,
+    before,
+    group ? { group, run } : undefined,
+  )
+
+  const page = members.slice(0, limit)
   const last = page.at(-1)
   const filtered = Object.keys(query).length > 0
-  const access = references.access(caller)
 
   const results = yield* Effect.forEach(
     page,
@@ -121,9 +137,13 @@ export const recallSessions = Effect.fnUntraced(function* (
   return JSON.stringify({
     sessions: results.flat(),
     ...(last &&
-      list.length > limit && {
+      members.length > limit && {
         next: {
-          sessions: { ...request, before: { at: last.at, thread: threadReferenceId(last.thread) } },
+          sessions: {
+            ...request,
+            ...(group && { group: encodeGroup(group) }),
+            before: { at: last.at, thread: threadReferenceId(last.thread) },
+          },
         },
       }),
   })

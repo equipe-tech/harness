@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from '../../app-scene.test-utils.ts'
-import { threadTitleBar } from './ThreadTitleBar.ts'
+import { threadUsage } from './ThreadUsage.ts'
 
 const Header = Html.component({
   name: 'UsageHeader',
@@ -18,10 +18,7 @@ const Header = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $.model,
-  view: (h) =>
-    h.header.children(
-      threadTitleBar(h, { title: h.props.title, detail: h.props, summary: undefined }),
-    ),
+  view: (h) => h.header.children(threadUsage(h, h.props)),
 })
 
 const saved = threadDetail({
@@ -48,6 +45,21 @@ test('opens saved run usage from the title bar without context or quota meters',
     yield* play.expect(Locator.text('Context')).toBeAbsent()
 
     yield* play.expect(Locator.text('Quota')).toBeAbsent()
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+})
+
+test('opens the quota period and reset when quota is the only reading', async () => {
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Header, {
+      ...saved,
+      meters: {
+        quota: { window: 'seven_day', usedPercent: 61, observedAt: 1, resetsAt: 4_102_444_800_000 },
+      },
+    })
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Usage' }))
+
+    yield* play.expect(Locator.text('61% used')).toExist()
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 

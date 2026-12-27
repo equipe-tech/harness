@@ -1,3 +1,4 @@
+import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { SkillSource } from '@harness/contracts/mention'
 import { ProviderName } from '@harness/contracts/provider-account'
@@ -5,12 +6,15 @@ import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 
-import { PickedImage } from './attachment-draft.ts'
+import { lengthNotice, PickedImage } from './attachment-draft.ts'
+import { withoutTargets } from './demoted-chips.ts'
 
 export const ChipTarget = UiSchema.TaggedEnum({
   Image: PickedImage.fields,
   File: { path: Schema.NonEmptyString },
   Worker: { thread: ThreadId, provider: ProviderName },
+  Thread: { thread: ThreadId },
+  Group: { group: ThreadGroup.fields.id },
   Skill: { name: Schema.NonEmptyString, source: SkillSource },
 })
 
@@ -31,11 +35,16 @@ export type MessageDraft = typeof MessageDraft.Type
 
 export const emptyMessage: MessageDraft = { text: '', mentions: [] }
 
+const isFile = ChipTarget.is('File')
+
+const isProjectScoped = ChipTarget.isAnyOf(['File', 'Thread', 'Group'])
+
+export const withoutFileChips = (message: MessageDraft) => withoutTargets(message, isFile)
+
+export const withoutProjectChips = (message: MessageDraft) =>
+  withoutTargets(message, isProjectScoped)
+
 export const sameMessage = Schema.toEquivalence(MessageDraft)
-
-const lengthLimit = threadInputLength.toLocaleString('en-US')
-
-const lengthNotice = `Messages are limited to ${lengthLimit} characters. Text beyond that is not added.`
 
 export const withLengthNotice = (notice: string | undefined, { text }: MessageDraft) => {
   if (text.length < threadInputLength) {

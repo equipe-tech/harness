@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test'
 
 import { contextMessages, withMemoryNotes } from '@harness/agent-loop/thread-projections'
 import type { ModelContext } from '@harness/agent-loop/thread-projections'
-import { ToolCallId } from '@harness/contracts/ids'
+import { RunId, ToolCallId } from '@harness/contracts/ids'
 import { Option } from 'effect'
 
 import { imageAttachment } from '../../agent-loop/src/attachment.fixture.ts'
 import { appendContext } from '../../agent-loop/src/context-prefix.ts'
+import { projectRequestInput } from '../../agent-loop/src/request-attachments.ts'
 import { request } from './provider-codex.fixture.ts'
 import { responsesRequest } from './responses-request.ts'
 
@@ -16,12 +17,12 @@ const context = (tail: ModelContext['tail']): ModelContext => ({
   tail,
 })
 
-const note = (text: string) =>
+const note = (text: string, runId = request.runId) =>
   context([
     {
       _tag: 'Message',
       sequence: 2,
-      runId: request.runId,
+      runId,
       message: { _tag: 'RunNote', text },
     },
   ])
@@ -147,4 +148,41 @@ test('image data comes from the current request even when the same messages are 
       content: [{ type: 'input_image', image_url: 'data:image/png;base64,Yg==', detail: 'auto' }],
     },
   ])
+})
+
+test('reuses the prepared prefix with group references when the next run starts', () => {
+  const earlier = context([
+    {
+      _tag: 'Message',
+      sequence: 1,
+      runId: request.runId,
+      message: {
+        _tag: 'UserMessage',
+        text: '@Team',
+        mentions: [{ start: 0, end: 5, target: { _tag: 'Group', group: 'team' } }],
+        attachments: [],
+      },
+    },
+  ])
+
+  const send = (text: string, runId: RunId) => {
+    const projected = projectRequestInput(appendContext(earlier, note(text, runId)), {
+      imageInput: false,
+    })
+
+    return responsesRequest({ ...request, runId, messages: contextMessages(projected) }, () => '')
+      .body
+  }
+
+  const first = send('first', request.runId)
+  const next = send('next', RunId.make('later'))
+
+  expect(next.prompt_cache_key).toBe(first.prompt_cache_key)
+
+  expect(next.input[1]).toBe(first.input[1])
+
+  expect(next.input[1]).toMatchObject({
+    role: 'user',
+    content: expect.stringContaining('tools.recall({sessions:{group:"ID"}})'),
+  })
 })

@@ -148,11 +148,15 @@ Archiving a clean worktree can remove an unused automatic branch. Reopening the 
 
 Each naming request sends up to 4,096 characters of the initial text to the selected provider, without attachments or tools. Changing these settings does not rename existing threads or branches.
 
-### Refer to another thread
+### Refer to another thread or a group
 
-Open the source thread's menu and choose **Copy thread reference**. Paste the reference into a message in another thread in the same project. For example, ask `Compare this order with the quantity I confirmed in [[thread:ID]]`, using the reference you copied.
+Type `@` and part of a name in the composer to pick a thread or a group of the same project.
 
-This grants the running agent access through recall to the other thread's accepted user messages and answers. The reference works across worktrees in that project. Paste it again to authorize another run. Retrieved text may remain in the receiving thread and be sent to its provider.
+To copy a reference instead, open the source thread's menu and choose **Copy thread reference**. Paste the reference into a message in another thread in the same project. For example, ask `Compare this order with the quantity I confirmed in [[thread:ID]]`, using the reference you copied.
+
+For a group, choose **Copy group reference** in the group menu. A pasted reference becomes a chip when the composer knows the thread or group.
+
+This grants the running agent access through recall to the accepted user messages and answers of the other thread. For a group, it covers the other coordinator threads of the same project that are in the group at that moment, without archived threads or workers. The reference works across worktrees in that project. Paste it again to authorize another run. Retrieved text may remain in the receiving thread and be sent to its provider.
 
 ## Everyday commands
 

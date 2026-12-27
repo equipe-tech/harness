@@ -319,7 +319,7 @@ test('reads referenced user decisions from another worktree only for the request
     },
   ])
 
-  expect(result.historical).toMatchObject({ _tag: 'UserMessage', text: instruction })
+  expect(result.steps[0]).toEqual(result.historical)
 })
 
 test('clips a target before an emoji instead of keeping half of it', () => {

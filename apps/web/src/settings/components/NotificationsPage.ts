@@ -33,6 +33,7 @@ const NotificationsPageMessage = UiSchema.TaggedEnum({
   ChangedAccess: { access: NotificationAccess },
   ToggledInAppNotifications: { checked: Schema.Boolean },
   ToggledSystemNotifications: { checked: Schema.Boolean },
+  ToggledAttentionOnly: { checked: Schema.Boolean },
   ReceivedAccess: { access: NotificationAccess },
   ChangedContentMenu: { open: Schema.Boolean },
   PickedContent: { notificationContent: NotificationContent },
@@ -131,6 +132,12 @@ const NotificationsPageNoDeps = Html.component({
             ),
           )
     },
+    ToggledAttentionOnly: ($, { checked }) =>
+      $.emit(
+        NotificationsPageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, attentionOnly: checked },
+        }),
+      ),
     ReceivedAccess: ($, { access }) =>
       access === 'Granted'
         ? $.evolve({ access }).emit(
@@ -221,6 +228,14 @@ const NotificationsPageNoDeps = Html.component({
             }),
           ),
         ),
+        switchRow(h, {
+          id: 'attention-only',
+          title: 'Only when a thread needs attention',
+          detail:
+            'Skip notifications and sounds for successful runs. Keep alerts for questions, failures and usage pauses.',
+          checked: preferences.attentionOnly,
+          toggled: (checked) => NotificationsPageMessage.ToggledAttentionOnly({ checked }),
+        }),
       ),
       h.div.class('settings-rows').children(
         settingsSelectRow(h, 'System notification content', ContentSelect, {

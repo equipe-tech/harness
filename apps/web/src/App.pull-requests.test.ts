@@ -8,13 +8,18 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
-import { Dialog, DialogEvents } from 'effect/ui/kit'
+import { Dialog, DialogEvents, Menu } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
 
 import { escapeMessage } from './app-escape.ts'
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import {
+  blankEditor,
+  sent as sentInput,
+  threadDetail,
+  threadScene,
+} from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
@@ -33,6 +38,7 @@ import {
 import { badge, commit, environment, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
+import { CopyText } from './workspace/thread-organization.ts'
 
 const id = ThreadId.make('alpha')
 const other = ThreadId.make('beta')
@@ -532,6 +538,7 @@ test('appends an agent request once to a draft with text instead of sending it',
   const draft = view.model.drafts[id]
 
   expect(draft?.sending).toBe(false)
+  expect(view.model.pullRequests.notice).toEqual({ id, text: 'Added to the message draft.' })
   expect(draft?.message.text).toStartWith('Also mind\n\nFix the failing checks')
   expect(draft?.message.text.match(/Fix the failing checks/gu)).toHaveLength(1)
 })
@@ -771,7 +778,11 @@ test('leaves a message that waits for the connection untouched', () => {
     .send(asked('Checks'))
 
   expect(view.model.drafts[id]?.message.text).toBe('Later')
-  expect(view.model.pullRequests.notice?.text).toStartWith('A message is still waiting')
+
+  expect(view.model.pullRequests.notice).toEqual({
+    id,
+    text: expect.stringMatching(/^A message is still waiting/u),
+  })
 })
 
 const linkOpened = () => {
@@ -859,17 +870,127 @@ test('reports a late link of a cancelled submission without closing the next one
   expect(view.model.pullRequests.notice).toEqual({ id, text: 'Pull request linked.' })
 })
 
-const primaryButton = HtmlLocator.role('button', { name: 'Fix checks' })
+const primaryButton = Locator.inside(section, HtmlLocator.role('button', { name: 'Fix checks' }))
+const agentNotice = Locator.inside(section, HtmlLocator.role('status'))
 
-test('shows a sent agent request as pending', () => {
+const fixingChecks = () =>
   opened()
     .subscription(environmentKey, received(failing))
     .mounted(ReturnFocus)
-    .expect(Locator.inside(section, primaryButton))
+    .expect(primaryButton)
     .toBeDisabled(false)
-    .click(Locator.inside(section, primaryButton))
-    .expect(Locator.inside(section, primaryButton))
+    .click(primaryButton)
+    .expect(primaryButton)
     .toBeDisabled()
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .resolve(FocusComposer, Component.noop)
+    .expectExact(SaveDraft)
+
+test('reports a check request as sent only after the matching receipt', () => {
+  const view = fixingChecks()
+    .expect(agentNotice)
+    .toHaveText('Sending to the agent…')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+    .expect(agentNotice)
+    .toHaveText('Sending to the agent…')
+
+  view
+    .resolve(SendThreadInput, sentInput(view).inputId)
+    .expect(agentNotice)
+    .toHaveText('Sent to the agent.')
+    .expect(primaryButton)
+    .toBeDisabled()
+})
+
+test('keeps link feedback and confirms the check request that was sending during the copy', () => {
+  const view = fixingChecks().resolve(SaveDraft, Component.noop)
+  const { inputId } = sentInput(view)
+
+  view
+    .keepPending(SendThreadInput)
+    .childEmit(Menu, 'pull-request-menu-acme/app#236', { _tag: 'Picked', value: 'copy' })
+    .resolve(CopyText, Component.noop)
+    .expect(agentNotice)
+    .toHaveText('Link copied. Sending to the agent…')
+    .resolve(SendThreadInput, inputId)
+    .expect(agentNotice)
+    .toHaveText('Link copied. Sent to the agent.')
+})
+
+test('does not repeat an earlier confirmation for a different request refused before the echo', () => {
+  const view = fixingChecks().resolve(SaveDraft, Component.noop)
+
+  view
+    .resolve(SendThreadInput, sentInput(view).inputId)
+    .resolve(SaveDraft, Component.noop)
+    .subscription(
+      environmentKey,
+      received(environment({ pullRequests: [linked({ merge: 'Conflict' })] })),
+    )
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Resolve conflicts' })))
+    .expectNone()
+    .expect(agentNotice)
+    .toHaveText('A message is still waiting to be delivered. Try again after it is sent.')
+})
+
+test('keeps an unsaved check request editable without reporting delivery', () => {
+  const view = fixingChecks()
+    .fail(SaveDraft, 'Unsaved')
+    .expectNone()
+    .expect(agentNotice)
+    .toHaveText('Could not confirm delivery.')
+    .expect(primaryButton)
+    .toBeDisabled(false)
+    .subscription('draft-save', AppMessage.ElapsedDraftSaveDelay())
+    .expectExact(SaveDraft)
+
+  expect(view.pending[0]?.command.args).toMatchObject({
+    thread: id,
+    message: { text: expect.stringContaining('Fix the failing checks of pull request #236') },
+  })
+})
+
+test('leaves a check request pending when the server returns another input ID', () => {
+  const view = fixingChecks().resolve(SaveDraft, Component.noop)
+  const input = sentInput(view)
+
+  view
+    .resolve(SendThreadInput, InputId.make('unrelated'))
+    .expectNone()
+    .expect(agentNotice)
+    .toHaveText('Waiting for delivery.')
+    .expect(primaryButton)
+    .toBeDisabled()
+    .click(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .expectExact(SendThreadInput)
+    .expect(agentNotice)
+    .toHaveText('Sending to the agent…')
+
+  expect(sentInput(view)).toEqual(input)
+
+  view.resolve(SendThreadInput, input.inputId).expect(agentNotice).toHaveText('Sent to the agent.')
+})
+
+test('a replacement message cannot confirm a rejected check request', () => {
+  const view = fixingChecks()
+    .resolve(SaveDraft, Component.noop)
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'InvalidInput' }))
+    .resolve(SaveDraft, Component.noop)
+    .expect(agentNotice)
+    .toHaveText('Could not confirm delivery.')
+    .mounted(ChipEditor, {
+      _tag: 'Edited',
+      message: { text: 'Check the dates instead', mentions: [] },
+      caret: null,
+    })
+    .keydown(HtmlLocator.role('textbox', { name: 'Message draft' }), 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
+
+  expect(sentInput(view).text).toBe('Check the dates instead')
+
+  view.resolve(SendThreadInput, sentInput(view).inputId).expect(agentNotice).toHaveText('')
 })
 
 test.each([

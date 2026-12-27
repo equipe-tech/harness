@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ThreadEnvironment } from '@harness/contracts/pull-request'
 import { AsyncResult } from 'effect/reactivity'
 
+import type { PageQueries } from './app-pull-request-page-view.ts'
 import type { WorkspaceResult } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
 import { coversThread } from './workspace/inbox.ts'
@@ -41,30 +41,73 @@ export const detailArgs = (scope: Scope, selected: ThreadId | undefined) => {
   )
 }
 
-const checkoutVersion = (environment: ThreadEnvironment | null) => {
-  if (!environment?.checked || environment.changes === null) {
-    return undefined
-  }
-
-  const { total, additions, deletions, ahead } = environment.changes
-
-  return [total, additions, deletions, ahead].join(':')
-}
+const changesPage = (scope: Scope, selected: ThreadId | undefined) =>
+  scope.model.workerPanel.view === 'Changes' ? shownPage(scope, selected) : undefined
 
 export const filesArgs = (scope: Scope, selected: ThreadId | undefined) => {
-  const page = shownPage(scope, selected)
+  const page = changesPage(scope, selected)
 
-  if (page === undefined || scope.model.workerPanel.view !== 'Changes') {
+  return (
+    page?.shown && {
+      id: page.id,
+      revision: page.revision,
+      target: page.shown.target,
+      version: page.shown.linked?.pullRequest.head ?? '',
+    }
+  )
+}
+
+export const watchesCheckoutDiff = (scope: Scope, id: ThreadId) => {
+  const page = changesPage(scope, id)
+
+  return page !== undefined && page.shown === undefined
+}
+
+export const checkoutArgs = (scope: Scope, id: ThreadId | undefined) => {
+  if (id === undefined || !watchesCheckoutDiff(scope, id)) {
     return undefined
   }
 
-  const { id, revision, shown } = page
+  const environment = environmentOf(scope.model.pullRequests, id)?.value
 
-  if (shown !== undefined) {
-    return { id, revision, target: shown.target, version: shown.linked?.pullRequest.head ?? '' }
+  return environment?.checked && environment.changes !== null
+    ? { id, cwd: environment.cwd }
+    : undefined
+}
+
+export const localPatch = (
+  model: AppModel,
+  id: ThreadId,
+  files: PageQueries['checkoutFiles'],
+  path: string,
+) => {
+  const cwd = environmentOf(model.pullRequests, id)?.value?.cwd
+
+  const patch = AsyncResult.isSuccess(files)
+    ? files.value.files.find((file) => file.path === path)?.patch
+    : undefined
+
+  return cwd !== undefined && patch ? { id, cwd, patch } : null
+}
+
+export const selectionMatches = (
+  model: AppModel,
+  id: ThreadId,
+  queries: Pick<PageQueries, 'checkoutFiles'>,
+  shown: boolean,
+) => {
+  const { selection, selectedPatch } = model.pullRequests.page
+
+  if (shown || selection === null) {
+    return selectedPatch === null
   }
 
-  const version = checkoutVersion(environmentOf(scope.model.pullRequests, id)?.value ?? null)
+  const current = localPatch(model, id, queries.checkoutFiles, selection.path)
 
-  return version === undefined ? undefined : { id, revision, target: null, version }
+  return (
+    current !== null &&
+    selectedPatch?.id === id &&
+    selectedPatch.cwd === current.cwd &&
+    selectedPatch.patch === current.patch
+  )
 }

@@ -33,7 +33,7 @@ export const permittedBounds = Effect.fnUntraced(function* (
   }
 
   if (query.source && query.source !== 'user') {
-    return yield* inaccessible()
+    return yield* new ToolFailure({ message: 'Only user messages are shared for this thread.' })
   }
 
   return { ...query, source: 'user', anchor: 'user' }

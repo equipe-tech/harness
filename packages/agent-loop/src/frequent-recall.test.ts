@@ -220,3 +220,23 @@ test('recomputes priority at a later cut without pinning old revisions in the st
 
   expect(updated.summary).toContain('- [1] Plan the shipment.')
 })
+
+test('a short preview of a frequent correction omits a note that cannot fit whole', () => {
+  const { summary } = compile([
+    ...lookup('b', 'second-check'),
+    ...request('order2', 'Dália will take 51 boxes.'),
+    {
+      _tag: 'InputQueued',
+      inputId: InputId.make('correction'),
+      text: '@A use 52.',
+      delivery: 'FollowUp',
+      attachments: [],
+      mentions: [{ start: 0, end: 2, target: { _tag: 'Group', group: 'team-' + 'x'.repeat(300) } }],
+    },
+    { _tag: 'InputAccepted', inputId: InputId.make('correction'), runId: RunId.make('edit') },
+  ])
+
+  expect(summary).toContain('- [13] @A use 52.')
+  expect(summary).not.toContain('[[group:')
+  expect(summary).not.toContain('xxxx]].]')
+})

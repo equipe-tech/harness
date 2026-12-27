@@ -47,6 +47,8 @@ A replay is a synthetic SQL measurement. Repeated blocks on one trace sample mac
 
    `counts` separates partial JSON indexes from other indexes, and triggers by the action that fires them. Of the triggers on `thread_events`, only insert triggers fire directly on an append. The timed insert also includes triggers on other tables. For example, updating an existing `thread_workspace_state` row fires the workspace journal's `AFTER UPDATE` trigger.
 
+   Compare the census on fresh snapshots from both revisions before attributing a difference to a schema change. In particular, `thread_events_accepted_run` indexes `InputAccepted` events even when the workload never makes a reference lookup. A capture from before that migration measures a different set of writes.
+
    `hinted_by` names the triggers that require an index through `INDEXED BY`. `writes` and `can_fire` come from the trigger text and show possible direct effects, not observed executions. These patterns recognize the fixture schema, including the update branch of its upserts, not arbitrary SQL. Inspect the DDL for indirect effects.
 
 4. Run six balanced blocks. Replace `gate` with the check that the machine is ready. It runs before each replay.

@@ -155,10 +155,16 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
   }
 }
 
-const errorText = (error: AppModel['groupError']) =>
-  error === 'InvalidSettings'
-    ? 'Group membership or name changed. Review the threads and try again.'
-    : 'Could not update this group. Try again.'
+const errorText = (error: AppModel['groupError']) => {
+  switch (error) {
+    case 'InvalidSettings':
+      return 'Group membership or name changed. Review the threads and try again.'
+    case 'CopyDenied':
+      return 'Could not copy to the clipboard.'
+    default:
+      return 'Could not update this group. Try again.'
+  }
+}
 
 const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
   const { bulkThreads, groupEditor: editor, groupPending, groupError } = model

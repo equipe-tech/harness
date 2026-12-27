@@ -33,7 +33,7 @@ import { runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
-import { ThreadTargets } from './ThreadLink.ts'
+import { threadTargets } from './ThreadLink.ts'
 import type { PickThread, ThreadLinks } from './ThreadLink.ts'
 import { usageSummary } from './UsageMeter.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
@@ -147,6 +147,7 @@ const messageView = <M>(
     mentionsWorker ? participants.workers : noWorkers,
     sentAt,
     queuedTime(entry, thread),
+    participants.links?.pick,
   )
 }
 
@@ -476,12 +477,7 @@ export const conversation = <M>(
         view: () => (request ? content.onMount(AcknowledgeThreadRead(request)) : content),
       })
 
-      const targets = ThreadTargets(h, {
-        key: thread.id,
-        props: { from: links?.from ?? thread.id, threads: links?.threads ?? {} },
-        view: () => messages,
-      })
-
+      const targets = threadTargets(h, thread.id, links, messages)
       const blocks = CodeWraps(h, { key: thread.id, view: () => targets })
 
       return h.section

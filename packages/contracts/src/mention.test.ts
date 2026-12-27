@@ -4,7 +4,13 @@ import { Schema } from 'effect'
 
 import { ThreadId } from './ids.ts'
 import { AttachmentId } from './input-attachment.ts'
-import { mentionsFit } from './mention.ts'
+import {
+  groupReference,
+  mentionsFit,
+  namedMentionLabel,
+  threadReference,
+  writtenReferences,
+} from './mention.ts'
 import type { Mention } from './mention.ts'
 import { ThreadEvent } from './thread-event.ts'
 import { TurnItem } from './turn-item.ts'
@@ -104,6 +110,51 @@ test.each([
   const target = { _tag: 'Skill', name: 'testing', source: 'Project' } as const
 
   expect(mentionsFit(label, [{ start: 0, end: label.length, target }], [])).toBe(fits)
+})
+
+test.each([
+  { _tag: 'Thread', thread: ThreadId.make('source') },
+  { _tag: 'Group', group: 'release' },
+] as const)('checks that a $_tag range is @ and a name on one line', (target) => {
+  const fits = (label: string) => mentionsFit(label, [{ start: 0, end: label.length, target }], [])
+
+  expect(fits('@Checkout fixes')).toBe(true)
+  expect(fits('Checkout fixes')).toBe(false)
+  expect(fits('@Checkout\nfixes')).toBe(false)
+})
+
+test('reads back the thread and group markers that it writes', () => {
+  const thread = ThreadId.make('purchase/Q1 [a]')
+  const text = `😀 ${threadReference(thread)}, ${groupReference('nightly build')}`
+
+  expect(text).toBe('😀 [[thread:purchase%2FQ1%20%5Ba%5D]], [[group:nightly%20build]]')
+
+  expect(writtenReferences(text)).toEqual([
+    { start: 3, end: 37, target: { _tag: 'Thread', thread } },
+    { start: 39, end: 64, target: { _tag: 'Group', group: 'nightly build' } },
+  ])
+})
+
+test.each(['[[thread:]]', '[[thread:a b]]', '[[thread:%E0%A4%A]]', '[[worker:a]]', '[thread:a]'])(
+  'leaves %s as text',
+  (text) => {
+    expect(writtenReferences(text)).toEqual([])
+  },
+)
+
+test('writes a label that holds no marker after its mention is gone', () => {
+  expect(namedMentionLabel(' Fix\n[[[group:a]] now ')).toBe('@Fix [group:a]] now')
+  expect(writtenReferences(namedMentionLabel('[[group:a]]'))).toEqual([])
+})
+
+test('ignores a marker that touches a mention label', () => {
+  const text = '@[[group:a]] [[group:b]]'
+
+  expect(writtenReferences(text, [{ start: 0, end: 12 }])).toEqual([
+    { start: 13, end: 24, target: { _tag: 'Group', group: 'b' } },
+  ])
+
+  expect(writtenReferences(text, [{ start: 0, end: 5 }])).toHaveLength(1)
 })
 
 test('reads input saved before mentions existed with no mentions', () => {

@@ -81,6 +81,17 @@ test('recalls the newest user message with its file, skill, and worker chips, wi
   })
 })
 
+test('recalls the thread and group chips of a sent message', () => {
+  const mentions = [
+    { start: 0, end: 5, target: { _tag: 'Thread' as const, thread: ThreadId.make('plan') } },
+    { start: 6, end: 11, target: { _tag: 'Group' as const, group: 'ship' } },
+  ]
+
+  expect(
+    steppedPrompt(blank, thread(sent(1, '@Plan @Ship', mentions)), [], 'Previous')?.message,
+  ).toEqual({ text: '@Plan @Ship', mentions })
+})
+
 test('steps back to older messages and forward again to the empty draft', () => {
   const history = thread(
     sent(1, 'one'),
@@ -157,5 +168,38 @@ test('keeps stepping from the recalled message after a newer prompt arrives', ()
   ]).toEqual([
     { message: plain('one'), recall: placedAt(1, 3) },
     { message: plain('three'), recall: placedAt(3, 5) },
+  ])
+})
+
+test('recalls the old label of a gone worker without a reference inside it', () => {
+  const text = 'Ask @Fix [[[group:ship]] now'
+
+  const history = thread(
+    sent(1, text, [
+      { start: 4, end: 24, target: { _tag: 'Worker', thread: ThreadId.make('gone') } },
+    ]),
+  )
+
+  expect(steppedPrompt(blank, history, [], 'Previous')?.message).toEqual(
+    plain('Ask @Fix [group:ship]] now'),
+  )
+})
+
+const image = (start: number): Mention => ({
+  start,
+  end: start + 8,
+  target: { _tag: 'Image', attachmentId: AttachmentId.make('c'.repeat(64)) },
+})
+
+const recalled = (message: string, start: number) =>
+  steppedPrompt(blank, thread(sent(1, message, [image(start)])), [], 'Previous')?.message.text
+
+test('recalls no reference that only appears once an image leaves the text', () => {
+  const text = '[[group:ship]] [[gro shot.png up:team]] now'
+  const joined = '[[gro' + 'shot.png' + 'up:team]] and [[group:ship]]'
+
+  expect([recalled(joined, 5), recalled(text, 21)]).toEqual([
+    '[group:team]] and [[group:ship]]',
+    '[[group:ship]] [[gro  up:team]] now',
   ])
 })
