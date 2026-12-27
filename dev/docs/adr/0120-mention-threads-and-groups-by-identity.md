@@ -31,7 +31,7 @@ A thread that joins a group during a run becomes readable to that run, and a thr
 
 An agent can add a thread of the project to a referenced group and then read its user messages in that run. [ADR-0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) limits organization by tool descriptions, not by a server check, and the read stays within the project and the run.
 
-A continuation holds no reference, so a run that continues after a stop, a quota pause or a background wait needs a new one.
+The access lasts as long as the run. A run that resumes after a quota pause keeps its ID and its references. A continuation input holds no reference, so a new run that it starts needs a new one.
 
 A renamed thread or group keeps its old label in sent messages.
 

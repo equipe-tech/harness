@@ -156,7 +156,7 @@ To copy a reference instead, open the source thread's menu and choose **Copy thr
 
 For a group, choose **Copy group reference** in the group menu. A pasted reference becomes a chip when the composer knows the thread or group.
 
-This grants the running agent access through recall to the accepted user messages and answers of the other thread, or of every current member of the group. The reference works across worktrees in that project. Paste it again to authorize another run. Retrieved text may remain in the receiving thread and be sent to its provider.
+This grants the running agent access through recall to the accepted user messages and answers of the other thread. For a group, it covers the other coordinator threads of the same project that are in the group at that moment, without archived threads or workers. The reference works across worktrees in that project. Paste it again to authorize another run. Retrieved text may remain in the receiving thread and be sent to its provider.
 
 ## Everyday commands
 
