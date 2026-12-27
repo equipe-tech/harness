@@ -8,6 +8,7 @@ import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { Chip, ChipLabel } from './chip-text.ts'
+import { withInertReferences } from './demoted-chips.ts'
 import { mentionedGroup, mentionedThread } from './mention-catalog.ts'
 import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget } from './message-draft.ts'
@@ -108,18 +109,32 @@ export const copiedText = (
   text: string,
   mentions: ReadonlyArray<Chip<ChipTarget | Mention['target']>>,
 ) => {
+  const markers = [
+    ...writtenReferences(text, mentions).map(({ start, end }) => ({
+      start,
+      end,
+      marker: text.slice(start, end),
+    })),
+    ...mentions.flatMap(({ start, end, target }) => {
+      const marker = reference(target)
+
+      return marker === undefined ? [] : [{ start, end, marker }]
+    }),
+  ].toSorted((first, second) => first.start - second.start)
+
+  const kept: Array<Chip<null>> = []
   let copied = ''
   let offset = 0
 
-  for (const { start, end, target } of mentions) {
-    const marker = reference(target)
+  for (const { start, end, marker } of markers) {
+    copied += text.slice(offset, start)
 
-    if (marker !== undefined) {
-      copied += text.slice(offset, start) + marker
+    kept.push({ start: copied.length, end: copied.length + marker.length, target: null })
 
-      offset = end
-    }
+    copied += marker
+
+    offset = end
   }
 
-  return copied + text.slice(offset)
+  return withInertReferences({ text: copied + text.slice(offset), mentions: kept }).text
 }

@@ -112,3 +112,14 @@ test('writes threads and groups as references and everything else as shown', () 
   expect(copied).toBe('See [[thread:release%2F1]] and [[group:ship]] with @src/a.ts')
   expect(pastedMessage(copied, scope).text).toBe(text)
 })
+
+test('copies no reference that only the label of another chip spells', () => {
+  const text = '@a[[group:ship]].ts [[group:ship]] [[gro@b.ts'
+
+  const copied = copiedText(text, [
+    { start: 0, end: 19, target: { _tag: 'File', path: 'a[[group:ship]].ts' } },
+    { start: 40, end: 45, target: { _tag: 'File', path: 'b.ts' } },
+  ])
+
+  expect(copied).toBe('@a[group:ship]].ts [[group:ship]] [[gro@b.ts')
+})

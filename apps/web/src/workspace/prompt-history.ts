@@ -1,3 +1,4 @@
+import { writtenReferences } from '@harness/contracts/mention'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -5,7 +6,7 @@ import { Schema } from 'effect'
 import { caretAt, mappedSelection, withoutChips } from './chip-text.ts'
 import type { Chip } from './chip-text.ts'
 import { Caret } from './composer-trigger.ts'
-import { withoutTargets } from './demoted-chips.ts'
+import { withInertReferences, withoutTargets } from './demoted-chips.ts'
 import { ChipTarget, emptyMessage, sameMessage } from './message-draft.ts'
 import type { MessageDraft } from './message-draft.ts'
 import { isUserMessage } from './turns.ts'
@@ -18,7 +19,7 @@ export const PromptRecall = Schema.Struct({ sequence: Schema.Int, caret: Caret, 
 
 type PromptRecall = typeof PromptRecall.Type
 
-type SentChip = Chip<ChipTarget | 'Image' | 'Gone'>
+type SentChip = Chip<ChipTarget | 'Image' | 'Gone' | 'Written'>
 
 const sentChip = (
   { start, end, target }: Mention,
@@ -59,9 +60,16 @@ const recallable = (
   mentions: ReadonlyArray<Mention>,
   workers: ReadonlyArray<ThreadSummary>,
 ): MessageDraft => {
-  const sent = { text, mentions: mentions.flatMap((mention) => sentChip(mention, workers)) }
+  const written = writtenReferences(text, mentions).map(({ start, end }): SentChip => ({
+    start,
+    end,
+    target: 'Written',
+  }))
+
+  const chips = [...mentions.flatMap((mention) => sentChip(mention, workers)), ...written]
+  const sent = { text, mentions: chips.toSorted((first, second) => first.start - second.start) }
   const named = withoutTargets(sent, (target) => target === 'Gone')
-  const kept = withoutChips(named, (target) => target === 'Image')
+  const kept = withInertReferences(withoutChips(named, (target) => target === 'Image'))
 
   return {
     text: kept.text,

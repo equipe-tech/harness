@@ -184,3 +184,22 @@ test('recalls the old label of a gone worker without a reference inside it', () 
     plain('Ask @Fix [group:ship]] now'),
   )
 })
+
+const image = (start: number): Mention => ({
+  start,
+  end: start + 8,
+  target: { _tag: 'Image', attachmentId: AttachmentId.make('c'.repeat(64)) },
+})
+
+const recalled = (message: string, start: number) =>
+  steppedPrompt(blank, thread(sent(1, message, [image(start)])), [], 'Previous')?.message.text
+
+test('recalls no reference that only appears once an image leaves the text', () => {
+  const text = '[[group:ship]] [[gro shot.png up:team]] now'
+  const joined = '[[gro' + 'shot.png' + 'up:team]] and [[group:ship]]'
+
+  expect([recalled(joined, 5), recalled(text, 21)]).toEqual([
+    '[group:team]] and [[group:ship]]',
+    '[[group:ship]] [[gro  up:team]] now',
+  ])
+})
