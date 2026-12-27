@@ -97,3 +97,33 @@ test('a table digest ignores row order but counts repeated rows', () => {
 
   expect(digest('1', '1')).not.toBe(digest('1'))
 })
+
+test('a private staging directory under a replaceable parent is rejected before writing', async () => {
+  const writes: Array<string> = []
+
+  const results = await Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const outer = yield* fs.makeTempDirectoryScoped()
+    const shared = join(outer, 'volume')
+    const inner = join(shared, 'private')
+
+    yield* fs.makeDirectory(shared)
+
+    yield* fs.makeDirectory(inner, { mode: 0o700 })
+
+    yield* fs.chmod(shared, 0o777)
+
+    return yield* Effect.forEach([shared, inner], (parent) =>
+      Effect.exit(
+        publishStaged(join(parent, 'writer.trace'), (staged) => {
+          writes.push(staged)
+
+          return Effect.succeed(false)
+        }),
+      ),
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise)
+
+  expect(results.map((result) => result._tag)).toEqual(['Failure', 'Failure'])
+  expect(writes).toEqual([])
+})

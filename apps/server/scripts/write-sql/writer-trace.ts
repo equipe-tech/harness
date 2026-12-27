@@ -1,6 +1,6 @@
 import { deserialize, serialize } from 'bun:jsc'
 import { Database } from 'bun:sqlite'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { Effect, FileSystem, Predicate, Schema } from 'effect'
 
@@ -8,6 +8,7 @@ import type {
   AppendResult,
   AppendWrite,
 } from '../../../../packages/agent-loop/src/database-protocol.ts'
+import { traceDirectory } from './trace-directory.ts'
 
 type Cell = NonNullable<AppendWrite['cell']>
 
@@ -99,10 +100,7 @@ export const publishStaged = Effect.fnUntraced(function* <E, R>(
 ) {
   const fs = yield* FileSystem.FileSystem
 
-  const directory = yield* fs.makeTempDirectoryScoped({
-    directory: dirname(path),
-    prefix: '.writer-trace-',
-  })
+  const directory = yield* traceDirectory(dirname(path), '.writer-trace-')
 
   const staged = join(directory, 'trace.sqlite')
   const complete = yield* write(staged)
@@ -110,7 +108,7 @@ export const publishStaged = Effect.fnUntraced(function* <E, R>(
   if (complete) {
     yield* fs.chmod(staged, 0o600)
 
-    yield* fs.link(staged, path)
+    yield* fs.link(staged, join(dirname(directory), basename(path)))
   }
 
   return complete

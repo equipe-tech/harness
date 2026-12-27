@@ -8,6 +8,7 @@ import { Argument, Command, Flag } from 'effect/cli'
 import { summarizeRuns } from './write-sql/arm-contrasts.ts'
 import { balancedBlocks } from './write-sql/balanced-blocks.ts'
 import { arms, readCensus } from './write-sql/thread-event-schema.ts'
+import { traceDirectory } from './write-sql/trace-directory.ts'
 import { probes, replayTrace, synchronousLevels } from './write-sql/trace-replay.ts'
 import { checkpointPolicies } from './write-sql/wal-checkpoints.ts'
 import { loadTrace, openImage } from './write-sql/writer-trace.ts'
@@ -73,7 +74,9 @@ const replay = Command.make(
     ),
     checkpoint: Flag.Literals('checkpoint', checkpointPolicies).pipe(
       Flag.withDefault('auto'),
-      Flag.withDescription('Checkpoint inside COMMIT, after COMMIT, or never.'),
+      Flag.withDescription(
+        'Move periodic checkpoints inside COMMIT, after COMMIT, or disable them.',
+      ),
     ),
     synchronous: Flag.Literals('synchronous', synchronousLevels).pipe(Flag.withDefault('default')),
     rollbacks: Flag.Int('rollbacks').pipe(
@@ -89,10 +92,7 @@ const replay = Command.make(
   Effect.fnUntraced(function* ({ trace: path, arm, block, position, directory, ...settings }) {
     const fs = yield* FileSystem.FileSystem
 
-    const root = yield* fs.makeTempDirectoryScoped({
-      prefix: 'harness-write-sql-',
-      ...(directory !== '' && { directory }),
-    })
+    const root = yield* traceDirectory(directory, 'harness-write-sql-')
 
     const trace = loadTrace(path)
 
