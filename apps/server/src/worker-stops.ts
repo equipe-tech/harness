@@ -10,7 +10,7 @@ import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Semaphore } from 'effect'
 
 import type { TaskWorktrees } from './task-worktrees.ts'
 
@@ -31,6 +31,7 @@ type WorkerStop = {
 }
 
 const stopAttempts = 10
+const concurrentStops = 32
 
 export const isFailedRun = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).failure !== undefined
@@ -55,6 +56,7 @@ export const makeWorkerStops = (
   read: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>,
 ) => {
   const records = new Map<ThreadId, WorkerStop>()
+  const stopping = Semaphore.makeUnsafe(concurrentStops)
 
   const pending = (worker: ThreadId) => {
     const stop = records.get(worker)
@@ -96,7 +98,7 @@ export const makeWorkerStops = (
   const stopWorker = (worker: ThreadId, stop: WorkerStop, history?: ReadonlyArray<ThreadEvent>) => {
     let attempt = stop
 
-    return Effect.gen(function* () {
+    const stopRun = Effect.gen(function* () {
       const coordinator = history ?? (yield* read(stop.coordinator))
       const latest = history === undefined ? stoppedTasks(coordinator).get(worker) : undefined
 
@@ -114,6 +116,12 @@ export const makeWorkerStops = (
       )
 
       yield* stopStaleWork(worker, events, live, attempt.reason)
+
+      return live
+    })
+
+    return Effect.gen(function* () {
+      const live = yield* stopping.withPermit(stopRun)
 
       if (live.length === 0) {
         yield* execution.checkouts.settle(stop.coordinator, worker)
