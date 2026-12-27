@@ -30,6 +30,14 @@ Effect.gen(function* () {
 
   on('frame', () => Queue.offerUnsafe(frames, { _tag: 'Snapshot', run: 4, output: 'ready' }))
 
+  on('needles', () =>
+    Queue.offerUnsafe(frames, {
+      _tag: 'Snapshot',
+      run: 4,
+      output: 'needle\r\nneedle\r\nneedle',
+    }),
+  )
+
   on('refuse', () => Queue.offerUnsafe(resizes, false))
 
   on('accept', () => Queue.offerUnsafe(resizes, true))

@@ -1,5 +1,5 @@
 import type { SearchAddon } from '@xterm/addon-search'
-import type { Terminal } from '@xterm/xterm'
+import type { IMarker, Terminal } from '@xterm/xterm'
 import { Schema } from 'effect'
 
 import { mix } from '../settings/rgb-color.ts'
@@ -29,12 +29,51 @@ const matchColors = ({ options: { theme } }: Terminal) => {
   }
 }
 
+const keepMatch = (terminal: Terminal) => {
+  let match: { readonly marker: IMarker; readonly column: number; readonly length: number } | null =
+    null
+
+  const forget = () => {
+    match?.marker.dispose()
+
+    match = null
+  }
+
+  return {
+    forget,
+    save: () => {
+      forget()
+
+      const position = terminal.getSelectionPosition()
+
+      if (position) {
+        const { start, end } = position
+        const { baseY, cursorY } = terminal.buffer.active
+
+        match = {
+          marker: terminal.registerMarker(start.y - baseY - cursorY),
+          column: start.x,
+          length: (end.y - start.y) * terminal.cols + end.x - start.x,
+        }
+      }
+    },
+    restore: () => {
+      if (match && match.marker.line >= 0 && !terminal.hasSelection()) {
+        terminal.select(match.column, match.marker.line, match.length)
+      }
+    },
+  }
+}
+
 export const searchTerminal = (terminal: Terminal, addon: SearchAddon) => {
+  const match = keepMatch(terminal)
   let query = ''
 
   return (search: TerminalSearch | null) => {
     if (search === null || search.query === '') {
       query = ''
+
+      match.forget()
 
       addon.clearDecorations()
 
@@ -45,11 +84,15 @@ export const searchTerminal = (terminal: Terminal, addon: SearchAddon) => {
 
     query = search.query
 
+    match.restore()
+
     if (search.direction === 'Previous') {
       addon.findPrevious(query, options)
     } else {
       addon.findNext(query, options)
     }
+
+    match.save()
   }
 }
 

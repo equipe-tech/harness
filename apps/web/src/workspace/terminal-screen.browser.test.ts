@@ -10,6 +10,38 @@ const openPage = serveBrowserFixture(import.meta.resolve('./terminal-screen.fixt
 const head =
   "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'self'; style-src 'self'\">"
 
+const rows = "Array.from(document.querySelectorAll('.xterm-rows > div'))"
+
+const clickRow = (page: Bun.WebView, start: string) =>
+  page.evaluate(`(() => {
+    const row = ${rows}.find((row) => row.textContent.startsWith('${start}'))
+    const { left, top, height } = row.getBoundingClientRect()
+    const at = { clientX: left + 3, clientY: top + height / 2, bubbles: true, button: 0 }
+    const screen = document.querySelector('.xterm-screen')
+    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, at))
+  })()`)
+
+const openOutput = async (output: (cols: number) => string, shown: string) => {
+  const page = await openPage({ width: 700, height: 404, head, body: '<body data-without-webgl>' })
+
+  expect(await waitFor(page, 'document.body.dataset.typed !== undefined')).toBe(true)
+
+  const detail = output(Number(await page.evaluate('document.body.dataset.cols')))
+
+  await page.evaluate(
+    `document.dispatchEvent(new CustomEvent('output', { detail: ${JSON.stringify(detail)} }))`,
+  )
+
+  expect(await waitFor(page, `${rows}.some((row) => row.textContent.startsWith('${shown}'))`)).toBe(
+    true,
+  )
+
+  return page
+}
+
+const opens = (page: Bun.WebView, file: string) =>
+  waitFor(page, `document.body.dataset.file === '${file}'`)
+
 test('answers a query of the running program but never one from the replay', async () => {
   const page = await openPage({ width: 700, height: 400, head })
 
@@ -115,7 +147,6 @@ test('marks each command by its result, finds text and opens a printed path', as
     ['Failed', 'Exit code 2'],
   ])
 
-  const rows = "Array.from(document.querySelectorAll('.xterm-rows > div'))"
   const tops = `${marks}.map((mark) => ${rows}.findIndex((row) => Math.abs(row.getBoundingClientRect().top - mark.getBoundingClientRect().top) < 2))`
 
   expect(await page.evaluate(`${tops}.map((row) => ${rows}[row]?.textContent.trim())`)).toEqual([
@@ -127,15 +158,77 @@ test('marks each command by its result, finds text and opens a printed path', as
 
   expect(await waitFor(page, "document.body.dataset.matches === '0/3'")).toBe(true)
 
-  await page.evaluate(`(() => {
-    const row = ${rows}.find((row) => row.textContent.startsWith('src/cart.ts'))
-    const { left, top, height } = row.getBoundingClientRect()
-    const at = { clientX: left + 20, clientY: top + height / 2, bubbles: true, button: 0 }
-    const screen = document.querySelector('.xterm-screen')
-    for (const type of ['mousemove', 'mousedown', 'mouseup']) screen.dispatchEvent(new MouseEvent(type, at))
-  })()`)
+  await clickRow(page, 'src/cart.ts')
 
   expect(await waitFor(page, "document.body.dataset.file === '/work/app/src/cart.ts|12|5'")).toBe(
     true,
   )
+})
+
+test('jumps to the nearest command above and below the screen', async () => {
+  const prompts = ['prompt-one', 'prompt-two', 'prompt-three']
+  const tail = Array.from({ length: 60 }, (_, index) => `tail-${index}`).join('\r\n')
+
+  const page = await openOutput(
+    () => prompts.map((name) => `\u001B]133;A\u0007${name}\r\noutput\r\n`).join('') + tail,
+    'tail-59',
+  )
+
+  for (const [key, top] of [
+    ['ArrowUp', 'prompt-three'],
+    ['ArrowUp', 'prompt-two'],
+    ['ArrowDown', 'prompt-three'],
+  ]) {
+    await page.evaluate(`(() => {
+      const apple = /mac/i.test(navigator.userAgent)
+      document.querySelector('.xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown', {
+        key: '${key}', metaKey: apple, ctrlKey: !apple, shiftKey: !apple, bubbles: true, cancelable: true,
+      }))
+    })()`)
+
+    expect(await waitFor(page, `${rows}[0].textContent.trim() === '${top}'`)).toBe(true)
+  }
+})
+
+test('opens a wrapped path from the row where it continues', async () => {
+  const page = await openOutput(
+    (cols) => `\u001B]7;file://host/work/app\u0007${' '.repeat(cols - 6)}src/cart.ts:12:5`,
+    'rt.ts:12:5',
+  )
+
+  await clickRow(page, 'rt.ts:12:5')
+
+  expect(await opens(page, '/work/app/src/cart.ts|12|5')).toBe(true)
+})
+
+test('opens an older path in the directory where it was printed', async () => {
+  const page = await openOutput(
+    () =>
+      '\u001B]7;file://host/work/a\u0007src/old.ts:1:2\r\n\u001B]7;file://host/work/b\u0007src/new.ts:3:4',
+    'src/new.ts',
+  )
+
+  await clickRow(page, 'src/old.ts')
+
+  expect(await opens(page, '/work/a/src/old.ts|1|2')).toBe(true)
+
+  await clickRow(page, 'src/new.ts')
+
+  expect(await opens(page, '/work/b/src/new.ts|3|4')).toBe(true)
+})
+
+test('marks a command once when its output repeats the shell marks', async () => {
+  const repeated = '\u001B]133;C\u0007\u001B]133;D;1\u0007'.repeat(20)
+
+  const page = await openOutput(
+    () => `\u001B]133;A\u0007> run\r\n\u001B]133;C\u0007\u001B]133;D;0\u0007${repeated}done`,
+    'done',
+  )
+
+  const results =
+    "Array.from(document.querySelectorAll('.terminal-command'), ({ dataset }) => dataset.result)"
+
+  expect(await waitFor(page, `${results}.length > 0`)).toBe(true)
+
+  expect(await page.evaluate(results)).toEqual(['Succeeded'])
 })

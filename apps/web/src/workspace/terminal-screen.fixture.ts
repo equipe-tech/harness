@@ -66,6 +66,12 @@ const start = async () => {
     })
   })
 
+  document.addEventListener('output', (event) => {
+    if ('detail' in event) {
+      void screen.show({ _tag: 'Snapshot', output: String(event.detail) })
+    }
+  })
+
   document.addEventListener('find', () => {
     screen.find({ query: 'app', direction: 'Next', step: 0 })
   })

@@ -24,23 +24,32 @@ const markCommand = (terminal: Terminal, marker: IMarker, height: number, code: 
   })
 }
 
+type Prompt = {
+  readonly marker: IMarker
+  command?: { readonly marker: IMarker; readonly height: number }
+  finished?: true
+}
+
+const forget = (prompt: Prompt | undefined) => {
+  prompt?.command?.marker.dispose()
+
+  prompt?.marker.dispose()
+}
+
 export const trackCommands = (terminal: Terminal) => {
-  const prompts: Array<IMarker> = []
-  let running: { readonly marker: IMarker; readonly height: number } | undefined
+  const prompts: Array<Prompt> = []
 
   const cursorLine = () => terminal.buffer.active.baseY + terminal.buffer.active.cursorY
 
   const prompted = () => {
-    const last = prompts.at(-1)
-
-    if (last?.line === cursorLine()) {
-      return
+    if (prompts.at(-1)?.marker.line === cursorLine()) {
+      forget(prompts.pop())
     }
 
-    prompts.push(terminal.registerMarker(0))
+    prompts.push({ marker: terminal.registerMarker(0) })
 
     if (prompts.length > promptLimit) {
-      prompts.shift()?.dispose()
+      forget(prompts.shift())
     }
   }
 
@@ -48,21 +57,27 @@ export const trackCommands = (terminal: Terminal) => {
     const prompt = prompts.at(-1)
     const end = cursorLine()
 
-    if (prompt === undefined || prompt.line < 0 || prompt.line >= end) {
+    if (!prompt || prompt.command || prompt.marker.line < 0 || prompt.marker.line >= end) {
       return
     }
 
-    const line = firstWrittenLine(terminal, prompt.line, end)
+    const line = firstWrittenLine(terminal, prompt.marker.line, end)
 
-    running = { marker: terminal.registerMarker(line - end), height: end - line }
+    prompt.command = { marker: terminal.registerMarker(line - end), height: end - line }
   }
 
   const finished = (code: number) => {
-    if (running && Number.isInteger(code)) {
-      markCommand(terminal, running.marker, running.height, code)
+    const prompt = prompts.at(-1)
+
+    if (!prompt?.command || prompt.finished) {
+      return
     }
 
-    running = undefined
+    prompt.finished = true
+
+    if (Number.isInteger(code)) {
+      markCommand(terminal, prompt.command.marker, prompt.command.height, code)
+    }
   }
 
   terminal.parser.registerOscHandler(133, (data) => {
@@ -86,7 +101,7 @@ export const trackCommands = (terminal: Terminal) => {
   return {
     jump: (direction: 'Previous' | 'Next') => {
       const top = terminal.buffer.active.viewportY
-      const lines = prompts.flatMap(({ line }) => (line < 0 ? [] : [line]))
+      const lines = prompts.flatMap(({ marker: { line } }) => (line < 0 ? [] : [line]))
 
       const target =
         direction === 'Previous'
@@ -101,8 +116,6 @@ export const trackCommands = (terminal: Terminal) => {
     },
     reset: () => {
       prompts.length = 0
-
-      running = undefined
     },
   }
 }

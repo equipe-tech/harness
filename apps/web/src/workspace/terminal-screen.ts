@@ -90,9 +90,9 @@ export const loadTerminalScreen = async () => {
 
     const commands = trackCommands(terminal)
 
-    if (events) {
-      linkFiles(terminal, events.openedFile)
+    const files = events && linkFiles(terminal, events.openedFile)
 
+    if (events) {
       finder.onDidChangeResults(({ resultIndex, resultCount }) =>
         events.matched({ index: resultIndex, count: resultCount }),
       )
@@ -193,6 +193,8 @@ export const loadTerminalScreen = async () => {
             terminal.reset()
 
             commands.reset()
+
+            files?.reset()
 
             replaying = true
           }
