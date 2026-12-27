@@ -89,21 +89,7 @@ const patchKey = ({ status, from, path }: RawFile) =>
 
 const decoded = (bytes: string) => Buffer.from(bytes, 'latin1').toString('utf8')
 
-const patchBudget = () => {
-  let remaining = totalPatchLimit
-
-  return (patch: string | null) => {
-    if (patch === null || patch.length > Math.min(patchLimit, remaining)) {
-      return null
-    }
-
-    remaining -= patch.length
-
-    return patch
-  }
-}
-
-type KeepPatch = ReturnType<typeof patchBudget>
+type KeepPatch = (patch: string | null) => string | null
 
 class PatchSection {
   private hunks: string | null = ''
@@ -262,6 +248,25 @@ const parseDiff = async (stdout: AsyncIterable<Uint8Array>, keep: KeepPatch) => 
   return patches?.finish() ?? { files: [], total: 0 }
 }
 
+export const checkoutPatches = () => {
+  let remaining = totalPatchLimit
+
+  const keep: KeepPatch = (patch) => {
+    if (patch === null || patch.length > Math.min(patchLimit, remaining)) {
+      return null
+    }
+
+    remaining -= patch.length
+
+    return patch
+  }
+
+  return {
+    tracked: (stdout: AsyncIterable<Uint8Array>) => parseDiff(stdout, keep),
+    untracked: (file: DiffFile) => ({ ...file, patch: keep(file.patch) }),
+  }
+}
+
 const untrackedFile = (cwd: string, path: string) =>
   readGit(cwd, [...diffArguments, '--no-index', '--', '/dev/null', path]).pipe(
     Effect.map(({ stdout }) => hunksOf(stdout)),
@@ -279,12 +284,12 @@ export const readCheckoutDiff = (
     const { base, commit } = yield* diffBase(cwd, refs, { remote, observedDefault })
     const root = yield* checkoutRoot(cwd)
 
-    const keep = patchBudget()
+    const patches = checkoutPatches()
 
     const tracked = yield* readGitStream(
       root,
       [...diffArguments, ...trackedArguments, '--patch', '-z', commit, '--'],
-      (stdout) => parseDiff(stdout, keep),
+      patches.tracked,
     )
 
     const paths = yield* untrackedPaths(root)
@@ -308,7 +313,7 @@ export const readCheckoutDiff = (
     return {
       base,
       head: null,
-      files: [...tracked.files, ...untracked.map((file) => ({ ...file, patch: keep(file.patch) }))],
+      files: [...tracked.files, ...untracked.map(patches.untracked)],
       total: tracked.total + paths.length,
     } satisfies DiffFiles
   })

@@ -1,12 +1,32 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { Effect, FileSystem } from 'effect'
+import { Effect, FileSystem, Stream } from 'effect'
 
-import { readCheckoutDiff } from './checkout-diff.ts'
+import { checkoutPatches, readCheckoutDiff } from './checkout-diff.ts'
 import { git } from './git-checkout.ts'
 import { commit, repository } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+
+test('keeps the tracked diff when the raw separator spans two chunks', async () => {
+  const stdout = Stream.make(
+    Buffer.from(':100644 100644 1234567 89abcde M\0a.txt\0'),
+    Buffer.from('\0diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-old\n+new\n'),
+  )
+
+  expect(await checkoutPatches().tracked(Stream.toAsyncIterable(stdout))).toEqual({
+    total: 1,
+    files: [
+      {
+        path: 'a.txt',
+        state: 'Modified',
+        additions: 1,
+        deletions: 1,
+        patch: '@@ -1 +1 @@\n-old\n+new',
+      },
+    ],
+  })
+})
 
 test('keeps the counts and surrounding patches when a tracked file exceeds the Git output limit', () =>
   run(
