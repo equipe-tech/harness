@@ -48,7 +48,15 @@ const nameSchema = <A extends string | null>(name: Schema.Codec<A, A>) =>
 
 const formats = {
   title: {
-    instruction: `Write a short thread title in the user's language, at most ${threadTitleLimit} characters.`,
+    instruction: [
+      "Name this thread for a narrow sidebar, in the user's language and in sentence case.",
+      'Use 2 to 4 words and aim for under 40 characters.',
+      'Name the subject and the change or answer the user wants, using the concrete feature, file, or error.',
+      'When the message lists several steps or symptoms, name the goal they share.',
+      'Leave out background, reference links, and instructions about how to do the work.',
+      'Prefer a compact label to a full sentence, and drop filler words, quotes, and final punctuation.',
+      'For example, "Invoice PDF export" or "Flaky upload test".',
+    ].join(' '),
     decode: nameSchema(
       Schema.NonEmptyString.check(
         Schema.isTrimmed(),
