@@ -2,6 +2,7 @@ import { test } from 'bun:test'
 
 import type { GitHubCli } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Command, Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -68,15 +69,15 @@ test('offers Update once for an old gh and keeps the command when Homebrew fails
     .toBeDisabled(false)
 })
 
+const signedIn = {
+  _tag: 'SignedIn',
+  login: 'ana',
+  ready: true,
+  missingScopes: ['workflow'],
+} as const
+
 test('asks for the missing permission only when gh owns the token', () => {
   const grant = HtmlLocator.role('button', { name: 'Grant GitHub access' })
-
-  const signedIn = {
-    _tag: 'SignedIn',
-    login: 'ana',
-    ready: true,
-    missingScopes: ['workflow'],
-  } as const
 
   page(current)
     .loaded('github', { ...signedIn, tokenVariable: 'GH_TOKEN' })
@@ -84,6 +85,36 @@ test('asks for the missing permission only when gh owns the token', () => {
     .toBeAbsent()
     .loaded('github', signedIn)
     .click(grant)
+    .next(GrantGitHubAccess, { _tag: 'SignedIn', login: 'ana' })
+    .end(GrantGitHubAccess)
+})
+
+const granting = GrantGitHubAccess.make({ login: 'ana' }).pipe(
+  Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
+)
+
+test('retries a failed grant for the same login instead of starting a new sign-in', () => {
+  const dialog = HtmlLocator.role('dialog', { name: 'Grant GitHub access' })
+
+  page(current)
+    .loaded('github', signedIn)
+    .click(HtmlLocator.role('button', { name: 'Grant GitHub access' }))
+    .expectExact(granting)
+    .fail(GrantGitHubAccess, new WorkspaceError({ reason: 'Unavailable' }))
+    .loaded('github', signedIn)
+    .expect(HtmlLocator.role('alert'))
+    .toExist()
+    .click(HtmlLocator.role('button', { name: 'Try again' }))
+    .expectExact(granting)
+    .next(GrantGitHubAccess, {
+      _tag: 'Prompted',
+      url: 'https://github.com/login/device',
+      code: '85F1-5A78',
+    })
+    .expect(dialog)
+    .toExist()
+    .expect(Locator.text('85F1-5A78'))
+    .toExist()
     .next(GrantGitHubAccess, { _tag: 'SignedIn', login: 'ana' })
     .end(GrantGitHubAccess)
 })

@@ -142,6 +142,7 @@ type Behavior = {
   merging: Effect.Effect<MergeStart, PullRequestHostFailure>
   stamping: boolean
   reserve: PullRequestHold | null
+  confirming: Effect.Effect<void>
 }
 
 export const fakeGitHub = () => {
@@ -159,9 +160,11 @@ export const fakeGitHub = () => {
     merging: Effect.succeed({ outcome: 'Merged' }),
     stamping: false,
     reserve: null,
+    confirming: Effect.void,
   }
 
   const layer = Layer.succeed(GitHubPullRequests, {
+    confirmAccount: Effect.suspend(() => behavior.confirming),
     reserve: (now) => ((behavior.reserve?.until ?? 0) > now ? behavior.reserve : null),
     observe: ({ owner, name }, query) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) => {

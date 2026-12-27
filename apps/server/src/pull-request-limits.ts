@@ -1,11 +1,14 @@
 import type { PullRequestHold } from '@harness/contracts/pull-request'
 
+const confirmEvery = 60_000
+
 export const makePullRequestLimits = (
   reserve: (now: number) => PullRequestHold | null,
   publish: () => void,
 ) => {
   const lapses = new Set<number>()
   let limit: PullRequestHold | undefined
+  let confirmedAt = 0
 
   const limited = (now: number) => (limit !== undefined && (limit.until ?? 0) > now ? limit : null)
 
@@ -21,6 +24,20 @@ export const makePullRequestLimits = (
 
   return {
     limited,
+    confirms: (now: number) => {
+      if (reserve(now) === null || now - confirmedAt < confirmEvery) {
+        return false
+      }
+
+      confirmedAt = now
+
+      return true
+    },
+    confirmed: (now: number) => {
+      if (reserve(now) === null) {
+        publish()
+      }
+    },
     waiting: (now: number) => limited(now) ?? reserve(now),
     held: (hold: PullRequestHold, now: number) => {
       if (hold.until === null || hold.until <= now) {

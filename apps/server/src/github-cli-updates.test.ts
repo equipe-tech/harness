@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
@@ -36,35 +36,28 @@ test.each([
   expect(status).toMatchObject({ state, version, latest, homebrew: false })
 })
 
-test('updates a Homebrew gh with the brew that installed it and reads the new version', async () => {
-  const observed = await withGitHubStub(gh, {}, async ({ directory }) => {
+const withHomebrew = <A>(
+  brew: (directory: string) => string,
+  run: (updates: GitHubCliUpdates['Service']) => Effect.Effect<A, unknown>,
+) =>
+  withGitHubStub(gh, { version: '2.80.0' }, async ({ directory }) => {
     const keg = join(directory, 'Cellar', 'gh', '2.80.0', 'bin')
     const bin = join(directory, 'bin')
+    const calls = join(directory, 'brew-calls')
 
     await mkdir(keg, { recursive: true })
 
     await mkdir(bin)
 
-    await writeFile(join(keg, 'gh'), gh.replace('$(dirname "$0")', directory))
+    await writeFile(join(keg, 'gh'), gh.replace('$(dirname "$0")', directory), { mode: 0o755 })
 
-    await writeFile(join(directory, 'version'), '2.80.0')
-
-    await writeFile(
-      join(bin, 'brew'),
-      `#!/bin/sh\necho "$*" >> "${directory}/brew-calls"\nprintf 2.108.0 > "${directory}/version"\n`,
-    )
-
-    await chmod(join(keg, 'gh'), 0o755)
-
-    await chmod(join(bin, 'brew'), 0o755)
+    await writeFile(join(bin, 'brew'), `#!/bin/sh\necho "$*" >> "${calls}"\n${brew(directory)}\n`, {
+      mode: 0o755,
+    })
 
     await symlink(join(keg, 'gh'), join(bin, 'gh'))
 
-    const updated = await Effect.gen(function* () {
-      const updates = yield* GitHubCliUpdates
-
-      return yield* Effect.all([updates.update, updates.update], { concurrency: 2 })
-    }).pipe(
+    const result = await Effect.flatMap(GitHubCliUpdates, run).pipe(
       Effect.provide(
         GitHubCliUpdates.make(join(bin, 'gh'), () => Effect.succeed('2.108.0')).pipe(
           Layer.provide(BunServices.layer),
@@ -73,16 +66,37 @@ test('updates a Homebrew gh with the brew that installed it and reads the new ve
       Effect.runPromise,
     )
 
-    return { updated, calls: await readFile(join(directory, 'brew-calls'), 'utf8') }
+    return { result, calls: await readFile(calls, 'utf8') }
   })
 
-  const current = {
-    state: 'Current' as const,
-    version: '2.108.0',
-    minimum: '2.81.0',
-    latest: '2.108.0',
-    homebrew: true,
-  }
+const homebrewCli = (state: string, version: string) => ({
+  state,
+  version,
+  minimum: '2.81.0',
+  latest: '2.108.0',
+  homebrew: true,
+})
 
-  expect(observed).toEqual({ updated: [current, current], calls: 'upgrade gh\n' })
+test('updates a Homebrew gh with the brew that installed it and reads the new version', async () => {
+  const observed = await withHomebrew(
+    (directory) => `printf 2.108.0 > "${directory}/version"`,
+    ({ update }) => Effect.all([update, update], { concurrency: 2 }),
+  )
+
+  const current = homebrewCli('Current', '2.108.0')
+
+  expect<unknown>(observed).toEqual({ result: [current, current], calls: 'upgrade gh\n' })
+})
+
+test('fails the update when Homebrew exits with an error and keeps reporting the old gh', async () => {
+  const observed = await withHomebrew(
+    () => 'exit 1',
+    ({ update, status }) =>
+      Effect.all([Effect.flip(update).pipe(Effect.map((error) => error.reason)), status]),
+  )
+
+  expect<unknown>(observed).toEqual({
+    result: ['Unavailable', homebrewCli('Outdated', '2.80.0')],
+    calls: 'upgrade gh\n',
+  })
 })

@@ -59,6 +59,11 @@ export const gitHubRpcs = [
 
 export const gitHubLiveRpcs = [
   Rpc.make('ConnectGitHub', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
-  Rpc.make('GrantGitHubAccess', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
+  Rpc.make('GrantGitHubAccess', {
+    payload: { login: Schema.NonEmptyString },
+    success: GitHubSignIn,
+    error: WorkspaceError,
+    stream: true,
+  }),
   Rpc.make('UpdateGitHubCli', { success: GitHubCli, error: WorkspaceError, stream: true }),
 ] as const

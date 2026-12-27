@@ -1,6 +1,6 @@
 import { GitHubCli, GitHubSignIn } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { Command, Query } from 'effect/ui'
 
 import { GitHubStreams } from '../workspace/services/GitHubStreams.ts'
@@ -28,7 +28,7 @@ export class ConnectGitHub extends Command.Service<ConnectGitHub>()('settings/Co
 export class GrantGitHubAccess extends Command.Service<GrantGitHubAccess>()(
   'settings/GrantGitHubAccess',
   {
-    args: {},
+    args: { login: Schema.String },
     success: GitHubSignIn,
     error: WorkspaceError,
     stream: true,
@@ -40,8 +40,8 @@ export class GrantGitHubAccess extends Command.Service<GrantGitHubAccess>()(
     Effect.map(
       GitHubStreams,
       ({ grant }) =>
-        () =>
-          grant,
+        ({ login }) =>
+          grant(login),
     ),
   )
 }

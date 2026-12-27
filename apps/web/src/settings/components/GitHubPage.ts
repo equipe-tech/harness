@@ -17,10 +17,10 @@ import { gitHubCliRows } from './GitHubCliRow.ts'
 import { gitHubUsageSection } from './GitHubUsageSection.ts'
 import { SignInPrompt, signInDialog, signInPrompt } from './SignInDialog.ts'
 
-const Access = Schema.Literals(['Connect', 'Grant'])
+const Grantee = Schema.NullOr(Schema.String)
 
 const GitHubPageMessage = UiSchema.TaggedEnum({
-  RequestedAccess: { access: Access },
+  RequestedAccess: { grantee: Grantee },
   SignInProgressed: { event: GitHubSignIn },
   FailedSignIn: {},
   ClosedSignIn: {},
@@ -31,7 +31,7 @@ const GitHubPageMessage = UiSchema.TaggedEnum({
 })
 
 const GitHubPageModel = Schema.Struct({
-  signIn: Schema.NullOr(Schema.Struct({ access: Access, ...SignInPrompt.fields })),
+  signIn: Schema.NullOr(Schema.Struct({ grantee: Grantee, ...SignInPrompt.fields })),
   update: Schema.Literals(['Idle', 'Running', 'Failed']),
 })
 
@@ -48,10 +48,10 @@ const signInResult = Command.match({
   onFailure: () => GitHubPageMessage.FailedSignIn(),
 })
 
-const startSignIn = (access: typeof Access.Type) =>
-  access === 'Connect'
+const startSignIn = (grantee: typeof Grantee.Type) =>
+  grantee === null
     ? ConnectGitHub.make().pipe(signInResult)
-    : GrantGitHubAccess.make().pipe(signInResult)
+    : GrantGitHubAccess.make({ login: grantee }).pipe(signInResult)
 
 const startUpdate = UpdateGitHubCli.make().pipe(
   Command.match({
@@ -84,12 +84,12 @@ export const GitHubPageNoDeps = Html.component({
 }).make({
   init: () => ({ signIn: null, update: 'Idle' }),
   update: {
-    RequestedAccess: ($, { access }) =>
+    RequestedAccess: ($, { grantee }) =>
       !$.props.live ||
       $.model.update === 'Running' ||
       ($.queries.github.waiting && $.model.signIn === null)
         ? $.model
-        : $.evolve({ signIn: { access, ...signInPrompt.opened } }).run(startSignIn(access)),
+        : $.evolve({ signIn: { grantee, ...signInPrompt.opened } }).run(startSignIn(grantee)),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
         ? $.evolve({ signIn: null })
@@ -120,7 +120,7 @@ export const GitHubPageNoDeps = Html.component({
     const authorizing = h.isRunning(ConnectGitHub) || h.isRunning(GrantGitHubAccess)
     const updating = update === 'Running'
     const busy = github.waiting || cli.waiting || updating
-    const access = signIn?.access ?? 'Connect'
+    const grantee = signIn?.grantee ?? null
 
     return h.div.class('settings-page').children(
       h.div.class('settings-section-header').children(
@@ -145,16 +145,16 @@ export const GitHubPageNoDeps = Html.component({
           gitHubAccountRows(h, github, {
             live: live && !updating,
             checking: github.waiting || authorizing,
-            connected: GitHubPageMessage.RequestedAccess({ access: 'Connect' }),
-            granted: GitHubPageMessage.RequestedAccess({ access: 'Grant' }),
+            connected: GitHubPageMessage.RequestedAccess({ grantee: null }),
+            granted: (login) => GitHubPageMessage.RequestedAccess({ grantee: login }),
           }),
         ),
       signedIn(github) && gitHubUsageSection(h, usage),
       signInDialog(h, {
         prompt: signIn,
-        ...prompts[access],
+        ...prompts[grantee === null ? 'Connect' : 'Grant'],
         closed: GitHubPageMessage.ClosedSignIn(),
-        retried: GitHubPageMessage.RequestedAccess({ access }),
+        retried: GitHubPageMessage.RequestedAccess({ grantee }),
       }),
     )
   },

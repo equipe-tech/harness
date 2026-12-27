@@ -72,13 +72,15 @@ const gitHubPrompt = (lines: ReadonlyArray<string>) => {
     : Option.some(GitHubSignIn.cases.Prompted.make({ url, code }))
 }
 
-type SignedIn = Extract<GitHubStatus, { readonly _tag: 'SignedIn' }>
-
-const grantable = (status: GitHubStatus): status is SignedIn =>
-  status._tag === 'SignedIn' && status.ready && status.tokenVariable === undefined
-
 const activeLogin = (login: string) => (current: GitHubStatus) =>
   current._tag === 'SignedIn' && current.ready && current.login === login
+
+type SignedIn = Extract<GitHubStatus, { readonly _tag: 'SignedIn' }>
+
+const grantable =
+  (login: string) =>
+  (status: GitHubStatus): status is SignedIn =>
+    activeLogin(login)(status) && status._tag === 'SignedIn' && status.tokenVariable === undefined
 
 export const requireGitHubLogin = (
   status: Effect.Effect<GitHubStatus, WorkspaceError>,
@@ -104,7 +106,7 @@ export class GitHubConnection extends Context.Service<
     readonly status: Effect.Effect<GitHubStatus, WorkspaceError>
     readonly usage: Effect.Effect<GitHubUsage, WorkspaceError>
     readonly connect: Stream.Stream<GitHubSignIn, WorkspaceError>
-    readonly grant: Stream.Stream<GitHubSignIn, WorkspaceError>
+    readonly grant: (login: string) => Stream.Stream<GitHubSignIn, WorkspaceError>
   }
 >()('@harness/server/GitHubConnection') {
   static readonly readOnly = (status: GitHubStatus, usage?: GitHubUsage) =>
@@ -112,7 +114,7 @@ export class GitHubConnection extends Context.Service<
       status: Effect.succeed(status),
       usage: usage === undefined ? Effect.fail(unavailable()) : Effect.succeed(usage),
       connect: Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-      grant: Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+      grant: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     })
 
   static readonly make = (command: string) =>
@@ -168,6 +170,7 @@ export class GitHubConnection extends Context.Service<
           queue: Queue.Enqueue<GitHubSignIn, WorkspaceError>,
           args: ReadonlyArray<string>,
           expected?: string,
+          confirmed: Effect.Effect<unknown, WorkspaceError> = Effect.void,
         ) =>
           Effect.gen(function* () {
             const lines: Array<string> = []
@@ -195,7 +198,7 @@ export class GitHubConnection extends Context.Service<
                   onSome: (prompt) => {
                     prompted = true
 
-                    return Queue.offer(queue, prompt)
+                    return confirmed.pipe(Effect.andThen(Queue.offer(queue, prompt)))
                   },
                 })
               }),
@@ -210,6 +213,13 @@ export class GitHubConnection extends Context.Service<
           status.pipe(
             Effect.retry({ times: 2, schedule: Schedule.spaced('1 second') }),
             Effect.filterOrFail(activeLogin(login), unavailable),
+          )
+
+        const grantTo = (login: string) =>
+          Effect.filterOrFail(
+            status,
+            grantable(login),
+            () => new WorkspaceError({ reason: 'InvalidAccount' }),
           )
 
         const signIn = (
@@ -240,19 +250,19 @@ export class GitHubConnection extends Context.Service<
           authorize(queue, ['login', '--web', '--scopes', workflowScope]),
         )
 
-        const grant = signIn((queue) =>
-          Effect.gen(function* () {
-            const current = yield* status
+        const grant = (login: string) =>
+          signIn((queue) =>
+            Effect.gen(function* () {
+              const { missingScopes: missing } = yield* grantTo(login)
 
-            if (!grantable(current)) {
-              return yield* new WorkspaceError({ reason: 'InvalidAccount' })
-            }
-
-            const scopes = current.missingScopes ?? [workflowScope]
-
-            return yield* authorize(queue, ['refresh', '--scopes', scopes.join(',')], current.login)
-          }),
-        )
+              return yield* authorize(
+                queue,
+                ['refresh', '--scopes', (missing ?? [workflowScope]).join(',')],
+                login,
+                grantTo(login),
+              )
+            }),
+          )
 
         const usage = api('rate_limit', [], decodeGitHubUsage)
 

@@ -1,10 +1,10 @@
-import type { GitHubQuota } from '@harness/contracts/github-connection'
 import type { PullRequestHold } from '@harness/contracts/pull-request'
 import { Clock, Context, Data, Effect, Option, Ref, Schema, Semaphore, Stream } from 'effect'
 import type { PlatformError, Redacted } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { gh, gitHubHost, gitHubToken } from './github-cli.ts'
+import { makeGitHubQuotas } from './github-quotas.ts'
 
 export class GitHubFailure extends Data.TaggedError('GitHubFailure')<{
   readonly hold: PullRequestHold
@@ -52,34 +52,11 @@ const Envelope = Schema.Struct({
 
 const decodeEnvelope = Schema.decodeUnknownOption(Envelope)
 
+const decodeUser = Schema.decodeUnknownOption(Schema.Struct({ login: Schema.String }))
+
 const decodeReset = Schema.decodeUnknownOption(
   Schema.Struct({ rateLimit: Schema.Struct({ resetAt: Schema.String }) }),
 )
-
-const decodeQuota = Schema.decodeUnknownOption(
-  Schema.Struct({
-    rateLimit: Schema.Struct({
-      limit: Schema.Natural,
-      remaining: Schema.Natural,
-      resetAt: Schema.String,
-    }),
-  }),
-)
-
-const quotaOf = (data: unknown): Option.Option<GitHubQuota> =>
-  decodeQuota(data).pipe(
-    Option.map(({ rateLimit: { limit, remaining, resetAt } }) => ({
-      limit,
-      remaining,
-      resetsAt: Date.parse(resetAt),
-    })),
-    Option.filter(({ resetsAt }) => !Number.isNaN(resetsAt)),
-  )
-
-const latestQuota = (previous: GitHubQuota | undefined, next: GitHubQuota): GitHubQuota =>
-  previous?.resetsAt === next.resetsAt && previous.limit === next.limit
-    ? { ...next, remaining: Math.min(previous.remaining, next.remaining) }
-    : next
 
 const detailLength = 300
 
@@ -192,11 +169,12 @@ export const gitHubTransport = (command: string) =>
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const permits = yield* Semaphore.make(4)
     const reset = yield* Ref.make(Option.none<number>())
-    let quota: GitHubQuota | undefined
+    const quotas = makeGitHubQuotas()
 
     const run = (args: ReadonlyArray<string>, input: string | undefined) =>
       Effect.gen(function* () {
         const token = yield* PinnedToken
+        const request = token === undefined ? quotas.start() : null
 
         const child = yield* spawner.spawn(
           gh(command, args, 'both', { token, ...(input !== undefined && { input }) }).pipe(
@@ -204,7 +182,7 @@ export const gitHubTransport = (command: string) =>
           ),
         )
 
-        return yield* Effect.all(
+        const output = yield* Effect.all(
           {
             stdout: Stream.mkString(child.stdout.pipe(Stream.decodeText())),
             stderr: Stream.mkString(child.stderr.pipe(Stream.decodeText())),
@@ -212,6 +190,8 @@ export const gitHubTransport = (command: string) =>
           },
           { concurrency: 'unbounded' },
         )
+
+        return { ...output, request }
       }).pipe(
         Effect.scoped,
         Effect.mapError(cliFailure),
@@ -229,19 +209,16 @@ export const gitHubTransport = (command: string) =>
           yield* Ref.set(reset, seen)
         }
 
-        quota = Option.match(quotaOf(reply.data), {
-          onNone: () => quota,
-          onSome: (next) => latestQuota(quota, next),
-        })
+        quotas.observe(reply.data, output.request)
 
-        return reply
+        return { reply, request: output.request }
       })
 
     const graphql = (query: string, variables: GitHubInput) =>
       send(
         ['api', 'graphql', '--hostname', gitHubHost, '--input', '-'],
         JSON.stringify({ query, variables }),
-      )
+      ).pipe(Effect.map(({ reply }) => reply))
 
     const rest = (method: 'GET' | 'POST' | 'PUT', path: string, body?: GitHubInput) =>
       send(
@@ -255,7 +232,17 @@ export const gitHubTransport = (command: string) =>
           ...(body === undefined ? [] : ['--input', '-']),
         ],
         body === undefined ? undefined : JSON.stringify(body),
-      )
+      ).pipe(Effect.map(({ reply }) => reply))
+
+    const confirmAccount = send(['api', 'user', '--hostname', gitHubHost], undefined).pipe(
+      Effect.map(({ reply, request }) =>
+        Option.match(decodeUser(reply.body), {
+          onNone: () => undefined,
+          onSome: ({ login }) => quotas.signedIn(login, request),
+        }),
+      ),
+      Effect.ignore,
+    )
 
     const signIn = gitHubToken(command).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -272,7 +259,7 @@ export const gitHubTransport = (command: string) =>
       ),
     )
 
-    return { graphql, rest, oneLine, signIn, quota: () => quota }
+    return { graphql, rest, oneLine, signIn, confirmAccount, quota: quotas.current }
   })
 
 export type GitHubTransport = Effect.Success<ReturnType<typeof gitHubTransport>>

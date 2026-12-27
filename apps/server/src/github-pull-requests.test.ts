@@ -682,24 +682,24 @@ test('sends the query to a real process on stdin and reads its failure from stde
   expect(JSON.parse(sent.input)).toMatchObject({ variables: { owner: 'team', name: 'app' } })
 })
 
-const quota = (remaining: number) =>
+const quota = (remaining: number, login = 'ana', resetAt = '2999-01-01T00:00:00Z') =>
   reply(1, {
-    data: { rateLimit: { limit: 5000, remaining, resetAt: '2999-01-01T00:00:00Z' } },
+    data: { viewer: { login }, rateLimit: { limit: 5000, remaining, resetAt } },
     errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to a Repository' }],
   })
 
-test('reserves the last tenth of the GraphQL quota until it resets', async () => {
+test('reserves the last tenth of the newest GraphQL window until it resets', async () => {
   const resetsAt = Date.parse('2999-01-01T00:00:00Z')
 
-  const reserves = await withGitHub(
-    world({ script: { query: [quota(500), quota(499), quota(4000)] } }),
-    ({ service }) =>
-      Effect.forEach([1, 2, 3], () =>
-        service.observe(app, { branches: [], numbers: [1] }).pipe(
-          Effect.ignore,
-          Effect.map(() => [service.reserve(resetsAt - 1), service.reserve(resetsAt)]),
-        ),
+  const replies = [quota(500), quota(499), quota(4000), quota(4000, 'ana', '2998-01-01T00:00:00Z')]
+
+  const reserves = await withGitHub(world({ script: { query: replies } }), ({ service }) =>
+    Effect.forEach(replies, () =>
+      service.observe(app, { branches: [], numbers: [1] }).pipe(
+        Effect.ignore,
+        Effect.map(() => [service.reserve(resetsAt - 1), service.reserve(resetsAt)]),
       ),
+    ),
   )
 
   const held = { reason: 'RateLimited', until: resetsAt, reserved: true } as const
@@ -708,5 +708,30 @@ test('reserves the last tenth of the GraphQL quota until it resets', async () =>
     [null, null],
     [held, null],
     [held, null],
+    [held, null],
   ])
+})
+
+const user = (login: string) => reply(0, { login })
+
+test('keeps the reserve of one login away from another', async () => {
+  const reserves = await withGitHub(
+    world({ script: { query: [quota(10)], user: [user('bia'), user('ana')] } }),
+    ({ service }) =>
+      Effect.gen(function* () {
+        yield* Effect.ignore(service.observe(app, { branches: [], numbers: [1] }))
+
+        const before = service.reserve(0)
+
+        yield* service.confirmAccount
+
+        const switched = service.reserve(0)
+
+        yield* service.confirmAccount
+
+        return [before, switched, service.reserve(0)].map((hold) => hold?.reserved ?? false)
+      }),
+  )
+
+  expect(reserves).toEqual([true, false, true])
 })

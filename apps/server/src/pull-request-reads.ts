@@ -405,6 +405,14 @@ export const makePullRequestReads = Effect.fnUntraced(function* ({
 
     limits.announce(now)
 
+    if (limits.confirms(now)) {
+      yield* github.confirmAccount.pipe(
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.map(limits.confirmed),
+        Effect.forkIn(scope),
+      )
+    }
+
     for (const target of limits.waiting(now) === null ? targets() : []) {
       const state = repositories.state(target.repository)
 

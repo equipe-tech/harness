@@ -39,7 +39,7 @@ const usageRows = <M>(h: Html.H<M>, usage: GitHubUsage, readAt: number) => [
       .class('settings-status')
       .attr('role', 'status')
       .children(
-        `Automatic pull request updates are paused until ${clock.format(usage.graphql.resetsAt)}. Your own actions still work.`,
+        `Less than 10% is left. Automatic pull request updates pause until ${clock.format(usage.graphql.resetsAt)}. Your own actions still work.`,
       ),
   h.div
     .class('settings-rows')

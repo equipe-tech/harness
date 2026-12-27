@@ -56,7 +56,7 @@ fragment pull on PullRequest {
 }`
 
 export const checkPageQuery = `query($owner: String!, $name: String!, $head: GitObjectID!, $after: String!) {
-  rateLimit { limit remaining resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     object(oid: $head) { ... on Commit { statusCheckRollup {
       contexts(first: 100, after: $after) ${contextSelection}
@@ -65,7 +65,7 @@ export const checkPageQuery = `query($owner: String!, $name: String!, $head: Git
 }`
 
 export const openHeadsQuery = `query($owner: String!, $name: String!, $branch: String!, $after: String) {
-  rateLimit { limit remaining resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     pullRequests(headRefName: $branch, states: OPEN, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
@@ -105,7 +105,7 @@ export const pullRequestQuery = (aliases: ReadonlyArray<PullRequestAlias>, withS
 
   return {
     document: `query(${parameters.join(', ')}) {
-  rateLimit { limit remaining resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     owner { login } name defaultBranchRef { name } parent { owner { login } name } isFork
     mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerPermission viewerDefaultMergeMethod

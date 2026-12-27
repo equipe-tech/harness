@@ -481,7 +481,7 @@ export const workspaceWatches = (
     ),
     Layer.succeed(GitHubStreams, {
       connect: open((client, headers) => client.ConnectGitHub(undefined, { headers })),
-      grant: open((client, headers) => client.GrantGitHubAccess(undefined, { headers })),
+      grant: (login) => open((client, headers) => client.GrantGitHubAccess({ login }, { headers })),
       update: open((client, headers) => client.UpdateGitHubCli(undefined, { headers })),
     }),
     Layer.succeed(CloneRepositoryStream, (request) =>

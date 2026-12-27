@@ -7,7 +7,7 @@ import { decodedReply } from './github-graphql.ts'
 import { changed, refused, unconfirmed } from './pull-request-merge.ts'
 
 const subjectQuery = `query($owner: String!, $name: String!, $number: Int!) {
-  rateLimit { limit remaining resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     id defaultBranchRef { name }
     pullRequest(number: $number) { id state headRefOid headRefName isCrossRepository }
@@ -15,7 +15,7 @@ const subjectQuery = `query($owner: String!, $name: String!, $number: Int!) {
 }`
 
 const conversationQuery = `query($id: ID!) {
-  rateLimit { limit remaining resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   node(id: $id) { ... on PullRequestReviewThread { pullRequest { id } } }
 }`
 

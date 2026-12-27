@@ -52,6 +52,7 @@ export class GitHubPullRequests extends Context.Service<
   GitHubPullRequests,
   {
     readonly reserve: (now: number) => PullRequestHold | null
+    readonly confirmAccount: Effect.Effect<void>
     readonly observe: (
       repository: GitHubRemote,
       query: ObserveQuery,
@@ -85,6 +86,7 @@ export class GitHubPullRequests extends Context.Service<
         const change = pullRequestChanges(transport)
 
         return {
+          confirmAccount: transport.confirmAccount,
           reserve: (now) => {
             const quota = transport.quota()
 

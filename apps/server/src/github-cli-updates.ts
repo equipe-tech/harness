@@ -1,6 +1,6 @@
 import type { GitHubCli } from '@harness/contracts/github-connection'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Fiber, FileSystem, Layer, Option, Semaphore, Stream } from 'effect'
+import { Context, Effect, Fiber, FileSystem, Layer, Option, Semaphore } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
 import { gitHubCliReleases } from './github-cli-releases.ts'
@@ -111,15 +111,14 @@ export class GitHubCliUpdates extends Context.Service<
               env: brewEnvironment,
               stdin: 'ignore',
               stdout: 'ignore',
-              stderr: 'pipe',
+              stderr: 'ignore',
             }),
           )
 
-          const output = yield* Stream.mkString(child.stderr.pipe(Stream.decodeText()))
           const code = yield* child.exitCode
 
           if (code !== 0) {
-            yield* Effect.logWarning('Homebrew could not update the GitHub CLI.', output.trim())
+            yield* Effect.logWarning(`Homebrew could not update the GitHub CLI (exit ${code}).`)
 
             return yield* unavailable()
           }

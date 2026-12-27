@@ -8,7 +8,7 @@ type AccountRow<M> = {
   readonly live: boolean
   readonly checking: boolean
   readonly connected: M
-  readonly granted: M
+  readonly granted: (login: string) => M
 }
 
 type SignedIn = Extract<GitHubStatus, { readonly _tag: 'SignedIn' }>
@@ -60,7 +60,7 @@ const accountAction = <M>(h: Html.H<M>, status: GitHubStatus, { connected }: Acc
 
 const permissionsRow = <M>(
   h: Html.H<M>,
-  { missingScopes, tokenVariable }: SignedIn,
+  { login, missingScopes, tokenVariable }: SignedIn,
   { live, granted }: AccountRow<M>,
 ) =>
   missingScopes !== undefined &&
@@ -82,7 +82,7 @@ const permissionsRow = <M>(
         ),
       live &&
         tokenVariable === undefined &&
-        rowButton(h, 'Grant access', 'Grant GitHub access', granted),
+        rowButton(h, 'Grant access', 'Grant GitHub access', granted(login)),
     )
 
 const accountState = <M>(

@@ -11,15 +11,16 @@ Harness stopped reading only after GitHub refused a request. A merge or a refres
 
 ## Decision
 
-1. Every GraphQL query also asks for `limit` and `remaining`. The server keeps the latest reading in memory.
-2. Automatic pull request reads stop while less than a tenth of the quota is left. They resume when it resets.
+1. Every GraphQL query also asks for `limit` and `remaining`. The server keeps the latest reading of each login in memory.
+2. Automatic pull request reads stop while less than a tenth of the quota is left. They resume when it resets, or when another login with enough quota becomes active. While they pause, the server asks for the active login once a minute through the REST API.
 3. A refresh, opening a pull request, a comment, and a merge keep using the remaining quota.
 4. The pause reaches the browser as a `RateLimited` hold with `reserved: true`. Older browsers show it as a rate limit.
 
 ## Invariants
 
 - A reserved quota never blocks a request that the user starts.
-- Within one reset window, a late reply never raises the remaining quota.
+- A late reply never raises the remaining quota or restores an older reset window.
+- The reserve of one login never pauses the reads of another.
 
 ## Alternatives considered
 

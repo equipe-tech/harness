@@ -382,7 +382,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
-          GrantGitHubAccess: () => github.grant,
+          GrantGitHubAccess: ({ login }) => github.grant(login),
           UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
             ? repositories.clone
