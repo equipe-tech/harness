@@ -251,14 +251,15 @@ const unknownRequest = (defect: unknown) =>
 
 export const requireServerSupport = <A, E extends { readonly _tag: string }, R>(
   request: Effect.Effect<A, E, R>,
+  outdated: (defect: unknown) => boolean = () => false,
 ) =>
   request.pipe(
     Effect.mapError(workspaceFailure),
-    Effect.catchDefect((defect) =>
-      Effect.fail(
-        new WorkspaceError({ reason: unknownRequest(defect) ? 'ServerOutdated' : 'Unavailable' }),
-      ),
-    ),
+    Effect.catchDefect((defect) => {
+      const reason = unknownRequest(defect) || outdated(defect) ? 'ServerOutdated' : 'Unavailable'
+
+      return Effect.fail(new WorkspaceError({ reason }))
+    }),
   )
 
 export class ThreadWatch extends Context.Service<

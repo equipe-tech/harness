@@ -4,10 +4,9 @@ import {
   WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
 import type { NewChat as NewChatData } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, Fiber, Layer, Schema } from 'effect'
+import { Effect, Fiber, Layer, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Command, Component, Subscription } from 'effect/ui'
 
 import { AddProject } from '../../projects/project-commands.ts'
 import { BrowseFolders } from '../../queries/BrowseFolders.ts'
@@ -16,8 +15,6 @@ import { GetProjectCheckout } from '../../queries/GetProjectCheckout.ts'
 import { GetProviderUsage } from '../../queries/GetProviderUsage.ts'
 import { ListSkills } from '../../queries/ListSkills.ts'
 import { SearchFiles } from '../../queries/SearchFiles.ts'
-import { CheckoutDefaults } from '../../settings/checkout-defaults.ts'
-import { ModelPreferences } from '../../settings/model-preferences.ts'
 import {
   addedImages,
   DraftImage,
@@ -25,26 +22,30 @@ import {
   failedImage,
   removedImage,
 } from '../attachment-draft.ts'
-import { commandMessage } from '../composer-commands.ts'
-import {
-  closedTrigger,
-  dismissedTrigger,
-  highlightedRow,
-  nextTrigger,
-  withoutTriggerText,
-  withTriggerChip,
-} from '../composer-trigger.ts'
+import { closedTrigger, nextTrigger } from '../composer-trigger.ts'
 import { editedChips, uploadedChipImage, withChipsOfImages } from '../image-chips.ts'
+import { rejectsReference } from '../mention-support.ts'
 import { emptyMessage } from '../message-draft.ts'
 import {
   canNameWorktree,
   checkoutChoice,
   checkoutPick,
   currentCheckout,
+  editScope,
   projectPick,
   requestedCheckout,
 } from '../new-chat-checkout.ts'
-import { changedNewChatDraft, NewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
+import {
+  closedDrawer,
+  enteredChoice,
+  highlightedDrawerRow,
+  pickedMention,
+  ranCommand,
+  requestedOpenMenu,
+} from '../new-chat-composer.ts'
+import { NewChatDef, NewChatEvents, shownProject } from '../new-chat-definition.ts'
+import type { NewChatUpdate } from '../new-chat-definition.ts'
+import { changedNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import { chatImages, uploadImages } from '../new-chat-images.ts'
 import {
   branchMenu,
@@ -54,27 +55,27 @@ import {
   projectMenu,
   projectSources,
 } from '../new-chat-menus.ts'
-import { newChatQueries } from '../new-chat-queries.ts'
 import {
   NewChatMessage,
-  NewChatModel,
   chatChoices,
   chosenProject,
   closedMenu,
   composerNotice,
   groupTarget,
   initialNewChat,
+  listsMentions,
   modelSettings,
-  newChatCommands,
   newChatDrawer,
+  newChatMentionScope,
   newChatModel,
   pickedChatSettings,
   sendBlocked,
 } from '../new-chat-state.ts'
+import type { NewChatModel } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
-import { PendingMessage, submittedMessage } from '../thread-draft.ts'
+import { submittedMessage } from '../thread-draft.ts'
 import { preparation, startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
@@ -85,15 +86,9 @@ import {
   sendButton,
 } from './Composer.ts'
 import { composerContext } from './ComposerContext.ts'
-import { fieldDrawer, hasDrawerChoice } from './ComposerDrawer.ts'
+import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
+import { sidebarTime } from './Sidebar.ts'
 import { UploadImage } from './UploadImage.ts'
-
-export const NewChatEvents = UiSchema.TaggedEnum({
-  Submitted: { inputId: InputId, request: Schema.optionalKey(CreateThreadRequest) },
-  FailedSubmission: { inputId: InputId },
-  ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
-  Created: { id: ThreadId, pending: PendingMessage },
-})
 
 export class CreateThread extends Command.Service<CreateThread>()('workspace/CreateThread', {
   args: CreateThreadRequest.fields,
@@ -113,38 +108,14 @@ export class CreateThread extends Command.Service<CreateThread>()('workspace/Cre
           group === undefined
             ? client.CreateThread(request)
             : client.CreateThreadInGroup({ ...request, group }),
+          (defect) => rejectsReference(defect, input.mentions),
         ).pipe(Effect.forkIn(scope, { startImmediately: true }), Effect.flatMap(Fiber.join))
       }
     }),
   )
 }
 
-const NewChatDef = Html.component({
-  name: 'NewChat',
-  slots: ['header', 'recovery'],
-  props: Schema.Struct({
-    project: Schema.NullOr(Schema.String),
-    draft: Schema.optionalKey(Schema.NullOr(NewChatDraft)),
-    saveFailed: Schema.optionalKey(Schema.Boolean),
-    error: Schema.optionalKey(Schema.NullOr(WorkspaceError.fields.reason)),
-    models: ModelPreferences,
-    skillsInSlashMenu: Schema.Boolean,
-    checkoutDefaults: CheckoutDefaults,
-  }),
-  model: NewChatModel,
-  message: NewChatMessage,
-  events: NewChatEvents,
-  queries: newChatQueries,
-})
-
-type Update = Parameters<typeof submittedDraft>[0]
-
-const shownProject = ($: Update) =>
-  AsyncResult.isSuccess($.queries.newChat)
-    ? chosenProject($.queries.newChat.value, $.model, $.props.project)
-    : $.model.project
-
-const availableFolders = (folders: Update['queries']['folders']) =>
+const availableFolders = (folders: NewChatUpdate['queries']['folders']) =>
   AsyncResult.isSuccess(folders) && !folders.waiting ? folders.value : []
 
 const pickedProject = NewChatDef.update('PickedProject', ($, { value }) => {
@@ -237,44 +208,8 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 })
 
-const requestedOpenMenu = NewChatDef.update('RequestedOpenMenu', ($, { menu }) =>
-  $.evolve({ open: menu, search: '' }),
-)
-
-const currentDrawer = ($: Update) =>
-  newChatDrawer($.model, $.queries.files, $.queries.skills, $.props.skillsInSlashMenu)
-
-const ranCommand = NewChatDef.update('RanCommand', ($, choice) => {
-  if (!hasDrawerChoice(currentDrawer($), choice)) {
-    return $.model
-  }
-
-  const { trigger } = $.model
-  const message = commandMessage(newChatCommands, $.model, choice.name)
-  const kept = trigger._tag === 'Open' ? withoutTriggerText($.model.message, trigger) : undefined
-
-  return kept === undefined || message === undefined
-    ? $.model
-    : $.combine(
-        ($) => $.evolve({ message: kept, trigger: closedTrigger }),
-        ($) => requestedOpenMenu($, message),
-      )
-})
-
-const pickedMention = NewChatDef.update('PickedMention', ($, choice) => {
-  const { trigger } = $.model
-  const { label, target } = choice
-
-  return trigger._tag !== 'Open' || !hasDrawerChoice(currentDrawer($), choice)
-    ? $.model
-    : $.evolve({
-        message: withTriggerChip($.model.message, trigger, { label, target }),
-        trigger: closedTrigger,
-      })
-})
-
-const submit = () =>
-  NewChatMessage.SubmittedDraft({ newInputId: InputId.make(crypto.randomUUID()) })
+const inputId = () => InputId.make(crypto.randomUUID())
+const submit = () => NewChatMessage.SubmittedDraft({ newInputId: inputId() })
 
 const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatData) => {
   const project = chosenProject(data, model, h.props.project)
@@ -289,7 +224,9 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
   const settings = modelSettings(data, chosen)
 
   const { images, area, overlay } = chatImages(h, model, settings.imageInput)
-  const drawer = newChatDrawer(model, h.queries.files, h.queries.skills, h.props.skillsInSlashMenu)
+  const { files, skills, workspace } = h.queries
+  const mentionScope = newChatMentionScope(workspace, project, h.props)
+  const drawer = newChatDrawer(model, files, skills, h.props.skillsInSlashMenu, mentionScope)
 
   const composer = h.div.class('new-chat').children(
     h.p.class('new-chat-greeting').children('What’s next?'),
@@ -306,14 +243,17 @@ const newChatView = NewChatDef.fragment((h, model: NewChatModel, data: NewChatDa
           images,
           chipEditor(h, {
             message: model.message,
-            placeholder: 'Ask anything · @ files · / commands · $ skills',
+            placeholder: 'Ask anything · @ mentions · / commands · $ skills',
             readOnly: model.sending,
             edit: (message, caret, rejected) =>
               NewChatMessage.EditedDraft({ message, caret, rejected }),
             moved: (caret) => NewChatMessage.MovedCaret({ caret }),
-            submit,
+            entered: () =>
+              NewChatMessage.EnteredDraft({ newInputId: inputId(), shown: shownRow(drawer) }),
             images: acceptedImages(images),
             drawer: fieldDrawer(h, drawer),
+            mentionScope,
+            historyScope: editScope(project, model),
             autofocusKey: 'new-chat',
           }),
           [
@@ -349,14 +289,11 @@ const updateChat = NewChatDef.update({
   },
   MovedCaret: ($, { caret }) =>
     $.evolve({ trigger: nextTrigger($.model.trigger, $.model.message, caret, 'Move') }),
-  HighlightedDrawerRow: ($, { row, trigger }) =>
-    Equal.equals($.model.trigger, trigger) && currentDrawer($)?.rows.some(({ key }) => key === row)
-      ? $.evolve({ trigger: highlightedRow(trigger, row) })
-      : $.model,
-  ClosedDrawer: ($, { trigger }) =>
-    Equal.equals($.model.trigger, trigger)
-      ? $.evolve({ trigger: dismissedTrigger(trigger) })
-      : $.model,
+  HighlightedDrawerRow: highlightedDrawerRow,
+  ClosedDrawer: closedDrawer,
+  UpdatedMentionTime: ($, { now }) => $.evolve({ now }),
+  EnteredDraft: ($, { newInputId, shown }) =>
+    enteredChoice($, shown) ?? submittedDraft($, NewChatMessage.SubmittedDraft({ newInputId })),
   RanCommand: ranCommand,
   PickedMention: pickedMention,
   AddedImages: ($, { images }) => {
@@ -427,7 +364,16 @@ const updateChat = NewChatDef.update({
   },
 })
 
+const newChatSubscriptions = NewChatDef.subscriptions(({ model }) => [
+  listsMentions(model) &&
+    Subscription.make(
+      'mention-clock',
+      Stream.map(sidebarTime, (now) => NewChatMessage.UpdatedMentionTime({ now })),
+    ),
+])
+
 export const NewChatNoDeps = NewChatDef.make({
+  subscriptions: newChatSubscriptions,
   init: ($) => {
     const draft = $.props.draft ?? startedDraft($.props.checkoutDefaults)
 

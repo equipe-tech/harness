@@ -27,6 +27,7 @@ import { FileRejections, ImageKey, PickedImages } from './workspace/attachment-d
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
+import { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import {
   ArchiveChange,
   ArchiveNotice,
@@ -193,6 +194,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RemovedImage: { id: ThreadId, key: ImageKey },
   DraggedFilesIn: {},
   DraggedFilesOut: {},
+  EnteredDraft: { id: ThreadId, newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { id: ThreadId, newInputId: InputId },
   SavedSubmission: { id: ThreadId, inputId: InputId, pending: Schema.Boolean },
   AcceptedDraft: { id: ThreadId, inputId: InputId },

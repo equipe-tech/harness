@@ -15,7 +15,12 @@ import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
-import { GetThreadLocation, MarkThreadUnread, PinThread } from './workspace/thread-organization.ts'
+import {
+  CopyText,
+  GetThreadLocation,
+  MarkThreadUnread,
+  PinThread,
+} from './workspace/thread-organization.ts'
 
 const project = '/service'
 
@@ -332,6 +337,20 @@ test('uses the checked membership for bulk completion and replaces it for a grou
         }),
       ),
     )
+})
+
+test('copies the reference of a group and reports a refused clipboard', () => {
+  const scene = groupScene()
+    .childEmit(Menu, groupMenu, opened)
+    .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'CopyReference' }))
+    .fail(issued(CopyText.make({ text: '[[group:release]]' })), 'Denied')
+
+  scene
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('Could not copy to the clipboard.')
+    .click(button('Dismiss'))
+    .expect(HtmlLocator.role('alert'))
+    .toBeAbsent()
 })
 
 test('does not add new members or follow a captured group member into a hidden state', () => {

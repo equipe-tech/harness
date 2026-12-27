@@ -406,21 +406,22 @@ test('keeps a worker selected across live reordering and file results', () => {
     )
 })
 
-test('lists only the workers of the thread under Agents, moves from Files into Agents, and sends the worker', () => {
+test('lists only the workers of the thread under Agents, moves into Files and back, and sends the worker', () => {
   const view = coordinatorScene(thread)
     .mounted(ChipEditor, edited('Ask @quo'))
     .loaded('files', [quoteDraft])
-    .expect(HtmlLocator.role('listbox', { name: 'Files, Agents' }))
+    .expect(HtmlLocator.role('listbox', { name: 'Agents, Files' }))
     .toExist()
     .expect(rows)
     .toHaveCount(2)
     .expect(Locator.inside(agentRow, Locator.className('provider-codex')))
     .toExist()
     .expect(active)
-    .toHaveText('quote-draft.tsapps/web/src/quotes')
+    .toHaveText(`${workerTitle}Worker of this thread, running`)
     .keydown(draft, 'ArrowDown')
     .expect(active)
-    .toHaveText(`${workerTitle}Worker of this thread, running`)
+    .toHaveText('quote-draft.tsapps/web/src/quotes')
+    .keydown(draft, 'ArrowUp')
     .keydown(draft, 'Enter')
     .expectMount(
       ChipEditor({

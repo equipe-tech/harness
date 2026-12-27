@@ -42,7 +42,7 @@ const recallArguments = Schema.Struct({
       thread: Schema.optionalKey(
         referenceId.annotate({
           description:
-            'Thread from sessions, or an explicit [[thread:ID]] in this request. Explicit references grant only user text in this project.',
+            'ID from sessions or [[thread:ID]]. References grant only user text in this project.',
         }),
       ),
       ...filters,
@@ -210,6 +210,7 @@ export const makeRecall = Effect.gen(function* () {
             store,
             Option.getOrUndefined(references),
             threadId,
+            runId,
             args.sessions,
             fileOperations,
           )

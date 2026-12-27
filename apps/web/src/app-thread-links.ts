@@ -1,3 +1,4 @@
+import type { ThreadGroupIcon } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -55,30 +56,41 @@ export const linkedThread = (
   return target && { archived: isArchived(target, state.archives[id]) }
 }
 
-const linkedThreads = (workspace: WorkspaceResult, state: LinkState, from: ThreadId) => {
+const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: ThreadId) => {
   const project = listedCoordinator(workspace, from)?.project
 
   if (!AsyncResult.isSuccess(workspace) || project === undefined) {
-    return {}
+    return { threads: {}, groups: {} }
   }
 
   const live = !workspace.value.reconnecting && !workspace.waiting
 
-  return Object.fromEntries(
-    workspace.value.threads
-      .filter(
-        (thread) =>
-          thread.project === project &&
-          isCoordinator(thread) &&
-          !deletingThread(state.threadChanges, thread.id),
-      )
-      .map((thread) => {
+  const linked = workspace.value.threads.filter(
+    (thread) =>
+      thread.project === project &&
+      isCoordinator(thread) &&
+      !deletingThread(state.threadChanges, thread.id),
+  )
+
+  const groups: Record<string, ThreadGroupIcon> = {}
+
+  for (const { group } of linked) {
+    if (group?.icon) {
+      groups[group.id] = group.icon
+    }
+  }
+
+  return {
+    groups,
+    threads: Object.fromEntries(
+      linked.map((thread) => {
         const { id, title, status } = thread
         const archived = isArchived(thread, state.archives[id])
 
         return [id, { title, status, archived, reachable: live && !archived && id !== from }]
       }),
-  )
+    ),
+  }
 }
 
 type Links = ThreadLinks<typeof AppMessage.Type>
@@ -100,8 +112,8 @@ export const threadLinks = (
     return last.links
   }
 
-  const threads = linkedThreads(workspace, { threadChanges, archives }, from)
-  const links = { from, threads, pick: AppMessage.PickedThread }
+  const targets = linkedTargets(workspace, { threadChanges, archives }, from)
+  const links = { from, ...targets, pick: AppMessage.PickedThread }
 
   resolved.set(workspace, { threadChanges, archives, links })
 

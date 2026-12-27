@@ -44,7 +44,7 @@ const Fixture = Html.component({
           readOnly: false,
           edit: (edited, caret) => Message.Edited({ message: edited, caret }),
           moved: undefined,
-          submit: undefined,
+          entered: undefined,
           images: undefined,
           drawer: undefined,
         }),

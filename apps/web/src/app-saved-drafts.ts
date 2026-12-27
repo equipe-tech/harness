@@ -7,7 +7,9 @@ import { Command, Component, Subscription } from 'effect/ui'
 import {
   activeComposer,
   editedDraft,
+  enteredDrawerRow,
   pickedMention,
+  placedMention,
   ranCommand,
   steppedPromptHistory,
 } from './app-composer.ts'
@@ -261,16 +263,43 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
       }).run(sendInput(input))
 })
 
+const savedMention = AppDef.update('PickedMention', ($, { id }) =>
+  $.combine(pickedMention, changedDraft($.model, id)),
+)
+
+const savedEnteredMention = AppDef.update('PickedMention', ($, { id }) =>
+  $.combine(placedMention, changedDraft($.model, id)),
+)
+
+const savedCommand = AppDef.update('RanCommand', ($, { id }) =>
+  $.combine(ranCommand, changedDraft($.model, id)),
+)
+
+const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }) => {
+  const entered = enteredDrawerRow($, id, shown)
+
+  if (entered === undefined) {
+    return submittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
+  }
+
+  if (entered === 'Wait') {
+    return $.model
+  }
+
+  return entered._tag === 'RanCommand'
+    ? savedCommand($, entered)
+    : entered._tag === 'PickedMention'
+      ? savedEnteredMention($, entered)
+      : $.model
+})
+
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
     $.combine(editedDraft, changedDraft($.model, id)),
   ),
-  PickedMention: AppDef.update('PickedMention', ($, { id }) =>
-    $.combine(pickedMention, changedDraft($.model, id)),
-  ),
-  RanCommand: AppDef.update('RanCommand', ($, { id }) =>
-    $.combine(ranCommand, changedDraft($.model, id)),
-  ),
+  PickedMention: savedMention,
+  RanCommand: savedCommand,
+  EnteredDraft: enteredDraft,
   SteppedPromptHistory: AppDef.update('SteppedPromptHistory', ($, { id }) =>
     $.combine(steppedPromptHistory, changedDraft($.model, id)),
   ),

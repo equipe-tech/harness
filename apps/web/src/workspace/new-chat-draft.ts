@@ -3,8 +3,12 @@ import { Effect, Equal, Schema, Struct } from 'effect'
 
 import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
 import { attachmentDraftFields } from './attachment-draft.ts'
-import { withoutFileChips } from './file-mentions.ts'
-import { emptyMessage, MessageDraft } from './message-draft.ts'
+import {
+  emptyMessage,
+  MessageDraft,
+  withoutFileChips,
+  withoutProjectChips,
+} from './message-draft.ts'
 import { ModelSettings } from './model-settings.ts'
 
 export const WorktreeName = Schema.requiredKey(Checkout.cases.NewWorktree.fields.name)
@@ -88,6 +92,9 @@ export const startedDraft = ({ newWorktree, fromRemote }: CheckoutDefaults): New
   checkoutPicked: false,
 })
 
+export const movedMessage = (message: MessageDraft, otherProject: boolean) =>
+  otherProject ? withoutProjectChips(message) : withoutFileChips(message)
+
 type BranchTarget = NonNullable<(typeof ExistingBranch)['Type']> & { readonly project: string }
 
 export const branchChatDraft = (
@@ -96,11 +103,12 @@ export const branchChatDraft = (
   defaults: CheckoutDefaults,
 ): NewChatDraft => {
   const kept = draft ?? startedDraft(defaults)
-  const moved = kept.project !== project || !Equal.equals(kept.existingBranch, existingBranch)
+  const moved = kept.project !== project
+  const switched = moved || !Equal.equals(kept.existingBranch, existingBranch)
 
   return {
     ...kept,
-    ...(moved && { message: withoutFileChips(kept.message) }),
+    ...(switched && { message: movedMessage(kept.message, moved) }),
     project,
     base: null,
     branchName: null,

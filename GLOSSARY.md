@@ -247,7 +247,7 @@ _Avoid_: Turn fold, round, work block
 An image supplied with a user message. Its name and digest remain in thread history even if a request does not send the bytes.
 
 **Mention**:
-A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention.
+A typed reference inside user input, stored as a range over the exact text. The text in the range is the label that the model reads, and the browser shows the range as a chip. Text that only looks like a reference is not a mention, although a written `[[thread:ID]]` or `[[group:ID]]` grants the same access as a mention of that thread or group.
 _Avoid_: Tag, marker, token
 
 **Skill**:

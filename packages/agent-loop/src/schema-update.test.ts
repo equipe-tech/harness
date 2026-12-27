@@ -386,6 +386,7 @@ const scenario = Effect.gen(function* () {
         ['thread_events_requests', 'thread_events_workspace_waits', 'thread_events_cell_lifecycle'],
         (name) => readsBefore(directory, 'INDEX', name),
       ),
+      accepted: readsBefore(directory, 'INDEX', 'thread_events_accepted_run'),
       trigger: readsBefore(directory, 'TRIGGER', 'thread_cell_values_delete'),
       written: readWholeFile(join(directory, 'pipe')),
       stalled: stalledRead(join(directory, 'stalled')),
@@ -459,6 +460,8 @@ const updated = (name: string) => ({
 })
 
 test('an update that builds an event index first reads the saved history, once', () => {
+  expect(observed.accepted).toEqual(updated('thread_events_accepted_run'))
+
   expect(observed.indexes).toEqual([
     updated('thread_events_requests'),
     updated('thread_events_workspace_waits'),

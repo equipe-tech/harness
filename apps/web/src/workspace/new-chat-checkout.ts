@@ -3,8 +3,8 @@ import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { CheckoutDefaults } from '../settings/checkout-defaults.ts'
-import { withoutFileChips } from './file-mentions.ts'
-import { WorktreeName } from './new-chat-draft.ts'
+import { withoutFileChips } from './message-draft.ts'
+import { movedMessage, WorktreeName } from './new-chat-draft.ts'
 import type { NewChatModel } from './new-chat-state.ts'
 
 export const isWorktreeName = Schema.is(WorktreeName)
@@ -23,6 +23,17 @@ type CheckoutTarget = Pick<
   NewChatModel,
   'base' | 'newWorktree' | 'fromRemote' | 'prefersRemote' | 'worktree' | 'existingBranch'
 >
+
+export const editScope = (project: string | undefined, model: CheckoutTarget) =>
+  JSON.stringify([
+    project,
+    model.base,
+    model.worktree,
+    model.newWorktree,
+    model.fromRemote,
+    model.prefersRemote,
+    model.existingBranch,
+  ])
 
 export const hasRemoteBase = ({ remoteBases }: ProjectCheckout, base: string | null) =>
   base !== null && remoteBases?.includes(base) === true
@@ -91,7 +102,9 @@ export const projectPick = (
   project: string,
   initial: string | null,
 ) => ({
-  ...unchipped(model, project !== shown),
+  ...((project !== shown || model.existingBranch !== null) && {
+    message: movedMessage(model.message, project !== shown),
+  }),
   error: null,
   ...(project !== shown && { branchName: null }),
   project,

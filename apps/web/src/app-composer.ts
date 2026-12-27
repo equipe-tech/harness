@@ -3,7 +3,7 @@ import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
-import { threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
+import { namedSources, threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
 import {
@@ -24,7 +24,8 @@ import {
 } from './app-thread-navigation.ts'
 import type { PickedImage } from './workspace/attachment-draft.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
-import { hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
+import { enteredRow, hasDrawerChoice, typedAhead } from './workspace/components/ComposerDrawer.ts'
+import type { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -138,7 +139,11 @@ const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
 export const activeComposer = ($: Update, id: ThreadId) =>
   activeThread($, id) && !startingThread($.queries, id)
 
-const currentDrawer = ($: Update, id: ThreadId) => {
+const currentDrawer = (
+  $: Update,
+  id: ThreadId,
+  shownFiles: typeof $.queries.files = $.queries.files,
+) => {
   const { model, queries } = $
   const draft = model.drafts[id]
 
@@ -150,7 +155,7 @@ const currentDrawer = ($: Update, id: ThreadId) => {
     return undefined
   }
 
-  const { thread, files, skills } = queries
+  const { thread, skills } = queries
   const state = { ...model, selected: id }
   const workspace = titledWorkspace(queries.workspace, state)
   const detail = composerThread(workspace, thread, state)
@@ -159,21 +164,30 @@ const currentDrawer = ($: Update, id: ThreadId) => {
     return undefined
   }
 
-  const workers =
-    draft.trigger.character === '@' && AsyncResult.isSuccess(workspace)
-      ? workersOf(workspace.value, detail)
-      : []
-
   const context = threadCommandContext(detail, model, listedThread(workspace, id))
 
   const drawer = threadDrawer(
     draft,
     context,
-    { files, skills, workers },
+    { files: shownFiles, skills, ...namedSources(workspace, detail, model) },
     model.preferences.skillsInSlashMenu,
   )
 
   return drawer && { drawer, draft, trigger: draft.trigger, context }
+}
+
+export const enteredDrawerRow = ($: Update, id: ThreadId, shown: typeof ShownRow.Type | null) => {
+  const trigger = $.model.drafts[id]?.trigger
+
+  if (trigger?._tag !== 'Open') {
+    return undefined
+  }
+
+  const ahead = typedAhead(shown, trigger)
+  const current = currentDrawer($, id, ahead ? AsyncResult.initial(true) : $.queries.files)
+  const entered = current && enteredRow(current.drawer, shown)
+
+  return ahead && entered !== 'Wait' && entered?._tag === 'RanCommand' ? 'Wait' : entered
 }
 
 export const highlightedDrawerRow = AppDef.update(
@@ -194,21 +208,23 @@ export const closedDrawer = AppDef.update('ClosedDrawer', ($, { id, trigger }) =
     : $.model,
 )
 
-export const pickedMention = AppDef.update('PickedMention', ($, choice) => {
-  const { id, label, target } = choice
-  const current = currentDrawer($, id)
+export const placedMention = AppDef.update('PickedMention', ($, { id, label, target }) => {
+  const draft = $.model.drafts[id]
 
-  if (!current || !hasDrawerChoice(current.drawer, choice)) {
+  if (draft?.trigger._tag !== 'Open') {
     return $.model
   }
 
-  const { draft, trigger } = current
-  const message = withTriggerChip(draft.message, trigger, { label, target })
+  const message = withTriggerChip(draft.message, draft.trigger, { label, target })
 
   return $.evolve({
     drafts: (drafts) => ({ ...drafts, [id]: { ...draft, message, trigger: closedTrigger } }),
   })
 })
+
+export const pickedMention = AppDef.update('PickedMention', ($, choice) =>
+  hasDrawerChoice(currentDrawer($, choice.id)?.drawer, choice) ? placedMention($, choice) : $.model,
+)
 
 export const changedModelMenu = AppDef.update('ChangedModelMenu', ($, { id, open }) =>
   $.evolve({ modelMenu: (current) => (open ? id : current === id ? null : current) }),

@@ -25,13 +25,14 @@ import {
   PickedImages,
 } from './attachment-draft.ts'
 import { accountGuidance, checkoutCopy } from './checkout-failure.ts'
-import { openDrawer } from './components/ComposerDrawer.ts'
+import { openDrawer, ShownRow } from './components/ComposerDrawer.ts'
 import { CommandName, commandRows } from './composer-commands.ts'
 import type { ComposerCommand } from './composer-commands.ts'
 import { Caret, closedTrigger, Trigger } from './composer-trigger.ts'
-import { fileChip, fileDrawer, fileQuery } from './file-mentions.ts'
+import { fileQuery } from './file-mentions.ts'
 import type { FileSearch } from './file-mentions.ts'
 import { inputRetry } from './input-retry.ts'
+import type { MentionScope } from './mention-catalog.ts'
 import { ChipTarget, MessageDraft, withLengthNotice } from './message-draft.ts'
 import { accountSettings, draftQuota, pickerAccounts } from './model-accounts.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from './model-settings.ts'
@@ -42,6 +43,7 @@ import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
+import { mentionDrawer } from './worker-mentions.ts'
 import { currentWorkspace } from './workspace-connection.ts'
 
 const Menu = Schema.Literals(['Project', 'Branch', 'Machine', 'Model'])
@@ -55,6 +57,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   MovedCaret: { caret: Caret },
   HighlightedDrawerRow: { row: Schema.NullOr(Schema.String), trigger: Trigger.cases.Open },
   ClosedDrawer: { trigger: Trigger.cases.Open },
+  UpdatedMentionTime: { now: Schema.Number },
   RanCommand: { name: CommandName, clicked: Schema.optionalKey(Schema.Literal(true)) },
   PickedMention: {
     label: Schema.NonEmptyString,
@@ -67,6 +70,7 @@ export const NewChatMessage = UiSchema.TaggedEnum({
   RemovedImage: { key: ImageKey },
   DraggedFilesIn: {},
   DraggedFilesOut: {},
+  EnteredDraft: { newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { newInputId: InputId },
   SucceededCreate: { id: ThreadId, inputId: InputId },
   FailedCreate: { inputId: InputId, reason: Reason },
@@ -99,9 +103,13 @@ export const NewChatModel = Schema.Struct({
   added: Schema.Array(ProjectChoice),
   sourceMenu: Schema.Boolean,
   source: Schema.NullOr(ProjectSource),
+  now: Schema.NullOr(Schema.Number),
 })
 
 export type NewChatModel = typeof NewChatModel.Type
+
+export const listsMentions = ({ trigger }: Pick<NewChatModel, 'trigger'>) =>
+  trigger._tag === 'Open' && trigger.character === '@'
 
 export const initialNewChat = (draft: NewChatDraft, project: string | null): NewChatModel => ({
   ...draft,
@@ -115,6 +123,7 @@ export const initialNewChat = (draft: NewChatDraft, project: string | null): New
   added: [],
   sourceMenu: false,
   source: null,
+  now: null,
 })
 
 export const failureCopy = {
@@ -140,7 +149,7 @@ export const failureCopy = {
   OpenRun: 'Another run or command is using this checkout. Choose a new worktree or stop it first.',
   DeletionChanged: 'Could not start the thread. Try again.',
   ServerOutdated:
-    'The Harness server is older than this page and cannot start a chat in a group. Update the server, then send again.',
+    'The Harness server is older than this page and cannot start this chat. Update the server, then send again.',
 }
 
 const chatFailure = (model: NewChatModel, checkout: NewChatLoaded['checkout']) => {
@@ -209,6 +218,18 @@ type WorkspaceResult = AsyncResult.AsyncResult<typeof WatchedWorkspace.Type, Wor
 
 export const confirmedThreads = (workspace: WorkspaceResult) =>
   currentWorkspace(workspace)?.value.threads
+
+export const newChatMentionScope = (
+  workspace: WorkspaceResult,
+  project: string | null | undefined,
+  { threads: named, leaving }: Partial<Pick<MentionScope, 'threads' | 'leaving'>>,
+): MentionScope | undefined => {
+  const threads = AsyncResult.isSuccess(workspace) ? workspace.value.threads : named
+
+  return threads && project
+    ? { threads, project, from: null, ...(leaving && { leaving }) }
+    : undefined
+}
 
 export const groupTarget = (
   model: NewChatModel,
@@ -406,6 +427,7 @@ export const newChatDrawer = (
   files: FileSearch,
   skills: SkillList,
   skillsInSlashMenu: boolean,
+  scope: MentionScope | undefined,
 ) =>
   openDrawer<NewChatMessage>(
     model.sending ? closedTrigger : model.trigger,
@@ -419,7 +441,12 @@ export const newChatDrawer = (
           NewChatMessage.PickedMention,
         ),
       '@': (query) =>
-        fileDrawer(query, files, (path) => NewChatMessage.PickedMention(fileChip(path))),
+        mentionDrawer(
+          files,
+          { workers: [], scope, now: model.now },
+          query,
+          NewChatMessage.PickedMention,
+        ),
       $: (query) => skillDrawer(skills, query, NewChatMessage.PickedMention),
     },
     (trigger) => ({
