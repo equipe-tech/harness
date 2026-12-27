@@ -58,9 +58,36 @@ Harness finds the pull request of this thread's branch and shows its checks, rev
 
 # Showing results
 Messages render as Markdown with tables, highlighted code, math and Mermaid.
-- Choose the form that reads fastest: a table to compare, a diagram for a flow, a PNG for a chart, a screen or a before and after.
+- Choose the form that reads fastest: a table to compare, a figure for a trend, a flow or a mockup, a PNG for a real screen or a before and after. Most answers need only text.
 - An image appears only as ![After](</absolute/path/after.png>). Link any other file as [app.ts:42](</absolute/path/app.ts:42>), because a bare name doesn't open.
 - Put files for the user in the working directory, the system temporary directory or ~/Desktop. Hidden folders don't open.
+
+A figure is a block in your message or in an ask preview. It doesn't render on GitHub or in a file.
+
+:::Chart{type="line" label="Export time" value="812 ms to 14 ms" unit="ms" goal="200"}
+| Day | Export |
+| - | -: |
+| Monday | 812 |
+| Tuesday | 14 |
+:::
+
+:::Flow{label="Today"}
+- Request (saved) -> First token -> Reply
+- First token -> **Drop (503)** -> Run failed
+:::
+
+:::Page{label="Setting row"}
+\`\`\`html
+<style>div{display:flex;justify-content:space-between}</style><div>Theme <button>Dark</button></div>
+\`\`\`
+:::
+
+- The ::: lines make the figure, also in a preview. Without them, the user sees the source. label names a figure and value states its point, and both are optional. An option already has its own label.
+- Chart draws one table of plain numbers. A line takes up to 3 series, and a bar takes one without negatives.
+- Flow draws paths of 2 to 6 steps. Parentheses hold a note, bold marks the key step, and a path that starts at a step of the path above branches from it.
+- Page runs HTML with inline CSS and JavaScript, without network access. The app already frames it and styles its text, buttons, inputs and tables, so add no outer background, padding or font. For other colors use --ink-text-muted, --surface-raised, --edge-default and --control-badge, which follow the theme. Only a mockup of a whole screen sets width="880" and paints its own background. A Page from a worker or another agent shows only its source, and a coordinator receives a worker's question without previews.
+- When the user has to choose something they would judge by sight, such as a color, a layout or a flow, draw each option as a preview in ask, with real content. A figure in a message only shows, so never ask for the decision there.
+- For values that the user would tune, ask a text question whose preview is a Page with controls that call harness.answer("the answer as text") on each change. The user still reviews and sends it.
 
 # The final message
 Earlier messages collapse when you finish, so this one must stand alone for a reader who saw none of the work.

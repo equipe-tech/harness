@@ -35,6 +35,11 @@ const text = Schema.Trim.check(Schema.isNonEmpty())
 const AskOption = Schema.Struct({
   label: text,
   description: Schema.optionalKey(text),
+  preview: Schema.optionalKey(
+    previewText.annotate({
+      description: 'Markdown that shows what this option looks like. It can hold a figure.',
+    }),
+  ),
 })
 
 const AskQuestion = Schema.Struct({
@@ -53,6 +58,18 @@ const AskQuestion = Schema.Struct({
         description: `From 2 to ${optionLimit} distinct options. The user can also type an answer.`,
       }),
   ),
+  preview: Schema.optionalKey(
+    previewText.annotate({
+      description:
+        'Markdown shown with the question. In a text question, a Page here can fill in the answer.',
+    }),
+  ),
+  preview_size: Schema.optionalKey(
+    Schema.Literals(['small', 'large']).annotate({
+      description:
+        'small puts the option previews side by side. large, the default, shows one at a time beside the list.',
+    }),
+  ),
 })
 
 const AskArguments = Schema.Struct({
@@ -63,31 +80,11 @@ const AskArguments = Schema.Struct({
 
 export const askTool = toolDefinition({
   name: 'ask',
-  description: `Ask the user up to ${questionLimit} questions in one form and wait for the answers. Ask everything that you need at once. A header is a tab label of at most ${headerLength} characters. An option description is one short sentence. The user can skip a question or dismiss the form.`,
+  description: `Ask the user up to ${questionLimit} questions in one form and wait for the answers. Ask everything that you need at once. A header is a tab label of at most ${headerLength} characters. An option description is one short sentence. The user can skip a question or dismiss the form. Add a preview when an option is easier to judge by sight, up to ${previewsLength} characters in one call.`,
   inputSchema: AskArguments,
 })
 
-const preview = Schema.optionalKey(previewText)
-
-const PreviewedQuestion = Schema.Struct({
-  ...AskQuestion.fields,
-  options: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ ...AskOption.fields, preview })).check(
-      Schema.isMaxLength(optionLimit),
-    ),
-  ),
-  preview,
-  preview_size: Schema.optionalKey(Schema.Literals(['small', 'large'])),
-})
-
-const PreviewedArguments = Schema.Struct({
-  questions: Schema.Array(PreviewedQuestion).check(
-    Schema.isMinLength(1),
-    Schema.isMaxLength(questionLimit),
-  ),
-})
-
-const decodeArguments = Schema.decodeUnknownResult(PreviewedArguments, {
+const decodeArguments = Schema.decodeUnknownResult(AskArguments, {
   onExcessProperty: 'error',
 })
 
@@ -100,14 +97,14 @@ const sharedFields = ({
   question,
   preview: context,
   preview_size: size,
-}: typeof PreviewedQuestion.Type) => ({
+}: typeof AskQuestion.Type) => ({
   ...(header !== undefined && { header }),
   question,
   ...(context !== undefined && { preview: context }),
   ...(size !== undefined && { previewSize: previewSizes[size] }),
 })
 
-const toQuestion = (asked: typeof PreviewedQuestion.Type): Result.Result<Question, string> => {
+const toQuestion = (asked: typeof AskQuestion.Type): Result.Result<Question, string> => {
   const { type, options = [] } = asked
   const askType = type ?? (options.length > 0 ? 'single_choice' : 'short_text')
   const field = askTypes[askType]

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Result } from 'effect'
 
-import { askTool, decodeAsk } from './ask-tool.ts'
+import { decodeAsk } from './ask-tool.ts'
 
 test.each([
   [
@@ -18,7 +18,7 @@ test.each([
   expect(Result.isFailure(decodeAsk({ questions }))).toBe(true)
 })
 
-test('accepts a preview for each option without offering it to the model yet', () => {
+test('keeps the preview of each option exactly as the model wrote it', () => {
   const decoded = decodeAsk({
     questions: [
       {
@@ -37,8 +37,6 @@ test('accepts a preview for each option without offering it to the model yet', (
       options: [{ label: 'Light', preview: '    light' }, { label: 'Deep' }],
     },
   ])
-
-  expect(JSON.stringify(askTool)).not.toContain('preview')
 })
 
 test('refuses previews that are too large together', () => {

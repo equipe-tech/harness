@@ -64,3 +64,7 @@ An older build reads a question event with previews and ignores them.
 - [`packages/contracts/src/question.ts`](../../../packages/contracts/src/question.ts) owns the preview fields and limits.
 - [`apps/web/src/workspace/figures.ts`](../../../apps/web/src/workspace/figures.ts) reads the directives.
 - [`apps/web/src/workspace/visual-page-frame.ts`](../../../apps/web/src/workspace/visual-page-frame.ts) runs a page, and [its test](../../../apps/server/src/visual-page.test.ts) covers the isolation.
+
+## Notes
+
+- 2026-12-27: Item 8 no longer applies. The [base prompt](../../../packages/thread-runtime/src/base-prompt.ts) explains the figures, and the `ask` definition offers the preview fields. A thread keeps the prompt that it started with, so an older thread sees the fields without the explanation of the figures.
