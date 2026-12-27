@@ -26,6 +26,10 @@ The server authorizes each read and reveal by thread. The browser treats a file 
 
 No public route maps URLs to arbitrary files. A report link identifies the current file, not a stored attachment. It can become unavailable after cleanup, and a temporary report is not readable until the assistant message is saved. HTML that relies on scripts or custom styling can differ from the downloaded original.
 
+## Later clarification
+
+2026-12-27: The [base prompt](../../../packages/thread-runtime/src/project-prompt.ts) tells agents to embed images and link files by absolute path, and to save files for the user where this policy can read them. The server does not search other directories for a bare file name, because it could open a different file with the same name. An inline image that cannot load shows the reason and the requested path.
+
 ## References
 
 - [Authorization and reads](../../../apps/server/src/message-file.ts) and [access tests](../../../apps/server/src/message-file.test.ts).

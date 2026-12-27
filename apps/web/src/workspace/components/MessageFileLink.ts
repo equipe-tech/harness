@@ -71,12 +71,17 @@ const inlineImage = (h: H, props: Props, result: FileResult) => {
     })
   }
 
-  return h.span
-    .class('message-file-inline-status')
-    .attr('role', 'status')
-    .children(
-      result.waiting || AsyncResult.isInitial(result) ? 'Loading image…' : 'Image unavailable',
-    )
+  const status = h.span.class('message-file-inline-status').attr('role', 'status')
+
+  if (result.waiting || AsyncResult.isInitial(result)) {
+    return status.children('Loading image…')
+  }
+
+  const reason = AsyncResult.isFailure(result)
+    ? failureText(result)
+    : 'This file cannot be shown as an image.'
+
+  return status.children(reason, h.span.class('message-file-inline-path').children(props.path))
 }
 
 const dialogContent = (h: H, props: Props, result: FileResult, attempt: number) => {
