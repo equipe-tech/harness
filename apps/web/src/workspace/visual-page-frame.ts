@@ -3,6 +3,7 @@ import { Effect, Latch, Option, Queue, Schema, Stream } from 'effect'
 import { pageAnswerLength } from '../visual-page-messages.ts'
 import type { PageInput, PageOutput, PageTheme } from '../visual-page-messages.ts'
 import { boundedMemo } from './bounded-memo.ts'
+import { nearViewport } from './near-viewport.ts'
 
 const PageMessage = Schema.TaggedUnion({
   Opened: {},
@@ -45,7 +46,7 @@ const themeTokens = [
   '--type-mono',
 ]
 
-const knownHeights = boundedMemo(400_000, () => ({ height: pageHeights.initial }))
+const lastHeights = boundedMemo(400_000, () => ({ height: pageHeights.initial }))
 
 const themeOf = (frame: HTMLElement): PageTheme => {
   const style = getComputedStyle(frame)
@@ -73,7 +74,9 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
         return
       }
 
-      const known = knownHeights(html)
+      const last = lastHeights(`${width}:${html}`)
+      let { height } = last
+      let fitting = 0
 
       const post = (input: PageInput) => frame.contentWindow?.postMessage(input, '*')
 
@@ -82,22 +85,31 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
 
         frame.style.setProperty('width', width === null ? '100%' : `${width}px`)
 
-        frame.style.setProperty('height', `${known.height}px`)
+        frame.style.setProperty('height', `${height}px`)
 
         frame.style.setProperty('transform', scale === 1 ? 'none' : `scale(${scale})`)
 
-        box.style.setProperty('height', `${Math.ceil(known.height * scale)}px`)
+        box.style.setProperty('height', `${Math.ceil(height * scale)}px`)
       }
 
       const opened = yield* Latch.make(false)
-      let answer: PageEvent | undefined
 
-      const deliver = () => {
-        if (answer !== undefined && frame.ownerDocument.activeElement === frame) {
-          Queue.offerUnsafe(queue, answer)
+      const resize = (reported: number) => {
+        const next = Math.min(pageHeights.max, Math.max(pageHeights.min, reported))
 
-          answer = undefined
+        if (next === height) {
+          return
         }
+
+        height = next
+
+        last.height = next
+
+        fitting ||= view.requestAnimationFrame(() => {
+          fitting = 0
+
+          fit()
+        })
       }
 
       const receive = (event: MessageEvent<unknown>) => {
@@ -119,15 +131,13 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
 
             break
           case 'Resized':
-            known.height = Math.min(pageHeights.max, Math.max(pageHeights.min, message.height))
-
-            fit()
+            resize(message.height)
 
             break
           case 'Answered':
-            answer = message
-
-            deliver()
+            if (frame.ownerDocument.activeElement === frame) {
+              Queue.offerUnsafe(queue, message)
+            }
 
             break
           case 'Failed':
@@ -149,6 +159,8 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
         Effect.sync(() => {
           listening.abort()
 
+          view.cancelAnimationFrame(fitting)
+
           resized.disconnect()
 
           themed.disconnect()
@@ -156,8 +168,6 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
       )
 
       view.addEventListener('message', receive, { signal })
-
-      view.addEventListener('blur', deliver, { signal })
 
       view.matchMedia('(prefers-color-scheme: light)').addEventListener('change', repaint, {
         signal,
@@ -168,6 +178,8 @@ export const runVisualPage = (frame: HTMLIFrameElement, { html, width }: PageFra
       themed.observe(frame.ownerDocument.documentElement, { attributes: true })
 
       fit()
+
+      yield* nearViewport(box)
 
       frame.src = '/visual-page'
 

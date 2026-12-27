@@ -55,13 +55,18 @@ const DataFigure = Html.component({
     ),
 })
 
+type PageOptions<M> = {
+  readonly streaming: boolean
+  readonly pages: boolean
+  readonly answered: ((text: string) => M) | undefined
+}
+
 export const figureView = <M, R>(
   h: Html.H<M>,
   key: string,
   figure: Figure,
-  table: View.Input<M, R>,
-  streaming: boolean,
-  answered: ((text: string) => M) | undefined,
+  source: View.Input<M, R>,
+  { streaming, pages, answered }: PageOptions<M>,
 ) => {
   const { heading } = figure
   const title = heading.label ?? heading.value ?? ''
@@ -74,12 +79,16 @@ export const figureView = <M, R>(
         slots: {
           heading: headingText(h, heading),
           chart: ChartFigure(h, { key: 'chart', props: { chart: figure.chart, title } }),
-          table,
+          table: source,
         },
       })
     case 'Flow':
       return figureFrame(h, heading, flowFigure(h, figure.rows))
     case 'Page':
+      if (!pages) {
+        return figureFrame(h, heading, source)
+      }
+
       return figureFrame(
         h,
         heading,

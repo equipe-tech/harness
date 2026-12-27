@@ -17,7 +17,7 @@ We will show visual options inside `ask` and keep figures in replies read-only. 
 1. A question and each of its options can carry a `preview`, which is Markdown. `preview_size` selects small previews side by side or one large preview beside the list. A question without previews does not change.
 2. One preview has at most 16,000 characters, and the previews of one `ask` have at most 64,000 in total.
 3. An answer still carries only labels and text. The timeline adds the previews of the chosen options, read from the saved question. The history gains no event and no copy.
-4. Assistant Markdown accepts three directives: `Chart` around a table, `Flow` around a list of paths, and `Page` around one `html` fence. A directive that cannot be drawn shows its content as ordinary Markdown. Text from GitHub never becomes a figure.
+4. Assistant Markdown accepts three directives: `Chart` around a table, `Flow` around a list of paths, and `Page` around one `html` fence. A directive that cannot be drawn shows its content as ordinary Markdown. Text from GitHub never becomes a figure, and a `Page` in the reply of a worker or another agent shows its source without running it.
 5. A `Page` runs in an iframe with `sandbox="allow-scripts"` at `/visual-page`. That route has its own policy: an opaque origin, no connections, no remote resources, and no forms. The page removes the WebRTC constructors before it renders the HTML, because the policy does not cover WebRTC. The app keeps its policy and only adds its own origin to `frame-src`.
 6. The app and a page exchange messages. The app sends the HTML and the theme. The page reports its height, a failure, or an answer text through `harness.answer(text)`. The app checks the source and the shape of each message.
 7. A page in the context of a text question can fill the answer field while the user is using that page. It never submits an answer.
@@ -53,7 +53,7 @@ The user compares real options in the same form that already collects decisions.
 
 A page can use CPU time while it is open. Its scripts cannot be reviewed before they run, so isolation is the only control.
 
-Network isolation is not complete. A page that means to evade it can get a new WebRTC constructor from a nested `srcdoc` frame or by navigating itself to a `blob:` document, and Chrome ignores the `webrtc` directive of the policy. Such a page can send out only its own HTML, the theme and what the user does inside it. The agent that wrote the HTML already has shell access, so this gives it no new access to data. The CLI prints the options without previews, and a coordinator receives a worker question without them.
+Network isolation is not complete, and no browser policy closes it. A page that means to evade it can get a new WebRTC constructor from a nested `srcdoc` frame or by navigating itself to a `blob:` document, and Chrome ignores the `webrtc` directive of the policy. A `preconnect` link also opens a connection to another origin, even in a frame without scripts, so removing scripts would not complete the isolation. Such a page can send out only its own HTML, the theme and what the user does inside it. The agent that wrote the HTML already has shell access, so this gives it no new access to data. The CLI prints the options without previews, and a coordinator receives a worker question without them.
 
 An older build reads a question event with previews and ignores them.
 

@@ -109,7 +109,11 @@ test('draws a page and writes its answer into the question', () =>
 
       await page.navigate(new URL('/?thread=case-limits', url).href)
 
-      await waitFor(page, "document.querySelector('.visual-page-box[data-status=Open]')", 10_000)
+      const drawn = await waitFor(
+        page,
+        "document.querySelector('.visual-page-box[data-status=Open]')?.clientHeight < 100",
+        10_000,
+      )
 
       const [x, y] = await page.evaluate<[number, number]>(`new Promise((resolve) => {
         let last = ''
@@ -127,11 +131,17 @@ test('draws a page and writes its answer into the question', () =>
 
       await page.click(x, y)
 
-      return waitFor(
+      await page.press('Home')
+
+      await page.press('ArrowRight')
+
+      const written = await waitFor(
         page,
-        String.raw`/^\d+ threads at once/.test(document.querySelector('.question-field input').value)`,
+        "document.querySelector('.question-field input').value === '2 threads at once, with 60k tokens per turn'",
       )
+
+      return { drawn, written }
     })
 
-    expect(answered).toBe(true)
+    expect(answered).toEqual({ drawn: true, written: true })
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))

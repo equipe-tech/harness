@@ -32,16 +32,21 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
-type Origin = 'Thread' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+type Origin = 'Thread' | 'Worker' | 'Agent' | 'UnlistedAgent' | 'GitHub'
 
 const origins: Record<
   Origin,
-  { readonly files: 'Inline' | 'Preview' | 'Text'; readonly threads: boolean }
+  {
+    readonly files: 'Inline' | 'Preview' | 'Text'
+    readonly threads: boolean
+    readonly pages: boolean
+  }
 > = {
-  Thread: { files: 'Inline', threads: true },
-  Agent: { files: 'Preview', threads: true },
-  UnlistedAgent: { files: 'Text', threads: true },
-  GitHub: { files: 'Text', threads: false },
+  Thread: { files: 'Inline', threads: true, pages: true },
+  Worker: { files: 'Inline', threads: true, pages: false },
+  Agent: { files: 'Preview', threads: true, pages: false },
+  UnlistedAgent: { files: 'Text', threads: true, pages: false },
+  GitHub: { files: 'Text', threads: false, pages: false },
 }
 
 const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
@@ -174,7 +179,7 @@ const tableView = <M>(scope: string): Views<M>['Table'] => {
 const views = <M>(
   thread: ThreadId,
   scope: string,
-  slot: number,
+  slot: number | string,
   streaming: boolean,
   parsed: Parsed,
   origin: Origin,
@@ -221,12 +226,16 @@ const figureIslands = <M>(
   scope: string,
   streaming: boolean,
   { figures }: Parsed,
+  pages: boolean,
   answered: ((text: string) => M) | undefined,
 ): Markdown.Islands<M, HttpClient.HttpClient> => ({
   Figure: (h, { index }, content) => {
     const figure = figures[Number(index)]
 
-    return figure && figureView(h, `${scope}-figure-${index}`, figure, content, streaming, answered)
+    return (
+      figure &&
+      figureView(h, `${scope}-figure-${index}`, figure, content, { streaming, pages, answered })
+    )
   },
 })
 
@@ -243,7 +252,7 @@ const markdownView = <M>(
   thread: ThreadId,
   scope: string,
   text: string,
-  slot: number,
+  slot: number | string,
   origin: Origin,
   pick?: PickThread<M>,
   answered?: (text: string) => M,
@@ -254,7 +263,13 @@ const markdownView = <M>(
   return h.div.class('markdown').children(
     Markdown.viewBlocks(h, parsed.document, {
       views: views(thread, `${thread}-${scope}`, slot, streaming, parsed, origin, pick),
-      islands: figureIslands<M>(`${thread}-${scope}`, streaming, parsed, answered),
+      islands: figureIslands<M>(
+        `${thread}-${scope}`,
+        streaming,
+        parsed,
+        origins[origin].pages,
+        answered,
+      ),
     }),
   )
 }
@@ -264,7 +279,7 @@ export const messageMarkdown = <M>(
   thread: ThreadId,
   scope: string,
   text: string,
-  slot: number,
+  slot: number | string,
   origin: Origin = 'Thread',
   pick?: PickThread<M>,
   answered?: (text: string) => M,

@@ -13,4 +13,4 @@ export const visualPreview = <M>(
   h.div
     .key(scope)
     .class('option-preview')
-    .children(messageMarkdown(h, thread, scope, text, 0, 'Thread', undefined, answered))
+    .children(messageMarkdown(h, thread, scope, text, scope, 'Thread', undefined, answered))
