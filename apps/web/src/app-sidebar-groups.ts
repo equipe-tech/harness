@@ -15,6 +15,7 @@ import type { AppModel } from './app-state.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
+import { settledGroupMove, startedGroupMove } from './workspace/group-moves.ts'
 import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import {
@@ -102,6 +103,7 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
   const sequence = $.model.groupSequence + 1
 
   return $.evolve({
+    ...startedGroupMove($.model, sequence, request, workspace.threads),
     groupPending: true,
     lifecycleBatch: null,
     groupSequence: sequence,
@@ -376,10 +378,12 @@ export const sidebarGroupUpdates = {
       return $.model
     }
 
+    const threadChanges = settledGroupMove($.model.threadChanges, sequence, error === null)
+
     if (error) {
-      return $.evolve({ groupPending: false, groupError: error })
+      return $.evolve({ threadChanges, groupPending: false, groupError: error })
     }
 
-    return $.evolve({ groupPending: false, groupEditor: null, selection: null })
+    return $.evolve({ threadChanges, groupPending: false, groupEditor: null, selection: null })
   }),
 }

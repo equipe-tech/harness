@@ -1,3 +1,4 @@
+import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
@@ -42,6 +43,11 @@ const ThreadEdit = Schema.TaggedUnion({
   Unpin: { previous: Schema.NullOr(Schema.Natural) },
   MarkUnread: { result: UnreadResult },
   Rename: { previous: Schema.String, title: Schema.NonEmptyString },
+  Group: {
+    operation: Schema.Natural,
+    previous: Schema.NullOr(ThreadGroup.fields.id),
+    group: Schema.NullOr(ThreadGroup),
+  },
   Delete: {},
 })
 
@@ -94,18 +100,21 @@ export const withoutThreadChange = (changes: Changes, removed: ThreadChange): Ch
   )
 }
 
+const stillPinned = ({ pinnedAt }: ThreadSummary, previous: number | null) =>
+  pinnedAt !== undefined && (previous === null || pinnedAt === previous)
+
 const outstanding = (row: ThreadSummary, edit: ThreadChange['edit']) => {
   switch (edit._tag) {
     case 'Pin':
       return row.pinnedAt === undefined
     case 'Unpin':
-      return (
-        row.pinnedAt !== undefined && (edit.previous === null || row.pinnedAt === edit.previous)
-      )
+      return stillPinned(row, edit.previous)
     case 'MarkUnread':
       return canMarkUnread(row) && sameResult(row, edit.result)
     case 'Rename':
       return row.title !== edit.title
+    case 'Group':
+      return (row.group?.id ?? null) === edit.previous
     case 'Delete':
       return true
   }
@@ -161,6 +170,11 @@ const changedRow = (
       return row.status === 'Failed' ? { ...row, unseenFailure: true } : { ...row, status: 'Done' }
     case 'Rename':
       return { ...row, title: edit.title }
+    case 'Group': {
+      const { group: _, ...ungrouped } = row
+
+      return edit.group ? { ...ungrouped, group: edit.group } : ungrouped
+    }
     case 'Delete':
       return row
   }

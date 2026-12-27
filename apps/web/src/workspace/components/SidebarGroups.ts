@@ -9,6 +9,7 @@ import { inputClass } from '#components/Input'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
+import { showsGroupSaving } from '../group-moves.ts'
 import {
   selectionBusy,
   selectionMenuKey,
@@ -188,9 +189,10 @@ const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: 
 }
 
 const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
-  const { bulkThreads, groupEditor: editor, groupError, groupPending } = model
+  const { bulkThreads, groupEditor: editor, groupError } = model
+  const saving = showsGroupSaving(model, workspace.threads)
 
-  if (!unavailable && !bulkThreads && !editor && !groupError && !groupPending) {
+  if (!unavailable && !bulkThreads && !editor && !groupError && !saving) {
     return undefined
   }
 
@@ -198,7 +200,7 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
     .class('sidebar-groups')
     .children(
       groupError && h.p.attr('role', 'alert').children(errorText(groupError)),
-      groupPending && h.p.attr('role', 'status').children('Saving group…'),
+      saving && h.p.attr('role', 'status').children('Saving group…'),
       panelContent(h, model, workspace, unavailable),
     )
 }
