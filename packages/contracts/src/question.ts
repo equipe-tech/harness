@@ -1,9 +1,9 @@
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 
 export const questionLimit = 4
 export const optionLimit = 6
 export const headerLength = 24
-export const previewLength = 16_000
+const previewLength = 16_000
 export const previewsLength = 64_000
 
 const questionText = Schema.NonEmptyString.check(Schema.isTrimmed())
@@ -18,7 +18,10 @@ export const QuestionField = Schema.Literals([
 
 export type QuestionField = typeof QuestionField.Type
 
-const previewText = questionText.check(Schema.isMaxLength(previewLength))
+export const previewText = Schema.String.check(
+  Schema.isPattern(/\S/u),
+  Schema.isMaxLength(previewLength),
+)
 
 const PreviewSize = Schema.Literals(['Small', 'Large'])
 
@@ -113,6 +116,12 @@ export const previewsFit = (questions: ReadonlyArray<Question>) =>
       ...options.map((option) => option.preview ?? ''),
     ])
     .reduce((total, preview) => total + preview.length, 0) <= previewsLength
+
+export const withoutPreviews = (questions: ReadonlyArray<Question>): ReadonlyArray<Question> =>
+  questions.map((question) => ({
+    ...Struct.omit(question, ['preview', 'previewSize']),
+    options: question.options.map((option) => Struct.omit(option, ['preview'])),
+  }))
 
 export const chosenPreviews = (questions: ReadonlyArray<Question>, reply: QuestionReply) =>
   reply._tag === 'Dismissed'

@@ -24,7 +24,7 @@ test('accepts a preview for each option without offering it to the model yet', (
       {
         question: 'Which blue?',
         preview_size: 'small',
-        options: [{ label: 'Light', preview: 'light' }, { label: 'Deep' }],
+        options: [{ label: 'Light', preview: '    light' }, { label: 'Deep' }],
       },
     ],
   })
@@ -34,7 +34,7 @@ test('accepts a preview for each option without offering it to the model yet', (
       question: 'Which blue?',
       field: 'SingleChoice',
       previewSize: 'Small',
-      options: [{ label: 'Light', preview: 'light' }, { label: 'Deep' }],
+      options: [{ label: 'Light', preview: '    light' }, { label: 'Deep' }],
     },
   ])
 

@@ -1,7 +1,7 @@
 import {
   headerLength,
   optionLimit,
-  previewLength,
+  previewText,
   previewsFit,
   previewsLength,
   questionLimit,
@@ -67,7 +67,7 @@ export const askTool = toolDefinition({
   inputSchema: AskArguments,
 })
 
-const preview = Schema.optionalKey(text.check(Schema.isMaxLength(previewLength)))
+const preview = Schema.optionalKey(previewText)
 
 const PreviewedQuestion = Schema.Struct({
   ...AskQuestion.fields,
