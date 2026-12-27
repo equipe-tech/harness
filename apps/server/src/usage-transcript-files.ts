@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { Config, Effect, FileSystem, Option, Schema } from 'effect'
 
 import { unreadFile } from './usage-index.ts'
-import type { FileProgress, FileVersion, OriginalRecord, UsageIndex } from './usage-index.ts'
+import type { FileProgress, OriginalRecord, UsageIndex } from './usage-index.ts'
 import { claudeTranscript, codexTranscript } from './usage-transcripts.ts'
 import type { TranscriptFormat } from './usage-transcripts.ts'
 
@@ -42,19 +42,35 @@ const listTranscripts = ({ folder }: TranscriptFolder) =>
 
 const chunkSize = 4 * 1024 * 1024
 const longestLine = 16 * 1024 * 1024
-const tailSize = 1024
 const newline = 10
 
-const tailBefore = Effect.fnUntraced(function* (file: FileSystem.File, offset: number) {
-  if (offset === 0) {
-    return ''
+const hashPrefix = Effect.fnUntraced(function* (
+  file: FileSystem.File,
+  offset: number,
+  buffer: Buffer,
+) {
+  const hasher = new Bun.CryptoHasher('sha256')
+  let position = 0
+
+  while (position < offset) {
+    const part = buffer.subarray(0, Math.min(buffer.length, offset - position))
+    const bytesRead = yield* file.read(part, { position: BigInt(position) })
+
+    if (bytesRead === 0) {
+      return hasher
+    }
+
+    hasher.update(part.subarray(0, bytesRead))
+
+    position += bytesRead
+
+    yield* Effect.yieldNow
   }
 
-  const bytes = Buffer.alloc(Math.min(offset, tailSize))
-  const read = yield* file.read(bytes, { position: BigInt(offset - bytes.length) })
-
-  return String(Bun.hash(bytes.subarray(0, read)))
+  return hasher
 })
+
+const digest = (hasher: Bun.CryptoHasher) => hasher.copy().digest('hex')
 
 const readLines = (
   chunk: Buffer,
@@ -88,10 +104,7 @@ const readLines = (
 
 const readVersion = (path: string) =>
   Effect.tryPromise(() => Bun.file(path).stat()).pipe(
-    Effect.map(({ size, dev, ino, ctimeMs }) => ({
-      size,
-      version: { identity: `${dev}:${ino}`, changed: String(ctimeMs) },
-    })),
+    Effect.map(({ size, ctimeMs }) => ({ size, changed: String(ctimeMs) })),
     Effect.option,
   )
 
@@ -99,16 +112,15 @@ const readTranscript = Effect.fnUntraced(function* (
   path: string,
   folder: TranscriptFolder,
   saved: FileProgress,
-  version: FileVersion,
+  changed: string,
   save: UsageIndex['saveFile'],
 ) {
   const fs = yield* FileSystem.FileSystem
   const file = yield* fs.open(path)
-
-  const continues =
-    version.identity === saved.identity && (yield* tailBefore(file, saved.offset)) === saved.tail
-
   const buffer = Buffer.alloc(chunkSize)
+  const known = yield* hashPrefix(file, saved.offset, buffer)
+  const continues = digest(known) === saved.prefix
+  const hasher = continues ? known : new Bun.CryptoHasher('sha256')
   let { offset, state } = continues ? saved : unreadFile
   let position = offset
   let rest: Buffer = Buffer.alloc(0)
@@ -117,14 +129,15 @@ const readTranscript = Effect.fnUntraced(function* (
     const bytesRead = yield* file.read(buffer, { position: BigInt(position) })
 
     if (bytesRead === 0) {
-      yield* save(path, { offset, state, ...version, tail: yield* tailBefore(file, offset) }, [])
+      yield* save(path, { offset, state, changed, prefix: digest(hasher) }, [])
 
       return
     }
 
     position += bytesRead
 
-    const lines = readLines(Buffer.concat([rest, buffer.subarray(0, bytesRead)]), folder, state)
+    const chunk = Buffer.concat([rest, buffer.subarray(0, bytesRead)])
+    const lines = readLines(chunk, folder, state)
 
     state = lines.state
 
@@ -132,11 +145,9 @@ const readTranscript = Effect.fnUntraced(function* (
 
     offset = position - rest.length
 
-    yield* save(
-      path,
-      { offset, state, ...version, tail: yield* tailBefore(file, offset) },
-      lines.records,
-    )
+    hasher.update(chunk.subarray(0, chunk.length - rest.length))
+
+    yield* save(path, { offset, state, changed, prefix: digest(hasher) }, lines.records)
 
     yield* Effect.yieldNow
   }
@@ -159,13 +170,11 @@ export const pendingTranscripts = Effect.fnUntraced(function* (
 
         const unchanged =
           current === undefined ||
-          (current.size === saved.offset &&
-            current.version.identity === saved.identity &&
-            current.version.changed === saved.changed)
+          (current.size === saved.offset && current.changed === saved.changed)
 
         return unchanged
           ? []
-          : [readTranscript(path, folder, saved, current.version, index.saveFile)]
+          : [readTranscript(path, folder, saved, current.changed, index.saveFile)]
       })
     }),
   )

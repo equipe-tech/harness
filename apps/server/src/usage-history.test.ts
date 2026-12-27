@@ -298,6 +298,29 @@ test('reads a replaced transcript from its beginning, also at the same size and 
   ])
 })
 
+test('reads a transcript again when only its earlier lines changed', async () => {
+  const report = await Effect.gen(function* () {
+    const { fs, transcript, index, refresh } = yield* world
+
+    const unchanged = `${JSON.stringify({ type: 'user', text: 'x'.repeat(5000) })}
+`
+
+    yield* fs.writeFileString(transcript, claudeLine('first', start + hour, 1) + unchanged)
+
+    yield* refresh
+
+    yield* fs.writeFileString(transcript, claudeLine('other', start + hour, 2) + unchanged)
+
+    yield* refresh
+
+    return yield* readUsageReport(index, request)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise)
+
+  expect(report.entries.map(({ responses, tokens }) => [responses, tokens.output])).toEqual([
+    [2, 3],
+  ])
+})
+
 test('moves past an oversized transcript line before it ends and reads the lines after it', async () => {
   const { passed, report } = await Effect.gen(function* () {
     const { fs, transcript, index, refresh } = yield* world
