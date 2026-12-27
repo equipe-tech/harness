@@ -15,6 +15,7 @@ import { acceptsRequest, checkedOut } from './workspace/pull-request-action.ts'
 import type { AgentAction } from './workspace/pull-request-action.ts'
 import { agentPrompt, checkPrompt, repeats } from './workspace/pull-request-prompts.ts'
 import { currentEnvironment, linkedByKey } from './workspace/pull-request-state.ts'
+import type { PullRequestPanel } from './workspace/pull-request-state.ts'
 import { blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { hasOpenRun, isArchived } from './workspace/thread-summary.ts'
@@ -74,8 +75,10 @@ const shownComposer = ($: Update) => {
   })
 }
 
-const noticed = ($: Update, id: ThreadId, text: string) =>
-  $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, menu: null, notice: { id, text } }) })
+const noticed = ($: Update, notice: NonNullable<PullRequestPanel['notice']>) =>
+  selectedId($.queries.workspace, $.model, $.props.selected) === notice.id
+    ? $.evolve({ pullRequests: (panel) => ({ ...panel, menu: null, notice }) })
+    : $.model
 
 const refusal = (draft: ThreadDraft) => {
   if (draft.sending) {
@@ -129,16 +132,22 @@ export const preparedDelivery = (
   const direct = detail !== undefined && submitsDirectly($, detail, draft)
 
   return {
-    send: (accepted: (next: Update) => ReturnType<typeof shownComposer>) =>
+    send: (afterWrite: (next: Update) => ReturnType<typeof shownComposer>) =>
       $.combine(
-        ($) => noticed($, id, direct ? 'Sent to the agent.' : 'Added to the message draft.'),
         ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: written }) }),
         changedDraft($.model, id),
         ($) =>
           direct
             ? savedDraftUpdates.SubmittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
             : $.model,
-        accepted,
+        ($) =>
+          noticed(
+            $,
+            $.model.drafts[id]?.sending
+              ? { id, inputId: newInputId }
+              : { id, text: 'Added to the message draft.' },
+          ),
+        afterWrite,
       ),
   }
 }
@@ -147,7 +156,7 @@ export const delivered = ($: Update, id: ThreadId, prompt: string, newInputId: I
   const delivery = preparedDelivery($, id, prompt, newInputId, 'Action')
 
   if (delivery.send === undefined) {
-    return delivery.error === null ? $.model : noticed($, id, delivery.error)
+    return delivery.error === null ? $.model : noticed($, { id, text: delivery.error })
   }
 
   return delivery.send(revealedComposer(id))

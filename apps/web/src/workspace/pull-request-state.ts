@@ -1,4 +1,4 @@
-import { ThreadId } from '@harness/contracts/ids'
+import { InputId, ThreadId } from '@harness/contracts/ids'
 import { activePullRequest } from '@harness/contracts/pull-request'
 import {
   MergePullRequest,
@@ -11,6 +11,7 @@ import { Schema } from 'effect'
 import { primaryPullRequest } from './pull-request-action.ts'
 import { emptyPullRequestPage, openedPage, PullRequestPage } from './pull-request-page.ts'
 import type { ShownPullRequest } from './pull-request-page.ts'
+import type { ThreadDraft } from './thread-draft.ts'
 
 const MergeMethodChoice = Schema.NullOr(MergePullRequest.fields.method.schema)
 
@@ -59,6 +60,11 @@ export const MergePrompt = Schema.Struct({
 
 export type MergePrompt = typeof MergePrompt.Type
 
+const PullRequestNotice = Schema.Union([
+  Schema.Struct({ id: ThreadId, text: Schema.String }),
+  Schema.Struct({ id: ThreadId, inputId: InputId }),
+])
+
 export const PullRequestPanel = Schema.Struct({
   snapshot: Schema.NullOr(EnvironmentSnapshot),
   attempt: Schema.Natural,
@@ -68,7 +74,7 @@ export const PullRequestPanel = Schema.Struct({
   submissions: Schema.Natural,
   merge: Schema.NullOr(MergePrompt),
   method: MergeMethodChoice,
-  notice: Schema.NullOr(Schema.Struct({ id: ThreadId, text: Schema.String })),
+  notice: Schema.NullOr(PullRequestNotice),
   page: PullRequestPage,
 })
 
@@ -116,12 +122,40 @@ export const shownMergePrompt = ({
 }) =>
   settings === null && !composing && pullRequests.merge?.id === selected ? pullRequests.merge : null
 
-export const panelOf = (panel: PullRequestPanel, id: ThreadId) => ({
+export const confirmedAgentDelivery = (panel: PullRequestPanel, id: ThreadId, inputId: InputId) => {
+  const { notice } = panel
+
+  return notice?.id === id && 'inputId' in notice && notice.inputId === inputId
+    ? { ...panel, notice: { id, text: 'Sent to the agent.' } }
+    : panel
+}
+
+const noticeText = (notice: typeof PullRequestNotice.Type, draft: ThreadDraft) => {
+  if ('text' in notice) {
+    return notice.text
+  }
+
+  if (draft.submission?.input.inputId !== notice.inputId) {
+    return undefined
+  }
+
+  if (draft.sending) {
+    return 'Sending to the agent…'
+  }
+
+  if (draft.outbox !== null) {
+    return 'Waiting for delivery.'
+  }
+
+  return draft.error === null ? undefined : 'Could not confirm delivery.'
+}
+
+export const panelOf = (panel: PullRequestPanel, id: ThreadId, draft: ThreadDraft) => ({
   snapshot: environmentOf(panel, id),
   requests: panel.requests.filter((request) => request.id === id),
   menu: panel.menu?.id === id ? panel.menu.pullRequest : null,
   link: panel.links[id] ?? null,
-  notice: panel.notice?.id === id ? panel.notice.text : undefined,
+  notice: panel.notice?.id === id ? noticeText(panel.notice, draft) : undefined,
 })
 
 export const pullRequestKey = ({ owner, name, number }: PullRequestTarget) =>

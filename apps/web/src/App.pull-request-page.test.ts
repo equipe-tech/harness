@@ -31,6 +31,7 @@ import {
   linked,
   pullRequestDetail,
 } from './workspace/pull-request.test-utils.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 
 const id = ThreadId.make('alpha')
@@ -782,6 +783,85 @@ test('sends a line comment to the agent without a GitHub post', () => {
 
 const editMessage = (text: string) =>
   AppMessage.EditedDraft({ id, message: { text, mentions: [] }, caret: null })
+
+test('confirms a line request on its own echo, not the GitHub post or the draft save', () => {
+  const view = changes()
+    .loaded('thread', threadDetail(summary))
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .resolve(SendPullRequestChange, Component.noop)
+    .expectExact(SaveDraft)
+
+  const sent = { id, text: 'Sent to the agent.' }
+
+  expect(view.model.pullRequests.notice).not.toEqual(sent)
+
+  view.resolve(SaveDraft, Component.noop).expectExact(SendThreadInput)
+
+  expect(view.pending[0]?.command.args).toMatchObject({
+    id,
+    inputId: newInputId,
+    text: expect.stringContaining('On `src/totals.ts`, line 14: Round once'),
+  })
+
+  expect(view.model.pullRequests.notice).not.toEqual(sent)
+
+  view
+    .keepPending(SendThreadInput)
+    .loaded('pullRequestDetail', detailOf())
+    .loaded('diffFiles', files)
+    .send(editMessage('Check tax next'))
+    .loaded('thread', {
+      ...threadDetail(summary),
+      timeline: [
+        {
+          _tag: 'Message',
+          role: 'User',
+          sequence: 1,
+          sentAt: null,
+          inputId: newInputId,
+          text: 'Round once',
+        },
+      ],
+    })
+    .subscription(`echo-${id}-${newInputId}`, AppMessage.EchoedDraft({ id, inputId: newInputId }))
+
+  expect(view.model.pullRequests.notice).toEqual(sent)
+
+  view
+    .resolve(SaveDraft, Component.noop)
+    .send(AppMessage.SettledPullRequestCopy({ id, copied: true }))
+    .resolve(SendThreadInput, newInputId)
+    .expectNone()
+
+  expect(view.model.pullRequests.notice).toEqual({ id, text: 'Link copied.' })
+  expect(view.model.drafts[id]?.message.text).toBe('Check tax next')
+})
+
+test('a late GitHub post keeps its agent request in the original thread after navigation', () => {
+  const other = { ...summary, id: ThreadId.make('beta') }
+  const message = { text: 'Review the docs', mentions: [] }
+
+  const view = changes()
+    .loaded('workspace', { threads: [summary, other], preview: false })
+    .loaded('thread', threadDetail(summary))
+    .send(editLine('Round once'))
+    .send(AppMessage.ToggledGitHubPost())
+    .send(submitLine)
+    .keepPending(SendPullRequestChange)
+    .send(AppMessage.PickedThread({ id: other.id }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(other))
+    .send(AppMessage.EditedDraft({ id: other.id, message, caret: null }))
+    .send(AppMessage.SettledPullRequestCopy({ id: other.id, copied: true }))
+    .resolve(SendPullRequestChange, Component.noop)
+    .expectNone()
+
+  expect(view.model.drafts[id]?.message.text).toStartWith('On `src/totals.ts`, line 14: Round once')
+  expect(view.model.drafts[other.id]?.message).toEqual(message)
+  expect(view.model.pullRequests.notice).toEqual({ id: other.id, text: 'Link copied.' })
+})
 
 test('posts a line request that is already in a full message draft without adding a copy', () => {
   const text = 'x'.repeat(9846)

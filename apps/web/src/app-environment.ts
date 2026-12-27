@@ -65,8 +65,9 @@ export const pullRequestView = (
 ): PullRequestView => {
   const { id } = thread
   const archive = state.archives[id]
-  const panel = panelOf(state.pullRequests, id)
-  const inFlight = pendingMessage(state.drafts[id] ?? blankDraft, thread)?.text
+  const draft = state.drafts[id] ?? blankDraft
+  const panel = panelOf(state.pullRequests, id, draft)
+  const inFlight = pendingMessage(draft, thread)?.text
   const environment = panel.snapshot?.value
 
   return {
