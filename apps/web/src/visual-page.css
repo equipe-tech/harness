@@ -57,6 +57,7 @@ textarea {
   font: inherit;
 }
 button {
+  overflow-wrap: break-word;
   min-height: var(--control-height-xs);
   padding-inline: 10px;
   border: 0;
@@ -129,6 +130,7 @@ th,
 td {
   padding: var(--space-1-5) var(--space-2);
   border-block-end: var(--edge-hairline-width) solid var(--edge-default);
+  overflow-wrap: anywhere;
   text-align: start;
 }
 svg {
