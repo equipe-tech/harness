@@ -15,6 +15,7 @@ const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
 const active = document.body.hasAttribute('data-active')
 const lifecycle = document.body.hasAttribute('data-lifecycle')
+const grouped = document.body.hasAttribute('data-grouped')
 const renaming = document.body.hasAttribute('data-renaming')
 
 const filed = (index: number): Partial<ThreadSummary> => {
@@ -31,6 +32,9 @@ const filed = (index: number): Partial<ThreadSummary> => {
   }
 }
 
+const member = (index: number): Partial<ThreadSummary> =>
+  grouped && index === 0 ? { status: 'Running', group: { id: 'release', name: 'Release' } } : {}
+
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
   title: index === 172 ? 'A\u0307İizmir' : `Task ${index}`,
@@ -40,6 +44,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   status: inbox || (active && index % 3 === 0) ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
   ...(lifecycle && filed(index)),
+  ...member(index),
   ...(index >= 240 && { archivedAt: index }),
 }))
 

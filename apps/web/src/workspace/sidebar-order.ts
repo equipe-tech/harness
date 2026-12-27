@@ -4,6 +4,7 @@ import { Array as Arr, Order, Schema } from 'effect'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 import type { AttentionStep, KeptResult } from './inbox.ts'
+import { selectableThread } from './sidebar-selection.ts'
 import { completedPage, SidebarShelf } from './sidebar-views.ts'
 import type { SidebarView } from './sidebar-views.ts'
 import { isArchived, isWorker, needsAttention, pinnedFirst } from './thread-summary.ts'
@@ -181,6 +182,20 @@ type Section = {
 }
 
 const groupKey = (project: string, id: string) => JSON.stringify([project, id])
+
+export const startableGroups = ({ live, completed, snoozed }: Lists): ReadonlySet<string> => {
+  const keys = new Set<string>()
+
+  for (const rows of [live, completed, snoozed]) {
+    for (const row of rows) {
+      if (row.group && selectableThread(row)) {
+        keys.add(groupKey(row.project, row.group.id))
+      }
+    }
+  }
+
+  return keys
+}
 
 const threadGroup = (
   project: string,

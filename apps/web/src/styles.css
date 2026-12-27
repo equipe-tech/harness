@@ -625,11 +625,60 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   height: var(--control-height-sm);
+  padding-inline-end: var(--space-0-5);
+  border-radius: var(--rounded-control-sm);
   color: var(--ink-text-muted);
 }
 .thread-group-heading > .project-row {
   flex: 1;
   min-width: 0;
+  background: none;
+}
+.thread-group-heading[data-menu-open] {
+  background: var(--state-hover);
+}
+.group-indicator {
+  display: grid;
+  flex: none;
+}
+.group-indicator > .button {
+  grid-area: 1 / 1;
+}
+.group-status + .group-new-chat:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+.group-status:has(+ .group-new-chat:focus-visible) {
+  opacity: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .thread-group-heading:hover {
+    background: var(--state-hover);
+  }
+  .group-new-chat:not(:focus-visible) {
+    opacity: 0;
+  }
+  .thread-group-heading:hover .group-new-chat:only-child {
+    opacity: 1;
+  }
+  .thread-group-heading:hover .group-new-chat:only-child:disabled {
+    opacity: 0.5;
+  }
+  .group-status:not(:focus-visible) + .group-new-chat:enabled {
+    pointer-events: auto;
+  }
+  .group-status:not(:focus-visible):has(+ .group-new-chat:enabled) {
+    pointer-events: none;
+  }
+  .thread-group-heading:hover .group-status:not(:focus-visible) + .group-new-chat:enabled {
+    opacity: 1;
+  }
+  .thread-group-heading:hover .group-status:not(:focus-visible):has(+ .group-new-chat:enabled) {
+    opacity: 0;
+  }
+}
+.thread-group-heading:has(> .project-row:active) {
+  background: var(--state-press);
 }
 .thread-group-heading .sidebar-count {
   display: inline-flex;
