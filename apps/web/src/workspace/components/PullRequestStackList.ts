@@ -74,7 +74,7 @@ export const layerRow = <M>(
         .attrs({ type: 'button', title: layer.title })
         .on('click', actions.opened({ owner, name, number: layer.number }))
         .children(
-          pullRequestState(h, layer.state),
+          pullRequestState(h, status.mark),
           h.span
             .class('stack-text')
             .children(
@@ -110,35 +110,40 @@ export const stackList = <M>(
         .children(icon(h, 'branch'), h.span.class('truncate').children(base)),
     )
 
+export const compactRow = <M>(
+  h: Html.H<M>,
+  { owner, name }: Pick<LinkedPullRequest['pullRequest'], 'owner' | 'name'>,
+  layer: PullRequestLayer,
+  { tone, text, mark }: ReturnType<typeof layerStatus>,
+  actions: PullRequestActions<M>,
+) =>
+  h.button
+    .class('rail-open')
+    .attrs({ type: 'button', title: `${layer.title}\n${layer.branch}` })
+    .on('click', actions.opened({ owner, name, number: layer.number }))
+    .children(
+      pullRequestState(h, mark),
+      h.span.class('pull-request-number').children(`#${layer.number}`),
+      h.span.class('rail-title truncate').children(titleParts(layer.title).rest),
+      h.span
+        .class('page-tone')
+        .attr('data-tone', tone === 'Failed' ? tone : 'Quiet')
+        .children(text),
+    )
+
 const railRow = <M>(
   h: Html.H<M>,
   linked: LinkedPullRequest,
   layer: PullRequestLayer,
   actions: PullRequestActions<M>,
-) => {
-  const { owner, name } = linked.pullRequest
-  const { tone, text } = layerStatus(linked, layer)
-
-  return h.li
+) =>
+  h.li
     .key(String(layer.number))
     .class('rail-layer')
     .children(
-      h.button
-        .class('rail-open')
-        .attrs({ type: 'button', title: `${layer.title}\n${layer.branch}` })
-        .on('click', actions.opened({ owner, name, number: layer.number }))
-        .children(
-          pullRequestState(h, layer.state),
-          h.span.class('pull-request-number').children(`#${layer.number}`),
-          h.span.class('rail-title truncate').children(titleParts(layer.title).rest),
-          h.span
-            .class('page-tone')
-            .attr('data-tone', tone === 'Failed' ? tone : 'Quiet')
-            .children(text),
-        ),
+      compactRow(h, linked.pullRequest, layer, layerStatus(linked, layer), actions),
       threadControl(h, linked, layer, actions),
     )
-}
 
 export const stackRail = <M>(
   h: Html.H<M>,

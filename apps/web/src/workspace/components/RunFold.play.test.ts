@@ -81,6 +81,7 @@ const thread = (
 })
 
 const fold = HtmlLocator.role('button', { name: /^Worked/u })
+const liveFold = HtmlLocator.role('button', { name: 'Working' })
 const receive = HtmlLocator.role('button', { name: 'Receive update' })
 const intermediate = Locator.text('Looking.')
 const answer = Locator.text('Ten dollars.')
@@ -99,7 +100,11 @@ test('folds a run when it ends, reopens it in place and keeps the choice in hist
       ],
     })
 
-    yield* play.expect(intermediate).toExist()
+    yield* play.expect(liveFold).toHaveAttribute('aria-expanded', 'false')
+
+    yield* play.expect(intermediate).toBeAbsent()
+
+    yield* play.expect(answer).toExist()
 
     yield* play.expect(tokens).toExist()
 

@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { savedWaits, savedWatches } from '@harness/agent-loop/background-waits'
 import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
@@ -27,6 +26,7 @@ import {
 import { makeBackgroundCompletions } from './background-completions.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import {
+  appendEvents,
   failure,
   pollUntil,
   reply,
@@ -79,11 +79,6 @@ const serveUntilStopped = (database: string, provider: ReturnType<typeof scripte
 const savedRows = (database: string, id: ThreadId) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => savedWaits(sql).read(id)).pipe(
     Effect.provide(threadDatabaseReader(database)),
-  )
-
-const append = (database: string, id: ThreadId, events: ReadonlyArray<ThreadEventData>) =>
-  Effect.flatMap(ThreadStore, (store) => store.appendBatch(id, events)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
   )
 
 const watches = <A, E>(
@@ -259,7 +254,7 @@ test('submits a follow-up that a restart left queued instead of adding another',
       const { database, id } = yield* threadProject
       const inputId = InputId.make('follow-up')
 
-      yield* append(database, id, [
+      yield* appendEvents(database, id, [
         ...waitedDeploy,
         {
           _tag: 'CommandSessionClosed',
@@ -297,7 +292,7 @@ test('reports the saved outcome of a command that finished before the restart', 
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, [
+      yield* appendEvents(database, id, [
         ...waitedDeploy.slice(0, 3),
         {
           _tag: 'CommandSessionClosed',
@@ -408,7 +403,7 @@ for (const [name, events] of Object.entries(ineligible)) {
       Effect.gen(function* () {
         const { database, id } = yield* threadProject
 
-        yield* append(database, id, [...waitedDeploy, ...events])
+        yield* appendEvents(database, id, [...waitedDeploy, ...events])
 
         const provider = scriptedProvider([])
 
@@ -427,7 +422,7 @@ test('a paused run learns about the lost command when the user continues it', ()
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, [
+      yield* appendEvents(database, id, [
         ...waitedDeploy,
         ...startedInput(InputId.make('later'), later),
         { _tag: 'RunPaused', runId: later, reason: 'ThreadStoreFailed', message: 'paused' },
@@ -454,7 +449,7 @@ test('withdraws a follow-up that cannot start because the checkout is gone', () 
     Effect.gen(function* () {
       const { database, id, cwd, fs } = yield* threadProject
 
-      yield* append(database, id, waitedDeploy)
+      yield* appendEvents(database, id, waitedDeploy)
 
       yield* fs.remove(cwd, { recursive: true })
 
@@ -513,7 +508,7 @@ test('drops the waits of a thread that an older build archived', () =>
     Effect.gen(function* () {
       const { database, id, cwd, fs } = yield* threadProject
 
-      yield* append(database, id, waitedDeploy)
+      yield* appendEvents(database, id, waitedDeploy)
 
       yield* saveWatch(database, id, 'touch checked')
 
@@ -537,13 +532,13 @@ test('repairing the event trigger keeps the saved waits', () =>
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, waitedDeploy)
+      yield* appendEvents(database, id, waitedDeploy)
 
       using external = new Database(database)
 
       external.run('DROP TRIGGER background_waits_track')
 
-      yield* append(database, id, [opened(deploy + 1, 'Smoke tests', 'resume')])
+      yield* appendEvents(database, id, [opened(deploy + 1, 'Smoke tests', 'resume')])
 
       expect(yield* savedRows(database, id)).toMatchObject([
         { name: 'Deploy' },
@@ -557,7 +552,7 @@ test('delivers a watch that settles while another completion is being saved', ()
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, waitedDeploy)
+      yield* appendEvents(database, id, waitedDeploy)
 
       yield* saveWatch(database, id, 'true')
 
@@ -575,7 +570,7 @@ test('delivers a watch that settles while another completion is being saved', ()
         submit: ({ inputId }) => {
           const runId = RunId.make(inputId)
 
-          return append(database, id, [
+          return appendEvents(database, id, [
             { _tag: 'InputAccepted', inputId, runId },
             { _tag: 'RunEnded', runId },
           ]).pipe(Effect.orDie, Effect.andThen(Queue.offer(submitted, inputId)))
@@ -617,11 +612,11 @@ test('continues once with a watch result that was saved before the restart', () 
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, startedInput(InputId.make('first'), origin))
+      yield* appendEvents(database, id, startedInput(InputId.make('first'), origin))
 
       const watch = yield* saveWatch(database, id, 'true')
 
-      yield* append(database, id, [{ _tag: 'RunEnded', runId: origin }])
+      yield* appendEvents(database, id, [{ _tag: 'RunEnded', runId: origin }])
 
       yield* watches(database, (saved) => saved.settle(id, watch, met))
 
@@ -664,7 +659,7 @@ test('archiving a waiting thread cancels its wait for good', () =>
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      yield* append(database, id, waitedDeploy)
+      yield* appendEvents(database, id, waitedDeploy)
 
       const catalog = Effect.provide(threadCatalogLayer(database))
 

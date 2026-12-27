@@ -1,4 +1,4 @@
-# ADR-0122: Give the user a terminal apart from the agent
+# ADR-0124: Give the user a terminal apart from the agent
 
 **Date:** 2026-12-27
 

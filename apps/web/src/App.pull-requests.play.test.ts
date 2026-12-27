@@ -44,7 +44,7 @@ const requests = workspaceRequests(
 
 const host = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
-const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix checks' }))
+const fixChecks = Locator.inside(panel, HtmlLocator.role('button', { name: 'Fix' }))
 
 const mount = Effect.gen(function* () {
   const environments = yield* Queue.unbounded<ThreadEnvironment>()

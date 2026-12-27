@@ -55,6 +55,8 @@ export const pullRequestActions = (
   submittedLink: AppMessage.SubmittedPullRequestLink({ id }),
   cancelledLink: AppMessage.CancelledPullRequestLink({ id }),
   retried: AppMessage.RetriedEnvironment(),
+  toggledOthers: AppMessage.ToggledFinished({ list: 'PullRequests' }),
+  focusedOther: (row) => AppMessage.FocusedOverviewRow({ row }),
   openedConnections: AppMessage.PickedSettingsArea({ area: 'Connections' }),
 })
 
@@ -79,6 +81,8 @@ export const pullRequestView = (
     live: connectedWorkspace(workspace) !== undefined,
     archived: isArchived(listedThread(workspace, id) ?? thread, archive),
     archiving: archive?.sending === true,
+    expanded: state.workerPanel.unfolded.includes('PullRequests'),
+    focusedRow: state.workerPanel.focusedRow,
   }
 }
 

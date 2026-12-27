@@ -129,14 +129,8 @@
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
-.page-state[data-state='Open'] > .icon {
-  color: var(--status-ready);
-}
-.page-state[data-state='Merged'] > .icon {
-  color: var(--status-merged);
-}
-.page-state[data-state='Closed'] > .icon {
-  color: var(--status-failed);
+.page-state > .icon {
+  color: var(--tone);
 }
 .page-place,
 .page-branch,
@@ -548,14 +542,16 @@ a.check-name:hover {
   align-items: center;
   gap: var(--space-2) var(--space-3);
 }
-.page-merge-row > .page-verdict {
-  flex: 1 1 240px;
-}
 .page-merge-row > .page-controls {
   flex: none;
   max-width: 100%;
 }
-:is(.page-rail > .page-merge, .page-merge[data-ready]) > .page-merge-row > .page-controls {
+.page-merge-row > .page-switch {
+  margin-inline-start: auto;
+}
+:is(.page-rail > .page-merge, .page-merge[data-ready])
+  > .page-merge-row
+  > :is(.page-controls, .page-switch) {
   flex: 1 1 100%;
 }
 :is(.page-rail > .page-merge, .page-merge[data-ready])
@@ -590,15 +586,24 @@ a.check-name:hover {
 }
 .page-verdict {
   display: flex;
-  flex: 1 1 160px;
-  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   min-width: 0;
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);
 }
-.page-verdict > strong {
-  color: var(--tone);
+.page-verdict > .page-tone {
+  place-items: center;
+  height: var(--type-small-leading);
+}
+.page-verdict-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.page-verdict-text > strong {
   font-weight: var(--type-weight-medium);
+  overflow-wrap: anywhere;
 }
 .page-verdict-note {
   color: var(--ink-text-muted);
@@ -610,9 +615,6 @@ a.check-name:hover {
   align-items: flex-start;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
-}
-.page-missing > .page-verdict {
-  flex: none;
 }
 
 .menu.stack-popover {
@@ -1111,7 +1113,7 @@ a.pull-request-number:hover {
 .rail-current {
   flex-direction: column;
   align-items: stretch;
-  padding-block: var(--space-1) var(--space-2);
+  padding-block-end: var(--space-1);
 }
 .rail-open {
   position: relative;
@@ -1120,7 +1122,7 @@ a.pull-request-number:hover {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  height: var(--control-height-sm);
+  height: var(--control-height-xs);
   margin-inline: calc(-1 * var(--space-2));
   padding-inline: var(--space-2);
   border-radius: var(--rounded-md);
@@ -1137,7 +1139,7 @@ a.pull-request-number:hover {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  height: var(--control-height-sm);
+  height: var(--control-height-xs);
   color: var(--ink-text-muted);
   font-size: var(--type-small-size);
   line-height: var(--type-small-leading);

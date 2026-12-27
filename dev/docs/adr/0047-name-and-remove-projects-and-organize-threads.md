@@ -68,3 +68,5 @@ The read sequence can move backward only through `MarkThreadUnread`. Copy action
 - `apps/web/src/workspace/components/ThreadRowMenu.ts`
 - `apps/web/src/projects/components/ProjectHeading.ts`
 - `apps/web/src/settings/components/ProjectDetail.ts`
+
+2026-12-27: [ADR-0123](0123-order-threads-by-a-saved-position.md) amends item 7. Unpinned threads follow a saved position instead of their activity.

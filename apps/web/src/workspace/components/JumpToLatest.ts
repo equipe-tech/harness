@@ -71,6 +71,8 @@ export const FollowTimeline = Mount.makeStream(
         const follow = followTimeline(timeline, latestTurnOf(timeline), (change) => {
           if (change !== 'Missed') {
             timeline.toggleAttribute('data-following', change === 'Resumed')
+
+            timeline.toggleAttribute('data-paused', change === 'Paused')
           }
 
           Queue.offerUnsafe(queue, change)
@@ -123,6 +125,8 @@ export const FollowTimeline = Mount.makeStream(
             resizes.disconnect()
 
             timeline.removeAttribute('data-following')
+
+            timeline.removeAttribute('data-paused')
           }),
         )
 

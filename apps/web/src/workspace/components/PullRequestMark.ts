@@ -4,7 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
-import { badgeLabel, badgeStack, stateIcons, statusLook } from '../pull-request-label.ts'
+import { badgeLabel, badgeStack, stateMark, statusLook } from '../pull-request-label.ts'
 import { titleParts } from '../pull-request-title.ts'
 
 export const pullRequestTitle = <M>(h: Html.H<M>, title: string) => {
@@ -13,21 +13,20 @@ export const pullRequestTitle = <M>(h: Html.H<M>, title: string) => {
   return [lead !== '' && h.span.class('title-prefix').children(lead), rest]
 }
 
-export const pullRequestState = <M>(h: Html.H<M>, state: PullRequestBadge['state']) =>
-  h.span.class('pull-request-state').attr('data-state', state).children(icon(h, stateIcons[state]))
+export const pullRequestState = <M>(
+  h: Html.H<M>,
+  { icon: name, tone }: Pick<ReturnType<typeof stateMark>, 'icon' | 'tone'>,
+) => h.span.class('pull-request-state').attr('data-tone', tone).children(icon(h, name))
 
 const marks = <M>(h: Html.H<M>, badge: PullRequestBadge) => {
   const stack = badgeStack(badge)
   const { tone, dot } = statusLook(badge.status)
 
   return [
-    pullRequestState(h, badge.state),
+    pullRequestState(h, stateMark(badge.state, badge.status)),
     stack !== undefined &&
       h.span.class('pull-request-count').attr('aria-hidden', 'true').children(stack),
-    dot !== null &&
-      h.span
-        .class('pull-request-dot')
-        .attrs({ 'data-attention': dot === 'Attention' ? tone : undefined, 'aria-hidden': 'true' }),
+    dot !== null && h.span.class('page-dot').attrs({ 'data-tone': tone, 'aria-hidden': 'true' }),
   ]
 }
 
@@ -63,15 +62,13 @@ export const composerPullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, op
     })
     .on('click', opened)
     .children(
-      h.span
-        .class('worker-count')
-        .children(
-          h.span
-            .class('page-tone')
-            .attr('data-tone', tone)
-            .children(icon(h, stateIcons[badge.state])),
-          `#${badge.number} · ${text}`,
-        ),
+      h.span.class('worker-count').children(
+        h.span
+          .class('page-tone')
+          .attr('data-tone', tone)
+          .children(icon(h, stateMark(badge.state, badge.status).icon)),
+        `#${badge.number} · ${text}`,
+      ),
       icon(h, 'chevronRight'),
     )
 }

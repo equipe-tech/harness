@@ -12,8 +12,6 @@ import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
-import { ReturnFocus } from '#components/ReturnFocus'
-
 import { pullRequestView } from './app-environment.ts'
 import { detailArgs, filesArgs } from './app-pull-request-queries.ts'
 import { blankEditor, issued, sent, threadDetail, threadScene } from './app-scene.test-utils.ts'
@@ -147,7 +145,6 @@ test('keeps line delivery visible in Changes after the comment editor closes', (
   const editor = HtmlLocator.role('textbox', { name: 'Comment on the selected lines' })
 
   const view = idleDock(environment())
-    .mounted(ReturnFocus)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: /^Changes/u })))
     .loaded('pullRequestDetail', detailOf())
     .loaded('diffFiles', files)
@@ -216,7 +213,6 @@ test('marks the checked out layer that another pull request brings into the list
     .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
     .expectMount(PanelWidth({ width: 420 }))
     .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
-    .mounted(ReturnFocus)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .expect(Locator.inside(panel, current))
     .toHaveCount(1)
@@ -234,7 +230,6 @@ test('keeps the last pull requests with a retry when their updates fail', () => 
     .click(HtmlLocator.role('button', { name: 'Open the environment panel' }))
     .expectMount(PanelWidth({ width: 420 }))
     .subscription('thread-environment:"alpha",0,0', received(environment({ pullRequests })))
-    .mounted(ReturnFocus)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .expect(alert)
     .toBeAbsent()
@@ -303,7 +298,6 @@ test('opens the remaining pull request when the selected one is unlinked', () =>
       'thread-environment:"alpha",0,0',
       received(environment({ pullRequests: [linked(), other] })),
     )
-    .mounted(ReturnFocus)
     .click(Locator.inside(panel, HtmlLocator.role('button', { name: 'Pulls, 2' })))
     .click(Locator.inside(panel, Locator.text('Layer 90')))
     .loaded('pullRequestDetail', detailOf({ number: 90 }))

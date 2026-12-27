@@ -42,10 +42,14 @@ export const usageLevel = (percent: number) => (percent >= nearLimit ? 'high' : 
 
 const ringShape = { cx: '10', cy: '10', r: '8.5', pathLength: '100' }
 
-export const usageRing = <M>(h: Html.H<M>, percent: number) =>
+export const usageRing = <M>(
+  h: Html.H<M>,
+  percent: number,
+  level: 'normal' | 'high' | 'limit' | undefined = usageLevel(percent),
+) =>
   h.svg
     .class('usage-ring')
-    .attrs({ viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-level': usageLevel(percent) })
+    .attrs({ viewBox: '0 0 20 20', 'aria-hidden': 'true', 'data-level': level })
     .children(
       h.circle.class('usage-ring-track').attrs(ringShape),
       percent > 0 &&

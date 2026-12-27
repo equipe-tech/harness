@@ -290,7 +290,7 @@ test('a run parked on its last worker call is read again once and then keeps its
     { _tag: 'TaskDelegated', runId: 'run', toolCallId: 'call', worker: 'worker', task: 'Read' },
   )
 
-  const cancelled = activityRow({ _tag: 'RunCancelled', runId: 'run' })
+  const cancelled = { ...activityRow({ _tag: 'RunCancelled', runId: 'run' }), position: 9 }
 
   const resolve = (current: typeof parked) =>
     Effect.runSync(
@@ -310,6 +310,7 @@ test('a run parked on its last worker call is read again once and then keeps its
   const ended = resolve(cancelled)
 
   expect(ended?.status).toBe('Idle')
+  expect(ended?.position).toBe(9)
   expect(ended?.evidence).toBeUndefined()
 })
 

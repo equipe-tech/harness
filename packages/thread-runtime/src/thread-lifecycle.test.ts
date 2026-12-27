@@ -34,6 +34,8 @@ test('upgrades an existing catalog before the first event and wakes a completed 
       {
         using db = new Database(filename)
 
+        db.run('DROP TRIGGER raise_thread')
+
         db.run('ALTER TABLE threads DROP COLUMN lifecycle')
       }
 

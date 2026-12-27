@@ -1,4 +1,3 @@
-import type { CommandLog, CommandSummary } from '@harness/contracts/background-command'
 import type { GitHubSignIn } from '@harness/contracts/github-connection'
 import type { CloneProgress, CloneRepository } from '@harness/contracts/github-repositories'
 import type { ThreadId } from '@harness/contracts/ids'
@@ -26,6 +25,8 @@ import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, St
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
+import { latestFirst } from '../thread-summary.ts'
+import { BackgroundWatch } from './BackgroundWatch.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
@@ -215,10 +216,18 @@ const observeWorkspace = (open: OpenWatch) => {
 const workspaceSnapshots = (open: OpenWatch) =>
   Stream.suspend(() => {
     let latest: typeof WatchedWorkspace.Type | undefined
+    let received: Workspace['threads'] | undefined
+    let listed: Workspace['threads'] = []
 
     return observeWorkspace(open).pipe(
       Stream.map((next) => {
-        latest = next
+        if (next.threads !== received) {
+          received = next.threads
+
+          listed = latestFirst(received)
+        }
+
+        latest = { ...next, threads: listed }
 
         return latest
       }),
@@ -272,16 +281,6 @@ export class WorkspaceWatch extends Context.Service<
   WorkspaceWatch,
   Stream.Stream<typeof WatchedWorkspace.Type, WorkspaceError>
 >()('web/WorkspaceWatch') {}
-
-export class BackgroundWatch extends Context.Service<
-  BackgroundWatch,
-  {
-    readonly commands: (
-      id: ThreadId,
-    ) => Stream.Stream<ReadonlyArray<CommandSummary>, WorkspaceError>
-    readonly log: (id: ThreadId, commandId: number) => Stream.Stream<CommandLog, WorkspaceError>
-  }
->()('web/BackgroundWatch') {}
 
 export class AccountSignInStream extends Context.Service<
   AccountSignInStream,

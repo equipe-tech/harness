@@ -9,11 +9,8 @@ import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import { activeCommand, removalState, sameCommand } from './workspace/background-commands.ts'
-import {
-  BackgroundWatch,
-  WorkspaceClient,
-  workspaceFailure,
-} from './workspace/services/WorkspaceClient.ts'
+import { BackgroundWatch } from './workspace/services/BackgroundWatch.ts'
+import { WorkspaceClient, workspaceFailure } from './workspace/services/WorkspaceClient.ts'
 import { closedCommandTab } from './workspace/worker-panel.ts'
 
 export class DeleteBackgroundCommand extends Command.Service<DeleteBackgroundCommand>()(

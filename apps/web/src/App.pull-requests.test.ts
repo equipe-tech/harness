@@ -8,7 +8,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator } from 'effect/ui/html/testing'
-import { Dialog, DialogEvents, Menu } from 'effect/ui/kit'
+import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -35,7 +35,7 @@ import {
   SendPullRequestMerge,
   UnlinkThreadPullRequest,
 } from './workspace/pull-request-commands.ts'
-import { badge, commit, environment, linked } from './workspace/pull-request.test-utils.ts'
+import { badge, commit, environment, layer, linked } from './workspace/pull-request.test-utils.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveDraft } from './workspace/saved-drafts.ts'
 import { CopyText } from './workspace/thread-organization.ts'
@@ -75,6 +75,10 @@ const sidebar = HtmlLocator.role('complementary', { name: 'Workspace' })
 const panel = HtmlLocator.role('complementary', { name: 'Environment' })
 const section = Locator.inside(panel, HtmlLocator.role('region', { name: 'Pull request' }))
 
+const pullRequestMenu = 'pull-request-menu-acme/app#236'
+const openedMenu = MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: null })
+const menuItem = (name: string) => HtmlLocator.role('menuitem', { name })
+
 const environmentKey = 'thread-environment:"alpha",0,0'
 
 const opened = () =>
@@ -107,6 +111,32 @@ test('shows a badge from the stream in the row and the title bar before the pane
     .toExist()
     .expect(Locator.inside(section, Locator.text('Checking pull requests…')))
     .toExist()
+})
+
+test('marks a queued pull request in the row, the title bar, the overview and the tab', () => {
+  const view = scene()
+    .subscription(
+      'pull-request-badges:0',
+      AppMessage.ReceivedPullRequestBadges({
+        badges: [badgeOf(id, { status: { kind: 'Queued' } })],
+      }),
+    )
+    .click(
+      HtmlLocator.role('button', {
+        name: 'Open environment: PR #236, open, in the merge queue',
+      }),
+    )
+    .expectMount(PanelWidth({ width: 420 }))
+    .subscription(
+      environmentKey,
+      received(environment({ pullRequests: [linked({ queue: { position: 2 } })] })),
+    )
+
+  const tones = view
+    .all(Locator.className('pull-request-state'))
+    .map(({ attrs }) => attrs?.['data-tone'])
+
+  expect(tones).toEqual(['Waiting', 'Waiting', 'Waiting', 'Waiting'])
 })
 
 test('watches the environment only while the overview of the selected thread is open', () => {
@@ -158,7 +188,63 @@ test('keeps a changed-file list and the sync state', () => {
     .toExist()
     .expect(Locator.inside(panel, Locator.text('1 commit behind')))
     .toExist()
-    .expect(Locator.inside(section, HtmlLocator.role('button', { name: 'Push changes' })))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Push changes'))
+    .toBeDisabled(false)
+})
+
+const stacked = (below: Parameters<typeof layer>[1]) =>
+  environment({
+    pullRequests: [
+      linked({
+        stack: {
+          source: 'Native',
+          base: 'main',
+          position: 2,
+          layers: [layer(227, below), layer(236)],
+        },
+      }),
+    ],
+  })
+
+test('links a native stack and its blocker without a thread to GitHub', () => {
+  opened()
+    .subscription(environmentKey, received(stacked({})))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Merge stack on GitHub'))
+    .toHaveAttribute('href', 'https://github.com/acme/app/pull/236')
+    .subscription(environmentKey, received(stacked({ checks: 'Failing' })))
+    .expect(menuItem('Open #227 on GitHub'))
+    .toHaveAttribute('href', 'https://github.com/acme/app/pull/227')
+})
+
+test('keeps a focused pull request in view when a live update folds it', () => {
+  const others = [1, 2, 3, 4, 5, 6].map((number) =>
+    linked({ number }, { source: 'Manual', current: false }),
+  )
+
+  const row = (number: number) =>
+    Locator.inside(
+      section,
+      HtmlLocator.role('button', { name: new RegExp(`#${number}Layer`, 'u') }),
+    )
+
+  opened()
+    .subscription(environmentKey, received(environment({ pullRequests: [linked(), ...others] })))
+    .expect(row(5))
+    .toBeAbsent()
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Show 3 more' })))
+    .fire(row(5), 'focusin', { within: false })
+    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Show less' })))
+    .expect(row(5))
+    .toExist()
+    .expect(row(6))
+    .toBeAbsent()
+    .subscription(
+      environmentKey,
+      received(environment({ pullRequests: [linked(), ...others.slice(1)] })),
+    )
+    .expect(row(5))
     .toExist()
 })
 
@@ -448,7 +534,6 @@ test('links another pull request when one is already linked', () => {
 
   opened()
     .subscription(environmentKey, received(environment()))
-    .mounted(ReturnFocus)
     .click(HtmlLocator.role('button', { name: 'Link another pull request' }))
     .resolve(HtmlCommand.Focus, { found: true })
     .mounted(ReturnLinkFocus)
@@ -482,12 +567,12 @@ test('reads but offers no write in a preview workspace', () => {
     )
     .click(HtmlLocator.role('button', { name: 'Open environment: PR #236, open, ready' }))
     .expectMount(PanelWidth({ width: 420 }))
-    .subscription(environmentKey, received(environment()))
+    .subscription(environmentKey, received(failing))
 
   view
     .expect(Locator.inside(section, Locator.text('Layer 236')))
     .toExist()
-    .expect(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .expect(primaryButton)
     .toBeAbsent()
 })
 
@@ -601,8 +686,10 @@ test('disables the merge confirmation until the present watch answers', () => {
 
   opened()
     .subscription(environmentKey, received(environment()))
-    .mounted(ReturnFocus)
-    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Merge'))
+    .toBeDisabled(false)
+    .childEmit(Menu, pullRequestMenu, MenuEvents.Picked({ value: 'Merge' }))
     .subscription(environmentKey, AppMessage.StartedEnvironmentWatch({ id }))
     .expect(confirm)
     .toBeDisabled()
@@ -649,7 +736,6 @@ test.each([
 ])('warns before a merge about %d changed files and %d unpushed commits', (total, ahead) => {
   opened()
     .subscription(environmentKey, received(environment({ changes: { ...changes, total, ahead } })))
-    .mounted(ReturnFocus)
     .subscription(environmentKey, AppMessage.OpenedMergeDialog({ id, pullRequest: 'acme/app#236' }))
     .expect(Locator.text('This checkout has work that is not in the pull request.'))
     .toExist()
@@ -719,8 +805,10 @@ test('cancels a sending merge from the dialog once the connection is lost', () =
 
   opened()
     .subscription(environmentKey, received(environment()))
-    .mounted(ReturnFocus)
-    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Merge'))
+    .toBeDisabled(false)
+    .childEmit(Menu, pullRequestMenu, MenuEvents.Picked({ value: 'Merge' }))
     .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
     .keepPending(SendPullRequestMerge)
     .expect(cancel)
@@ -742,13 +830,18 @@ test('shows the failure of a dismissed merge instead of an older Mark as ready f
 
   opened()
     .subscription(environmentKey, received(draft))
-    .mounted(ReturnFocus)
-    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Mark as ready' })))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Mark as ready'))
+    .toBeDisabled(false)
+    .childEmit(Menu, pullRequestMenu, MenuEvents.Picked({ value: 'Mark as ready' }))
     .fail(ReadyPullRequest, new PullRequestError({ reason: 'Refused', detail: 'Not ready.' }))
     .expect(Locator.inside(section, HtmlLocator.role('alert')))
     .toHaveText('Not ready.')
     .subscription(environmentKey, received(environment()))
-    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Merge' })))
+    .childEmit(Menu, pullRequestMenu, openedMenu)
+    .expect(menuItem('Merge'))
+    .toBeDisabled(false)
+    .childEmit(Menu, pullRequestMenu, MenuEvents.Picked({ value: 'Merge' }))
     .click(Locator.inside(dialog, HtmlLocator.role('button', { name: 'Merge' })))
     .keepPending(SendPullRequestMerge)
     .loaded('workspace', { ...workspace, reconnecting: true })
@@ -887,7 +980,7 @@ test('reports a late link of a cancelled submission without closing the next one
   expect(view.model.pullRequests.notice).toEqual({ id, text: 'Pull request linked.' })
 })
 
-const primaryButton = Locator.inside(section, HtmlLocator.role('button', { name: 'Fix checks' }))
+const primaryButton = Locator.inside(section, HtmlLocator.role('button', { name: 'Fix' }))
 const agentNotice = Locator.inside(section, HtmlLocator.role('status'))
 
 const fixingChecks = () =>
@@ -945,7 +1038,7 @@ test('does not repeat an earlier confirmation for a different request refused be
       environmentKey,
       received(environment({ pullRequests: [linked({ merge: 'Conflict' })] })),
     )
-    .click(Locator.inside(section, HtmlLocator.role('button', { name: 'Resolve conflicts' })))
+    .click(primaryButton)
     .expectNone()
     .expect(agentNotice)
     .toHaveText('A message is still waiting to be delivered. Try again after it is sent.')

@@ -142,9 +142,17 @@ const StoredPreferences = Preferences.mapFields((fields) => ({
   appearanceRevision: Schema.optionalKey(Schema.String),
 }))
 
-type PreferenceChanges = Partial<Omit<Preferences, 'terminal'>> & {
-  readonly terminal?: Partial<TerminalPreferences>
-}
+const PreferenceChanges = Schema.Struct({
+  ...Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
+  terminal: Schema.optionalKey(
+    Schema.Struct(Struct.map(TerminalPreferences.fields, Schema.optionalKey)),
+  ),
+  usage: Schema.optionalKey(
+    Schema.Struct(
+      Struct.map(Struct.map(UsagePreferences.fields, Schema.toType), Schema.optionalKey),
+    ),
+  ),
+})
 
 const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
   const preferences = KeyValueStore.toSchemaStore(store, StoredPreferences)
@@ -175,11 +183,11 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
     return isExtraSound(sound) ? { ...settings, completionSound: sound } : settings
   })
 
-  const save = Effect.fnUntraced(function* (changes: PreferenceChanges) {
+  const save = Effect.fnUntraced(function* ({ usage, ...changes }: typeof PreferenceChanges.Type) {
     if (changes.attentionOnly !== undefined) {
       yield* changes.attentionOnly ? store.set(attentionKey, 'true') : store.remove(attentionKey)
 
-      if (Struct.keys(changes).length === 1) {
+      if (usage === undefined && Struct.keys(changes).length === 1) {
         return
       }
     }
@@ -190,6 +198,7 @@ const preferencesStore = Effect.map(KeyValueStore.KeyValueStore, (store) => {
       ...previous,
       ...changes,
       terminal: { ...previous.terminal, ...changes.terminal },
+      usage: { ...previous.usage, ...usage },
     }
 
     const extra = isExtraSound(next.completionSound)
@@ -273,12 +282,7 @@ const withPreferencesLock = withStorageLock(preferencesKey)
 export class SavePreferences extends Command.Service<SavePreferences>()(
   'settings/SavePreferences',
   {
-    args: {
-      ...Struct.map(Struct.map(Preferences.fields, Schema.toType), Schema.optionalKey),
-      terminal: Schema.optionalKey(
-        Schema.Struct(Struct.map(TerminalPreferences.fields, Schema.optionalKey)),
-      ),
-    },
+    args: PreferenceChanges.fields,
     error: Schema.Literal('Unsaved'),
     mode: 'queue',
   },
@@ -311,11 +315,16 @@ export const savePreferences = (previous: Preferences, next: Preferences) => {
     (key) => !Equal.equals(previous[key], next[key]),
   )
 
+  const usage = Struct.keys(UsagePreferences.fields).filter(
+    (key) => !Equal.equals(previous.usage[key], next.usage[key]),
+  )
+
   const { terminal, ...changes }: Partial<Preferences> = Struct.pick(next, changed)
 
   return SavePreferences.make({
     ...changes,
     ...(terminal && { terminal: terminalChanges(previous.terminal, terminal) }),
+    ...(usage.length > 0 && { usage: Struct.pick(next.usage, usage) }),
   })
 }
 
