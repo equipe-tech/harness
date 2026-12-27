@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { Array } from 'effect'
 
+import { quickAccentVariables } from './quick-accent.ts'
 import { accentPalette } from './theme-accent.ts'
 import { builtInThemes, generatePalette, themeVariables } from './theme-colors.ts'
 
@@ -71,7 +72,7 @@ test('draws a border on the line from canvas to text as translucent text, like t
   )
 })
 
-test('the quick accent leaves pressed, selected, action, sidebar and status colors alone', () => {
+test('an accent leaves pressed, selected, action, sidebar and status colors alone', () => {
   const changed = accentPalette(dark, '#8e4ec6')
 
   expect(changed).toMatchObject({
@@ -92,4 +93,18 @@ test('the quick accent leaves pressed, selected, action, sidebar and status colo
     '--control-primary': 'light-dark(#1e1e1e, #e8e8e8)',
     '--control-on-primary': 'light-dark(#ffffff, #1e1e1e)',
   })
+})
+
+test('the quick accent keeps the strongest text on primary controls at the lowest contrast', () => {
+  const purple = quickAccentVariables(light, dark, '#8e4ec6', 75)
+  const yellow = quickAccentVariables(light, dark, '#ffb224', 75)
+
+  expect(purple).toMatchObject({
+    '--control-primary': 'light-dark(#8e4ec6, #8e4ec6)',
+    '--control-on-primary': '#ffffff',
+  })
+
+  expect(yellow['--control-on-primary']).toBe('#000000')
+
+  expect(Object.keys(purple).filter((name) => /state|status|sidebar/u.test(name))).toEqual([])
 })

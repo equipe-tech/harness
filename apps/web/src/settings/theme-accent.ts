@@ -33,6 +33,12 @@ export const accentPalette = (palette: Palette, accent: string): Palette => ({
   focus: readable(accent, palette.canvas, 3),
 })
 
+export const tintPalette = (palette: Palette, tint: string): Palette => ({
+  ...accentPalette(palette, tint),
+  action: tint,
+  actionForeground: strongestInk(tint),
+})
+
 type ActionPalette = Pick<Palette, 'accent' | 'accentForeground'> &
   Partial<Pick<Palette, 'action' | 'actionForeground'>>
 

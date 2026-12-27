@@ -386,7 +386,10 @@ export const AppNoDeps = AppDef.make({
 
     const shell = h.div
       .class(...shellClass(dock !== undefined, model))
-      .attr('data-chat-width', model.preferences.chatWidth.toLowerCase())
+      .attrs({
+        'data-chat-width': model.preferences.chatWidth.toLowerCase(),
+        'data-composer-style': model.preferences.composerStyle.toLowerCase(),
+      })
       .onMount(RailWidth({ width: model.rail.width }))
       .children(
         windowWallpaper(h, workspace, state, maximized),

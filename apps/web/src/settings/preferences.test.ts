@@ -238,6 +238,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     reduceMotion: 'System',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    composerStyle: 'Rounded',
     inAppNotifications: false,
     systemNotifications: true,
     attentionOnly: false,
@@ -324,6 +325,26 @@ test('discards an invalid custom palette without resetting unrelated browser pre
 
   expect(preferences.chatWidth).toBe('Wide')
   expect(preferences.theme).toBe('System')
+})
+
+test('an unknown composer style falls back alone and keeps the other preferences', async () => {
+  const preferences = await stored(
+    JSON.stringify({
+      theme: 'Light',
+      composerStyle: 'Retired',
+      chatWidth: 'Wide',
+      systemNotifications: true,
+      completionSound: 'Ping',
+    }),
+  )
+
+  expect(preferences).toMatchObject({
+    theme: 'Light',
+    composerStyle: 'Rounded',
+    chatWidth: 'Wide',
+    systemNotifications: true,
+    completionSound: 'Ping',
+  })
 })
 
 test('a newly bundled name cannot hide a saved theme or reset either mode', async () => {

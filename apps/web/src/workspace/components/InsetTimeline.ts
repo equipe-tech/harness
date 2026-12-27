@@ -10,7 +10,11 @@ const insetTimeline = (area: HTMLElement, revealPending = false) => {
 
   const follow = timeline && (revealPending || isAtTimelineEnd(timeline))
 
+  const pills = area.querySelector<HTMLElement>(':scope > .composer-pills')?.offsetHeight ?? 0
+
   sheet?.style.setProperty('--composer-block', `${area.offsetHeight}px`)
+
+  sheet?.style.setProperty('--composer-cover', `${area.offsetHeight - pills}px`)
 
   if (follow) {
     timeline.scrollTop = timeline.scrollHeight

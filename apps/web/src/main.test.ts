@@ -291,7 +291,7 @@ test('follows live changes to system glass and motion without losing accent or o
   expect(
     await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection', '--status-running'].map(
     name => document.documentElement.style.getPropertyValue(name))`),
-  ).toEqual(['74%', 'light-dark(#8e4ec6, #8e4ec6)', '', '', ''])
+  ).toEqual(['74%', 'light-dark(#8e4ec6, #8e4ec6)', 'light-dark(#8e4ec6, #8e4ec6)', '', ''])
 })
 
 test('restores the local wallpaper after the first paint without a workspace snapshot', async () => {

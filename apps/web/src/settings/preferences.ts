@@ -5,8 +5,9 @@ import { Command } from 'effect/ui'
 import { Background, defaultBackground } from './background.ts'
 import type { CheckoutDefaults } from './checkout-defaults.ts'
 import { ModelPreferences, noModelPreferences } from './model-preferences.ts'
+import { quickAccentVariables } from './quick-accent.ts'
 import { withStorageLock } from './storage-lock.ts'
-import { Accent, accentPalette, swatches } from './theme-accent.ts'
+import { Accent, swatches } from './theme-accent.ts'
 import { themeProperties, themeVariables } from './theme-colors.ts'
 import { themeCompatibility } from './theme-compatibility.ts'
 import { defaultThemes, selectedTheme, ThemeLibrary } from './theme-library.ts'
@@ -20,6 +21,10 @@ export type Theme = typeof Theme.Type
 export const ChatWidth = Schema.Literals(['Default', 'Wide'])
 
 const defaultChatWidth = 'Default'
+
+export const ComposerStyle = Schema.Literals(['Rounded', 'Squared', 'Soft'])
+
+const defaultComposerStyle = 'Rounded' as const
 
 export const NotificationContent = Schema.Literals(['Private', 'Names', 'Preview'])
 
@@ -50,6 +55,10 @@ export const Preferences = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed(defaultThemes)),
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefaultKey(Effect.succeed(defaultChatWidth))),
+  composerStyle: ComposerStyle.pipe(
+    Schema.catchDecoding(() => Effect.succeed(Option.some(defaultComposerStyle))),
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultComposerStyle)),
+  ),
   inAppNotifications: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   systemNotifications: Schema.Boolean,
   attentionOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
@@ -91,6 +100,7 @@ export const defaultPreferences: Preferences = {
   reduceMotion: 'System',
   colors: defaultThemes,
   chatWidth: defaultChatWidth,
+  composerStyle: defaultComposerStyle,
   inAppNotifications: false,
   systemNotifications: false,
   attentionOnly: false,
@@ -235,18 +245,7 @@ export const applyTheme = (
   const variables = themeVariables(light, dark, colors.contrast)
 
   if (accent !== 'Theme') {
-    const color = swatches[accent]
-
-    const tokens = themeVariables(
-      accentPalette(light, color),
-      accentPalette(dark, color),
-      colors.contrast,
-    )
-
-    Object.assign(
-      variables,
-      Struct.pick(tokens, ['--ink-primary', '--ink-on-primary', '--control-focus-ring']),
-    )
+    Object.assign(variables, quickAccentVariables(light, dark, swatches[accent], colors.contrast))
   }
 
   for (const property of themeProperties) {
