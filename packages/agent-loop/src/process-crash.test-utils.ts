@@ -7,9 +7,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import { Effect, FileSystem, Schema } from 'effect'
+
+const preload = resolve(import.meta.dir, '../../../dev/scripts/test-environment.ts')
 
 const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
@@ -83,12 +85,15 @@ export const crashProcess = (fixture: string, database: string, ...args: Readonl
 
       writeFileSync(join(directory, token), databaseName(basename(database)), { flag: 'wx' })
 
-      return Bun.spawn([process.execPath, '--no-env-file', fixture, token, ...args], {
-        cwd: directory,
-        stdin: 'ignore',
-        stdout: 'inherit',
-        stderr: 'inherit',
-      })
+      return Bun.spawn(
+        [process.execPath, '--no-env-file', '--preload', preload, fixture, token, ...args],
+        {
+          cwd: directory,
+          stdin: 'ignore',
+          stdout: 'inherit',
+          stderr: 'inherit',
+        },
+      )
     }),
     (child) =>
       Effect.promise(async () => {
