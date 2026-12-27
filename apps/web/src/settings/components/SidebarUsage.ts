@@ -87,12 +87,12 @@ export const sidebarUsage = <M>(
     id: `sidebar-account-${account.card.id}`,
   }))
 
-  const shown = accounts.find(({ id }) => id === hovered)?.card
+  const cardOf = (trigger: string | null) => accounts.find(({ id }) => id === trigger)?.card
 
   return Popover(h, {
     key: 'sidebar-usage',
     props: {
-      open: shown !== undefined,
+      open: cardOf(hovered) !== undefined,
       triggerId: hovered,
       side: 'top',
       align: 'start',
@@ -107,8 +107,10 @@ export const sidebarUsage = <M>(
       RequestedClose: ({ reason }) => (reason === 'trigger-press' ? actions.opened : actions.left),
       Settled: ({ open }) => (open ? undefined : actions.left),
     },
-    view: (popover) =>
-      h.div
+    view: (popover) => {
+      const shown = cardOf(popover.triggerId)
+
+      return h.div
         .class('sidebar-accounts')
         .attr('data-percentages', percentages ? '' : undefined)
         .children(
@@ -152,6 +154,7 @@ export const sidebarUsage = <M>(
                     ),
                 ),
             ),
-        ),
+        )
+    },
   })
 }
