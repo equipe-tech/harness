@@ -130,9 +130,11 @@ test('skips patches that exceed the combined budget but keeps a later small patc
 
       yield* git(cwd, ['add', '.'])
 
+      yield* fs.writeFileString(join(cwd, 'draft.txt'), 'd'.repeat(250_000) + '\n')
+
       const { files, total } = yield* readCheckoutDiff(cwd, 'origin', undefined)
 
-      expect(total).toBe(11)
+      expect(total).toBe(12)
       expect(files[0]?.patch).toBeNull()
       expect(files[5]?.patch?.length).toBe(350_015)
 
@@ -145,6 +147,14 @@ test('skips patches that exceed the combined budget but keeps a later small patc
       })
 
       expect(files[10]?.patch).toBe('@@ -0,0 +1 @@\n+last')
+
+      expect(files[11]).toEqual({
+        path: 'draft.txt',
+        state: 'Added',
+        additions: 1,
+        deletions: 0,
+        patch: null,
+      })
     }),
   ))
 
