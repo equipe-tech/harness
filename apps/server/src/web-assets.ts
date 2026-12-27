@@ -40,6 +40,7 @@ const browserBundle = (entry: BrowserEntry, options: Pick<Bun.BuildConfig, 'outd
     entrypoints: [Bun.fileURLToPath(new URL(`src/${entry}.ts`, web))],
     target: 'browser',
     splitting: entry === 'main',
+    format: entry === 'visual-page' ? 'iife' : 'esm',
     naming: { chunk: 'chunks/[hash].[ext]', asset: 'chunks/[hash].[ext]' },
     minify: true,
     ...options,

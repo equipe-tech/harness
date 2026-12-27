@@ -3,7 +3,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Effect, Option, Schema } from 'effect'
 
-import { askTool } from './ask-tool.ts'
+import { askTool, workerAskTool } from './ask-tool.ts'
 import { waitToolName } from './cell-collection.ts'
 import type { InvokeCellTool } from './cell-playback.ts'
 import { cellTransportLimit } from './cell-protocol.ts'
@@ -219,11 +219,13 @@ export const codeModeCatalog = (
     yieldOnStop: true,
   })
 
-  const worker: ReadonlyArray<ToolDefinition> = [exec.definition, wait.definition, askTool]
+  const cells = [exec.definition, wait.definition]
+  const worker: ReadonlyArray<ToolDefinition> = [...cells, workerAskTool]
 
   const coordinator: ReadonlyArray<ToolDefinition> = models
     ? [
-        ...worker,
+        ...cells,
+        askTool,
         delegateTool(models),
         messageWorkerTool,
         stopWorkerTool,
