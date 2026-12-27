@@ -49,7 +49,9 @@ export const threadAlertText = (kind: 'Done' | 'Waiting', text: string | null) =
     return null
   }
 
-  const source = Bun.stripANSI(text).replaceAll('\0', ' ')
+  const source = Bun.stripANSI(text)
+    .replaceAll('\0', ' ')
+    .replaceAll(/^:{2,}(?:[A-Z]\w*\{?.*)?$/gmu, '')
 
   const rendered = Bun.markdown
     .render(source, plainText, { autolinks: true })

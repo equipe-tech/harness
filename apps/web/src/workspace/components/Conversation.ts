@@ -207,7 +207,7 @@ const entryView = <M>(
         display,
       )
     case 'Answer':
-      return answerCard(h, entry, thread.coordinator !== undefined)
+      return answerCard(h, thread.id, entry, thread.coordinator !== undefined)
     case 'AttachmentsWithheld':
       return h.p
         .key(String(entry.sequence))

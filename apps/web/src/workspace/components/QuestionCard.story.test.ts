@@ -302,3 +302,40 @@ test('restores an unsent answer and retries a submission interrupted by leaving 
     },
   })
 })
+
+const changed = (option: string | null) =>
+  QuestionCardEvents.ChangedPreview({ question: 0, option })
+
+test('opens the shown preview beside the chat and follows the pointed option', () => {
+  const previewed: ReadonlyArray<Question> = [
+    {
+      question: 'Which layout?',
+      field: 'SingleChoice',
+      options: [
+        { label: 'Side', preview: 'side' },
+        { label: 'Tabs', preview: 'tabs' },
+      ],
+    },
+  ]
+
+  const card = (docked?: string) =>
+    Story.start(QuestionCardNoDeps, {
+      id,
+      toolCallId,
+      questions: previewed,
+      live: true,
+      ...(docked !== undefined && { docked }),
+    })
+
+  const closed = card()
+
+  closed.send(QuestionCardMessage.PointedOption({ label: 'Tabs' }))
+
+  closed.send(QuestionCardMessage.ToggledPreviewPanel()).emitted(changed('Tabs'))
+
+  const open = card('Side')
+
+  open.send(QuestionCardMessage.PointedOption({ label: 'Tabs' })).emitted(changed('Tabs'))
+
+  open.send(QuestionCardMessage.ToggledPreviewPanel()).emitted(changed(null))
+})

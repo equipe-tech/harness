@@ -5,6 +5,7 @@ import { previewReferences } from './preview-github-items.ts'
 import { previewImage } from './preview-images.ts'
 import { exited, record, withPreviewUsage } from './preview-recorder.ts'
 import type { PreviewCase } from './preview-recorder.ts'
+import { visualCases } from './preview-visuals.ts'
 
 const request = 'Invoices drift by a cent on multi-line orders. Round once, after tax.'
 
@@ -447,6 +448,7 @@ export const previewCases = (now: number): ReadonlyArray<PreviewCase> => {
       detail: yesNo.waiting(),
     },
     { id: 'case-answered', title: 'Answered questions', status: 'Done', events: answered.events },
+    ...visualCases(now),
     { id: 'case-no-reply', title: 'Ended without a reply', status: 'Done', events: silent.events },
     { id: 'case-turns', title: 'Several turns', status: 'Done', events: turns.events },
     { id: 'case-images', title: 'Images in messages', status: 'Done', events: images.events },

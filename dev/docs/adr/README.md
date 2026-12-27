@@ -130,6 +130,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
 | [0124](0124-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
 | [0125](0125-place-threads-by-dragging-them.md) | Place threads by dragging them | Accepted |
+| [0126](0126-show-previews-in-questions-and-figures-in-replies.md) | Show previews in questions and figures in replies | Accepted |
 
 ## When to write an ADR
 

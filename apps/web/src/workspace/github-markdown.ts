@@ -1,6 +1,6 @@
 import type { Markdown } from 'effect/ui/html'
 
-import { assistantMarkdown } from './assistant-markdown.ts'
+import { plainMarkdown } from './assistant-markdown.ts'
 import { boundedMemo } from './bounded-memo.ts'
 
 export type GitHubSegment =
@@ -210,7 +210,7 @@ const markdownPreview = (text: string) => {
   const {
     document: { blocks },
     restore,
-  } = assistantMarkdown(text)
+  } = plainMarkdown(text)
 
   const prose = blocks.filter(({ _tag }) => _tag !== 'Blockquote')
 

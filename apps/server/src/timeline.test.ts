@@ -629,3 +629,38 @@ test('sends a stop_worker call as a named Other step that older clients can read
     ],
   })
 })
+
+test('keeps only the previews of the chosen options with an answer', () => {
+  const toolCallId = ToolCallId.make('previewed')
+
+  const { timeline } = projectWork(
+    history([
+      ...input,
+      {
+        _tag: 'QuestionAsked',
+        runId,
+        toolCallId,
+        questions: [
+          {
+            question: 'Which blue?',
+            field: 'SingleChoice',
+            options: [
+              { label: 'Light', preview: 'light preview' },
+              { label: 'Deep', preview: 'deep preview' },
+            ],
+          },
+        ],
+      },
+      {
+        _tag: 'QuestionAnswered',
+        runId,
+        toolCallId,
+        inputId: InputId.make('previewed-answer'),
+        text: 'Deep',
+        reply: { _tag: 'Answered', answers: [{ choices: ['Deep'] }] },
+      },
+    ]),
+  )
+
+  expect(timeline.at(-1)).toMatchObject({ _tag: 'Answer', previews: [['deep preview']] })
+})

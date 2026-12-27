@@ -1,4 +1,12 @@
-import { headerLength, optionLimit, questionLimit, yesNoOptions } from '@harness/contracts/question'
+import {
+  headerLength,
+  optionLimit,
+  previewLength,
+  previewsFit,
+  previewsLength,
+  questionLimit,
+  yesNoOptions,
+} from '@harness/contracts/question'
 import type { Question, QuestionField } from '@harness/contracts/question'
 import { Result, Schema, SchemaIssue } from 'effect'
 
@@ -59,26 +67,57 @@ export const askTool = toolDefinition({
   inputSchema: AskArguments,
 })
 
-const decodeArguments = Schema.decodeUnknownResult(AskArguments, { onExcessProperty: 'error' })
+const preview = Schema.optionalKey(text.check(Schema.isMaxLength(previewLength)))
+
+const PreviewedQuestion = Schema.Struct({
+  ...AskQuestion.fields,
+  options: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ ...AskOption.fields, preview })).check(
+      Schema.isMaxLength(optionLimit),
+    ),
+  ),
+  preview,
+  preview_size: Schema.optionalKey(Schema.Literals(['small', 'large'])),
+})
+
+const PreviewedArguments = Schema.Struct({
+  questions: Schema.Array(PreviewedQuestion).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(questionLimit),
+  ),
+})
+
+const decodeArguments = Schema.decodeUnknownResult(PreviewedArguments, {
+  onExcessProperty: 'error',
+})
+
+const previewSizes = { small: 'Small', large: 'Large' } as const
 
 const choiceTypes = new Set<AskType>(['single_choice', 'multiple_choice'])
 
-const toQuestion = ({
+const sharedFields = ({
   header,
   question,
-  type,
-  options = [],
-}: typeof AskQuestion.Type): Result.Result<Question, string> => {
+  preview: context,
+  preview_size: size,
+}: typeof PreviewedQuestion.Type) => ({
+  ...(header !== undefined && { header }),
+  question,
+  ...(context !== undefined && { preview: context }),
+  ...(size !== undefined && { previewSize: previewSizes[size] }),
+})
+
+const toQuestion = (asked: typeof PreviewedQuestion.Type): Result.Result<Question, string> => {
+  const { type, options = [] } = asked
   const askType = type ?? (options.length > 0 ? 'single_choice' : 'short_text')
   const field = askTypes[askType]
-  const labeled = header === undefined ? {} : { header }
+  const shared = sharedFields(asked)
 
   if (!choiceTypes.has(askType)) {
     return options.length > 0
       ? Result.fail(`A ${askType} question takes no options.`)
       : Result.succeed({
-          ...labeled,
-          question,
+          ...shared,
           field,
           options: askType === 'yes_no' ? yesNoOptions : [],
         })
@@ -92,7 +131,7 @@ const toQuestion = ({
     return Result.fail('The options of a question need distinct labels.')
   }
 
-  return Result.succeed({ ...labeled, question, field, options })
+  return Result.succeed({ ...shared, field, options })
 }
 
 export const decodeAsk = (input: Schema.Json) =>
@@ -102,4 +141,9 @@ export const decodeAsk = (input: Schema.Json) =>
       (error) => `Invalid arguments for ask: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
     ),
     ({ questions }) => Result.all(questions.map(toQuestion)),
+  ).pipe(
+    Result.filterOrFail(
+      previewsFit,
+      () => `The previews of one ask can have at most ${previewsLength} characters in total.`,
+    ),
   )

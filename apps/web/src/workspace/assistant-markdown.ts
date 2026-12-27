@@ -1,6 +1,8 @@
 import { MarkdownParser } from 'effect/ui/html'
+import type { Markdown } from 'effect/ui/html'
 
 import { boundedMemo } from './bounded-memo.ts'
+import { figureIslands, withFigures } from './figures.ts'
 import { withReferenceLinks } from './message-links.ts'
 import { mathParts } from './message-math.ts'
 import { threadDestination } from './thread-reference-links.ts'
@@ -51,10 +53,10 @@ const prepare = (text: string, formulas: Map<string, Formula>) => {
 
 const formulaTokens = /(\uE000\d+:\d+\uE001)/gu
 
-export const parseAssistantMarkdown = (text: string) => {
+const parseMarkdown = (text: string, islands: Markdown.IslandDefinitions) => {
   const formulas = new Map<string, Formula>()
   const source = prepare(text, formulas)
-  const { document } = MarkdownParser.parseMarkdownLenient(source, { islands: {} })
+  const { document } = MarkdownParser.parseMarkdownLenient(source, { islands })
 
   const parts = (value: string) =>
     value.split(formulaTokens).map((part) => formulas.get(part) ?? part)
@@ -64,7 +66,21 @@ export const parseAssistantMarkdown = (text: string) => {
       ? value
       : value.replaceAll(formulaTokens, (key) => formulas.get(key)?.source ?? key)
 
-  return { document: withReferenceLinks(document), parts, restore }
+  const drawn = withFigures(document, restore)
+
+  return {
+    document: withReferenceLinks(drawn.document),
+    figures: drawn.figures,
+    parts,
+    restore,
+  }
 }
 
-export const assistantMarkdown = boundedMemo(400_000, parseAssistantMarkdown)
+const openDirective = /(^|\n):[^\n]*$/u
+
+export const parseStreamingMarkdown = (text: string) =>
+  parseMarkdown(text.replace(openDirective, '$1'), figureIslands)
+
+export const assistantMarkdown = boundedMemo(400_000, (text) => parseMarkdown(text, figureIslands))
+
+export const plainMarkdown = boundedMemo(400_000, (text) => parseMarkdown(text, {}))

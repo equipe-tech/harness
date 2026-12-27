@@ -3,6 +3,8 @@ import { Schema } from 'effect'
 export const questionLimit = 4
 export const optionLimit = 6
 export const headerLength = 24
+export const previewLength = 16_000
+export const previewsLength = 64_000
 
 const questionText = Schema.NonEmptyString.check(Schema.isTrimmed())
 
@@ -16,9 +18,14 @@ export const QuestionField = Schema.Literals([
 
 export type QuestionField = typeof QuestionField.Type
 
+const previewText = questionText.check(Schema.isMaxLength(previewLength))
+
+const PreviewSize = Schema.Literals(['Small', 'Large'])
+
 const QuestionOption = Schema.Struct({
   label: questionText,
   description: Schema.optionalKey(questionText),
+  preview: Schema.optionalKey(previewText),
 })
 
 type QuestionOption = typeof QuestionOption.Type
@@ -28,6 +35,8 @@ export const Question = Schema.Struct({
   question: questionText,
   field: QuestionField,
   options: Schema.Array(QuestionOption),
+  preview: Schema.optionalKey(previewText),
+  previewSize: Schema.optionalKey(PreviewSize),
 })
 
 export type Question = typeof Question.Type
@@ -96,6 +105,23 @@ export const fitsQuestions = (questions: ReadonlyArray<Question>, reply: Questio
 
       return answer !== undefined && fitsQuestion(question, answer)
     }))
+
+export const previewsFit = (questions: ReadonlyArray<Question>) =>
+  questions
+    .flatMap(({ preview = '', options }) => [
+      preview,
+      ...options.map((option) => option.preview ?? ''),
+    ])
+    .reduce((total, preview) => total + preview.length, 0) <= previewsLength
+
+export const chosenPreviews = (questions: ReadonlyArray<Question>, reply: QuestionReply) =>
+  reply._tag === 'Dismissed'
+    ? []
+    : questions.map(({ options }, index) =>
+        options.flatMap(({ label, preview }) =>
+          preview !== undefined && reply.answers[index]?.choices.includes(label) ? [preview] : [],
+        ),
+      )
 
 export const answerLine = ({ choices, text }: QuestionAnswer) =>
   [...choices, ...(text === undefined ? [] : [text])].join(', ')
