@@ -37,6 +37,9 @@
   overflow: hidden;
 }
 .terminal-sample {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--rounded-md);
   flex: none;
   height: 220px;
   box-shadow: 0 0 0 1px var(--edge-default);

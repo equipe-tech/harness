@@ -59,4 +59,40 @@ test('restyles an open terminal in place, with its text and a new size', async (
       "document.querySelector('.xterm-rows > div')?.textContent.startsWith('replayed')",
     ),
   ).toBe(true)
+
+  expect(
+    await waitFor(
+      page,
+      "getComputedStyle(document.querySelector('.xterm-rows > div > span')).color === 'rgb(255, 110, 110)'",
+    ),
+  ).toBe(true)
+})
+
+test('follows the system color scheme without another resize of the shell', async () => {
+  const page = await openPage({ width: 700, height: 403, head, body: '<body data-without-webgl>' })
+
+  const scheme = (value: 'light' | 'dark') =>
+    page.cdp('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value }],
+    })
+
+  const paints = (color: string) =>
+    waitFor(
+      page,
+      `getComputedStyle(document.querySelector('.terminal-screen')).backgroundColor === '${color}'`,
+    )
+
+  await scheme('light')
+
+  expect(await waitFor(page, 'document.body.dataset.typed !== undefined')).toBe(true)
+
+  await page.evaluate("document.dispatchEvent(new Event('recolor'))")
+
+  expect(await paints('rgb(239, 241, 245)')).toBe(true)
+
+  await scheme('dark')
+
+  expect(await paints('rgb(30, 30, 46)')).toBe(true)
+
+  expect(await page.evaluate('document.body.dataset.resizes')).toBe('1')
 })

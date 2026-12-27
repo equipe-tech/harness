@@ -2,6 +2,7 @@ import type { TerminalFrame, TerminalSize } from '@harness/contracts/user-termin
 import type { Terminal } from '@xterm/xterm'
 
 import type { TerminalPreferences } from '../settings/terminal-preferences.ts'
+import { systemDark } from '../settings/window-appearance.ts'
 import { terminalLook } from './terminal-look.ts'
 import { adoptSheet, installRenderer } from './terminal-renderer.ts'
 import { isTerminalShortcut } from './terminal-shortcut.ts'
@@ -57,6 +58,7 @@ export const loadTerminalScreen = async () => {
   return (container: HTMLElement, initial: TerminalPreferences, events?: ScreenEvents) => {
     const base = adoptSheet()
     let preferences = initial
+    let sent: TerminalSize | undefined
 
     base.sheet.replaceSync(styles.default)
 
@@ -99,7 +101,11 @@ export const loadTerminalScreen = async () => {
 
       terminal.resize(cols, rows)
 
-      events?.resized({ cols, rows })
+      if (cols !== sent?.cols || rows !== sent.rows) {
+        sent = { cols, rows }
+
+        events?.resized(sent)
+      }
     }
 
     if (events) {
@@ -122,9 +128,11 @@ export const loadTerminalScreen = async () => {
 
     sizes.observe(container)
 
-    const themes = new MutationObserver(() => {
-      restyle(preferences)
-    })
+    const refresh = () => restyle(preferences)
+    const themes = new MutationObserver(refresh)
+    const system = matchMedia(systemDark)
+
+    system.addEventListener('change', refresh)
 
     themes.observe(document.documentElement, { attributes: true })
 
@@ -152,6 +160,8 @@ export const loadTerminalScreen = async () => {
         sizes.disconnect()
 
         themes.disconnect()
+
+        system.removeEventListener('change', refresh)
 
         releaseRenderer()
 

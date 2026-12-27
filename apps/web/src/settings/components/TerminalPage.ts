@@ -18,7 +18,7 @@ import { rangeRow } from './RangeRow.ts'
 import { segments } from './Segments.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { switchRow } from './SwitchRow.ts'
-import { terminalSample } from './TerminalSample.ts'
+import { TerminalSample } from './TerminalSample.ts'
 
 const ThemeSelect = makeSelect({ value: TerminalTheme })
 
@@ -80,7 +80,7 @@ export const TerminalPage = Html.component({
 
     return h.div.class('settings-page').children(
       h.h1.class('settings-title').children('Terminal'),
-      terminalSample(h, terminal),
+      TerminalSample(h, { props: { look: terminal } }),
       h.div.class('settings-rows').children(
         settingsSelectRow(h, 'Theme', ThemeSelect, {
           key: 'terminal-theme',

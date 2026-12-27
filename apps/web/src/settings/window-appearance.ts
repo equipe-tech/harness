@@ -18,6 +18,12 @@ export const reducedMotion = (root: HTMLElement) => {
 
 export const systemDark = '(prefers-color-scheme: dark)'
 
+export const darkAppearance = (root: HTMLElement) => {
+  const theme = root.dataset['theme']
+
+  return theme === 'dark' || (theme !== 'light' && matchMedia(systemDark).matches)
+}
+
 export const glassEnabled = (theme: string, windowOpacity: number, dark: boolean) =>
   windowOpacity < 100 && (theme === 'dark' || (theme === 'system' && dark))
 
