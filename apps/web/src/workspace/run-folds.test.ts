@@ -521,3 +521,18 @@ test('never folds a reply across a user message, a stop or a paused reader', () 
 
   expect(rows(reading)).toEqual([1, 2, 3, 4])
 })
+
+test('keeps a reply open while its replacement is past the reading limit, also after the run settles', () => {
+  const timeline = [user(1), answered(2, 'First.'), woken(3), answered(4, 'Second.')]
+
+  for (const snapshot of [live(timeline), thread(timeline)]) {
+    expect(rows(conversationPages(snapshot, 'Summary', {}, { through: 3 }))).toEqual([1, 2, 3, 4])
+
+    expect(rows(conversationPages(snapshot, 'Summary', {}, { through: 4 }))).toEqual([
+      1,
+      'fold 2',
+      3,
+      4,
+    ])
+  }
+})

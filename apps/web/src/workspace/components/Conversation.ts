@@ -28,7 +28,7 @@ import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
-import { RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
+import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
 import { streamingReply } from './StreamingReply.ts'
@@ -441,7 +441,7 @@ export const conversation = <M>(
     key: thread.id,
     view: ({ folds: { choices, limit } }) => {
       const pages = conversationPages(thread, workDisplay, choices, limit)
-      const through = shownFolds(pages).folds?.at(-1)?.through ?? 0
+      const through = foldedThrough(pages)
 
       const content = contentView(
         h,

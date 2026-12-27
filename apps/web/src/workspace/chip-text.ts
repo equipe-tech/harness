@@ -26,6 +26,9 @@ export const caretAt = (offset: number): Selection => ({
   direction: 'none',
 })
 
+export const activeEnd = ({ start, end, direction }: Selection) =>
+  caretAt(direction === 'backward' ? start : end)
+
 const chipAround = <T>(value: ChipText<T>, offset: number) =>
   value.mentions.find(({ start, end }) => start < offset && offset < end)
 

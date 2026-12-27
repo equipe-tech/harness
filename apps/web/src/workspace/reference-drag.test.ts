@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { writtenReferences } from '@harness/contracts/mention'
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
 
 import { ChipTarget } from './message-draft.ts'
 import { droppedReference } from './reference-drag.ts'
@@ -68,4 +70,42 @@ test('drops a reference that the message cannot mention as text', () => {
   expect(dropped({ _tag: 'Thread', id: ThreadId.make('other') }).text).toBe('See [[thread:other]] ')
 
   expect(dropped(worker('another')).text).toBe('See [[thread:worker]] ')
+})
+
+test('never turns a dropped path or link into a thread reference', () => {
+  const path = '/etc/[[thread:secret]]/hosts'
+  const url = 'https://github.com/equipe-tech/harness/pull/7#[[group:secret]]'
+
+  const texts = [
+    dropped({ _tag: 'File', path }).text,
+    dropped({ _tag: 'Path', path }).text,
+    dropped({ _tag: 'Link', url }).text,
+  ]
+
+  expect(texts.map((text) => writtenReferences(text))).toEqual([[], [], []])
+})
+
+test('drops a file of another checkout as text', () => {
+  expect(dropped({ _tag: 'Path', path: 'src/a.ts' })).toEqual({
+    text: 'See `src/a.ts` ',
+    mentions: [],
+  })
+})
+
+test('leaves the draft alone and reports a reference that does not fit', () => {
+  const message = { text: 'x'.repeat(threadInputLength - 3), mentions: [] }
+  const at = { start: message.text.length, end: message.text.length }
+
+  const url = 'https://github.com/equipe-tech/harness/pull/7'
+
+  for (const reference of [
+    { _tag: 'File', path: '/work/src/a.ts' },
+    { _tag: 'Link', url },
+  ] as const) {
+    expect(droppedReference(message, at, reference, scope)).toEqual({
+      value: message,
+      caret: at.end,
+      cut: true,
+    })
+  }
 })

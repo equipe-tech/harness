@@ -182,6 +182,19 @@ const foldsOf = Function.memoize(({ items }: Pages['history']) =>
   ),
 )
 
+const furthestFold = Function.memoize(({ items }: Pages['history']) =>
+  items
+    .flatMap(({ rows }) => rows)
+    .reduce(
+      (furthest, row) =>
+        row._tag === 'RunFold' ? Math.max(furthest, row.replacedBy ?? row.through) : furthest,
+      0,
+    ),
+)
+
+export const foldedThrough = ({ history, latest }: Pages) =>
+  Math.max(furthestFold(history), furthestFold(latest))
+
 export const shownFolds = ({ history, latest }: Pages) => {
   const folds = [...foldsOf(history), ...foldsOf(latest)]
 

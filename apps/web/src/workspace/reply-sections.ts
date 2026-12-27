@@ -4,7 +4,7 @@ import { isFinalAnswer } from './turns.ts'
 
 type Timeline = ReadonlyArray<TimelineEntry>
 
-type Reply = { readonly turn: Timeline; readonly length: number }
+type Reply = { readonly turn: Timeline; readonly length: number; readonly sequence: number }
 
 const reportLength = 480
 
@@ -31,10 +31,17 @@ const replacedIn = (section: ReadonlyArray<Reply>) => {
       ? section.findLast(({ length }) => length >= reportLength)
       : undefined
 
-  return section.filter((reply) => reply !== latest && reply !== report)
+  return section.flatMap((reply) =>
+    latest === undefined || reply === latest || reply === report
+      ? []
+      : [[reply.turn, latest.sequence] as const],
+  )
 }
 
-export const replacedReplies = (turns: ReadonlyArray<Timeline>): ReadonlySet<Timeline> => {
+export const replacedReplies = (
+  turns: ReadonlyArray<Timeline>,
+  readTo: number,
+): ReadonlyMap<Timeline, number> => {
   const sections: Array<Array<Reply>> = [[]]
 
   for (const turn of turns) {
@@ -43,13 +50,15 @@ export const replacedReplies = (turns: ReadonlyArray<Timeline>): ReadonlySet<Tim
     }
 
     const { length } = replyText(turn)
+    const sequence = turn.findLast(isFinalAnswer)?.sequence ?? 0
+    const stopped = turn.some(({ _tag }) => _tag === 'RunStopped')
 
-    if (length > 0 && turn.every(({ _tag }) => _tag !== 'RunStopped')) {
-      sections.at(-1)?.push({ turn, length })
+    if (length > 0 && sequence <= readTo && !stopped) {
+      sections.at(-1)?.push({ turn, length, sequence })
     }
   }
 
-  return new Set(sections.flatMap(replacedIn).map(({ turn }) => turn))
+  return new Map(sections.flatMap((section) => replacedIn(section)))
 }
 
 const isFence = (line: string) => /^(?:`{3}|~{3})/u.test(line)

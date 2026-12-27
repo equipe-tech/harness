@@ -15,9 +15,10 @@ import {
   steppedSelection,
   touchesChip,
 } from './chip-field-input.ts'
+import type { ChipField, FieldCaret, FieldFlags, FieldOptions } from './chip-field-options.ts'
 import { fieldSurface } from './chip-field-surface.ts'
-import type { ChipNodes } from './chip-field-surface.ts'
 import {
+  activeEnd,
   applyEdit,
   caretAt,
   editBetween,
@@ -29,42 +30,6 @@ import {
 import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
 import { fieldHistory, redone, undone } from './edit-history.ts'
 import type { EditKind } from './edit-history.ts'
-
-type FieldFlags = {
-  readonly readOnly: boolean
-  readonly acceptsFiles: boolean
-  readonly historyScope: string | undefined
-}
-
-type FieldCaret = TextRange | null
-
-export type FocusCaret = 'End' | 'Kept'
-
-type FieldOptions<T, R> = {
-  readonly zone: HTMLElement
-  readonly same: (first: ChipText<T>, second: ChipText<T>) => boolean
-  readonly chips: ChipNodes<T>
-  readonly fileEdit: (
-    value: ChipText<T>,
-    at: TextRange,
-    files: ReadonlyArray<File>,
-  ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
-  readonly pasted: (value: ChipText<T>, at: TextRange, text: string) => Edited<T>
-  readonly tooLong: R
-  readonly copied: (value: ChipText<T>) => string
-  readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
-  readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
-  readonly moved: (caret: FieldCaret) => void
-}
-
-type ChipField<T> = {
-  readonly receive: (value: ChipText<T>, flags: FieldFlags) => void
-  readonly focus: (caret: FocusCaret) => void
-  readonly insert: (
-    edit: (value: ChipText<T>, at: TextRange) => Pick<Edited<T>, 'value' | 'caret'>,
-  ) => void
-  readonly detach: () => void
-}
 
 type Snapshot<T> = { readonly value: ChipText<T>; readonly selection: Selection }
 
@@ -86,6 +51,7 @@ export const attachChipField = <T, R>(
   let sent: ReadonlyArray<ChipText<T>> = []
   let composing = false
   let held: Held<T> | undefined
+  let dropped: ReadonlyArray<Parameters<ChipField<T>['insert']>[0]> = []
   const choice = heldChoice()
   let flags = initialFlags
   let reported: FieldCaret | undefined
@@ -160,11 +126,25 @@ export const attachChipField = <T, R>(
   const commit = (range: TextRange, insert: ChipText<T> | undefined, kind: EditKind) =>
     commitEdit(applyEdit(value, range, insert), kind)
 
-  const commitPaste = (text: string, at: TextRange) => {
-    const edited = options.pasted(value, at, lines(text))
+  const commitCut = (edited: Edited<T>) => {
     const short = edited.cut && edited.value.text.length < threadInputLength
 
     commitEdit(edited, 'Other', short ? [options.tooLong] : [])
+  }
+
+  const commitPaste = (text: string, at: TextRange) =>
+    commitCut(options.pasted(value, at, lines(text)))
+
+  const insert: ChipField<T>['insert'] = (edit) => {
+    if (composing) {
+      dropped = [...dropped, edit]
+
+      return
+    }
+
+    node.focus({ preventScroll: true })
+
+    commitCut(edit(value, activeEnd(selection)))
   }
 
   const travel = (step: typeof undone<Snapshot<T>>) => {
@@ -316,7 +296,7 @@ export const attachChipField = <T, R>(
   }
 
   const dropFiles = (files: ReadonlyArray<File>) => {
-    const at = caretAt(selection.direction === 'backward' ? selection.start : selection.end)
+    const at = activeEnd(selection)
 
     if (flags.acceptsFiles) {
       node.focus({ preventScroll: true })
@@ -404,7 +384,7 @@ export const attachChipField = <T, R>(
     held = undefined
 
     const base = value
-    const { range, insert } = editBetween(base, surface.read())
+    const { range, insert: typed } = editBetween(base, surface.read())
 
     if (waiting !== undefined) {
       adopt(waiting.value, waiting)
@@ -412,7 +392,15 @@ export const attachChipField = <T, R>(
 
     const rebased = mappedSelection(base, value, { ...range, direction: 'none' })
 
-    commit(rebased, insert, { typedAt: event.timeStamp })
+    commit(rebased, typed, { typedAt: event.timeStamp })
+
+    const drops = dropped
+
+    dropped = []
+
+    for (const edit of drops) {
+      insert(edit)
+    }
   }
 
   const listening = new AbortController()
@@ -482,11 +470,7 @@ export const attachChipField = <T, R>(
 
       report()
     },
-    insert: (edit) => {
-      node.focus({ preventScroll: true })
-
-      commitEdit(edit(value, caretAt(selection.end)), 'Other')
-    },
+    insert,
     detach: () => {
       observer.disconnect()
 

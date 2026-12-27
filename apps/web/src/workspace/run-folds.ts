@@ -18,6 +18,7 @@ export type RunFold = {
   readonly title: string
   readonly detail: string | undefined
   readonly reply?: true
+  readonly replacedBy?: number
 }
 
 export const RunFoldChoice = Schema.Struct({ display: WorkDisplay, expanded: Schema.Boolean })
@@ -31,6 +32,8 @@ export type RunFoldChoices = typeof RunFoldChoices.Type
 export const RunFoldLimit = Schema.Struct({ through: Schema.Number })
 
 export type RunFoldLimit = typeof RunFoldLimit.Type
+
+export type ReadingLimit = RunFoldLimit & { readonly live: boolean }
 
 export type RunBlock = {
   readonly fold: Omit<RunFold, 'expanded'> | undefined
@@ -225,7 +228,11 @@ export const unfolded = (entries: Timeline): ReadonlyArray<RunBlock> => [
 const staysVisible = (entry: TimelineEntry, index: number, turn: Timeline) =>
   !isIntermediate(entry) && !isFinalAnswer(entry) && !(index === 0 && isWakeTurn(turn))
 
-const replyBlocks = (turn: Timeline, view: FoldView): ReadonlyArray<RunBlock> => {
+const replyBlocks = (
+  turn: Timeline,
+  replacedBy: number,
+  view: FoldView,
+): ReadonlyArray<RunBlock> => {
   const from = turn.findLastIndex((entry, index) => staysVisible(entry, index, turn)) + 1
   const folded = turn.slice(from)
   const [first] = folded
@@ -241,6 +248,7 @@ const replyBlocks = (turn: Timeline, view: FoldView): ReadonlyArray<RunBlock> =>
     title: replyHeadline(replyText(folded)) || 'Earlier reply',
     detail: foldDetail(folded, view),
     reply: true,
+    replacedBy,
   } as const
 
   return [...turnBlocks(turn.slice(0, from), view), { fold, entries: folded }]
@@ -275,13 +283,13 @@ const liveBlocks = (turn: Timeline, limit: RunFoldLimit, shownSteps: ShownSteps)
 export const foldRuns = (
   turns: ReadonlyArray<Timeline>,
   shownSteps: ShownSteps,
-  limit: RunFoldLimit | undefined,
+  reading: ReadingLimit | undefined,
 ) => {
+  const limit = reading?.live === true ? reading : undefined
   const running = limit && runningTurn(turns)
   const finished = settledTurns(turns, undefined)
   const settled = settledTurns(turns, running)
-  const replaced = replacedReplies(turns)
-  const readTo = limit?.through ?? Number.POSITIVE_INFINITY
+  const replaced = replacedReplies(turns, reading?.through ?? Number.POSITIVE_INFINITY)
 
   return (turn: Timeline) => {
     if (limit !== undefined && turn === running) {
@@ -293,9 +301,10 @@ export const foldRuns = (
     }
 
     const view = { shownSteps, live: false }
+    const replacedBy = replaced.get(turn)
 
-    if (replaced.has(turn) && (turn.at(-1)?.sequence ?? 0) <= readTo) {
-      return replyBlocks(turn, view)
+    if (replacedBy !== undefined) {
+      return replyBlocks(turn, replacedBy, view)
     }
 
     return limit === undefined || finished.has(turn)

@@ -423,3 +423,57 @@ test('inserts a dragged reference at the caret as one mention and undoes it in o
     'Check a.ts 678',
   )
 })
+
+const dropFile = `
+  const dataTransfer = new DataTransfer()
+  dataTransfer.setData(
+    'application/x-harness-reference',
+    JSON.stringify({ _tag: 'File', path: '/work/src/b.ts' }),
+  )
+  document.querySelector('[data-image-drop] h1').dispatchEvent(
+    new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }),
+  )
+`
+
+test('drops a reference at the active end of a backward selection', async () => {
+  const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
+
+  const text = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    getSelection().modify('extend', 'backward', 'character')
+    getSelection().modify('extend', 'backward', 'character')
+    document.dispatchEvent(new Event('selectionchange'))
+    ${dropFile}
+    return field.textContent
+  })()`)
+
+  expect(text).toBe('Check a.ts 6 b.ts 78')
+})
+
+test('waits for an open composition before it inserts a dropped reference', async () => {
+  const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
+
+  const seen = await page.evaluate(`(() => {
+    const field = document.querySelector('[role=textbox]')
+    field.focus()
+    getSelection().selectAllChildren(field)
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+    field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    const texts = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+    let typed
+    while (texts.nextNode()) {
+      if (texts.currentNode.data.includes('678')) typed = texts.currentNode
+    }
+    typed.appendData('é')
+    ${dropFile}
+    const during = field.textContent
+    field.dispatchEvent(new CompositionEvent('compositionend', { data: 'é', bubbles: true }))
+    return { during, after: field.textContent }
+  })()`)
+
+  expect(seen).toEqual({ during: 'Check a.ts 678é', after: 'Check a.ts 678é b.ts ' })
+})

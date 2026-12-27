@@ -5,6 +5,7 @@ import { Option, Schema } from 'effect'
 
 import { applyEdit, insertedChips } from './chip-text.ts'
 import type { ChipLabel, Edited, TextRange } from './chip-text.ts'
+import { withInertReferences } from './demoted-chips.ts'
 import { fileChip } from './file-mentions.ts'
 import { isGitHubUrl } from './github-links.ts'
 import { mentionedThread } from './mention-catalog.ts'
@@ -18,6 +19,7 @@ const DraggedReference = Schema.TaggedUnion({
   Thread: { id: ThreadId },
   Worker: { id: ThreadId, coordinator: ThreadId, title: Schema.String, provider: ProviderName },
   File: { path: Schema.NonEmptyString },
+  Path: { path: Schema.NonEmptyString },
   Link: { url: Schema.NonEmptyString },
 })
 
@@ -74,10 +76,12 @@ const threadChip = (id: ThreadId, scope: MentionScope | undefined) => {
   return thread ? threadMention(thread) : threadReference(id)
 }
 
+const pathText = (path: string) => `\`${withInertReferences({ text: path, mentions: [] }).text}\``
+
 const pathChip = (path: string, scope: MentionScope | undefined) => {
   const relative = relativePath(path, scope?.project)
 
-  return relative === undefined ? `\`${path}\`` : fileChip(relative)
+  return relative === undefined ? pathText(path) : fileChip(relative)
 }
 
 const referenceChip = (
@@ -93,8 +97,10 @@ const referenceChip = (
         : threadReference(reference.id)
     case 'File':
       return pathChip(reference.path, scope)
+    case 'Path':
+      return pathText(reference.path)
     case 'Link':
-      return reference.url
+      return reference.url.replaceAll('[', '%5B')
   }
 }
 
@@ -110,12 +116,17 @@ export const droppedReference = (
   at: TextRange,
   reference: DraggedReference,
   scope: MentionScope | undefined,
-): Pick<Edited<ChipTarget>, 'value' | 'caret'> => {
+): Edited<ChipTarget> => {
   const chip = referenceChip(reference, scope)
 
-  return typeof chip === 'string'
-    ? applyEdit(message, at, { text: spaced(message, at, chip), mentions: [] })
-    : insertedChips(message, at, [chip])
+  const edited =
+    typeof chip === 'string'
+      ? applyEdit(message, at, { text: spaced(message, at, chip), mentions: [] })
+      : insertedChips(message, at, [chip])
+
+  return edited.cut || edited.value === message
+    ? { value: message, caret: at.end, cut: true }
+    : edited
 }
 
 type DropTarget = {

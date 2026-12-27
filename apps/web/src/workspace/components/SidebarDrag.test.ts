@@ -281,3 +281,29 @@ test('reorders pinned threads among themselves without changing their groups', a
     },
   ])
 })
+
+test('moves a thread whose drag also carries a reference', async () => {
+  const page = await openPage()
+
+  expect(
+    await gesture(
+      page,
+      `
+    start('#single')
+    transfer.setData(
+      'application/x-harness-reference',
+      JSON.stringify({ _tag: 'Thread', id: 'single' }),
+    )
+    return [fire('#heading', 'dragover'), fire('#heading', 'drop')]
+  `,
+    ),
+  ).toEqual([true, true])
+
+  expect(await result(page)).toEqual([
+    {
+      project: '/one',
+      group: 'second',
+      expectedMemberships: [{ thread: 'single', group: 'first' }],
+    },
+  ])
+})

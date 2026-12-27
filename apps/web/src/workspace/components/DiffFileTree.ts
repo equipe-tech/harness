@@ -17,6 +17,7 @@ export type DiffTreeActions<M> = {
 type TreeView = {
   readonly folders: Readonly<Record<string, boolean>>
   readonly current: string | null
+  readonly checkedOut: boolean
   readonly viewed: (file: DiffFile) => boolean
   readonly conversations: ReadonlyMap<string, number>
 }
@@ -55,7 +56,7 @@ const fileRow = <M>(h: Html.H<M>, view: TreeView, file: DiffFile, actions: DiffT
       .class('tree-entry tree-file')
       .attrs({
         type: 'button',
-        ...draggedReference({ _tag: 'File', path }),
+        ...draggedReference({ _tag: view.checkedOut ? 'File' : 'Path', path }),
         title: previousPath === undefined ? path : `${previousPath} → ${path}`,
         'aria-current': view.current === path ? 'true' : undefined,
         'data-viewed': view.viewed(file) ? '' : undefined,
