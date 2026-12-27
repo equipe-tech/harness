@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 import { flushDraftsChannel } from './draft-flush.ts'
+import { draftReply } from './draft-reply.ts'
 import { updateChannels } from './update-channels.ts'
 
 const updates = {
@@ -18,32 +19,26 @@ const updates = {
   },
 }
 
-let flush: (() => Promise<boolean>) | undefined
+let replyToFlush = draftReply()
 
-const replyToFlush = async ({ ports }: Electron.IpcRendererEvent) => {
+ipcRenderer.on(flushDraftsChannel, ({ ports }) => {
   const reply = ports[0]
 
   if (reply) {
-    try {
-      reply.postMessage((await flush?.()) === true)
-    } catch {
-      reply.postMessage(false)
-    } finally {
-      reply.close()
-    }
+    replyToFlush(reply)
   }
-}
-
-ipcRenderer.on(flushDraftsChannel, (event) => void replyToFlush(event))
+})
 
 contextBridge.exposeInMainWorld('harnessDesktop', {
   ...(process.argv.includes('--harness-updates') && { updates }),
   onFlushDrafts: (listener: () => Promise<boolean>) => {
-    flush = listener
+    const handler = draftReply(listener)
+
+    replyToFlush = handler
 
     return () => {
-      if (flush === listener) {
-        flush = undefined
+      if (replyToFlush === handler) {
+        replyToFlush = draftReply()
       }
     }
   },

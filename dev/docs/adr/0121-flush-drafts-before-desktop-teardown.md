@@ -12,8 +12,8 @@ Electron can close the workspace before the browser's half-second autosave runs.
 
 Have Electron ask the workspace to finish saving drafts before it destroys or replaces the page. This extends the sandboxed preload in [ADR-0070](0070-show-desktop-updates-through-a-preload-bridge.md) to development windows as well as packaged windows. Development windows still have no update controls.
 
-1. The main process sends a one-use reply port to the paired workspace main frame. The preload exposes only a callback registration for this operation. Neither draft contents nor the port enter the other side of the bridge.
-2. The renderer sends dirty drafts through the same commands as autosave, waits for storage results and drains edits made during those writes. The result reports whether the writes succeeded. A flush does not submit input or wait for network delivery.
+1. The main process sends a one-use reply port to the paired workspace main frame. The preload exposes only a callback registration for this operation. The main process never receives draft contents. The port stays in the isolated preload, which releases it on reply or timeout. A pairing page without a mounted editor returns no result.
+2. The renderer sends dirty drafts through the same commands as autosave, waits for storage results and drains edits made during those writes. The result reports whether the latest write for each draft succeeded. A flush does not submit input or wait for network delivery.
 3. The main process asks Chromium to flush DOM storage and proceeds even on failure or after two seconds without a reply. A normal macOS close still hides the window and leaves the renderer alive.
 
 ## Alternatives considered

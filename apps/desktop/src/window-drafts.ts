@@ -9,28 +9,42 @@ export const windowDrafts = (window: BrowserWindow, inWorkspace: () => boolean) 
   const flush = draftFlush((settle) => {
     const { port1, port2 } = new MessageChannelMain()
 
-    port1.once('message', ({ data }) => settle(data === true))
+    port1.once('message', ({ data }) => settle(data === null ? null : data === true))
 
     port1.start()
 
-    contents.postMessage(flushDraftsChannel, null, [port2])
+    try {
+      contents.postMessage(flushDraftsChannel, null, [port2])
+    } catch {
+      port2.close()
+
+      settle(false)
+    }
 
     return () => port1.close()
   })
 
   return async () => {
     if (window.isDestroyed() || !inWorkspace()) {
-      return
+      return null
     }
 
-    const saved = await flush()
+    let saved: boolean | null
 
-    if (!window.isDestroyed()) {
-      contents.session.flushStorageData()
+    try {
+      saved = await flush()
+
+      if (!window.isDestroyed()) {
+        contents.session.flushStorageData()
+      }
+    } catch {
+      saved = false
     }
 
-    if (!saved) {
+    if (saved === false) {
       process.stderr.write('Could not confirm the last draft save.\n')
     }
+
+    return saved
   }
 }
