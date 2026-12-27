@@ -257,7 +257,7 @@ export const terminalTab = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadDetail,
-  { terminals }: AppModel,
+  { terminals, preferences }: AppModel,
 ):
   | TerminalTab<typeof AppMessage.Type, TerminalInput | TerminalWatch | WorkspaceClient>
   | undefined => {
@@ -271,7 +271,7 @@ export const terminalTab = (
   return {
     opened: actions.opened,
     body: () => [
-      terminalsView(h, thread.id, panel, actions),
+      terminalsView(h, thread.id, panel, preferences.terminal, actions),
       terminalCloseDialog(h, panel, actions),
     ],
   }

@@ -1,8 +1,9 @@
 import { GroupThreads, ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { PlacementSide, PlaceThreads, ThreadPositions } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Schema, Struct } from 'effect'
 
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 
@@ -92,7 +93,17 @@ export const sidebarGroupMessages = {
   PickedSelection: { id: ThreadId, mode: Schema.Literals(['Toggle', 'Range']) },
   ClearedSelection: {},
   RequestedSelectionGroup: { action: Schema.Literals(['Move', 'Create', 'Remove']) },
-  DroppedThreads: { ...membershipFields, group: Schema.NullOr(ThreadGroup.fields.id) },
+  DroppedThreads: {
+    ...membershipFields,
+    group: Schema.optionalKey(Schema.NullOr(ThreadGroup.fields.id)),
+    place: Schema.optionalKey(Schema.Struct(Struct.pick(PlaceThreads.fields, ['anchor', 'side']))),
+  },
+  MovedThread: { id: ThreadId, side: PlacementSide },
+  SettledThreadPlacement: {
+    operation: Schema.Natural,
+    positions: ThreadPositions,
+    error: Schema.NullOr(WorkspaceError.fields.reason),
+  },
   ChoseDestination: { group: ThreadGroup.fields.id },
   EditedGroupTitle: { name: Schema.String },
   PickedGroupIcon: { icon: Schema.NullOr(ThreadGroupIcon) },

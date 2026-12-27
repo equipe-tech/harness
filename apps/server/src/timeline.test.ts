@@ -629,3 +629,43 @@ test('sends a stop_worker call as a named Other step that older clients can read
     ],
   })
 })
+
+test('keeps the previews of the chosen options on their question after a skip', () => {
+  const toolCallId = ToolCallId.make('previewed')
+
+  const { timeline } = projectWork(
+    history([
+      ...input,
+      {
+        _tag: 'QuestionAsked',
+        runId,
+        toolCallId,
+        questions: [
+          {
+            question: 'Which gray?',
+            field: 'SingleChoice',
+            options: [{ label: 'Default', preview: 'gray preview' }, { label: 'Other' }],
+          },
+          {
+            question: 'Which blue?',
+            field: 'SingleChoice',
+            options: [
+              { label: 'Default', preview: 'blue preview' },
+              { label: 'Light', preview: 'light preview' },
+            ],
+          },
+        ],
+      },
+      {
+        _tag: 'QuestionAnswered',
+        runId,
+        toolCallId,
+        inputId: InputId.make('previewed-answer'),
+        text: 'Default',
+        reply: { _tag: 'Answered', answers: [{ choices: [] }, { choices: ['Default'] }] },
+      },
+    ]),
+  )
+
+  expect(timeline.at(-1)).toMatchObject({ _tag: 'Answer', previews: [[], ['blue preview']] })
+})

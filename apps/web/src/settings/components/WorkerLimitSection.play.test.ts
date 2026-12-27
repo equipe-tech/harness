@@ -53,19 +53,19 @@ test('keeps a rejected draft for a retry and never sends a limit out of range', 
 
     yield* play.expect(field).toHaveValue('16')
 
-    yield* play.type(field, '33')
+    yield* play.type(field, '125')
 
     yield* play.expect(save).toBeDisabled()
 
     yield* play.keydown(field, 'Enter')
 
-    yield* play.type(field, '11')
+    yield* play.type(field, '124')
 
     yield* play.click(save)
 
     yield* play.expect(alert).toHaveCount(1)
 
-    yield* play.expect(field).toHaveValue('11')
+    yield* play.expect(field).toHaveValue('124')
 
     yield* play.click(save)
 
@@ -73,10 +73,10 @@ test('keeps a rejected draft for a retry and never sends a limit out of range', 
 
     yield* play.expect(save).toHaveCount(0)
 
-    yield* play.expect(field).toHaveValue('11')
+    yield* play.expect(field).toHaveValue('124')
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 
-  expect(sent).toEqual([11, 11])
+  expect(sent).toEqual([124, 124])
 })
 
 test('saves the shown limit again after another window changed it', async () => {

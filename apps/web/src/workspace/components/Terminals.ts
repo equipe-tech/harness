@@ -8,6 +8,7 @@ import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
+import type { TerminalPreferences } from '../../settings/terminal-preferences.ts'
 import { closingTerminal, shownTerminal, terminalName } from '../terminal-panel.ts'
 import type { TerminalPanel } from '../terminal-panel.ts'
 import { panelTab } from './PullRequestTabs.ts'
@@ -109,6 +110,7 @@ export const terminalsView = <M>(
   h: Html.H<M>,
   id: ThreadId,
   panel: TerminalPanel,
+  look: TerminalPreferences,
   actions: TerminalActions<M>,
 ) => {
   const terminals = panel.terminals ?? []
@@ -133,7 +135,8 @@ export const terminalsView = <M>(
         ),
       panelAlert(h, panel, actions),
       shown && exitNotice(h, shown, actions),
-      shown && TerminalView(h, { key: shown.id, props: { id, terminal: shown.id } }),
+      shown &&
+        TerminalView(h, { key: shown.id, props: { target: { id, terminal: shown.id }, look } }),
     )
 }
 

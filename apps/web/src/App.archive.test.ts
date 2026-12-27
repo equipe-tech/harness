@@ -15,6 +15,7 @@ import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
+import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
@@ -85,6 +86,7 @@ test('offers the same archive action in both menus while the watches catch up to
   scene(archivedId)
     .childEmit(Menu, 'thread-options', openOptions)
     .childEmit(Menu, 'thread-options', MenuEvents.Picked({ value: 'unarchive' }))
+    .expectMount(sidebarDrag([restored, summary], null, AppMessage.DroppedThreads))
     .expect(sidebarRow(restored.title))
     .toExist()
     .expect(archiveRow)
@@ -326,6 +328,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .expect(heading('Start the release'))
     .toExist()
     .loaded('workspace', { threads: [summary, fresh], preview: false })
+    .expectMount(sidebarDrag([summary, fresh], null, AppMessage.DroppedThreads))
     .subscription(`listed-${fresh.id}`, AppMessage.ListedCreatedThread({ id: fresh.id }))
     .loaded('workspace', { threads: [summary], preview: false })
     .loaded('thread', threadDetail(summary))

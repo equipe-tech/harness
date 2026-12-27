@@ -192,6 +192,17 @@ _Avoid_: Approval request, run pause
 The questions of one `ask` call. The user answers or dismisses the whole form with one input, and can skip a single question.
 _Avoid_: Survey, questionnaire
 
+**Option preview**:
+A drawing of an option inside a question form. The chosen one stays with the answer in the timeline.
+_Avoid_: Card, suggestion
+
+**Figure**:
+A read-only chart, flow or page inside a reply or an option preview.
+_Avoid_: Widget, artifact
+
+**Visual page**:
+A figure made of HTML that runs isolated from the app.
+
 **Thread status**:
 The thread's current state projected from its history, live run owner, background waits, and read sequence. The states are running, waiting, failed, done, and idle. A thread with a background wait is running, and waiting means a pending question.
 
@@ -213,10 +224,10 @@ A notice that a coordinator finished a run, needs an answer, paused, or stopped 
 The highest thread event sequence a client has acknowledged seeing. Only Mark as unread moves it backward, to zero.
 
 **Thread position**:
-The saved place of a coordinator in the sidebar, the latest first. Creating, pinning, unpinning, unarchiving, reopening or waking a thread raises it. Its activity does not.
+The saved place of a coordinator in the sidebar, the latest first. Creating, pinning, unpinning, unarchiving, reopening or waking a thread raises it, and a person can place it next to another thread. Its activity does not move it.
 
 **Pinned thread**:
-A coordinator that the sidebar lists first in its project, ordered by pin time.
+A coordinator that the sidebar lists first in its project, ordered by thread position.
 _Avoid_: Favorite, starred thread
 
 **Live run owner**:

@@ -1,5 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PullRequestBadge } from '@harness/contracts/pull-request'
+import type { PlacementSide } from '@harness/contracts/thread-placement'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
@@ -28,6 +29,7 @@ import type {
   ThreadMenu,
   ThreadSubmenu,
 } from '../thread-organization.ts'
+import type { NeighborSides } from '../thread-placement.ts'
 import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
@@ -42,6 +44,7 @@ export type ThreadRowState = {
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly lifecycleHold?: (id: ThreadId) => string | null
   readonly dragProjects?: ReadonlySet<string>
+  readonly neighbors?: (thread: ThreadSummary) => NeighborSides
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
   readonly selected: ThreadId | null
@@ -62,6 +65,7 @@ export type ThreadRowActions<M> = {
     action: GroupAction,
     ids: ReadonlyArray<ThreadId>,
   ) => M
+  readonly movedThread?: (id: ThreadId, side: PlacementSide) => M
   readonly requestedLifecycle?: (id: ThreadId, action: LifecycleAction) => M
   readonly groupingDisabled?: boolean
   readonly hoveredThread: (id: ThreadId | null) => M
@@ -246,6 +250,7 @@ const rowActions = <M>(
   pick: PickState,
   archiveCompleted: M | undefined,
   hold: string | null | undefined,
+  neighbors: NeighborSides | undefined,
 ) => {
   const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
   const changedMenu = actions.changedThreadMenu
@@ -254,7 +259,7 @@ const rowActions = <M>(
     changedMenu !== false &&
     threadRowMenu(
       h,
-      { thread, menu, picked: pick === 'Picked' },
+      { thread, menu, picked: pick === 'Picked', neighbors },
       {
         changedOpen: (open) => changedMenu(thread.id, open),
         changedSubmenu: (submenu, open) => actions.changedThreadSubmenu(thread.id, submenu, open),
@@ -262,6 +267,7 @@ const rowActions = <M>(
         toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
         groupAction: actions.groupAction,
         archiveCompleted,
+        movedThread: actions.movedThread,
         requestedLifecycle: actions.requestedLifecycle,
         groupingDisabled: actions.groupingDisabled,
         deleted: actions.deletedThread,
@@ -386,6 +392,7 @@ const listedRow = <M>(
   triaged: boolean,
   search: ThreadRowState['search'],
   hold: string | null | undefined,
+  neighbors: NeighborSides | undefined,
 ) => {
   const title = rowTitle(thread, tree)
 
@@ -420,7 +427,17 @@ const listedRow = <M>(
         .children(rowContent(h, thread, tree, age, detail, badge, triaged, search)),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
-        rowActions(h, thread, menu, actions, archiveDisabled, pick, archiveCompleted, hold),
+        rowActions(
+          h,
+          thread,
+          menu,
+          actions,
+          archiveDisabled,
+          pick,
+          archiveCompleted,
+          hold,
+          neighbors,
+        ),
       actionFailure(h, failure),
     )
 }
@@ -430,6 +447,12 @@ const secondLine = (
   { inboxTexts, sidebarNow }: ThreadRowState,
   tree: boolean,
 ) => inboxTexts?.[thread.id] ?? (tree ? projectRowDetail(thread, sidebarNow) : null)
+
+const rowMenu = ({ id }: ThreadSummary, { threadMenu }: ThreadRowState) =>
+  threadMenu?.id === id ? threadMenu : null
+
+const rowFailure = ({ id }: ThreadSummary, { threadActionFailure }: ThreadRowState) =>
+  threadActionFailure?.id === id ? threadActionFailure : null
 
 export const threadRow = <M>(
   h: Html.H<M>,
@@ -452,8 +475,8 @@ export const threadRow = <M>(
         pickState(thread, state.selection),
         tree ? null : rowAge(thread, state.sidebarNow),
         secondLine(thread, state, tree),
-        state.threadMenu?.id === thread.id ? state.threadMenu : null,
-        state.threadActionFailure?.id === thread.id ? state.threadActionFailure : null,
+        rowMenu(thread, state),
+        rowFailure(thread, state),
         position,
         count,
         archiveState(thread, state.archives[thread.id]).archiveDisabled,
@@ -462,4 +485,5 @@ export const threadRow = <M>(
         state.inboxTexts !== undefined,
         state.search,
         state.lifecycleHold?.(thread.id),
+        rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
       )

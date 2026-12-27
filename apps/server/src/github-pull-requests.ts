@@ -1,3 +1,4 @@
+import { reservesQuota } from '@harness/contracts/github-connection'
 import type { GitHubRemote } from '@harness/contracts/github-links'
 import type {
   MergeOutcome,
@@ -50,6 +51,8 @@ const failAsHost = (failure: GitHubFailure) => Effect.fail(hostFailure(failure))
 export class GitHubPullRequests extends Context.Service<
   GitHubPullRequests,
   {
+    readonly reserve: (now: number) => PullRequestHold | null
+    readonly confirmAccount: Effect.Effect<void>
     readonly observe: (
       repository: GitHubRemote,
       query: ObserveQuery,
@@ -83,6 +86,14 @@ export class GitHubPullRequests extends Context.Service<
         const change = pullRequestChanges(transport)
 
         return {
+          confirmAccount: transport.confirmAccount,
+          reserve: (now) => {
+            const quota = transport.quota()
+
+            return quota !== undefined && reservesQuota(quota, now)
+              ? { reason: 'RateLimited', until: quota.resetsAt, reserved: true }
+              : null
+          },
           observe: (repository, query) =>
             Effect.mapError(reader.observe(repository, query), hostFailure),
           detail: (target) => detail(target).pipe(Effect.catchTag('GitHubFailure', failAsHost)),

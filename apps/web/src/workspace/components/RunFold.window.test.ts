@@ -211,6 +211,12 @@ test('folds nothing new while reading is paused and catches up at the end', asyn
 test('keeps focus and an opened fold unchanged while the run goes on', async () => {
   const page = await open('data-progress')
 
+  await page.evaluate('timeline.scrollTop = timeline.scrollHeight')
+
+  expect(await waitFor(page, 'atEnd() && jump.inert && !fold()')).toBe(true)
+
+  await page.evaluate('frames()')
+
   await page.evaluate('document.querySelector("#append").click()')
 
   expect(await waitFor(page, 'fold()')).toBe(true)

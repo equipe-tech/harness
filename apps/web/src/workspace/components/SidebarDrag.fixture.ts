@@ -1,4 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
+import { PlacementSide } from '@harness/contracts/thread-placement'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
@@ -33,7 +34,8 @@ const Message = UiSchema.TaggedEnum({
   Refreshed: {},
   Dropped: {
     project: Schema.String,
-    group: Schema.NullOr(Schema.String),
+    group: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    place: Schema.optionalKey(Schema.Struct({ anchor: ThreadId, side: PlacementSide })),
     expectedMemberships: SidebarSelection.fields.expectedMemberships,
   },
 })
@@ -54,6 +56,7 @@ const Fixture = Html.component({
       thread('picked'),
       thread('single', { group: group(refreshed ? 'changed' : 'first') }),
       thread('member', { group: group(refreshed ? 'new-target' : 'second'), pinnedAt: 1 }),
+      thread('pinned', { pinnedAt: 2 }),
       thread('other', { group: group('second'), project: '/two' }),
       thread('worker', { coordinator: ThreadId.make('picked') }),
       thread('archived', { archivedAt: 1 }),

@@ -29,12 +29,55 @@
 .terminal-tabs > * {
   flex: none;
 }
+.terminal-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+.terminal-search .input {
+  flex: 1;
+  min-width: 0;
+}
+.terminal-matches {
+  flex: none;
+  color: var(--ink-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.terminal-command::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto 2px -6px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--status-ready);
+}
+.terminal-command[data-result='Failed']::before {
+  background: var(--status-failed);
+}
 .terminal-screen {
   flex: 1;
   min-height: 0;
   border-radius: var(--rounded-md);
   background: var(--surface-frame);
   overflow: hidden;
+}
+.terminal-sample {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--rounded-md);
+  flex: none;
+  height: 220px;
+  box-shadow: 0 0 0 1px var(--edge-default);
+}
+.terminal-sample + .settings-rows .range-value {
+  white-space: nowrap;
+}
+.terminal-font {
+  width: 220px;
+  max-width: 100%;
 }
 .terminal-screen:focus-within {
   box-shadow: inset 0 0 0 1px var(--edge-default);

@@ -8,7 +8,7 @@ import {
 } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { GroupThreads, ProjectGroups } from './coordination.ts'
-import { GitHubSignIn, GitHubStatus } from './github-connection.ts'
+import { gitHubLiveRpcs, gitHubRpcs } from './github-connection.ts'
 import {
   GitHubItemStatus,
   GitHubItemTargets,
@@ -58,6 +58,7 @@ import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-i
 import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
+import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
@@ -290,6 +291,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
+  placementRpc,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
     success: ProjectGroups,
@@ -368,7 +370,7 @@ export const WorkspaceRpc = RpcGroup.make(
   Rpc.make('MakeDefaultAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('SignOutAccount', { payload: AccountTarget, error: WorkspaceError }),
   Rpc.make('GetServerStatus', { success: ServerStatus, error: WorkspaceError }),
-  Rpc.make('GetGitHubStatus', { success: GitHubStatus, error: WorkspaceError }),
+  ...gitHubRpcs,
   Rpc.make('ListGitHubRepositories', {
     payload: GitHubRepositoryRequest,
     success: GitHubRepositoryList,
@@ -482,7 +484,7 @@ export const WorkspaceLiveRpc = RpcGroup.make(
     error: WorkspaceError,
     stream: true,
   }),
-  Rpc.make('ConnectGitHub', { success: GitHubSignIn, error: WorkspaceError, stream: true }),
+  ...gitHubLiveRpcs,
   Rpc.make('CloneRepository', {
     payload: CloneRepository,
     success: CloneProgress,

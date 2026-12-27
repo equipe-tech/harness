@@ -21,6 +21,8 @@ export const staticAssets = [
   'src/math.css',
   'src/pull-request.css',
   'src/message-file.css',
+  'src/visuals.css',
+  'src/visual-page.css',
   'src/terminal.css',
   'assets/geist.woff2',
   'assets/geist-mono.woff2',
@@ -30,7 +32,7 @@ export const staticAssets = [
   'assets/favicon.svg',
 ]
 
-const browserEntries = ['main', 'dither-worker', 'highlight-worker'] as const
+const browserEntries = ['main', 'dither-worker', 'highlight-worker', 'visual-page'] as const
 
 type BrowserEntry = (typeof browserEntries)[number]
 
@@ -39,6 +41,7 @@ const browserBundle = (entry: BrowserEntry, options: Pick<Bun.BuildConfig, 'outd
     entrypoints: [Bun.fileURLToPath(new URL(`src/${entry}.ts`, web))],
     target: 'browser',
     splitting: entry === 'main',
+    format: entry === 'visual-page' ? 'iife' : 'esm',
     naming: { chunk: 'chunks/[hash].[ext]', asset: 'chunks/[hash].[ext]' },
     minify: true,
     ...options,

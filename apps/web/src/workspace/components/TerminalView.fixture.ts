@@ -4,6 +4,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { BrowserHost } from 'effect/ui/html'
 
+import { defaultTerminal } from '../../settings/terminal-preferences.ts'
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { TerminalInput } from '../services/TerminalInput.ts'
 import { TerminalWatch } from '../services/TerminalWatch.ts'
@@ -29,6 +30,14 @@ Effect.gen(function* () {
 
   on('frame', () => Queue.offerUnsafe(frames, { _tag: 'Snapshot', run: 4, output: 'ready' }))
 
+  on('needles', () =>
+    Queue.offerUnsafe(frames, {
+      _tag: 'Snapshot',
+      run: 4,
+      output: 'needle\r\nneedle\r\nneedle',
+    }),
+  )
+
   on('refuse', () => Queue.offerUnsafe(resizes, false))
 
   on('accept', () => Queue.offerUnsafe(resizes, true))
@@ -53,7 +62,11 @@ Effect.gen(function* () {
   )
 
   yield* Effect.andThen(
-    BrowserHost.mountEffect(TerminalView, { id: ThreadId.make('alpha'), terminal: 'first' }, body),
+    BrowserHost.mountEffect(
+      TerminalView,
+      { target: { id: ThreadId.make('alpha'), terminal: 'first' }, look: defaultTerminal },
+      body,
+    ),
     Effect.never,
   ).pipe(
     Effect.provide(

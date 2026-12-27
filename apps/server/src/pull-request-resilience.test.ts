@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Deferred, Effect, Fiber, FileSystem } from 'effect'
+import { Clock, Deferred, Effect, Fiber, FileSystem } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { makeFollowedCheckouts } from './followed-checkouts.ts'
@@ -16,6 +16,7 @@ import { makePullRequestStore } from './pull-request-store.ts'
 import {
   environment,
   fakeGitHub,
+  follow,
   gate,
   numbers,
   pullRequest,
@@ -284,5 +285,98 @@ test('stops reading every repository until a rate limit resets', () =>
       expect(github.repositories).toEqual(new Set(['acme/widgets', 'acme/gadgets']))
 
       expect(yield* environment(service, second)).toMatchObject({ hold: null, checked: true })
+    }),
+  ))
+
+test('pauses automatic reads on a reserved quota but still answers a refresh', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { database, project, thread } = yield* server()
+      const cwd = yield* worktree(project, 'feat/reserved')
+
+      yield* push(cwd, 'feat/reserved')
+
+      const id = yield* thread(cwd)
+      const github = fakeGitHub()
+      const until = (yield* Clock.currentTimeMillis) + 60 * 60_000
+      const reserve = { reason: 'RateLimited', until, reserved: true } as const
+
+      github.behavior.reserve = reserve
+
+      github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
+
+      const { service } = yield* start(database, github, yield* makeThreadAuthority)
+
+      const paused = yield* environment(service, id)
+
+      yield* TestClock.adjust('2 minutes')
+
+      expect(paused?.hold).toEqual(reserve)
+      expect(github.queries).toEqual([])
+
+      yield* service.refresh(id)
+
+      expect(yield* numbers(service)).toEqual(new Map([[id, 3]]))
+    }),
+  ))
+
+const reservedPanel = Effect.gen(function* () {
+  const { database, project, thread } = yield* server()
+  const cwd = yield* worktree(project, 'feat/reserved')
+
+  yield* push(cwd, 'feat/reserved')
+
+  const id = yield* thread(cwd)
+  const github = fakeGitHub()
+  const reserve = { reason: 'RateLimited', until: 10 * 60_000, reserved: true } as const
+
+  github.behavior.reserve = reserve
+
+  github.world.set(3, pullRequest(3, 'feat/reserved', 'a'.repeat(40)))
+
+  const { service } = yield* start(database, github, yield* makeThreadAuthority)
+  const panel = yield* follow(service.watch(id))
+
+  expect((yield* panel.next).hold).toEqual(reserve)
+
+  return { github, panel }
+})
+
+const resumed = { hold: null, checked: true, pullRequests: [{ pullRequest: { number: 3 } }] }
+
+const pass = TestClock.adjust('5 seconds').pipe(
+  Effect.andThen(TestClock.withLive(Effect.sleep('5 millis'))),
+)
+
+const passesUntilFound = (panel: Effect.Success<typeof reservedPanel>['panel']) =>
+  panel
+    .until(({ pullRequests }) => pullRequests.length > 0)
+    .pipe(Effect.raceFirst(Effect.forever(pass)))
+
+test('resumes a watched pull request when the reserve ends, without a refresh', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { github, panel } = yield* reservedPanel
+
+      yield* Effect.repeat(pass, { times: 107 })
+
+      expect(github.queries).toEqual([])
+
+      expect(yield* passesUntilFound(panel)).toMatchObject(resumed)
+    }),
+  ))
+
+test('resumes before the reserve ends when another login is active', () =>
+  scenario(
+    Effect.gen(function* () {
+      const { github, panel } = yield* reservedPanel
+
+      github.behavior.confirming = Effect.sync(() => {
+        github.behavior.reserve = null
+      })
+
+      expect(yield* passesUntilFound(panel)).toMatchObject(resumed)
+
+      expect(yield* Clock.currentTimeMillis).toBeLessThan(10 * 60_000)
     }),
   ))

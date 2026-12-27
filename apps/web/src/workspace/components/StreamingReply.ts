@@ -2,6 +2,7 @@ import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { replySlots } from '../turns.ts'
+import { replyOrigin } from './AssistantMessage.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import type { ThreadLinks } from './ThreadLink.ts'
 
@@ -17,7 +18,7 @@ export const streamingReply = <M>(
     'streaming',
     thread.streaming,
     replySlots(thread.timeline).next,
-    'Thread',
+    replyOrigin(thread),
     links?.pick,
   )
     .key('streaming')

@@ -31,6 +31,9 @@ test('limits preview frames to inline documents and blobs of the paired workspac
   expect(previewFrame(origin, 'blob:http://127.0.0.1:9411/id')).toBe(true)
   expect(previewFrame(origin, 'blob:http://127.0.0.1:9412/id')).toBe(false)
   expect(previewFrame(origin, 'http://127.0.0.1:9411/')).toBe(false)
+  expect(previewFrame(origin, 'http://127.0.0.1:9411/visual-page')).toBe(true)
+  expect(previewFrame(origin, 'http://127.0.0.1:9411/visual-page?data=1')).toBe(false)
+  expect(previewFrame(origin, 'http://127.0.0.1:9412/visual-page')).toBe(false)
   expect(previewFrame(origin, 'file:///tmp/example')).toBe(false)
 })
 

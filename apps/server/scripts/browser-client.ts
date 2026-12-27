@@ -22,6 +22,7 @@ export const writeBrowserClient = async (client: string) => {
     'index.html',
     'locked.html',
     'pair.html',
+    'visual-page.html',
     'assets/OFL-Geist.txt',
     'assets/MIT-Symbols-Nerd-Font.txt',
     ...staticAssets,

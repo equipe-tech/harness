@@ -14,7 +14,7 @@ const actorFields = 'login avatarUrl(size: 40)'
 const commentFields = `id author { ${actorFields} } body createdAt`
 
 const detailQuery = `query($owner: String!, $name: String!, $number: Int!, $head: String!) {
-  rateLimit { resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     autoMergeAllowed
     pullRequest(number: $number) {

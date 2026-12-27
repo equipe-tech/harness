@@ -13,13 +13,14 @@ import {
   CheckDesktopUpdate,
   InstallDesktopUpdate,
 } from './desktop-updates.ts'
+import { GetGitHubCli } from './queries/GetGitHubCli.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { composerPage } from './settings/components/ComposerPage.ts'
-import { ConnectionsPage } from './settings/components/ConnectionsPage.ts'
 import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
+import { GitHubPage } from './settings/components/GitHubPage.ts'
 import { MemoryPage } from './settings/components/MemoryPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProjectsPage } from './settings/components/ProjectsPage.ts'
@@ -27,6 +28,7 @@ import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
 import { StoragePage } from './settings/components/StoragePage.ts'
+import { TerminalPage } from './settings/components/TerminalPage.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
@@ -57,6 +59,7 @@ const changedPreferences = (preferences: Preferences) =>
 
 export const settingsLayer = Layer.mergeAll(
   GetProviderUsage.layer,
+  GetGitHubCli.layer,
   SavePreferences.layer,
   ApplyTheme.layer,
   PlayCompletionSound.layer,
@@ -283,6 +286,14 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       return composerPage(h, state.preferences, (composer) =>
         changedPreferences({ ...state.preferences, ...composer }),
       )
+    case 'Terminal':
+      return TerminalPage(h, {
+        props: { terminal: state.preferences.terminal },
+        onEmit: {
+          RequestedTerminal: ({ terminal }) =>
+            changedPreferences({ ...state.preferences, terminal }),
+        },
+      })
     case 'Providers':
       return ProvidersPage(h, {
         props: {
@@ -297,8 +308,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
       })
     case 'Memory':
       return memoryPage(h, workspace)
-    case 'Connections':
-      return ConnectionsPage(h, {
+    case 'Git & GitHub':
+      return GitHubPage(h, {
         props: { live },
       })
     default:

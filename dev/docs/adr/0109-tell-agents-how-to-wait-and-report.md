@@ -37,3 +37,7 @@ A background command still ends with the server. An agent that waits on it does 
 
 - [ADR-0014](0014-work-through-code-mode.md), [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md), [ADR-0101](0101-give-workers-a-role.md), and [ADR-0105](0105-track-pull-requests-beside-the-thread-history.md)
 - [`project-prompt.ts`](../../../packages/thread-runtime/src/project-prompt.ts), [`worker-role.ts`](../../../packages/agent-loop/src/worker-role.ts), and [`command-tools.ts`](../../../packages/tools/src/command-tools.ts)
+
+## Notes
+
+- 2026-12-27: Harness replaces the system prompt of the provider, so the [base prompt](../../../packages/thread-runtime/src/base-prompt.ts) now also covers how to work, outside services, delegation, threads, pull requests and the final message. The waiting rule of item 1 did not change. A worker inherits the text, which tells it to follow its brief instead of the coordinator sections.

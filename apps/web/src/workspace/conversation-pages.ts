@@ -45,6 +45,7 @@ const mayHaveControls = (entry: ConversationEntry) =>
   entry._tag === 'Message' ||
   entry._tag === 'ThreadRequest' ||
   entry._tag === 'RunFold' ||
+  (entry._tag === 'Answer' && entry.previews !== undefined) ||
   (entry._tag === 'Work' && standaloneTool(entry) === undefined)
 
 const allSteps = ({ steps }: Extract<TimelineEntry, { _tag: 'Work' }>) => steps

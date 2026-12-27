@@ -69,7 +69,7 @@ No automated check covers Markdown links, anchors, or factual accuracy. The form
 
 ## Agent evals
 
-`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
+`bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. The [visual cases](../evals/cases/visuals.ts) are the exception: they check when an agent draws a figure or a preview, and when it stays with text. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.
 
 ```bash
 bun dev/evals/run.ts --case slow-suite --trials 5
@@ -80,7 +80,7 @@ Each `--ref` is a commit, or `worktree` for the files as they are now, including
 
 | What | File |
 | --- | --- |
-| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Base prompt | [`base-prompt.ts`](../../packages/thread-runtime/src/base-prompt.ts) |
 | Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
 | `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
 | Commands and patches | [`packages/tools/src`](../../packages/tools/src) |

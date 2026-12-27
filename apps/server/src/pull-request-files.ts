@@ -10,7 +10,7 @@ const pageSize = 100
 const pageLimit = 3
 
 const viewedQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
-  rateLimit { resetAt }
+  viewer { login } rateLimit { limit remaining resetAt }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       baseRefName headRefOid changedFiles

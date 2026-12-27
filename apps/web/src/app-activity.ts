@@ -6,7 +6,8 @@ import type { AppModel } from './app-state.ts'
 import { activeCommand } from './workspace/background-commands.ts'
 import { commandTray } from './workspace/components/BackgroundCommands.ts'
 import { composerPullRequest } from './workspace/components/PullRequestMark.ts'
-import { commandBadge, workerBadge, workerTray } from './workspace/components/Workers.ts'
+import { commandBadge, workerBadge } from './workspace/components/WorkerBadges.ts'
+import { workerTray } from './workspace/components/Workers.ts'
 import type { WorkerActions } from './workspace/components/Workers.ts'
 import { isActiveWorker, showsPullRequest } from './workspace/worker-panel.ts'
 
@@ -18,6 +19,8 @@ export const workerActions: WorkerActions<typeof AppMessage.Type> = {
   focusedRow: (row) => AppMessage.FocusedOverviewRow({ row }),
   openedCommand: (target) => AppMessage.OpenedCommand({ target }),
   closedCommand: AppMessage.ClosedCommandTab(),
+  pickedPreview: (preview) => AppMessage.PickedPreview({ preview }),
+  closedPreview: AppMessage.ClosedPreview(),
   deletedCommand: (id, target) => AppMessage.RequestedCommandDeletion({ id, target }),
   retriedCommands: AppMessage.RetriedCommands(),
   toggledCommands: AppMessage.ToggledCommandTray(),

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { Effect } from 'effect'
 
+import { basePrompt } from './base-prompt.ts'
 import { makeProjectPrompt, personalInstructions } from './project-prompt.ts'
 
 let root = ''
@@ -18,6 +19,12 @@ const prompt = (cwd: string, home: string) =>
       return yield* projectPrompt(cwd, yield* personalInstructions(home))
     }).pipe(Effect.provide(BunServices.layer)),
   )
+
+const instructionSections = (text: string) => {
+  expect(text).toStartWith(`${basePrompt}\n\nThis thread started on `)
+
+  return text.slice(basePrompt.length).split('\n\n').slice(2)
+}
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'harness-project-prompt-'))
@@ -48,7 +55,7 @@ afterAll(async () => {
 test('puts the personal instructions before the project instructions', async () => {
   const text = await prompt(join(root, 'project', 'packages', 'app'), join(root, 'home'))
 
-  expect(text.split('\n\n').slice(1)).toEqual([
+  expect(instructionSections(text)).toEqual([
     '# ~/.agents/AGENTS.md',
     'Personal rule',
     '# AGENTS.md',
@@ -61,7 +68,7 @@ test('puts the personal instructions before the project instructions', async () 
 test('reads each project file once through a symlinked working directory', async () => {
   const text = await prompt(join(root, 'linked-app'), join(root, 'empty'))
 
-  expect(text.split('\n\n').slice(1)).toEqual([
+  expect(instructionSections(text)).toEqual([
     '# AGENTS.md',
     'Root rule',
     '# packages/app/AGENTS.md',

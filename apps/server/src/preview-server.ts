@@ -6,6 +6,7 @@ import { serveWorkspace } from './server.ts'
 export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
   const {
     previewGitHub,
+    previewGitHubCli,
     previewGitHubRepositories,
     previewMentionSources,
     previewProjectFolders,
@@ -25,7 +26,8 @@ export const runPreviewServer = Effect.fnUntraced(function* (quiet: boolean) {
     workspace: previewWorkspace,
     folders: previewProjectFolders,
     sources: previewMentionSources,
-    github: previewGitHub,
+    github: previewGitHub(now),
+    gitHubCli: previewGitHubCli,
     repositories: previewGitHubRepositories,
     usageHistory: previewUsageHistory(now),
     previews: previewGitHubItems(now),

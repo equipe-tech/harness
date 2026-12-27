@@ -68,7 +68,7 @@ import {
   ThreadMenu,
   ThreadSubmenu,
 } from './workspace/thread-organization.ts'
-import { closedWorkerPanel, WorkerPanel } from './workspace/worker-panel.ts'
+import { closedWorkerPanel, DockedPreview, WorkerPanel } from './workspace/worker-panel.ts'
 
 export const AppMessage = UiSchema.TaggedEnum({
   ...sidebarGroupMessages,
@@ -203,6 +203,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedCommandDeletion: { id: ThreadId, target: CommandTarget, request: Schema.Natural },
   OpenedCommand: { target: CommandTarget },
   ClosedCommandTab: {},
+  PickedPreview: { preview: DockedPreview },
+  ClosedPreview: {},
   OpenedWorker: { id: ThreadId },
   OpenedWorkerOverview: {},
   ToggledFinished: { list: FinishedList },

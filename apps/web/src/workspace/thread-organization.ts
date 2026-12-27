@@ -1,10 +1,11 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadLocation, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { Command } from 'effect/ui'
 
-import { WorkspaceClient, workspaceCall } from './services/WorkspaceClient.ts'
+import { WorkspaceClient, workspaceCall, workspaceFailure } from './services/WorkspaceClient.ts'
 import { markThreadRead } from './thread-read.ts'
+import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export const ThreadAction = Schema.Literals([
   'CopyReference',
@@ -32,35 +33,40 @@ export const ThreadMenu = Schema.Struct({
 
 export const ThreadActionFailure = Schema.Struct({
   id: ThreadId,
-  action: ThreadAction,
+  action: Schema.Literals([...ThreadAction.literals, 'Place']),
   reason: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
 export type ThreadActionFailure = typeof ThreadActionFailure.Type
+
+const copyFailure = 'Could not copy to the clipboard.'
+
+const failureText: Readonly<Record<ThreadActionFailure['action'], string>> = {
+  CopyReference: copyFailure,
+  CopyPath: copyFailure,
+  CopyBranch: copyFailure,
+  Reveal: 'Could not open the thread folder.',
+  MarkUnread: 'Could not mark the thread as unread.',
+  Pin: 'Could not pin the thread.',
+  Unpin: 'Could not unpin the thread.',
+  Rename: 'Could not change the thread.',
+  Place: 'Could not move the thread.',
+}
 
 export const threadActionFailureText = ({ action, reason }: ThreadActionFailure) => {
   if (reason === 'ReadOnly') {
     return 'This workspace is read-only.'
   }
 
-  switch (action) {
-    case 'CopyReference':
-    case 'CopyPath':
-    case 'CopyBranch':
-      return 'Could not copy to the clipboard.'
-    case 'Reveal':
-      return reason === 'NotFound'
-        ? 'The thread folder no longer exists.'
-        : 'Could not open the thread folder.'
-    case 'MarkUnread':
-      return 'Could not mark the thread as unread.'
-    case 'Pin':
-      return 'Could not pin the thread.'
-    case 'Unpin':
-      return 'Could not unpin the thread.'
-    default:
-      return 'Could not change the thread.'
+  if (action === 'Reveal' && reason === 'NotFound') {
+    return 'The thread folder no longer exists.'
   }
+
+  if (action === 'Place' && reason === 'InvalidSettings') {
+    return 'The list changed. Move the thread again.'
+  }
+
+  return failureText[action]
 }
 
 export type ThreadMenu = typeof ThreadMenu.Type
@@ -77,10 +83,16 @@ export class RenameThread extends Command.Service<RenameThread>()('workspace/Ren
 export class PinThread extends Command.Service<PinThread>()('workspace/PinThread', {
   args: { id: ThreadId, pinned: Schema.Boolean },
   error: WorkspaceError,
-  mode: 'queue',
-  group: ['id'],
 }) {
-  static readonly layer = this.toLayer(workspaceCall((client) => client.PinThread))
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const inOrder = yield* ThreadWriteOrder
+
+      return (request) =>
+        client.PinThread(request).pipe(Effect.mapError(workspaceFailure), inOrder([request.id]))
+    }),
+  ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }
 
 export class MarkThreadRead extends Command.Service<MarkThreadRead>()('workspace/MarkThreadRead', {

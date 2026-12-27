@@ -9,9 +9,15 @@ const openPage = serveBrowserFixture(import.meta.resolve('./SidebarDrag.fixture.
 const gesture = (page: Bun.WebView, steps: string) =>
   page.evaluate(`(async () => {
     let transfer
-    const fire = (selector, type, dataTransfer = transfer) => !document.querySelector(selector).dispatchEvent(
-      new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true })
-    )
+    const fire = (selector, type, dataTransfer = transfer, half = 'lower') => {
+      const target = document.querySelector(selector)
+      const { top, height } = target.getBoundingClientRect()
+      const clientY = top + height * (half === 'upper' ? 0.25 : 0.75)
+      return !target.dispatchEvent(
+        new DragEvent(type, { dataTransfer, clientY, bubbles: true, cancelable: true })
+      )
+    }
+    const look = selector => document.querySelector(selector).dataset.sidebarDrop ?? null
     const start = selector => {
       transfer = new DataTransfer()
       return fire(selector, 'dragstart')
@@ -129,7 +135,6 @@ test('clears invalid targets and removes membership only on the source project h
     fire('#heading', 'dragover')
     const foreign = fire('#other', 'dragover')
     const invalid = highlight()
-    const ungrouped = fire('#picked', 'dragover')
     const same = fire('#single', 'dragover')
     fire('#project', 'dragover')
     const rejected = fire('#foreign', 'drop')
@@ -137,14 +142,13 @@ test('clears invalid targets and removes membership only on the source project h
     const stale = fire('#project', 'drop')
     start('#single')
     fire('#project', 'dragover')
-    return { foreign, invalid, ungrouped, same, rejected, after, stale,
+    return { foreign, invalid, same, rejected, after, stale,
       target: highlight(), removed: fire('#project', 'drop') }
   `,
     ),
   ).toEqual({
     foreign: false,
     invalid: null,
-    ungrouped: false,
     same: false,
     rejected: false,
     after: null,
@@ -222,4 +226,58 @@ test('refuses mixed selections and inactive rows without claiming file or text d
       [false, null, false],
     ],
   })
+})
+
+test('places a thread above or below the row under the pointer and joins the group of that row', async () => {
+  const page = await openPage()
+
+  expect(
+    await gesture(
+      page,
+      `
+    start('#single')
+    const self = fire('#single', 'dragover')
+    fire('#picked', 'dragover', transfer, 'upper')
+    const above = look('#picked')
+    const stale = fire('#picked', 'drop', transfer, 'lower')
+    start('#single')
+    fire('#picked', 'dragover', transfer, 'upper')
+    fire('#picked', 'dragover', transfer, 'lower')
+    return { self, above, stale, below: look('#picked'), dropped: fire('#picked', 'drop') }
+  `,
+    ),
+  ).toEqual({ self: false, above: 'above', stale: false, below: 'below', dropped: true })
+
+  expect(await result(page)).toEqual([
+    {
+      project: '/one',
+      group: null,
+      place: { anchor: 'picked', side: 'Below' },
+      expectedMemberships: [{ thread: 'single', group: 'first' }],
+    },
+  ])
+})
+
+test('reorders pinned threads among themselves without changing their groups', async () => {
+  const page = await openPage()
+
+  expect(
+    await gesture(
+      page,
+      `
+    start('#pinned')
+    const loose = [fire('#picked', 'dragover'), look('#picked')]
+    fire('#member', 'dragover', transfer, 'upper')
+    return { loose, member: look('#member'), dropped: fire('#member', 'drop', transfer, 'upper') }
+  `,
+    ),
+  ).toEqual({ loose: [false, null], member: 'above', dropped: true })
+
+  expect(await result(page)).toEqual([
+    {
+      project: '/one',
+      place: { anchor: 'member', side: 'Above' },
+      expectedMemberships: [{ thread: 'pinned', group: null }],
+    },
+  ])
 })

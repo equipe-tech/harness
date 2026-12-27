@@ -1,5 +1,7 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
 import type { CellId, InputId, RunId } from '@harness/contracts/ids'
+import { chosenPreviews } from '@harness/contracts/question'
+import type { Question } from '@harness/contracts/question'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Function, Match } from 'effect'
@@ -77,7 +79,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const queued = new Map(sealed.queued)
   const requests = timelineRequests()
   const calls = new Map<string, Call>()
-  const asked = new Map<string, ReadonlyArray<string>>()
+  const asked = new Map<string, ReadonlyArray<Question>>()
   const tools = new Map<string, ToolDraft>()
   const scripts = new Map<CellId, ToolDraft>()
   const cells = new Map<ToolDraft, CellState>()
@@ -316,18 +318,19 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
         tool.status = 'Waiting'
 
-        asked.set(
-          callKey(event),
-          event.questions.map(({ question }) => question),
-        )
+        asked.set(callKey(event), event.questions)
       },
       QuestionAnswered: (event) => {
+        const questions = asked.get(callKey(event)) ?? []
+        const previews = event.reply === undefined ? [] : chosenPreviews(questions, event.reply)
+
         pushEntry(
           {
             _tag: 'Answer',
             sequence: event.sequence,
             inputId: event.inputId,
-            questions: asked.get(callKey(event)) ?? [],
+            questions: questions.map(({ question }) => question),
+            ...(previews.some((chosen) => chosen.length > 0) && { previews }),
             reply: event.reply ?? { _tag: 'Text', text: event.text },
             ...(event.recordedAt !== null && { at: event.recordedAt }),
           },

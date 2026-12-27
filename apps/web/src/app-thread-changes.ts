@@ -12,6 +12,7 @@ import {
   deletingThread,
   pendingThreadChanges,
   sameThreadField,
+  supersedesMove,
   withoutThreadChange,
 } from './workspace/thread-changes.ts'
 import type { ThreadChange } from './workspace/thread-changes.ts'
@@ -32,7 +33,8 @@ const expiredThreadChange = AppDef.update('ExpiredThreadChange', ($, { sequence,
 
   return $.evolve({
     threadChanges: changes.flatMap((change) =>
-      change.sequence <= sequence && sameThreadField(change, expired)
+      (change.sequence <= sequence && sameThreadField(change, expired)) ||
+      supersedesMove(expired, change)
         ? retiredOverlay(change)
         : [change],
     ),
@@ -105,6 +107,11 @@ export const threadChangeSubscriptions = (scope: Scope) => {
   )
 }
 
+type OtherEdit = Extract<ThreadChange['edit'], { _tag: 'Delete' | 'Group' | 'Place' }>
+
+const settlesElsewhere = (edit: ThreadChange['edit']): edit is OtherEdit =>
+  edit._tag === 'Delete' || edit._tag === 'Group' || edit._tag === 'Place'
+
 const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence, error }) => {
   const changes = $.model.threadChanges
   const change = changes.find((entry) => entry.sequence === sequence && entry.sending)
@@ -127,8 +134,7 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
   const threadChanges = withoutThreadChange(changes, change)
 
   if (
-    edit._tag === 'Delete' ||
-    edit._tag === 'Group' ||
+    settlesElsewhere(edit) ||
     deletingThread(changes, id) ||
     threadChanges.some((entry) => entry.sequence > sequence && sameThreadField(entry, change))
   ) {
@@ -152,12 +158,18 @@ const settledThreadChange = AppDef.update('SettledThreadChange', ($, { sequence,
 export const threadChangeUpdates = {
   SettledThreadChange: settledThreadChange,
   ExpiredThreadChange: expiredThreadChange,
-  ReflectedThreadChange: AppDef.update('ReflectedThreadChange', ($, { sequence }) =>
-    $.evolve({
-      threadChanges: (changes) =>
-        changes.flatMap((change) =>
-          change.sequence === sequence ? retiredOverlay(change) : [change],
-        ),
-    }),
-  ),
+  ReflectedThreadChange: AppDef.update('ReflectedThreadChange', ($, { sequence }) => {
+    const changes = $.model.threadChanges
+    const reflected = changes.find((change) => change.sequence === sequence)
+
+    return reflected === undefined
+      ? $.model
+      : $.evolve({
+          threadChanges: changes.flatMap((change) =>
+            change === reflected || supersedesMove(reflected, change)
+              ? retiredOverlay(change)
+              : [change],
+          ),
+        })
+  }),
 }

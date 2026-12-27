@@ -3,9 +3,13 @@ import { Rpc } from 'effect/rpc'
 
 import { WorkspaceError } from './workspace-error.ts'
 
-export const defaultWorkerLimit = 16
+export const defaultWorkerLimit = 64
 
-export const WorkerLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 }))
+export const maxWorkerLimit = 124
+
+export const WorkerLimit = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: maxWorkerLimit }),
+)
 
 export const workerLimitRpcs = [
   Rpc.make('GetWorkerLimit', { success: WorkerLimit, error: WorkspaceError }),

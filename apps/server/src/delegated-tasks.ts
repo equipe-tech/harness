@@ -44,6 +44,8 @@ type TaskExecution = WorkerCancellation & {
 
 type WatchReason = 'Wake' | 'Tick'
 
+const concurrentDeliveries = 32
+
 type Watch = {
   readonly sequence: number
   readonly attempt: object | undefined
@@ -220,7 +222,7 @@ export const makeDelegatedTasks = <E>(
         const deliveries = yield* Effect.forEach(
           pending,
           ({ task, call }) => deliver(id, task, call, attempted),
-          { concurrency: 'unbounded' },
+          { concurrency: concurrentDeliveries },
         )
 
         const settingUp = calls.flatMap((call, index) =>

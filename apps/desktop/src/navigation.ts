@@ -34,7 +34,11 @@ export const destination = (origin: string, text: string) => {
 export const previewFrame = (origin: string, text: string) => {
   const url = URL.parse(text)
 
-  return text === 'about:srcdoc' || (url?.protocol === 'blob:' && url.origin === origin)
+  return (
+    text === 'about:srcdoc' ||
+    text === `${origin}/visual-page` ||
+    (url?.protocol === 'blob:' && url.origin === origin)
+  )
 }
 
 export const serviceAction = (url: string, owned: boolean) => {

@@ -129,6 +129,9 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0122](0122-keep-the-machine-awake-for-background-waits.md) | Keep the machine awake for background waits | Accepted |
 | [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
 | [0124](0124-give-the-user-a-terminal-apart-from-the-agent.md) | Give the user a terminal apart from the agent | Accepted |
+| [0125](0125-place-threads-by-dragging-them.md) | Place threads by dragging them | Accepted |
+| [0126](0126-show-previews-in-questions-and-figures-in-replies.md) | Show previews in questions and figures in replies | Accepted |
+| [0127](0127-reserve-github-quota-for-the-user.md) | Reserve GitHub quota for the user | Accepted |
 | [0128](0128-index-usage-from-histories-in-a-separate-file.md) | Index usage from histories in a separate file | Accepted |
 
 ## When to write an ADR

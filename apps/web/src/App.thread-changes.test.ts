@@ -178,14 +178,14 @@ test('lists the latest of two pending unpins first', () => {
   const view = story()
     .loaded('workspace', { threads: [{ ...first, pinnedAt: 50 }, pinned], preview: false })
     .send(AppMessage.PickedThreadAction({ id, action: 'Unpin' }))
-    .send(AppMessage.PickedThreadAction({ id: pinned.id, action: 'Unpin' }))
     .keepPending(PinThread)
+    .send(AppMessage.PickedThreadAction({ id: pinned.id, action: 'Unpin' }))
     .keepPending(PinThread)
 
   expect(titles(view)).toEqual(['Release', 'Design'])
 })
 
-test('queues only writes to the same thread and field while showing the latest intent', () => {
+test('queues renames of one thread and settles overlapping pins in order while showing the latest intent', () => {
   const view = rename(story(), 'Earlier').keepPending(RenameThread)
 
   rename(view, 'Latest').keepPending(RenameThread)
@@ -206,7 +206,7 @@ test('queues only writes to the same thread and field while showing the latest i
     'running',
     'queued',
     'running',
-    'queued',
+    'running',
     'running',
     'running',
   ])

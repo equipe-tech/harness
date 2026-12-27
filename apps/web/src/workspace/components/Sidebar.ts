@@ -1,5 +1,5 @@
 import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Clock, Effect, Schedule, Stream } from 'effect'
+import { Array as Arr, Clock, Effect, Schedule, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
@@ -28,6 +28,7 @@ import {
 import { selectableThread } from '../sidebar-selection.ts'
 import { isListView } from '../sidebar-views.ts'
 import type { SidebarShelf, SidebarView } from '../sidebar-views.ts'
+import { neighborSides } from '../thread-placement.ts'
 import { groupHeading } from './GroupHeading.ts'
 import { inboxQueue } from './Inbox.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
@@ -175,7 +176,9 @@ const dragProjects = (groups: Sections, rename: InlineRename | null) => {
   const targets = new Set<string>()
 
   for (const section of groups) {
-    if (section.groupId !== null && section.members.some(selectableThread)) {
+    const targetsNeeded = section.groupId === null ? 2 : 1
+
+    if (Arr.countBy(section.members, selectableThread) >= targetsNeeded) {
       targets.add(section.project)
     }
   }
@@ -400,7 +403,7 @@ export const sidebar = <M, R, U>(
   state: SidebarState,
   actions: Actions<M>,
   usage: View.Content<M, R>,
-  update: View.Content<M, U> | false,
+  update: View.Input<M, U>,
   controls?: SidebarControls<M>,
 ) => {
   const lists = sidebarLists(shown, state.archives)
@@ -414,7 +417,18 @@ export const sidebar = <M, R, U>(
 
   const views = {
     Threads: () =>
-      projects(h, groups, { ...state, completed, dragProjects: draggable }, actions, lists),
+      projects(
+        h,
+        groups,
+        {
+          ...state,
+          completed,
+          dragProjects: draggable,
+          neighbors: (thread) => neighborSides(groups, thread),
+        },
+        actions,
+        lists,
+      ),
     Activity: () =>
       activity(
         h,

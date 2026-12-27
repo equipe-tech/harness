@@ -24,7 +24,7 @@ export type PullRequestActions<M> = {
   readonly retried: M
   readonly toggledOthers: M
   readonly focusedOther: (key: string) => M
-  readonly openedConnections: M
+  readonly openedGitHub: M
 }
 
 export type PullRequestView = {

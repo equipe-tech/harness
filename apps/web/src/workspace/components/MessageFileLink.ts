@@ -34,7 +34,10 @@ const MessageFileDialogMessage = UiSchema.TaggedEnum({
   RequestedOpen: {},
   RequestedClose: {},
   ClickedRetry: {},
+  Settled: {},
 })
+
+const MessageFileDialogEvents = UiSchema.TaggedEnum({ Closed: {} })
 
 type H = Html.H<typeof MessageFileDialogMessage.Type>
 
@@ -119,10 +122,14 @@ const closeButton = buttonClass({ variant: 'ghost', iconOnly: true })
 
 const MessageFileDialog = Html.component({
   name: 'MessageFileDialog',
-  props: MessageFileLinkProps,
+  props: Schema.Struct({
+    ...MessageFileLinkProps.fields,
+    opened: Schema.optionalKey(Schema.Literal(true)),
+  }),
   slots: ['label'],
   model: Schema.Struct({ open: Schema.Boolean, attempt: Schema.Natural }),
   message: MessageFileDialogMessage,
+  events: MessageFileDialogEvents,
   restore: false,
   queries: {
     thumbnail: {
@@ -141,11 +148,12 @@ const MessageFileDialog = Html.component({
     },
   },
 }).make({
-  init: () => ({ open: false, attempt: 0 }),
+  init: ({ props: { opened } }) => ({ open: opened === true, attempt: opened ? 1 : 0 }),
   update: {
     RequestedOpen: ($) => $.evolve({ open: true, attempt: $.model.attempt + 1 }),
     RequestedClose: ($) => $.evolve({ open: false }),
     ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
+    Settled: ($) => ($.model.open ? $.model : $.emit(MessageFileDialogEvents.Closed())),
   },
   view: (h, { open, attempt }) => {
     const {
@@ -162,21 +170,22 @@ const MessageFileDialog = Html.component({
       onEmit: {
         RequestedOpen: () => MessageFileDialogMessage.RequestedOpen(),
         RequestedClose: () => MessageFileDialogMessage.RequestedClose(),
-        Settled: () => undefined,
+        Settled: () => MessageFileDialogMessage.Settled(),
       },
       view: (dialog) =>
         h.span.class('dialog-host').children(
-          dialog
-            .trigger(
-              h.button
-                .class('message-link message-file-link')
-                .attrs({ title, ...draggedReference({ _tag: 'File', path: props.path }) }),
-            )
-            .children(
-              props.image && inlineImage(h, props, thumbnail),
-              icon(h, 'file'),
-              h.slots.label,
-            ),
+          !props.opened &&
+            dialog
+              .trigger(
+                h.button
+                  .class('message-link message-file-link')
+                  .attrs({ title, ...draggedReference({ _tag: 'File', path: props.path }) }),
+              )
+              .children(
+                props.image && inlineImage(h, props, thumbnail),
+                icon(h, 'file'),
+                h.slots.label,
+              ),
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.class('dialog-backdrop')),
             dialog.viewport(h.div.class('dialog-viewport message-file-viewport')).children(
@@ -234,10 +243,10 @@ export const MessageFileLinkNoDeps = Html.component({
   },
 })
 
+const fileLayer = Layer.mergeAll(GetMessageFile.layer, RevealMessageFile.layer, CopyText.layer)
+
 export const MessageFileLink = MessageFileLinkNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(GetMessageFile.layer, RevealMessageFile.layer, CopyText.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
-  ),
+  Component.provide(fileLayer.pipe(Layer.provide(WorkspaceClient.layer))),
 )
+
+export const MessageFileViewer = MessageFileDialog.pipe(Component.provide(fileLayer))

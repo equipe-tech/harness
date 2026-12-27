@@ -149,6 +149,10 @@ test('says why GitHub is not read and since when', () => {
     'Rate limited until 14:02.',
   )
 
+  expect(holdText({ reason: 'RateLimited', until: at, reserved: true }, undefined, time)).toContain(
+    'Automatic updates are paused until',
+  )
+
   expect(holdText({ reason: 'Offline', until: null }, at, time)).toBe(
     'GitHub is unreachable. Showing the last state from 14:02.',
   )

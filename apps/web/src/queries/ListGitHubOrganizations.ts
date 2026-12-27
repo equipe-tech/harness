@@ -3,7 +3,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 import { Query } from 'effect/ui'
 
-import { ConnectionsTag } from '../settings/github-connection.ts'
+import { GitHubTag } from '../settings/github-connection.ts'
 import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizations>()(
@@ -14,7 +14,7 @@ export class ListGitHubOrganizations extends Query.Service<ListGitHubOrganizatio
     error: WorkspaceError,
     staleTime: '5 minutes',
     idleTimeToLive: '15 minutes',
-    tags: [ConnectionsTag],
+    tags: [GitHubTag],
   },
 ) {
   static readonly layer = this.toLayer(workspaceCall((client) => client.ListGitHubOrganizations))

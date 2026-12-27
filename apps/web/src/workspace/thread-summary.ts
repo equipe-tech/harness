@@ -79,4 +79,9 @@ export const latestFirst = (threads: ReadonlyArray<ThreadSummary>) =>
   threads.toSorted((left, right) => (right.position ?? 0) - (left.position ?? 0))
 
 export const pinnedFirst = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.toSorted((left, right) => (right.pinnedAt ?? -1) - (left.pinnedAt ?? -1))
+  threads.some(({ pinnedAt }) => pinnedAt !== undefined)
+    ? [
+        ...threads.filter(({ pinnedAt }) => pinnedAt !== undefined),
+        ...threads.filter(({ pinnedAt }) => pinnedAt === undefined),
+      ]
+    : threads

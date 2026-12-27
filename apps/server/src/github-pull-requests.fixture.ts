@@ -19,6 +19,10 @@ const kindOf = (args: ReadonlyArray<string>, input: string) => {
     return { kind: 'auth', path: args[1] ?? '' }
   }
 
+  if (args[1] === 'user') {
+    return { kind: 'user', path: 'user' }
+  }
+
   const methodAt = args.indexOf('--method')
 
   if (methodAt !== -1) {
@@ -188,6 +192,7 @@ const evaluate = (state: World, input: string, previous: number) => {
   const { errors, aliases } = resolve(drifted(state, found, previous), request)
 
   const data = {
+    viewer: { login: 'ana' },
     rateLimit: { resetAt: '2999-01-01T00:00:00Z' },
     repository: aliases.reduce(
       (fields, { alias, value }) => Object.assign(fields, { [alias]: value }),
