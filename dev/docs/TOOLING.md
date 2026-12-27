@@ -80,7 +80,7 @@ Each `--ref` is a commit, or `worktree` for the files as they are now, including
 
 | What | File |
 | --- | --- |
-| Base prompt | [`project-prompt.ts`](../../packages/thread-runtime/src/project-prompt.ts) |
+| Base prompt | [`base-prompt.ts`](../../packages/thread-runtime/src/base-prompt.ts) |
 | Worker brief | [`worker-role.ts`](../../packages/agent-loop/src/worker-role.ts) |
 | `exec` and `wait` | [`code-mode-declarations.ts`](../../packages/agent-loop/src/code-mode-declarations.ts) and [`code-mode-tools.ts`](../../packages/agent-loop/src/code-mode-tools.ts) |
 | Commands and patches | [`packages/tools/src`](../../packages/tools/src) |

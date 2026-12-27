@@ -19,6 +19,9 @@ const prompt = (cwd: string, home: string) =>
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+const instructionSections = (text: string) =>
+  text.slice(text.indexOf('This thread started on ')).split('\n\n').slice(1)
+
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'harness-project-prompt-'))
 
@@ -48,7 +51,7 @@ afterAll(async () => {
 test('puts the personal instructions before the project instructions', async () => {
   const text = await prompt(join(root, 'project', 'packages', 'app'), join(root, 'home'))
 
-  expect(text.split('\n\n').slice(1)).toEqual([
+  expect(instructionSections(text)).toEqual([
     '# ~/.agents/AGENTS.md',
     'Personal rule',
     '# AGENTS.md',
@@ -61,7 +64,7 @@ test('puts the personal instructions before the project instructions', async () 
 test('reads each project file once through a symlinked working directory', async () => {
   const text = await prompt(join(root, 'linked-app'), join(root, 'empty'))
 
-  expect(text.split('\n\n').slice(1)).toEqual([
+  expect(instructionSections(text)).toEqual([
     '# AGENTS.md',
     'Root rule',
     '# packages/app/AGENTS.md',
