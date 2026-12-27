@@ -223,7 +223,7 @@ export const pullRequestAction = (scope: ActionScope): PullRequestAction => {
   return active === undefined ? { _tag: 'None' } : remoteAction(active, scope.repository)
 }
 
-export const secondaryActions = (scope: ActionScope): ReadonlyArray<PullRequestAction> => {
+const secondaryActions = (scope: ActionScope): ReadonlyArray<PullRequestAction> => {
   const { primary } = scope
   const main = pullRequestAction(scope)
 
@@ -240,6 +240,28 @@ export const secondaryActions = (scope: ActionScope): ReadonlyArray<PullRequestA
     (action) =>
       action._tag !== main._tag ||
       (action._tag === 'Agent' && main._tag === 'Agent' && action.action !== main.action),
+  )
+}
+
+export const fixAction = ({ primary, merging }: ActionScope) =>
+  !merging && primary?.current === true && activePullRequest(primary.pullRequest)
+    ? [...agentRepairs(primary), ...branchUpdate(primary)][0]
+    : undefined
+
+const menuTags: ReadonlySet<PullRequestAction['_tag']> = new Set([
+  'Agent',
+  'Archive',
+  'Elsewhere',
+  'Merge',
+  'Ready',
+])
+
+export const menuActions = (scope: ActionScope): ReadonlyArray<PullRequestAction> => {
+  const fix = fixAction(scope)
+
+  return [pullRequestAction(scope), ...secondaryActions(scope)].filter(
+    (action) =>
+      menuTags.has(action._tag) && (action._tag !== 'Agent' || action.action !== fix?.action),
   )
 }
 

@@ -60,9 +60,7 @@ export const stackPopover = <M>(h: Html.H<M>, view: PageView, actions: PageActio
                 ),
               stackList(h, view.linked, stack, actions.base),
               summary.step !== undefined &&
-                h.div
-                  .class('stack-actions')
-                  .children(stepControl(h, view, summary.step, 'xs', actions)),
+                h.div.class('stack-actions').children(stepControl(h, view, summary.step, actions)),
             ),
           ),
         ),

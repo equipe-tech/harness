@@ -1,10 +1,10 @@
-import type { PullRequest } from '@harness/contracts/pull-request'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { gitHubMark, icon } from '#components/Icon'
 
+import type { stateMark } from '../pull-request-label.ts'
 import { PullsTab } from '../pull-request-page-fields.ts'
 import type { PullRequestView, WorkerPanel } from '../worker-panel.ts'
 import { showsPullRequest } from '../worker-panel.ts'
@@ -14,7 +14,7 @@ import { pullRequestState } from './PullRequestMark.ts'
 export type PullRequestTabs<M, R = never> = {
   readonly count: number
   readonly number: number | undefined
-  readonly state: PullRequest['state'] | undefined
+  readonly mark: ReturnType<typeof stateMark> | undefined
   readonly changes: { readonly additions: number; readonly deletions: number } | null
   readonly opened: (view: typeof PullRequestView.Type) => M
   readonly bar:
@@ -34,10 +34,10 @@ export const panelTab = <M>(h: Html.H<M>, pressed: boolean, open: M) =>
     .attrs({ type: 'button', 'aria-pressed': `${pressed}` })
     .on('click', open)
 
-const pullsLabel = <M, R>(h: Html.H<M>, { count, state }: PullRequestTabs<M, R>) =>
+const pullsLabel = <M, R>(h: Html.H<M>, { count, mark }: PullRequestTabs<M, R>) =>
   count > 1
     ? [icon(h, 'pullRequest'), 'Pulls', h.span.class('pull-request-count').children(String(count))]
-    : [state === undefined ? icon(h, 'pullRequest') : pullRequestState(h, state), 'Pulls']
+    : [mark === undefined ? icon(h, 'pullRequest') : pullRequestState(h, mark), 'Pulls']
 
 const changedLines = <M, R>(h: Html.H<M>, { changes }: PullRequestTabs<M, R>) =>
   changes !== null && [

@@ -22,6 +22,27 @@ const actionIcons: Partial<Record<AgentAction | PullRequestAction['_tag'], IconN
   Merge: 'pullRequestMerged',
   Update: 'branch',
   Elsewhere: 'newChat',
+  Archive: 'archive',
+  Push: 'outgoing',
+}
+
+const isPending = (
+  view: PullRequestView,
+  linked: LinkedPullRequest,
+  key: string,
+  action: PullRequestAction,
+) => {
+  switch (action._tag) {
+    case 'Agent':
+      return view.asking(action.action, linked)
+    case 'Archive':
+      return view.archiving
+    case 'Ready':
+    case 'Merge':
+      return isBusy(requestFor(view, key, action._tag)?.status)
+    default:
+      return false
+  }
 }
 
 export const menuChoices = <M>(
@@ -44,8 +65,7 @@ export const menuChoices = <M>(
         label: actionLabel(action),
         icon: actionIcons[action._tag === 'Agent' ? action.action : action._tag] ?? 'pullRequest',
         message,
-        disabled:
-          message === undefined || (action._tag === 'Agent' && view.asking(action.action, linked)),
+        disabled: message === undefined || isPending(view, linked, key, action),
       }
     }),
     {

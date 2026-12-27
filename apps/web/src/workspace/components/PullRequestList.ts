@@ -83,7 +83,7 @@ export const pullRequestList = <M>(
                 ),
               ),
           ),
-      offersLink(view, environment) && linkForm(h, view, true, actions),
+      offersLink(view, environment) && linkForm(h, view, actions),
       h.p
         .key('notice')
         .class('environment-note')

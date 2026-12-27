@@ -19,11 +19,34 @@ export const stateNames: Record<State, string> = {
   Closed: 'Closed',
 }
 
-export const stateIcons: Record<State, IconName> = {
+const stateIcons: Record<State, IconName> = {
   Draft: 'pullRequestDraft',
   Open: 'pullRequest',
   Merged: 'pullRequestMerged',
   Closed: 'pullRequestClosed',
+}
+
+type StateMark = {
+  readonly icon: IconName
+  readonly tone: Tone
+  readonly text: string
+}
+
+const stateTones: Record<State, Tone> = {
+  Draft: 'Quiet',
+  Open: 'Ready',
+  Merged: 'Merged',
+  Closed: 'Failed',
+}
+
+export const stateMark = (state: State, { kind }: PullRequestStatus): StateMark => {
+  const queued = state === 'Open' && kind === 'Queued'
+
+  return {
+    icon: stateIcons[state],
+    tone: queued ? 'Waiting' : stateTones[state],
+    text: queued ? 'Queued' : stateNames[state],
+  }
 }
 
 type StatusLook = {
@@ -54,6 +77,26 @@ const looks: Record<PullRequestStatus['kind'], StatusLook> = {
   BlockedByRules: quiet('Quiet', 'Blocked by repository rules'),
   CheckingMerge: quiet('Quiet', 'Checking mergeability'),
   Ready: quiet('Ready', 'Ready'),
+}
+
+export const statusIcons: Record<PullRequestStatus['kind'], IconName> = {
+  Merged: stateIcons.Merged,
+  Closed: stateIcons.Closed,
+  Conflict: 'alert',
+  ChecksFailing: 'remove',
+  ChecksCancelled: 'remove',
+  ApprovalNeeded: 'alert',
+  ChangesRequested: 'alert',
+  Unresolved: 'thought',
+  Draft: stateIcons.Draft,
+  BlockedBelow: 'stack',
+  Queued: stateIcons.Open,
+  Behind: 'branch',
+  ChecksRunning: 'issueOpen',
+  ReviewRequired: 'alert',
+  BlockedByRules: 'lock',
+  CheckingMerge: 'circle',
+  Ready: 'circleCheck',
 }
 
 const countedTexts: Partial<Record<PullRequestStatus['kind'], (count: number) => string>> = {
