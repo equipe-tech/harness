@@ -192,6 +192,7 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     : 0
 
   const byThread = Map.groupBy(pending, (change) => change.id)
+  const raised: Array<ThreadSummary> = []
   const threads: Array<ThreadSummary> = []
 
   for (const row of workspace.threads) {
@@ -200,9 +201,11 @@ export const changedWorkspace = (workspace: Workspace, changes: Changes): Worksp
     if (edits === undefined) {
       threads.push(row)
     } else if (!deletingThread(edits, row.id)) {
-      threads.push(edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row))
+      const list = edits.some(({ edit }) => edit._tag === 'Unpin') ? raised : threads
+
+      list.push(edits.reduce((thread, edit) => changedRow(thread, edit, latestPin), row))
     }
   }
 
-  return { ...workspace, threads }
+  return { ...workspace, threads: raised.length > 0 ? [...raised, ...threads] : threads }
 }

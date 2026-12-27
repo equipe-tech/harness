@@ -96,6 +96,14 @@ const restored = (thread: ThreadSummary) => {
   return row
 }
 
+const addLive = (live: Array<ThreadSummary>, row: ThreadSummary, returning: boolean) => {
+  if (returning) {
+    live.unshift(row)
+  } else {
+    live.push(row)
+  }
+}
+
 export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState['archives']) => {
   const live: Array<ThreadSummary> = []
   const completed: Array<ThreadSummary> = []
@@ -122,7 +130,7 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
     } else if (row.lifecycle?.state === 'Snoozed') {
       snoozed.push(row)
     } else {
-      live.push(row)
+      addLive(live, row, row !== thread)
     }
   }
 
@@ -230,7 +238,13 @@ export const projectGroups = (
   const sections: Array<Section> = []
   const hidden = new Set(collapsed)
 
-  for (const [project, members] of Map.groupBy(threads, (thread) => thread.project)) {
+  const projects = [...Map.groupBy(threads, (thread) => thread.project)]
+
+  if (!preview) {
+    projects.sort(([left], [right]) => Order.String(left, right))
+  }
+
+  for (const [project, members] of projects) {
     const closed = hidden.has(project) !== (preview && project === 'atlas-api')
     const ordered = closed ? [] : pinnedFirst(members)
     const groups = Map.groupBy(ordered, (thread) => thread.group?.id)

@@ -127,6 +127,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0119](0119-watch-a-pull-request-through-its-record.md) | Watch a pull request through its record | Accepted |
 | [0121](0121-flush-drafts-before-desktop-teardown.md) | Flush drafts before desktop teardown | Accepted |
 | [0122](0122-keep-the-machine-awake-for-background-waits.md) | Keep the machine awake for background waits | Accepted |
+| [0123](0123-order-threads-by-a-saved-position.md) | Order threads by a saved position | Accepted |
 
 ## When to write an ADR
 

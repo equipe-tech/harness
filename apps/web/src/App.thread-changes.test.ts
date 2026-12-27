@@ -165,6 +165,15 @@ test('uses the newest pending pin and accepts a repin when the unpin snapshot be
   expect(titles(view)).toEqual(['Design', 'Release'])
 })
 
+test('moves an unpinned thread to the top before the server confirms its position', () => {
+  const view = story()
+    .loaded('workspace', { threads: [first, pinned], preview: false })
+    .send(AppMessage.PickedThreadAction({ id: pinned.id, action: 'Unpin' }))
+    .keepPending(PinThread)
+
+  expect(titles(view)).toEqual(['Release', 'Design'])
+})
+
 test('queues only writes to the same thread and field while showing the latest intent', () => {
   const view = rename(story(), 'Earlier').keepPending(RenameThread)
 

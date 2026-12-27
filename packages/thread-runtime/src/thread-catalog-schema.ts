@@ -9,6 +9,7 @@ import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
 import { healGroups } from './thread-groups.ts'
+import { migrateThreadPositions } from './thread-positions.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
 
@@ -33,7 +34,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('read_only', 'archived_checkout')) = 2
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
-        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at')) = 4
+        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at', 'position')) = 5
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND name IN ('place_new_thread', 'raise_thread')) = 2
         AND (NOT EXISTS (${eventHistory(sql)}) OR (SELECT COUNT(*) FROM sqlite_schema
           WHERE type = 'trigger' AND name IN ('touch_thread_lifecycle', 'wake_thread_lifecycle')) = 2)
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('coordination_settings', 'coordination_recipients', 'coordination_starts')) = 3
@@ -105,6 +107,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           }
 
           yield* migrateInboxColumns(sql, named)
+
+          yield* migrateThreadPositions(sql, named('position'))
 
           if (!named('read_only')) {
             yield* sql`ALTER TABLE threads ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`

@@ -78,7 +78,7 @@ const threadQueries = (
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
     t.read_sequence AS readSequence, t.coordinator, t.archived_at AS archivedAt,
     t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
-    ${columns.waits} AS waits
+    ${columns.position} AS position, ${columns.waits} AS waits
   `
 
   const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
