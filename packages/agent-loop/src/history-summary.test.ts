@@ -120,7 +120,7 @@ test('clips a long request before its worker note so the note and the closing te
     {
       category: 'Request',
       source: 1,
-      text: `${'a'.repeat(529)}\n[excerpt omitted]\n${'b'.repeat(332)} Keep the old tests.\n\n["@Quote" is your worker worker-1. Call message_worker with this ID to reach it.]`,
+      text: `${'a'.repeat(479)}\n[excerpt omitted]\n${'b'.repeat(299)} Keep the old tests.\n\n["@Quote" is your worker worker-1. Call message_worker with this ID to reach it.]`,
     },
   ])
 })
@@ -273,3 +273,39 @@ test('explicit decisions, their reasons and the newest correction survive low-va
   expect(result.summary).not.toContain('Check file 0 ')
   expect(result.dropped).toBe(8)
 })
+
+test.each([100, 1000])(
+  'keeps a request with %i mentions and only complete notes in its excerpt',
+  (count) => {
+    const history = sequenced([
+      {
+        _tag: 'InputQueued',
+        inputId,
+        text: '@A '.repeat(count) + 'Keep the deadline.',
+        attachments: [],
+        delivery: 'Interrupt',
+        mentions: Array.from({ length: count }, (_, i) => ({
+          start: i * 3,
+          end: i * 3 + 2,
+          target: { _tag: 'Group' as const, group: 'team-' + i },
+        })),
+      },
+      { _tag: 'InputAccepted', inputId, runId },
+    ])
+
+    const { excerpts, summary } = compileSummary({
+      ...summarized,
+      events: history,
+      from: 1,
+      until: 3,
+      budget: 2000,
+    })
+
+    const excerpt = excerpts[0]?.text ?? ''
+
+    expect(excerpt.length).toBeLessThanOrEqual(900)
+    expect(summary).toContain('Keep the deadline.')
+    expect(excerpt).toContain('["@A" is [[group:team-0]].]\n\n["@A" is [[group:team-1]].]')
+    expect(excerpt).toEndWith(']].]')
+  },
+)

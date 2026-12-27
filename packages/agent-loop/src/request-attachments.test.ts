@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Option, Result } from 'effect'
 
 import { imageAttachment } from './attachment.fixture.ts'
 import { estimateContext } from './history-compaction.ts'
+import { appendHistory, followHistory } from './history-lineage.ts'
 import { compileSummary } from './history-summary.ts'
 import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
@@ -217,4 +218,145 @@ test('retains fresh image names but no recursive text when a cell also calls rec
   expect(summary).toContain('Image: "calibration.png"')
   expect(recalled).not.toContain('secret-')
   expect(summary).not.toContain('secret-')
+})
+
+test('keeps escaped identities in history and explains the limited access in requests', () => {
+  const runId = RunId.make('run')
+  const inputId = InputId.make('input')
+  const text = '@A"]] @B[['
+
+  const events = sequenced([
+    {
+      _tag: 'InputQueued',
+      inputId,
+      text,
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [
+        { start: 0, end: 5, target: { _tag: 'Thread', thread: ThreadId.make('a"]]/b') } },
+        { start: 6, end: 10, target: { _tag: 'Group', group: 'team%/]]' } },
+      ],
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+  ])
+
+  const context = modelContext(events)
+
+  const projected = contextMessages(projectRequestInput(context, { imageInput: false }))
+
+  const history =
+    text +
+    '\n\n' +
+    String.raw`["@A\"\u005d\u005d" is [[thread:a%22%5D%5D%2Fb]].]` +
+    '\n\n' +
+    String.raw`["@B\u005b\u005b" is [[group:team%25%2F%5D%5D]].]`
+
+  expect(projected).toMatchObject([
+    { text: expect.stringContaining('tools.recall({sessions:{group:"ID"}})') },
+  ])
+
+  expect(projected).toMatchObject([
+    { text: expect.stringContaining('tools.recall({log:{thread:"ID",search:"words"}})') },
+  ])
+
+  expect(projected).toMatchObject([{ text: expect.stringContaining(history) }])
+  expect(Result.getOrThrow(recallEvents(events, { sequence: 1 }))).toContain(history)
+
+  expect(
+    compileSummary({
+      events,
+      from: 1,
+      until: 3,
+      stored: { excerpts: [], dropped: 0 },
+      budget: 2000,
+      fileOperations: () => [],
+    }).excerpts,
+  ).toMatchObject([{ text: history }])
+})
+
+test('treats a written group as a reference only outside a mention label', () => {
+  const runId = RunId.make('run')
+  const text = '@[[group:hidden]]'
+
+  const message = (suffix: string) => ({
+    _tag: 'Message' as const,
+    sequence: 1,
+    runId,
+    message: {
+      _tag: 'UserMessage' as const,
+      text: text + suffix,
+      attachments: [],
+      mentions: [
+        { start: 0, end: 17, target: { _tag: 'File' as const, path: '[[group:hidden]]' } },
+      ],
+    },
+  })
+
+  const context = {
+    summary: Option.none(),
+    held: [],
+    tail: [message(''), message(' [[group:team]]')],
+  }
+
+  expect(contextMessages(projectRequestInput(context, { imageInput: false }))).toMatchObject([
+    { text },
+    { text: expect.stringContaining('tools.recall({sessions:{group:"ID"}})') },
+  ])
+})
+
+test('counts a referenced prefix the same way in the sent request and the next measured estimate', () => {
+  const runId = RunId.make('run')
+  const inputId = InputId.make('input')
+  const next = InputId.make('next')
+  const model = { id: 'model', imageInput: false, contextWindow: 1000 } as const
+
+  const events = sequenced([
+    {
+      _tag: 'InputQueued',
+      inputId,
+      text: '[[group:team]]',
+      mentions: [],
+      attachments: [],
+      delivery: 'Interrupt',
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    {
+      _tag: 'ResponseEnded',
+      runId,
+      responseId: ResponseId.make('answer'),
+      model: 'model',
+      usage: { input: 75, cacheRead: 0, cacheWrite: 0, output: 0 },
+      promptCharacters: 2,
+    },
+    { _tag: 'RunEnded', runId },
+    {
+      _tag: 'InputQueued',
+      inputId: next,
+      text: 'Next',
+      mentions: [],
+      attachments: [],
+      delivery: 'Interrupt',
+    },
+    { _tag: 'InputAccepted', inputId: next, runId: RunId.make('later') },
+  ])
+
+  const first = events.slice(0, 2)
+
+  followHistory(undefined, first)
+
+  const sent = contextMessages(projectRequestInput(modelContext(first), model))
+  const appended = appendHistory(first, events.slice(2))
+  const request = { model, systemPrompt: '', tools: [] }
+  const measured = estimateContext({ ...request, events: appended })
+
+  expect(sent).toMatchObject([
+    { text: expect.stringContaining('Later runs need a new reference.') },
+  ])
+
+  expect(contextMessages(projectRequestInput(modelContext(appended), model)).slice(0, 1)).toEqual([
+    ...sent,
+  ])
+
+  expect(estimateContext({ ...request, events: first }).tokens).toBe(72)
+  expect(measured).toEqual({ tokens: 85, charactersPerToken: 3.888 })
 })

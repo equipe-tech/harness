@@ -54,7 +54,9 @@ export type { SavedRow }
 
 export { collectLog } from './thread-log.ts'
 
-export { readSavedLog, referencesInRun } from './saved-thread-log.ts'
+export { referencesInRun } from './run-references.ts'
+
+export { readSavedLog } from './saved-thread-log.ts'
 
 export type { LogAccess } from './log-access.ts'
 

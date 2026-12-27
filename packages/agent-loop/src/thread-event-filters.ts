@@ -21,6 +21,13 @@ export const lifecycleEvent = (
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') IN (${sql.literal(lifecycleTagList)}) ELSE 1 END
 `
 
+export const acceptedEvent = (
+  sql: SqlClient.SqlClient,
+  payload: Statement.Fragment = sql`payload`,
+) => sql`
+  CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') = 'InputAccepted' END
+`
+
 export const receiptEvent = (
   sql: SqlClient.SqlClient,
   payload: Statement.Fragment = sql`payload`,

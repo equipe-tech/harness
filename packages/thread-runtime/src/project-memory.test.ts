@@ -180,7 +180,17 @@ test('shared history stays in the active project, with separate user, tool and w
 
     expect(yield* lookup(related)).toMatchObject({ events: [] })
     expect(yield* denied(openInvoice)).toBe('Event 5 has no text to recall.')
-    expect(yield* denied({ log: { thread: sourceId, source: 'assistant' } })).toBe(inaccessible)
+
+    expect(yield* denied({ log: { thread: sourceId, source: 'assistant' } })).toBe(
+      'Only user messages are shared for this thread.',
+    )
+
+    expect(yield* denied({ log: { thread: sourceId, source: 'tool' } })).toBe(
+      'Only user messages are shared for this thread.',
+    )
+
+    expect(yield* denied({ log: { thread: other, source: 'tool' } })).toBe(inaccessible)
+    expect(yield* denied({ log: { thread: 'missing', source: 'assistant' } })).toBe(inaccessible)
 
     yield* configure(full)
 
