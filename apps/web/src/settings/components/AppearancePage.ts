@@ -22,9 +22,10 @@ import {
   ditherLevels,
 } from '../background.ts'
 import type { Background } from '../background.ts'
-import { ChatWidth, Preferences, WorkDisplay } from '../preferences.ts'
+import { ChatWidth, ComposerStyle, Preferences, WorkDisplay } from '../preferences.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
 import { rangeRow } from './RangeRow.ts'
+import { segments } from './Segments.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
 import { ThemeGallery } from './ThemeGallery.ts'
@@ -69,6 +70,7 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
   ChangedAppearance: { preferences: Preferences },
   ChangedWidthMenu: { open: Schema.Boolean },
   PickedChatWidth: { chatWidth: ChatWidth },
+  PickedComposerStyle: { composerStyle: ComposerStyle },
   ChangedWorkDisplayMenu: { open: Schema.Boolean },
   PickedWorkDisplay: { workDisplay: WorkDisplay },
   ChoseImage: { files: Files },
@@ -99,6 +101,13 @@ const AppearancePageModel = Schema.Struct({
 
 type AppearancePageMessage = typeof AppearancePageMessage.Type
 
+const composerStyles = segments(
+  ComposerStyle,
+  'Composer style',
+  (composerStyle): AppearancePageMessage =>
+    AppearancePageMessage.PickedComposerStyle({ composerStyle }),
+)
+
 type H = Html.H<AppearancePageMessage>
 
 const failureText: Record<BackgroundImageFailure, string> = {
@@ -119,6 +128,7 @@ const previewComposer = (h: H) =>
           h.span.class('backdrop-preview-placeholder').children('Ask anything'),
           h.span.class('backdrop-preview-send').children(icon(h, 'send')),
         ),
+      h.div.class('backdrop-preview-tray'),
     )
 
 const previewRow = (h: H, background: Background, image: Blob) =>
@@ -215,6 +225,12 @@ export const AppearancePageNoDeps = Html.component({
           preferences: { ...$.props.preferences, chatWidth },
         }),
       ),
+    PickedComposerStyle: ($, { composerStyle }) =>
+      $.emit(
+        AppearancePageEvents.RequestedPreferences({
+          preferences: { ...$.props.preferences, composerStyle },
+        }),
+      ),
     ChangedWorkDisplayMenu: ($, { open }) => $.evolve({ workDisplayMenu: open }),
     PickedWorkDisplay: ($, { workDisplay }) =>
       $.evolve({ workDisplayMenu: false }).emit(
@@ -307,6 +323,12 @@ export const AppearancePageNoDeps = Html.component({
             picked: (chatWidth) => AppearancePageMessage.PickedChatWidth({ chatWidth }),
             changedOpen: (open) => AppearancePageMessage.ChangedWidthMenu({ open }),
           }),
+          h.div
+            .class('settings-row')
+            .children(
+              h.span.class('settings-row-title').children('Composer style'),
+              composerStyles(h, preferences.composerStyle),
+            ),
         ),
         workDisplaySection(h, preferences.workDisplay, model.workDisplayMenu, {
           picked: (workDisplay) => AppearancePageMessage.PickedWorkDisplay({ workDisplay }),

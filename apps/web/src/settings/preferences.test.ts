@@ -238,6 +238,7 @@ test('preserves older browser preferences and fills in missing settings', async 
     reduceMotion: 'System',
     colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
     chatWidth: 'Default',
+    composerStyle: 'Rounded',
     inAppNotifications: false,
     systemNotifications: true,
     attentionOnly: false,

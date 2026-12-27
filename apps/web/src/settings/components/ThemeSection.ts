@@ -79,7 +79,7 @@ const accentRow = <M>(h: Html.H<M>, preferences: Preferences, picked: (accent: A
   }
 
   return h.div.class('settings-row').children(
-    rowText(h, 'Accent color', 'Text selection, focus rings and search results'),
+    rowText(h, 'Accent color', 'Send, buttons, switches and text selection'),
     Accents(h, {
       props: { value: accent, items },
       onEmit: { Picked: ({ value }) => picked(value) },
