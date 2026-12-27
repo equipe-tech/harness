@@ -35,7 +35,6 @@ Read only the documents that the task needs.
 ## Repository skills
 
 - Use `testing` to choose test layers and write deterministic regression proof.
-- Use `ci-watcher` to monitor branch CI results.
 - Use `fix-ci` to diagnose and fix failed checks when requested.
 
 Skills live in `.agents/skills`. `.claude/skills` points to the same source.

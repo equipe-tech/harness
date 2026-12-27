@@ -1,28 +1,17 @@
 ---
 name: fix-ci
-description: Find failing PR checks, inspect their logs, and apply focused fixes until CI is green. Use when a branch or PR has failing CI and the user says "fix CI", "checks are red", "get this green", or "why is the build failing". Pairs with ci-watcher, which only watches and reports.
+description: Diagnose and fix the failing checks of a pull request. Use when the user asks about red or failing CI, or when a check fails after your own push.
 ---
 
 # Fix CI
 
-Diagnose the first actionable failure, fix it minimally, push, re-check, and repeat.
+The goal is a pull request whose checks pass for the right reason.
 
-## Workflow
-
-1. Survey checks with `gh pr checks --json name,bucket,state,workflow,link`. `gh pr checks` is the source of truth for overall CI state.
-2. For a failed GitHub Actions check, pull logs with `gh run view <run-id> --log-failed`. Extract the root error, not just the final exit code.
-3. Reproduce locally with the same command, usually `bun run verify` or `bun test ./<file>`.
-4. Apply the smallest safe fix for one actionable failure.
-5. Push and wait for the new checks. Start `tools.watch` with `kind: "pullRequest"`, `until: "checks"`, the number, and a timeout in seconds, then end the turn. If the `watch` tool does not offer that kind, start `gh pr checks <number> --watch --fail-fast` with `tools.background_command`, `completion: "resume"`, and a timeout instead. A worker cannot use `resume`. With a shell, it runs the command with `exec_command` and collects it with `write_stdin`. A read-only worker has no shell, so it reports that it cannot check CI. After the exit, read the checks again as JSON. If the command ended because no check is registered yet, wait once more with `sleep 60; ` before the same command. If there is still none, stop and report that CI has not started. Otherwise, repeat until all checks pass.
-
-## Guardrails
-
-- Fix one actionable failure at a time. Do not batch speculative changes.
-- Never disable, skip, or loosen a check to force green without flagging it to the user.
+- Start from `gh pr checks --json name,bucket,state,workflow,link` and `gh run view <run-id> --log-failed`. Look for the first real error, because later failures often follow from it.
+- Reproduce it with the smallest local command before you change code. If it only fails in CI, say what differs there.
+- Fix the cause. Several understood fixes can share one push, since each push restarts CI and the review. Leave guesses out of it.
+- A check stays as strict as it was unless the user agrees to change it.
 - Record each fixed test failure in the [failure ledger](../../../dev/docs/TESTING_PHILOSOPHY.md#failure-ledger).
+- After a push, wait for the new checks and read their result. If no check starts, report that.
 
-## Output
-
-- Primary failing job and root error.
-- Fixes applied, in iteration order.
-- Current CI status and next action.
+Report the root cause, the fix and the state of the checks.
