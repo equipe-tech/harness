@@ -40,6 +40,7 @@ import {
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { newChatEditor } from './workspace/components/NewChat.test-utils.ts'
 import { blankNewChatDraft } from './workspace/new-chat-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { loadGroupDrafts, loadNewChatDraft, loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -1455,9 +1456,7 @@ test('keeps the latest New chat draft through Settings and a visit to a thread b
 
     yield* play.click(HtmlLocator.role('button', { name: 'Close Settings' }))
 
-    yield* play.expectMount(
-      ChipEditor({ value: planned, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    yield* play.expectMount(newChatEditor(planned, chatDraft))
 
     yield* play.mounted(ChipEditor, edited('Plan the release\nCheck the notes'))
 
@@ -1473,13 +1472,10 @@ test('keeps the latest New chat draft through Settings and a visit to a thread b
   }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-const draftEditor = (text: string) =>
-  ChipEditor({
-    value: edited(text).message,
-    readOnly: false,
-    acceptsImages: false,
-    autofocus: true,
-  })
+const chatDraft = { ...blankNewChatDraft, project: '/work/harness', newWorktree: true }
+
+const draftEditor = (text: string, project: string | null = chatDraft.project) =>
+  newChatEditor(edited(text).message, { ...chatDraft, project })
 
 test('recovers a dissolved group from New chat without sending to its replacement or discarding other drafts', async () => {
   const project = snapshot.project
@@ -1615,7 +1611,7 @@ test('restores a group draft, switches before autosave and sends the final edit 
 
     play.root.send({ _tag: 'StartedChat', project: '/removed' })
 
-    yield* play.expectMount(draftEditor(''))
+    yield* play.expectMount(draftEditor('', null))
 
     yield* play.click(button('New chat'))
 
@@ -1682,9 +1678,7 @@ test('restores a rejected New chat draft after reload and clears only its draft 
 
     yield* reloaded.click(open)
 
-    yield* reloaded.expectMount(
-      ChipEditor({ value: message, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    yield* reloaded.expectMount(newChatEditor(message, chatDraft))
 
     yield* reloaded.click(HtmlLocator.role('button', { name: 'Send message' }))
 

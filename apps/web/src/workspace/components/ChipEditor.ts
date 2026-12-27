@@ -17,7 +17,7 @@ import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
 import { groupIcon } from '../mention-catalog.ts'
 import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
-import { copiedText, pastedMessage } from '../reference-text.ts'
+import { copiedText, pastedEdit } from '../reference-text.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
 import { mentionChipClass, mentionThumbnailClass } from './MentionChip.ts'
 
@@ -27,7 +27,6 @@ const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
 
 interface MessageField extends HTMLElement {
   mentionScope?: MentionScope | undefined
-  historyScope?: string | undefined
 }
 
 const imagePreview = (document: Document, file: File) => {
@@ -116,10 +115,15 @@ export const ChipEditor = Mount.makeStream(
       readOnly: Schema.Boolean,
       acceptsImages: Schema.Boolean,
       unchipped: Schema.optionalKey(Schema.Int),
+      historyScope: Schema.optionalKey(Schema.String),
       autofocus: Schema.optionalKey(Schema.Boolean),
     },
   },
-  (node: MessageField, { value, readOnly, acceptsImages, autofocus, unchipped }, changes) =>
+  (
+    node: MessageField,
+    { value, readOnly, acceptsImages, autofocus, unchipped, historyScope },
+    changes,
+  ) =>
     typeof MutationObserver === 'undefined'
       ? Stream.never
       : Stream.callback<FieldChange>((queue) => {
@@ -139,15 +143,14 @@ export const ChipEditor = Mount.makeStream(
                 attachChipField<ChipTarget, FileRejection>(
                   node,
                   value,
-                  { readOnly, acceptsFiles: acceptsImages },
+                  { readOnly, acceptsFiles: acceptsImages, historyScope },
                   {
                     zone: node.closest<HTMLElement>(`[${imageDropZone}]`) ?? node,
                     same: sameMessage,
                     chips: chipNodes(node),
                     fileEdit: (message, at, files) => insertedImages(message, at, files, extra),
-                    pasted: (text, around) => pastedMessage(text, node.mentionScope, around),
+                    pasted: (message, at, text) => pastedEdit(message, at, text, node.mentionScope),
                     tooLong: 'TextTooLong',
-                    historyScope: () => node.historyScope,
                     copied: ({ text, mentions }) => copiedText(text, mentions),
                     renewed: renewedChip,
                     changed: (message, caret, rejected) =>
@@ -178,6 +181,7 @@ export const ChipEditor = Mount.makeStream(
                 field.receive(next.value, {
                   readOnly: next.readOnly,
                   acceptsFiles: next.acceptsImages,
+                  historyScope: next.historyScope,
                 })
 
                 focus.receive({ autofocus: next.autofocus === true, readOnly: next.readOnly })
@@ -248,7 +252,7 @@ const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
 }
 
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
-  const { autofocusKey } = field
+  const { autofocusKey, historyScope } = field
   const unchipped = unchippedCount(field.message, field.images)
 
   return identified(h, field)
@@ -265,7 +269,6 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       'aria-activedescendant': field.drawer?.active,
     })
     .prop('mentionScope', field.mentionScope)
-    .prop('historyScope', field.historyScope)
     .on('field-change', (change) => changeMessage(field, change), { preventDefault: true })
     .on('keydown', (press) => (press.composing ? undefined : pressedKey(field, press)), {
       preventDefault: true,
@@ -276,6 +279,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
         readOnly: field.readOnly,
         acceptsImages: field.images !== undefined,
         ...(unchipped > 0 && { unchipped }),
+        ...(historyScope !== undefined && { historyScope }),
         ...(autofocusKey !== undefined && { autofocus: true }),
       }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )

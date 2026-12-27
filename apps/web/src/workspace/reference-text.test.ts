@@ -5,7 +5,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { applyEdit } from './chip-text.ts'
 import { submittedMentions } from './image-chips.ts'
-import { copiedText, pastedMessage } from './reference-text.ts'
+import { copiedText, pastedEdit, pastedMessage } from './reference-text.ts'
 
 const project = '/work/harness'
 const release = ThreadId.make('release/1')
@@ -122,4 +122,17 @@ test('copies no reference that only the label of another chip spells', () => {
   ])
 
   expect(copied).toBe('@a[group:ship]].ts [[group:ship]] [[gro@b.ts')
+})
+
+test('leaves a pasted reference as text when the length limit leaves it inside code', () => {
+  const draft = { text: 'a'.repeat(9988) + '``', mentions: [] }
+
+  const { value } = pastedEdit(
+    draft,
+    { start: 9989, end: 9989 },
+    '[[group:ship]]\n\nnext paragraph',
+    scope,
+  )
+
+  expect(value.mentions).toEqual([])
 })

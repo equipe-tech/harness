@@ -18,6 +18,7 @@ const Message = UiSchema.TaggedEnum({
   EditedDraft: Draft.fields,
   RemovedMention: {},
   MovedProject: {},
+  MovedBack: {},
   SubmittedDraft: {},
 })
 
@@ -60,6 +61,7 @@ const Fixture = Html.component({
         message: withoutProjectChips($.model.message),
         moves: (moves) => moves + 1,
       }),
+    MovedBack: ($) => $.evolve({ moves: (moves) => moves - 1 }),
     RemovedMention: ($) => $.evolve({ message: withoutChips($.model.message, () => true) }),
     SubmittedDraft: ($) => {
       const { message, caret } = $.model
@@ -97,6 +99,7 @@ const Fixture = Html.component({
           .attrs({ type: 'button' })
           .on('click', Message.MovedProject())
           .children('Move project'),
+        h.button.attrs({ type: 'button' }).on('click', Message.MovedBack()).children('Move back'),
         sendButton(h, { sending: false, disabled: false }),
       ],
     })

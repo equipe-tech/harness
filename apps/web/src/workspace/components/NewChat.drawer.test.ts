@@ -8,16 +8,19 @@ import { edited } from '../../app-scene.test-utils.ts'
 import { ChipTarget, emptyMessage } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
-import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
+import {
+  fixtureCheckout,
+  fixtureChoices,
+  newChatEditor,
+  newChatProps,
+} from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const opened = (skillsInSlashMenu = true) =>
   HtmlScene.start(NewChatNoDeps, { ...newChatProps, skillsInSlashMenu })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', fixtureCheckout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(emptyMessage))
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
 const rows = HtmlLocator.role('option')
@@ -47,9 +50,7 @@ test('lists only the commands that apply to a new chat and runs one at once', ()
     .toExist()
     .mounted(ChipEditor, edited('/mo'))
     .keydown(draft, 'Enter')
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(emptyMessage))
     .expect(HtmlLocator.role('listbox', { name: 'Commands' }))
     .toBeAbsent()
     .expect(HtmlLocator.role('dialog'))
@@ -81,14 +82,9 @@ test('searches the files of the chosen project on @ and creates the chat with th
     .loaded('files', [path])
     .click(Locator.inside(rows, Locator.text('schema.sql', { exact: true })))
     .expectMount(
-      ChipEditor({
-        value: {
-          text: `Check ${label} `,
-          mentions: [{ start: 6, end: 6 + label.length, target: ChipTarget.File({ path }) }],
-        },
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
+      newChatEditor({
+        text: `Check ${label} `,
+        mentions: [{ start: 6, end: 6 + label.length, target: ChipTarget.File({ path }) }],
       }),
     )
     .keydown(draft, 'Enter')
@@ -171,9 +167,7 @@ test('follows the workspace and the clock only while @ is open', () => {
   const view = HtmlScene.start(NewChatNoDeps, { ...newChatProps, threads: [thread] })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', fixtureCheckout)
-    .expectMount(
-      ChipEditor({ value: emptyMessage, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(emptyMessage))
 
   const followed = () => ({
     workspace: view.queryInfo.find(({ name }) => name === 'workspace')?.args,
@@ -250,20 +244,15 @@ test('lists the skills of the chosen project after Commands and creates the chat
     .toHaveText('/testingChoose test layersProject')
     .keydown(draft, 'Tab')
     .expectMount(
-      ChipEditor({
-        value: {
-          text: `Use ${label} `,
-          mentions: [
-            {
-              start: 4,
-              end: 4 + label.length,
-              target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
-            },
-          ],
-        },
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
+      newChatEditor({
+        text: `Use ${label} `,
+        mentions: [
+          {
+            start: 4,
+            end: 4 + label.length,
+            target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
+          },
+        ],
       }),
     )
     .keydown(draft, 'Enter')
@@ -296,20 +285,15 @@ test('lists only the skills of the chosen project on $ and picks the active one'
     .toHaveCount(2)
     .keydown(draft, 'Enter')
     .expectMount(
-      ChipEditor({
-        value: {
-          text: `${label} `,
-          mentions: [
-            {
-              start: 0,
-              end: label.length,
-              target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
-            },
-          ],
-        },
-        readOnly: false,
-        acceptsImages: false,
-        autofocus: true,
+      newChatEditor({
+        text: `${label} `,
+        mentions: [
+          {
+            start: 0,
+            end: label.length,
+            target: ChipTarget.Skill({ name: 'testing', source: 'Project' }),
+          },
+        ],
       }),
     )
 })

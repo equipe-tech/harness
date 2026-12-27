@@ -12,24 +12,29 @@ import {
   lineBreaks,
   lines,
   plain,
+  steppedSelection,
+  touchesChip,
 } from './chip-field-input.ts'
-import { fieldSurface, ordered } from './chip-field-surface.ts'
+import { fieldSurface } from './chip-field-surface.ts'
 import type { ChipNodes } from './chip-field-surface.ts'
 import {
   applyEdit,
   caretAt,
   editBetween,
   mappedSelection,
-  nextStop,
   restoredChips,
   slicedChips,
   snappedSelection,
 } from './chip-text.ts'
 import type { ChipText, Edited, Selection, TextRange } from './chip-text.ts'
-import { redone, scopedHistory, undone } from './edit-history.ts'
+import { fieldHistory, redone, undone } from './edit-history.ts'
 import type { EditKind } from './edit-history.ts'
 
-type FieldFlags = { readonly readOnly: boolean; readonly acceptsFiles: boolean }
+type FieldFlags = {
+  readonly readOnly: boolean
+  readonly acceptsFiles: boolean
+  readonly historyScope: string | undefined
+}
 
 type FieldCaret = TextRange | null
 
@@ -44,12 +49,8 @@ type FieldOptions<T, R> = {
     at: TextRange,
     files: ReadonlyArray<File>,
   ) => { edited: Edited<T>; rejected: ReadonlyArray<R> }
-  readonly pasted: (
-    text: string,
-    around: { readonly before: string; readonly after: string },
-  ) => ChipText<T>
+  readonly pasted: (value: ChipText<T>, at: TextRange, text: string) => Edited<T>
   readonly tooLong: R
-  readonly historyScope: () => string | undefined
   readonly copied: (value: ChipText<T>) => string
   readonly renewed: (target: T, acceptsFiles: boolean) => T | undefined
   readonly changed: (value: ChipText<T>, caret: FieldCaret, rejected: ReadonlyArray<R>) => void
@@ -64,7 +65,9 @@ type ChipField<T> = {
 
 type Snapshot<T> = { readonly value: ChipText<T>; readonly selection: Selection }
 
-type Held<T> = { readonly value: ChipText<T>; readonly wasReadOnly: boolean }
+type Received = { readonly wasReadOnly: boolean; readonly left: boolean }
+
+type Held<T> = Received & { readonly value: ChipText<T> }
 
 export const attachChipField = <T, R>(
   node: HTMLElement,
@@ -76,7 +79,7 @@ export const attachChipField = <T, R>(
   const surface = fieldSurface(node, options.chips)
   let value = initial
   let selection = caretAt(initial.text.length)
-  const history = scopedHistory<Snapshot<T>>(options.historyScope)
+  const history = fieldHistory<Snapshot<T>>()
   let sent: ReadonlyArray<ChipText<T>> = []
   let composing = false
   let held: Held<T> | undefined
@@ -151,12 +154,7 @@ export const attachChipField = <T, R>(
     commitEdit(applyEdit(value, range, insert), kind)
 
   const commitPaste = (text: string, at: TextRange) => {
-    const insert = options.pasted(lines(text), {
-      before: value.text.slice(0, at.start),
-      after: value.text.slice(at.end),
-    })
-
-    const edited = applyEdit(value, at, insert)
+    const edited = options.pasted(value, at, lines(text))
     const short = edited.cut && edited.value.text.length < threadInputLength
 
     commitEdit(edited, 'Other', short ? [options.tooLong] : [])
@@ -228,29 +226,9 @@ export const attachChipField = <T, R>(
     }
   }
 
-  const moved = (direction: -1 | 1, extend: boolean) => {
-    const at = current()
-    const anchor = at.direction === 'backward' ? at.end : at.start
-    const focus = at.direction === 'backward' ? at.start : at.end
-
-    if (extend) {
-      return ordered(anchor, nextStop(value, focus, direction))
-    }
-
-    return collapsed(at)
-      ? caretAt(nextStop(value, focus, direction))
-      : caretAt(direction < 0 ? at.start : at.end)
-  }
-
-  const touchesChip = (at: Selection) => {
-    const focus = at.direction === 'backward' ? at.start : at.end
-
-    return value.mentions.some(({ start, end }) => start === focus || end === focus)
-  }
-
   const keyCommand = (event: KeyboardEvent) => {
     const key = event.key.toLowerCase()
-    const arrow = touchesChip(current()) ? arrows.get(event.key) : undefined
+    const arrow = touchesChip(value, current()) ? arrows.get(event.key) : undefined
 
     if (isModified(event) && key === 'z') {
       return () => travel(event.shiftKey ? redone : undone)
@@ -263,7 +241,7 @@ export const attachChipField = <T, R>(
     return arrow === undefined || isModified(event) || event.altKey
       ? undefined
       : () => {
-          selection = moved(arrow, event.shiftKey)
+          selection = steppedSelection(value, current(), arrow, event.shiftKey)
 
           surface.place(selection)
 
@@ -387,7 +365,7 @@ export const attachChipField = <T, R>(
     }
   }
 
-  const adopt = (next: ChipText<T>, wasReadOnly: boolean) => {
+  const adopt = (next: ChipText<T>, { wasReadOnly, left }: Received) => {
     const echoed = sent.findIndex((emitted) => options.same(emitted, next))
 
     if (options.same(next, value) || echoed >= 0) {
@@ -398,7 +376,7 @@ export const attachChipField = <T, R>(
 
     if (wasReadOnly) {
       history.clear()
-    } else if (!history.left() && sent.length === 0) {
+    } else if (!left && sent.length === 0) {
       history.record({ value, selection }, 'Other')
     }
 
@@ -422,7 +400,7 @@ export const attachChipField = <T, R>(
     const { range, insert } = editBetween(base, surface.read())
 
     if (waiting !== undefined) {
-      adopt(waiting.value, waiting.wasReadOnly)
+      adopt(waiting.value, waiting)
     }
 
     const rebased = mappedSelection(base, value, { ...range, direction: 'none' })
@@ -470,13 +448,22 @@ export const attachChipField = <T, R>(
   return {
     receive: (next, nextFlags) => {
       const wasReadOnly = flags.readOnly
+      const left = flags.historyScope !== nextFlags.historyScope
 
       flags = nextFlags
 
+      if (left) {
+        history.clear()
+      }
+
       if (composing) {
-        held = { value: next, wasReadOnly: wasReadOnly || held?.wasReadOnly === true }
+        held = {
+          value: next,
+          wasReadOnly: wasReadOnly || held?.wasReadOnly === true,
+          left: left || held?.left === true,
+        }
       } else {
-        adopt(next, wasReadOnly)
+        adopt(next, { wasReadOnly, left })
       }
     },
     focus: (caret) => {

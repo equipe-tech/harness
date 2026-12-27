@@ -11,8 +11,12 @@ import { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
-import { ChipEditor } from './ChipEditor.ts'
-import { fixtureCheckout, fixtureChoices, newChatProps } from './NewChat.test-utils.ts'
+import {
+  fixtureCheckout,
+  fixtureChoices,
+  newChatEditor,
+  newChatProps,
+} from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 import { UploadImage } from './UploadImage.ts'
 
@@ -82,14 +86,7 @@ test('New chat accepts image drops over its header', () => {
             models: fixtureChoices.models.map((model) => ({ ...model, imageInput: true })),
           })
           .loaded('checkout', fixtureCheckout)
-          .expectMount(
-            ChipEditor({
-              value: { text: '', mentions: [] },
-              readOnly: false,
-              acceptsImages: true,
-              autofocus: true,
-            }),
-          )
+          .expectMount(newChatEditor({ text: '', mentions: [] }, undefined, true))
           .fire(title, 'dragenter')
           .expect(Locator.text('Drop images to attach'))
           .toExist()

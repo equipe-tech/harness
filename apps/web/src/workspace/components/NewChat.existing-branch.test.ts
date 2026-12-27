@@ -12,8 +12,7 @@ import { branchChatDraft, newChatDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { loadNewChatDraft, newChatDraftKey } from '../saved-drafts.ts'
-import { ChipEditor } from './ChipEditor.ts'
-import { atlasCheckout, atlasChoices, newChatProps } from './NewChat.test-utils.ts'
+import { atlasCheckout, atlasChoices, newChatEditor, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
 const defaults = newChatProps.checkoutDefaults
@@ -64,9 +63,7 @@ test('keeps the branch choice until the existing menu picks another one', () => 
   HtmlScene.start(NewChatNoDeps, { ...props, draft })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', atlasCheckout)
-    .expectMount(
-      ChipEditor({ value: draft.message, readOnly: false, acceptsImages: false, autofocus: true }),
-    )
+    .expectMount(newChatEditor(draft.message, draft))
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: contributor/fix' }))
     .toExist()
     .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
@@ -88,14 +85,7 @@ test('says that a branch the project folder has runs in the current checkout', (
     HtmlScene.start(NewChatNoDeps, { ...props, draft })
       .loaded('newChat', atlasChoices)
       .loaded('checkout', { ...atlasCheckout, current })
-      .expectMount(
-        ChipEditor({
-          value: draft.message,
-          readOnly: false,
-          acceptsImages: false,
-          autofocus: true,
-        }),
-      )
+      .expectMount(newChatEditor(draft.message, draft))
       .expect(control)
 
   chat('release').toHaveText(/current checkout/)

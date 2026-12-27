@@ -7,7 +7,8 @@ import {
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
-import type { Chip, ChipLabel } from './chip-text.ts'
+import { applyEdit } from './chip-text.ts'
+import type { Chip, ChipLabel, Edited, TextRange } from './chip-text.ts'
 import { withInertReferences } from './demoted-chips.ts'
 import { mentionedGroup, mentionedThread } from './mention-catalog.ts'
 import type { MentionScope } from './mention-catalog.ts'
@@ -92,6 +93,28 @@ export const pastedMessage = (
   }
 
   return { text: pasted + text.slice(offset), mentions }
+}
+
+export const pastedEdit = (
+  value: MessageDraft,
+  at: TextRange,
+  text: string,
+  scope: MentionScope | undefined,
+): Edited<ChipTarget> => {
+  const around = { before: value.text.slice(0, at.start), after: value.text.slice(at.end) }
+  const edited = applyEdit(value, at, pastedMessage(text, scope, around))
+
+  if (!edited.cut) {
+    return edited
+  }
+
+  const inCode = codeIn(edited.value.text)
+
+  const hidden = edited.value.mentions.some(
+    ({ start }) => start >= at.start && start < edited.caret && inCode(start),
+  )
+
+  return hidden ? applyEdit(value, at, { text, mentions: [] }) : edited
 }
 
 const reference = (target: ChipTarget | Mention['target']) => {

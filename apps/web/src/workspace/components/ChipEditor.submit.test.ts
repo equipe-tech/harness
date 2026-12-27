@@ -221,6 +221,25 @@ test('never undoes a project change into the chips of the project before it', as
   })
 })
 
+test('never undoes into a project that was left and opened again without an edit', async () => {
+  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+
+  const result = await page.evaluate(`(async () => {${fieldTools}
+    press('Remove mention')
+    await settled()
+    const before = field.textContent
+    press('Move project')
+    await settled()
+    press('Move back')
+    await settled()
+    edit('historyUndo')
+    await settled()
+    return [chips(), field.textContent === before]
+  })()`)
+
+  expect(result).toEqual([[], true])
+})
+
 test('shows the icon of the group on its chip', async () => {
   const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
 

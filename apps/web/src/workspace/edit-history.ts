@@ -22,36 +22,17 @@ export const recorded = <S>(history: EditHistory<S>, before: S, kind: EditKind):
   return { undo: [...history.undo, before].slice(-depth), redo: [], typedAt }
 }
 
-export const scopedHistory = <S>(scope: () => string | undefined) => {
+export const fieldHistory = <S>() => {
   let history: EditHistory<S> = emptyHistory
-  let current = scope()
-
-  const left = () => {
-    const next = scope()
-    const changed = next !== current
-
-    if (changed) {
-      current = next
-
-      history = emptyHistory
-    }
-
-    return changed
-  }
 
   return {
-    left,
     clear: () => {
       history = emptyHistory
     },
     record: (before: S, kind: EditKind) => {
-      left()
-
       history = recorded(history, before, kind)
     },
     travel: (step: typeof undone<S>, from: S) => {
-      left()
-
       const moved = step(history, from)
 
       history = moved?.history ?? history
