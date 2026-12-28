@@ -1035,7 +1035,9 @@ The watcher sends drafts in order of their first delta. A text-only wake needs n
 
 Durable hints already pending when a detail read starts still require a revision check. Until that check is due, the watcher can stream a draft at the exact sequence and run ID of the running detail. Streaming does not move the check deadline. A new durable hint during or after the detail read, a branch hint or an observed event ahead of the detail takes precedence over the draft.
 
-When `RunEnded` and the release of the run owner are both pending for a running thread, the watcher can start the pending read early if no new output tail has appeared. It uses the background read slots. Neither signal alone bypasses pacing, and the saved detail still determines the result.
+For a running detail with a run ID and no visible output tail, the watcher can start a background read early when both `RunEnded` and `Released` are pending. These are thread hints, not proof that the same run ended and released its lease. `Released` means the observer found no tracked attempt. A paused run can still hold the lease. Neither hint alone bypasses pacing, and the saved detail determines the result.
+
+An interactive command can interrupt that completion read while it waits for a revision or detail. The watcher carries the pending hints into the interactive refresh and leaves the background read available to any other subscribers.
 
 The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.
 

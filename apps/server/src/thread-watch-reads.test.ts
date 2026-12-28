@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
@@ -233,3 +235,122 @@ test('a waiting watch can leave while other threads still hold all revision slot
 
     yield* Fiber.interruptAll(others)
   }).pipe(Effect.scoped, Effect.timeout('10 seconds'), Effect.runPromise))
+
+const busyCompletion = (blocked: 'revision' | 'readThread' | 'interactive', branchOnly = false) =>
+  Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    const entered = yield* Queue.unbounded<ThreadId>()
+    const release = yield* Deferred.make<void>()
+    const frames: Array<ThreadFrame> = []
+    const reads: Array<string> = []
+    const runId = RunId.make('completed')
+    let finished = false
+    let title = 'First'
+    let branch = 'next'
+
+    const enter = (id: ThreadId, kind: string): Effect.Effect<unknown> =>
+      id === thread
+        ? Effect.sync(() => reads.push(kind))
+        : Queue.offer(entered, id).pipe(Effect.andThen(Deferred.await(release)))
+
+    const reader = yield* makeThreadWatchReads({
+      revision: (id) =>
+        Effect.map(enter(id, 'revision'), () => ({
+          ...revision(finished ? 2 : 1),
+          savedTitle: title,
+          branch: 'next',
+        })),
+      readThread: (id) =>
+        Effect.map(enter(id, 'detail'), () => ({
+          detail: finished
+            ? { ...threadDetail, title, sequence: 2, status: 'Done' as const }
+            : { ...threadDetail, title, branch, sequence: 1, status: 'Running' as const, runId },
+          live: !finished,
+          events: [],
+        })),
+    })
+
+    yield* watchThread(reader, { changes, tail: () => undefined }, thread).pipe(
+      Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
+      Effect.forkChild({ startImmediately: true }),
+    )
+
+    yield* TestClock.adjust(0)
+
+    const count = blocked === 'interactive' ? 2 : 8
+
+    for (let index = 0; index < count; index++) {
+      const id = ThreadId.make(`blocked-${index}`)
+
+      const occupy: Effect.Effect<unknown, WorkspaceError> =
+        blocked === 'interactive' ? reader.immediate.revision(id) : reader[blocked](id)
+
+      yield* Effect.forkChild(occupy, { startImmediately: true })
+    }
+
+    yield* Effect.replicateEffect(Queue.take(entered), count)
+
+    if (branchOnly) {
+      branch = 'changed'
+
+      changes.publish(thread, 'Branch')
+    } else {
+      finished = true
+    }
+
+    changes.publish(thread, 'RunEnded')
+
+    changes.publish(thread, 'Released')
+
+    yield* TestClock.adjust(0)
+
+    const queued = frames.slice(1)
+
+    if (blocked !== 'interactive') {
+      if (!branchOnly) {
+        title = 'Renamed'
+      }
+
+      changes.publish(thread, 'Interactive')
+
+      yield* TestClock.adjust(0)
+    }
+
+    const delivered = frames.slice(1)
+    const started = reads.length
+
+    yield* Deferred.succeed(release, undefined)
+
+    yield* TestClock.adjust('250 millis')
+
+    return { queued, delivered, later: frames.slice(2), remaining: reads.slice(started) }
+  }).pipe(runTimed, Effect.runPromise)
+
+for (const blocked of ['revision', 'readThread'] as const) {
+  test(`a rename overtakes completion waiting for a background ${blocked} slot`, async () => {
+    const result = await busyCompletion(blocked)
+
+    expect(result).toMatchObject({
+      queued: [],
+      delivered: [{ _tag: 'Detail', thread: { sequence: 2, status: 'Done', title: 'Renamed' } }],
+      later: [],
+      remaining: [],
+    })
+  })
+}
+
+test('a completion reaches the watch while both interactive revision slots are occupied', async () => {
+  const result = await busyCompletion('interactive')
+
+  expect(result.queued).toMatchObject([
+    { _tag: 'Detail', thread: { sequence: 2, status: 'Done', title: 'First' } },
+  ])
+})
+
+test('an interactive wake keeps a branch hint from the interrupted completion read', async () => {
+  const result = await busyCompletion('readThread', true)
+
+  expect(result.delivered).toMatchObject([
+    { _tag: 'Detail', thread: { sequence: 1, status: 'Running', branch: 'changed' } },
+  ])
+})

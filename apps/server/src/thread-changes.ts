@@ -46,6 +46,13 @@ export const makeInbox = Effect.map(Latch.make(), (signal) => {
     })
 
   return {
+    interactive: Effect.gen(function* () {
+      while (!pending.has('Interactive')) {
+        signal.closeUnsafe()
+
+        yield* signal.await
+      }
+    }),
     beginDetail: () => {
       if (pending.delete('Durable')) {
         pending.add('Recheck')

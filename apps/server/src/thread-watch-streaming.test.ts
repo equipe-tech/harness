@@ -19,7 +19,9 @@ const runId = RunId.make('run')
 const inputId = InputId.make('input')
 const responseId = ResponseId.make('response')
 
-const submitted = Effect.gen(function* () {
+const submit = Effect.fnUntraced(function* (
+  timing: 'Observed' | 'OlderTail' | 'RetryDuringDetail',
+) {
   const changes = makeThreadChanges()
   const outputs = makeThreadOutputs()
 
@@ -33,6 +35,8 @@ const submitted = Effect.gen(function* () {
 
   const reading = yield* Deferred.make<void>()
   const resume = yield* Deferred.make<void>()
+  const captured = yield* Deferred.make<void>()
+  const deliver = yield* Deferred.make<void>()
   const history: Array<ThreadEvent> = []
   const frames: Array<ThreadFrame> = []
   const reads: Array<string> = []
@@ -42,6 +46,21 @@ const submitted = Effect.gen(function* () {
     history.push(event)
 
     observer.observe({ _tag: 'EventAppended', threadId: id, event })
+  }
+
+  const saveRetry = () => {
+    history.push({
+      _tag: 'ResponseRetryScheduled',
+      runId,
+      responseId,
+      reason: 'StreamFailed',
+      attempt: 1,
+      retryAt: 1000,
+      sequence: 4,
+      recordedAt: null,
+    })
+
+    changes.publish(id, 'Durable')
   }
 
   const reader = {
@@ -60,10 +79,16 @@ const submitted = Effect.gen(function* () {
         return { ...threadRevision, sequence, live }
       }),
     readThread: () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const events = history.slice()
 
         reads.push(`detail ${events.length}`)
+
+        if (timing === 'RetryDuringDetail' && events.length === 3) {
+          yield* Deferred.succeed(captured, undefined)
+
+          yield* Deferred.await(deliver)
+        }
 
         const detail = {
           ...threadDetail,
@@ -93,9 +118,31 @@ const submitted = Effect.gen(function* () {
 
   append({ ...accepted, sequence: 2, recordedAt: null })
 
-  append({ _tag: 'ProviderAccountBound', runId, account: 'local', sequence: 3, recordedAt: null })
+  const bound: ThreadEvent = {
+    _tag: 'ProviderAccountBound',
+    runId,
+    account: 'local',
+    sequence: 3,
+    recordedAt: null,
+  }
+
+  if (timing === 'OlderTail') {
+    history.push(bound)
+
+    changes.publish(id, 'Durable')
+  } else {
+    append(bound)
+  }
 
   yield* Deferred.succeed(resume, undefined)
+
+  if (timing === 'RetryDuringDetail') {
+    yield* Deferred.await(captured)
+
+    saveRetry()
+
+    yield* Deferred.succeed(deliver, undefined)
+  }
 
   yield* TestClock.adjust(0)
 
@@ -108,8 +155,10 @@ const submitted = Effect.gen(function* () {
     observer.ownershipChanged(id)
   }
 
-  return { frames, reads, append, delta, history, changes, release }
+  return { frames, reads, append, delta, saveRetry, release }
 })
+
+const submitted = submit('Observed')
 
 test('a draft streams past wakes covered by the detail without postponing the revision check', async () => {
   const result = await Effect.gen(function* () {
@@ -163,9 +212,69 @@ test('a draft streams past wakes covered by the detail without postponing the re
   })
 })
 
+test('a revision check wins a tie with the next draft frame', async () => {
+  const result = await Effect.gen(function* () {
+    const { frames, delta } = yield* submitted
+
+    yield* TestClock.adjust('200 millis')
+
+    delta('Hello')
+
+    yield* TestClock.adjust('49 millis')
+
+    delta('!')
+
+    yield* TestClock.adjust(0)
+
+    const before = frames.slice(2)
+
+    yield* TestClock.adjust('1 millis')
+
+    return { before, next: frames.slice(3) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toMatchObject({
+    before: [{ _tag: 'Streaming', from: 0, text: 'Hello' }],
+    next: [{ _tag: 'Patch', from: 3, thread: { sequence: 3, streaming: 'Hello!' } }],
+  })
+})
+
+const recheckDraft = (timing: 'OlderTail' | 'RetryDuringDetail') =>
+  Effect.gen(function* () {
+    const { frames, delta } = yield* submit(timing)
+
+    delta('Draft')
+
+    yield* TestClock.adjust('249 millis')
+
+    const before = frames.slice(2)
+
+    yield* TestClock.adjust('1 millis')
+
+    return { before, next: frames.slice(2) }
+  }).pipe(runTimed, Effect.runPromise)
+
+test('a draft from the same run but an older observed sequence waits for the recheck', async () => {
+  expect(await recheckDraft('OlderTail')).toMatchObject({
+    before: [],
+    next: [{ _tag: 'Patch', from: 3, thread: { sequence: 3, streaming: 'Draft' } }],
+  })
+})
+
+test('a retry committed during the detail read blocks the discarded draft', async () => {
+  const result = await recheckDraft('RetryDuringDetail')
+
+  expect(result).toMatchObject({
+    before: [],
+    next: [{ _tag: 'Patch', from: 3, thread: { sequence: 4 } }],
+  })
+
+  expect(result.next[0]).not.toHaveProperty('thread.streaming')
+})
+
 test('a newer commit blocks the draft even before the observer sees the retry', async () => {
   const result = await Effect.gen(function* () {
-    const { frames, history, changes, delta } = yield* submitted
+    const { frames, saveRetry, delta } = yield* submitted
 
     delta('First')
 
@@ -173,18 +282,7 @@ test('a newer commit blocks the draft even before the observer sees the retry', 
 
     delta(' discarded')
 
-    history.push({
-      _tag: 'ResponseRetryScheduled',
-      runId,
-      responseId,
-      reason: 'StreamFailed',
-      attempt: 1,
-      retryAt: 1000,
-      sequence: 4,
-      recordedAt: null,
-    })
-
-    changes.publish(id, 'Durable')
+    saveRetry()
 
     yield* TestClock.adjust('250 millis')
 

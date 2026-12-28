@@ -287,18 +287,50 @@ export const watchThread = (
         return frame
       }
 
+      const readUnlessInteractive = (priority: Priority, pending?: PendingChanges) => {
+        const completion =
+          priority === 'Paced' && pending && released(pending) ? pending : undefined
+
+        return <A extends object>(work: Effect.Effect<A, WorkspaceError>) => {
+          if (!completion) {
+            return work
+          }
+
+          return Effect.map(Effect.raceFirst(work, inbox.interactive), (result) => {
+            if (result === undefined) {
+              completion.forEach(inbox.wake)
+            }
+
+            return result
+          })
+        }
+      }
+
+      const readMetadata = (
+        revision: Sent['revision'],
+        readSequence: number,
+        pending?: PendingChanges,
+      ) =>
+        sent !== undefined && sameDetail(sent, revision, pending)
+          ? readUpdate(id, sent, readSequence, accepts)
+          : undefined
+
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
         pending?: PendingChanges,
       ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
+        const read = readUnlessInteractive(priority, pending)
+
         reads.mark()
 
-        const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
+        const checked = yield* read(readers[priority].revision(id))
 
-        const update =
-          sent !== undefined && sameDetail(sent, revision, pending)
-            ? readUpdate(id, sent, readSequence, accepts)
-            : undefined
+        if (!checked) {
+          return
+        }
+
+        const { readSequence, quotaCheck, ...revision } = checked
+        const update = readMetadata(revision, readSequence, pending)
 
         if (update) {
           if (idle) {
@@ -316,7 +348,13 @@ export const watchThread = (
           return relabeled
         }
 
-        const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
+        const saved = yield* read(readCurrent(priority))
+
+        if (!saved) {
+          return
+        }
+
+        const { detail, events, current, live, quotaCheck: observed } = saved
         const unseen = unseenTextEvents(current, detail.sequence, events)
         const streaming = streamingText(current, detail.sequence, unseen)
 
