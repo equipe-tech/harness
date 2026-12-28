@@ -23,22 +23,22 @@ A notice is a short text that one thread leaves for others. It is not input. It 
 
 1. `send_notice({threads, text})` sends one text to 1 to 32 threads. The text has at most 2,000 characters, counted as the model reads it, so a line break or a quotation mark counts as two. A run can make at most eight calls. A refusal says what to do instead.
 2. The result has one status for each thread: `queued`, `full`, `archived`, `unavailable` or `failed`. It says that queued means saved, not read. A thread holds at most 32 unread notices. A further one is not saved and gets `full`, which the server does not retry. The check runs under the same lock as the write. A repeated call for a saved notice still gets `queued`. A full backlog has fewer than 100,000 characters, which fits next to other context in the smallest supported window of 200,000 tokens.
-3. A run that may coordinate has the tool. A run that the request of another thread started, or that continues such a run, gets only `send_notice`, `tools.threads` and `tools.thread_status`. Workers get none. The server checks this for every call, not only in the catalog.
+3. A run that may coordinate has the tool. A run that the request of another thread started, or that continues such a run, gets only `send_notice`, `tools.threads` and `tools.thread_status`. Workers get none. The server checks this for every call, not only in the catalog. A run counts as continuing a requested run only if its Continue or background follow-up holds the optional field `InputQueued.mayNotify`. Only the server writes it, when every run that the input continues has exactly this scope. Without it, and without `mayCoordinate`, the run has no thread tools, because an unknown origin means no.
 4. The access rules of a message apply: the switch is on, and the recipient is another coordinator thread of the project that is neither archived nor read-only.
 
 ### The events
 
 5. `ThreadNoticeQueued` saves a notice in the history of the recipient. `ThreadNoticeRead` records that a run put it in a model request. The read event repeats the sender, the text and the time, so the note does not depend on an earlier event.
 6. The notice ID is a hash of the sending thread, run, tool call and recipient. A repeated call finds the saved event and adds nothing.
-7. The live owner of the recipient writes the event. Without an owner, the server writes it under the ownership of the recipient, as a cancellation does. The server handles one recipient at a time and never holds the locks of two threads. It tries a busy recipient six times, 250 ms apart, and then reports `failed` for that thread only.
+7. The live owner of the recipient writes the event. Without an owner, the server writes it under the ownership of the recipient, as a cancellation does. The server handles one recipient at a time and never holds the locks of two threads. A recipient that is building a model request counts as busy. The server tries a busy recipient six times, 250 ms apart, and then reports `failed` for that thread only.
 
 ### When the model reads it
 
 8. The loop records all unread notices as read when it builds a request, right after it accepts the input. A retry after a context overflow leaves them for the request after it. A notice therefore reaches the model in the next request of the open run, or in the first request of the next run.
 9. A notice sets its own signal on the current step. It never sets the interrupt signal, which would cut the stream and cancel staged `ask` and `delegate` calls.
    - A streaming response continues to its end.
-   - A cell yields when all of its running calls wait for a command. The command goes on. A patch or another call that works finishes first.
-   - The loop checks the signal again just before it calls the provider. If a notice arrived after the request was built, the loop builds the request again.
+   - A cell yields when all of its running calls wait for a command. The command goes on. A patch or another call that works finishes first. A call that waits for the lock of such a command has not started, so it does not delay the yield.
+   - The loop checks the signal again just before it calls the provider. If a notice arrived after the request was built, the loop builds the request again. The new request keeps the accepted input and the recovery state of the one that it replaces.
 10. A run parked on workers continues to read a notice. Its workers go on, as after the reply of one worker.
 11. A final response ends the run. A notice never extends a run, so the answer to a request stays the real one.
 12. An idle thread, a thread that waits for the user, and a thread that waits for a command, a watch or an outcome are not woken. The next run or continuation reads the notice.
@@ -47,7 +47,7 @@ A notice is a short text that one thread leaves for others. It is not input. It 
 ### The text
 
 14. The note is one line. It names the sending thread by its ID, never by a title, and gives the time. The result of `send_notice` also holds only IDs. The timeline of the user shows the title that the browser already has. It says that the notice is not from the user, needs no reply and never authorizes an action that needs approval, and that it can ask the agent to hold, reorder or resume its own work and that of its workers.
-15. The note holds the text as one quoted string with every line break escaped, and says that everything between the quotes is the notice. No line of a notice can therefore look like a turn or a note of Harness, also not in a history that Claude imports as labeled text. Harness cuts the text before it quotes it, so every kept part is a complete quoted string and no cut falls inside an escape or a surrogate pair. The marks for missing text, `[excerpt omitted]` and `[notice continues]`, stand outside the quotes. A later part that recall returns, alone, in a range or as a search result, starts with `Part of a notice:`. A search result starts at the beginning of the note or inside the text, never inside the heading. In a compacted history each notice names its sender and time, and the heading of the section holds the rules of item 14 and says that a hold still applies until a later notice lifts it. The text for older clients is quoted too.
+15. The note holds the text as one quoted string with every line break escaped, and says that everything between the quotes is the notice. No line of a notice can therefore look like a turn or a note of Harness, also not in a history that Claude imports as labeled text. Harness cuts the text before it quotes it, so every kept part is a complete quoted string and no cut falls inside an escape or a surrogate pair. The marks for missing text, `[excerpt omitted]` and `[notice continues]`, stand outside the quotes. A later part that recall returns, alone, in a range or as a search result, starts with `Part of a notice:`. A search result starts at the beginning of the note or inside the text, never inside the heading. In a compacted history each notice names its sender and time, and the heading of the section holds the rules of item 14 and says that a hold still applies until a later notice lifts it. The limit of recall counts an escape in full. It does not count the label, the quotes and the marks, and a page holds at least one character. The text for older clients is quoted too, inside a code block, so an image or a link in it stays text.
 16. The rules are in the tool description, the result and the note, because an existing thread keeps its system prompt. The base prompt adds that an agent follows a notice to hold, reorder or resume its own work unless it contradicts the user. A notice never authorizes an action that needs approval, such as to push, merge, deploy or publish.
 
 ## Invariants
@@ -78,12 +78,14 @@ The event updates the time of the last activity, as the progress of a request do
 
 The requested run now has one more tool than an ordinary run without coordination, so the tool list of a thread can change between runs. The provider session then starts again.
 
+A background follow-up can hold work of a requested run and work of a run without any scope, because ADR-0129 separates only work that may coordinate. Such a mixed follow-up has no notice tools. The same applies to a Continue or a follow-up that a build without `mayNotify` saved.
+
 Clients announce notices with their own header, `x-harness-thread-notices: 1`, beside `x-harness-thread-requests: 1`. A new client therefore keeps its request support on an older server. The server gives a client without the new header each notice as attributed text and leaves the new events out of its event stream.
 
-An older build cannot decode a history that holds one of the new events, so that thread does not open. Every other thread works. This is the boundary that ADR-0107 set for thread requests, and the [runbook](../runbooks/roll-back-before-thread-requests.md) covers both.
+An older build cannot decode a history that holds one of the new events, so that thread does not open. Every other thread works. It ignores `mayNotify` and opens a history that holds only this field. This is the boundary that ADR-0107 set for thread requests, and the [runbook](../runbooks/roll-back-before-thread-requests.md) covers both.
 
 ## References
 
 - Events and projection: [`thread-notices.ts`](../../../packages/agent-loop/src/thread-notices.ts) and [`operational-state.ts`](../../../packages/agent-loop/src/operational-state.ts)
 - Sending: [`thread-notices.ts`](../../../apps/server/src/thread-notices.ts) and [`thread-cancellation.ts`](../../../apps/server/src/thread-cancellation.ts)
-- Tests: [the case of the user](../../../apps/server/src/thread-notices.test.ts), [delivery](../../../apps/server/src/thread-notice-delivery.test.ts), [senders and limits](../../../apps/server/src/thread-notice-senders.test.ts) and [the loop](../../../packages/agent-loop/src/agent-loop-notices.test.ts)
+- Tests: [the case of the user](../../../apps/server/src/thread-notices.test.ts), [delivery](../../../apps/server/src/thread-notice-delivery.test.ts), [senders and limits](../../../apps/server/src/thread-notice-senders.test.ts), [continued runs](../../../apps/server/src/thread-notice-lineage.test.ts) and [the loop](../../../packages/agent-loop/src/agent-loop-notices.test.ts)
