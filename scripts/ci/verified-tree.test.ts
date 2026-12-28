@@ -176,6 +176,7 @@ const verifyWithoutRecord = async () => {
     await blocked.verify('true'),
     await exported.verify('true'),
     await exported.verify('exit 3'),
+    await exported.verify('printf partial >&2'),
   ]
 }
 
@@ -242,7 +243,16 @@ test('keeps the result of the checks when a pass cannot be recorded', () => {
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 1 },
     { exitCode: 3, runs: 2 },
+    { exitCode: 0, runs: 3 },
   ])
+})
+
+test('a blocked cache is unavailable rather than a missing record', () => {
+  expect(outcomes.unrecorded[0]?.reports).toMatchObject([{ reuse: 'unavailable', exit: 0 }])
+})
+
+test('a standalone report starts on a new line after an unterminated child diagnostic', () => {
+  expect(outcomes.unrecorded[3]?.reports).toMatchObject([{ outcome: 'passed', exit: 0 }])
 })
 
 test('reports the actual verification decision and never fabricates a process on a hit', () => {

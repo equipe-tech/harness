@@ -62,7 +62,9 @@ export const printRun = (
   report: RunReport,
 ) => {
   if (!process.env.CI) {
-    console.error(`${report.kind}-run ${JSON.stringify({ source, ...report })}`)
+    const boundary = source === 'standalone' && report.exit !== null ? '\n' : ''
+
+    console.error(`${boundary}${report.kind}-run ${JSON.stringify({ source, ...report })}`)
   }
 }
 

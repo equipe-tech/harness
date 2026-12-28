@@ -27,15 +27,26 @@ const env = Object.fromEntries(
 let home: string
 let checkout: string
 let samples: string
-let sample: string
-let sampleMode: number
-let sampleFiles: ReadonlyArray<string>
 let insideFiles: ReadonlyArray<string>
+let collision: string
+let full: string
+const original = '{"existing":true}'
+const names = Array.from({ length: 128 }, (_, index) => `validation-${String(index)}.json`)
+
+const sampleDirectory = async (prefix: string) => {
+  const directory = await mkdtemp(join(home, prefix))
+
+  if (process.platform === 'darwin') {
+    expect(Bun.spawnSync(['/bin/chmod', '-N', directory]).exitCode).toBe(0)
+  }
+
+  return directory
+}
 
 const check = async (args: ReadonlyArray<string> = [], directory = '') => {
   const child = Bun.spawn([process.execPath, 'scripts/ci/check-changed.ts', ...args], {
     cwd: checkout,
-    env: { ...env, HOME: home, VALIDATION_SAMPLE_DIR: directory },
+    env: { ...fixtureEnvironment(), VALIDATION_SAMPLE_DIR: directory },
     stdout: 'pipe',
     stderr: 'pipe',
   })
@@ -61,9 +72,29 @@ const check = async (args: ReadonlyArray<string> = [], directory = '') => {
   }
 }
 
+function fixtureEnvironment() {
+  return {
+    ...env,
+    HOME: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
+}
+
 let outcomes: Readonly<
   Record<
-    'absent' | 'hit' | 'alias' | 'afterAlias' | 'changed' | 'invalid' | 'fresh' | 'failure',
+    | 'absent'
+    | 'hit'
+    | 'alias'
+    | 'afterAlias'
+    | 'collision'
+    | 'full'
+    | 'changed'
+    | 'malformed'
+    | 'invalid'
+    | 'fresh'
+    | 'failure',
     Awaited<ReturnType<typeof check>>
   >
 >
@@ -73,7 +104,7 @@ beforeAll(async () => {
 
   checkout = join(home, 'checkout')
 
-  samples = await mkdtemp(join(home, 'samples-'))
+  samples = await sampleDirectory('samples-')
 
   await cp(import.meta.dirname, join(checkout, 'scripts/ci'), {
     recursive: true,
@@ -90,7 +121,10 @@ beforeAll(async () => {
   ])
 
   const git = (...args: ReadonlyArray<string>) =>
-    Bun.spawn(['git', ...args], { cwd: checkout, env: { ...env, HOME: home } }).exited
+    Bun.spawn(['git', '-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: checkout,
+      env: fixtureEnvironment(),
+    }).exited
 
   expect(await git('init', '--quiet')).toBe(0)
 
@@ -126,9 +160,28 @@ beforeAll(async () => {
 
   insideFiles = await readdir(inside)
 
+  collision = await sampleDirectory('collision-')
+
+  await Bun.write(join(collision, 'validation-1.json'), original)
+
+  const withCollision = await check([], collision)
+
+  full = await sampleDirectory('full-')
+
+  await Promise.all(names.map((name) => Bun.write(join(full, name), '{}')))
+
+  const atLimit = await check([], full)
+
   await Bun.write(join(checkout, 'change.md'), 'edit')
 
   const changed = await check()
+
+  await Bun.write(
+    join(checkout, '.cache/check-changed.json'),
+    JSON.stringify({ fingerprint: 'not-a-digest', summary: 'old' }),
+  )
+
+  const malformed = await check()
 
   await Bun.write(join(checkout, '.cache/check-changed.json'), 'corrupt')
 
@@ -146,15 +199,19 @@ beforeAll(async () => {
 
   const failure = await check()
 
-  outcomes = { absent, hit, alias, afterAlias, changed, invalid, fresh, failure }
-
-  sampleFiles = await readdir(samples)
-
-  const path = join(samples, 'validation-0.json')
-
-  sample = await Bun.file(path).text()
-
-  sampleMode = (await stat(path)).mode & 0o777
+  outcomes = {
+    absent,
+    hit,
+    alias,
+    afterAlias,
+    collision: withCollision,
+    full: atLimit,
+    changed,
+    malformed,
+    invalid,
+    fresh,
+    failure,
+  }
 })
 
 afterAll(() => rm(home, { recursive: true, force: true }))
@@ -188,6 +245,8 @@ test('empty suites retain the tree decision and do not invent child exits', () =
     { reuse: 'tree-invalid' },
     { reuse: 'tree-invalid' },
   ])
+
+  expect(outcomes.malformed.command).toMatchObject([{ reuse: 'tree-invalid' }])
 
   expect(outcomes.fresh.tests).toMatchObject([{ reuse: 'no-cache' }, { reuse: 'no-cache' }])
 })
@@ -228,10 +287,32 @@ test('sampling rejects the checkout and parent aliases without invalidating the 
   expect(outcomes.afterAlias.command).toMatchObject([{ reuse: 'tree-hit' }])
 })
 
-test('opt-in writes one private structured sample, and an unusable destination does not fail the check', () => {
-  expect(sampleFiles).toEqual(['validation-0.json'])
+test('a sample name collision preserves the original and writes one new report', async () => {
+  expect(outcomes.collision.exit).toBe(0)
 
-  expect(sampleMode).toBe(0o600)
+  expect(await Bun.file(join(collision, 'validation-1.json')).text()).toBe(original)
+
+  expect((await readdir(collision)).toSorted()).toEqual(['validation-1.json', 'validation-2.json'])
+
+  expect(decode(await Bun.file(join(collision, 'validation-2.json')).text())).toMatchObject({
+    source: 'check:changed',
+  })
+})
+
+test('a full sample directory stays at 128 entries without failing validation', async () => {
+  expect(outcomes.full.exit).toBe(0)
+
+  expect((await readdir(full)).toSorted()).toEqual(names.toSorted())
+})
+
+test('opt-in writes one private structured sample, and an unusable destination does not fail the check', async () => {
+  expect(await readdir(samples)).toEqual(['validation-0.json'])
+
+  const path = join(samples, 'validation-0.json')
+
+  const sample = await Bun.file(path).text()
+
+  expect((await stat(path)).mode & 0o777).toBe(0o600)
 
   expect(decode(sample)).toMatchObject({
     source: 'check:changed',

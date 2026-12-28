@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 
@@ -125,6 +125,24 @@ const run = async (command: ReadonlyArray<string>, metrics: VerifyRun) => {
   return exitCode
 }
 
+const reuseDecision = (before: Snapshot | undefined) => {
+  if (before === undefined) {
+    return 'unavailable'
+  }
+
+  if (process.env.HARNESS_FRESH_CHECKS) {
+    return 'fresh'
+  }
+
+  try {
+    return statSync(before.record).isFile() ? 'hit' : 'unavailable'
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+      ? 'miss'
+      : 'unavailable'
+  }
+}
+
 const verify = async (command: ReadonlyArray<string>, metrics: VerifyRun) => {
   if (process.env.CI) {
     return await run(command, metrics)
@@ -132,16 +150,12 @@ const verify = async (command: ReadonlyArray<string>, metrics: VerifyRun) => {
 
   const before = await takeSnapshot(command).catch(warn)
 
-  if (!process.env.HARNESS_FRESH_CHECKS && before !== undefined && existsSync(before.record)) {
-    metrics.reuse = 'hit'
+  metrics.reuse = reuseDecision(before)
 
+  if (metrics.reuse === 'hit') {
     console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
 
     return 0
-  }
-
-  if (before !== undefined) {
-    metrics.reuse = process.env.HARNESS_FRESH_CHECKS ? 'fresh' : 'miss'
   }
 
   const exitCode = await run(command, metrics)

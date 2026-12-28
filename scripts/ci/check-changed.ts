@@ -18,7 +18,7 @@ const cachePath = join(root, '.cache', 'check-changed.json')
 
 const CachedPassSchema = Schema.fromJsonString(
   Schema.Struct({
-    fingerprint: Schema.String,
+    fingerprint: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
     summary: Schema.String,
   }),
 )

@@ -17,14 +17,25 @@ const inherited = Object.fromEntries(
   ),
 )
 
+const fixture = { ...inherited, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+
 let repository = ''
 let startedSuites: ReadonlyArray<string> = []
 let deletion: ReturnType<typeof Bun.spawnSync>
 
 const git = async (...args: ReadonlyArray<string>) => {
   const child = Bun.spawn(
-    ['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
-    { cwd: repository, env: inherited, stdout: 'ignore', stderr: 'inherit' },
+    [
+      'git',
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      ...args,
+    ],
+    { cwd: repository, env: fixture, stdout: 'ignore', stderr: 'inherit' },
   )
 
   expect(await child.exited).toBe(0)
@@ -33,7 +44,7 @@ const git = async (...args: ReadonlyArray<string>) => {
 const push = async (mode: string, toRef = '') => {
   const child = Bun.spawn([process.execPath, hook], {
     cwd: repository,
-    env: { ...inherited, CI: '', FIXTURE_MODE: mode, HK_FROM_REF: '', HK_TO_REF: toRef },
+    env: { ...fixture, CI: '', FIXTURE_MODE: mode, HK_FROM_REF: '', HK_TO_REF: toRef },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -62,6 +73,8 @@ let rejected: Awaited<ReturnType<typeof push>>
 let failure: Awaited<ReturnType<typeof push>>
 let success: Awaited<ReturnType<typeof push>>
 let stopped: Awaited<ReturnType<typeof push>>
+let mismatch: Awaited<ReturnType<typeof push>>
+let mismatchSuites: ReadonlyArray<string> = []
 
 beforeAll(async () => {
   repository = await mkdtemp(join(tmpdir(), 'harness-pre-push-'))
@@ -83,7 +96,7 @@ beforeAll(async () => {
     `import { appendFileSync } from 'node:fs'
 const suite = process.argv[2]
 appendFileSync(${JSON.stringify(started)}, suite + '\\n')
-const passed = process.env.FIXTURE_MODE === 'pass'
+const passed = process.env.FIXTURE_MODE === 'pass' || process.env.FIXTURE_MODE === 'mismatch'
 const report = { kind: 'test', suite, reuse: 'fresh', selected: 1, reused: 0, pending: 1,
   slot: 'none', waitMs: 0, testMs: 23, exit: passed ? 0 : 7, outcome: passed ? 'passed' : 'failed',
   totalMs: 31, residualMs: 8 }
@@ -97,7 +110,7 @@ process.stderr.write('unterminated')
 process.send?.({ ...report, extra: 'private test output' })
 process.send?.(report)
 console.error(' after test-run text')
-process.exitCode = report.exit
+process.exitCode = process.env.FIXTURE_MODE === 'mismatch' ? 7 : report.exit
 `,
   )
 
@@ -119,6 +132,12 @@ process.exitCode = report.exit
 
   stopped = await push('stop')
 
+  await writeFile(started, '')
+
+  mismatch = await push('mismatch')
+
+  mismatchSuites = (await readFile(started, 'utf8')).trim().split('\n')
+
   deletion = Bun.spawnSync(
     [
       process.execPath,
@@ -126,7 +145,7 @@ process.exitCode = report.exit
       '--from-ref=2b397d350000000000000000000000000000000a',
       `--to-ref=${'0'.repeat(40)}`,
     ],
-    { cwd: repository, env: inherited },
+    { cwd: repository, env: fixture },
   )
 })
 
@@ -154,6 +173,23 @@ test('a failed core suite rejects the push before the browser suite starts', () 
   expect(startedSuites).toEqual(['core'])
 
   expect(failure.exitCode).toBe(1)
+})
+
+test('a passing report cannot override a failed core process', () => {
+  expect(mismatch.reports).toMatchObject([{ suite: 'core', outcome: 'passed', exit: 0 }])
+
+  expect(mismatch.exitCode).toBe(1)
+
+  expect(mismatchSuites).toEqual(['core'])
+
+  expect(mismatch.summaries).toMatchObject([
+    {
+      outcome: 'failed',
+      stages: expect.arrayContaining([
+        expect.objectContaining({ name: 'core', exit: 7, reported: true }),
+      ]),
+    },
+  ])
 })
 
 test('a failed suite forwards its report once on stderr and keeps partial diagnostics', () => {

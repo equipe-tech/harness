@@ -120,14 +120,13 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
 
 const passStatus = (path: string) => {
   try {
-    const now = Date.now()
     const recorded = lstatSync(path)
 
     if (!recorded.isFile()) {
       return 'unknown'
     }
 
-    const age = now - Math.floor(recorded.mtimeMs)
+    const age = Date.now() - Math.floor(recorded.mtimeMs)
 
     return age >= 0 && age <= lifetimeMs ? 'current' : 'stale'
   } catch (error) {
