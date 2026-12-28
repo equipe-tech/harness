@@ -46,6 +46,15 @@ type WorkerConfig = {
 const stamp = (session: number | undefined, message: WorkerMessage): WorkerMessage =>
   session === undefined ? message : { ...message, session }
 
+const resolveConfig = (
+  { wasm, catalog, tools }: Extract<HostMessage, { _tag: 'Configure' }>,
+  current: WorkerConfig | undefined,
+): WorkerConfig | undefined => {
+  const module = wasm === 'Reuse' ? current?.wasm : wasm
+
+  return module && { wasm: module, catalog, tools }
+}
+
 const resolveStart = (
   message: StartMessage,
   config: WorkerConfig | undefined,
@@ -153,7 +162,7 @@ export const serveCells = (
   const handle = (message: HostMessage) => {
     if (message._tag === 'Configure') {
       if (!running) {
-        config = { wasm: message.wasm, catalog: message.catalog, tools: message.tools }
+        config = resolveConfig(message, config)
       }
 
       return
