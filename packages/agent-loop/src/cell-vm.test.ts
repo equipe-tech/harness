@@ -1,10 +1,49 @@
 import { expect, test } from 'bun:test'
 
+import { ThreadId } from '@harness/contracts/ids'
 import { Clock, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { compileCellRuntime } from './cell-runtime.ts'
+import {
+  CellStream,
+  CellWorkerFactory,
+  compileCellRuntime,
+  openCellWorker,
+} from './cell-runtime.ts'
 import { makeCellVmCache } from './cell-vm.ts'
+import { CellWorkerPool } from './cell-worker-pool.ts'
+
+test('a help-only catalog change reuses the same QuickJS VM inside the worker', async () => {
+  const workerUrl = new URL('./cell-vm-worker.fixture.ts', import.meta.url)
+  const workers = new Map<ThreadId, number>()
+
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { wasm } = yield* compileCellRuntime
+
+      const run = (help: string) =>
+        Effect.scoped(
+          openCellWorker(
+            { wasm, tools: [{ name: 'read', help }], source: '' },
+            workers,
+            ThreadId.make(help),
+            new CellStream(),
+          ).pipe(Effect.flatMap(({ receive, accept }) => Effect.map(receive, accept))),
+        )
+
+      return [yield* run('first'), yield* run('second')]
+    }).pipe(
+      Effect.provide(CellWorkerPool.layer),
+      Effect.provideService(CellWorkerFactory, () => new Worker(workerUrl, { smol: true })),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(results).toEqual([
+    { _tag: 'Done', value: 'false' },
+    { _tag: 'Done', value: 'true' },
+  ])
+})
 
 test('reuses the same QuickJS VM after a clean reset and clears guest state', async () => {
   const observed = await Effect.runPromise(

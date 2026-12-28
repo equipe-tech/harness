@@ -64,7 +64,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/cell-runtime.ts': {
-    hash: '0acd08242dc1ad18574be4d6d34db95c8fc1c5571427e3f91471d49e86686924',
+    hash: 'dd956e365cc4172a4eb8937f10269c6dfbcb93b111302f7d038e759e104cbe40',
     edits: [
       [
         'const connect = (lease: Lease,',

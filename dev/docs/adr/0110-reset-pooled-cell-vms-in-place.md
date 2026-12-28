@@ -38,3 +38,5 @@ Warm pooled cells avoid per-cell WebAssembly instantiation, `MessageChannel` cre
 - [Pooled prelude](../../../packages/agent-loop/src/cell-prelude.ts)
 - [VM cache tests](../../../packages/agent-loop/src/cell-vm.test.ts)
 - [Pool isolation and lifecycle tests](../../../packages/agent-loop/src/cell-worker-pool.test.ts)
+
+2026-12-27: For a catalog-only change, `Configure` sends `wasm: 'Reuse'` instead of cloning the same module into a new worker-side object. This requires a previously configured module. The cache still replaces the VM when the module or the ordered tool names change.
