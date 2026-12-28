@@ -20,7 +20,8 @@ export const sideChatHandlers = (
 export const showsSideChats = (headers: Readonly<Record<string, string | undefined>>) =>
   headers[sideChatsHeader] === '1'
 
-export const withoutSideChats = (workspace: Workspace): Workspace => ({
-  ...workspace,
-  threads: workspace.threads.filter(({ sideChat }) => sideChat === undefined),
-})
+export const withoutSideChats = (workspace: Workspace): Workspace => {
+  const threads = workspace.threads.filter(({ sideChat }) => sideChat === undefined)
+
+  return threads.length === workspace.threads.length ? workspace : { ...workspace, threads }
+}

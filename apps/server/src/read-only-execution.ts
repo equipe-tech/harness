@@ -1,3 +1,4 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Stream } from 'effect'
 
@@ -27,6 +28,7 @@ export const readOnlyExecution = {
   closeCommandSessions: () => Effect.void,
   summarizeInheritance: readOnly,
   releasePausedRun: () => Effect.void,
+  inTurn: <A, E>(_id: ThreadId, work: Effect.Effect<A, E>) => work,
   withIdleCheckout: () => Effect.succeedNone,
   activeRuns: Effect.succeed(0),
   working: Stream.make(false),

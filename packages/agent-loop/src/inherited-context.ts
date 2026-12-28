@@ -160,34 +160,53 @@ const sameSource = (left: HeldSource, right: ViewSource) =>
   left.usedImageBytes === right.usedImageBytes &&
   left.withholdImages === right.withholdImages
 
-export const inheritedViews = (model: ModelImageInput, note: string) => {
-  const project = (source: ViewSource) => {
+type InheritedView = {
+  readonly messages: Messages
+  readonly size: ReturnType<typeof requestSize>
+  readonly guided: boolean
+}
+
+type Projection = Pick<InheritedView, 'messages' | 'guided'> & {
+  readonly source: HeldSource
+  noted?: { readonly note: string; readonly view: InheritedView }
+}
+
+const withNote = ({ messages: inherited, guided }: Projection, note: string): InheritedView => {
+  const messages: Messages = [...inherited, { _tag: 'RunNote', text: note }]
+
+  return { messages, size: requestSize(messages), guided }
+}
+
+export const inheritedViews = (model: ModelImageInput) => {
+  const project = (source: ViewSource): Projection => {
     const { history, cut, usedImageBytes, withholdImages } = source
 
-    const inherited = projectInherited(
+    const messages = projectInherited(
       history,
       cut,
       remainingImages(model, usedImageBytes),
       withholdImages,
     )
 
-    const messages: Messages = [...inherited, { _tag: 'RunNote', text: note }]
-
     return {
       source: { ...source, history: history && new WeakRef(history) },
       messages,
-      size: requestSize(messages),
       guided: guidesRecall(history, cut),
     }
   }
 
-  let last: ReturnType<typeof project> | undefined
+  let last: Projection | undefined
 
-  return (source: ViewSource) => {
-    if (!last || !sameSource(last.source, source)) {
-      last = project(source)
-    }
+  return (source: ViewSource, note: string) => {
+    const current = last && sameSource(last.source, source) ? last : project(source)
 
-    return last
+    const noted =
+      current.noted?.note === note ? current.noted : { note, view: withNote(current, note) }
+
+    current.noted = noted
+
+    last = current
+
+    return noted.view
   }
 }

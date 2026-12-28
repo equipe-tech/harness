@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type {
   ArchiveCondition,
   ThreadAuthority,
@@ -41,6 +41,7 @@ type CatalogWriteError = {
     | 'ThreadCatalogError'
     | 'ThreadSettingsOpenRun'
     | 'ThreadInheritorOpenRun'
+    | 'ThreadInheritorChanged'
     | 'ThreadDeletionChanged'
 }
 
@@ -77,6 +78,7 @@ export const lockedCatalogWrite = <A>(
         ),
         Effect.catchTags({
           ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
+          ThreadInheritorChanged: () => Effect.fail(failure('DeletionChanged')()),
           ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
           ThreadInheritorOpenRun: () => Effect.fail(failure('InheritorOpenRun')()),
           ThreadCatalogError: () => Effect.fail(unavailable()),
@@ -108,8 +110,34 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
 
-      const archiveWithWorkers = (id: ThreadId, condition?: ArchiveCondition) =>
+      const retryWithoutWorker = <E extends { readonly threadId: ThreadId }>(
+        parent: ThreadId,
+        error: E,
+      ) =>
+        error.threadId === parent
+          ? Effect.fail(error)
+          : catalog
+              .find(error.threadId)
+              .pipe(
+                Effect.flatMap((found) =>
+                  Option.isSome(found) && isWorker(found.value)
+                    ? Effect.fail(error)
+                    : Effect.succeed(false),
+                ),
+              )
+
+      const archiveWithWorkers = (
+        id: ThreadId,
+        stopped: ReadonlySet<ThreadId>,
+        condition: ArchiveCondition,
+      ) =>
         Effect.gen(function* () {
+          const chats = yield* catalog.sideChats.list(id)
+
+          if (chats.some((chat) => !stopped.has(chat.id))) {
+            return false
+          }
+
           const members = yield* catalog.archives.withWorkers(id)
           const at = yield* Clock.currentTimeMillis
 
@@ -126,10 +154,19 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
           }).pipe(Effect.catchTag('ThreadMembersChanged', () => Effect.succeed(false)))
 
           return yield* withWorkerLocks(authority, id, members, archive)
-        })
+        }).pipe(
+          Effect.catchTags({
+            ThreadLockError: (error) => retryWithoutWorker(id, error),
+            ThreadSettingsOpenRun: (error) => retryWithoutWorker(id, error),
+          }),
+        )
 
-      const commitArchive = (id: ThreadId, condition?: ArchiveCondition) =>
-        lockedCatalogWrite(authority, id, archiveWithWorkers(id, condition)).pipe(
+      const commitArchive = (
+        id: ThreadId,
+        stopped: ReadonlySet<ThreadId>,
+        condition: ArchiveCondition,
+      ) =>
+        lockedCatalogWrite(authority, id, archiveWithWorkers(id, stopped, condition)).pipe(
           Effect.provideService(ThreadCatalog, catalog),
         )
 
@@ -148,9 +185,9 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
       ) {
         yield* ensureCondition(id, condition)
 
-        yield* stopSideChats(catalog, execution, id)
+        const stopped = yield* stopSideChats(catalog, execution, id)
 
-        return yield* worktrees.exclusive(commitArchive(id, condition))
+        return yield* worktrees.exclusive(commitArchive(id, stopped, condition))
       })
 
       const archive = (id: ThreadId, condition?: ArchiveCondition) =>

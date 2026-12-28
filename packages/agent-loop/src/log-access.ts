@@ -3,7 +3,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import type { LogQuery, SavedLogQuery } from './thread-log.ts'
+import type { GrantedLogQuery, LogQuery, SavedLogQuery } from './thread-log.ts'
 import { ToolFailure } from './tool-registry.ts'
 
 type InheritedGrant = { readonly through: number; readonly later: 'user' | undefined }
@@ -34,21 +34,28 @@ const userBounds = (query: SavedLogQuery): Effect.Effect<SavedLogQuery, ToolFail
 const usesLaterGrant = ({ source, from = 1 }: SavedLogQuery, { through, later }: InheritedGrant) =>
   later !== undefined && (source === 'user' || from > through)
 
-const inheritedBounds = <Query extends SavedLogQuery>(query: Query, { through }: InheritedGrant) =>
+const inheritedBounds = <Query extends SavedLogQuery>(
+  query: Query,
+  { through }: InheritedGrant,
+): Effect.Effect<GrantedLogQuery<Query>, ToolFailure> =>
   Math.max(query.from ?? 1, query.relatedTo ?? 1) > through
     ? Effect.fail(
         new ToolFailure({
           message: `This thread reads the referenced thread only through sequence ${through}.`,
         }),
       )
-    : Effect.succeed({ ...query, through: Math.min(query.through ?? through, through) })
+    : Effect.succeed({
+        ...query,
+        through: Math.min(query.through ?? through, through),
+        grantedThrough: through,
+      })
 
 export const permittedBounds = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   query: SavedLogQuery,
   access?: LogAccess,
-): Effect.fn.Return<SavedLogQuery, ToolFailure> {
+): Effect.fn.Return<GrantedLogQuery<SavedLogQuery>, ToolFailure> {
   const grant = access ? yield* access(sql, source) : 'all'
 
   if (grant === 'all') {
@@ -65,7 +72,7 @@ export const indexedBounds = Effect.fnUntraced(function* (
   source: ThreadId,
   query: LogQuery,
   access?: LogAccess,
-): Effect.fn.Return<LogQuery, ToolFailure> {
+): Effect.fn.Return<GrantedLogQuery<LogQuery>, ToolFailure> {
   const grant = access ? yield* access(sql, source) : 'all'
 
   if (grant === 'all') {

@@ -31,7 +31,7 @@ import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
-import { showsSideChats, sideChatHandlers, withoutSideChats } from './side-chat-handlers.ts'
+import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
 import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -218,9 +218,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
               const { inputId, started } = yield* sideChats.send(
                 request.id,
-                execution.submitReply(
-                  request,
-                  Effect.andThen(archive.reopen(request.id), sideChats.resume(request.id)),
+                execution.submitReply(request, (queued) =>
+                  Effect.andThen(
+                    queued ? Effect.void : archive.reopen(request.id),
+                    sideChats.resume(request.id),
+                  ),
                 ),
               )
 
@@ -358,13 +360,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         return {
           WatchWorkspace: (_, { headers }) => {
-            if (!showsSideChats(headers)) {
-              return Stream.map(workspace.watch, withoutSideChats)
-            }
+            const feed = showsSideChats(headers) ? workspace : workspace.withoutSideChats
 
             return headers[workspaceSyncHeader] === '1'
-              ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
-              : workspace.watch
+              ? workspaceFrames(feed, reader.journal, headers[workspaceResumeHeader])
+              : feed.watch
           },
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),

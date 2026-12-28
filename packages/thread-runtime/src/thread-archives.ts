@@ -156,7 +156,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               }
 
               if (failure === undefined) {
-                return yield* new ThreadSettingsOpenRun()
+                return yield* new ThreadSettingsOpenRun({ threadId: worker })
               }
 
               yield* history.endPausedWorker(worker, runId, failure)

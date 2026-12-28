@@ -17,6 +17,7 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { isWorker, ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type {
+  InheritanceSummary,
   RuntimeLoop,
   SavedThread,
   ThreadAuthority,
@@ -77,6 +78,7 @@ import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
 import { makeThreadStop } from './thread-stop.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
+import { makeThreadTurns } from './thread-turns.ts'
 import { verifyCheckout } from './thread-watches.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -95,7 +97,7 @@ export class ThreadExecution extends Context.Service<
       ) => Effect.Effect<InputId, WorkspaceError>
       readonly submitReply: (
         request: SubmitThreadInput,
-        reopen: Effect.Effect<void, WorkspaceError>,
+        reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
       readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
       readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
@@ -113,8 +115,9 @@ export class ThreadExecution extends Context.Service<
       readonly summarizeInheritance: (
         id: ThreadId,
         thread: Pick<SavedThread, 'inherited'>,
-      ) => Effect.Effect<void, WorkspaceError>
+      ) => Effect.Effect<InheritanceSummary | undefined, WorkspaceError>
       readonly releasePausedRun: (id: ThreadId) => Effect.Effect<void>
+      readonly inTurn: Effect.Success<typeof makeThreadTurns>
       readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
       readonly activeRuns: Effect.Effect<number>
       readonly working: Stream.Stream<boolean>
@@ -465,8 +468,9 @@ export const threadExecutionLayer = <E>(
             submitReply(database, stored, request, reopen, submitFromClient(request), submissions),
           ),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
+        inTurn: yield* makeThreadTurns,
         stop: makeThreadStop({
-          database,
+          catalog,
           authority,
           isRunning: (id) => attempts.has(id),
           cancel: (id, runId) => cancel(tasks.cancel(id, runId)),

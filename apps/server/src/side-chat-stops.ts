@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Effect } from 'effect'
+import { Effect, Option } from 'effect'
 
 import type { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
@@ -24,14 +24,24 @@ export const stopSideChats = Effect.fnUntraced(function* (
 ) {
   const chats = yield* catalog.sideChats.list(parent).pipe(Effect.mapError(unavailable))
 
-  if (chats.length === 0) {
-    return
+  if (chats.length > 0) {
+    yield* ensureNoOpenRun(catalog, parent)
   }
 
-  yield* ensureNoOpenRun(catalog, parent)
+  const stopAttached = (id: ThreadId) =>
+    catalog.find(id).pipe(
+      Effect.mapError(unavailable),
+      Effect.flatMap((found) =>
+        Option.isSome(found) && found.value.sideChat !== null && found.value.coordinator === parent
+          ? execution.stop(id)
+          : Effect.void,
+      ),
+    )
 
-  yield* Effect.forEach(chats, ({ id }) => execution.stop(id), {
+  yield* Effect.forEach(chats, ({ id }) => execution.inTurn(id, stopAttached(id)), {
     concurrency: 'unbounded',
     discard: true,
   })
+
+  return new Set(chats.map(({ id }) => id))
 })

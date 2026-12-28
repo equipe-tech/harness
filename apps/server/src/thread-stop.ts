@@ -1,27 +1,21 @@
-import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { ThreadAuthority, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Schedule } from 'effect'
 
-import { savedEvents } from './thread-attempt.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export const released = { schedule: Schedule.spaced('25 millis'), times: 400 }
 
 export const makeThreadStop = (options: {
-  readonly database: string
+  readonly catalog: Pick<ThreadCatalog['Service'], 'openRun'>
   readonly authority: ThreadAuthority
   readonly isRunning: (id: ThreadId) => boolean
   readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
 }) => {
-  const { database, authority, isRunning, cancel } = options
+  const { catalog, authority, isRunning, cancel } = options
 
-  const openRun = (id: ThreadId) =>
-    savedEvents(database, id).pipe(
-      Effect.map((events) => projectThreadRun(events).runId),
-      Effect.mapError(unavailable),
-    )
+  const openRun = (id: ThreadId) => catalog.openRun(id).pipe(Effect.mapError(unavailable))
 
   const confirmStopped = (id: ThreadId) =>
     authority

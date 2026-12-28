@@ -141,6 +141,7 @@ export const storedSideChats = (sql: SqlClient.SqlClient) => {
     FROM threads WHERE id = ${parent} AND coordinator IS NULL
       AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = ${id})
       AND NOT EXISTS (SELECT 1 FROM agent_thread_starts WHERE id = ${id})
+      AND NOT EXISTS (SELECT 1 FROM threads WHERE inherited_from = ${id})
     ON CONFLICT (id) DO NOTHING
     RETURNING id
   `

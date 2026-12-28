@@ -299,7 +299,7 @@ test('reads the status of a parent without its history and stops at the fork poi
 test('keeps a parent until each thread that reads its history has a summary', () =>
   runScenario(
     Effect.gen(function* () {
-      const { catalog, parent, store, parents, open, find } = yield* project
+      const { catalog, parent, store, parents, open, find, thread } = yield* project
 
       yield* store.appendBatch(parent, [...input('ask', 'Plan it.'), ended])
 
@@ -324,29 +324,32 @@ test('keeps a parent until each thread that reads its history has a summary', ()
 
       expect(yield* catalog.sideChats.unsummarizedInheritors(parent)).toEqual([side])
 
-      const remove = Effect.flatMap(catalog.deletions.snapshot(parent), (members) =>
-        catalog.deletions.remove(parent, members, null),
-      )
+      const remove = (summaries?: Parameters<typeof catalog.deletions.remove>[3]) =>
+        Effect.flatMap(catalog.deletions.snapshot(parent), (members) =>
+          catalog.deletions.remove(parent, members, null, summaries),
+        )
 
-      expect((yield* Effect.flip(remove))._tag).toBe('ThreadDeletionChanged')
+      expect((yield* Effect.flip(remove()))._tag).toBe('ThreadInheritorChanged')
 
-      const summarize = Effect.gen(function* () {
-        const thread = yield* find(side)
+      const summarize = Effect.suspend(() =>
+        summarizeInheritance(store, parents, () => [], side, {
+          inherited: { from: parent, through: 2 },
+        }),
+      ).pipe(Effect.map((summary) => (summary ? [summary] : [])))
 
-        if (thread) {
-          yield* summarizeInheritance(store, parents, () => [], side, thread)
-        }
-      })
-
-      yield* summarize
-
-      yield* summarize
+      const early = yield* summarize
 
       yield* store.appendBatch(side, input('again', 'And now?'))
 
-      expect((yield* Effect.flip(remove))._tag).toBe('ThreadInheritorOpenRun')
+      expect((yield* Effect.flip(remove(early)))._tag).toBe('ThreadInheritorOpenRun')
 
       yield* store.appendBatch(side, [ended])
+
+      const before = yield* store.read(side)
+
+      expect((yield* Effect.flip(remove(early)))._tag).toBe('ThreadInheritorChanged')
+      expect(yield* store.read(side)).toEqual(before)
+      expect(yield* remove(yield* summarize)).toEqual([parent])
 
       const summaries = (yield* store.read(side)).filter(
         (event) => event._tag === 'InheritedHistoryCompacted',
@@ -356,15 +359,24 @@ test('keeps a parent until each thread that reads its history has a summary', ()
         { firstKept: 3, summary: expect.stringContaining('- [1] Plan it.') },
       ])
 
-      expect(yield* remove).toEqual([parent])
+      expect(yield* summarize).toEqual([])
       expect((yield* find(side))?.inherited).toEqual({ from: parent, through: 2 })
+
+      const other = yield* catalog.create({ ...thread, origin: InputId.make('other') })
+      const reused = yield* Effect.flip(open(parent, other))
+
+      expect(reused).toMatchObject({ _tag: 'SideChatRefused', reason: 'IdConflict' })
+
+      yield* catalog.deletions.remove(side, yield* catalog.deletions.snapshot(side), null)
+
+      expect(yield* open(parent, other)).toEqual({ created: true })
     }),
   ))
 
 test('a side chat of an opened thread keeps its own parent after the first thread is deleted', () =>
   runScenario(
     Effect.gen(function* () {
-      const { catalog, parent, store, parents, open, find } = yield* project
+      const { catalog, filename, thread, parent, store, parents, open } = yield* project
       const nested = ThreadId.make('nested')
 
       yield* store.appendBatch(parent, [...input('ask', 'Plan it.'), said('Planned.'), ended])
@@ -377,15 +389,15 @@ test('a side chat of an opened thread keeps its own parent after the first threa
 
       yield* open(nested, side, 2)
 
-      const opened = yield* find(side)
-
-      if (opened) {
-        yield* summarizeInheritance(store, parents, () => [], side, opened)
-      }
+      const summary = yield* summarizeInheritance(store, parents, () => [], side, {
+        inherited: { from: parent, through: 4 },
+      })
 
       const members = yield* catalog.deletions.snapshot(parent)
 
-      expect(yield* catalog.deletions.remove(parent, members, null)).toEqual([parent])
+      expect(
+        yield* catalog.deletions.remove(parent, members, null, summary ? [summary] : []),
+      ).toEqual([parent])
 
       const history = yield* parents.history({ from: side, through: 2 })
 
@@ -402,6 +414,42 @@ test('a side chat of an opened thread keeps its own parent after the first threa
         _tag: 'ThreadStoreError',
         cause: { _tag: 'InheritedHistoryMissing', from: parent, through: 4 },
       })
+
+      yield* catalog.sideChats.openAsThread(nested)
+
+      yield* store.appendBatch(nested, [...input('nested', 'Go on.'), ended])
+
+      const nestedSummary = yield* summarizeInheritance(store, parents, () => [], nested, {
+        inherited: { from: side, through: 2 },
+      })
+
+      yield* catalog.deletions.remove(
+        side,
+        yield* catalog.deletions.snapshot(side),
+        null,
+        nestedSummary ? [nestedSummary] : [],
+      )
+
+      const { version } = yield* catalog.memory.read('/project')
+
+      yield* catalog.memory.update({
+        project: '/project',
+        version,
+        change: { _tag: 'Configure', policy: privateMemory },
+      })
+
+      const other = yield* catalog.create({ ...thread, origin: InputId.make('other') })
+
+      expect(yield* Effect.flip(open(side, other))).toMatchObject({ reason: 'IdConflict' })
+      expect(yield* open(parent, other)).toEqual({ created: true })
+
+      yield* store.appendBatch(parent, input('later', 'Another project.'))
+
+      const references = yield* ThreadReferences.pipe(Effect.provide(threadReferences(filename)))
+      const access = references.access(nested, runId)
+      const read = store.readLog(parent, { from: 1, through: 1 }, access)
+
+      expect((yield* Effect.result(read))._tag).toBe('Failure')
     }),
   ))
 
@@ -410,13 +458,23 @@ test('an opened thread reads its former parent through the fork point and no fur
     Effect.gen(function* () {
       const { catalog, filename, parent, store, open } = yield* project
 
-      yield* store.appendBatch(parent, [...input('ask', 'Plan it.'), said('Harbor one.')])
+      const [pending, accepted] = input('pending', 'Harbor secret.')
 
-      yield* open(side, parent, 3)
+      yield* store.appendBatch(parent, [
+        ...input('ask', 'Plan the harbor.'),
+        said('Harbor one.'),
+        ...(pending ? [pending] : []),
+      ])
+
+      yield* open(side, parent, 4)
 
       yield* catalog.sideChats.openAsThread(side)
 
-      yield* store.appendBatch(parent, [said('Harbor two.'), ended])
+      yield* store.appendBatch(parent, [
+        ...(accepted ? [accepted] : []),
+        said('Harbor two.'),
+        ended,
+      ])
 
       const { memory } = catalog
       const { version } = yield* memory.read('/project')
@@ -432,15 +490,23 @@ test('an opened thread reads its former parent through the fork point and no fur
 
       const found = yield* store.searchLog(parent, { search: 'harbor' }, () => [], access)
 
-      expect(found.events.map(({ sequence }) => sequence)).toEqual([3])
+      expect(found.events.map(({ sequence }) => sequence).toSorted((a, b) => a - b)).toEqual([1, 3])
+      expect(found.counts).toEqual({ user: 1, assistant: 1, tool: 0 })
 
-      expect(yield* store.readLog(parent, { from: 3, through: 9 }, access)).toMatchObject([
+      const read = (from: number, through = from) =>
+        store.readLog(parent, { from, through }, access)
+
+      expect(yield* read(3, 9)).toMatchObject([
         { sequence: 3, item: { text: 'Harbor one.' } },
+        { sequence: 4, _tag: 'InputQueued' },
       ])
 
-      const later = yield* Effect.flip(store.readLog(parent, { from: 4, through: 4 }, access))
+      expect((yield* read(1)).map(({ _tag }) => _tag)).toEqual(['InputQueued', 'InputAccepted'])
+      expect((yield* read(4)).map(({ _tag }) => _tag)).toEqual(['InputQueued'])
 
-      expect(later.message).toBe('This thread reads the referenced thread only through sequence 3.')
+      const later = yield* Effect.flip(read(5))
+
+      expect(later.message).toBe('This thread reads the referenced thread only through sequence 4.')
     }),
   ))
 

@@ -26,7 +26,7 @@ import {
   logWords,
   oversizedLog,
 } from './thread-log.ts'
-import type { LogQuery, LogRecord, makeLogSearch } from './thread-log.ts'
+import type { GrantedLogQuery, LogQuery, LogRecord, makeLogSearch } from './thread-log.ts'
 import { toolFailureOr } from './tool-registry.ts'
 import type { FileOperations } from './tool-registry.ts'
 
@@ -51,12 +51,16 @@ const timeFilters = (sql: SqlClient.SqlClient, { since, until }: LogQuery) => [
   ...(until === undefined ? [] : [sql`r.recorded_at<=${until}`]),
 ]
 
-const recordFilter = (sql: SqlClient.SqlClient, id: ThreadId, query: LogQuery) => {
+const recordFilter = (sql: SqlClient.SqlClient, id: ThreadId, query: GrantedLogQuery<LogQuery>) => {
   const filters = [
     ...timeFilters(sql, query),
     sql`r.thread_id=${id}`,
     sql`r.sequence BETWEEN ${query.from ?? 1} AND ${query.through ?? Number.MAX_SAFE_INTEGER}`,
   ]
+
+  if (query.grantedThrough !== undefined) {
+    filters.push(sql`COALESCE(r.reference,0)<=${query.grantedThrough}`)
+  }
 
   if (query.source) {
     filters.push(sql`r.source=${query.source}`)
@@ -86,7 +90,7 @@ const recordFilter = (sql: SqlClient.SqlClient, id: ThreadId, query: LogQuery) =
 type SavedSearch = {
   readonly sql: SqlClient.SqlClient
   readonly id: ThreadId
-  readonly query: LogQuery
+  readonly query: GrantedLogQuery<LogQuery>
   readonly filename: string
   readonly fileOperations: FileOperations
   readonly expression: string
@@ -202,7 +206,7 @@ const sharedMatches = Effect.fnUntraced(function* (search: SavedSearch) {
 const select = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
-  query: LogQuery,
+  query: GrantedLogQuery<LogQuery>,
   expression: string,
   filename: string,
   fileOperations: FileOperations,

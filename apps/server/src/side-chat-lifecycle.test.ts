@@ -196,10 +196,12 @@ test('archiving and deleting a parent stop its side chats and keep what an opene
 
       yield* send(busy, 'Wait for me')
 
-      yield* server.execution.summarizeInheritance(
+      const summary = yield* server.execution.summarizeInheritance(
         summarized,
         Option.getOrThrow(yield* threads.find(summarized)),
       )
+
+      yield* store.appendBatch(summarized, summary ? [summary.event] : [])
 
       yield* send(summarized, 'Wait for me')
 

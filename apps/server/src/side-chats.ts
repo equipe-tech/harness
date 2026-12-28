@@ -4,7 +4,7 @@ import type { ChangeSideChat, SideChatChange, StartSideChat } from '@harness/con
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Context, Effect, Fiber, Layer, Option, RcMap, Semaphore } from 'effect'
+import { Clock, Context, Effect, Layer, Option } from 'effect'
 
 import { catalogThread } from './project-folders.ts'
 import { TraceRetention } from './server-trace.ts'
@@ -58,8 +58,18 @@ export const sideChatsLayer = <E>(
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const retention = yield* TraceRetention
-      const turns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
       const { sideChats, deletions } = catalog
+      const { inTurn } = execution
+
+      const resume = Effect.fnUntraced(function* (id: ThreadId) {
+        const thread = Option.getOrUndefined(
+          yield* catalog.find(id).pipe(Effect.mapError(unavailable)),
+        )
+
+        if (thread?.archivedAt === null && typeof thread.sideChat?.finishedAt === 'number') {
+          yield* sideChats.reopen(id).pipe(Effect.mapError(unavailable))
+        }
+      })
 
       const { start, discardUnsent } = makeSideChatStart({
         database,
@@ -67,15 +77,8 @@ export const sideChatsLayer = <E>(
         providers,
         catalog,
         execution,
+        resume,
       })
-
-      const inTurn = <A, F>(id: ThreadId, work: Effect.Effect<A, F>) =>
-        RcMap.get(turns, id).pipe(
-          Effect.flatMap((turn) => turn.withPermit(work)),
-          Effect.scoped,
-          Effect.forkIn(scope, { startImmediately: true }),
-          Effect.flatMap(Fiber.join),
-        )
 
       const published = (id: ThreadId) =>
         Effect.sync(() => execution.changes.publish(id, 'Interactive'))
@@ -150,16 +153,6 @@ export const sideChatsLayer = <E>(
         yield* retention.forgetThreads(removed)
 
         yield* published(id)
-      })
-
-      const resume = Effect.fnUntraced(function* (id: ThreadId) {
-        const thread = Option.getOrUndefined(
-          yield* catalog.find(id).pipe(Effect.mapError(unavailable)),
-        )
-
-        if (thread?.archivedAt === null && typeof thread.sideChat?.finishedAt === 'number') {
-          yield* sideChats.reopen(id).pipe(Effect.mapError(unavailable))
-        }
       })
 
       const send = <A>(id: ThreadId, submit: Effect.Effect<A, WorkspaceError>) =>

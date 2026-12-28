@@ -12,6 +12,12 @@ import type { SavedThread } from './saved-thread.ts'
 
 const summaryBudget = 16_000
 
+export type InheritanceSummary = {
+  readonly id: ThreadId
+  readonly after: number
+  readonly event: ReturnType<typeof summarizeInheritedHistory>
+}
+
 export const summarizeInheritance = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   parents: ParentThreads['Service'],
@@ -20,21 +26,23 @@ export const summarizeInheritance = Effect.fnUntraced(function* (
   { inherited }: Pick<SavedThread, 'inherited'>,
 ) {
   if (!inherited) {
-    return
+    return undefined
   }
 
   const events = yield* store.readForRun(id)
   const recorded = latestInheritedCompaction(events)
 
   if (recorded && recorded.firstKept > inherited.through) {
-    return
+    return undefined
   }
 
   const history = yield* parents.history(inherited)
   const runId = projectThreadRun(events).lastRunId ?? RunId.make(crypto.randomUUID())
 
-  yield* store.append(
-    id,
-    summarizeInheritedHistory(history, recorded, runId, { budget: summaryBudget, fileOperations }),
-  )
+  const event = summarizeInheritedHistory(history, recorded, runId, {
+    budget: summaryBudget,
+    fileOperations,
+  })
+
+  return { id, after: events.at(-1)?.sequence ?? 0, event } satisfies InheritanceSummary
 })

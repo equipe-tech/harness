@@ -44,21 +44,26 @@ const sentImageBytes = (
   return hasRequestImages(messages) ? imageBytes(messages) : 0
 }
 
+const requestModel = (capability: Option.Option<ModelCapability>) =>
+  Option.getOrElse(capability, () => ({ imageInput: false as const }))
+
+export const inheritedProjection = (capability: Option.Option<ModelCapability>) => ({
+  project: inheritedViews(requestModel(capability)),
+  ratios: new WeakMap<InheritedHistory, number>(),
+})
+
 export const makeRequestInheritance = (
   { inherited: link, sideChat }: Pick<ModelSettings['Service'], 'inherited' | 'sideChat'>,
   capability: Option.Option<ModelCapability>,
   parents: ParentThreads['Service'] | undefined,
+  { project, ratios } = inheritedProjection(capability),
 ) => {
   if (!link || !parents) {
     return undefined
   }
 
-  const model = Option.getOrElse(capability, () => ({ imageInput: false as const }))
-
-  const project = inheritedViews(
-    model,
-    sideChat ? sideChatNote(link, sideChat) : openedThreadNote(link),
-  )
+  const model = requestModel(capability)
+  const note = sideChat ? sideChatNote(link, sideChat) : openedThreadNote(link)
 
   const view = (
     history: InheritedHistory | undefined,
@@ -66,14 +71,15 @@ export const makeRequestInheritance = (
     events: ReadonlyArray<ThreadEvent>,
     cut: InheritedCut | undefined,
   ) =>
-    project({
-      history,
-      cut,
-      usedImageBytes: sentImageBytes(context, model, events),
-      withholdImages: withheldThrough(events).cell > 0,
-    })
-
-  const ratios = new WeakMap<InheritedHistory, number>()
+    project(
+      {
+        history,
+        cut,
+        usedImageBytes: sentImageBytes(context, model, events),
+        withholdImages: withheldThrough(events).cell > 0,
+      },
+      note,
+    )
 
   const parentRatio = (
     history: InheritedHistory,

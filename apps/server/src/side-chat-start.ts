@@ -47,8 +47,9 @@ export const makeSideChatStart = <E>(options: {
   readonly providers: (cwd: string) => Layer.Layer<ModelProvider, E>
   readonly catalog: ThreadCatalog['Service']
   readonly execution: ThreadExecution['Service']
+  readonly resume: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
 }) => {
-  const { database, authority, providers, catalog, execution } = options
+  const { database, authority, providers, catalog, execution, resume } = options
 
   const readyParent = Effect.fnUntraced(function* (id: ThreadId) {
     const parent = yield* catalogThread(catalog, id)
@@ -95,13 +96,20 @@ export const makeSideChatStart = <E>(options: {
     )
 
   const readParent = Effect.fnUntraced(function* (parent: ThreadId) {
-    const { revision } = authority
-    const running = authority.running.has(parent)
-    const events = yield* savedEvents(database, parent).pipe(Effect.mapError(unavailable))
+    const read = savedEvents(database, parent).pipe(Effect.mapError(unavailable))
+    let events = yield* read
 
-    const live = running || authority.running.has(parent) || authority.revision !== revision
+    while (!authority.running.has(parent)) {
+      const latest = yield* read
 
-    return { events, live }
+      if (latest.length === events.length) {
+        return { events, live: false }
+      }
+
+      events = latest
+    }
+
+    return { events, live: true }
   })
 
   const create = Effect.fnUntraced(function* (request: StartSideChat) {
@@ -167,6 +175,8 @@ export const makeSideChatStart = <E>(options: {
       yield* create(request)
     } else if (yield* received(request, saved.value)) {
       return id
+    } else {
+      yield* resume(id)
     }
 
     yield* execution.submit(firstInput(request)).pipe(Effect.tapError(() => discardUnsent(id)))

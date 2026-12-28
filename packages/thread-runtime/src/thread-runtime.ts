@@ -16,6 +16,7 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { workerPrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
 import type { SideChatAccess } from '@harness/contracts/side-chat'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
@@ -104,6 +105,7 @@ export class ThreadCatalog extends Context.Service<
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<SavedThread>, ThreadCatalogError>
     readonly read: (id: ThreadId) => ReturnType<typeof readStoredThread>
     readonly openRunDirectories: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
+    readonly openRun: (id: ThreadId) => Effect.Effect<RunId | undefined, ThreadCatalogError>
     readonly ensureSettingsEditable: (
       id: ThreadId,
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
@@ -281,6 +283,11 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     find: (id) => lookup(id, find(id).pipe(Effect.mapError(onFindError)), true),
     read: (id) => lookup(id, readStoredThread(filename, id)),
     openRunDirectories: settings.openRunDirectories.pipe(Effect.mapError(onFindError)),
+    openRun: (id) =>
+      settings.readRun(id).pipe(
+        Effect.map(({ runId }) => runId),
+        Effect.mapError(onFindError),
+      ),
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) =>
@@ -305,7 +312,8 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     },
     deletions: {
       ...deletions,
-      remove: (id, confirmed, discard) => change(deletions.remove(id, confirmed, discard), id),
+      remove: (id, confirmed, discard, summaries) =>
+        change(deletions.remove(id, confirmed, discard, summaries), id),
     },
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
@@ -343,6 +351,8 @@ export type { ArchiveCondition } from './thread-archives.ts'
 export { SideChatRefused } from './side-chats.ts'
 
 export { summarizeInheritance } from './inheritance-summary.ts'
+
+export type { InheritanceSummary } from './inheritance-summary.ts'
 
 export { parentThreads }
 

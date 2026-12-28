@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect, Redacted, Stream } from 'effect'
+import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { Effect, Option, Redacted, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { access, setup } from './attachments.fixture.ts'
@@ -29,23 +29,37 @@ test('only an opted-in socket receives a single replacement row after a thread r
       'x-harness-side-chats': '1',
     })
 
+    const syncOnly = yield* watch({ authorization, 'x-harness-workspace-sync': '1' })
+
     const [before] = yield* legacy
     const [snapshot] = yield* incremental
+    const [syncOnlyStart] = yield* syncOnly
 
     expect(before.sync).toBeUndefined()
     expect(snapshot.sync?._tag).toBe('Snapshot')
     expect(snapshot.threads).toEqual(before.threads)
+    expect(syncOnlyStart.sync?._tag).toBe('Snapshot')
 
     yield* rpc.RenameThread({ id, title: 'New name' })
 
     const [full] = yield* legacy
     const [delta] = yield* incremental
+    const [syncOnlyNext] = yield* syncOnly
 
     expect(full.sync).toBeUndefined()
     expect(full.threads).toHaveLength(3)
     expect(delta.sync).toMatchObject({ _tag: 'Delta', from: snapshot.sync?.cursor, removals: [] })
     expect(delta.threads).toEqual(full.threads.filter((thread) => thread.id === id))
     expect(delta.threads[0]?.title).toBe('New name')
+
+    expect(syncOnlyNext.sync).toMatchObject({
+      _tag: 'Delta',
+      from: syncOnlyStart.sync?.cursor,
+      removals: [],
+    })
+
+    expect(syncOnlyNext.threads.map((thread) => thread.id)).toEqual([id])
+    expect(syncOnlyNext.threads[0]?.title).toBe('New name')
   }).pipe(
     Effect.scoped,
     Effect.provide(BunServices.layer),
@@ -165,3 +179,85 @@ test.each([{ pressure: 'count', versions: 9, title: 'before' }])(
       expect(next.threads).toEqual([current])
     }).pipe(runTimed, Effect.runPromise),
 )
+
+const row = (id: string, title: string): ThreadSummary => ({
+  id: ThreadId.make(id),
+  project: '/project',
+  projectName: 'Project',
+  provider: 'Codex',
+  title,
+  status: 'Idle',
+  lastActivityAt: null,
+})
+
+const chat = (title: string): ThreadSummary => ({
+  ...row('side', title),
+  coordinator: ThreadId.make('a'),
+  sideChat: { access: 'ReadOnly' },
+})
+
+test('a client without side chats gets its own snapshots, deltas and resumes', () =>
+  Effect.gen(function* () {
+    const changes = makeThreadChanges()
+    const checkpoint = { epoch: 'a'.repeat(32), sequence: 1 }
+
+    let threads = [row('a', 'a'), chat('Why?'), row('b', 'b'), row('c', 'c')]
+
+    const readWorkspace = () => Effect.sync(() => ({ threads, preview: false }))
+    const { withoutSideChats } = yield* makeWorkspaceFeed({ readWorkspace }, changes)
+
+    const journal = {
+      checkpoint: (workspace: Workspace) =>
+        workspace.threads === threads ? checkpoint : undefined,
+      proof: () => Effect.succeed(Option.some('a'.repeat(64))),
+      read: () => Effect.succeed({ cursor: checkpoint, changes: [] }),
+    }
+
+    const header = JSON.stringify({ epoch: 'watch', sequence: 1, fingerprint: 'base', checkpoint })
+    const frames = yield* Stream.toPull(workspaceFrames(withoutSideChats, journal))
+    const [first] = yield* frames
+
+    const publish = (...next: typeof threads) => {
+      threads = next
+
+      changes.publishWorkspace()
+
+      return TestClock.adjust('250 millis')
+    }
+
+    const resumed = Effect.gen(function* () {
+      const [frame] = yield* yield* Stream.toPull(
+        workspaceFrames(withoutSideChats, journal, header),
+      )
+
+      return frame
+    }).pipe(Effect.scoped)
+
+    expect(first.sync).toMatchObject({ _tag: 'Snapshot' })
+    expect(first.sync?.cursor.checkpoint).toBeUndefined()
+    expect(first.threads.map(({ id }) => String(id))).toEqual(['a', 'b', 'c'])
+
+    yield* publish(row('a', 'a'), chat('Changed'), row('b', 'b'), row('c', 'c'))
+
+    yield* publish(row('a', 'a'), chat('Changed'), row('b', 'B'), row('c', 'c'))
+
+    const [next] = yield* frames
+
+    expect(next.sync).toMatchObject({
+      _tag: 'Delta',
+      from: first.sync?.cursor,
+      indices: [1],
+      removals: [],
+    })
+
+    expect(next.threads.map(({ title }) => title)).toEqual(['B'])
+
+    const fallback = yield* resumed
+
+    expect(fallback.sync?._tag).toBe('Snapshot')
+    expect(fallback.threads.map(({ id }) => String(id))).toEqual(['a', 'b', 'c'])
+
+    yield* publish(row('a', 'a'), row('b', 'B'), row('c', 'c'))
+
+    expect((yield* resumed).sync?._tag).toBe('Synchronized')
+  }).pipe(runTimed, Effect.runPromise))

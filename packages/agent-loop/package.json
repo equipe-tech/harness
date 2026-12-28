@@ -14,6 +14,7 @@
     "./database-path": "./src/database-path.ts",
     "./directory-instructions": "./src/directory-instructions.ts",
     "./event-text": "./src/event-text.ts",
+    "./event-writer": "./src/event-writer.ts",
     "./fork-point": "./src/fork-point.ts",
     "./history-compaction": "./src/history-compaction.ts",
     "./history-scan": "./src/history-scan.ts",

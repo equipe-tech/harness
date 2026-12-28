@@ -4,7 +4,7 @@ import { fitsDeltaBudget, WorkspaceCursor } from '@harness/contracts/workspace-s
 import type { ThreadSummary, WireWorkspace, threadDelta } from '@harness/contracts/workspace-sync'
 import { Effect, Option, Schema, Stream } from 'effect'
 
-import type { makeWorkspaceFeed } from './workspace-watch.ts'
+import type { WorkspaceFeed } from './workspace-watch.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
 type Journal = NonNullable<WorkspaceReader['Service']['journal']>
@@ -165,7 +165,7 @@ const liveFrame = (
 }
 
 export const workspaceFrames = (
-  feed: Effect.Success<ReturnType<typeof makeWorkspaceFeed>>,
+  feed: WorkspaceFeed,
   journal: Journal | undefined,
   header?: string,
 ) =>

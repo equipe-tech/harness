@@ -210,6 +210,37 @@ const authorizeAgentCheckout = (database: string, attempt: AgentAttempt) =>
     ),
   )
 
+type AgentWork =
+  | AgentAttempt
+  | (Extract<Attempt, { readonly _tag: 'Continuation' }> & { readonly agentWait: AgentWake })
+
+const isAgentWork = (attempt: Attempt): attempt is AgentWork =>
+  attempt._tag === 'Agent' || (attempt._tag === 'Continuation' && attempt.agentWait !== undefined)
+
+const agentWorkReady = Effect.fnUntraced(function* (
+  database: string,
+  id: ThreadId,
+  attempt: AgentWork,
+) {
+  const events = yield* savedEvents(database, id)
+
+  if (attempt._tag === 'Continuation') {
+    return waitingForAgent(events, attempt.agentWait)
+  }
+
+  const wakes = yield* wakesOnSavedOutcome(database, attempt)
+  const ready = yield* prepareAgentDelivery(events, attempt, wakes)
+
+  if (ready) {
+    yield* authorizeAgentCheckout(database, attempt)
+  }
+
+  return ready
+})
+
+const continuesFinished = (attempt: Attempt, { sideChat }: SavedThread) =>
+  attempt._tag === 'Continuation' && typeof sideChat?.finishedAt === 'number'
+
 export const prepareAttempt = Effect.fnUntraced(function* (
   database: string,
   thread: SavedThread & { readonly id: ThreadId },
@@ -220,38 +251,23 @@ export const prepareAttempt = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'Archived' })
   }
 
-  if (attempt._tag === 'Agent' || (attempt._tag === 'Continuation' && attempt.agentWait)) {
-    if (thread.coordinator !== null) {
-      return yield* new WorkspaceError({ reason: 'WorkerThread' })
-    }
+  const agentWork = isAgentWork(attempt)
 
-    const events = yield* savedEvents(database, thread.id)
-
-    const ready =
-      attempt._tag === 'Agent'
-        ? yield* prepareAgentDelivery(
-            events,
-            attempt,
-            yield* wakesOnSavedOutcome(database, attempt),
-          )
-        : waitingForAgent(events, attempt.agentWait)
-
-    if (!ready) {
-      if (attempt._tag === 'Continuation') {
-        yield* Deferred.succeed(attempt.started, undefined)
-      }
-
-      return false
-    }
-
-    if (attempt._tag === 'Agent') {
-      yield* authorizeAgentCheckout(database, attempt)
-    }
+  if (agentWork && thread.coordinator !== null) {
+    return yield* new WorkspaceError({ reason: 'WorkerThread' })
   }
 
-  yield* checkDirectory
+  const ready =
+    !continuesFinished(attempt, thread) &&
+    (!agentWork || (yield* agentWorkReady(database, thread.id, attempt)))
 
-  return true
+  if (ready) {
+    yield* checkDirectory
+  } else if (attempt._tag === 'Continuation') {
+    yield* attempt.claim ? invalidInput() : Deferred.succeed(attempt.started, undefined)
+  }
+
+  return ready
 })
 
 type Receipt = {
@@ -322,7 +338,7 @@ export const submitReply = (
   database: string,
   stored: ThreadLookup,
   request: SubmitThreadInput,
-  reopen: Effect.Effect<void, WorkspaceError>,
+  reopen: (queued: boolean) => Effect.Effect<void, WorkspaceError>,
   submit: Effect.Effect<{ readonly inputId: InputId; readonly started: boolean }, WorkspaceError>,
   submissions: Semaphore.Semaphore,
 ) =>
@@ -333,9 +349,7 @@ export const submitReply = (
       return { inputId: saved.inputId, started: false }
     }
 
-    if (saved?.resume !== 'Queued') {
-      yield* reopen
-    }
+    yield* reopen(saved?.resume === 'Queued')
 
     return yield* submissions.withPermit(submit)
   })

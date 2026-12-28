@@ -30,7 +30,7 @@ A side chat is a thread that reads the history of its parent up to a fixed seque
 2. `side_access` holds `ReadOnly` or `Edits` and marks the row as a side chat. Code that means a worker checks that it is null. `side_finished_at` holds the time when the user finished the side chat.
 3. `inherited_from` and `inherited_through` name the parent and the last inherited sequence. They never change.
 4. A side chat has exactly the working directory, project and system prompt of its parent. Workers and side chats cannot have side chats.
-5. The client creates the thread ID and the input ID before it sends the first message. `StartSideChat` creates the row and submits the input. A repeated call with the same IDs returns the same thread. If the server refuses the first message, it removes the row. If the server stops between the two steps, a repeated call submits the message, or the next start removes the row.
+5. The client creates the thread ID and the input ID before it sends the first message. `StartSideChat` creates the row and submits the input. A repeated call with the same IDs returns the same thread. The server refuses an ID that a thread still names in `inherited_from`, also after the parent with that ID was deleted, because the access of item 11 belongs to the thread that had the ID. If the server refuses the first message, it removes the row. If the server stops between the two steps, a repeated call submits the message, or the next start removes the row.
 
 ### Inherited context
 
@@ -40,7 +40,7 @@ A side chat is a thread that reads the history of its parent up to a fixed seque
 9. When a run of a side chat accepts input, it records `ParentObserved` with the status and last sequence of the parent. The request shows it as a note at that place in the conversation.
 10. When the request passes the compaction trigger, the loop first compacts the inherited part and records `InheritedHistoryCompacted` in the side chat, with sequences of the parent. Later it compacts the events of the side chat with `HistoryCompacted`. The two sequence spaces never mix. The parent does not change.
 11. `recall` with `log.thread` set to the parent reads user text, assistant text and tool results of the parent from a side chat, also after the fork point, without a reference and also when project history is private.
-    A thread keeps this access to every thread that it inherits from, also indirectly and after item 17, but only through its fork point. After the fork point, the sharing rules of the project apply.
+    A thread keeps this access to every thread that it inherits from, also indirectly and after item 17, but only through its fork point. A message that the parent queued before the fork point and accepted after it is not part of this access. After the fork point, the sharing rules of the project apply.
 
 ### Tools
 
@@ -55,9 +55,9 @@ A side chat is a thread that reads the history of its parent up to a fixed seque
 
 ### Lifecycle
 
-16. Finishing a side chat stops its open run and hides it from the open list. The next message reopens it. The server handles finishing and sending one after the other, so a finished side chat never has a run.
-17. Opening a side chat as a thread clears `coordinator`, `side_access` and `side_finished_at` and keeps the inherited context. The thread then has every tool and its own cache scope. A parent whose history such a thread still reads cannot be deleted before Harness has replaced the inherited part with a summary, which it records with `InheritedHistoryCompacted`. The deletion is refused with `InheritorOpenRun` while a run of such a thread works or waits. A paused run does not block it. Harness releases that run and records the summary, and the next model request of the run uses it. Only the threads that inherit directly get the summary, and their own side chats find it through them.
-18. Archiving or deleting the parent first stops a running side chat. If a side chat starts or goes away in the meantime, the archive starts again with the new list.
+16. Finishing a side chat stops its open run and hides it from the open list. The next message reopens it. The server handles finishing and sending one after the other, so a finished side chat never has a run. A client that only resumes a thread does not run a finished side chat, also when it has a queued message.
+17. Opening a side chat as a thread clears `coordinator`, `side_access` and `side_finished_at` and keeps the inherited context. The thread then has every tool and its own cache scope. A parent whose history such a thread still reads cannot be deleted before Harness has replaced the inherited part with a summary, which it records with `InheritedHistoryCompacted`. The deletion is refused with `InheritorOpenRun` while a run of such a thread works or waits. A paused run does not block it. Harness releases that run, and the next model request of the run uses the summary. Harness computes the summaries first and records them in the transaction that removes the parent, so a refused deletion records none. If a thread changed after its summary was computed, Harness computes the summary again. The confirmation of a deletion states how many side chats it removes. Only the threads that inherit directly get the summary, and their own side chats find it through them.
+18. Archiving or deleting the parent first stops a running side chat. It does not stop a thread that was opened from a side chat in the meantime. If a side chat starts or goes away in the meantime, the archive starts again with the new list.
 19. Adding a side chat to the parent puts a thread mention in the draft of the parent. It never sends a message. The mention gives the parent read access as in item 11.
 
 ## Invariants
@@ -83,10 +83,10 @@ A read-only side chat has no shell. It cannot run tests or `git diff`.
 Read-only limits the tools of Harness. It is not an operating system sandbox.
 A side chat with edits works in the same checkout as its parent. Patch locks serialize patches to one file but do not prevent conflicting changes.
 A side chat on another model reads the inherited context without a cache.
-An older build cannot read the new events, and it treats a side chat as a worker. A browser that does not announce side chats does not get them in the workspace list. A client that does not announce them does not receive the new events when it follows a thread.
+An older build cannot read the new events, and it treats a side chat as a worker. A browser that does not announce side chats does not get them in the workspace list, but still gets changes instead of complete lists if it announces that. A client that does not announce them does not receive the new events when it follows a thread.
 Known limit: Harness keeps no record of a deleted side chat. If a client repeats `StartSideChat` after the deletion, because it never got the first reply, the side chat starts again. The user can delete it again.
 The summary that a deletion records counts as activity of the opened thread, so the thread shows a new time of last activity although nobody used it.
-Releasing a paused run ends the scripts that it kept for a quick Continue, as the end of the hold after five minutes does. The run then reports them as interrupted.
+Releasing a paused run ends the scripts that it kept for a quick Continue, as the end of the hold after five minutes does. The run then reports them as interrupted. Harness checks the deletion again right before the release, but a change after that check can still refuse the deletion and leave those scripts ended.
 
 ## References
 

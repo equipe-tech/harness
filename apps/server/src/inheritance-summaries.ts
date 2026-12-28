@@ -21,7 +21,7 @@ export const makeInheritanceSummaries = Effect.fnUntraced(function* (
       const store = yield* ThreadStore
       const { fileOperations = () => [] } = yield* makeWorkTools()
 
-      yield* summarizeInheritance(store, parents, fileOperations, id, thread)
+      return yield* summarizeInheritance(store, parents, fileOperations, id, thread)
     }).pipe(
       Effect.provideContext(tools),
       Effect.provide(ThreadStore.sqlite(database)),
