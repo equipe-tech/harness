@@ -89,6 +89,8 @@ Compaction and code mode follow in [ADR-0013](0013-compact-the-history-without-a
 
 2026-12-06: [ADR-0031](0031-delegate-tasks-to-worker-threads-through-thread-history.md) supersedes ADR-0006 and ADR-0007. No outbox and no mailbox exist. In item 9, each closed item commits through the thread store. In item 10, recovery records the result of a stored tool call, and nothing requeues it. A delegated task reaches the coordinator as a tool result, not as a mailbox message.
 
+2026-12-28: [ADR-0130](0130-send-one-way-notices-between-threads.md) adds a notice signal beside the interrupt of a user message. A notice never cuts the stream and cancels no staged call. The loop reads it when it builds the next request, and it never keeps a run open after its final response.
+
 ## References
 
 - Codex sampling loop and tool dispatch at item close: [`codex-rs/core/src/session/turn.rs` at `d67d903`](https://github.com/openai/codex/blob/d67d903b613126ac331b3e2ed27e9fb0b8d12fcd/codex-rs/core/src/session/turn.rs).

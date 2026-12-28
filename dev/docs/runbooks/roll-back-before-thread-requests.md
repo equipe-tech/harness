@@ -6,7 +6,7 @@ The local user owns the database.
 
 An older build must not open a database that holds thread requests:
 
-- It does not know `ThreadRequested`, `ThreadRequestProgress`, `ThreadNotificationSkipped` and `ThreadRequestClosed`. It cannot decode a sender history that holds one, so that thread does not open.
+- It does not know `ThreadRequested`, `ThreadRequestProgress`, `ThreadNotificationSkipped` and `ThreadRequestClosed`. It cannot decode a sender history that holds one, so that thread does not open. The same applies to `ThreadNoticeQueued` and `ThreadNoticeRead` in the history of a thread that received a [notice](../adr/0130-send-one-way-notices-between-threads.md). A build that knows requests but not notices has this limit too.
 - It opens a recipient history but ignores the `origin` of `InputQueued`. It shows agent input as if the user typed it and can run queued agent input with user authority.
 
 ## Before you start
@@ -36,7 +36,7 @@ Do this before you start the newer build for the first time. Collaboration betwe
 
    ```sh
    sqlite3 ~/.harness/threads.before-requests.sqlite "PRAGMA integrity_check"
-   sqlite3 ~/.harness/threads.before-requests.sqlite "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND (json_extract(payload, '$._tag') IN ('ThreadRequested', 'ThreadRequestProgress', 'ThreadNotificationSkipped', 'ThreadRequestClosed') OR json_extract(payload, '$.origin') IS NOT NULL)"
+   sqlite3 ~/.harness/threads.before-requests.sqlite "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND (json_extract(payload, '$._tag') IN ('ThreadRequested', 'ThreadRequestProgress', 'ThreadNotificationSkipped', 'ThreadRequestClosed', 'ThreadNoticeQueued', 'ThreadNoticeRead') OR json_extract(payload, '$.origin') IS NOT NULL)"
    ```
 
 ### Drain requests
@@ -61,7 +61,7 @@ Do this in the newer build before you stop it. Draining stops agent work in prog
 ### Restore
 
 1. Stop the server. `threads.sqlite.server.json` must be absent.
-2. Run the count from step 3 of the backup against `~/.harness/threads.sqlite`. If it prints `0`, no request was ever recorded: keep the database, skip steps 3 and 4, and start the older build.
+2. Run the count from step 3 of the backup against `~/.harness/threads.sqlite`. If it prints `0`, no request and no notice was ever recorded: keep the database, skip steps 3 and 4, and start the older build.
 3. Move the current database aside, with its `-wal` and `-shm` files and its attachments directory if they exist. Keep them together under one new name.
 4. Copy the backup and its attachments back to the original paths.
 5. Start the older build.
