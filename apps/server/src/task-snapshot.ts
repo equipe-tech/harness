@@ -4,7 +4,6 @@ import type { IsolatedTask } from '@harness/agent-loop/task-checkouts'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ByteSize, Data, Effect, FileSystem, Option } from 'effect'
 
-import { directoryIdentity } from './checkout-repair-path.ts'
 import { git } from './git-checkout.ts'
 import { jsonDigest } from './json-digest.ts'
 
@@ -119,10 +118,12 @@ const boundUntracked = Effect.fnUntraced(function* (root: string) {
   }
 })
 
-const copyIndex = Effect.fnUntraced(function* (index: string) {
+const copyIndex = Effect.fnUntraced(function* (root: string) {
   const fs = yield* FileSystem.FileSystem
   const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-index-' })
   const copy = join(scratch, 'index')
+
+  const index = yield* git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
 
   if (yield* fs.exists(index)) {
     const { atime, mtime } = yield* fs.stat(index)
@@ -137,17 +138,39 @@ const copyIndex = Effect.fnUntraced(function* (index: string) {
   return copy
 })
 
-const locateCheckout = Effect.fnUntraced(function* (directory: string) {
+const changedCheckout = () =>
+  new TaskCheckoutRefused({
+    message: 'The coordinator checkout changed during delegation. Try again.',
+  })
+
+const checkoutIdentity = Effect.fnUntraced(function* (path: string) {
   const fs = yield* FileSystem.FileSystem
 
+  const info = yield* fs.stat(path).pipe(
+    Effect.mapError(({ reason }) =>
+      reason._tag === 'PermissionDenied'
+        ? new TaskCheckoutRefused({
+            message:
+              'Cannot inspect the coordinator checkout. Check its permissions and try again.',
+          })
+        : changedCheckout(),
+    ),
+  )
+
+  if (info.type !== 'Directory' || Option.isNone(info.ino)) {
+    return yield* changedCheckout()
+  }
+
+  return [String(info.dev), String(info.ino.value)]
+})
+
+const locateCheckout = Effect.fnUntraced(function* (directory: string) {
   const located = yield* git(directory, [
     'rev-parse',
     '--path-format=absolute',
     '--show-toplevel',
     '--git-common-dir',
     '--absolute-git-dir',
-    '--git-path',
-    'index',
     '--show-prefix',
   ]).pipe(
     Effect.mapError(
@@ -158,25 +181,22 @@ const locateCheckout = Effect.fnUntraced(function* (directory: string) {
     ),
   )
 
-  const [root = '', repository = '', admin = '', index = '', prefix = ''] = located.split('\n')
+  const [root = '', repository = '', admin = '', ...prefix] = located.split('\n')
 
-  const directories = yield* Effect.forEach(new Set([directory, root, repository, admin]), (path) =>
-    directoryIdentity(fs, path),
+  const directories = yield* Effect.forEach(
+    new Set([directory, root, repository, admin]),
+    checkoutIdentity,
   )
 
   return {
     root,
     repository,
-    index,
-    prefix: prefix.replace(/\/$/u, ''),
+    prefix: prefix.join('\n').replace(/\/$/u, ''),
     key: jsonDigest([directory, located, directories]),
   }
 })
 
-const snapshotCheckout = Effect.fnUntraced(function* ({
-  root,
-  index,
-}: Effect.Success<ReturnType<typeof locateCheckout>>) {
+const snapshotCheckout = Effect.fnUntraced(function* (root: string) {
   if ((yield* git(root, ['ls-files', '--unmerged', '-z'])) !== '') {
     return yield* new TaskCheckoutRefused({
       message: 'The checkout has unmerged files. Resolve them before you delegate with isolate.',
@@ -185,7 +205,7 @@ const snapshotCheckout = Effect.fnUntraced(function* ({
 
   yield* boundUntracked(root)
 
-  const tree = yield* stagedTree(root, yield* copyIndex(index))
+  const tree = yield* stagedTree(root, yield* copyIndex(root))
   const head = yield* git(root, ['rev-parse', '--revs-only', 'HEAD^{commit}'])
   const parent = head === '' ? Option.none<string>() : Option.some(head)
 
@@ -193,37 +213,29 @@ const snapshotCheckout = Effect.fnUntraced(function* ({
 }, Effect.scoped)
 
 export const makeResponseSnapshot = () => {
-  let key: string | undefined
-  let commit: Effect.Success<ReturnType<typeof snapshotCheckout>> | undefined
-
-  const checked = Effect.fnUntraced(function* (directory: string) {
-    const checkout = yield* locateCheckout(directory)
-
-    key ??= checkout.key
-
-    if (key !== checkout.key) {
-      return yield* new TaskCheckoutRefused({
-        message: 'The coordinator checkout changed during delegation. Try again.',
-      })
-    }
-
-    return checkout
-  })
+  let captured:
+    | {
+        readonly key: string
+        readonly commit: Effect.Success<ReturnType<typeof snapshotCheckout>>
+      }
+    | undefined
 
   return Effect.fnUntraced(function* (directory: string, message: string) {
-    const checkout = yield* checked(directory)
+    const { root, repository, prefix, key } = yield* locateCheckout(directory)
 
-    if (commit === undefined) {
-      const captured = yield* snapshotCheckout(checkout)
+    if (captured === undefined) {
+      const commit = yield* snapshotCheckout(root)
 
-      yield* checked(directory)
+      if ((yield* locateCheckout(directory)).key !== key) {
+        return yield* changedCheckout()
+      }
 
-      commit = captured
+      captured = { key, commit }
+    } else if (captured.key !== key) {
+      return yield* changedCheckout()
     }
 
-    const { root, repository, prefix } = checkout
-
-    return { root, repository, prefix, commit: yield* commit(message) }
+    return { root, repository, prefix, commit: yield* captured.commit(message) }
   })
 }
 

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -56,21 +57,42 @@ const checkout = Effect.gen(function* () {
     Effect.provide(catalog),
   )
 
-  return { fs, root, id, file, afterFirst, response, rows }
+  return { fs, root, id, file, database, checkouts, afterFirst, response, rows }
 })
+
+const bases = (events: Effect.Success<ReturnType<typeof snapshotWaits>>) =>
+  events.flatMap((event) =>
+    event._tag === 'TaskDelegated' && event.isolation?.base ? [event.isolation.base] : [],
+  )
 
 test('isolated siblings keep one checkout image while later responses see new edits', async () => {
   await run(
     Effect.gen(function* () {
       const { fs, root, file, afterFirst, response, rows } = yield* checkout
+      const original = yield* git(root, ['rev-parse', 'HEAD'])
+
+      yield* git(root, [...commit, '--allow-empty', '-qm', 'advance'])
+
+      const advanced = yield* git(root, ['rev-parse', 'HEAD'])
+
+      yield* git(root, ['update-ref', 'HEAD', original])
 
       yield* fs.writeFileString(file, 'before\n')
 
-      yield* afterFirst(`echo after > '${file}'`)
+      yield* afterFirst(
+        `echo after > '${file}'\ngit -c core.hooksPath=/dev/null update-ref HEAD ${advanced}`,
+      )
 
       const first = yield* response('first', 'second')
 
       expect(yield* fs.readFileString(file)).toBe('after\n')
+      expect(yield* git(root, ['rev-parse', 'HEAD'])).toBe(advanced)
+
+      expect(
+        yield* Effect.forEach(bases(first), (base) =>
+          git(root, ['show', '-s', '--format=%P', base]),
+        ),
+      ).toEqual([original, original])
 
       const next = yield* response('first', 'third')
 
@@ -85,6 +107,78 @@ test('isolated siblings keep one checkout image while later responses see new ed
       expect(yield* git(root, ['for-each-ref', '--format=%(subject)', 'refs/harness/tasks'])).toBe(
         'harness: base of worker first\nharness: base of worker second\nharness: base of worker third',
       )
+    }),
+  )
+})
+
+test('keeps the captured tree when the first worker cannot save its catalog entry', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, root, file, database, afterFirst, response, rows } = yield* checkout
+
+      using db = new Database(database)
+
+      db.run(`CREATE TRIGGER refuse_first BEFORE INSERT ON task_worktrees
+        WHEN NEW.worker = 'first' BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+
+      yield* fs.writeFileString(file, 'before\n')
+
+      yield* afterFirst(`echo after > '${file}'`)
+
+      const events = yield* response('first', 'second')
+
+      expect(events).toMatchObject([
+        { _tag: 'ToolCallFinished', toolCallId: 'first', outcome: { _tag: 'Failed' } },
+        { _tag: 'TaskDelegated', worker: 'second' },
+      ])
+
+      const second = yield* Effect.fromNullishOr(bases(events)[0])
+
+      const published = yield* git(root, [
+        'for-each-ref',
+        '--format=%(objectname)',
+        'refs/harness/tasks/first',
+      ])
+
+      expect((yield* rows).map(({ worker }) => worker)).toEqual([ThreadId.make('second')])
+      expect(yield* fs.readFileString(file)).toBe('after\n')
+      expect(yield* git(root, ['show', `${second}:file`])).toBe('before')
+
+      db.run('DROP TRIGGER refuse_first')
+
+      const retried = yield* response('first')
+
+      expect(bases(retried)).toEqual([published])
+      expect(yield* git(root, ['show', `${published}:file`])).toBe('before')
+    }),
+  )
+})
+
+test('a failed capture does not bind later calls to the checkout that failed', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, root, id, checkouts, rows } = yield* checkout
+      const snapshot = checkouts.snapshotForResponse(id)
+      const blob = yield* git(root, ['rev-parse', 'HEAD:file'])
+
+      yield* git(
+        root,
+        ['update-index', '--index-info'],
+        `0 ${'0'.repeat(40)}\tfile\n100644 ${blob} 1\tfile\n100644 ${blob} 2\tfile\n`,
+      )
+
+      expect((yield* Effect.flip(snapshot(delegation('first')))).message).toContain(
+        'unmerged files',
+      )
+
+      yield* fs.rename(root, `${root}-old`)
+
+      yield* git(`${root}-old`, ['clone', '--quiet', '--no-local', `${root}-old`, root])
+
+      const base = yield* snapshot(delegation('second'))
+
+      expect(yield* git(root, ['show', `${base}:file`])).toBe('original')
+      expect((yield* rows).map(({ worker }) => worker)).toEqual([ThreadId.make('second')])
     }),
   )
 })
