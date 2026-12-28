@@ -98,6 +98,7 @@ test('the authenticated watch opts into read metadata and keeps the timeline acr
     expect(headers['x-harness-thread-patch']).toBe('1')
     expect(headers['x-harness-thread-parts']).toBe('1')
     expect(headers['x-harness-thread-requests']).toBe('1')
+    expect(headers['x-harness-thread-notices']).toBe('1')
 
     return write({
       _tag: 'Chunk',

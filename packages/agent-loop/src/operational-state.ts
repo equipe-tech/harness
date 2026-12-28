@@ -1,4 +1,4 @@
-import type { InputId, RunId } from '@harness/contracts/ids'
+import type { InputId, NoticeId, RunId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { HashMap, Option } from 'effect'
 
@@ -11,6 +11,8 @@ import { advanceRunTasks, emptyRunTasks, isTaskEvent } from './run-tasks.ts'
 import type { RunTasks } from './run-tasks.ts'
 
 type QueuedInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
+
+export type QueuedNotice = Extract<ThreadEvent, { _tag: 'ThreadNoticeQueued' }>
 
 type QuestionEvent = Extract<ThreadEvent, { _tag: 'QuestionAsked' | 'QuestionAnswered' }>
 
@@ -29,6 +31,7 @@ export type OperationalState = {
   readonly lastSequence: number
   readonly submissions: HashMap.HashMap<InputId, QueuedInput | Answer>
   readonly queued: ReadonlyMap<InputId, QueuedInput>
+  readonly notices: ReadonlyMap<NoticeId, QueuedNotice>
   readonly accountChange: number
   readonly bindings: HashMap.HashMap<RunId, ReadonlyArray<string>>
   readonly accepted: HashMap.HashMap<RunId, ReadonlyArray<AcceptedInput>>
@@ -49,6 +52,7 @@ export const emptyOperationalState: OperationalState = {
   lastSequence: Number.NEGATIVE_INFINITY,
   submissions: HashMap.empty(),
   queued: new Map(),
+  notices: new Map(),
   accountChange: 0,
   bindings: HashMap.empty(),
   accepted: HashMap.empty(),
@@ -162,6 +166,20 @@ export const commandDraft = (source = emptyOperationalState.commands) => {
   return { advance, read: open.read, write: open.write }
 }
 
+export const noticeDraft = (source = emptyOperationalState.notices) => {
+  const unread = copyOnWrite(source)
+
+  const advance = (event: ThreadEvent) => {
+    if (event._tag === 'ThreadNoticeQueued') {
+      unread.write().set(event.notice, event)
+    } else if (event._tag === 'ThreadNoticeRead') {
+      unread.write().delete(event.notice)
+    }
+  }
+
+  return { advance, read: unread.read }
+}
+
 export const extendOperationalState = (
   state: OperationalState,
   events: ReadonlyArray<ThreadEvent>,
@@ -169,6 +187,7 @@ export const extendOperationalState = (
   const draft: Draft = { ...state }
   const queued = copyOnWrite(state.queued)
   const inputs = inputSteps(draft, queued)
+  const notices = noticeDraft(state.notices)
   const commands = commandDraft(state.commands)
   const cells = cellDraft(state.cells)
   const calls = callRecoveryDraft(state.calls)
@@ -197,6 +216,8 @@ export const extendOperationalState = (
       recordAccount(draft, event)
     }
 
+    notices.advance(event)
+
     commands.advance(event)
 
     cells.advance(event)
@@ -208,6 +229,7 @@ export const extendOperationalState = (
     ...draft,
     length: events.length,
     queued: queued.read(),
+    notices: notices.read(),
     commands: commands.read(),
     cells: cells.publish(),
     calls: calls.publish(),

@@ -11,6 +11,7 @@ import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
 import { threadWaitReady } from './thread-coordination.ts'
+import { unreadNotices } from './thread-notices.ts'
 import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
 import {
   latestResponseSequence,
@@ -403,6 +404,14 @@ export const projectCallReply = (
   return projectWorkerReply(events, input)
 }
 
+const parkedOnWorkers = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
+  runId !== undefined &&
+  projectPendingQuestion(events, runId) === undefined &&
+  projectOpenTasks(events, runId).some((task) => task.pending !== undefined)
+
+export const canReadParkedNotices = (events: ReadonlyArray<ThreadEvent>) =>
+  unreadNotices(events).length > 0 && parkedOnWorkers(events, projectThreadRun(events).runId)
+
 export const taskContinuation = (
   events: ReadonlyArray<ThreadEvent>,
 ): 'Idle' | 'Waiting' | 'Ready' => {
@@ -416,6 +425,7 @@ export const taskContinuation = (
   const open = projectOpenTasks(events, runId)
   const waiting = waitsForRun(events, runId).length > 0
   const pending = waiting || open.some((task) => task.pending !== undefined)
+  const parked = open.some((task) => task.pending !== undefined)
   const steered = pending && pendingInput(events).some(({ delivery }) => delivery === 'Interrupt')
 
   const ready =
@@ -426,6 +436,7 @@ export const taskContinuation = (
         event.sequence > since &&
         (event._tag === 'TaskAsked' ||
           event._tag === 'TaskFinished' ||
+          (parked && event._tag === 'ThreadNoticeRead') ||
           ((waiting || open.length > 0) && event._tag === 'QuestionAnswered')) &&
         event.runId === runId,
     )

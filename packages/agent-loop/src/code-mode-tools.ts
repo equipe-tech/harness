@@ -12,6 +12,7 @@ import type { CellObservation, CellOwner, CodeModeCells } from './code-mode-cell
 import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import { coordinationNames, coordinationTools } from './coordination-tools.ts'
 import type { ModelCapability } from './model-provider.ts'
+import type { CoordinationScope } from './run-authority.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
 import { retiredWaitError, waitThreadName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
@@ -199,8 +200,9 @@ export const codeModeCatalog = (
   definitions: ReadonlyArray<ToolDefinition>,
   models?: ReadonlyArray<ModelCapability>,
   coordination?: ThreadCoordination['Service'],
+  scope: CoordinationScope = 'Full',
 ) => {
-  const extra = models && coordination ? coordinationTools(coordination) : undefined
+  const extra = models && coordination ? coordinationTools(coordination, scope) : undefined
   const nested = ToolRegistry.make(extra?.nested ?? [])
 
   const work = [
@@ -327,6 +329,7 @@ export const codeModeTools = (
 
     const observation = yield* cells.observe(owner, id, {
       yieldRequested: stop?.requested.pipe(Effect.asVoid) ?? Effect.never,
+      noticed: stop?.noticed ?? Effect.never,
       yieldTimeMs,
       terminate: terminate === true,
     })

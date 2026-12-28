@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import {
+  CellId,
+  InputId,
+  NoticeId,
+  ResponseId,
+  RunId,
+  ThreadId,
+  ToolCallId,
+} from '@harness/contracts/ids'
 import { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { diffTimeline, patchTimeline } from '@harness/contracts/timeline-patch'
@@ -95,6 +103,40 @@ test('each appended event projects the same timeline as a full read', () => {
 
     expect(project(history)).toEqual(projectWork(history))
   }
+})
+
+test('an unread notice stays in the timeline after the runs around it are sealed', () => {
+  const fields = {
+    notice: NoticeId.make('hold'),
+    source: ThreadId.make('lead'),
+    text: 'Hold.',
+  }
+
+  const saved: ReadonlyArray<ThreadEventData> = [
+    ...turn(firstRun, 'First'),
+    ...answer(firstRun),
+    { _tag: 'ThreadNoticeQueued', ...fields },
+    ...turn(secondRun, 'Second'),
+    ...answer(secondRun),
+    ...turn(thirdRun, 'Third'),
+    { _tag: 'ThreadNoticeRead', runId: thirdRun, ...fields, sentAt: null },
+  ]
+
+  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
+    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
+  )
+
+  const project = makeTimelineProjection()
+
+  const notices = (end: number) =>
+    project(history.slice(0, end)).timeline.filter((entry) => entry._tag === 'ThreadNotice')
+
+  for (const end of [6, 8, 11, 13]) {
+    expect(notices(end)).toMatchObject([{ notice: 'hold', queued: true }])
+  }
+
+  expect(notices(14)).toHaveLength(1)
+  expect(notices(14)[0]).not.toHaveProperty('queued')
 })
 
 test('a request names what its recipient waits for only while that wait lasts', () => {

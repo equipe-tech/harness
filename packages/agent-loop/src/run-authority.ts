@@ -29,13 +29,35 @@ const grantsCoordination = (input: Input) =>
 const plainContinue = (input: Input) =>
   input?._tag === 'InputQueued' && input.continuation === true && !input.background
 
-export const runMayCoordinate = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) => {
+const followsRequest = (input: Input) =>
+  input?._tag === 'InputQueued' &&
+  (input.origin?.kind === 'Request' || (input.continuation === true && !input.mayCoordinate))
+
+export type CoordinationScope = 'Full' | 'Notices'
+
+export const coordinationScope = (
+  events: ReadonlyArray<ThreadEvent>,
+  runId: RunId | undefined,
+): CoordinationScope | undefined => {
   const inputs = (runId === undefined ? [] : runInputs(events, runId)).filter(
     (input, index) => index === 0 || !plainContinue(input),
   )
 
-  return inputs.length > 0 && inputs.every(grantsCoordination)
+  if (inputs.length === 0) {
+    return undefined
+  }
+
+  if (inputs.every(grantsCoordination)) {
+    return 'Full'
+  }
+
+  return inputs.every((input) => grantsCoordination(input) || followsRequest(input))
+    ? 'Notices'
+    : undefined
 }
+
+export const runMayCoordinate = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
+  coordinationScope(events, runId) === 'Full'
 
 export const startedByUser = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   writtenByUser(runInputs(events, runId)[0])

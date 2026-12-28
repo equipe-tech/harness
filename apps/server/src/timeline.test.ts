@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { CellId, InputId, ResponseId, RunId, ToolCallId, ThreadId } from '@harness/contracts/ids'
+import {
+  CellId,
+  InputId,
+  NoticeId,
+  ResponseId,
+  RunId,
+  ToolCallId,
+  ThreadId,
+} from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import type { Schema } from 'effect'
@@ -542,6 +550,19 @@ test('shows one failed stop for a settled pause but keeps failures separated by 
 
   expect(
     stops(pause, { _tag: 'CommandSessionClosed', runId, sessionId: 1, reason: 'Lost' }, end),
+  ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed', at: 300 }])
+
+  expect(
+    stops(
+      pause,
+      {
+        _tag: 'ThreadNoticeQueued',
+        notice: NoticeId.make('hold'),
+        source: ThreadId.make('lead'),
+        text: 'Hold.',
+      },
+      end,
+    ),
   ).toEqual([{ _tag: 'RunStopped', sequence: 3, cause: 'Failed', reason: 'StreamFailed', at: 300 }])
 })
 

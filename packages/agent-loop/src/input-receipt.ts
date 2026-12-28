@@ -25,7 +25,7 @@ const settlement = (
   prior: Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered' }>,
 ) => {
   if (prior._tag === 'QuestionAnswered') {
-    const last = events.at(-1)
+    const last = events.findLast((event) => event._tag !== 'ThreadNoticeQueued')
 
     return last?.sequence === prior.sequence + 1 ? last : undefined
   }

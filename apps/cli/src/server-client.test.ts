@@ -127,7 +127,10 @@ test('uses smaller reads only when the local server advertises thread sessions',
     {
       tag: 'GetThread',
       payload: { id: 'saved' },
-      headers: [['x-harness-thread-requests', '1']],
+      headers: [
+        ['x-harness-thread-requests', '1'],
+        ['x-harness-thread-notices', '1'],
+      ],
     },
     { tag: 'GetNewChat' },
     { tag: 'GetThreadSession', payload: { id: 'saved' } },

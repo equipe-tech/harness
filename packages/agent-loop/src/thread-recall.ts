@@ -2,6 +2,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Result } from 'effect'
 
 import { clipExcerpt } from './event-text.ts'
+import { noticePart, noticeSnippet, noticeUnits } from './notice-text.ts'
 import { rangeText, recallSources, withText } from './recall-records.ts'
 import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -49,6 +50,11 @@ const searchPatterns = (query: string) => {
   return Array.from(terms, (term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
 }
 
+const charactersOf = ({ text, notice }: RecallableEvent) => (notice ? noticeUnits(notice) : text)
+
+const partOf = ({ notice }: RecallableEvent, start: number, characters: ReadonlyArray<string>) =>
+  notice ? noticePart(notice, start, start + characters.length) : characters.join('')
+
 const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
   const { sequence, offset, limit } = range
   const parts: Array<RecallableEvent> = []
@@ -67,7 +73,7 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
       return more(event.sequence, 0)
     }
 
-    const slice = event.text[Symbol.iterator]()
+    const slice = Iterator.from(charactersOf(event))
       .drop(start)
       .take(remaining + 1)
       .toArray()
@@ -76,7 +82,9 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
       return failure(`Offset is outside event ${sequence}.`)
     }
 
-    parts.push({ ...event, text: slice.slice(0, remaining).join('') })
+    const { notice: _notice, ...shown } = event
+
+    parts.push({ ...shown, text: partOf(event, start, slice.slice(0, remaining)) })
 
     if (slice.length > remaining) {
       return more(event.sequence, start + remaining)
@@ -117,7 +125,7 @@ const readEvent = (
   const characters: Array<string> = []
   let length = 0
 
-  for (const character of event.text) {
+  for (const character of charactersOf(event)) {
     if (length >= offset && characters.length < limit) {
       characters.push(character)
     }
@@ -136,7 +144,7 @@ const readEvent = (
       `[${sequence}] ${event.label}`,
       `Characters ${offset}-${end} of ${length}. ${end < length ? `Continue with offset ${end}.` : 'End of the event.'}`,
       '',
-      characters.join(''),
+      partOf(event, offset, characters),
     ].join('\n'),
   )
 }
@@ -216,7 +224,9 @@ export const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, 
       return []
     }
 
-    const snippet = clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
+    const snippet = event.notice
+      ? noticeSnippet(event.notice, start, snippetLimit)
+      : clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
 
     return [`[${event.sequence}] ${event.label}\n${snippet}`]
   })

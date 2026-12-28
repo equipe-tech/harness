@@ -11,6 +11,7 @@ type Settling = {
   readonly _tag: 'Settling'
   readonly run: Run
   readonly stop: Streaming['stop']
+  readonly notice: Streaming['notice']
 }
 
 type Ended = { readonly _tag: 'Ended'; readonly run: Run }
@@ -32,6 +33,9 @@ export const pendingInterrupt = ({ phase }: ThreadControl, run: Run) =>
 
 export const interruptResponse = (control: ThreadControl) =>
   'stop' in control.phase ? Deferred.succeed(control.phase.stop, undefined) : Effect.void
+
+export const signalNotice = (control: ThreadControl) =>
+  'notice' in control.phase ? Deferred.succeed(control.phase.notice, undefined) : Effect.void
 
 export const makeControl = Effect.sync((): ThreadControl => ({
   gate: Semaphore.makeUnsafe(1),

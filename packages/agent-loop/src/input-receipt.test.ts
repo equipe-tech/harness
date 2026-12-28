@@ -3,13 +3,14 @@ import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Fiber, FileSystem } from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import type { StartDatabaseWorker } from './database-pool.ts'
 import { delayedReply } from './database-reply.fixture.ts'
+import { heldReceipt } from './input-receipt.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 import { commitThreadInput } from './thread-input.ts'
 import { readInputReceiptEvents, ThreadStore } from './thread-store.ts'
@@ -165,13 +166,27 @@ test('an answer resumes only at the adjacent end and sees replacements at the sa
 
         expect((yield* read)[1]).toBe(events[1])
 
+        yield* store.append(id, {
+          _tag: 'ThreadNoticeQueued',
+          notice: NoticeId.make('hold'),
+          source: worker,
+          text: 'Hold.',
+        })
+
+        expect((yield* read)[1]).toMatchObject({ _tag: 'ToolCallFinished', toolCallId })
+
+        expect(heldReceipt(yield* store.read(id), inputId)).toMatchObject([
+          { _tag: 'QuestionAnswered' },
+          { _tag: 'ToolCallFinished' },
+        ])
+
         yield* store.append(id, { _tag: 'RunEnded', runId })
 
         expect(yield* read).toMatchObject([{ _tag: 'QuestionAnswered', text: 'Here' }])
 
         using db = new Database(filename)
 
-        db.run('DELETE FROM thread_events WHERE sequence = 3')
+        db.run('DELETE FROM thread_events WHERE sequence >= 3')
 
         db.run('UPDATE thread_events SET payload = ? WHERE sequence = 1', [JSON.stringify(queued)])
 

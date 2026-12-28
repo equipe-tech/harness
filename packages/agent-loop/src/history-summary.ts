@@ -3,7 +3,6 @@ import type { SummaryExcerpt, ThreadEvent } from '@harness/contracts/thread-even
 
 import { callKey } from './cell-collection.ts'
 import {
-  agentInputLabel,
   cellImageNames,
   clipExcerpt,
   inputExcerpt,
@@ -13,14 +12,22 @@ import {
 import { displacedRequest, excerptPriority } from './evidence-signals.ts'
 import { frequentRequests } from './frequent-recall.ts'
 import { definedCall } from './instruction-paths.ts'
+import { noticeExcerpt } from './notice-text.ts'
 import { recallResults } from './recall-records.ts'
 import { retainedSessions, runNote } from './run-notes.ts'
+import {
+  baseCost,
+  headingCost,
+  lineCost,
+  newestNotices,
+  sectionOf,
+  summaryText,
+} from './summary-text.ts'
+import type { Section } from './summary-text.ts'
 import type { PendingInput } from './thread-projections.ts'
 import type { FileOperations } from './tool-registry.ts'
 import { followingLimit } from './topic-recall.ts'
 import { userRecord } from './user-input-recall.ts'
-
-type Category = SummaryExcerpt['category']
 
 type StoredExcerpts = {
   readonly excerpts: ReadonlyArray<SummaryExcerpt>
@@ -28,53 +35,28 @@ type StoredExcerpts = {
 }
 
 const excerptLimit = 900
+const noticeLimit = 450
+const noticeShare = 0.5
 
-const categories: ReadonlyArray<Category> = [
-  'Request',
-  'File',
-  'Failure',
-  'Result',
-  'AssistantText',
-  'RunNote',
-]
-
-const limits: Readonly<Record<Category, number>> = {
+const limits: Readonly<Record<Section, number>> = {
   Request: 20,
   File: 32,
   Failure: 16,
   Result: 24,
   AssistantText: 20,
   RunNote: 8,
+  Notice: 16,
 }
 
-const priorities: Readonly<Record<Category, number>> = {
+const priorities: Readonly<Record<Section, number>> = {
   Request: 90,
   Failure: 80,
   File: 75,
   RunNote: 70,
+  Notice: 70,
   Result: 65,
   AssistantText: 55,
 }
-
-const headings: Readonly<Record<Category, string>> = {
-  Request: 'User requests',
-  File: 'File operations of completed tool calls',
-  Failure: 'Tool failures',
-  Result: 'Tool results',
-  AssistantText: 'Assistant text',
-  RunNote: 'Run notes',
-}
-
-const introduction = [
-  '# Compacted history',
-  '',
-  'The loop replaced earlier events of this thread with the excerpts below.',
-  'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
-  'The number in brackets is the sequence of the source event.',
-  'The recall tool returns the full text of an event by its sequence, including tool output.',
-].join('\n')
-
-const footer = (omitted: number) => `Recorded excerpts not shown: ${omitted}.`
 
 type ToolCall = Parameters<FileOperations>[0] & { readonly entry: number }
 
@@ -212,6 +194,22 @@ const toolExcerpts = (
   return event.nested ? files : [resultExcerpt(event, call, yielded.get(key)), ...files]
 }
 
+const answerExcerpts = (
+  event: Extract<ThreadEvent, { _tag: 'QuestionAnswered' }>,
+): ReadonlyArray<SummaryExcerpt> => {
+  const answer = userRecord(event, new Set())
+
+  return answer
+    ? [
+        {
+          category: 'Request',
+          source: event.sequence,
+          text: clipExcerpt(answer.text, excerptLimit).toWellFormed(),
+        },
+      ]
+    : []
+}
+
 const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<SummaryExcerpt> => {
   const { sequence: source } = event
 
@@ -221,19 +219,8 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
 
       return input ? [inputExcerpt(input, excerptLimit)] : []
     }
-    case 'QuestionAnswered': {
-      const answer = userRecord(event, new Set())
-
-      return answer
-        ? [
-            {
-              category: 'Request',
-              source,
-              text: clipExcerpt(answer.text, excerptLimit).toWellFormed(),
-            },
-          ]
-        : []
-    }
+    case 'QuestionAnswered':
+      return answerExcerpts(event)
     case 'ItemCompleted':
       return event.item._tag === 'AssistantText'
         ? [{ category: 'AssistantText', source, text: event.item.text }]
@@ -242,6 +229,10 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
       return toolExcerpts(event, sources)
     case 'InstructionsLoaded':
       return []
+    case 'ThreadNoticeRead':
+      return [
+        { category: 'RunNote', notice: true, source, text: noticeExcerpt(event, noticeLimit) },
+      ]
     default: {
       const note = runNote(event, sources.sessions)
 
@@ -319,11 +310,11 @@ const mergeExcerpts = (
 
     excerpts.push(excerpt)
 
-    const matching = excerpts.filter(({ category }) => category === excerpt.category)
+    const section = sectionOf(excerpt)
+    const matching = excerpts.filter((item) => sectionOf(item) === section)
 
-    if (matching.length > limits[excerpt.category]) {
-      const oldest =
-        excerpt.category === 'Request' ? displacedRequest(matching, preferred) : matching[0]
+    if (matching.length > limits[section]) {
+      const oldest = section === 'Request' ? displacedRequest(matching, preferred) : matching[0]
 
       if (oldest) {
         excerpts.splice(excerpts.indexOf(oldest), 1)
@@ -335,17 +326,6 @@ const mergeExcerpts = (
 
   return { excerpts, dropped }
 }
-
-const excerptLine = ({ source, text, origin }: SummaryExcerpt) =>
-  `- [${source}] ${origin ? `${agentInputLabel(origin)}: ` : ''}${text.replaceAll('\n', '\n  ')}`
-
-const encodedLength = (text: string) => JSON.stringify(text).length - 2
-
-const lineCost = (excerpt: SummaryExcerpt) => encodedLength(`${excerptLine(excerpt)}\n`)
-
-const headingCost = (category: Category) => encodedLength(`## ${headings[category]}\n\n\n`)
-
-const baseCost = (count: number) => encodedLength(`${introduction}\n\n${footer(count)}`)
 
 const fitRequests = (
   requests: ReadonlyArray<SummaryExcerpt>,
@@ -390,7 +370,10 @@ const renderSummary = (
 ) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
+  const pinned = (excerpt: SummaryExcerpt) => excerpt === firstRequest || preferred.has(excerpt)
+
   const ranked = excerpts
+    .filter(({ notice }) => !notice)
     .map((excerpt, index) => ({
       excerpt,
       index,
@@ -406,34 +389,45 @@ const renderSummary = (
     .toSorted((left, right) => right.score - left.score || right.index - left.index)
 
   const selected = new Set<SummaryExcerpt>()
-  const sections = new Set<Category>()
+  const shown = new Set<Section>()
   let used = baseCost(dropped + excerpts.length)
 
-  for (const { excerpt } of ranked) {
-    const cost =
-      lineCost(preferred.get(excerpt) ?? excerpt) +
-      (sections.has(excerpt.category) ? 0 : headingCost(excerpt.category))
+  const costOf = (excerpt: SummaryExcerpt) => {
+    const section = sectionOf(excerpt)
 
-    if (used + cost <= budget) {
-      selected.add(excerpt)
+    return (
+      lineCost(preferred.get(excerpt) ?? excerpt) + (shown.has(section) ? 0 : headingCost(section))
+    )
+  }
 
-      sections.add(excerpt.category)
+  const select = (excerpt: SummaryExcerpt) => {
+    used += costOf(excerpt)
 
-      used += cost
+    selected.add(excerpt)
+
+    shown.add(sectionOf(excerpt))
+  }
+
+  const fill = (first: boolean) => {
+    for (const { excerpt } of ranked) {
+      if (pinned(excerpt) === first && used + costOf(excerpt) <= budget) {
+        select(excerpt)
+      }
     }
   }
 
-  return [
-    introduction,
-    ...categories.flatMap((category) => {
-      const lines = excerpts
-        .filter((excerpt) => excerpt.category === category && selected.has(excerpt))
-        .map((item) => excerptLine(preferred.get(item) ?? item))
+  fill(true)
 
-      return lines.length > 0 ? [`## ${headings[category]}\n${lines.join('\n')}`] : []
-    }),
-    footer(dropped + excerpts.length - selected.size),
-  ].join('\n\n')
+  newestNotices(excerpts, Math.min(budget * noticeShare, budget - used)).forEach(select)
+
+  fill(false)
+
+  return summaryText(
+    excerpts
+      .filter((excerpt) => selected.has(excerpt))
+      .map((excerpt) => preferred.get(excerpt) ?? excerpt),
+    dropped + excerpts.length - selected.size,
+  )
 }
 
 export const compileSummary = ({

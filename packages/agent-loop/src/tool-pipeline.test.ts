@@ -282,6 +282,7 @@ test('keeps provider EOF visible when a settling interrupt yields a tool', async
           pendingWorkers: new Set(),
           waitingForThread: false,
           stop,
+          notice: Deferred.makeUnsafe(),
           compactedForOverflow: false,
           withheldForRejection: false,
           retries: 0,

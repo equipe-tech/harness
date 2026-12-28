@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId } from '@harness/contracts/ids'
+import { InputId, NoticeId, ResponseId, ThreadId } from '@harness/contracts/ids'
 import { Array as Arr, Context, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -24,6 +24,41 @@ import {
 import { makeThreadLifecycle } from './thread-lifecycle.ts'
 import { makeThreadAuthority, threadCatalogLayer } from './thread-runtime.ts'
 import { startProject } from './thread-starts.fixture.ts'
+
+test('a queued notice wakes neither a snoozed nor a completed thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id, store, change } = yield* fixture
+
+      const notice = (name: string) =>
+        store.append(id, {
+          _tag: 'ThreadNoticeQueued',
+          notice: NoticeId.make(name),
+          source: ThreadId.make('lead'),
+          text: 'Hold.',
+        })
+
+      yield* store.appendBatch(id, [queued, accepted, ended])
+
+      const snoozed = yield* change({ id, sequence: 3, revision: null, change: snooze })
+
+      yield* notice('first')
+
+      expect(saved(filename, id)).toEqual(snoozed)
+
+      const completed = yield* change({
+        id,
+        sequence: 4,
+        revision: snoozed.revision,
+        change: { _tag: 'Complete' },
+      })
+
+      yield* notice('second')
+
+      expect(completed.state).toBe('Completed')
+      expect(saved(filename, id)).toEqual(completed)
+    }),
+  ))
 
 test('upgrades an existing catalog before the first event and wakes a completed thread from a separate writer', () =>
   run(

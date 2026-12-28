@@ -223,7 +223,12 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
         SELECT sequence FROM receipt
         UNION ALL
         SELECT sequence + 1 FROM receipt WHERE tag = 'QuestionAnswered'
-          AND sequence + 1 = (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${threadId})
+          AND sequence + 1 = (
+            SELECT sequence FROM thread_events
+            WHERE thread_id = ${threadId}
+              AND json_extract(payload, '$._tag') IS NOT 'ThreadNoticeQueued'
+            ORDER BY sequence DESC LIMIT 1
+          )
         UNION ALL
         SELECT (
           SELECT sequence FROM thread_events

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ThreadId } from '@harness/contracts/ids'
+import { InputId, NoticeId, ThreadId } from '@harness/contracts/ids'
 import { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { FetchHttpClient, HttpClient } from 'effect/http'
@@ -105,6 +105,50 @@ test('keeps a collapsed first request collapsed after its thread accepts it', as
     yield* play.expect(row).toHaveAttribute('aria-expanded', 'true')
 
     yield* play.expect(openThread).toHaveAttribute('href', '?thread=sender')
+  }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
+})
+
+test('a notice names its sender and keeps its fold when the thread reads it', async () => {
+  const notice = {
+    _tag: 'ThreadNotice',
+    sequence: 2,
+    notice: NoticeId.make('hold'),
+    source: sender,
+    text: 'Hold the heavy tests.',
+    sentAt: null,
+  } as const
+
+  const user = { _tag: 'Message', role: 'User', sequence: 1, text: 'Go', sentAt: null } as const
+  const heading = HtmlLocator.role('button', { name: 'Notice from Plan release' })
+  const delivery = Locator.className('thread-request-state')
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Timeline, {
+      updates: [
+        detail([user, { ...notice, queued: true }]),
+        detail([user, { ...notice, sequence: 3 }]),
+      ],
+    })
+
+    yield* play.expect(heading).toHaveAttribute('aria-expanded', 'false')
+
+    yield* play.expect(delivery).toHaveText('Queued')
+
+    yield* play
+      .expect(Locator.className('thread-request-title'))
+      .toHaveText('Notice from Plan release')
+
+    yield* play.click(heading)
+
+    yield* play.expect(openThread).toHaveAttribute('href', '?thread=sender')
+
+    yield* play.click(HtmlLocator.role('button', { name: 'Receive update' }))
+
+    yield* play.expect(Locator.attr('data-entry', '3')).toExist()
+
+    yield* play.expect(heading).toHaveAttribute('aria-expanded', 'true')
+
+    yield* play.expect(delivery).toBeAbsent()
   }).pipe(Effect.scoped, Effect.provide(platform(FetchHttpClient.layer)), Effect.runPromise)
 })
 

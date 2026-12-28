@@ -94,11 +94,11 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: '5e8a648bc2c532f18c0d4e2728115ebf70449771bf62ac7329170fdc68e04815',
+    hash: 'dd1c3c5d869f2542a388553ec7fb17d008e9f12ba4e0fa9d80987799bf47ccca',
     edits: [
       [
-        'const planned = withAcceptedInput(history, input, runId)',
-        'const trace = hp.plan(threadId, runId, history.length)\n    const planned = withAcceptedInput(history, input, runId)',
+        'const opening = withAcceptedInput(history, input, runId)',
+        'const trace = hp.plan(threadId, runId, history.length)\n    const opening = withAcceptedInput(history, input, runId)',
       ],
       [
         'const current = modelContext(planned)',

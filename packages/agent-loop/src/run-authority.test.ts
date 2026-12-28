@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
-import { runMayCoordinate, unattendedRequests } from './run-authority.ts'
+import { coordinationScope, unattendedRequests } from './run-authority.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 
 type Queued = Extract<ThreadEventData, { _tag: 'InputQueued' }>
@@ -33,43 +33,43 @@ const request = { origin: { ...origin, kind: 'Request' } } as const
 const granted = { ...outcome, mayCoordinate: true } as const
 
 test.each([
-  { name: 'a user message', saved: input('user'), allowed: true },
-  { name: 'a request of another thread', saved: input('incoming', request), allowed: false },
-  { name: 'an outcome with saved authority', saved: input('wake', granted), allowed: true },
-  { name: 'an outcome of an older build', saved: input('wake', outcome), allowed: false },
+  { name: 'a user message', saved: input('user'), scope: 'Full' },
+  { name: 'a request of another thread', saved: input('incoming', request), scope: 'Notices' },
+  { name: 'an outcome with saved authority', saved: input('wake', granted), scope: 'Full' },
+  { name: 'an outcome of an older build', saved: input('wake', outcome), scope: undefined },
   {
     name: 'a Continue without saved authority',
     saved: input('continue', { continuation: true }),
-    allowed: false,
+    scope: 'Notices',
   },
   {
     name: 'outcomes that do not all have authority',
     saved: [...input('first', granted), ...input('second', outcome)],
-    allowed: false,
+    scope: undefined,
   },
   {
     name: 'a request that the user then steers',
     saved: [...input('incoming', request), ...input('steer')],
-    allowed: false,
+    scope: 'Notices',
   },
   {
     name: 'a Continue of an older build in an open user run',
     saved: [...input('user'), ...input('continue', { continuation: true })],
-    allowed: true,
+    scope: 'Full',
   },
   {
     name: 'a Continue in an open run of another thread',
     saved: [...input('incoming', request), ...input('continue', { continuation: true })],
-    allowed: false,
+    scope: 'Notices',
   },
   {
     name: 'background work without saved authority in a user run',
     saved: [...input('user'), ...input('follow', { continuation: true, background: [] })],
-    allowed: false,
+    scope: 'Notices',
   },
-  { name: 'an unknown origin', saved: [{ _tag: 'RunEnded', runId } as const], allowed: false },
-])('coordination after $name is $allowed', ({ saved, allowed }) => {
-  expect(runMayCoordinate(sequenced(saved), runId)).toBe(allowed)
+  { name: 'an unknown origin', saved: [{ _tag: 'RunEnded', runId } as const], scope: undefined },
+])('coordination after $name is $scope', ({ saved, scope }) => {
+  expect(coordinationScope(sequenced(saved), runId)).toBe(scope)
 })
 
 const sent = (request: string, run = runId): ThreadEventData => ({

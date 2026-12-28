@@ -16,6 +16,7 @@ import type { RequestStart } from './response-recovery.ts'
 import type { responseTools } from './response-tools.ts'
 import type { AccountChoice } from './run-account.ts'
 import { appendInput } from './thread-input.ts'
+import { readNotices } from './thread-notices.ts'
 import {
   contextMessages,
   modelContext,
@@ -44,12 +45,7 @@ export const makeModelRequest = (
   store: ThreadStore['Service'],
   settings: ModelSettings['Service'],
   model: Option.Option<ModelCapability>,
-  {
-    select,
-    fileOperations,
-    hasRecall,
-    coordination,
-  }: Effect.Success<ReturnType<typeof responseTools>>,
+  { select, fileOperations, hasRecall }: Effect.Success<ReturnType<typeof responseTools>>,
   readAttachment: ReadAttachment | undefined,
   accounts: AccountChoice,
   loadInstructions: InstructionLoader,
@@ -62,8 +58,7 @@ export const makeModelRequest = (
     input: ReadonlyArray<PendingInput>,
     { overflow, compactedForOverflow }: RequestStart,
   ) {
-    const planned = withAcceptedInput(history, input, runId)
-    const current = modelContext(planned)
+    const opening = withAcceptedInput(history, input, runId)
 
     const { adaptiveCompaction } = yield* ContextExperiments
 
@@ -74,21 +69,29 @@ export const makeModelRequest = (
       hasRecall,
     )
 
-    const accept = Effect.gen(function* () {
-      const account = yield* initialAccount(history, planned, runId, accounts)
+    const admit = Effect.gen(function* () {
+      const account = yield* initialAccount(history, opening, runId, accounts)
 
-      return yield* appendInput(store, threadId, [
+      const accepted = yield* appendInput(store, threadId, [
         ...input.map(({ inputId }) => ({ _tag: 'InputAccepted', inputId, runId }) as const),
         ...(account === undefined
           ? []
           : [{ _tag: 'ProviderAccountBound', runId, account } as const]),
       ])
+
+      const read = overflow ? [] : yield* readNotices(store, threadId, runId, history)
+
+      return { accepted, events: appendHistory(history, [...accepted, ...read]) }
     })
 
-    const admitted = yield* Effect.when(
-      accept,
-      Effect.succeed(coordination !== undefined && !overflow),
-    )
+    const admitted = yield* Effect.when(admit, Effect.succeed(!overflow))
+
+    const planned = Option.match(admitted, {
+      onNone: () => opening,
+      onSome: ({ events }) => events,
+    })
+
+    const current = modelContext(planned)
 
     const selected = yield* select(threadId, runId, planned)
     const { tools } = selected
@@ -115,8 +118,10 @@ export const makeModelRequest = (
       return yield* overflow.failure
     }
 
-    const accepted = yield* Option.match(admitted, { onSome: Effect.succeed, onNone: () => accept })
-    const events = appendHistory(history, accepted)
+    const { accepted, events } = yield* Option.match(admitted, {
+      onNone: () => admit,
+      onSome: Effect.succeed,
+    })
 
     const compacted = Option.isSome(compaction)
       ? appendHistory(events, [yield* store.append(threadId, compaction.value)])

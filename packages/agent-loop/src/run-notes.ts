@@ -2,6 +2,8 @@ import type { RunId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
 import type { PullRequestReport, WatchReport } from '@harness/contracts/thread-watch'
 
+import { noticeNote } from './notice-text.ts'
+
 export type RetainedSessions = ReadonlyMap<RunId, ReadonlyArray<number>>
 
 export const retainedSessions = (events: ReadonlyArray<ThreadEvent>): RetainedSessions => {
@@ -163,6 +165,10 @@ export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
       event.runId,
       `Recorded request ${JSON.stringify(event.request)} for thread ${JSON.stringify(event.target)}.`,
     )
+  }
+
+  if (event._tag === 'ThreadNoticeRead') {
+    return note(event.runId, noticeNote(event))
   }
 
   if (event._tag === 'InstructionsLoaded') {

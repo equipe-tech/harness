@@ -95,14 +95,14 @@ const queuedTime = (entry: Message, thread: ThreadDetail) =>
 
 const messageView = <M>(
   h: Html.H<M>,
-  entry: Message | Extract<TimelineEntry, { _tag: 'ThreadRequest' }>,
+  entry: Message | Extract<TimelineEntry, { _tag: 'ThreadRequest' | 'ThreadNotice' }>,
   thread: ThreadDetail,
   participants: Participants<M>,
   first: Message | undefined,
 ) => {
   const sentAt = entry === first ? null : entry.sentAt
 
-  if (entry._tag === 'ThreadRequest' || entry.role === 'Agent') {
+  if (entry._tag !== 'Message' || entry.role === 'Agent') {
     return agentMessage(h, entry, thread.id, sentAt, participants.links, entry === first)
   }
 
@@ -201,8 +201,7 @@ const entryView = <M>(
       return backgroundMessage(h, entry)
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
-    case 'ThreadRequest':
-    case 'Message':
+    default:
       return messageView(h, entry, thread, participants, first)
   }
 }

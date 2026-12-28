@@ -1,5 +1,5 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { CellId, InputId, RunId } from '@harness/contracts/ids'
+import type { CellId, InputId, NoticeId, RunId } from '@harness/contracts/ids'
 import { chosenPreviews } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
@@ -7,7 +7,7 @@ import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/w
 import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
-import { acceptedInputEntry, queuedMessages } from './accepted-input-entry.ts'
+import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
 import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
@@ -59,6 +59,7 @@ type ProjectedWork = Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> &
 export type TimelineSeal = RunBoundary &
   Pick<ProjectedWork, 'timeline' | 'runningTools'> & {
     readonly queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>
+    readonly notices: ReadonlyMap<NoticeId, Tagged<'ThreadNoticeQueued'>>
     readonly boundaryAt: At
   }
 
@@ -69,6 +70,7 @@ export const emptySeal: TimelineSeal = {
   timeline: [],
   runningTools: [],
   queued: new Map(),
+  notices: new Map(),
   boundaryAt: null,
 }
 
@@ -77,6 +79,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const { answer, runUsage } = projectResponses(history.slice(sealed.index))
   const withheld = Function.memoize(projectAttachmentWithholdings)
   const queued = new Map(sealed.queued)
+  const notices = new Map(sealed.notices)
   const requests = timelineRequests()
   const calls = new Map<string, Call>()
   const asked = new Map<string, ReadonlyArray<Question>>()
@@ -363,6 +366,14 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
           sentAt,
         )
       },
+      ThreadNoticeQueued: (event) => {
+        notices.set(event.notice, event)
+      },
+      ThreadNoticeRead: (event) => {
+        notices.delete(event.notice)
+
+        pushEntry(noticeEntry(event), event.recordedAt)
+      },
       ThreadNotificationSkipped: () => {},
       ThreadRequestProgress: requests.update,
       ThreadRequestClosed: requests.update,
@@ -447,10 +458,11 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             timeline: timeline(),
             runningTools: runningTools(),
             queued: new Map(queued),
+            notices: new Map(notices),
             boundaryAt,
           },
     result: (): ProjectedWork => ({
-      timeline: [...timeline(), ...queuedMessages(history, queued)],
+      timeline: [...timeline(), ...queuedEntries(history, queued, notices)],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

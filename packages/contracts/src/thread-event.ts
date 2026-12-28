@@ -2,7 +2,7 @@ import { Schema, SchemaTransformation, Tuple } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
+import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
@@ -72,6 +72,7 @@ export const RecordedAt = Schema.NullOr(Schema.Natural)
 export const SummaryExcerpt = Schema.Struct({
   category: Schema.Literals(['Request', 'File', 'Failure', 'Result', 'AssistantText', 'RunNote']),
   origin: Schema.optionalKey(ThreadOrigin),
+  notice: Schema.optionalKey(Schema.Literal(true)),
   source: ThreadSequence,
   text: Schema.String,
 })
@@ -129,6 +130,8 @@ const CommandSessionId = Schema.Int.check(Schema.isGreaterThan(0))
 const CellWorkerShutdown = Schema.Literals(['Closed', 'Abandoned'])
 
 export type CellWorkerShutdown = typeof CellWorkerShutdown.Type
+
+const noticeFields = { notice: NoticeId, source: ThreadId, text: Schema.NonEmptyString }
 
 export const ThreadEventData = Schema.Union([
   Schema.TaggedStruct('InputQueued', {
@@ -188,6 +191,8 @@ export const ThreadEventData = Schema.Union([
     targetRun: Schema.optionalKey(RunId),
     reason: Schema.optionalKey(WorkspaceError.fields.reason),
   }),
+  Schema.TaggedStruct('ThreadNoticeQueued', noticeFields),
+  Schema.TaggedStruct('ThreadNoticeRead', { runId: RunId, ...noticeFields, sentAt: RecordedAt }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,

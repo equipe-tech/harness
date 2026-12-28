@@ -3,7 +3,7 @@ import { rename } from 'node:fs/promises'
 
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, NoticeId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -111,6 +111,13 @@ const changesAccount = (runId: RunId): History => [
     failure: { reason: 'AccountChanged', message: 'The account changed.' },
   },
 ]
+
+const notice: ThreadEventData = {
+  _tag: 'ThreadNoticeQueued',
+  notice: NoticeId.make('hold'),
+  source: peer,
+  text: 'Hold.',
+}
 
 const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
 const peerCancels = (runId: RunId): ThreadEventData => ({ ...userStops(runId), source: peer })
@@ -243,6 +250,23 @@ const stops: ReadonlyArray<{
     ],
     view: failed,
     ...holds,
+  },
+  {
+    name: 'a notice that arrives after an account change and a queued outcome',
+    saved: (target) => [
+      ...askedByUser(target),
+      queuedOutcome(target, 'check', '{"request":"check"}'),
+      ...requestRun,
+      ...changesAccount(incoming),
+      notice,
+    ],
+    view: failed,
+    ...holds,
+  },
+  {
+    name: 'a notice that arrives after an account change without a queued outcome',
+    saved: (target) => [...askedByUser(target), ...requestRun, ...changesAccount(incoming), notice],
+    ...wakes,
   },
   {
     name: 'an account change that left a message of the user queued',

@@ -20,7 +20,7 @@ import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
 import type { AgentCancellation, AgentCancellationResult } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
-import { recoverDecision, recoverRun, runStartReader } from './run-recovery.ts'
+import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
@@ -30,10 +30,13 @@ import {
   interruptResponse,
   makeControl,
   makeRun,
+  signalNotice,
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
-import type { InputRejection } from './thread-input.ts'
+import type { CoordinationGuard, InputRejection } from './thread-input.ts'
+import { commitNotice } from './thread-notices.ts'
+import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
@@ -70,6 +73,11 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       inputId: InputId,
     ) => Effect.Effect<void, ThreadStoreError>
+    readonly queueNotice: (
+      threadId: ThreadId,
+      notice: ThreadNotice,
+      guard: CoordinationGuard,
+    ) => Effect.Effect<NoticeReceipt, ThreadStoreError>
     readonly run: (
       threadId: ThreadId,
       admission?: RunAdmission,
@@ -156,6 +164,7 @@ export class AgentLoop extends Context.Service<
           Effect.gen(function* () {
             const { overflow: _overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
+            const notice = Deferred.makeUnsafe<void>()
 
             const { pipeline, ...prepared } = yield* prepareRequest(
               threadId,
@@ -175,6 +184,7 @@ export class AgentLoop extends Context.Service<
               ),
               waitingForThread: waitsForRun(history, run.id).length > 0,
               stop,
+              notice,
               ...attempt,
               executeCall: pipeline(threadId, run, history, control),
             }
@@ -252,13 +262,19 @@ export class AgentLoop extends Context.Service<
               const resumed = paused?.id === runId ? paused : undefined
               const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
-              const history = yield* withReplies(threadId, appendHistory(events, recovered))
+              const replied = yield* withReplies(threadId, appendHistory(events, recovered))
 
               if (runId === undefined) {
-                return yield* startRun(history)
+                return yield* startRun(replied)
               }
 
-              const decision = recoverDecision(history, runId, failure !== undefined)
+              const { history, decision } = yield* recoveredRun(
+                store,
+                threadId,
+                runId,
+                replied,
+                failure !== undefined,
+              )
 
               if (!decision) {
                 return idle
@@ -332,7 +348,9 @@ export class AgentLoop extends Context.Service<
             const settled = yield* streamResponse(
               streaming,
               Effect.sync(() => {
-                control.phase = { _tag: 'Settling', run: streaming.run, stop: streaming.stop }
+                const { run, stop, notice } = streaming
+
+                control.phase = { _tag: 'Settling', run, stop, notice }
               }),
             )
 
@@ -406,6 +424,12 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
+        queueNotice: (threadId, notice, guard) =>
+          guarded(threadId, (control) =>
+            commitNotice(store, threadId, notice, guard).pipe(
+              Effect.tap((receipt) => (receipt === 'queued' ? signalNotice(control) : Effect.void)),
+            ),
+          ),
         run: (threadId, admission) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

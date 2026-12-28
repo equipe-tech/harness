@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 
 import { BackgroundCommand } from './background-command.ts'
-import { InputId, ThreadId } from './ids.ts'
+import { InputId, NoticeId, ThreadId } from './ids.ts'
 import { AttachmentName, InputAttachment } from './input-attachment.ts'
 import { Mention } from './mention.ts'
 import { QuestionReply } from './question.ts'
@@ -79,6 +79,14 @@ export const TimelineEntry = Schema.TaggedUnion({
     ]),
     reason: ThreadEventData.cases.ThreadRequestClosed.fields.reason,
     waitingFor: ThreadEventData.cases.ThreadRequestProgress.fields.waitingFor,
+  },
+  ThreadNotice: {
+    sequence: ThreadSequence,
+    notice: NoticeId,
+    source: ThreadId,
+    text: Schema.String,
+    sentAt: RecordedAt,
+    queued: Schema.optionalKey(Schema.Literal(true)),
   },
   Message: {
     sequence: ThreadSequence,

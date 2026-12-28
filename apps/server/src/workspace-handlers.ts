@@ -23,12 +23,7 @@ import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubRepositories } from './github-repositories.ts'
-import {
-  acceptsThreadRequests,
-  legacyDetail,
-  legacyFrame,
-  legacyOutput,
-} from './legacy-thread-requests.ts'
+import { olderClient } from './legacy-thread-requests.ts'
 import { MentionSources } from './mention-sources.ts'
 import { NamingStore } from './naming-settings.ts'
 import { ProjectCreation } from './project-creation.ts'
@@ -187,10 +182,12 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               ),
               Effect.ignore,
             ),
-          GetThread: (request, { headers }) =>
-            acceptsThreadRequests(headers)
-              ? reader.GetThread(request)
-              : Effect.map(reader.GetThread(request), legacyDetail),
+          GetThread: (request, { headers }) => {
+            const thread = reader.GetThread(request)
+            const older = olderClient(headers)
+
+            return older ? Effect.map(thread, older.detail) : thread
+          },
           GetThreadSession: reader.GetThreadSession,
           GetThreadOptions: ({ includeAccounts, cwd }) =>
             folders.threadOptions(includeAccounts, cwd),
@@ -368,9 +365,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               patches: live && headers[threadPatchHeader] === '1' ? bases : undefined,
             })
 
-            const readable = acceptsThreadRequests(headers)
-              ? frames
-              : Stream.map(frames, legacyFrame)
+            const older = olderClient(headers)
+            const readable = older ? Stream.map(frames, older.frame) : frames
 
             return headers[threadPartsHeader] === '1' ? sendInParts(readable) : readable
           },
@@ -381,7 +377,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
                 )
               : execution.follow(request)
 
-            return acceptsThreadRequests(headers) ? outputs : Stream.filter(outputs, legacyOutput)
+            const older = olderClient(headers)
+
+            return older ? Stream.filter(outputs, older.shows) : outputs
           },
           AddAccount: ({ provider }) => accounts.add(provider),
           ConnectGitHub: () => github.connect,
