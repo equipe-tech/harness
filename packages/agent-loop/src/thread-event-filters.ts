@@ -65,7 +65,7 @@ export const assistantText = (sql: SqlClient.SqlClient) => sql`
     AND json_type(payload, '$.responseId') = 'text' AND json_extract(payload, '$.responseId') <> '' END
 `
 
-const settledDelivery = storedTagIn([
+export const settledDelivery = storedTagIn([
   'InputWithdrawn',
   'ThreadRequestClosed',
   'ThreadNotificationSkipped',

@@ -3,7 +3,12 @@ import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { hasRequestWait, notificationIdSql } from './request-waits.ts'
-import { savedAccepted, savedLifecycle, savedReceipt } from './thread-event-filters.ts'
+import {
+  savedAccepted,
+  savedLifecycle,
+  savedReceipt,
+  settledDelivery,
+} from './thread-event-filters.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 
 const lastLifecycle = (threadId: string, before = '') => `(
@@ -43,26 +48,47 @@ const startedByRequest = (threadId: string) => `EXISTS (
 
 export const latestRunSucceeded = (threadId: string) => succeeded(threadId, lastLifecycle(threadId))
 
+const lastEnd = (threadId: string) => `
+  SELECT sequence AS ended_at, json_extract(payload, '$.failure.reason') AS reason
+  FROM thread_events INDEXED BY thread_events_lifecycle
+  WHERE thread_id = ${threadId} AND ${savedLifecycle}
+    AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('RunEnded', 'RunCancelled') END
+  ORDER BY sequence DESC LIMIT 1
+`
+
+const userInputBeforeStop = (threadId: string) => `
+  SELECT sequence AS queued_at, json_extract(payload, '$.inputId') AS input
+  FROM last_end CROSS JOIN thread_events INDEXED BY thread_events_input_receipt
+  WHERE reason IN ('AccountChanged', 'BillingRestricted')
+    AND thread_id = ${threadId} AND ${savedReceipt} AND sequence < ended_at
+    AND json_extract(payload, '$._tag') = 'InputQueued' AND json_type(payload, '$.origin') IS NULL
+`
+
+const leavesUserInputQueued = (threadId: string) => `EXISTS (
+  SELECT 1 FROM user_input WHERE input NOT IN (
+    SELECT json_extract(payload, '$.inputId')
+    FROM thread_events INDEXED BY thread_events_accepted_run
+    WHERE thread_id = ${threadId} AND ${savedAccepted}
+  ) AND NOT EXISTS (
+    SELECT 1 FROM thread_events
+    WHERE thread_id = ${threadId} AND sequence > queued_at AND ${settledDelivery}
+      AND json_extract(payload, '$._tag') = 'InputWithdrawn'
+      AND json_extract(payload, '$.inputId') = input
+  )
+)`
+
 const waitsForNewInput = (threadId: string) => `EXISTS (
-  SELECT 1 FROM (
-    SELECT sequence, payload FROM thread_events INDEXED BY thread_events_lifecycle
-    WHERE thread_id = ${threadId} AND ${savedLifecycle}
-      AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('RunEnded', 'RunCancelled') END
-    ORDER BY sequence DESC LIMIT 1
-  ) change
-  WHERE json_extract(change.payload, '$.failure.reason') = 'AccountChanged'
-    AND NOT EXISTS (
+  SELECT 1 FROM last_end WHERE reason = 'AccountChanged' AND NOT EXISTS (
+    SELECT 1 FROM thread_events INDEXED BY thread_events_input_receipt
+    WHERE thread_id = ${threadId} AND ${savedReceipt} AND sequence > ended_at
+      AND json_extract(payload, '$._tag') = 'InputQueued'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM request_waits WHERE request_waits.thread_id = ${threadId} AND NOT EXISTS (
       SELECT 1 FROM thread_events INDEXED BY thread_events_input_receipt
-      WHERE thread_id = ${threadId} AND ${savedReceipt} AND sequence > change.sequence
-        AND json_extract(payload, '$._tag') = 'InputQueued'
+      WHERE thread_id = ${threadId} AND ${savedReceipt}
+        AND json_extract(payload, '$.inputId') = ${notificationIdSql('request_waits.request')}
     )
-    AND NOT EXISTS (
-      SELECT 1 FROM request_waits WHERE request_waits.thread_id = ${threadId} AND NOT EXISTS (
-        SELECT 1 FROM thread_events INDEXED BY thread_events_input_receipt
-        WHERE thread_id = ${threadId} AND ${savedReceipt}
-          AND json_extract(payload, '$.inputId') = ${notificationIdSql('request_waits.request')}
-      )
-    )
+  )
 )`
 
 const outcomeWakes = (threadId: string) => `(
@@ -75,8 +101,9 @@ const outcomeWakes = (threadId: string) => `(
       AND ${stoppedWithoutUser}
       AND opening.thread_id = ${threadId} AND opening.sequence = ${firstAccepted(threadId)}
       AND ${startedByRequest(threadId)}
-  )
-  SELECT (none_left OR ${succeeded(threadId, 'verdict.sequence')}) AND NOT ${waitsForNewInput(threadId)}
+  ), last_end AS (${lastEnd(threadId)}), user_input AS (${userInputBeforeStop(threadId)})
+  SELECT (none_left OR ${succeeded(threadId, 'verdict.sequence')})
+    AND NOT ${leavesUserInputQueued(threadId)} AND NOT ${waitsForNewInput(threadId)}
   FROM (SELECT COUNT(*) > COUNT(sequence) AS none_left, MIN(sequence) AS sequence FROM deciding) verdict
 )`
 

@@ -1,4 +1,5 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
@@ -169,6 +170,15 @@ export const saveRequestWait = (
     VALUES (${source}, ${request}, ${target}, ${title ?? null})
   `.pipe(Effect.asVoid)
 
+const whitespace = `char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197,
+  8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)`
+
+const firstLine = (text: string) => {
+  const trimmed = `trim(${text}, ${whitespace})`
+
+  return `substr(${trimmed}, 1, MIN(${threadTitleLimit}, instr(${trimmed} || char(10), char(10)) - 1))`
+}
+
 const recipients = `${table} LEFT JOIN main.threads recipient ON recipient.id = ${table}.target`
 
 export const savedNamesSql = (threadId: string) => `
@@ -179,7 +189,7 @@ export const savedNamesSql = (threadId: string) => `
 export const derivedNamesSql = (threadId: string) => `
   SELECT COALESCE(
     NULLIF(recipient.title, ''), NULLIF(${table}.title, ''),
-    NULLIF(trim(substr(thread_workspace_state.derived_title, 1, 80)), ''), ${table}.target
+    NULLIF(${firstLine('thread_workspace_state.derived_title')}, ''), ${table}.target
   ) AS name
   FROM ${recipients}
   LEFT JOIN thread_workspace_state ON thread_workspace_state.thread_id = ${table}.target

@@ -477,6 +477,49 @@ test('other threads see only the saved titles of the recipients that they can re
     }),
   ))
 
+test.each([
+  { text: '\n\t Check the API.\r\n\nThe token is in the vault.', name: 'Check the API.\r' },
+  { text: 'a'.repeat(130), name: 'a'.repeat(120) },
+])('a sender names an untitled recipient as the sidebar list does', ({ text, name }) =>
+  run(
+    Effect.gen(function* () {
+      const context = yield* fixture
+      const { create, database, store } = context
+      const runId = RunId.make('sending')
+      const recipient = ThreadId.make('recipient')
+      const inputId = InputId.make('first')
+
+      yield* create(recipient)
+
+      yield* store.appendBatch(recipient, [
+        {
+          _tag: 'InputQueued',
+          inputId,
+          text,
+          delivery: 'Interrupt',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'InputAccepted', inputId, runId: RunId.make('first') },
+        ended(RunId.make('first')),
+      ])
+
+      yield* store.appendBatch(target, [
+        { _tag: 'InputAccepted', inputId: InputId.make('start'), runId },
+        sent(runId, recipient, 'review'),
+        ended(runId),
+      ])
+
+      const { threads } = yield* WorkspaceReader.use((reader) => reader.readWorkspace()).pipe(
+        Effect.provide(localWorkspace(database, context.authority)),
+      )
+
+      expect(threads.find(({ id }) => id === recipient)?.title).toBe(name)
+      expect(threads.find(({ id }) => id === target)?.waitingFor).toEqual([name])
+    }),
+  ),
+)
+
 test('the sidebar and the thread still name a recipient when the title projection is missing', () =>
   run(
     Effect.gen(function* () {

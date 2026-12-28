@@ -90,6 +90,7 @@ const askedByUser = (target: ThreadId): History => [
   ended(user),
 ]
 
+const early = InputId.make('early')
 const own = RunId.make('own-run')
 const ownRun: History = startedInput(InputId.make('own'), own)
 const later = RunId.make('later-run')
@@ -244,6 +245,36 @@ const stops: ReadonlyArray<{
     ...holds,
   },
   {
+    name: 'an account change that left a message of the user queued',
+    saved: (target) => [
+      ...askedByUser(target),
+      ...requestRun,
+      ...startedInput(early, incoming).slice(0, 1),
+      ...changesAccount(incoming),
+    ],
+    view: failed,
+    completable: false,
+    submitted: [],
+    accepted: ['early', 'next', 'outcome:check'],
+  },
+  {
+    name: 'a billing stop that left a message of the user queued',
+    saved: (target) => [
+      ...askedByUser(target),
+      ...requestRun,
+      ...startedInput(early, incoming).slice(0, 1),
+      {
+        _tag: 'RunEnded',
+        runId: incoming,
+        failure: { reason: 'BillingRestricted', message: 'No credits.' },
+      },
+    ],
+    view: failed,
+    completable: false,
+    submitted: [],
+    accepted: ['early', 'next', 'outcome:check'],
+  },
+  {
     name: 'two skipped request runs in a row',
     saved: (target) => [
       ...askedByUser(target),
@@ -313,7 +344,8 @@ test.each(stops)(
         const events = yield* pollUntil(
           store.read(source),
           (current) =>
-            tagged(current, 'InputAccepted').length === before + 2 && !execution.agentBusy(source),
+            tagged(current, 'InputAccepted').length === before + accepted.length &&
+            !execution.agentBusy(source),
         )
 
         expect(
@@ -324,6 +356,31 @@ test.each(stops)(
       }),
     ),
 )
+
+test('a message of the user shows no result of an earlier run before it is accepted', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target } = yield* projectPair
+
+      yield* appendEvents(database, source, askedByUser(target))
+
+      yield* appendEvents(database, source, startedInput(InputId.make('next'), later).slice(0, 1))
+
+      const [sidebar, detail] = yield* Effect.gen(function* () {
+        const reader = yield* WorkspaceReader
+        const { threads } = yield* reader.readWorkspace()
+
+        return [
+          threads.find((thread) => thread.id === source),
+          yield* reader.GetThread({ id: source }),
+        ]
+      }).pipe(Effect.provide(localWorkspace(database, yield* makeThreadAuthority)))
+
+      const expected = { ...awaited, alert: null }
+
+      expect([sidebar, detail]).toMatchObject([expected, expected])
+    }),
+  ))
 
 const send = (thread: ThreadId, notify: boolean) => () =>
   Stream.make<ReadonlyArray<ProviderEvent>>(
