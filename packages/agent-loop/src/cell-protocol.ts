@@ -29,7 +29,7 @@ export type SharedTools = ReadonlyArray<typeof SharedTool.Type>
 
 export const HostMessage = Schema.TaggedUnion({
   Configure: {
-    wasm: Schema.instanceOf(WebAssembly.Module),
+    wasm: Schema.Union([Schema.instanceOf(WebAssembly.Module), Schema.Literal('Reuse')]),
     catalog: Sequence,
     tools: Schema.Array(SharedTool),
   },

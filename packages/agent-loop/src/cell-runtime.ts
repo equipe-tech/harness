@@ -284,9 +284,10 @@ const connect = (lease: Lease, output: CellStream, inbox: Queue.Queue<CellMessag
 
   const begin = ({ wasm, tools, ...rest }: WorkerStart) => {
     const shared = shareTools(tools)
+    const update = session === undefined ? undefined : lease.configure(wasm, shared.id)
 
-    if (session !== undefined && lease.configure(wasm, shared.id)) {
-      post({ _tag: 'Configure', wasm, catalog: shared.id, tools: shared.tools })
+    if (update !== undefined) {
+      post({ _tag: 'Configure', wasm: update, catalog: shared.id, tools: shared.tools })
     }
 
     post({

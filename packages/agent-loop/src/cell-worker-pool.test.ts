@@ -5,7 +5,7 @@ import { Deferred, Effect, Exit, Fiber, Latch, Layer, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { playCell } from './cell-playback.ts'
-import type { HostMessage } from './cell-protocol.ts'
+import type { CellTool, HostMessage } from './cell-protocol.ts'
 import {
   CellStream,
   CellWorkerFactory,
@@ -21,14 +21,14 @@ import { ThreadStore } from './thread-store.ts'
 const workerCounts = () => {
   let started = 0
   let closed = 0
-  let configured = 0
+  const sentModules: Array<boolean> = []
   const idle = Latch.makeUnsafe(true)
   const counts = () => ({ started, closed })
 
   class TrackedWorker extends Worker {
     override postMessage(message: HostMessage) {
       if (message._tag === 'Configure') {
-        configured++
+        sentModules.push(message.wasm !== 'Reuse')
       }
 
       super.postMessage(message)
@@ -56,7 +56,7 @@ const workerCounts = () => {
   return {
     create,
     counts,
-    configured: () => configured,
+    sentModules,
     settled: Effect.map(idle.await, counts).pipe(Effect.timeout('30 seconds')),
   }
 }
@@ -68,7 +68,7 @@ const cellsLayer = CodeModeCells.layer.pipe(
 const execute = Effect.fnUntraced(function* (
   name: string,
   source: string,
-  tools: ReadonlyArray<{ readonly name: string; readonly help: string }> = [{ name, help: name }],
+  tools: ReadonlyArray<CellTool> = [{ name, help: name }],
 ) {
   const cells = yield* CodeModeCells
   const owner = { threadId: ThreadId.make(name), runId: RunId.make(name) }
@@ -302,6 +302,48 @@ test('an old tool reply cannot satisfy the next cell on the same worker', async 
   expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 1, closed: 1 })
 })
 
+test('a pooled worker refreshes help without resending the same module across threads', async () => {
+  const hosts = workerCounts()
+  const workers = new Map<ThreadId, number>()
+  const first = [{ name: 'read', help: 'first' }]
+  const second = [{ name: 'read', help: 'second' }]
+  const emptyModule = new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0))
+  const source = 'const prior = typeof marker; globalThis.marker = 1; [prior, api("read")]'
+
+  const run = (id: string, wasm: WebAssembly.Module, tools: ReadonlyArray<CellTool>) =>
+    Effect.scoped(
+      openCellWorker({ wasm, tools, source }, workers, ThreadId.make(id), new CellStream()).pipe(
+        Effect.flatMap(({ receive, accept }) => Effect.map(receive, accept)),
+      ),
+    )
+
+  const results = await Effect.runPromise(
+    Effect.gen(function* () {
+      const { wasm } = yield* compileCellRuntime
+
+      return [
+        yield* run('first', wasm, first),
+        yield* run('second', wasm, second),
+        yield* run('third', emptyModule, second),
+      ]
+    }).pipe(
+      Effect.provide(CellWorkerPool.layer),
+      Effect.provideService(CellWorkerFactory, hosts.create),
+      Effect.timeout('30 seconds'),
+    ),
+  )
+
+  expect(results).toMatchObject([
+    { _tag: 'Done', value: '["undefined","first"]' },
+    { _tag: 'Done', value: '["undefined","second"]' },
+    { _tag: 'Error' },
+  ])
+
+  expect(hosts.sentModules).toEqual([true, false, true])
+
+  expect(await Effect.runPromise(hosts.settled)).toEqual({ started: 1, closed: 1 })
+})
+
 test('a dedicated fallback releases the failed idle worker slot before its own scope closes', () =>
   Effect.gen(function* () {
     const idle = yield* Effect.scoped(checkoutCellWorker(true))
@@ -418,7 +460,7 @@ test('resets prototypes, randomness, and oversized linear memory cleanly across 
         heavy,
         afterHeavy,
         counts: hosts.counts(),
-        configured: hosts.configured(),
+        configured: hosts.sentModules.length,
       }
     }).pipe(
       Effect.provide(cellsLayer),

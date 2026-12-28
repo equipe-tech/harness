@@ -157,14 +157,16 @@ export const checkoutCellWorker = Effect.fnUntraced(function* (reusable: boolean
     pooled: borrowed !== undefined,
     nextSession: () => ++host.nextSession,
     configure: (wasm: WebAssembly.Module, catalog: number) => {
-      if (host.configuredWasm === wasm && host.configuredCatalog === catalog) {
-        return false
+      const update = host.configuredWasm === wasm ? 'Reuse' : wasm
+
+      if (update === 'Reuse' && host.configuredCatalog === catalog) {
+        return undefined
       }
 
       host.configuredWasm = wasm
       host.configuredCatalog = catalog
 
-      return true
+      return update
     },
     healthy: () => available(host),
     close: close(host),
