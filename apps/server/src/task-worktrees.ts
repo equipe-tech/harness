@@ -26,9 +26,9 @@ import {
   createRef,
   failureText,
   integrationCommand,
+  makeResponseSnapshot,
   preserveWorktree,
   readRef,
-  snapshotCheckout,
   TaskCheckoutRefused,
   taskRefs,
   treeOf,
@@ -286,46 +286,54 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     yield* createRef(row.repository, refs.base, reported)
   })
 
-  const snapshot: TaskCheckouts['snapshot'] = (task) =>
-    Effect.gen(function* () {
-      const { cwd } = yield* coordinatorThread(task.coordinator)
+  const snapshotForResponse: TaskCheckouts['snapshotForResponse'] = (coordinator) => {
+    const snapshot = makeResponseSnapshot()
 
-      const { root, repository, prefix, commit } = yield* onDisk(
-        snapshotCheckout(cwd, `harness: base of worker ${task.worker}`),
+    return (task) =>
+      Effect.gen(function* () {
+        const { cwd } = yield* coordinatorThread(coordinator)
+
+        const { root, repository, prefix, commit } = yield* onDisk(
+          snapshot(cwd, `harness: base of worker ${task.worker}`),
+        )
+
+        const base = yield* createRef(
+          repository,
+          taskRefs(isolatedTask(coordinator, task)).base,
+          commit,
+        )
+
+        const path = join(
+          home,
+          '.harness',
+          'task-worktrees',
+          basename(root) || 'project',
+          task.worker,
+        )
+
+        yield* catalog.taskWorktrees.save({
+          worker: task.worker,
+          coordinator,
+          repository,
+          root,
+          prefix,
+          path,
+          head: base,
+        })
+
+        return base
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new ToolFailure({
+              message:
+                error._tag === 'TaskCheckoutRefused'
+                  ? error.message
+                  : `Could not snapshot the checkout: ${failureText(error)}`,
+            }),
+        ),
       )
-
-      const base = yield* createRef(repository, taskRefs(task).base, commit)
-
-      const path = join(
-        home,
-        '.harness',
-        'task-worktrees',
-        basename(root) || 'project',
-        task.worker,
-      )
-
-      yield* catalog.taskWorktrees.save({
-        worker: task.worker,
-        coordinator: task.coordinator,
-        repository,
-        root,
-        prefix,
-        path,
-        head: base,
-      })
-
-      return base
-    }).pipe(
-      Effect.mapError(
-        (error) =>
-          new ToolFailure({
-            message:
-              error._tag === 'TaskCheckoutRefused'
-                ? error.message
-                : `Could not snapshot the checkout: ${failureText(error)}`,
-          }),
-      ),
-    )
+  }
 
   const unsaved = (worker: ThreadId) => (error: unknown) =>
     Effect.gen(function* () {
@@ -407,7 +415,7 @@ export const makeTaskWorktrees = Effect.fnUntraced(function* <E>(
     )
 
   return {
-    snapshot,
+    snapshotForResponse,
     finish,
     describe,
     startFailure,

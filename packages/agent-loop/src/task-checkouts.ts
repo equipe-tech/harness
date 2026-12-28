@@ -15,7 +15,9 @@ export type IsolatedTask = {
 }
 
 export type TaskCheckouts = {
-  readonly snapshot: (task: IsolatedTask) => Effect.Effect<string, ToolFailure>
+  readonly snapshotForResponse: (
+    coordinator: ThreadId,
+  ) => (task: Omit<IsolatedTask, 'coordinator'>) => Effect.Effect<string, ToolFailure>
   readonly describe: (task: IsolatedTask) => Effect.Effect<string>
   readonly finish: (
     task: IsolatedTask,
@@ -29,24 +31,22 @@ export const isolatedTask = (
   { worker, runId, toolCallId }: Omit<IsolatedTask, 'coordinator'>,
 ): IsolatedTask => ({ coordinator, worker, runId, toolCallId })
 
-export const snapshotWaits = (
+export const snapshotWaits = Effect.fnUntraced(function* (
   checkouts: TaskCheckouts | undefined,
   coordinator: ThreadId,
   waits: ReadonlyArray<RunWait>,
   isolated: ReadonlySet<ToolCallId>,
-) =>
-  Effect.forEach(waits, (wait) => {
-    if (
-      checkouts === undefined ||
-      wait._tag !== 'TaskDelegated' ||
-      !isolated.has(wait.toolCallId)
-    ) {
+) {
+  const snapshot = isolated.size === 0 ? undefined : checkouts?.snapshotForResponse(coordinator)
+
+  return yield* Effect.forEach(waits, (wait) => {
+    if (snapshot === undefined || wait._tag !== 'TaskDelegated' || !isolated.has(wait.toolCallId)) {
       return Effect.succeed<ThreadEventData>(wait)
     }
 
     const { runId, toolCallId } = wait
 
-    return checkouts.snapshot(isolatedTask(coordinator, wait)).pipe(
+    return snapshot(wait).pipe(
       Effect.match({
         onFailure: ({ message }): ThreadEventData => ({
           _tag: 'ToolCallFinished',
@@ -58,6 +58,7 @@ export const snapshotWaits = (
       }),
     )
   })
+})
 
 export const withTaskResult = (
   checkouts: TaskCheckouts | undefined,
