@@ -1,13 +1,14 @@
 import type { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
-import { Context, Effect, HashSet, Option, Schema } from 'effect'
+import { Context, Effect, HashMap, HashSet, Option, Schema } from 'effect'
 
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
 import { callKey } from './cell-collection.ts'
 import type { AppendGuard } from './database-protocol.ts'
 import { operationalState } from './history-lineage.ts'
+import { waitThreadName } from './operational-state.ts'
 import { ToolFailure } from './tool-registry.ts'
 import type { ToolCallIdentity } from './tool-registry.ts'
 
@@ -53,7 +54,7 @@ export const executeCoordination = (
     authorized.execute(identity, name, args),
   )
 
-export const waitThreadName = 'wait_thread'
+export { waitThreadName }
 
 export const retiredWaitError =
   'wait_thread no longer exists. End your turn. Harness wakes you with the outcome of each request sent with notify.'
@@ -125,14 +126,32 @@ function* openWaits({ items, live, ended }: CallRecovery) {
   }
 }
 
-export const pendingThreadWaits = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<ThreadWait> =>
-  Array.from(openWaits(callsForHistory(events)), ({ wait }) => wait)
+export const pendingThreadWaits = (
+  events: ReadonlyArray<ThreadEvent>,
+): ReadonlyArray<ThreadWait> => {
+  const state = operationalState(events)
 
-export const latestResponseSequence = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
-  events.findLast(
-    (event) =>
-      (event._tag === 'ResponseEnded' || event._tag === 'ItemCompleted') && event.runId === runId,
-  )?.sequence ?? 0
+  if (state !== undefined && HashSet.isEmpty(state.waitRuns)) {
+    return []
+  }
+
+  return Array.from(openWaits(state ? state.calls : callsForHistory(events)), ({ wait }) => wait)
+}
+
+export const latestResponseSequence = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const state = operationalState(events)
+
+  if (state !== undefined) {
+    return Option.getOrElse(HashMap.get(state.latestResponse, runId), () => 0)
+  }
+
+  return (
+    events.findLast(
+      (event) =>
+        (event._tag === 'ResponseEnded' || event._tag === 'ItemCompleted') && event.runId === runId,
+    )?.sequence ?? 0
+  )
+}
 
 type WaitResult = {
   readonly sequence: number
@@ -189,11 +208,21 @@ const matchWait = (
   }
 }
 
+const hasWaitRun = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const state = operationalState(events)
+
+  return state === undefined || HashSet.has(state.waitRuns, runId)
+}
+
 export const unseenThreadWaits = (
   events: ReadonlyArray<ThreadEvent>,
   runId: RunId,
   since: number,
 ) => {
+  if (!hasWaitRun(events, runId)) {
+    return []
+  }
+
   const results = new Map<ToolCallId, WaitResult>()
   const replies = []
 

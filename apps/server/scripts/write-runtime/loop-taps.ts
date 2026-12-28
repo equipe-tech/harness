@@ -127,7 +127,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/history-compaction.ts': {
-    hash: 'bc9ac75e1fe95965b811381172927876225000218fc5a679c938b8b683d02438',
+    hash: '98302a1652f201ec35ed5c7d30fcf8a159617440da3b6249b0aa360ba81272aa',
     edits: [
       [
         'measuredContext(measuredEvents)',
