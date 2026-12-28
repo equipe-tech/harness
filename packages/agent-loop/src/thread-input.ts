@@ -13,8 +13,9 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
+import { runMayCoordinate } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
-import { delegatedWorkers, projectPendingQuestion } from './thread-status.ts'
+import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 import type { ThreadStore } from './thread-store.ts'
@@ -27,7 +28,7 @@ export const isAgentInputDenied = Schema.is(Schema.instanceOf(AgentInputDenied))
 
 export const AgentInputGuard = Context.Reference<
   | {
-      readonly inputId: InputId
+      readonly inputIds: ReadonlyArray<InputId>
       readonly guard: CoordinationGuard
     }
   | undefined
@@ -45,7 +46,7 @@ export const appendInput = Effect.fnUntraced(function* (
     admission &&
     first &&
     (first._tag === 'InputAccepted' || first._tag === 'InputQueued') &&
-    first.inputId === admission.inputId
+    admission.inputIds.includes(first.inputId)
 
   const saved = yield* store.appendBatch(
     threadId,
@@ -90,6 +91,7 @@ export type Submission = {
   readonly continuation?: boolean | undefined
   readonly model?: string | undefined
   readonly origin?: ThreadOrigin | undefined
+  readonly mayCoordinate?: boolean | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -116,8 +118,19 @@ export const makeSubmit =
     answer?: QuestionAnswerInput,
     mentions: ReadonlyArray<Mention> = [],
     origin?: ThreadOrigin,
+    mayCoordinate?: boolean,
   ) =>
-    commit(threadId, { text, delivery, inputId, attachmentIds, mentions, account, answer, origin })
+    commit(threadId, {
+      text,
+      delivery,
+      inputId,
+      attachmentIds,
+      mentions,
+      account,
+      answer,
+      origin,
+      mayCoordinate,
+    })
 
 export const sameAttachmentIds = (
   left: ReadonlyArray<AttachmentId> = [],
@@ -283,7 +296,7 @@ const commitAgentInput = Effect.fnUntraced(function* (
   threadId: ThreadId,
   inputId: InputId,
   origin: ThreadOrigin,
-  { text, mentions, answer, attachmentIds, account }: ThreadSubmission,
+  { text, mentions, answer, attachmentIds, account, mayCoordinate }: ThreadSubmission,
 ) {
   if (mentions.length > 0) {
     return yield* new InvalidMentions()
@@ -305,10 +318,33 @@ const commitAgentInput = Effect.fnUntraced(function* (
       attachments: [],
       mentions: [],
       ...(account !== undefined && { account }),
+      ...(mayCoordinate && { mayCoordinate }),
     },
   ])
 
   return { inputId, interrupt: false }
+})
+
+const commitContinuation = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  inputId: InputId,
+  events: ReadonlyArray<ThreadEvent>,
+  { delivery, model }: ThreadSubmission,
+) {
+  yield* store.append(threadId, {
+    _tag: 'InputQueued',
+    inputId,
+    text: '',
+    delivery,
+    attachments: [],
+    mentions: [],
+    continuation: true,
+    ...(model && { model }),
+    ...(runMayCoordinate(events, projectThreadRun(events).lastRunId) && { mayCoordinate: true }),
+  })
+
+  return { inputId, interrupt: delivery === 'Interrupt' }
 })
 
 const repeatSubmission = (
@@ -342,22 +378,9 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   const question = projectPendingQuestion(events)
 
   if (submission.continuation === true) {
-    if (question !== undefined) {
-      return yield* new ContinuationRejected()
-    }
-
-    yield* store.append(threadId, {
-      _tag: 'InputQueued',
-      inputId,
-      text: '',
-      delivery,
-      attachments: [],
-      mentions: [],
-      continuation: true,
-      ...(submission.model && { model: submission.model }),
-    })
-
-    return { inputId, interrupt: delivery === 'Interrupt' }
+    return question === undefined
+      ? yield* commitContinuation(store, threadId, inputId, events, submission)
+      : yield* new ContinuationRejected()
   }
 
   if (question !== undefined || submission.answer !== undefined) {

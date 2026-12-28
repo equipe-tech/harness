@@ -5,6 +5,14 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { awaitedOutcomeWakes, latestRunSucceeded } from './outcome-wakes.ts'
+import {
+  derivedNamesSql,
+  hasRequestWait,
+  insertedField as field,
+  peerNamesSql,
+} from './request-waits.ts'
+
 const table = 'background_waits'
 
 const tableSql = `CREATE TABLE ${table} (
@@ -17,8 +25,6 @@ const tableSql = `CREATE TABLE ${table} (
   watch TEXT,
   PRIMARY KEY (thread_id, id)
 ) STRICT, WITHOUT ROWID`
-
-const field = (path: string) => `json_extract(NEW.payload, '$.${path}')`
 
 const when = (tag: string) => `${field('_tag')} = '${tag}'`
 
@@ -89,12 +95,16 @@ export const installBackgroundWaits = Effect.fnUntraced(function* (sql: SqlClien
   }
 })
 
-const hasBackgroundWaits = `SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '${table}'`
-
-export const heldWaitsSql = (threadId: string) =>
-  `(SELECT json_group_array(name) FROM (
-    SELECT name FROM ${table} WHERE thread_id = ${threadId} AND ready = 1 ORDER BY name, id
-  ) HAVING COUNT(*) > 0)`
+export const heldWaitsSql = (threadId: string, names = derivedNamesSql) =>
+  `CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE thread_id = ${threadId} AND ready = 1)
+    OR ${hasRequestWait(threadId)}
+  THEN (SELECT json_group_array(name) FROM (
+    SELECT name FROM ${table} WHERE thread_id = ${threadId} AND ready = 1
+      AND ${latestRunSucceeded(threadId)}
+    UNION ALL SELECT awaited.name FROM (SELECT 1 WHERE ${awaitedOutcomeWakes(threadId)})
+      CROSS JOIN (${names(threadId)}) awaited
+    ORDER BY name
+  ) HAVING COUNT(*) > 0) END`
 
 export const changedWaitsSql = `SELECT 1 WHERE ? <> (
   SELECT json_group_array(id) FROM (SELECT id FROM ${table} WHERE thread_id = ? ORDER BY id)
@@ -108,7 +118,7 @@ export const WaitNames = Schema.fromJsonString(Schema.NonEmptyArray(Schema.NonEm
 const decodeNames = Schema.decodeUnknownEffect(Schema.Struct({ waits: Schema.NullOr(WaitNames) }))
 
 export const readHeldWaits = (sql: SqlClient.SqlClient, id: ThreadId) =>
-  sql.unsafe(`SELECT ${heldWaitsSql('?')} AS waits`, [id]).pipe(
+  sql.unsafe(`SELECT ${heldWaitsSql('?1', peerNamesSql)} AS waits`, [id]).pipe(
     Effect.flatMap(([row]) => decodeNames(row)),
     Effect.map(({ waits }) => waits),
   )
@@ -222,7 +232,13 @@ export const releaseThreadWaits = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   ids: ReadonlyArray<ThreadId>,
 ) {
-  if (ids.length > 0 && (yield* sql.unsafe(hasBackgroundWaits)).length > 0) {
-    yield* sql`DELETE FROM background_waits WHERE thread_id IN ${sql.in(ids)}`
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('background_waits', 'request_waits')
+  `
+
+  if (ids.length > 0) {
+    for (const { name } of tables) {
+      yield* sql`DELETE FROM ${sql(name)} WHERE thread_id IN ${sql.in(ids)}`
+    }
   }
 })

@@ -13,6 +13,7 @@ import { accessor, cellCatalog } from './code-mode-declarations.ts'
 import { coordinationNames, coordinationTools } from './coordination-tools.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { delegateTool, delegateToolName, messageWorkerTool } from './task-delegation.ts'
+import { retiredWaitError, waitThreadName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import { recallToolName } from './thread-recall.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
@@ -229,7 +230,7 @@ export const codeModeCatalog = (
         delegateTool(models),
         messageWorkerTool,
         stopWorkerTool,
-        ...(extra ? [...extra.direct.map(({ definition }) => definition), extra.wait] : []),
+        ...(extra ? extra.direct.map(({ definition }) => definition) : []),
       ]
     : worker
 
@@ -248,10 +249,13 @@ export const codeModeCatalog = (
       },
     }) satisfies ToolRegistry['Service']
 
-  const directCallError = (name: string) =>
-    names.has(name)
-      ? `Use exec with await ${accessor(name)}(args). For details, call api(${JSON.stringify(name)}) inside exec.`
-      : undefined
+  const directCallError = (name: string) => {
+    if (names.has(name)) {
+      return `Use exec with await ${accessor(name)}(args). For details, call api(${JSON.stringify(name)}) inside exec.`
+    }
+
+    return name === waitThreadName ? retiredWaitError : undefined
+  }
 
   return {
     worker,

@@ -86,7 +86,7 @@ Each `--ref` is a commit, or `worktree` for the files as they are now, including
 | Commands and patches | [`packages/tools/src`](../../packages/tools/src) |
 | Project instructions and skills | [`AGENTS.md`](../../AGENTS.md) and [`.agents/skills`](../../.agents/skills) |
 
-A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
+A trial passes when the agent finishes the task and avoids the failure of its case. It ends with the first turn: the server is not running, so a coordinator that resumes on exit is scored on that choice, and [`background-completions.test.ts`](../../apps/server/src/background-completions.test.ts) covers the continuation. A case with `threads` gets the thread tools from a [stub](../evals/thread-stub.ts) that lists those threads and returns receipts. No recipient runs and no outcome arrives. The stub still parks a `wait_thread` call, because an older `--ref` offers that tool. The report lists each failed check. A trial that crashes or loses its provider is invalid and does not count.
 
 The [cases](../evals/cases) hold the prompt, files, fake commands and checks. A project contains only the instructions and skills by default, `docs` adds the developer documentation, and `repository` copies the whole workspace. Cases marked `heldOut` are never used to tune a prompt. If only the other cases improve, the change fits the eval and not the failure.
 

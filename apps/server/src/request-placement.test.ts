@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
-import type { InputId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer } from 'effect'
 
@@ -55,7 +54,7 @@ test.each([
           ...later,
         ])
 
-        const record = (call: string) => (_: unknown, inputId: InputId) =>
+        const record = (call: string, inputId: string) =>
           Effect.sync(() => {
             expect(inputId).toBe(request)
 
@@ -67,8 +66,8 @@ test.each([
           agentBusy: () => false,
           fetchBase: () => Effect.succeedNone,
           place: () => Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
-          submitAgent: record('submit'),
-          resumeAcceptedAgent: record('resume'),
+          submitAgent: (_, [input]) => record('submit', input.inputId),
+          resumeAcceptedAgent: (_, inputId) => record('resume', inputId),
           resumeAgent: () => Effect.die('Unexpected wake'),
           cancelAgent: () => Effect.die('Unexpected cancellation'),
         })

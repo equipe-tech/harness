@@ -65,6 +65,8 @@ export const makeBackgroundCompletions = (
       const events = yield* store.read(id)
 
       if (delivery.owned(id)) {
+        recovering.add(id)
+
         return undefined
       }
 

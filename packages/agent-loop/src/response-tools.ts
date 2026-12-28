@@ -6,11 +6,11 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
+import { runMayCoordinate } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { ThreadCoordination } from './thread-coordination.ts'
-import { userStartedRun } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
@@ -69,13 +69,13 @@ export const responseTools = Effect.fnUntraced(function* (
     if (
       enabled &&
       coordination &&
-      userStartedRun(events, runId) &&
+      runMayCoordinate(events, runId) &&
       (yield* coordination.allowed(threadId, runId))
     ) {
-      return { ...enabled, coordination }
+      return enabled
     }
 
-    return { ...standard, coordination: undefined }
+    return standard
   })
 
   return {

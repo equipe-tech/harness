@@ -94,3 +94,4 @@ A pull request kind needs its own decision about which state ends the watch.
 
 - 2026-12-25: [ADR-0118](0118-close-a-request-when-its-work-ends.md) changes the consequence for thread requests. A recipient that ends its run to wait keeps the request open. The `stop` action of the agent deletes the row of its command at once.
 - 2026-12-27: [ADR-0122](0122-keep-the-machine-awake-for-background-waits.md) keeps the machine awake while a wait can continue its thread.
+- 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) splits the follow-up of several waits by authority. One follow-up holds only work of runs that may coordinate, or only work of runs that may not. After a restart, a woken run therefore does not close a lost command whose own follow-up is still owed. The `request_waits` table holds the open thread requests of a sender, and both tables supply `waitingFor`.

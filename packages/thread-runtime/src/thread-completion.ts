@@ -1,10 +1,7 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
-import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
-import {
-  lifecycleEvent,
-  readSavedHistory,
-  settlementEvents,
-} from '@harness/agent-loop/thread-store'
+import { wakesOnOutcome } from '@harness/agent-loop/outcome-wakes'
+import { owesOutcome, tracksRequestWaits } from '@harness/agent-loop/request-waits'
+import { lifecycleEvent, requestedEvent, settlementEvents } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
@@ -34,7 +31,12 @@ export const checkSnooze = Effect.fnUntraced(function* (sql: SqlClient.SqlClient
   }
 })
 
-const unfinishedWork = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) => sql`
+const unfinishedWork = (
+  sql: SqlClient.SqlClient,
+  id: ThreadId,
+  settled: Statement.Fragment,
+  wakes: boolean,
+) => sql`
   WITH members AS MATERIALIZED (SELECT id FROM threads WHERE id = ${id} OR coordinator = ${id}),
   inputs AS (
     SELECT thread_id, json_extract(payload, '$.inputId') AS input, sequence, 1 AS queued
@@ -42,6 +44,7 @@ const unfinishedWork = (sql: SqlClient.SqlClient, id: ThreadId, settled: Stateme
     WHERE thread_id IN (SELECT id FROM members)
       AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('InputQueued', 'QuestionAnswered') END
       AND json_extract(payload, '$._tag') = 'InputQueued'
+      AND (${wakes ? 1 : 0} OR json_extract(payload, '$.origin.kind') IS NOT 'Outcome')
     UNION ALL
     SELECT thread_id, json_extract(payload, '$.inputId'), sequence, 0
     FROM thread_events INDEXED BY thread_events_lifecycle
@@ -68,48 +71,35 @@ const unfinishedWork = (sql: SqlClient.SqlClient, id: ThreadId, settled: Stateme
   LIMIT 1
 `
 
-const pendingDelivery = Effect.fnUntraced(function* (
+const openRequests = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) => sql`
+  WITH intents AS MATERIALIZED (
+    SELECT thread_id, json_extract(payload, '$.request') AS request
+    FROM thread_events INDEXED BY thread_events_requests
+    WHERE ${requestedEvent(sql)}
+      AND (thread_id = ${id} OR json_extract(payload, '$.target') = ${id})
+  )
+  SELECT 1 FROM intents WHERE (thread_id, request) NOT IN (
+    SELECT thread_id, json_extract(payload, '$.request') FROM ${settled}
+    WHERE thread_id IN (SELECT thread_id FROM intents)
+      AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
+  )
+  LIMIT 1
+`
+
+const pendingRequests = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
   settled: Statement.Fragment,
+  wakes: boolean,
 ) {
-  const pending = yield* sql<{ readonly request: string; readonly status: string | null }>`
-    WITH intents AS MATERIALIZED (
-      SELECT thread_id, json_extract(payload, '$.request') AS request, json_extract(payload, '$.notify') AS notify
-      FROM thread_events INDEXED BY thread_events_requests
-      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
-        AND (thread_id = ${id} OR json_extract(payload, '$.target') = ${id})
-    ), outcomes AS MATERIALIZED (
-      SELECT thread_id, json_extract(payload, '$.request') AS request, json_extract(payload, '$.status') AS status
-      FROM ${settled} WHERE thread_id IN (SELECT thread_id FROM intents)
-        AND json_extract(payload, '$._tag') = 'ThreadRequestClosed'
-    )
-    SELECT request, status FROM intents LEFT JOIN outcomes USING(thread_id, request)
-    WHERE status IS NULL OR (
-      intents.thread_id = ${id} AND notify = 1 AND status <> 'unavailable'
-      AND request NOT IN (
-        SELECT json_extract(payload, '$.request') FROM ${settled}
-        WHERE thread_id = ${id} AND json_extract(payload, '$._tag') = 'ThreadNotificationSkipped'
-      )
-      AND 'outcome:' || request NOT IN (
-        SELECT json_extract(payload, '$.inputId') FROM thread_events INDEXED BY thread_events_lifecycle
-        WHERE thread_id = ${id} AND ${lifecycleEvent(sql)}
-          AND json_extract(payload, '$._tag') IN ('InputAccepted', 'QuestionAnswered')
-      )
-    )
-  `
+  return (
+    (wakes && (yield* owesOutcome(sql, id, settled))) ||
+    (yield* openRequests(sql, id, settled)).length > 0
+  )
+})
 
-  if (!pending.length) {
-    return false
-  }
-
-  if (pending.some(({ status }) => status === null)) {
-    return true
-  }
-
-  const consumed = new Set(consumedThreadWaits(yield* readSavedHistory(sql)(id)))
-
-  return pending.some(({ request }) => !consumed.has(request))
+const owedOutcomesWake = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
+  return !(yield* tracksRequestWaits(sql)) || (yield* wakesOnOutcome(sql, id))
 })
 
 export const checkCompletion = Effect.fnUntraced(function* (
@@ -136,9 +126,11 @@ export const checkCompletion = Effect.fnUntraced(function* (
     SELECT thread_id, sequence, payload FROM ${yield* settlementEvents(sql)}
   )`
 
+  const wakes = yield* owedOutcomesWake(sql, id)
+
   if (
-    (yield* unfinishedWork(sql, id, settled)).length ||
-    (yield* pendingDelivery(sql, id, settled))
+    (yield* unfinishedWork(sql, id, settled, wakes)).length ||
+    (yield* pendingRequests(sql, id, settled, wakes))
   ) {
     return yield* openRun()
   }

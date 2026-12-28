@@ -1,7 +1,6 @@
+import { awaitedRequests, notificationId } from '@harness/agent-loop/request-waits'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
-import { isQueuedInput } from '@harness/agent-loop/thread-projections'
-import { consumedThreadWaits } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import {
@@ -9,7 +8,7 @@ import {
   lifecycleEvent,
   readHistoryRows,
   receiptEvent,
-  threadWaitSequences,
+  requestedEvent,
 } from '@harness/agent-loop/thread-store'
 import type { SavedRow } from '@harness/agent-loop/thread-store'
 import { InputId } from '@harness/contracts/ids'
@@ -18,50 +17,43 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { delivered } from './request-delivery.ts'
-import { notificationId, requestedEvent } from './request-intent.ts'
-
 const requestIndex = (events: ReadonlyArray<ThreadEvent>) => {
   const intents = new Map<InputId, ThreadRequest>()
   const outcomes = new Map<InputId, RequestOutcome>()
-  const notifications = new Map<InputId, Array<ThreadEvent>>()
+  const queued = new Set<InputId>()
 
   for (const event of events) {
     if (event._tag === 'ThreadRequested') {
       intents.getOrInsert(event.request, event)
     } else if (event._tag === 'ThreadRequestClosed') {
       outcomes.getOrInsert(event.request, event)
-    } else if (event._tag === 'ThreadNotificationSkipped') {
-      notifications.getOrInsert(notificationId(event.request), []).push(event)
-    } else if (
-      event._tag === 'InputQueued' ||
-      event._tag === 'InputAccepted' ||
-      event._tag === 'InputWithdrawn' ||
-      event._tag === 'QuestionAnswered'
-    ) {
-      notifications.getOrInsert(event.inputId, []).push(event)
+    } else if (event._tag === 'InputQueued') {
+      queued.add(event.inputId)
+    } else if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
+      queued.delete(event.inputId)
     }
   }
 
-  return { intents, outcomes, notifications }
+  return { intents, outcomes, queued }
 }
 
-export function* senderRequests(events: ReadonlyArray<ThreadEvent>) {
-  const { intents, outcomes, notifications } = requestIndex(events)
-  const waits = new Set(pendingThreadWaits(events).map((wait) => wait.request))
-  const consumed = new Set(consumedThreadWaits(events))
+export const unsettledRequests = (
+  events: ReadonlyArray<ThreadEvent>,
+  awaited: ReadonlySet<InputId>,
+) => {
+  const { intents, outcomes, queued } = requestIndex(events)
+  const parked = new Set<string>(pendingThreadWaits(events).map((wait) => wait.request))
 
-  for (const [request, intent] of intents) {
-    const outcome = outcomes.get(request)
-    const history = notifications.get(notificationId(request)) ?? []
-
-    const pendingDelivery =
-      waits.has(request) ||
-      isQueuedInput(history, notificationId(request)) ||
-      (outcome?.status !== 'unavailable' && !consumed.has(request) && !delivered(history, intent))
-
-    yield { intent, outcome, history, pendingDelivery }
-  }
+  return Array.from(intents.values(), (intent) => ({
+    intent,
+    outcome: outcomes.get(intent.request),
+  })).filter(
+    ({ intent: { request }, outcome }) =>
+      !outcome ||
+      awaited.has(request) ||
+      parked.has(request) ||
+      queued.has(notificationId(request)),
+  )
 }
 
 const anyNotification = notificationId(InputId.make('*'))
@@ -83,22 +75,19 @@ const requestEvents = (sql: SqlClient.SqlClient, source: ThreadId) => {
     WHERE thread_id = ${source} AND ${receiptEvent(sql)}
       AND json_extract(payload, '$.inputId') GLOB ${anyNotification}
       AND json_extract(payload, '$._tag') = 'InputQueued'
-    UNION ALL
-    SELECT ${saved} FROM thread_events
-    WHERE thread_id = ${source} AND sequence IN (${threadWaitSequences(sql, sql`${source}`)})
     ORDER BY sequence
   `.pipe(Effect.flatMap((rows) => readHistoryRows(rows, 0)))
 }
 
 export const senderSettled = (sql: SqlClient.SqlClient, source: ThreadId) =>
-  requestEvents(sql, source).pipe(
-    Effect.map(
-      ({ events }) =>
-        projectThreadRun(events).runId === undefined &&
-        Array.from(senderRequests(events)).every(
-          ({ outcome, pendingDelivery }) => outcome !== undefined && !pendingDelivery,
-        ),
-    ),
+  Effect.gen(function* () {
+    const { events } = yield* requestEvents(sql, source)
+
+    return (
+      projectThreadRun(events).runId === undefined &&
+      unsettledRequests(events, yield* awaitedRequests(sql, source)).length === 0
+    )
+  }).pipe(
     Effect.orElseSucceed(() => false),
     Effect.provideService(ThreadReadPolicy, () => 'Wait'),
   )

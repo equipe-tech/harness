@@ -15,7 +15,7 @@ import {
   stubModel,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, resultOf, run, threadProject } from './scenario.test-utils.ts'
+import { pollUntil, resultOf, run, tagged, threadProject } from './scenario.test-utils.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
 const completed = (request: ModelRequest, call: string) => {
@@ -32,7 +32,7 @@ const receipt = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ request: InputId, thread: ThreadId })),
 )
 
-test('starts a separate coordinator, parks for its answer and consumes the notification exactly once', () =>
+test('starts a separate coordinator, ends its turn and is woken by the answer exactly once', () =>
   run(
     Effect.gen(function* () {
       const { database, cwd, id, directory } = yield* threadProject
@@ -53,17 +53,7 @@ test('starts a separate coordinator, parks for its answer and consumes the notif
               title: 'Client',
               task: 'Check this API',
               checkout: 'current',
-              notify: true,
             }),
-            responseEnded('ToolUse'),
-          )
-        }
-
-        if (calls.length === 2) {
-          const created = receipt(completed(request, 'start'))
-
-          return Stream.make(
-            toolCall('wait_thread', 'join', { request: created.request }),
             responseEnded('ToolUse'),
           )
         }
@@ -78,27 +68,36 @@ test('starts a separate coordinator, parks for its answer and consumes the notif
 
       const history = yield* pollUntil(
         store.read(id),
-        (events) => events.some((event) => event._tag === 'RunEnded') && !execution.agentBusy?.(id),
+        (events) => tagged(events, 'RunEnded').length === 2 && !execution.agentBusy(id),
       )
 
       expect(history.filter((event) => event._tag === 'ThreadRequestClosed')).toMatchObject([
         { status: 'completed', answer: 'Verified.' },
       ])
 
-      expect(history.filter((event) => event._tag === 'InputQueued')).toHaveLength(1)
       expect(calls).toHaveLength(3)
 
       const { request, thread } = receipt(completed(calls[1] ?? provider.requestAt(0), 'start'))
 
-      expect(completed(calls[2] ?? provider.requestAt(0), 'join')).toBe(
-        JSON.stringify({
-          thread,
-          request,
-          status: 'completed',
-          run: provider.requests.find((item) => item.threadId === thread)?.runId,
-          answer: 'Verified.',
-        }),
+      expect(completed(calls[1] ?? provider.requestAt(0), 'start')).toContain(
+        '"next":"Queued, not read yet. Finish independent work, then end your turn. Harness wakes you with the outcome. Do not poll or send this again."',
       )
+
+      expect(tagged(history, 'InputQueued')).toMatchObject([
+        { text: 'Ask client.' },
+        {
+          inputId: `outcome:${request}`,
+          origin: { thread, request, kind: 'Outcome' },
+          mayCoordinate: true,
+          text: JSON.stringify({
+            thread,
+            request,
+            status: 'completed',
+            run: provider.requests.find((item) => item.threadId === thread)?.runId,
+            answer: 'Verified.',
+          }),
+        },
+      ])
 
       expect(yield* catalog.find(thread)).toMatchObject({ value: { coordinator: null } })
 
@@ -332,14 +331,7 @@ test('starts a thread directly in the requested group and refuses an unknown one
           )
         }
 
-        return calls.length === 2
-          ? Stream.make(
-              toolCall('wait_thread', 'join', {
-                request: receipt(completed(request, 'grouped')).request,
-              }),
-              responseEnded('ToolUse'),
-            )
-          : Stream.make(assistantText('Done.'), responseEnded())
+        return Stream.make(assistantText('Done.'), responseEnded())
       }
 
       const provider = scriptedProvider(Array.from({ length: 4 }, () => route))
@@ -351,8 +343,9 @@ test('starts a thread directly in the requested group and refuses an unknown one
         text: 'Create a thread in the Client group.',
       })
 
-      const history = yield* pollUntil(store.read(source), (events) =>
-        events.some((event) => event._tag === 'RunEnded'),
+      const history = yield* pollUntil(
+        store.read(source),
+        (events) => tagged(events, 'RunEnded').length === 2,
       )
 
       const [, replies] = calls

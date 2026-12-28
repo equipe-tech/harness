@@ -54,7 +54,7 @@ const commitCancellation = (
   Effect.gen(function* () {
     const saved = yield* store.appendBatch(
       threadId,
-      [...before, { _tag: 'RunCancelled', runId }],
+      [...before, { _tag: 'RunCancelled', runId, ...(source && { source }) }],
       undefined,
       cancellationGuard(source, threadId),
     )
@@ -157,6 +157,16 @@ const stopsRequest = (event: ThreadEvent, runId: RunId) =>
     event._tag === 'RunCancelled') &&
   event.runId === runId
 
+const joinedOutcome = (
+  events: ReadonlyArray<ThreadEvent>,
+  { inputId, runId }: Extract<ThreadEvent, { _tag: 'InputAccepted' }>,
+  joined: RunId,
+) => {
+  const input = runId === joined ? submittedInput(events, inputId) : undefined
+
+  return input?._tag === 'InputQueued' && input.origin?.kind === 'Outcome'
+}
+
 export const exclusiveAgentRun = (
   events: ReadonlyArray<ThreadEvent>,
   inputId: InputId,
@@ -172,7 +182,8 @@ export const exclusiveAgentRun = (
     (event) =>
       (event._tag === 'InputAccepted' &&
         event !== first &&
-        (event.runId === runId || event.sequence > first.sequence)) ||
+        (event.runId === runId || event.sequence > first.sequence) &&
+        !joinedOutcome(events, event, runId)) ||
       stopsRequest(event, runId) ||
       (event._tag === 'InputQueued' && !event.origin && event.sequence > first.sequence),
   )

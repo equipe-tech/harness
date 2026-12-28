@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 
@@ -13,6 +13,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { accepted, deliveryFixture, queued } from './agent-delivery.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+import { sent } from './thread-requests.events.fixture.ts'
 
 const { inputId, origin, text } = queued
 const { runId } = accepted
@@ -149,6 +150,45 @@ test('does not resume a paused run, answer a question or start queued user work'
       ])
 
       expect(provider.requests).toHaveLength(0)
+    }),
+  )
+})
+
+const outcome = (name: string) => ({
+  inputId: InputId.make('outcome:' + name),
+  text: name,
+  origin: { ...origin, request: InputId.make(name), kind: 'Outcome' as const },
+})
+
+test('a batch with an outcome that already ran retries instead of dropping the new one', async () => {
+  const provider = scriptedProvider([stop])
+
+  await run(
+    Effect.gen(function* () {
+      const { append, events, id, released, submitAgent } = yield* deliveryFixture(provider)
+
+      yield* append([
+        user,
+        { ...accepted, inputId: human },
+        sent(runId, ThreadId.make('peer'), 'first'),
+        sent(runId, ThreadId.make('peer'), 'second'),
+        { ...queued, ...outcome('first') },
+        { ...accepted, inputId: outcome('first').inputId },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      const batch = submitAgent(id, [outcome('second'), outcome('first')], Effect.void)
+
+      expect((yield* Effect.flip(batch)).reason).toBe('Busy')
+
+      yield* released
+
+      yield* submitAgent(id, [outcome('second')], Effect.void)
+
+      yield* released
+
+      expect((yield* events).filter((event) => event._tag === 'InputAccepted')).toHaveLength(3)
+      expect(provider.requests).toHaveLength(1)
     }),
   )
 })
@@ -291,22 +331,31 @@ test('a normal send cannot drain a stranded agent input before its authorized re
 test('a missing checkout pauses a parked coordinator once and suppresses later automatic wakes', () =>
   run(
     Effect.gen(function* () {
-      const provider = scriptedProvider([
-        () =>
-          Stream.make(
-            toolCall('wait_thread', 'wait', { request: 'check' }),
-            responseEnded('ToolUse'),
-          ),
+      const provider = scriptedProvider([])
+
+      const { append, events, released, resume, cwd, fs } = yield* deliveryFixture(provider, {
+        allowed: () => Effect.succeed(true),
+        execute: () => Effect.succeed('pending'),
+      })
+
+      const toolCallId = ToolCallId.make('wait')
+
+      yield* append([
+        user,
+        { ...accepted, inputId: human },
+        {
+          _tag: 'ItemCompleted',
+          runId,
+          responseId: ResponseId.make('waiting'),
+          item: {
+            _tag: 'ToolCall',
+            toolCallId,
+            name: 'wait_thread',
+            arguments: { request: 'check' },
+          },
+        },
+        { _tag: 'ToolCallStarted', runId, toolCallId },
       ])
-
-      const { execution, id, events, released, resume, cwd, fs } = yield* deliveryFixture(
-        provider,
-        { allowed: () => Effect.succeed(true), execute: () => Effect.succeed('pending') },
-      )
-
-      yield* execution.submit({ id, inputId: human, text: 'Wait.' })
-
-      yield* released
 
       yield* fs.remove(cwd, { recursive: true })
 
@@ -319,9 +368,9 @@ test('a missing checkout pauses a parked coordinator once and suppresses later a
       yield* released
 
       expect((yield* events).filter((event) => event._tag === 'RunPaused')).toMatchObject([
-        { runId: provider.requestAt(0).runId, reason: 'InvalidRequest' },
+        { runId, reason: 'InvalidRequest' },
       ])
 
-      expect(provider.requests).toHaveLength(1)
+      expect(provider.requests).toHaveLength(0)
     }),
   ))

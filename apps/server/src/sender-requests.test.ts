@@ -4,7 +4,7 @@ import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contr
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
 import { sequenced } from '../../../packages/agent-loop/src/thread-events.test-utils.ts'
-import { senderRequests } from './sender-requests.ts'
+import { unsettledRequests } from './sender-requests.ts'
 
 const runId = RunId.make('sender')
 
@@ -38,16 +38,13 @@ const wait = (request: string): ReadonlyArray<ThreadEventData> => {
   ]
 }
 
-test('recovery separates open work, pending waits and undelivered notifications in one sender', () => {
+test('recovery keeps only open requests, parked waits and awaited outcomes of a sender', () => {
   const events = sequenced([
     sent('open', false),
     sent('silent', false),
     sent('waiting', false),
     sent('consumed'),
     sent('notify'),
-    sent('skipped'),
-    sent('accepted'),
-    sent('revoked'),
     ...wait('waiting'),
     ...wait('consumed'),
     closed('consumed'),
@@ -59,27 +56,13 @@ test('recovery separates open work, pending waits and undelivered notifications 
       outcome: { _tag: 'Completed', content: '{"request":"consumed","status":"completed"}' },
     },
     closed('silent'),
+    { _tag: 'ThreadRequestClosed', request: InputId.make('notify'), status: 'unavailable' },
     closed('notify'),
-    closed('skipped'),
-    { _tag: 'ThreadNotificationSkipped', request: InputId.make('skipped') },
-    closed('accepted'),
-    {
-      _tag: 'InputAccepted',
-      runId: RunId.make('reply'),
-      inputId: InputId.make('outcome:accepted'),
-    },
-    { _tag: 'ThreadRequestClosed', request: InputId.make('revoked'), status: 'unavailable' },
-    closed('revoked'),
   ])
 
-  const requests = Array.from(senderRequests(events))
-
-  expect(requests.filter(({ outcome }) => !outcome)).toMatchObject([
-    { intent: { request: 'open' } },
-  ])
-
-  expect(requests.filter(({ pendingDelivery }) => pendingDelivery)).toMatchObject([
+  expect(unsettledRequests(events, new Set([InputId.make('notify')]))).toMatchObject([
+    { intent: { request: 'open' }, outcome: undefined },
     { intent: { request: 'waiting' }, outcome: { status: 'completed' } },
-    { intent: { request: 'notify' }, outcome: { status: 'completed' } },
+    { intent: { request: 'notify' }, outcome: { status: 'unavailable' } },
   ])
 })

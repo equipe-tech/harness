@@ -16,6 +16,7 @@ export type EvalCase = {
   readonly files?: Readonly<Record<string, string>>
   readonly commands?: Readonly<Record<string, string>>
   readonly setup?: string
+  readonly threads?: ReadonlyArray<{ readonly id: string; readonly title: string }>
   readonly heldOut?: boolean
   readonly solved: Check
   readonly avoided: Readonly<Record<string, Check>>

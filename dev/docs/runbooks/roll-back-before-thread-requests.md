@@ -43,8 +43,8 @@ Do this before you start the newer build for the first time. Collaboration betwe
 
 Do this in the newer build before you stop it. Draining stops agent work in progress. It does not make the database readable by an older build.
 
-1. Wait for open requests to finish if you need their results.
-2. In Settings > Threads, turn off **Let agents work with other threads**. The server closes the remaining requests as unavailable and withdraws the agent input that no run accepted. Accepted work continues.
+1. If you need the results of open requests, wait for them to finish and for each sender to receive its outcomes. Step 2 drops an outcome that its sender did not accept yet.
+2. In Settings > Threads, turn off **Let agents work with other threads**. The server closes the remaining requests as unavailable and withdraws the agent input that no run accepted. It wakes no sender for these outcomes. Accepted work continues.
 3. Let the runs that agent input started finish, or stop them.
 4. Confirm that no request is open. The command prints `0`:
 

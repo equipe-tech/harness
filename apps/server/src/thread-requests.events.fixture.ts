@@ -1,0 +1,47 @@
+import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
+
+export const ended = (runId: RunId): ThreadEventData => ({ _tag: 'RunEnded', runId })
+
+export const fromPeer = (
+  inputId: InputId,
+  runId: RunId,
+  thread = ThreadId.make('peer'),
+): ReadonlyArray<ThreadEventData> => [
+  {
+    _tag: 'InputQueued',
+    inputId,
+    text: 'Look at this.',
+    origin: { thread, request: inputId, kind: 'Request' },
+    delivery: 'FollowUp',
+    attachments: [],
+    mentions: [],
+  },
+  { _tag: 'InputAccepted', inputId, runId },
+]
+
+export const sent = (runId: RunId, target: ThreadId, request: string, notify = true) =>
+  ({
+    _tag: 'ThreadRequested',
+    runId,
+    toolCallId: ToolCallId.make('send-' + request),
+    target,
+    request: InputId.make(request),
+    text: request,
+    notify,
+  }) as const
+
+export const queuedOutcome = (
+  target: ThreadId,
+  request: string,
+  text: string,
+): ThreadEventData => ({
+  _tag: 'InputQueued',
+  inputId: InputId.make('outcome:' + request),
+  text,
+  origin: { thread: target, request: InputId.make(request), kind: 'Outcome' },
+  delivery: 'FollowUp',
+  attachments: [],
+  mentions: [],
+})

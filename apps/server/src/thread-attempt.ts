@@ -17,7 +17,12 @@ import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
 
-import { deliverAgent, prepareAgentDelivery, waitingForAgent } from './agent-delivery.ts'
+import {
+  deliverAgent,
+  prepareAgentDelivery,
+  waitingForAgent,
+  wakesOnSavedOutcome,
+} from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
@@ -244,7 +249,11 @@ export const prepareAttempt = Effect.fnUntraced(function* (
 
     const ready =
       attempt._tag === 'Agent'
-        ? yield* prepareAgentDelivery(events, attempt)
+        ? yield* prepareAgentDelivery(
+            events,
+            attempt,
+            yield* wakesOnSavedOutcome(database, attempt),
+          )
         : waitingForAgent(events, attempt.agentWait)
 
     if (!ready) {

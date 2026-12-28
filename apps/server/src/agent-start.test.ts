@@ -32,7 +32,7 @@ import { git, localBranches } from './git-checkout.ts'
 import { remoteBranch } from './remote-base.ts'
 import { trackRequest } from './request-delivery.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
-import { pollUntil, resultOf, run } from './scenario.test-utils.ts'
+import { pollUntil, resultOf, run, tagged } from './scenario.test-utils.ts'
 import { makeServerTrace } from './server-trace.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
@@ -229,13 +229,7 @@ test('a start that fails after its receipt tells the sender and the log why', ()
             start('late', { base: 'origin/gone', branch: 'fix/late' }),
             responseEnded('ToolUse'),
           ),
-        (request) =>
-          Stream.make(
-            toolCall('wait_thread', 'join', {
-              request: receipt(completed(request, 'late')).request,
-            }),
-            responseEnded('ToolUse'),
-          ),
+        stop,
         (request) =>
           Stream.make(
             toolCall('exec', 'check', {
@@ -243,11 +237,16 @@ test('a start that fails after its receipt tells the sender and the log why', ()
             }),
             responseEnded('ToolUse'),
           ),
+        stop,
       ])
 
       yield* execution.submit({ id: source, inputId: InputId.make('ask'), text: 'Start.' })
 
-      const events = yield* pollUntil(store.read(source), ended)
+      const events = yield* pollUntil(
+        store.read(source),
+        (history) => tagged(history, 'RunEnded').length === 2,
+      )
+
       const { request, thread } = receipt(completed(provider.requestAt(1), 'late'))
       const reason = 'The base branch is not on its remote.'
 
@@ -259,7 +258,7 @@ test('a start that fails after its receipt tells the sender and the log why', ()
         { request, status: 'failed', reason: 'RemoteBranchMissing' },
       ])
 
-      expect(completed(provider.requestAt(2), 'join')).toBe(
+      expect(tagged(events, 'InputQueued').at(-1)?.text).toBe(
         JSON.stringify({ thread, request, status: 'failed', reason }),
       )
 

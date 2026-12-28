@@ -88,3 +88,7 @@ Old histories have no `waits` and keep their outcomes. An older build ignores th
 
 - [`thread-requests.ts`](../../../packages/agent-loop/src/thread-requests.ts), [`run-end.ts`](../../../packages/agent-loop/src/run-end.ts), [`request-progress.ts`](../../../apps/server/src/request-progress.ts) and [`request-wait-cancellation.ts`](../../../apps/server/src/request-wait-cancellation.ts)
 - [Request tests across waits](../../../apps/server/src/request-background-waits.test.ts)
+
+## Notes
+
+- 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) removes the parked sender and the check for wait cycles. The sender ends its run and wakes with the outcome, and a question in the recipient does not wake it. Work shares a follow-up only when it has the same authority. A wait of a request and a wait of a user run therefore continue in separate runs.

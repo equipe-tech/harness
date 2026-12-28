@@ -85,3 +85,4 @@ An older build ignores the lifecycle. Completed and snoozed threads reappear amo
 ## Notes
 
 - 2026-12-25: [ADR-0113](0113-limit-thread-coordination-by-rules-instead-of-grants.md) replaces project overrides, preview and suggestions with one set of global completion rules, and the management grant with the global collaboration switch.
+- 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) extends the coordination tools from runs that the user started to the runs that their own work wakes. An open request still refuses completion. A thread that will still wake for an outcome cannot be completed. An outcome that is [held back](0129-wake-the-sender-of-a-thread-request.md#the-wake) no longer refuses completion. A paused run is still open and refuses it as before.

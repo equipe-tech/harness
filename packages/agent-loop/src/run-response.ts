@@ -14,7 +14,6 @@ import { traceModelResponse } from './model-response-span.ts'
 import { promptCharacters } from './prompt-characters.ts'
 import type { QuotaLedger } from './quota-ledger.ts'
 import { snapshotWaits } from './task-checkouts.ts'
-import { decodeThreadWait, waitThreadName } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import type { ResponseItem } from './thread-projections.ts'
 import type { ThreadStore, ThreadStoreError } from './thread-store.ts'
@@ -46,7 +45,6 @@ export type Streaming = {
   readonly withheldForRejection: boolean
   readonly retries: number
   readonly startAt: number
-  readonly coordination?: ThreadCoordination['Service'] | undefined
   readonly executeCall: ReturnType<typeof makeToolPipeline>
 }
 
@@ -58,7 +56,6 @@ export const hasSiblings = ({ pendingWorkers, waitingForThread }: Streaming) =>
 type ResponseEnded = Extract<ProviderEvent, { _tag: 'ResponseEnded' }>
 
 const unsettledWait = {
-  ToolCallStarted: 'The response did not finish requesting the wait.',
   QuestionAsked: 'The response did not finish asking the question.',
   TaskDelegated: 'The response did not finish delegating the task.',
   WorkerMessaged: 'The response did not finish sending the message.',
@@ -240,18 +237,6 @@ export const makeResponseRunner = (
               })),
         ])
 
-        if (phase.coordination) {
-          stages.set(waitThreadName, ({ toolCallId, arguments: args }) => {
-            if (Option.isNone(decodeThreadWait(args))) {
-              return refuse(toolCallId, 'Wait_thread requires a request ID.')
-            }
-
-            waits.push({ _tag: 'ToolCallStarted', runId: request.runId, toolCallId })
-
-            return Effect.void
-          })
-        }
-
         const receive = (event: ProviderEvent) =>
           Effect.gen(function* () {
             if (Deferred.isDoneUnsafe(stop)) {
@@ -368,10 +353,6 @@ export const makeResponseRunner = (
     const events = yield* snapshotWaits(delegation?.checkouts, threadId, waits, isolated)
 
     yield* store.appendBatch(threadId, [end, ...events])
-
-    if (events.some(({ _tag }) => _tag === 'ToolCallStarted')) {
-      return 'Collect' as const
-    }
 
     if (events.some(({ _tag }) => _tag !== 'ToolCallFinished')) {
       return 'Park' as const

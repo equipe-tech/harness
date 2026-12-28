@@ -175,17 +175,17 @@ const waited = (content: string): ThreadEventData => ({
   outcome: { _tag: 'Completed', content },
 })
 
-const longResult = JSON.stringify({
-  request: 'sent',
-  status: 'completed',
-  answer: 'x'.repeat(4096),
-})
-
 const settledHistories: ReadonlyArray<ReadonlyArray<ThreadEventData>> = [
   [sent(false), closed, ended],
   [sent(true), closed, ended, skipped],
   [sent(true), closed, ended, queued, accepted, { _tag: 'RunCancelled', runId: followUp }],
-  [sent(true), ...wait, closed, waited('{"request":"sent","status":"completed"}'), ended],
+  [
+    sent(false),
+    ...wait,
+    closed,
+    { _tag: 'InputAccepted', inputId: InputId.make('later'), runId: followUp },
+    { _tag: 'RunEnded', runId: followUp },
+  ],
 ]
 
 const unsettledHistories: ReadonlyArray<ReadonlyArray<ThreadEventData>> = [
@@ -194,13 +194,7 @@ const unsettledHistories: ReadonlyArray<ReadonlyArray<ThreadEventData>> = [
   [sent(true), closed, ended, queued],
   [sent(true), closed, ended, queued, skipped],
   [sent(true), ...wait, closed, waited('{"request":"other","status":"completed"}'), ended],
-  [
-    sent(false),
-    ...wait,
-    closed,
-    { _tag: 'InputAccepted', inputId: InputId.make('later'), runId: followUp },
-    { _tag: 'RunEnded', runId: followUp },
-  ],
+  [sent(true), ...wait, closed, waited('{"request":"sent","status":"completed"}'), ended],
   [sent(false), closed, { _tag: 'RunPaused', runId, reason: 'RateLimited', message: 'Paused' }],
   [
     sent(false),
@@ -231,20 +225,11 @@ test('startup reads the complete history only of senders with unfinished or unre
 
       yield* Effect.forEach(settledHistories, seed)
 
-      const compressed = yield* seed([sent(true), ...wait, closed, waited(longResult), ended])
       const unsettled = yield* Effect.forEach(unsettledHistories, seed)
       const unreadable = yield* seed([sent(false), closed, ended])
       const db = new Database(database)
 
       try {
-        expect(
-          db
-            .query(
-              'SELECT sequence FROM thread_events WHERE thread_id = ? AND output_zstd NOT NULL',
-            )
-            .values(compressed),
-        ).toEqual([[5]])
-
         db.run('INSERT INTO thread_events(thread_id, sequence, payload) VALUES (?, 4, ?)', [
           unreadable,
           '{"_tag":"RunEnded"',

@@ -21,7 +21,7 @@ import { commitWorkerStop, decodeStopTarget, stopWorkerTool } from './worker-sto
 
 export type RunWait = Extract<
   ThreadEventData,
-  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' | 'ToolCallStarted' }
+  { _tag: 'QuestionAsked' | 'TaskDelegated' | 'WorkerMessaged' }
 >
 
 export type StagedCall = Extract<ResponseItem, { _tag: 'ToolCall' }>

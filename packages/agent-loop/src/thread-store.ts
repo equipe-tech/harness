@@ -16,6 +16,8 @@ import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
 import { receiptSource } from './input-receipt.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
+import { wakesOnOutcome } from './outcome-wakes.ts'
+import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import { makeLogLookup } from './saved-search.ts'
@@ -34,15 +36,16 @@ import { isReaderAdmissionFailure, ThreadStoreError } from './thread-store-error
 import { toolFailureOr } from './tool-registry.ts'
 import type { ToolFailure } from './tool-registry.ts'
 
-export {
-  threadWaitSequences,
-  workspaceWaitIndex,
-  workspaceWaitSequences,
-} from './workspace-thread-waits.ts'
+export { workspaceWaitIndex, workspaceWaitSequences } from './workspace-thread-waits.ts'
 
 export { activateLifecycle, installLifecycleEvents } from './thread-lifecycle-events.ts'
 
-export { deliverySettlement, receiptEvent, settlementEvents } from './thread-event-filters.ts'
+export {
+  deliverySettlement,
+  receiptEvent,
+  requestedEvent,
+  settlementEvents,
+} from './thread-event-filters.ts'
 
 export { latestThreadAccount } from './event-schema.ts'
 
@@ -95,6 +98,10 @@ export class ThreadStore extends Context.Service<
     readonly backgroundWaits: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<SavedWait>, ThreadStoreError>
+    readonly awaitedRequests: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlySet<InputId>, ThreadStoreError>
+    readonly wakesOnOutcome: (threadId: ThreadId) => Effect.Effect<boolean, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
@@ -376,6 +383,8 @@ const makeStore = (
         .acknowledge(threadId, id)
         .pipe(Effect.mapError(appendError)),
     backgroundWaits: (threadId) => savedWaits(sql).read(threadId).pipe(Effect.mapError(readError)),
+    awaitedRequests: (threadId) => awaitedRequests(sql, threadId),
+    wakesOnOutcome: (threadId) => wakesOnOutcome(sql, threadId),
     read,
     readForSequence: (threadId, sequence) =>
       (database

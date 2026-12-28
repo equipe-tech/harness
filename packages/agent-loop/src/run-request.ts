@@ -161,5 +161,5 @@ export const makeModelRequest = (
       .refresh(messages)
       .pipe(Effect.map((latest): ModelRequest => ({ ...base, ...latest })))
 
-    return { request, refresh, pipeline: selected.pipeline, coordination: selected.coordination }
+    return { request, refresh, pipeline: selected.pipeline }
   })

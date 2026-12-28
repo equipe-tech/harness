@@ -1,4 +1,5 @@
 import { heldWaitsSql } from '@harness/agent-loop/background-waits'
+import { derivedNamesSql, savedNamesSql } from '@harness/agent-loop/request-waits'
 import { threadStartGroupSql } from '@harness/agent-loop/thread-start-group'
 import { workspaceWaitIndex } from '@harness/agent-loop/thread-store'
 import { Effect } from 'effect'
@@ -7,7 +8,7 @@ import type { SqlClient, Statement } from 'effect/sql'
 export const savedTables = (sql: SqlClient.SqlClient) =>
   sql<{
     readonly name: string
-  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits')
+  }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
     UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
@@ -20,7 +21,8 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
       return {
         threads: names.has('threads'),
         resumes: names.has('thread_quota_resumes'),
-        waits: names.has('background_waits'),
+        waits: names.has('background_waits') && names.has('request_waits'),
+        derivedTitles: names.has('thread_workspace_state'),
         quotas: names.has('provider_quota'),
         starts: names.has('thread_starts'),
         events: names.has('thread_events'),
@@ -60,7 +62,10 @@ export const savedColumns = (
     resume: tables.resumes
       ? sql`(SELECT job FROM thread_quota_resumes WHERE thread_id = t.id)`
       : unset,
-    waits: saved(tables.waits, heldWaitsSql('t.id')),
+    waits: saved(
+      tables.waits,
+      heldWaitsSql('t.id', tables.derivedTitles ? derivedNamesSql : savedNamesSql),
+    ),
     readOnly: saved(tables.readOnly, 't.read_only'),
     recordedAt: saved(tables.recordedAt, 'recorded_at'),
     threadGroup: saved(tables.groups, 't.thread_group'),

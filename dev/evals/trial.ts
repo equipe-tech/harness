@@ -27,6 +27,7 @@ import {
 import { findCase } from './cases.ts'
 import { everyCase } from './eval-case.ts'
 import type { EvalCase, Workspace } from './eval-case.ts'
+import { threadStub } from './thread-stub.ts'
 import { observe } from './transcript.ts'
 import type { TrialResult } from './trial-result.ts'
 
@@ -175,6 +176,7 @@ const runCase = Effect.fnUntraced(function* (
       workToolServices(database),
       RunObserver.silent,
       evalCase.role === 'coordinator' ? TaskDelegation.layer() : Layer.empty,
+      evalCase.threads ? threadStub(evalCase.threads) : Layer.empty,
     ]),
   )
 

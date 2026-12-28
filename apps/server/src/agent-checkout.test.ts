@@ -1,14 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { InputId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Stream } from 'effect'
+import { Effect } from 'effect'
 
 import {
-  responseEnded,
+  parkedRun,
+  savedRun,
   scriptedProvider,
   stop,
-  toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { accepted, deliveryFixture, queued } from './agent-delivery.fixture.ts'
 import { ownedCheckout } from './checkout-recovery.fixture.ts'
@@ -113,48 +112,35 @@ test('denied delivery and recovery leave a missing checkout untouched', async ()
 })
 
 test('restores the checkout for a parked wait but not a stale wake', async () => {
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('wait_thread', 'wait', { request: queued.inputId }),
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
-
-  let outcome = 'pending'
+  const provider = scriptedProvider([stop])
 
   await run(
     Effect.gen(function* () {
       const checkout = yield* ownedCheckout
-      const { project, cwd, fs, id } = checkout
+      const { project, cwd, fs } = checkout
       const remove = git(project, ['worktree', 'remove', cwd])
 
-      const { execution, resume, released } = yield* deliveryFixture(
+      const { append, resume, released } = yield* deliveryFixture(
         provider,
         {
           allowed: () => Effect.succeed(true),
-          execute: () => Effect.succeed(outcome),
+          execute: () => Effect.succeed('Ready'),
         },
         checkout,
       )
 
-      yield* execution.submit({ id, inputId: InputId.make('human'), text: 'Wait for review.' })
-
-      yield* released
+      yield* append(parkedRun({ wait: queued.inputId }))
 
       yield* remove
-
-      outcome = 'Ready'
 
       yield* resume
 
       yield* released
 
       expect(yield* git(cwd, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/fix/answer')
-      expect(provider.requestAt(1).runId).toBe(provider.requestAt(0).runId)
+      expect(provider.requestAt(0).runId).toBe(savedRun)
 
-      expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+      expect(provider.requestAt(0).messages.at(-1)).toMatchObject({
         _tag: 'ToolResult',
         outcome: { _tag: 'Completed', content: 'Ready' },
       })
@@ -166,7 +152,7 @@ test('restores the checkout for a parked wait but not a stale wake', async () =>
       yield* released
 
       expect(yield* fs.exists(cwd)).toBe(false)
-      expect(provider.requests).toHaveLength(2)
+      expect(provider.requests).toHaveLength(1)
     }),
   )
 })

@@ -1,4 +1,5 @@
 import type { SavedWait } from '@harness/agent-loop/background-waits'
+import { runMayCoordinate } from '@harness/agent-loop/run-authority'
 import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
@@ -25,7 +26,10 @@ const report = ({
     ? [{ id, status, ...(exitCode !== undefined && { exitCode }) }]
     : []
 
-const continuation = (reports: Reports): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
+const continuation = (
+  reports: Reports,
+  mayCoordinate: boolean,
+): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
   _tag: 'InputQueued',
   inputId: InputId.make(crypto.randomUUID()),
   text: '',
@@ -34,6 +38,7 @@ const continuation = (reports: Reports): Extract<ThreadEventData, { _tag: 'Input
   background: reports,
   mentions: [],
   attachments: [],
+  ...(mayCoordinate && { mayCoordinate }),
 })
 
 export const backgroundClosure = (
@@ -93,12 +98,14 @@ type Source = {
   readonly coordinator: boolean
 }
 
-const exitBatch = ({ id, commands, exits, events, coordinator }: Source, waiting: boolean) => {
+type Reported = { readonly runId: RunId; readonly reports: Reports }
+
+const exitBatch = ({ id, commands, exits, events, coordinator }: Source) => {
   const { completed, saved } = completionHistory(events)
   const open = openCommandSessions(events)
   const batch: Array<ThreadEventData> = []
-  const reports: Array<Reports[number]> = []
-  const done: Array<number> = []
+  const reported: Array<Reported> = []
+  const resumed = new Set<number>()
 
   for (const command of exits.values()) {
     const key = command.id
@@ -108,22 +115,37 @@ const exitBatch = ({ id, commands, exits, events, coordinator }: Source, waiting
       batch.push(closed)
     }
 
-    const resume = coordinator && commands.pending(id, key)
-
-    if (resume && waiting) {
+    if (!coordinator || !commands.pending(id, key)) {
       continue
     }
 
-    done.push(key)
+    resumed.add(key)
 
-    const origin = open.get(key) ?? saved.get(key)
+    const runId = open.get(key) ?? saved.get(key)
 
-    if (resume && origin !== undefined && completed.has(origin)) {
-      reports.push(...report(command))
+    if (runId !== undefined && completed.has(runId)) {
+      reported.push({ runId, reports: report(command) })
     }
   }
 
-  return { batch, reports, done }
+  return { batch, reported, resumed }
+}
+
+const firstAuthority = (events: ReadonlyArray<ThreadEvent>, reported: ReadonlyArray<Reported>) => {
+  const ready = reported.filter(({ reports }) => reports.length > 0)
+  const mayCoordinate = runMayCoordinate(events, ready[0]?.runId)
+  const reports: Array<Reports[number]> = []
+  const later = new Set<number>()
+
+  for (const entry of ready) {
+    if (runMayCoordinate(events, entry.runId) === mayCoordinate) {
+      reports.push(...entry.reports)
+    } else {
+      entry.reports.forEach(({ id }) => later.add(id))
+    }
+  }
+
+  return { mayCoordinate, reports, later }
 }
 
 const watchDiagnostics = {
@@ -216,7 +238,7 @@ const queuedFollowUp = (waits: ReadonlyArray<SavedWait>, events: ReadonlyArray<T
 }
 
 export const completionBatch = (source: Source) => {
-  const { events, waits } = source
+  const { events, exits, waits } = source
   const run = projectThreadRun(events)
   const recovered = recoverable(source)
 
@@ -229,25 +251,34 @@ export const completionBatch = (source: Source) => {
   }
 
   const waiting = run.runId !== undefined || pendingInput(events).length > 0
-  const { batch: exits, reports: exited, done } = exitBatch(source, waiting)
-  const batch = [...exits, ...(waiting ? [] : recovered.flatMap(watchClosure))]
+  const { batch: closures, reported: exited, resumed } = exitBatch(source)
 
-  const reports =
-    run.completedSequence === undefined || waiting
-      ? []
-      : [...exited, ...recovered.flatMap((wait) => (wait.ready ? savedReport(wait, events) : []))]
+  const saved = recovered.flatMap((wait): ReadonlyArray<Reported> =>
+    wait.ready ? [{ runId: wait.runId, reports: savedReport(wait, events) }] : [],
+  )
 
+  const { mayCoordinate, reports, later } = firstAuthority(
+    events,
+    run.completedSequence === undefined || waiting ? [] : [...exited, ...saved],
+  )
+
+  const done = Array.from(exits.keys()).filter(
+    (id) => !later.has(id) && !(waiting && resumed.has(id)),
+  )
+
+  const settling = waiting ? [] : recovered.filter(({ id }) => !later.has(id))
+  const batch = [...closures, ...settling.flatMap(watchClosure)]
   const reported = new Set(reports.map(({ id }) => id))
-  const settled = new Set([...done, ...(waiting ? [] : recovered.map(({ id }) => id))])
+  const settled = new Set([...done, ...settling.map(({ id }) => id)])
 
   const released = waits.flatMap(({ id }) => (settled.has(id) && !reported.has(id) ? [id] : []))
-  const held = waiting && recovered.length > 0
+  const held = later.size > 0 || (waiting && recovered.length > 0)
 
   if (reports.length === 0) {
     return { batch, done, released, inputId: undefined, held }
   }
 
-  const followUp = continuation(reports)
+  const followUp = continuation(reports, mayCoordinate)
 
   return { batch: [...batch, followUp], done, released, inputId: followUp.inputId, held }
 }

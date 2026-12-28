@@ -269,3 +269,71 @@ test('retries a busy start with the saved input until the loop accepts it exactl
       Effect.provide(TestClock.layer()),
     ),
   ))
+
+test('a saved wait is delivered after a run that started during its recovery', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+      const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+      const sessions = yield* CommandSessions
+      const runId = RunId.make('origin')
+      const released = yield* Deferred.make<void>()
+      const submitted = yield* Deferred.make<InputId>()
+      const authority = yield* makeThreadAuthority
+      let checks = 0
+      let running = false
+
+      yield* store.appendBatch(id, [
+        {
+          _tag: 'CommandSessionOpened',
+          runId,
+          sessionId: 900_001,
+          background: {
+            id: 900_001,
+            name: 'Deploy',
+            command: 'true',
+            completion: 'resume',
+            status: 'running',
+            startedAt: 1,
+            lastLine: '',
+          },
+        },
+        { _tag: 'RunEnded', runId },
+      ])
+
+      const completions = yield* makeBackgroundCompletions(database, sessions.background, {
+        stored: (thread) => storedThread(database, thread),
+        authority: {
+          ...authority,
+          withOwnership: (thread, use) =>
+            authority
+              .withOwnership(thread, use)
+              .pipe(Effect.ensuring(Deferred.succeed(released, undefined))),
+        },
+        owned: () => {
+          checks += 1
+
+          running ||= checks === 3
+
+          return running
+        },
+        withdraw: () => Effect.void,
+        submit: ({ inputId }) => Deferred.succeed(submitted, inputId),
+        changes: makeThreadChanges(),
+      })
+
+      yield* Deferred.await(released)
+
+      running = false
+
+      completions.wake(id)
+
+      const inputId = yield* Deferred.await(submitted).pipe(Effect.timeout('5 seconds'))
+
+      expect((yield* store.read(id)).at(-1)).toMatchObject({
+        _tag: 'InputQueued',
+        inputId,
+        background: [{ id: 900_001 }],
+      })
+    }).pipe(Effect.provide(CommandSessions.layerWithEnvironment({ SHELL: '/unsupported' }))),
+  ))

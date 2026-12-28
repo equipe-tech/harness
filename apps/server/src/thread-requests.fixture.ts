@@ -1,6 +1,8 @@
 import { BunServices } from '@effect/platform-bun'
+import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import {
   ThreadCatalog,
@@ -11,8 +13,12 @@ import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { readOnlyDelivery } from './agent-delivery.ts'
+import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
+import type { DeliveryServices } from './request-delivery.ts'
 import { createThread, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive } from './thread-archive.ts'
+import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { ThreadOrganization } from './thread-organization.ts'
@@ -78,6 +84,42 @@ export const requestServer = Effect.fnUntraced(function* (
     catalog: Context.get(context, ThreadCatalog),
     store: Context.get(context, ThreadStore),
   }
+})
+
+export const attemptOutcomes = Effect.fnUntraced(function* (
+  database: string,
+  source: ThreadId,
+  project: string,
+) {
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const submitted: Array<string> = []
+
+  const services: DeliveryServices = {
+    ...readOnlyDelivery,
+    changes: makeThreadChanges(),
+    fetchBase: () => Effect.succeedNone,
+    place: () => Effect.die('Unexpected placement'),
+    cancelAgent: (id, inputId, requester) =>
+      cancelSavedAgent(id, { inputId, requester }).pipe(
+        Effect.provideService(ThreadStore, store),
+        Effect.as('withdrawn' as const),
+        Effect.orDie,
+      ),
+    submitAgent: (_id, inputs) =>
+      Effect.sync(() => {
+        submitted.push(...inputs.map(({ inputId }) => inputId))
+      }),
+  }
+
+  const { reconcile } = makeRequestDelivery(store, makeCoordination(database), services)
+
+  for (const event of yield* store.read(source)) {
+    if (event._tag === 'ThreadRequested') {
+      yield* reconcile(trackRequest(source, project, event, true))
+    }
+  }
+
+  return submitted
 })
 
 export const setCollaboration = (database: string, value: boolean) =>

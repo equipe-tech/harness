@@ -237,7 +237,7 @@ const consumed = (outcome: ToolOutcome, request: string) =>
     (reply) => reply.request === undefined || reply.request === request,
   )
 
-export function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
+function* consumedThreadWaits(events: ReadonlyArray<ThreadEvent>) {
   const waits = new Map<string, string>()
 
   for (const event of events) {

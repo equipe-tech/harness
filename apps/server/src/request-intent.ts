@@ -1,7 +1,6 @@
 import { MessageThread, StartThread } from '@harness/agent-loop/coordination-tools'
-import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
-import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
-import type { ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
+import { requestedEvent } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
 import { InputId, ThreadId } from '@harness/contracts/ids'
@@ -25,11 +24,6 @@ const isBranchName = Schema.is(Schema.requiredKey(Checkout.cases.NewWorktree.fie
 
 export const requestId = ({ threadId, runId, toolCallId }: ToolCallIdentity) =>
   InputId.make('request:' + jsonDigest([threadId, runId, toolCallId]))
-
-export const notificationId = (request: InputId) => InputId.make('outcome:' + request)
-
-export const notificationTarget = (intent: ThreadRequest, outcome: RequestOutcome) =>
-  intent.create && !outcome.targetRun ? undefined : intent.target
 
 const checkoutFor = (
   thread: SavedThread,
@@ -109,7 +103,7 @@ const create = Effect.fnUntraced(function* (
     title: input.title,
     target: ThreadId.make(crypto.randomUUID()),
     text: input.task,
-    notify: input.notify ?? false,
+    notify: input.notify ?? true,
   }
 })
 
@@ -125,7 +119,7 @@ const message = Effect.fnUntraced(function* (
 
   yield* Schema.decodeUnknownEffect(SubmitThreadInput)({ id: target, inputId, text })
 
-  return { target, text, notify: notify ?? false }
+  return { target, text, notify: notify ?? true }
 })
 
 export const planRequest = Effect.fnUntraced(function* (
@@ -163,46 +157,9 @@ export const recordedOutcome = (events: ReadonlyArray<ThreadEvent>, request: str
       event._tag === 'ThreadRequestClosed' && event.request === request,
   )
 
-export const requestedEvent = (sql: SqlClient.SqlClient) => sql`
-  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
-`
-
 export const requestSources = (sql: SqlClient.SqlClient) =>
   sql<{ readonly source: ThreadId; readonly project: string }>`
   SELECT DISTINCT e.thread_id AS source, COALESCE(t.project,t.cwd) AS project
   FROM thread_events AS e INDEXED BY thread_events_requests JOIN threads t ON e.thread_id=t.id
   WHERE ${requestedEvent(sql)}
 `
-
-export const checkWaitCycle = Effect.fnUntraced(function* (
-  store: ThreadStore['Service'],
-  source: ThreadId,
-  target: ThreadId,
-) {
-  const frontier = [target]
-  const seen = new Set<ThreadId>()
-
-  while (frontier.length) {
-    const id = frontier.pop()
-
-    if (!id || seen.has(id)) {
-      continue
-    }
-
-    if (id === source) {
-      return yield* new ToolFailure({ message: 'This wait would form a cycle between threads.' })
-    }
-
-    seen.add(id)
-
-    const history = yield* store.read(id)
-
-    for (const wait of pendingThreadWaits(history)) {
-      const next = recordedRequest(history, wait.request)
-
-      if (next && !recordedOutcome(history, wait.request)) {
-        frontier.push(next.target)
-      }
-    }
-  }
-})

@@ -1,29 +1,22 @@
-import { inputRun } from '@harness/agent-loop/run-cancellation'
-import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import {
   hasQueuedUserInput,
   isQueuedInput,
   submittedInput,
+  waitsForNewInput,
 } from '@harness/agent-loop/thread-projections'
-import { requestWaited } from '@harness/agent-loop/thread-requests'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Exit, Option, Semaphore } from 'effect'
+import { Deferred, Effect, Exit, Semaphore } from 'effect'
+import type { Option } from 'effect'
 
-import { waitingForAgent } from './agent-delivery.ts'
 import type { AgentDelivery } from './agent-delivery.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
-import {
-  notificationId,
-  notificationTarget,
-  recordedOutcome,
-  recordedRequest,
-} from './request-intent.ts'
+import { makeOutcomeDelivery, permanent } from './outcome-delivery.ts'
+import { recordedOutcome, recordedRequest } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import { nextProgress, observeRequest } from './request-progress.ts'
 import type { ObservedRequest } from './request-progress.ts'
@@ -47,6 +40,7 @@ export const trackRequest = (
   project,
   intent,
   recover,
+  notify: intent.notify,
   closed: outcome !== undefined,
   placed: !intent.create,
   gate: Semaphore.makeUnsafe(1),
@@ -59,6 +53,7 @@ export type Delivery = {
   readonly source: ThreadId
   readonly project: string
   readonly intent: ThreadRequest
+  readonly notify: boolean
   readonly gate: Semaphore.Semaphore
   readonly ended: Deferred.Deferred<void>
   recover: boolean
@@ -86,34 +81,10 @@ const observeOutcome = (delivery: Delivery, history: ReadonlyArray<ThreadEvent>)
   return outcome
 }
 
-const permanent = (error: WorkspaceError) =>
-  error.reason !== 'Busy' && error.reason !== 'Unavailable'
-
 const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
 
 const idle = (events: ReadonlyArray<ThreadEvent>) =>
   projectThreadRun(events).runId === undefined && !hasQueuedUserInput(events)
-
-const waitFor = (events: ReadonlyArray<ThreadEvent>, request: InputId) =>
-  pendingThreadWaits(events).some((wait) => wait.request === request)
-
-export const outcomeText = (target: ThreadId, outcome: RequestOutcome) =>
-  JSON.stringify({
-    thread: target,
-    request: outcome.request,
-    status: outcome.status,
-    reason: outcome.reason && requestFailureText(outcome.reason),
-    run: outcome.targetRun,
-    answer: outcome.answer,
-  })
-
-export const delivered = (events: ReadonlyArray<ThreadEvent>, intent: ThreadRequest) =>
-  !intent.notify ||
-  requestWaited(events, intent.request) ||
-  Option.isSome(inputRun(events, notificationId(intent.request))) ||
-  events.some(
-    (event) => event._tag === 'ThreadNotificationSkipped' && event.request === intent.request,
-  )
 
 const bound = (prior: ReturnType<typeof submittedInput>, source: ThreadId, request: InputId) =>
   !prior ||
@@ -126,9 +97,11 @@ export const makeRequestDelivery = (
   store: ThreadStore['Service'],
   policy: Policy,
   services: DeliveryServices,
+  active: ReadonlyMap<string, Delivery> = new Map(),
 ) => {
-  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, resumeAgent, place, fetchBase } =
-    services
+  const finish = makeOutcomeDelivery(store, policy, services, active)
+
+  const { changes, agentBusy, submitAgent, resumeAcceptedAgent, place, fetchBase } = services
 
   const fetches = Semaphore.makeUnsafe(concurrentFetches)
 
@@ -243,12 +216,12 @@ export const makeRequestDelivery = (
       return
     }
 
-    if (state._tag === 'Queued' && idle(events)) {
+    const held = waitsForNewInput(events) && isQueuedInput(events, request)
+
+    if (state._tag === 'Queued' && idle(events) && !held) {
       yield* submitAgent(
         target,
-        request,
-        text,
-        { thread: source, request, kind: 'Request' },
+        [{ inputId: request, text, origin: { thread: source, request, kind: 'Request' } }],
         authorize,
       )
     }
@@ -266,8 +239,6 @@ export const makeRequestDelivery = (
 
       changes.publish(source, 'Durable')
     }
-
-    return waitingForAgent(history) && waitFor(history, intent.request)
   })
 
   const inspect = Effect.fnUntraced(function* (delivery: Delivery) {
@@ -287,99 +258,11 @@ export const makeRequestDelivery = (
       return yield* close(delivery, state)
     }
 
-    const parked = yield* progress(delivery, observed)
+    yield* progress(delivery, observed)
 
-    if (state._tag === 'Running' && state.asking) {
-      return parked
+    if (state._tag !== 'Running' || !state.asking) {
+      yield* admit(delivery, observed)
     }
-
-    return yield* admit(delivery, observed)
-  })
-
-  const notify = Effect.fnUntraced(function* (
-    delivery: Delivery,
-    history: ReadonlyArray<ThreadEvent>,
-    outcome: RequestOutcome,
-  ) {
-    const { source, intent } = delivery
-    const { target, request } = intent
-    const recipient = notificationTarget(intent, outcome)
-
-    yield* policy.access(source, recipient)
-
-    if (!idle(history)) {
-      return false
-    }
-
-    const authorize = Effect.gen(function* () {
-      const events = yield* store
-        .read(source)
-        .pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })))
-
-      if (requestWaited(events, request)) {
-        return yield* denied()
-      }
-
-      yield* policy.access(source, recipient)
-
-      return { coordination: { source, target: recipient } }
-    })
-
-    yield* submitAgent(
-      source,
-      notificationId(request),
-      outcomeText(target, outcome),
-      { thread: target, request, kind: 'Outcome' },
-      authorize,
-    )
-
-    return true
-  })
-
-  const withdrawNotification = ({ source, intent: { target, request } }: Delivery) =>
-    services.cancelAgent(source, notificationId(request), {
-      source: target,
-      queuedOnly: true,
-      outcomeOf: request,
-    })
-
-  const finish = Effect.fnUntraced(function* (
-    delivery: Delivery,
-    history: ReadonlyArray<ThreadEvent>,
-    outcome: RequestOutcome,
-  ) {
-    const { source, intent } = delivery
-
-    if (waitFor(history, intent.request)) {
-      if (!agentBusy(source) && waitingForAgent(history)) {
-        yield* resumeAgent(source)
-      }
-
-      return false
-    }
-
-    if (delivered(history, intent) || outcome.status === 'unavailable') {
-      if (isQueuedInput(history, notificationId(intent.request))) {
-        yield* withdrawNotification(delivery)
-      }
-
-      return true
-    }
-
-    if (agentBusy(source)) {
-      return false
-    }
-
-    return yield* notify(delivery, history, outcome).pipe(
-      Effect.catchIf(permanent, () =>
-        withdrawNotification(delivery).pipe(
-          Effect.andThen(
-            store.append(source, { _tag: 'ThreadNotificationSkipped', request: intent.request }),
-          ),
-          Effect.as(true),
-        ),
-      ),
-    )
   })
 
   const fail = Effect.fnUntraced(function* (
@@ -423,7 +306,7 @@ export const makeRequestDelivery = (
       return yield* finish(delivery, history, outcome)
     }
 
-    const wake = yield* inspect(delivery).pipe(
+    yield* inspect(delivery).pipe(
       Effect.catchIf(
         (error): error is WorkspaceError =>
           error._tag === 'WorkspaceError' && (permanent(error) || delivery.placementFailures >= 3),
@@ -453,10 +336,6 @@ export const makeRequestDelivery = (
         },
       ),
     )
-
-    if (wake && !agentBusy(source)) {
-      yield* resumeAgent(source)
-    }
 
     return false
   })

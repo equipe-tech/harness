@@ -1,6 +1,7 @@
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { waitThreadName } from './thread-coordination.ts'
+import { lifecycleEvent } from './thread-event-filters.ts'
 
 export const workspaceWaitIndex = 'thread_events_workspace_waits'
 
@@ -38,14 +39,43 @@ const waitCalls = (
 
 const waitIndex = (sql: SqlClient.SqlClient) => sql`INDEXED BY ${sql(workspaceWaitIndex)}`
 
-export const threadWaitSequences = (sql: SqlClient.SqlClient, id: Statement.Fragment) => sql`
-  WITH waits AS MATERIALIZED (${waitCalls(sql, id, sql`0`, waitIndex(sql))})
-  SELECT sequence FROM waits
-  UNION ALL
-  SELECT step.sequence FROM waits CROSS JOIN thread_events step ${waitIndex(sql)}
-  WHERE step.thread_id = ${id} AND ${indexed(sql, sql`step.payload`)}
-    AND ${callId(sql, sql`step.payload`)} = waits.call
-    AND json_extract(step.payload, '$.runId') = waits.run
+export const answeredWaits = (sql: SqlClient.SqlClient, threads: Statement.Fragment) => sql`
+  SELECT item.thread_id, json_extract(item.payload, '$.item.arguments.request') AS request, step.sequence
+  FROM thread_events item ${waitIndex(sql)} CROSS JOIN thread_events step ${waitIndex(sql)}
+  WHERE item.thread_id IN (${threads}) AND ${indexed(sql, sql`item.payload`)}
+    AND ${callId(sql, sql`item.payload`)} IS NULL
+    AND step.thread_id = item.thread_id AND ${indexed(sql, sql`step.payload`)}
+    AND ${callId(sql, sql`step.payload`)} = json_extract(item.payload, '$.item.toolCallId')
+    AND json_extract(step.payload, '$.runId') = json_extract(item.payload, '$.runId')
+    AND json_extract(step.payload, '$._tag') = 'ToolCallFinished'
+    AND json_extract(step.payload, '$.outcome._tag') = 'Completed'
+`
+
+export const savedWaitCalls = (sql: SqlClient.SqlClient, threads: Statement.Fragment) => sql`
+  SELECT item.thread_id, json_extract(item.payload, '$.item.arguments.request') AS request,
+    json_extract(item.payload, '$.runId') = (
+      SELECT CASE WHEN json_valid(payload)
+        AND json_extract(payload, '$._tag') NOT IN ('RunEnded', 'RunCancelled')
+      THEN json_extract(payload, '$.runId') END
+      FROM thread_events INDEXED BY thread_events_lifecycle
+      WHERE thread_id = item.thread_id AND ${lifecycleEvent(sql)} ORDER BY sequence DESC LIMIT 1
+    ) AND NOT EXISTS (
+      SELECT 1 FROM thread_events step ${waitIndex(sql)}
+      WHERE step.thread_id = item.thread_id AND ${indexed(sql, sql`step.payload`)}
+        AND ${callId(sql, sql`step.payload`)} = json_extract(item.payload, '$.item.toolCallId')
+        AND json_extract(step.payload, '$.runId') = json_extract(item.payload, '$.runId')
+        AND json_extract(step.payload, '$._tag') = 'ToolCallFinished'
+    ) AS parked
+  FROM thread_events item ${waitIndex(sql)}
+  WHERE item.thread_id IN (${threads}) AND ${indexed(sql, sql`item.payload`)}
+    AND ${callId(sql, sql`item.payload`)} IS NULL
+    AND EXISTS (
+      SELECT 1 FROM thread_events step ${waitIndex(sql)}
+      WHERE step.thread_id = item.thread_id AND ${indexed(sql, sql`step.payload`)}
+        AND ${callId(sql, sql`step.payload`)} = json_extract(item.payload, '$.item.toolCallId')
+        AND json_extract(step.payload, '$.runId') = json_extract(item.payload, '$.runId')
+        AND json_extract(step.payload, '$._tag') = 'ToolCallStarted'
+    )
 `
 
 export const workspaceWaitSequences = (
