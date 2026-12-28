@@ -9,7 +9,7 @@ export const boundaries = {
   'packages/agent-loop/src/database-protocol.ts':
     '41b67fe421ea78d9a87d35a812bc84c415c35ed0541ae653d597b34e9ce8b900',
   'packages/agent-loop/src/database-statements.ts':
-    '0cdd1a4d5d41737f6578776f7a16339e81b2d6f01d304b993e717236c60bb0c3',
+    '3cba70ede4ac3518b4ca5ef7a528141c4ee21167fd83e08cd785dfa6ee14085a',
   'packages/agent-loop/src/thread-database.ts':
     '5916e2b64a54a0ef62493d5c95d71f45d68674aa3938ff8e756e1ce63e368502',
   'packages/agent-loop/src/model-context.ts':

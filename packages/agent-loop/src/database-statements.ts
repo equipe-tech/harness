@@ -80,7 +80,10 @@ export const makeLookupBorrower = (
     const policy = priority === 'Thread' ? (yield* ThreadReadPolicy)() : 'Reject'
     const safeIntegers = yield* SqlClient.SafeIntegers
 
-    return yield* submit(`${priority}:${policy}`, { text, params, safeIntegers })
+    const queue =
+      typeof priority === 'object' ? `Spare:${priority.reserveLastUntil}` : `${priority}:${policy}`
+
+    return yield* submit(queue, { text, params, safeIntegers })
   })
 
   const connection = statementConnection(rows, (text, params) =>

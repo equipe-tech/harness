@@ -407,8 +407,8 @@ export const executionObserver = (
   attempts: ReadonlyMap<ThreadId, Attempt>,
   observeTitle: RunObserver['Service'],
   taskFinished: (id: ThreadId, runId: RunId) => void,
-): RunObserver['Service'] => {
-  return (output) => {
+) => {
+  const observe: RunObserver['Service'] = (output) => {
     if (output._tag === 'InputHandoff') {
       observeTitle(output)
 
@@ -419,14 +419,24 @@ export const executionObserver = (
 
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
-    }
 
-    if (output._tag === 'EventAppended' && output.event._tag === 'TaskFinished') {
-      taskFinished(output.threadId, output.event.runId)
-    }
+      if (output.event._tag === 'TaskFinished') {
+        taskFinished(output.threadId, output.event.runId)
+      }
 
-    if (output._tag !== 'TextClosed') {
-      changes.publish(output.threadId, output._tag === 'TextDelta' ? 'Text' : 'Durable')
+      changes.publish(output.threadId, output.event._tag === 'RunEnded' ? 'RunEnded' : 'Durable')
+    } else if (output._tag === 'TextDelta') {
+      changes.publish(output.threadId, 'Text')
     }
   }
+
+  const ownershipChanged = (id: ThreadId) => {
+    const owned = attempts.has(id)
+
+    outputs.ownershipChanged(id, owned)
+
+    changes.publish(id, owned ? 'Durable' : 'Released')
+  }
+
+  return { observe, ownershipChanged }
 }

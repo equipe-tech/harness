@@ -1,9 +1,9 @@
-import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
+import { ReaderPriority, ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
+import { BigInt, Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
 
 import type { IdleThreadView } from './idle-threads.ts'
 import { pace, watchChanges } from './thread-changes.ts'
@@ -20,6 +20,7 @@ type Sent = {
   readonly failureSequence: number | undefined
   readonly unseenFailure: boolean | undefined
   readonly status: ThreadDetail['status']
+  readonly runId: ThreadDetail['runId']
   readonly streaming: string
   readonly unseen: ReadonlyArray<ThreadEvent>
 }
@@ -190,11 +191,35 @@ export const watchThread = (
 
       const ahead = () => (visibleTail()?.sequence ?? 0) > (sent?.sequence ?? 0)
 
+      const released = (pending: PendingChanges) =>
+        pending.has('RunEnded') &&
+        pending.has('Released') &&
+        sent?.status === 'Running' &&
+        sent.runId !== undefined &&
+        visibleTail() === undefined
+
+      const streamBeforeRecheck = (pending: PendingChanges) => {
+        if (!pending.has('Text') || sent?.status !== 'Running' || sent.runId === undefined) {
+          return false
+        }
+
+        const current = visibleTail()
+
+        return (
+          current?.sequence === sent.sequence &&
+          current.uncommitted?.runId === sent.runId &&
+          BigInt.max(0n, text.remaining()) < reads.remaining()
+        )
+      }
+
       const needsRefresh = (pending: PendingChanges) =>
-        pending.has('Durable') || pending.has('Branch') || ahead()
+        pending.has('Durable') ||
+        pending.has('Branch') ||
+        ahead() ||
+        (pending.has('Recheck') && !streamBeforeRecheck(pending))
 
       const take = inbox.takeAfter((pending) => {
-        if (urgent(pending)) {
+        if (urgent(pending) || released(pending)) {
           return 0n
         }
 
@@ -210,6 +235,8 @@ export const watchThread = (
 
         while (true) {
           reads.mark()
+
+          inbox.beginDetail()
 
           const saved = yield* readers[priority].readThread(id)
           const current = saved.detail.starting ? undefined : tail(id)
@@ -260,18 +287,54 @@ export const watchThread = (
         return frame
       }
 
+      const readUnlessInteractive = (priority: Priority, pending?: PendingChanges) => {
+        const completion =
+          priority === 'Paced' && pending && released(pending) ? pending : undefined
+
+        const reserveLastUntil = reads.deadline()
+
+        return <A extends object>(work: Effect.Effect<A, WorkspaceError>) => {
+          if (!completion) {
+            return work
+          }
+
+          const early = Effect.provideService(work, ReaderPriority, { reserveLastUntil })
+
+          return Effect.map(Effect.raceFirst(early, inbox.interactive), (result) => {
+            if (result === undefined) {
+              completion.forEach(inbox.wake)
+            }
+
+            return result
+          })
+        }
+      }
+
+      const readMetadata = (
+        revision: Sent['revision'],
+        readSequence: number,
+        pending?: PendingChanges,
+      ) =>
+        sent !== undefined && sameDetail(sent, revision, pending)
+          ? readUpdate(id, sent, readSequence, accepts)
+          : undefined
+
       const refresh = Effect.fnUntraced(function* (
         priority: Priority,
         pending?: PendingChanges,
       ): Effect.fn.Return<ThreadFrame | undefined, WorkspaceError> {
+        const read = readUnlessInteractive(priority, pending)
+
         reads.mark()
 
-        const { readSequence, quotaCheck, ...revision } = yield* readers[priority].revision(id)
+        const checked = yield* read(readers[priority].revision(id))
 
-        const update =
-          sent !== undefined && sameDetail(sent, revision, pending)
-            ? readUpdate(id, sent, readSequence, accepts)
-            : undefined
+        if (!checked) {
+          return
+        }
+
+        const { readSequence, quotaCheck, ...revision } = checked
+        const update = readMetadata(revision, readSequence, pending)
 
         if (update) {
           if (idle) {
@@ -289,7 +352,13 @@ export const watchThread = (
           return relabeled
         }
 
-        const { detail, events, current, live, quotaCheck: observed } = yield* readCurrent(priority)
+        const saved = yield* read(readCurrent(priority))
+
+        if (!saved) {
+          return
+        }
+
+        const { detail, events, current, live, quotaCheck: observed } = saved
         const unseen = unseenTextEvents(current, detail.sequence, events)
         const streaming = streamingText(current, detail.sequence, unseen)
 
@@ -301,6 +370,7 @@ export const watchThread = (
             : projectThreadRun(events).completedSequence,
           ...failureRead(detail),
           status: detail.status,
+          runId: detail.runId,
           streaming,
           unseen,
         }
@@ -340,6 +410,10 @@ export const watchThread = (
 
         if (!pending.has('Text')) {
           return
+        }
+
+        if (pending.has('Recheck')) {
+          inbox.wake('Recheck')
         }
 
         const current = visibleTail()

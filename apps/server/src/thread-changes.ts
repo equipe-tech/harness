@@ -2,9 +2,9 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
-type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch'
+type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch' | 'RunEnded' | 'Released'
 
-type Change = ThreadChange | 'Resume'
+type Change = ThreadChange | 'Resume' | 'Recheck'
 
 export type PendingChanges = ReadonlySet<Change>
 
@@ -46,12 +46,32 @@ export const makeInbox = Effect.map(Latch.make(), (signal) => {
     })
 
   return {
+    interactive: Effect.gen(function* () {
+      while (!pending.has('Interactive')) {
+        signal.closeUnsafe()
+
+        yield* signal.await
+      }
+    }),
+    beginDetail: () => {
+      if (pending.delete('Durable')) {
+        pending.add('Recheck')
+      }
+
+      pending.delete('RunEnded')
+
+      pending.delete('Released')
+    },
     wake: (change: Change) => {
       if (pending.has(change)) {
         return
       }
 
       pending.add(change)
+
+      if (change === 'RunEnded' || change === 'Released') {
+        pending.add('Durable')
+      }
 
       signal.openUnsafe()
     },
@@ -67,6 +87,7 @@ export const pace = (clock: Clock.Clock, interval: bigint) => {
   let due = 0n
 
   return {
+    deadline: () => due,
     remaining: () => due - clock.monotonicTimeNanosUnsafe(),
     mark: () => {
       due = clock.monotonicTimeNanosUnsafe() + interval

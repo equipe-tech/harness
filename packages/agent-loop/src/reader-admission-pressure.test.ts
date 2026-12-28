@@ -1,8 +1,47 @@
 import { expect, test } from 'bun:test'
 
-import { Effect, Fiber, Scheduler } from 'effect'
+import { Effect, Exit, Fiber, Scheduler, Scope } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { makeReaderAdmission, ReaderPriority, ThreadReadPolicy } from './reader-admission.ts'
+
+test('only one early read proceeds when a busy reader returns before the deadline', () =>
+  Effect.gen(function* () {
+    const acquire = makeReaderAdmission(2)
+    const owner = yield* Scope.make()
+    let started = 0
+
+    yield* Scope.provide(acquire, owner)
+
+    const read = acquire.pipe(
+      Effect.provideService(ReaderPriority, { reserveLastUntil: 250_000_000n }),
+      Effect.andThen(() => {
+        started++
+
+        return Effect.never
+      }),
+      Effect.scoped,
+      Effect.forkChild({ startImmediately: true }),
+    )
+
+    const readers = yield* Effect.replicateEffect(read, 2)
+
+    yield* TestClock.adjust('100 millis')
+
+    expect(started).toBe(0)
+
+    yield* Scope.close(owner, Exit.void)
+
+    yield* TestClock.adjust(0)
+
+    expect(started).toBe(1)
+
+    yield* TestClock.adjust('150 millis')
+
+    expect(started).toBe(2)
+
+    yield* Fiber.interruptAll(readers)
+  }).pipe(Effect.provide(TestClock.layer()), Effect.timeout('10 seconds'), Effect.runPromise))
 
 test('a later command cannot take the opening promised to a suspended input owner', () =>
   Effect.gen(function* () {
