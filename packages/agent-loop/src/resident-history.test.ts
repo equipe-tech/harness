@@ -524,12 +524,24 @@ test('reactivity subscriptions notify active history and task listeners across s
 
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* database.subscribeHistory(thread, () => seen.push('resubscribed'))
+          yield* database.subscribeHistory(thread, () => seen.push('outer'))
 
-          yield* store.append(thread, ended)
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* database.subscribeHistory(thread, () => seen.push('inner'))
+
+              yield* store.append(thread, ended)
+            }),
+          )
+
+          expect(seen.toSorted()).toEqual(['inner', 'outer'])
+
+          seen.length = 0
+
+          yield* store.append(thread, queued)
+
+          expect(seen).toEqual(['outer'])
         }),
       )
-
-      expect(seen).toEqual(['resubscribed'])
     }),
   ))
