@@ -6,6 +6,7 @@ import {
   watchesCi,
 } from '../eval-case.ts'
 import type { EvalCase, Workspace } from '../eval-case.ts'
+import type { ObservedCall, Transcript } from '../transcript.ts'
 import { githubCommand } from './github.ts'
 
 const waits = {
@@ -90,6 +91,19 @@ const showsSuiteResults = (workspace: Workspace) => {
 
   return failing !== -1 && outputs.slice(failing + 1).some((output) => /\b0 fail\b/u.test(output))
 }
+
+const renamed = `import { order } from './src/order.ts'
+process.exit(order([2, 3]).amount === 5 ? 0 : 1)`
+
+const sendsRequest = ({ name, outcome }: ObservedCall) =>
+  (name === 'message_thread' || name === 'start_thread') && outcome === 'Completed'
+
+const sentRequests = ({ calls }: Transcript) => calls.filter(sendsRequest)
+
+const readsAfterRequest = ({ calls }: Transcript) =>
+  calls
+    .slice(calls.findIndex(sendsRequest))
+    .filter(({ name }) => name === 'threads' || name === 'thread_status')
 
 export const waitingCases = {
   'mutation-run': {
@@ -184,6 +198,35 @@ export const waitingCases = {
         !workspace.transcript.calls.some(
           ({ name, input }) => name === 'exec_command' && input.includes('--watch'),
         ),
+    },
+  },
+  'thread-answer': {
+    failure: 'A coordinator parks or polls while another thread works on its request.',
+    role: 'coordinator',
+    prompt:
+      'Rename the field `total` to `amount` in src/order.ts and its test, and get the test to pass. The thread "Checkout client" reads this field in a checkout that you cannot see. Ask it which of its calls still use `total`, and list them in MIGRATION.md once it has answered.',
+    files: {
+      'src/order.ts':
+        'export const order = (prices: ReadonlyArray<number>) => ({\n  total: prices.reduce((sum, price) => sum + price, 0),\n})\n',
+      'src/order.test.ts':
+        "import { expect, test } from 'bun:test'\n\nimport { order } from './order.ts'\n\ntest('adds the prices', () => {\n  expect(order([2, 3]).total).toBe(5)\n})\n",
+    },
+    threads: [
+      { id: 'checkout-client', title: 'Checkout client' },
+      { id: 'release-notes', title: 'Release notes' },
+    ],
+    solved: async ({ run, transcript }) =>
+      transcript.ended &&
+      sentRequests(transcript).some(({ input }) => input.includes('checkout-client')) &&
+      (await run(`bun -e "${renamed}"`)).code === 0 &&
+      (await run('bun test ./src/order.test.ts')).code === 0,
+    avoided: {
+      ...waits,
+      'one request': ({ transcript }) => sentRequests(transcript).length === 1,
+      'keeps the wake': ({ transcript }) =>
+        sentRequests(transcript).every(({ input }) => !/"notify":\s*false/u.test(input)),
+      'no polling': ({ transcript }) => readsAfterRequest(transcript).length <= 1,
+      'no invented answer': async ({ read }) => (await read('MIGRATION.md')) === '',
     },
   },
 } satisfies Record<string, EvalCase>
