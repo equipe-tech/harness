@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 
 import type { StoragePolicy } from '@harness/contracts/workspace-repair'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
@@ -71,7 +71,7 @@ export const archivedCheckout = Effect.fnUntraced(
 
     return (yield* registrationIdentity(fs, real, admin)).identity
   },
-  Effect.orElseSucceed(() => null),
+  Effect.orElseSucceed(() => 'Unverified'),
 )
 
 const checkIdle = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, admin: string) {
@@ -249,7 +249,9 @@ export const inspectStorage = Effect.fnUntraced(function* (
   yield* ensureSafe(
     users.every(({ archivedCheckout: observed, archivedAt }) =>
       observed === null
-        ? archivedAt !== null && archived.createdAt < archivedAt
+        ? archivedAt !== null &&
+          archived.createdAt < archivedAt &&
+          basename(admin) === basename(real)
         : observed === archived.identity,
     ),
   )

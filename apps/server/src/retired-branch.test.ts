@@ -1,107 +1,18 @@
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Effect, Option } from 'effect'
 
-import { git, localBranches, readCheckout } from './git-checkout.ts'
-import { makePullRequestStore } from './pull-request-store.ts'
-import { commit, pullRequest, push, repository } from './pull-request.fixture.ts'
+import { git, readCheckout } from './git-checkout.ts'
+import { commit, push } from './pull-request.fixture.ts'
+import { branch, branchScenario } from './retired-branch.fixture.ts'
 import { run } from './scenario.test-utils.ts'
-import { allocateWorktree } from './worktree-allocation.ts'
-import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
-import { archivedCheckout } from './worktree-storage-inspection.ts'
-
-const branch = 'fix/login'
-
-const scenario = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-retired-' })
-  const database = join(directory, 'threads.sqlite')
-  const root = join(directory, 'worktrees')
-  const project = yield* repository(join(directory, 'project'))
-
-  const services = yield* Layer.build(
-    worktreeReclaimLayer(() => root).pipe(Layer.provideMerge(threadCatalogLayer(database))),
-  )
-
-  const catalog = Context.get(services, ThreadCatalog)
-  const reclaim = Context.get(services, WorktreeReclaim)
-
-  const { path, id } = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const created = yield* allocateWorktree({
-        project,
-        root,
-        start: git(project, ['rev-parse', 'main']),
-        automaticName: branch,
-        branches: ['main'],
-        reserved: reclaim.reserved,
-      })
-
-      const owner = yield* catalog.create({
-        cwd: created.path,
-        project,
-        automaticBranch: created.automaticBranch,
-        systemPrompt: '',
-        model: 'fixture',
-        thinking: 'low',
-        speed: 'standard',
-      })
-
-      return { path: created.path, id: owner }
-    }),
-  )
-
-  const pullRequests = yield* makePullRequestStore(database)
-  const thread = { id, project, cwd: path }
-
-  const link = (head: string) =>
-    pullRequests.observe(pullRequest(7, branch, head)).pipe(
-      Effect.andThen(
-        pullRequests.save({
-          thread: id,
-          owner: 'acme',
-          name: 'widgets',
-          number: 7,
-          source: 'Branch',
-          branch,
-          dismissed: 0,
-          linkedAt: 1,
-        }),
-      ),
-    )
-
-  const archive = archivedCheckout(fs, thread).pipe(
-    Effect.flatMap((identity) => catalog.archives.archive(id, 1, identity)),
-    Effect.andThen(reclaim.reclaim(thread)),
-  )
-
-  const merge = (name: string) =>
-    git(project, ['merge', '--quiet', '--no-ff', '-m', `Merge ${name}`, name]).pipe(
-      Effect.andThen(push(project, 'main')),
-    )
-
-  return {
-    fs,
-    project,
-    path,
-    thread,
-    catalog,
-    reclaim,
-    link,
-    merge,
-    archive,
-    restore: reclaim.restore(thread, catalog.archives.unarchive(id)),
-    branches: localBranches(project).pipe(Effect.map((names) => names.toSorted())),
-  }
-})
 
 test('archive removes the branch of a pull request and unarchive recreates it with its upstream', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, path, thread, link, archive, restore, branches, reclaim, catalog } =
-        yield* scenario
+      const { project, path, thread, link, archive, restore, branches, retired, reclaim, catalog } =
+        yield* branchScenario()
 
       const head = yield* commit(path, 'work')
 
@@ -113,15 +24,15 @@ test('archive removes the branch of a pull request and unarchive recreates it wi
 
       yield* git(project, ['update-ref', '-d', `refs/remotes/origin/${branch}`])
 
-      expect((yield* archive)._tag).toBe('Removed')
+      expect((yield* archive())._tag).toBe('Removed')
       expect(yield* branches).toEqual(['main'])
 
-      yield* restore
+      yield* restore()
 
       expect(yield* readCheckout(path)).toEqual({ git: true, branch })
       expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(head)
       expect(yield* git(project, ['config', `branch.${branch}.remote`])).toBe('origin')
-      expect(yield* git(project, ['for-each-ref', 'refs/harness/retired'])).toBe('')
+      expect(yield* retired).toBe('')
 
       const saved = Option.getOrThrow(yield* catalog.find(thread.id))
 
@@ -133,105 +44,162 @@ test('archive removes the branch of a pull request and unarchive recreates it wi
 test('archive keeps a branch with commits that its pull request does not have', async () => {
   await run(
     Effect.gen(function* () {
-      const { path, link, archive, branches } = yield* scenario
+      const { path, link, archive, branches } = yield* branchScenario()
 
       yield* link(yield* commit(path, 'published'))
 
       yield* commit(path, 'only here')
 
-      expect((yield* archive)._tag).toBe('Removed')
+      expect((yield* archive())._tag).toBe('Removed')
       expect(yield* branches).toEqual([branch, 'main'])
     }),
   )
 })
 
-test('unarchive detaches at the saved commit when another task took the branch name', async () => {
+test('archive ignores a dismissed pull request and matches one pushed under another name', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, path, link, archive, restore } = yield* scenario
+      const { path, link, archive, restore, branches } = yield* branchScenario()
+      const head = yield* commit(path, 'work')
+
+      yield* link(head, 'fix/pushed', 1)
+
+      yield* archive()
+
+      expect(yield* branches).toEqual([branch, 'main'])
+
+      yield* restore()
+
+      yield* link(head, 'fix/pushed')
+
+      yield* archive()
+
+      expect(yield* branches).toEqual(['main'])
+    }),
+  )
+})
+
+test('manual cleanup keeps the branch while the policy is Keep', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, path, link, archive, reclaim, branches, retired } = yield* branchScenario()
+
+      yield* link(yield* commit(path, 'work'))
+
+      yield* reclaim.configure({ hours: 'Keep', snapshotChanges: false })
+
+      yield* archive()
+
+      const row = (yield* reclaim.storage).entries.find((entry) => entry.path === path)
+
+      yield* reclaim.clean(Option.getOrThrow(Option.fromNullishOr(row)))
+
+      expect(yield* fs.exists(path)).toBe(false)
+      expect(yield* branches).toEqual([branch, 'main'])
+      expect(yield* retired).toBe('')
+    }),
+  )
+})
+
+test.each(['main', 'saved'])(
+  'unarchive detaches when another task took the branch name at the %s commit',
+  async (place) => {
+    await run(
+      Effect.gen(function* () {
+        const { project, path, link, archive, restore } = yield* branchScenario()
+        const head = yield* commit(path, 'work')
+
+        yield* link(head)
+
+        yield* archive()
+
+        yield* git(project, ['branch', branch, place === 'main' ? 'main' : head])
+
+        const other = yield* git(project, ['rev-parse', branch])
+
+        yield* restore()
+
+        expect(yield* readCheckout(path)).toEqual({ git: true, branch: null })
+        expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(head)
+        expect(yield* git(project, ['rev-parse', branch])).toBe(other)
+      }),
+    )
+  },
+)
+
+test.each(['fix', 'fix/login/again'])(
+  'unarchive detaches when the branch %s blocks the name',
+  async (blocker) => {
+    await run(
+      Effect.gen(function* () {
+        const { project, path, link, archive, restore } = yield* branchScenario()
+        const head = yield* commit(path, 'work')
+
+        yield* link(head)
+
+        yield* archive()
+
+        yield* git(project, ['branch', blocker, 'main'])
+
+        yield* restore()
+
+        expect(yield* readCheckout(path)).toEqual({ git: true, branch: null })
+        expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(head)
+      }),
+    )
+  },
+)
+
+test('unarchive finishes a branch that an interrupted attempt left at its initial commit', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, path, link, archive, restore, catalog } = yield* branchScenario()
       const head = yield* commit(path, 'work')
 
       yield* link(head)
 
-      yield* archive
+      yield* archive()
 
-      yield* git(project, ['branch', branch, 'main'])
+      const saved = Option.getOrThrow(yield* catalog.branches.find(path))
+      const ref = `refs/heads/${branch}`
 
-      const other = yield* git(project, ['rev-parse', branch])
+      yield* git(project, ['update-ref', '--create-reflog', '-m', saved.token, ref, saved.head])
 
-      yield* restore
+      yield* restore()
 
-      expect(yield* readCheckout(path)).toEqual({ git: true, branch: null })
+      expect(yield* readCheckout(path)).toEqual({ git: true, branch })
       expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(head)
-      expect(yield* git(project, ['rev-parse', branch])).toBe(other)
     }),
   )
 })
 
-test('the sweep retires only merged branches that nothing else holds', async () => {
+test('a failed activation keeps the private ref until a retry succeeds', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, path, merge, reclaim, branches } = yield* scenario
+      const { path, thread, link, archive, restore, reclaim, retired } = yield* branchScenario()
+      const head = yield* commit(path, 'work')
 
-      const work = Effect.fnUntraced(function* (name: string) {
-        yield* git(project, ['switch', '--quiet', '-c', name, 'main'])
+      yield* link(head)
 
-        const head = yield* commit(project, name)
+      yield* archive()
 
-        yield* git(project, ['switch', '--quiet', 'main'])
+      const failure = yield* reclaim.restore(thread, Effect.fail('not activated')).pipe(Effect.flip)
 
-        return head
-      })
+      expect(failure).toBe('not activated')
+      expect(yield* retired).toBe(`refs/harness/retired/${branch}/${head}`)
 
-      const merged = yield* work('refactor/merged')
+      yield* restore()
 
-      yield* work('refactor/unmerged')
-
-      yield* work('develop')
-
-      yield* commit(path, 'active work')
-
-      yield* merge('refactor/merged')
-
-      yield* merge('develop')
-
-      yield* merge(branch)
-
-      yield* git(project, ['update-ref', 'refs/remotes/origin/develop', 'develop'])
-
-      yield* git(project, ['branch', 'chore/untouched'])
-
-      yield* git(project, ['switch', '--quiet', '--detach'])
-
-      yield* reclaim.configure({ hours: 'Keep', snapshotChanges: false })
-
-      yield* reclaim.scheduled
-
-      expect(yield* branches).toContain('refactor/merged')
-
-      yield* reclaim.configure({ hours: 0, snapshotChanges: false })
-
-      yield* reclaim.scheduled
-
-      expect(yield* branches).toEqual([
-        'chore/untouched',
-        'develop',
-        branch,
-        'main',
-        'refactor/unmerged',
-      ])
-
-      expect(
-        yield* git(project, ['rev-parse', `refs/harness/retired/refactor/merged/${merged}`]),
-      ).toBe(merged)
+      expect(yield* retired).toBe('')
     }),
   )
 })
 
-test('a merged branch stays while an archived snapshot needs it', async () => {
+test('a clean archive keeps a branch that the snapshot of another thread needs', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, path, merge, archive, restore, reclaim, branches } = yield* scenario
+      const { fs, path, merge, place, archive, restore, reclaim, branches } =
+        yield* branchScenario()
 
       yield* commit(path, 'work')
 
@@ -241,39 +209,78 @@ test('a merged branch stays while an archived snapshot needs it', async () => {
 
       yield* reclaim.configure({ hours: 0, snapshotChanges: true })
 
-      expect((yield* archive)._tag).toBe('Removed')
+      yield* archive()
 
-      yield* reclaim.scheduled
-
+      expect((yield* archive(yield* place('second', branch)))._tag).toBe('Removed')
       expect(yield* branches).toEqual([branch, 'main'])
 
-      yield* restore
+      yield* restore()
 
-      expect(yield* readCheckout(path)).toEqual({ git: true, branch })
       expect(yield* fs.readFileString(join(path, 'draft'))).toBe('unsaved')
     }),
   )
 })
 
-test('cleanup without an archived identity takes only a checkout older than the archive', async () => {
+test('permanent deletion keeps the private ref only while nothing else has the commit', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, path, thread, catalog, reclaim } = yield* scenario
-      const created = Option.getOrThrow((yield* fs.stat(path)).birthtime).getTime()
+      const { path, link, archive, remove, retired, catalog } = yield* branchScenario()
+      const head = yield* commit(path, 'work')
 
-      yield* catalog.archives.archive(thread.id, created - 60_000)
+      yield* link(head)
 
-      yield* reclaim.scheduled
+      yield* archive()
 
-      expect(yield* fs.exists(path)).toBe(true)
+      yield* remove()
 
-      yield* catalog.archives.unarchive(thread.id)
+      expect(yield* catalog.archives.reclaimed(path)).toEqual(Option.none())
+      expect(yield* retired).toBe(`refs/harness/retired/${branch}/${head}`)
+    }),
+  )
 
-      yield* catalog.archives.archive(thread.id, created + 60_000)
+  await run(
+    Effect.gen(function* () {
+      const { project, path, link, archive, remove, retired, catalog } = yield* branchScenario()
+      const head = yield* commit(path, 'work')
 
-      yield* reclaim.scheduled
+      yield* link(head)
 
-      expect(yield* fs.exists(path)).toBe(false)
+      yield* archive()
+
+      yield* git(project, ['tag', 'keep-work', head])
+
+      yield* remove()
+
+      expect(yield* catalog.archives.reclaimed(path)).toEqual(Option.none())
+      expect(yield* retired).toBe('')
+      expect(yield* git(project, ['rev-parse', 'refs/tags/keep-work'])).toBe(head)
+    }),
+  )
+})
+
+test('deleting one archive keeps the private ref that another archive shares', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, path, merge, place, archive, remove, retired } = yield* branchScenario()
+      const head = yield* commit(path, 'work')
+
+      yield* merge(branch)
+
+      yield* archive()
+
+      yield* git(project, ['branch', branch, head])
+
+      const second = yield* place('second', branch)
+
+      yield* archive(second)
+
+      yield* remove()
+
+      expect(yield* retired).toBe(`refs/harness/retired/${branch}/${head}`)
+
+      yield* remove(second)
+
+      expect(yield* retired).toBe('')
     }),
   )
 })

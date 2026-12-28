@@ -199,6 +199,18 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
           head = excluded.head
       `.pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
     reclaimed: (path: string) => reclaimed(path).pipe(Effect.mapError(onFindError)),
+    reclaimedRevision: ({
+      project,
+      branch,
+      head,
+    }: Pick<typeof WorktreeRevision.Type, 'project' | 'branch' | 'head'>) =>
+      sql`
+        SELECT 1 FROM reclaimed_worktrees
+        WHERE project = ${project} AND branch IS ${branch} AND head = ${head} LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(onFindError),
+      ),
     commitRestore: <E>(
       saved: typeof WorktreeRevision.Type,
       remember: Effect.Effect<void, ThreadCatalogError>,
