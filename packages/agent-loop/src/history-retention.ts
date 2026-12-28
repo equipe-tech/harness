@@ -449,7 +449,7 @@ export const makeHistoryRetention = (capacity: number) => {
     return prefix.events
   }
 
-  const textAllowance = (rows: ReadonlyArray<SavedRow>) => {
+  const textAllowance = (rows: ReadonlyArray<SavedRow | { readonly characters: number }>) => {
     const remaining = Math.floor(capacity / 2) - retained - packed - viewed
 
     if (remaining <= 0) {
@@ -459,7 +459,7 @@ export const makeHistoryRetention = (capacity: number) => {
     let room = 2 * capacity
 
     for (const row of rows) {
-      room -= eventCharacters(row)
+      room -= 'characters' in row ? row.characters : eventCharacters(row)
 
       if (room <= 0) {
         return 0

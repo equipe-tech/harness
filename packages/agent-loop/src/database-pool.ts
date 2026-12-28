@@ -357,7 +357,8 @@ export const databasePool = Effect.fnUntraced(function* (
     ],
     beginTransaction: readonly ? 'BEGIN' : 'BEGIN IMMEDIATE',
     releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
-    isTransaction: (connection) => connections.get(connection)?.closed() === false,
+    isTransaction: (connection) =>
+      connections.get(connection)?.closed() === false ? true : lostWorkerError(),
     onCommitFailure: (connection) => {
       const worker = connections.get(connection)
 

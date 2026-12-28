@@ -10,7 +10,7 @@ import { mentionChip, mentionChipClass } from './MentionChip.ts'
 import { linkTarget, threadAnchor, ThreadTargets } from './ThreadLink.ts'
 import type { PickThread } from './ThreadLink.ts'
 
-const reads = { targets: { owner: ThreadTargets, optional: true } } as const
+const reads = { targets: { provider: ThreadTargets, optional: true } } as const
 
 const ThreadMention = Html.component({
   name: 'ThreadMention',

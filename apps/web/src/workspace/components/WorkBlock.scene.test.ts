@@ -182,9 +182,9 @@ test('full display follows all steps and lets the reader switch to the latest si
   expect(view.all(row)).toHaveLength(6)
 
   view
-    .expect(Locator.text('file-1.ts'))
+    .expect(Locator.text('file-1.ts', { exact: false }))
     .toBeAbsent()
-    .expect(Locator.text('file-2.ts'))
+    .expect(Locator.text('file-2.ts', { exact: false }))
     .toBeAbsent()
     .props((props) => ({ ...props, work: { ...props.work, open: false, finishedAt: 2000 } }))
     .expect(summary)

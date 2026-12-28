@@ -72,7 +72,7 @@ const ThreadTarget = Html.component({
   props: Schema.Struct({ id: ThreadId }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  reads: { targets: { owner: ThreadTargets, optional: true } },
+  reads: { targets: { provider: ThreadTargets, optional: true } },
 }).make({
   init: () => ({}),
   update: {},

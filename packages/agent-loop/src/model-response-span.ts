@@ -50,17 +50,21 @@ export const traceModelResponse = <A, E, R>(
       ),
     )
   }).pipe(
-    Effect.withSpan(modelResponseSpan, {
-      attributes: {
-        provider: models.find(({ id }) => id === request.model)?.provider ?? 'Unknown',
-        model: request.model,
-        threadId: request.threadId,
-        runId: request.runId,
-        ...(request.memory && {
-          memoryCharacters: request.memory.characters,
-          memoryPreferences: request.memory.preferences,
-          memoryDecisions: request.memory.decisions,
-        }),
+    Effect.withSpan(
+      modelResponseSpan,
+      {
+        attributes: {
+          provider: models.find(({ id }) => id === request.model)?.provider ?? 'Unknown',
+          model: request.model,
+          threadId: request.threadId,
+          runId: request.runId,
+          ...(request.memory && {
+            memoryCharacters: request.memory.characters,
+            memoryPreferences: request.memory.preferences,
+            memoryDecisions: request.memory.decisions,
+          }),
+        },
       },
-    }),
+      { captureStackTrace: false },
+    ),
   )

@@ -97,7 +97,11 @@ test('bounds worker notices inside a single long Zen turn and includes both ends
     display: 'Zen',
   })
 
-  zen.expect(Locator.text('Question 1?')).toExist().expect(Locator.text('Question 199?')).toExist()
+  zen
+    .expect(Locator.text('Question 1?', { exact: false }))
+    .toExist()
+    .expect(Locator.text('Question 199?', { exact: false }))
+    .toExist()
 
   expect(zen.all(Locator.tag('p')).length).toBeLessThan(64)
 })
@@ -179,9 +183,9 @@ test('leaves a usage limit pause to the composer band and keeps its times once t
       ...props,
       thread: { ...owner, timeline: [pause, continued, Struct.omit(queued, ['queued'])] },
     }))
-    .expect(Locator.text('Usage limit reached'))
+    .expect(Locator.text('Usage limit reached', { exact: false }))
     .toHaveText(/^Paused at .+ · Usage limit reached$/u)
-    .expect(Locator.text('Resumed at'))
+    .expect(Locator.text('Resumed at', { exact: false }))
     .toExist()
     .expect(Locator.className('message-queued'))
     .toBeAbsent()

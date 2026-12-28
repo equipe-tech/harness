@@ -42,7 +42,7 @@ const CodeBlockProps = Schema.Struct({
   block: Schema.optionalKey(Schema.String),
 })
 
-export const wrapReads = { wrapped: { owner: CodeWraps, optional: true } } as const
+export const wrapReads = { wrapped: { provider: CodeWraps, optional: true } } as const
 
 export const changedWrap = (
   block: string,

@@ -12,7 +12,7 @@ import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
 import { contextProjection } from './context-prefix.ts'
 import { appendHistory, operationalState } from './history-lineage.ts'
-import { joinedMessages } from './message-batches.ts'
+import { detachMessageBatches, joinedMessages } from './message-batches.ts'
 import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
 import {
@@ -96,7 +96,11 @@ const collectMessages = ({ summary, held, tail }: ModelContext): ReadonlyArray<M
   return messages
 }
 
-export const contextMessages = contextProjection(collectMessages, joinedMessages)
+export const contextMessages = contextProjection(
+  collectMessages,
+  joinedMessages,
+  detachMessageBatches,
+)
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   const state = operationalState(events)

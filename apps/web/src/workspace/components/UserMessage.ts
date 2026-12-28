@@ -189,7 +189,7 @@ export const PromptFold = Html.component({
   name: 'PromptFold',
   props: PromptFoldProps,
   model: Schema.Struct({}),
-  reads: { expanded: { owner: PromptFolds } },
+  reads: { expanded: { provider: PromptFolds } },
   message: PromptFoldMessage,
 }).make({
   init: () => ({}),

@@ -10,6 +10,10 @@ const messageBatches = new WeakMap<Messages, MessageBatches>()
 
 export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
 
+export const detachMessageBatches = (messages: Messages) => {
+  messageBatches.delete(messages)
+}
+
 export const joinedMessages = (earlier: Messages, recent: Messages) => {
   const messages = earlier.concat(recent)
 

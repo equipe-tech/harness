@@ -2,16 +2,22 @@ import type { Database } from 'bun:sqlite'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { StoredThreadEventData, ThreadSequence } from '@harness/contracts/thread-event'
-import { Schema } from 'effect'
+import { Predicate, Schema } from 'effect'
 
 import { changedWaitsSql } from './background-waits.ts'
 import { coordinationAccessSql, coordinationBindings } from './coordination-append.ts'
 import { serializeSqlError } from './database-protocol.ts'
-import type { AppendGuard, AppendReceipt, AppendResult, AppendWrite } from './database-protocol.ts'
+import type {
+  AppendGuard,
+  AppendReceipt,
+  AppendResult,
+  AppendWrite,
+  CommittedRow,
+} from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
 import type { SavedRow } from './saved-thread-history.ts'
-import { storeEventPayload } from './stored-tool-output.ts'
+import { storeEventPayloadDetail } from './stored-tool-output.ts'
 
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
@@ -36,17 +42,131 @@ const rejected = (error: unknown) => ({
   error: serializeSqlError(error, 'execute'),
 })
 
+const isPlainObject = (value: unknown): value is object => {
+  if (!Predicate.isObject(value) || Array.isArray(value)) {
+    return false
+  }
+
+  const prototype: unknown = Object.getPrototypeOf(value)
+
+  return prototype === Object.prototype || prototype === null
+}
+
+const isCanonicalObject = (source: unknown, encoded: unknown): boolean => {
+  if (!isPlainObject(source) || !isPlainObject(encoded)) {
+    return false
+  }
+
+  const entries = Object.entries(source)
+
+  if (entries.length !== Object.keys(encoded).length) {
+    return false
+  }
+
+  return entries.every(
+    ([key, value]) =>
+      Object.hasOwn(encoded, key) &&
+      isCanonicalEqual(value, Object.getOwnPropertyDescriptor(encoded, key)?.value),
+  )
+}
+
+const isCanonicalArray = (source: ReadonlyArray<unknown>, encoded: unknown): boolean =>
+  Array.isArray(encoded) &&
+  source.length === encoded.length &&
+  source.every((item, index) => isCanonicalEqual(item, encoded[index]))
+
+const isCanonicalEqual = (source: unknown, encoded: unknown): boolean => {
+  if (source === undefined) {
+    return false
+  }
+
+  if (typeof source === 'number') {
+    return Object.is(source, encoded) && !Object.is(source, -0)
+  }
+
+  if (Array.isArray(source)) {
+    return isCanonicalArray(source, encoded)
+  }
+
+  if (typeof source === 'object' && source !== null) {
+    return isCanonicalObject(source, encoded)
+  }
+
+  return source === encoded
+}
+
+const resolveBatchPayloads = (
+  cell: ReturnType<typeof applyCell> | undefined,
+  encoded: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>['encoded'],
+) => {
+  if (cell?._tag !== 'Ended') {
+    return { canonical: encoded.canonical, payloads: encoded.events }
+  }
+
+  const ended = encodeEvent(cell.event)
+
+  return { canonical: [ended], payloads: [storeEventPayloadDetail(ended)] }
+}
+
 const prepare = (write: AppendWrite) => {
   try {
     const encoded = encodeAppendBatch(write)
-    const events = encoded.events.map(storeEventPayload)
+    const events = encoded.events.map(storeEventPayloadDetail)
 
     const retained = packOutput(write.events.at(-1), write.lastOutput)
 
-    return { _tag: 'Ready' as const, encoded: { ...encoded, events }, write, retained }
+    return {
+      _tag: 'Ready' as const,
+      encoded: { ...encoded, canonical: encoded.events, events },
+      write,
+      retained,
+    }
   } catch (error) {
     return rejected(error)
   }
+}
+
+const settleRows = (
+  write: AppendWrite,
+  cell: ReturnType<typeof applyCell> | undefined,
+  canonical: ReadonlyArray<typeof StoredThreadEventData.Encoded>,
+  payloads: ReadonlyArray<ReturnType<typeof storeEventPayloadDetail>>,
+  receipts: ReadonlyArray<AppendReceipt>,
+) => {
+  if (!write.returnRows) {
+    return { rows: [] }
+  }
+
+  const sources = cell?._tag === 'Ended' ? [cell.event] : write.events
+
+  if (
+    sources.length === canonical.length &&
+    canonical.every((encoded, index) => isCanonicalEqual(sources[index], encoded))
+  ) {
+    return {
+      committed: payloads.map(({ characters, output }): CommittedRow => ({
+        characters,
+        ...(output !== null && { output_zstd: output }),
+      })),
+    }
+  }
+
+  const rows: Array<SavedRow> = []
+
+  for (const [index, receipt] of receipts.entries()) {
+    const entry = payloads[index]
+
+    if (entry !== undefined) {
+      rows.push({
+        sequence: receipt.sequence,
+        recordedAt: receipt.recordedAt,
+        payload: entry.payload,
+        output_zstd: entry.output,
+      })
+    }
+  }
+
+  return { rows }
 }
 
 const insertBatch = (
@@ -54,16 +174,13 @@ const insertBatch = (
   { encoded, write, retained }: Extract<ReturnType<typeof prepare>, { _tag: 'Ready' }>,
 ): AppendResult => {
   const cell = write.cell && applyCell(db, write)
-
-  const payloads =
-    cell?._tag === 'Ended' ? [storeEventPayload(encodeEvent(cell.event))] : encoded.events
+  const { canonical, payloads } = resolveBatchPayloads(cell, encoded)
 
   const row = db.query<{ readonly maxSeq: number }, [string]>(maxSequenceSql).get(encoded.threadId)
 
   let next = row?.maxSeq ?? 0
   const insert = db.query(insertEventSql)
   const receipts: Array<AppendReceipt> = []
-  const rows: Array<SavedRow> = []
 
   for (const { payload, output } of payloads) {
     next += 1
@@ -73,10 +190,6 @@ const insertBatch = (
     const receipt = { sequence: ThreadSequence.make(next), recordedAt: encoded.recordedAt }
 
     receipts.push(cell ? { ...receipt, cell } : receipt)
-
-    if (write.returnRows) {
-      rows.push({ ...receipt, payload, output_zstd: output })
-    }
   }
 
   if (retained) {
@@ -87,7 +200,7 @@ const insertBatch = (
     db.query(linkOutput).run(encoded.threadId, next, key, receipt, partial)
   }
 
-  return { _tag: 'Committed', receipts, rows }
+  return { _tag: 'Committed', receipts, ...settleRows(write, cell, canonical, payloads, receipts) }
 }
 
 const superseded = (db: Database, guard: AppendGuard) => {

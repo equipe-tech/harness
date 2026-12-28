@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Fiber } from 'effect'
 
+import { hasCompressedReply } from './history-compression.ts'
 import { operationalState } from './history-lineage.ts'
 import { makeHistoryRetention, restoreHistory } from './history-retention.ts'
-import { readHistoryRows } from './saved-thread-history.ts'
+import { readCommittedEvents, readHistoryRows } from './saved-thread-history.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 
 const first = ThreadId.make('first')
@@ -239,6 +240,33 @@ test('only equal replies share space and a packed history must fit again after r
 
   expect(histories.peek(first)).toBeUndefined()
   expect(histories.peek(second)).toBeDefined()
+})
+
+test('packing a full batch of committed replies leaves room to keep the next reply as plain text', async () => {
+  const contents = [...Array.from({ length: 32 }, () => 'a'.repeat(32_768)), 'b'.repeat(8192)]
+
+  const events = sequenced(
+    contents.map((content, index) => ({
+      _tag: 'ToolCallFinished',
+      runId: RunId.make('run'),
+      toolCallId: ToolCallId.make(`call-${index}`),
+      nested: { cellId: CellId.make('cell'), line: 1 },
+      outcome: { _tag: 'Completed', content },
+    })),
+  )
+
+  const entries = events.map((event, index) => ({
+    event,
+    characters: (contents[index]?.length ?? 0) + 100,
+  }))
+
+  const tail = await Effect.runPromise(readCommittedEvents(entries, 1, 1_048_576))
+
+  expect(tail.events.map(hasCompressedReply)).toEqual([
+    ...Array.from({ length: 31 }, () => false),
+    true,
+    false,
+  ])
 })
 
 test('a reader can stop after a large event before decoding the following row', () =>
