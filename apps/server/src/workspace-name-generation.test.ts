@@ -64,6 +64,31 @@ test('sends only a bounded excerpt with no tools and returns the selected modelâ
   })
 })
 
+test('describes the invoked skills to the naming model and accepts a missing title', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('{"name":null}'), responseEnded()),
+  ])
+
+  const name = await Effect.runPromise(
+    namingWith(provider)({
+      ...request,
+      text: '/comments',
+      skills: [{ name: 'comments', description: 'Address "review" feedback' }],
+    }),
+  )
+
+  const { systemPrompt, messages } = provider.requestAt(0)
+
+  expect(name).toBeNull()
+  expect(systemPrompt).toContain('return {"name":null} instead of guessing')
+
+  expect(systemPrompt).toContain(
+    String.raw`{"name":"comments","description":"Address \"review\" feedback"}`,
+  )
+
+  expect(messages).toMatchObject([{ text: '/comments' }])
+})
+
 test.each([
   ['branch', 'feat/add-search', 'feat/add-search'],
   ['branch', 'topic/repair-login', null],

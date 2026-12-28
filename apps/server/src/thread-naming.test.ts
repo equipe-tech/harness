@@ -45,7 +45,9 @@ test.each([
         const entered = yield* Deferred.make<void>()
         const release = yield* Deferred.make<void>()
         const finished = yield* Queue.unbounded<boolean>()
-        const prompts: Array<Pick<Parameters<NameSuggestion>[0], 'text' | 'account'>> = []
+
+        const prompts: Array<Pick<Parameters<NameSuggestion>[0], 'text' | 'account' | 'skills'>> =
+          []
 
         yield* QuotaLedger.use((ledger) =>
           ledger.observe({
@@ -58,8 +60,8 @@ test.each([
           }),
         ).pipe(Effect.provide(QuotaLedger.sqlite(database)))
 
-        const title = automaticThreadTitle(threads.organization, ({ text, account }) => {
-          prompts.push({ text, account })
+        const suggest: NameSuggestion = ({ text, account, skills = [] }) => {
+          prompts.push({ text, account, skills })
 
           if (prompts.length > 1) {
             return Effect.succeed('Unexpected second suggestion')
@@ -69,7 +71,19 @@ test.each([
             Effect.andThen(Deferred.await(release)),
             Effect.as('Account recovery'),
           )
-        })
+        }
+
+        const title = automaticThreadTitle(threads.organization, suggest, () =>
+          Effect.succeed([
+            {
+              name: 'recover',
+              description: 'Repair account recovery',
+              source: 'Personal',
+              entry: 'recover',
+              modelInvocation: true,
+            },
+          ]),
+        )
 
         const provider = scriptedProvider([answer, answer])
 
@@ -105,7 +119,7 @@ test.each([
 
         const follow = execution.follow({ id, after: 0, resume: false }).pipe(Stream.runCollect)
 
-        yield* submit('Fix the recovery form.', 'first')
+        yield* submit('/recover', 'first')
 
         yield* Deferred.await(entered)
 
@@ -140,7 +154,13 @@ test.each([
     )
 
     expect(result).toEqual({
-      prompts: [{ text: 'Fix the recovery form.', account: 'work' }],
+      prompts: [
+        {
+          text: '/recover',
+          account: 'work',
+          skills: [{ name: 'recover', description: 'Repair account recovery' }],
+        },
+      ],
       conversationAccount: Option.some('work'),
       first: expectedFirst,
       second: false,

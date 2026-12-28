@@ -179,6 +179,23 @@ export const skillPath = (
   home: string,
 ) => join(source === 'Project' ? directory : home, skillsFolder, entry, 'SKILL.md')
 
+const writtenSkill = /(?<![^\s([{"'`])\/([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w/-])/gu
+
+export const writtenSkills = (available: SkillListing, text: string) => {
+  const names = new Set(Array.from(text.matchAll(writtenSkill), ([, name]) => name))
+
+  return names.size === 0
+    ? Effect.succeed([])
+    : available.pipe(
+        Effect.map((skills) =>
+          skills.flatMap(({ name, description }) =>
+            names.has(name) ? [{ name, description }] : [],
+          ),
+        ),
+        Effect.orElseSucceed(() => []),
+      )
+}
+
 const isSkill = ({ target }: SubmittedMention) => target._tag === 'Skill'
 
 const skillLocator = (

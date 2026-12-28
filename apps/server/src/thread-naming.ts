@@ -6,6 +6,8 @@ import type { FileSystem } from 'effect'
 
 import type { BranchOwnership } from './automatic-branch.ts'
 import { renameAutomaticBranch } from './rename-branch.ts'
+import { writtenSkills } from './skills.ts'
+import type { SkillListing } from './skills.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadExecution } from './thread-execution.ts'
 import type { NamingRequest } from './workspace-name-generation.ts'
@@ -52,7 +54,11 @@ export const automaticBranchName =
     }).pipe(Effect.ignore)
 
 export const automaticThreadTitle =
-  (organization: ThreadCatalog['Service']['organization'], suggest: NameSuggestion) =>
+  (
+    organization: ThreadCatalog['Service']['organization'],
+    suggest: NameSuggestion,
+    skillsAt: (cwd: string) => SkillListing,
+  ) =>
   ({ threadId: id, sequence, model, account }: InputHandoff) =>
     Effect.gen(function* () {
       const input = yield* organization.firstTitleInput(id, sequence)
@@ -62,7 +68,8 @@ export const automaticThreadTitle =
       }
 
       const { cwd, text } = input
-      const title = yield* suggest({ kind: 'title', cwd, model, account, text })
+      const skills = yield* writtenSkills(skillsAt(cwd), text)
+      const title = yield* suggest({ kind: 'title', cwd, model, account, text, skills })
 
       return title ? yield* organization.setAutomaticTitle(id, title) : false
     }).pipe(Effect.orElseSucceed(() => false))

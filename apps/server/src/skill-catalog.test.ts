@@ -7,7 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
 
 import { skillCatalog } from './skill-catalog.ts'
-import { listSkills, skillMentionsBeforeCheckout } from './skills.ts'
+import { listSkills, skillMentionsBeforeCheckout, writtenSkills } from './skills.ts'
 
 let root = ''
 
@@ -65,6 +65,18 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(root, { recursive: true, force: true })
+})
+
+test.each([
+  ['/kept', ['Explicit false']],
+  ['Run (/kept), then /escaped.', ['Explicit false', 'Fix <a> & "b"']],
+  ['Read src/kept, /kept/file and /kept-more', []],
+])('finds the skills written in %j', async (text, descriptions) => {
+  const { project, home } = directories('flags')
+
+  const found = await run((fs) => writtenSkills(listSkills(fs, project, home), text))
+
+  expect(found.map(({ description }) => description)).toEqual(descriptions)
 })
 
 test('lists skills by their flag and hides a personal skill behind an opted-out project skill', async () => {
