@@ -12,7 +12,7 @@ test('concurrent resumes share only identical journal intervals and excess reads
     const batch = { cursor: to, changes: [{ kind: 'Thread', id: 'one' }] } as const
     const started = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
-    const transactions: Array<string> = []
+    const transactions: Array<Effect.Success<typeof ReaderPriority>> = []
 
     const read = yield* makeWorkspaceJournalReads(() =>
       Effect.gen(function* () {

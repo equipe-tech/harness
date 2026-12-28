@@ -124,6 +124,12 @@ test('contended lookups keep priority, cancellation and individual row or error 
           read(20).pipe(Effect.provideService(ThreadReadPolicy, () => 'Wait')),
         )
 
+        const completion = (value: number, reserveLastUntil: bigint) =>
+          start(read(value).pipe(Effect.provideService(ReaderPriority, { reserveLastUntil })))
+
+        const firstEnd = yield* completion(50, 1n)
+        const nextEnd = yield* completion(60, 2n)
+
         const command = yield* start(
           read(30).pipe(Effect.provideService(ReaderPriority, 'Command')),
         )
@@ -134,7 +140,7 @@ test('contended lookups keep priority, cancellation and individual row or error 
 
         external.run('UPDATE sample SET n = 2')
 
-        return { first, bad, big, small, running, command, cancel }
+        return { first, bad, big, small, running, command, cancel, firstEnd, nextEnd }
       }),
     )
 
@@ -151,11 +157,18 @@ test('contended lookups keep priority, cancellation and individual row or error 
       ]),
     ).toEqual([[{ n: 12 }], [{ n: 14n }], [{ n: 15 }], [{ n: 22 }], [{ n: 32 }], [{ n: 42 }]])
 
+    expect(yield* Fiber.joinAll([pending.firstEnd, pending.nextEnd])).toEqual([
+      [{ n: 52 }],
+      [{ n: 62 }],
+    ])
+
     expect(groups).toEqual([
       [[{ n: 42 }]],
       [[{ n: 32 }]],
       [[{ n: 12 }], 'execute', [{ n: 14n }], [{ n: 15 }]],
       [[{ n: 22 }]],
+      [[{ n: 52 }]],
+      [[{ n: 62 }]],
     ])
 
     const pinned = yield* sql.withTransaction(

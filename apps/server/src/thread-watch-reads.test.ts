@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 
+import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber, Queue, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { runTimed } from './scenario.test-utils.ts'
+import { run, runTimed, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { threadDetail, threadRevision } from './thread-detail.fixture.ts'
 import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
@@ -353,4 +354,129 @@ test('an interactive wake keeps a branch hint from the interrupted completion re
   expect(result.delivered).toMatchObject([
     { _tag: 'Detail', thread: { sequence: 1, status: 'Running', branch: 'changed' } },
   ])
+})
+
+const lastReader = (scenario: 'Rename' | 'Revision' | 'Detail') =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* threadProject
+
+      return yield* Effect.gen(function* () {
+        const storage = yield* serverDatabase(database).pipe(
+          Effect.filterOrFail((db) => db !== undefined),
+        )
+
+        const changes = makeThreadChanges()
+        const frames: Array<ThreadFrame> = []
+        const admitted: Array<string> = []
+        const runId = RunId.make('run')
+        const started = yield* Deferred.make<void>()
+        const deliver = yield* Deferred.make<void>()
+        let finished = false
+        let title = 'First'
+
+        if (scenario !== 'Detail') {
+          yield* storage.reader.reserve
+        }
+
+        const checkout = (kind: string) =>
+          Effect.scoped(storage.reader.reserve).pipe(
+            Effect.orDie,
+            Effect.tap(() => Effect.sync(() => admitted.push(kind))),
+          )
+
+        const reader = yield* makeThreadWatchReads({
+          revision: () =>
+            Effect.gen(function* () {
+              yield* checkout('revision')
+
+              if (finished && scenario === 'Detail') {
+                yield* Deferred.succeed(started, undefined)
+
+                yield* Deferred.await(deliver)
+              }
+
+              return { ...revision(finished ? 2 : 1), savedTitle: title }
+            }),
+          readThread: () =>
+            Effect.map(checkout('detail'), () => ({
+              detail: finished
+                ? { ...threadDetail, id, title, sequence: 2, status: 'Done' as const }
+                : { ...threadDetail, id, title, sequence: 1, status: 'Running' as const, runId },
+              live: !finished,
+              events: [],
+            })),
+        })
+
+        yield* watchThread(reader, { changes, tail: () => undefined }, id).pipe(
+          Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
+          Effect.forkChild({ startImmediately: true }),
+        )
+
+        yield* TestClock.adjust('50 millis')
+
+        finished = true
+
+        changes.publish(id, 'RunEnded')
+
+        changes.publish(id, 'Released')
+
+        if (scenario === 'Detail') {
+          yield* Deferred.await(started)
+
+          yield* storage.reader.reserve
+
+          yield* Deferred.succeed(deliver, undefined)
+        }
+
+        yield* TestClock.adjust('50 millis')
+
+        const early = admitted.slice(2)
+
+        if (scenario === 'Rename') {
+          title = 'Renamed'
+
+          changes.publish(id, 'Interactive')
+        }
+
+        yield* TestClock.adjust('149 millis')
+
+        const before = frames.slice(1)
+
+        yield* TestClock.adjust('1 millis')
+
+        return { early, before, later: frames.slice(1), admitted }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(TestClock.layer()),
+        Effect.provide(threadDatabaseWorkers(database)),
+      )
+    }),
+  )
+
+test('a completion leaves the last database reader for a rename before the deadline', async () => {
+  expect(await lastReader('Rename')).toMatchObject({
+    early: [],
+    before: [{ _tag: 'Detail', thread: { status: 'Done', title: 'Renamed' } }],
+    later: [{ _tag: 'Detail', thread: { status: 'Done', title: 'Renamed' } }],
+    admitted: ['revision', 'detail', 'revision', 'detail'],
+  })
+})
+
+test('a completion can use the last database reader at its original deadline', async () => {
+  expect(await lastReader('Revision')).toMatchObject({
+    early: [],
+    before: [],
+    later: [{ _tag: 'Detail', thread: { status: 'Done', title: 'First' } }],
+    admitted: ['revision', 'detail', 'revision', 'detail'],
+  })
+})
+
+test('a completion checks database capacity again between revision and detail', async () => {
+  expect(await lastReader('Detail')).toMatchObject({
+    early: ['revision'],
+    before: [],
+    later: [{ _tag: 'Detail', thread: { status: 'Done', title: 'First' } }],
+    admitted: ['revision', 'detail', 'revision', 'detail'],
+  })
 })

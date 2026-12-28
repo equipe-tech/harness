@@ -158,7 +158,7 @@ export const databaseTaps = {
     ],
   },
   'packages/agent-loop/src/reader-admission.ts': {
-    hash: 'c2bf9c80c3adbc165ab214ec4136b38ba21d6c90cc6912282d3a7fdc3af1ad60',
+    hash: '240c8afcdbe9d5c29a0720e273b1abdbed43d802ff44efae2a5fe6cf1eed5c98',
     edits: [
       [
         'if (available > 0) {',

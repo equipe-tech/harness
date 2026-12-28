@@ -87,6 +87,7 @@ export const pace = (clock: Clock.Clock, interval: bigint) => {
   let due = 0n
 
   return {
+    deadline: () => due,
     remaining: () => due - clock.monotonicTimeNanosUnsafe(),
     mark: () => {
       due = clock.monotonicTimeNanosUnsafe() + interval

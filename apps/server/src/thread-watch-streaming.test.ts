@@ -239,6 +239,31 @@ test('a revision check wins a tie with the next draft frame', async () => {
   })
 })
 
+test('a text wake with an unchanged draft keeps the scheduled revision check', async () => {
+  const result = await Effect.gen(function* () {
+    const { frames, delta } = yield* submitted
+
+    delta('Hello')
+
+    yield* TestClock.adjust(0)
+
+    delta('')
+
+    yield* TestClock.adjust('249 millis')
+
+    const before = frames.slice(2)
+
+    yield* TestClock.adjust('1 millis')
+
+    return { before, next: frames.slice(3) }
+  }).pipe(runTimed, Effect.runPromise)
+
+  expect(result).toMatchObject({
+    before: [{ _tag: 'Streaming', from: 0, text: 'Hello' }],
+    next: [{ _tag: 'Patch', from: 3, thread: { sequence: 3, streaming: 'Hello' } }],
+  })
+})
+
 const recheckDraft = (timing: 'OlderTail' | 'RetryDuringDetail') =>
   Effect.gen(function* () {
     const { frames, delta } = yield* submit(timing)

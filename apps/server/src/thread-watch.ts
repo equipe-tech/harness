@@ -1,4 +1,4 @@
-import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
+import { ReaderPriority, ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
@@ -291,12 +291,16 @@ export const watchThread = (
         const completion =
           priority === 'Paced' && pending && released(pending) ? pending : undefined
 
+        const reserveLastUntil = reads.deadline()
+
         return <A extends object>(work: Effect.Effect<A, WorkspaceError>) => {
           if (!completion) {
             return work
           }
 
-          return Effect.map(Effect.raceFirst(work, inbox.interactive), (result) => {
+          const early = Effect.provideService(work, ReaderPriority, { reserveLastUntil })
+
+          return Effect.map(Effect.raceFirst(early, inbox.interactive), (result) => {
             if (result === undefined) {
               completion.forEach(inbox.wake)
             }

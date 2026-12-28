@@ -1,13 +1,18 @@
-import { Context, Deferred, Effect } from 'effect'
+import { Clock, Context, Deferred, Duration, Effect, Latch } from 'effect'
 import { LockTimeoutError, SqlError } from 'effect/sql/SqlError'
 
 const priorities = ['Cancel', 'Command', 'Thread', 'Workspace', 'Tasks', 'Maintenance'] as const
 
 type Priority = (typeof priorities)[number]
 
-export const ReaderPriority = Context.Reference<Priority>('harness/ReaderPriority', {
-  defaultValue: () => 'Thread',
-})
+type EarlyThreadRead = { readonly reserveLastUntil: bigint }
+
+export const ReaderPriority = Context.Reference<Priority | EarlyThreadRead>(
+  'harness/ReaderPriority',
+  {
+    defaultValue: () => 'Thread',
+  },
+)
 
 export const ThreadReadPolicy = Context.Reference<() => 'Command' | 'Wait' | 'Reject'>(
   'harness/ThreadReadPolicy',
@@ -21,6 +26,25 @@ type Waiter = {
 
 const maxWaiting = 64
 const maxBypasses = 7
+
+const admissionRequest = Effect.gen(function* () {
+  const requested = yield* ReaderPriority
+
+  if (typeof requested === 'object') {
+    const clock = yield* Clock.Clock
+
+    return {
+      priority: 'Thread',
+      policy: 'Wait',
+      remaining: () => requested.reserveLastUntil - clock.monotonicTimeNanosUnsafe(),
+    } as const
+  }
+
+  const policy = requested === 'Thread' ? (yield* ThreadReadPolicy)() : 'Reject'
+  const priority = policy === 'Command' ? 'Command' : requested
+
+  return { priority, policy, remaining: undefined } as const
+})
 
 const makeLine = (priority: Priority) => {
   const line = new Set<Waiter>()
@@ -81,6 +105,7 @@ const makeLine = (priority: Priority) => {
 
 export const makeReaderAdmission = (capacity: number) => {
   const queues = priorities.map(makeLine)
+  const spare = Latch.makeUnsafe()
   let available = capacity
   let ticket = 0
   let bypasses = 0
@@ -98,6 +123,10 @@ export const makeReaderAdmission = (capacity: number) => {
       bypasses = 0
 
       available++
+
+      if (available > 1) {
+        spare.openUnsafe()
+      }
 
       return
     }
@@ -117,10 +146,20 @@ export const makeReaderAdmission = (capacity: number) => {
 
   return Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const requested = yield* ReaderPriority
-      const policy = requested === 'Thread' ? (yield* ThreadReadPolicy)() : 'Reject'
-      const priority = policy === 'Command' ? 'Command' : requested
+      const { priority, policy, remaining } = yield* admissionRequest
       const queue = queues.find((entry) => entry.priority === priority)
+
+      while (remaining && available < 2) {
+        const delay = remaining()
+
+        if (delay <= 0n) {
+          break
+        }
+
+        spare.closeUnsafe()
+
+        yield* restore(spare.await.pipe(Effect.timeoutOption(Duration.nanos(delay))))
+      }
 
       if (available > 0) {
         available--
