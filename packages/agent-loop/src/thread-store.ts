@@ -368,9 +368,11 @@ const makeStore = (
 
     return append.pipe(
       Effect.mapError(appendError),
-      Effect.withSpan(historyWriteSpan, {
-        attributes: { threadId, eventCount: events.length },
-      }),
+      Effect.withSpan(
+        historyWriteSpan,
+        { attributes: { threadId, eventCount: events.length } },
+        { captureStackTrace: false },
+      ),
     )
   }
 

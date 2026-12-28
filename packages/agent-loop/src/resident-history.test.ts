@@ -572,3 +572,64 @@ test('a delayed empty backgroundWaits read cannot hide a concurrent resume wait 
       expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 7, name: 'build' }])
     }),
   ))
+
+test('reactivity subscriptions notify active history and task listeners across subscribe and unsubscribe cycles', () =>
+  scenario((store, database) =>
+    Effect.gen(function* () {
+      const seen: Array<string> = []
+
+      yield* store.append(thread, ended)
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* database.subscribeHistory(undefined, () => seen.push('all'))
+
+          yield* database.subscribeHistory(thread, () => seen.push('thread'))
+
+          yield* database.subscribeTasks(() => seen.push('tasks'))
+
+          yield* store.append(thread, {
+            _tag: 'TaskDelegated',
+            runId,
+            toolCallId: ToolCallId.make('call'),
+            worker: ThreadId.make('worker'),
+            task: 'Check',
+          })
+
+          database.notifyHistory(thread)
+        }),
+      )
+
+      expect(seen).toEqual(['all', 'thread', 'tasks', 'all', 'thread'])
+
+      seen.length = 0
+
+      yield* store.append(thread, ended)
+
+      database.notifyHistory(thread)
+
+      expect(seen).toEqual([])
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* database.subscribeHistory(thread, () => seen.push('outer'))
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* database.subscribeHistory(thread, () => seen.push('inner'))
+
+              yield* store.append(thread, ended)
+            }),
+          )
+
+          expect(seen.toSorted()).toEqual(['inner', 'outer'])
+
+          seen.length = 0
+
+          yield* store.append(thread, queued)
+
+          expect(seen).toEqual(['outer'])
+        }),
+      )
+    }),
+  ))

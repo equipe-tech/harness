@@ -31,6 +31,13 @@ export type { WorkspaceSnapshotData, WorkspaceThreadRow } from './database-proto
 const decodeOptionalTaskProgress = (result: ReadonlyArray<TaskProgressRow> | null) =>
   result === null ? Effect.succeed(null) : decodeTaskProgress(result)
 
+const isTaskEvent = ({ _tag }: AppendInput['events'][number]) =>
+  _tag === 'TaskDelegated' ||
+  _tag === 'WorkerMessaged' ||
+  _tag === 'TaskAsked' ||
+  _tag === 'TaskFinished' ||
+  _tag === 'QuestionAsked'
+
 class ThreadDatabaseWriters extends LayerMap.Service<ThreadDatabaseWriters>()(
   '@harness/agent-loop/ThreadDatabaseWriters',
   { lookup: (filename: string) => SqliteClient.layer({ filename }) },
@@ -157,37 +164,74 @@ const openServerDatabase = Effect.fnUntraced(function* (
   const history = 'thread-history'
   const thread = (id: ThreadId) => `${history}:${id}`
   const historyKeys = (id: ThreadId) => [history, thread(id)]
+  const watchers = new Map<string, number>()
 
   const subscribe = (key: string, notify: () => void) =>
     Effect.acquireRelease(
-      Effect.sync(() => changes.registerUnsafe([key], notify)),
-      (unsubscribe) => Effect.sync(unsubscribe),
+      Effect.sync(() => {
+        watchers.set(key, (watchers.get(key) ?? 0) + 1)
+
+        return changes.registerUnsafe([key], notify)
+      }),
+      (unsubscribe) =>
+        Effect.sync(() => {
+          const remaining = (watchers.get(key) ?? 1) - 1
+
+          if (remaining > 0) {
+            watchers.set(key, remaining)
+          } else {
+            watchers.delete(key)
+          }
+
+          unsubscribe()
+        }),
     )
 
-  const committed = ({ threadId, events }: AppendInput) => {
-    if (events.length === 0) {
+  const invalidateSubscribed = (keys: ReadonlyArray<string>) => {
+    if (watchers.size === 0) {
       return
     }
 
-    const keys = historyKeys(threadId)
+    const active = keys.filter((key) => watchers.has(key))
 
-    if (
-      events.some(
-        ({ _tag }) =>
-          _tag === 'TaskDelegated' ||
-          _tag === 'WorkerMessaged' ||
-          _tag === 'TaskAsked' ||
-          _tag === 'TaskFinished' ||
-          _tag === 'QuestionAsked',
-      )
-    ) {
+    if (active.length > 0) {
+      changes.invalidateUnsafe(active)
+    }
+  }
+
+  const invalidateCommitted = ({ threadId, events }: AppendInput) => {
+    const keys: Array<string> = []
+
+    if (watchers.has(history)) {
+      keys.push(history)
+    }
+
+    const threadKey = thread(threadId)
+
+    if (watchers.has(threadKey)) {
+      keys.push(threadKey)
+    }
+
+    if (watchers.has(tasks) && events.some(isTaskEvent)) {
       keys.push(tasks)
     }
 
-    changes.invalidateUnsafe(keys)
+    if (keys.length > 0) {
+      changes.invalidateUnsafe(keys)
+    }
+  }
+
+  const committed = (input: AppendInput) => {
+    if (input.events.length === 0) {
+      return
+    }
+
+    if (watchers.size > 0) {
+      invalidateCommitted(input)
+    }
 
     if (!resident) {
-      scheduleCheckpoint(threadId)
+      scheduleCheckpoint(input.threadId)
     }
   }
 
@@ -243,7 +287,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
     workspaceChanges: workspaceChanges(reader.sql),
     ensureEventSchema: eventSchema(reader.sql, writer.sql, resident),
     subscribeTasks: (notify: () => void) => subscribe(tasks, notify),
-    notifyHistory: (id: ThreadId) => changes.invalidateUnsafe(historyKeys(id)),
+    notifyHistory: (id: ThreadId) => invalidateSubscribed(historyKeys(id)),
     subscribeHistory: (id: ThreadId | undefined, notify: () => void) =>
       id === undefined
         ? subscribe(history, notify)
