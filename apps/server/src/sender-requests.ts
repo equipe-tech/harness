@@ -1,7 +1,6 @@
 import { awaitedRequests, notificationId } from '@harness/agent-loop/request-waits'
 import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
-import { isQueuedInput } from '@harness/agent-loop/thread-projections'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import {
@@ -21,23 +20,28 @@ import type { SqlClient } from 'effect/sql'
 const requestIndex = (events: ReadonlyArray<ThreadEvent>) => {
   const intents = new Map<InputId, ThreadRequest>()
   const outcomes = new Map<InputId, RequestOutcome>()
+  const queued = new Set<InputId>()
 
   for (const event of events) {
     if (event._tag === 'ThreadRequested') {
       intents.getOrInsert(event.request, event)
     } else if (event._tag === 'ThreadRequestClosed') {
       outcomes.getOrInsert(event.request, event)
+    } else if (event._tag === 'InputQueued') {
+      queued.add(event.inputId)
+    } else if (event._tag === 'InputAccepted' || event._tag === 'InputWithdrawn') {
+      queued.delete(event.inputId)
     }
   }
 
-  return { intents, outcomes }
+  return { intents, outcomes, queued }
 }
 
 export const unsettledRequests = (
   events: ReadonlyArray<ThreadEvent>,
   awaited: ReadonlySet<InputId>,
 ) => {
-  const { intents, outcomes } = requestIndex(events)
+  const { intents, outcomes, queued } = requestIndex(events)
   const parked = new Set<string>(pendingThreadWaits(events).map((wait) => wait.request))
 
   return Array.from(intents.values(), (intent) => ({
@@ -48,7 +52,7 @@ export const unsettledRequests = (
       !outcome ||
       awaited.has(request) ||
       parked.has(request) ||
-      isQueuedInput(events, notificationId(request)),
+      queued.has(notificationId(request)),
   )
 }
 

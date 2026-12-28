@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { initialRunInput } from '@harness/agent-loop/thread-projections'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -227,3 +228,30 @@ test.each(kept)('withdrawing a notification keeps an input that is %s', (_, even
     }),
   ),
 )
+
+test('delivery holds an input queued before an account change until newer input arrives', () => {
+  const changed = RunId.make('changed')
+  const later = RunId.make('later')
+
+  const history: ReadonlyArray<ThreadEventData> = [
+    queued,
+    { _tag: 'ProviderAccountChanged', runId: changed },
+    {
+      _tag: 'RunEnded',
+      runId: changed,
+      failure: { reason: 'AccountChanged', message: 'The account changed.' },
+    },
+  ]
+
+  const newer: ReadonlyArray<ThreadEventData> = [
+    { ...human, inputId: other },
+    { _tag: 'InputAccepted', inputId: other, runId: later },
+    { _tag: 'RunEnded', runId: later },
+  ]
+
+  const admitted = (events: ReadonlyArray<ThreadEventData>) =>
+    initialRunInput(sequenced(events), { agent: [inputId] }).map((input) => input.inputId)
+
+  expect(admitted(history)).toEqual([])
+  expect(admitted([...history, ...newer])).toEqual([inputId])
+})

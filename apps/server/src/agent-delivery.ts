@@ -7,6 +7,7 @@ import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
 import {
   hasQueuedUserInput,
   isQueuedInput,
+  waitsForNewInput,
   submittedInput,
 } from '@harness/agent-loop/thread-projections'
 import {
@@ -201,6 +202,26 @@ const deliveryState = (
   return hasQueuedUserInput(events) || (origin.kind === 'Outcome' && !wakes) ? 'Busy' : 'Ready'
 }
 
+const sharedState = (
+  events: ReadonlyArray<ThreadEvent>,
+  delivery: Arr.NonEmptyReadonlyArray<AgentInput>,
+  wakes: boolean,
+) => {
+  const [first, ...joined] = delivery
+  const own = deliveryState(events, first, wakes)
+
+  if (own !== 'Ready') {
+    return own
+  }
+
+  const held =
+    waitsForNewInput(events) && delivery.every(({ inputId }) => isQueuedInput(events, inputId))
+
+  return held || joined.some((input) => deliveryState(events, input, wakes) !== 'Ready')
+    ? 'Busy'
+    : 'Ready'
+}
+
 export const prepareAgentDelivery = Effect.fnUntraced(function* (
   events: ReadonlyArray<ThreadEvent>,
   attempt: AgentAttempt,
@@ -220,10 +241,7 @@ export const prepareAgentDelivery = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'Busy' })
   }
 
-  const [first, ...joined] = attempt.delivery
-  const own = deliveryState(events, first, wakes)
-  const changed = joined.some((input) => deliveryState(events, input, wakes) !== 'Ready')
-  const state = own === 'Ready' && changed ? 'Busy' : own
+  const state = sharedState(events, attempt.delivery, wakes)
 
   if (state === 'InvalidInput' || state === 'Busy') {
     return yield* new WorkspaceError({ reason: state })
@@ -239,6 +257,18 @@ export const prepareAgentDelivery = Effect.fnUntraced(function* (
 
   return true
 })
+
+export const wakesOnSavedOutcome = (database: string, { id, delivery }: AgentAttempt) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore
+    const awaited = yield* store.awaitedRequests(id)
+
+    return (
+      delivery !== 'Recover' &&
+      delivery.every(({ origin }) => origin.kind !== 'Outcome' || awaited.has(origin.request)) &&
+      (yield* store.wakesOnOutcome(id))
+    )
+  }).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
 export const deliverAgent = Effect.fnUntraced(function* (
   loop: AgentLoop['Service'],

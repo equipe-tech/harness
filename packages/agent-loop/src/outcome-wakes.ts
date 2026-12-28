@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { hasRequestWait } from './request-waits.ts'
+import { hasRequestWait, notificationIdSql } from './request-waits.ts'
 import { savedAccepted, savedLifecycle, savedReceipt } from './thread-event-filters.ts'
 import { ThreadStoreError } from './thread-store-error.ts'
 
@@ -43,6 +43,28 @@ const startedByRequest = (threadId: string) => `EXISTS (
 
 export const latestRunSucceeded = (threadId: string) => succeeded(threadId, lastLifecycle(threadId))
 
+const waitsForNewInput = (threadId: string) => `EXISTS (
+  SELECT 1 FROM (
+    SELECT sequence, payload FROM thread_events INDEXED BY thread_events_lifecycle
+    WHERE thread_id = ${threadId} AND ${savedLifecycle}
+      AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('RunEnded', 'RunCancelled') END
+    ORDER BY sequence DESC LIMIT 1
+  ) change
+  WHERE json_extract(change.payload, '$.failure.reason') = 'AccountChanged'
+    AND NOT EXISTS (
+      SELECT 1 FROM thread_events INDEXED BY thread_events_input_receipt
+      WHERE thread_id = ${threadId} AND ${savedReceipt} AND sequence > change.sequence
+        AND json_extract(payload, '$._tag') = 'InputQueued'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM request_waits WHERE request_waits.thread_id = ${threadId} AND NOT EXISTS (
+        SELECT 1 FROM thread_events INDEXED BY thread_events_input_receipt
+        WHERE thread_id = ${threadId} AND ${savedReceipt}
+          AND json_extract(payload, '$.inputId') = ${notificationIdSql('request_waits.request')}
+      )
+    )
+)`
+
 const outcomeWakes = (threadId: string) => `(
   WITH RECURSIVE deciding(sequence) AS (
     SELECT ${lastLifecycle(threadId)}
@@ -54,7 +76,7 @@ const outcomeWakes = (threadId: string) => `(
       AND opening.thread_id = ${threadId} AND opening.sequence = ${firstAccepted(threadId)}
       AND ${startedByRequest(threadId)}
   )
-  SELECT none_left OR ${succeeded(threadId, 'verdict.sequence')}
+  SELECT (none_left OR ${succeeded(threadId, 'verdict.sequence')}) AND NOT ${waitsForNewInput(threadId)}
   FROM (SELECT COUNT(*) > COUNT(sequence) AS none_left, MIN(sequence) AS sequence FROM deciding) verdict
 )`
 

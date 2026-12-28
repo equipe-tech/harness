@@ -11,6 +11,7 @@ import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Queue, Schedule, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -22,6 +23,8 @@ import type { Policy } from './request-intent.ts'
 import { senderSettled, unsettledRequests } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
+
+const permanent = new Set<WorkspaceError['reason']>(['Unauthorized', 'NotFound', 'Archived'])
 
 const resumeSavedWait = Effect.fnUntraced(function* (
   services: DeliveryServices,
@@ -60,13 +63,32 @@ const resumeAcceptedOutcome = Effect.fnUntraced(function* (
   const input = submittedInput(history, inputId)
 
   if (input?._tag === 'InputQueued' && input.origin?.kind === 'Outcome') {
-    yield* services.resumeAcceptedAgent(source, inputId, Effect.asVoid(policy.access(source))).pipe(
+    const resume = services.resumeAcceptedAgent(
+      source,
+      inputId,
+      Effect.asVoid(policy.access(source)),
+    )
+
+    yield* resume.pipe(
       Effect.catch(({ reason }) =>
         Effect.logWarning('Could not resume an accepted thread notification.', {
           source,
           inputId,
           reason,
-        }),
+        }).pipe(
+          Effect.andThen(
+            permanent.has(reason)
+              ? Effect.void
+              : resume.pipe(
+                  Effect.retry({
+                    schedule: backoff,
+                    while: (error) => !permanent.has(error.reason),
+                  }),
+                  Effect.ignore,
+                  Effect.forkScoped,
+                ),
+          ),
+        ),
       ),
     )
   }

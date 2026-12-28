@@ -49,6 +49,8 @@ const legacy: ReadonlyArray<ThreadEventData> = [
   sent('silent-parked', false),
   closed('silent-parked', 'unavailable'),
   ...waited('silent-parked', '').slice(0, 2),
+  sent('silent-unstarted', false),
+  ...waited('silent-unstarted', '').slice(0, 1),
 ]
 
 const history: ReadonlyArray<ThreadEventData> = [
@@ -91,5 +93,80 @@ test('an upgrade awaits only the outcomes that an older build still owed', () =>
           ).toEqual(['asked', 'open', 'ready', 'silent-asked', 'silent-parked'])
         }),
       )
+    }),
+  ))
+
+const inspectRows = (filename: string) =>
+  open(filename, (_read, db) =>
+    Effect.sync(() =>
+      db.query('SELECT thread_id, request FROM request_waits ORDER BY thread_id, request').values(),
+    ),
+  )
+
+test('an upgrade awaits nothing for an archived sender', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const archived = ThreadId.make('archived')
+
+      yield* ThreadStore.use((store) =>
+        Effect.all([
+          store.appendBatch(source, [sent('kept'), closed('kept')]),
+          store.appendBatch(archived, [sent('open'), sent('ready'), closed('ready')]),
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      yield* open(filename, (_read, db) =>
+        Effect.sync(() =>
+          db.exec(`
+            ALTER TABLE threads ADD COLUMN archived_at INTEGER;
+            INSERT INTO threads (id, archived_at) VALUES ('source', NULL), ('archived', 5);
+            DROP TRIGGER request_waits_track;
+            DROP TABLE request_waits;
+          `),
+        ),
+      )
+
+      expect(yield* inspectRows(filename)).toEqual([['source', 'kept']])
+    }),
+  ))
+
+test('repairing the trigger settles and adds the rows that it missed and keeps the others', () =>
+  withCatalog((filename) =>
+    Effect.gen(function* () {
+      const accepted = InputId.make('outcome:accepted')
+
+      yield* ThreadStore.use((store) =>
+        store.appendBatch(source, [
+          sent('accepted'),
+          sent('skipped'),
+          sent('unavailable'),
+          closed('unavailable', 'unavailable'),
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
+
+      yield* open(filename, (_read, db) =>
+        Effect.sync(() => {
+          db.exec('DROP TRIGGER request_waits_track')
+
+          const missed: ReadonlyArray<ThreadEventData> = [
+            closed('accepted'),
+            { _tag: 'InputAccepted', inputId: accepted, runId },
+            closed('skipped'),
+            { _tag: 'ThreadNotificationSkipped', request: InputId.make('skipped') },
+            sent('late'),
+          ]
+
+          missed.forEach((event, index) =>
+            db
+              .query('INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)')
+              .run(source, index + 5, JSON.stringify(event)),
+          )
+        }),
+      )
+
+      expect(yield* inspectRows(filename)).toEqual([
+        ['source', 'late'],
+        ['source', 'unavailable'],
+      ])
     }),
   ))

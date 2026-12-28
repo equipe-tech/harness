@@ -57,11 +57,16 @@ const delivered = (events: ReadonlyArray<ThreadEvent>, { notify, intent: { reque
   Option.isSome(inputRun(events, notificationId(request))) ||
   requestWaited(events, request)
 
-const deliverable = (events: ReadonlyArray<ThreadEvent>, delivery: Delivery) => {
+const deliverable = (
+  events: ReadonlyArray<ThreadEvent>,
+  delivery: Delivery,
+  awaited: ReadonlySet<InputId>,
+) => {
   const { request } = delivery.intent
   const inputId = notificationId(request)
 
   return (
+    awaited.has(request) &&
     !delivered(events, delivery) &&
     !waitFor(events, request) &&
     (!submittedInput(events, inputId) || isQueuedInput(events, inputId))
@@ -133,6 +138,7 @@ export const makeOutcomeDelivery = (
     { source, intent }: Delivery,
     mayCoordinate: boolean,
   ) {
+    const awaited = yield* store.awaitedRequests(source)
     const joined: Array<Notice> = []
 
     for (const entry of active.values()) {
@@ -141,7 +147,7 @@ export const makeOutcomeDelivery = (
       if (
         outcome &&
         entry.intent.request !== intent.request &&
-        deliverable(history, entry) &&
+        deliverable(history, entry, awaited) &&
         mayWakeWithAuthority(history, entry.intent) === mayCoordinate
       ) {
         const other = yield* notice(history, entry, outcome, mayCoordinate)
@@ -203,6 +209,24 @@ export const makeOutcomeDelivery = (
     return true
   })
 
+  const clearDelivered = Effect.fnUntraced(function* (
+    delivery: Delivery,
+    history: ReadonlyArray<ThreadEvent>,
+  ) {
+    const { source, intent } = delivery
+
+    if (isQueuedInput(history, notificationId(intent.request))) {
+      yield* withdrawNotification(delivery)
+    }
+
+    if (requestWaited(history, intent.request) && !skipped(history, intent.request)) {
+      yield* store.append(source, {
+        _tag: 'ThreadNotificationSkipped',
+        request: intent.request,
+      })
+    }
+  })
+
   const finish = Effect.fnUntraced(function* (
     delivery: Delivery,
     history: ReadonlyArray<ThreadEvent>,
@@ -219,18 +243,13 @@ export const makeOutcomeDelivery = (
     }
 
     if (delivered(history, delivery)) {
-      if (isQueuedInput(history, notificationId(intent.request))) {
-        yield* withdrawNotification(delivery)
-      }
-
-      if (requestWaited(history, intent.request) && !skipped(history, intent.request)) {
-        yield* store.append(source, {
-          _tag: 'ThreadNotificationSkipped',
-          request: intent.request,
-        })
-      }
+      yield* clearDelivered(delivery, history)
 
       return true
+    }
+
+    if (!(yield* store.awaitedRequests(source)).has(intent.request)) {
+      return delivered(yield* store.read(source), delivery) || (yield* refuse(delivery))
     }
 
     if (agentBusy(source)) {

@@ -217,8 +217,16 @@ const queuedInput = (events: ReadonlyArray<ThreadEvent>) => {
   return { queued, accountChange }
 }
 
+export const queuedInputs = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> =>
+  Array.from(queuedInput(events).queued.values())
+
+export const waitsForNewInput = (events: ReadonlyArray<ThreadEvent>) =>
+  events.findLast(
+    (event) => event._tag === 'InputQueued' || event._tag === 'ProviderAccountChanged',
+  )?._tag === 'ProviderAccountChanged'
+
 export const hasQueuedUserInput = (events: ReadonlyArray<ThreadEvent>) =>
-  Array.from(queuedInput(events).queued.values()).some((entry) => !entry.origin)
+  queuedInputs(events).some((entry) => !entry.origin)
 
 export const pendingInput = (events: ReadonlyArray<ThreadEvent>): ReadonlyArray<PendingInput> => {
   const { queued, accountChange } = queuedInput(events)
@@ -231,9 +239,9 @@ export type RunAdmission = 'NonAgent' | { readonly agent: ReadonlyArray<InputId>
 
 export const initialRunInput = (events: ReadonlyArray<ThreadEvent>, admission?: RunAdmission) => {
   if (typeof admission === 'object') {
-    const queued = Array.from(queuedInput(events).queued.values())
+    const queued = queuedInputs(events)
 
-    return queued.some((entry) => !entry.origin)
+    return waitsForNewInput(events) || queued.some((entry) => !entry.origin)
       ? []
       : queued.filter(({ inputId }) => admission.agent.includes(inputId))
   }

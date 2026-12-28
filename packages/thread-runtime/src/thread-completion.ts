@@ -1,6 +1,6 @@
 import { holdsThread } from '@harness/agent-loop/background-waits'
 import { wakesOnOutcome } from '@harness/agent-loop/outcome-wakes'
-import { awaitedRequests } from '@harness/agent-loop/request-waits'
+import { owesOutcome, tracksRequestWaits } from '@harness/agent-loop/request-waits'
 import { lifecycleEvent, requestedEvent, settlementEvents } from '@harness/agent-loop/thread-store'
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -93,9 +93,13 @@ const pendingRequests = Effect.fnUntraced(function* (
   wakes: boolean,
 ) {
   return (
-    (wakes && (yield* awaitedRequests(sql, id)).size > 0) ||
+    (wakes && (yield* owesOutcome(sql, id, settled))) ||
     (yield* openRequests(sql, id, settled)).length > 0
   )
+})
+
+const owedOutcomesWake = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, id: ThreadId) {
+  return !(yield* tracksRequestWaits(sql)) || (yield* wakesOnOutcome(sql, id))
 })
 
 export const checkCompletion = Effect.fnUntraced(function* (
@@ -122,7 +126,7 @@ export const checkCompletion = Effect.fnUntraced(function* (
     SELECT thread_id, sequence, payload FROM ${yield* settlementEvents(sql)}
   )`
 
-  const wakes = yield* wakesOnOutcome(sql, id)
+  const wakes = yield* owedOutcomesWake(sql, id)
 
   if (
     (yield* unfinishedWork(sql, id, settled, wakes)).length ||

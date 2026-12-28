@@ -1,12 +1,13 @@
 import { InputId, ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
-import type { SqlClient } from 'effect/sql'
+import type { SqlClient, Statement } from 'effect/sql'
 
 import {
   acceptedEvent,
   deliverySettlement,
   eventTag,
+  lifecycleEvent,
   requestedEvent,
 } from './thread-event-filters.ts'
 import type { ThreadRequest } from './thread-requests.ts'
@@ -22,6 +23,8 @@ const outcomePrefix = 'outcome:'
 
 export const notificationId = (request: InputId) => InputId.make(outcomePrefix + request)
 
+export const notificationIdSql = (request: string) => `'${outcomePrefix}' || ${request}`
+
 const tableSql = `CREATE TABLE ${table} (
   thread_id TEXT NOT NULL,
   request TEXT NOT NULL,
@@ -29,6 +32,8 @@ const tableSql = `CREATE TABLE ${table} (
   title TEXT,
   PRIMARY KEY (thread_id, request)
 ) STRICT, WITHOUT ROWID`
+
+const targetIndexSql = `CREATE INDEX ${table}_target ON ${table} (target)`
 
 export const hasRequestWait = (threadId: string) =>
   `EXISTS (SELECT 1 FROM ${table} WHERE thread_id = ${threadId})`
@@ -48,7 +53,7 @@ const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
       SELECT NEW.thread_id, ${field('request')}, ${field('target')}, ${field('title')}
       WHERE ${field('_tag')} = 'ThreadRequested';
     DELETE FROM ${table} WHERE thread_id = NEW.thread_id AND CASE ${field('_tag')}
-      WHEN 'InputAccepted' THEN '${outcomePrefix}' || request = ${field('inputId')}
+      WHEN 'InputAccepted' THEN ${notificationIdSql('request')} = ${field('inputId')}
       WHEN 'ThreadNotificationSkipped' THEN request = ${field('request')}
     END;
   END`
@@ -56,24 +61,46 @@ const triggerSql = `CREATE TRIGGER ${table}_track AFTER INSERT ON thread_events
 const savedDefinitions = (sql: SqlClient.SqlClient) =>
   Effect.map(
     sql<{ readonly definition: string }>`
-      SELECT sql AS definition FROM sqlite_schema WHERE name IN (${table}, ${`${table}_track`})
+      SELECT sql AS definition FROM sqlite_schema
+      WHERE name IN (${table}, ${`${table}_track`}, ${`${table}_target`})
     `,
     (rows) => new Set(rows.map(({ definition }) => definition)),
   )
 
 export const requestWaitsReady = (sql: SqlClient.SqlClient) =>
   Effect.map(savedDefinitions(sql), (saved) =>
-    [tableSql, triggerSql].every((definition) => saved.has(definition)),
+    [tableSql, targetIndexSql, triggerSql].every((definition) => saved.has(definition)),
   )
 
-const saveEarlierWaits = (sql: SqlClient.SqlClient) => sql`
-  INSERT INTO request_waits (thread_id, request, target, title)
+const dropSettledWaits = (sql: SqlClient.SqlClient) => sql`
+  DELETE FROM request_waits WHERE EXISTS (
+    SELECT 1 FROM thread_events INDEXED BY thread_events_accepted_run
+    WHERE thread_id = request_waits.thread_id AND ${acceptedEvent(sql)}
+      AND json_extract(payload, '$.inputId') = ${outcomePrefix} || request_waits.request
+  ) OR EXISTS (
+    SELECT 1 FROM thread_events INDEXED BY thread_events_delivery_settled_case
+    WHERE thread_id = request_waits.thread_id AND ${deliverySettlement(sql)}
+      AND ${eventTag(sql)} = 'ThreadNotificationSkipped'
+      AND json_extract(payload, '$.request') = request_waits.request
+  )
+`
+
+const archivedSenders = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const columns = yield* sql`SELECT 1 FROM pragma_table_info('threads') WHERE name = 'archived_at'`
+
+  return columns.length > 0
+    ? sql`SELECT id FROM threads WHERE archived_at IS NOT NULL`
+    : sql`SELECT NULL WHERE 0`
+})
+
+const saveEarlierWaits = (sql: SqlClient.SqlClient, archived: Statement.Fragment) => sql`
+  INSERT OR IGNORE INTO request_waits (thread_id, request, target, title)
   WITH sent AS MATERIALIZED (
     SELECT thread_id, json_extract(payload, '$.request') AS request,
       json_extract(payload, '$.target') AS target, json_extract(payload, '$.title') AS title,
       json_extract(payload, '$.notify') AS notify
     FROM thread_events INDEXED BY thread_events_requests
-    WHERE ${requestedEvent(sql)}
+    WHERE ${requestedEvent(sql)} AND thread_id NOT IN (${archived})
   ), closed AS MATERIALIZED (
     SELECT thread_id, json_extract(payload, '$.request') AS request, MIN(sequence) AS sequence
     FROM thread_events INDEXED BY thread_events_delivery_settled_case
@@ -113,11 +140,19 @@ export const installRequestWaits = Effect.fnUntraced(function* (sql: SqlClient.S
     yield* sql.unsafe(`DROP TABLE IF EXISTS ${table}`)
 
     yield* sql.unsafe(tableSql)
-
-    yield* saveEarlierWaits(sql)
   }
 
-  if (!saved.has(triggerSql)) {
+  if (!saved.has(tableSql) || !saved.has(targetIndexSql)) {
+    yield* sql.unsafe(`DROP INDEX IF EXISTS ${table}_target`)
+
+    yield* sql.unsafe(targetIndexSql)
+  }
+
+  if (!saved.has(tableSql) || !saved.has(triggerSql)) {
+    yield* dropSettledWaits(sql)
+
+    yield* saveEarlierWaits(sql, yield* archivedSenders(sql))
+
     yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${table}_track`)
 
     yield* sql.unsafe(triggerSql)
@@ -134,21 +169,71 @@ export const saveRequestWait = (
     VALUES (${source}, ${request}, ${target}, ${title ?? null})
   `.pipe(Effect.asVoid)
 
-export const awaitedNamesSql = (threadId: string) => `
+const recipients = `${table} LEFT JOIN main.threads recipient ON recipient.id = ${table}.target`
+
+export const savedNamesSql = (threadId: string) => `
+  SELECT COALESCE(NULLIF(recipient.title, ''), NULLIF(${table}.title, ''), ${table}.target) AS name
+  FROM ${recipients} WHERE ${table}.thread_id = ${threadId}
+`
+
+export const derivedNamesSql = (threadId: string) => `
   SELECT COALESCE(
     NULLIF(recipient.title, ''), NULLIF(${table}.title, ''),
     NULLIF(trim(substr(thread_workspace_state.derived_title, 1, 80)), ''), ${table}.target
   ) AS name
-  FROM ${table} LEFT JOIN main.threads recipient ON recipient.id = ${table}.target
+  FROM ${recipients}
   LEFT JOIN thread_workspace_state ON thread_workspace_state.thread_id = ${table}.target
   WHERE ${table}.thread_id = ${threadId}
 `
+
+export const peerNamesSql = (threadId: string) => `
+  SELECT CASE WHEN recipient.coordinator IS NULL AND recipient.archived_at IS NULL
+    AND COALESCE(recipient.project, recipient.cwd) = (
+      SELECT COALESCE(project, cwd) FROM main.threads WHERE id = ${threadId}
+    ) AND NOT EXISTS (SELECT 1 FROM thread_starts WHERE id = recipient.id)
+  THEN COALESCE(NULLIF(recipient.title, ''), recipient.id) ELSE 'Another thread' END AS name
+  FROM ${recipients} WHERE ${table}.thread_id = ${threadId}
+`
+
+const awaitedRows = (sql: SqlClient.SqlClient, id: string) => sql`
+  SELECT request FROM request_waits WHERE thread_id = ${id}
+`
+
+const owedRows = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) => sql`
+  SELECT json_extract(payload, '$.request') AS request
+  FROM thread_events INDEXED BY thread_events_requests
+  WHERE thread_id = ${id} AND ${requestedEvent(sql)} AND json_extract(payload, '$.notify') = 1
+    AND json_extract(payload, '$.request') NOT IN (
+      SELECT json_extract(payload, '$.request') FROM ${settled}
+      WHERE thread_id = ${id} AND ${eventTag(sql)} = 'ThreadNotificationSkipped'
+      UNION ALL
+      SELECT substr(json_extract(payload, '$.inputId'), ${outcomePrefix.length + 1})
+      FROM thread_events INDEXED BY thread_events_lifecycle
+      WHERE thread_id = ${id} AND ${lifecycleEvent(sql)} AND ${eventTag(sql)} = 'InputAccepted'
+        AND json_extract(payload, '$.inputId') GLOB ${notificationId(InputId.make('*'))}
+    )
+`
+
+export const tracksRequestWaits = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    sql`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${table}`,
+    (rows) => rows.length > 0,
+  )
+
+export const owesOutcome = (sql: SqlClient.SqlClient, id: ThreadId, settled: Statement.Fragment) =>
+  Effect.gen(function* () {
+    const rows = yield* (yield* tracksRequestWaits(sql))
+      ? awaitedRows(sql, id)
+      : owedRows(sql, id, settled)
+
+    return rows.length > 0
+  })
 
 export const awaitedRequests = (sql: SqlClient.SqlClient, id: ThreadId) =>
   SqlSchema.findAll({
     Request: ThreadId,
     Result: Schema.Struct({ request: InputId }),
-    execute: (source) => sql`SELECT request FROM request_waits WHERE thread_id = ${source}`,
+    execute: (source) => awaitedRows(sql, source),
   })(id).pipe(
     Effect.map((rows) => new Set(rows.map(({ request }) => request))),
     Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),

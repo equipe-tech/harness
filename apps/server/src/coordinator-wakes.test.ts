@@ -96,6 +96,44 @@ test('another thread reaches a coordinator before the request that it waits for 
     }),
   ))
 
+test('message_thread wakes its sender in a new run when notify is omitted', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target } = yield* projectPair
+
+      const provider = conversation(
+        source,
+        [
+          () =>
+            Stream.make(
+              toolCall('message_thread', 'send', { thread: target, text: 'Check the API.' }),
+              responseEnded('ToolUse'),
+            ),
+        ],
+        reply('Checked.'),
+      )
+
+      const { execution, store } = yield* requestServer(database, directory, provider)
+
+      yield* execution.submit({ id: source, inputId: InputId.make('start'), text: 'Coordinate.' })
+
+      const events = yield* pollUntil(
+        store.read(source),
+        (history) => tagged(history, 'RunEnded').length === 2 && !execution.agentBusy(source),
+      )
+
+      const [request] = tagged(events, 'ThreadRequested')
+
+      const woken = tagged(events, 'InputAccepted').filter(
+        ({ inputId }) => inputId === 'outcome:' + request?.request,
+      )
+
+      expect(request?.notify).toBe(true)
+      expect(woken).toHaveLength(1)
+      expect(woken[0]?.runId).not.toBe(request?.runId)
+    }),
+  ))
+
 test('a coordinator that an outcome wakes can send another request', () =>
   run(
     Effect.gen(function* () {

@@ -6,7 +6,12 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { awaitedOutcomeWakes, latestRunSucceeded } from './outcome-wakes.ts'
-import { awaitedNamesSql, hasRequestWait, insertedField as field } from './request-waits.ts'
+import {
+  derivedNamesSql,
+  hasRequestWait,
+  insertedField as field,
+  peerNamesSql,
+} from './request-waits.ts'
 
 const table = 'background_waits'
 
@@ -90,14 +95,14 @@ export const installBackgroundWaits = Effect.fnUntraced(function* (sql: SqlClien
   }
 })
 
-export const heldWaitsSql = (threadId: string) =>
+export const heldWaitsSql = (threadId: string, names = derivedNamesSql) =>
   `CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE thread_id = ${threadId} AND ready = 1)
     OR ${hasRequestWait(threadId)}
   THEN (SELECT json_group_array(name) FROM (
     SELECT name FROM ${table} WHERE thread_id = ${threadId} AND ready = 1
       AND ${latestRunSucceeded(threadId)}
     UNION ALL SELECT awaited.name FROM (SELECT 1 WHERE ${awaitedOutcomeWakes(threadId)})
-      CROSS JOIN (${awaitedNamesSql(threadId)}) awaited
+      CROSS JOIN (${names(threadId)}) awaited
     ORDER BY name
   ) HAVING COUNT(*) > 0) END`
 
@@ -113,7 +118,7 @@ export const WaitNames = Schema.fromJsonString(Schema.NonEmptyArray(Schema.NonEm
 const decodeNames = Schema.decodeUnknownEffect(Schema.Struct({ waits: Schema.NullOr(WaitNames) }))
 
 export const readHeldWaits = (sql: SqlClient.SqlClient, id: ThreadId) =>
-  sql.unsafe(`SELECT ${heldWaitsSql('?1')} AS waits`, [id]).pipe(
+  sql.unsafe(`SELECT ${heldWaitsSql('?1', peerNamesSql)} AS waits`, [id]).pipe(
     Effect.flatMap(([row]) => decodeNames(row)),
     Effect.map(({ waits }) => waits),
   )

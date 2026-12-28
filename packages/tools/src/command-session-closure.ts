@@ -1,5 +1,5 @@
 import { runInputs } from '@harness/agent-loop/run-authority'
-import { pendingInput } from '@harness/agent-loop/thread-projections'
+import { queuedInputs } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
@@ -11,7 +11,7 @@ import { CommandSessions } from './command-sessions.ts'
 
 const startsFromWake = (events: ReadonlyArray<ThreadEvent>) => {
   const { runId } = projectThreadRun(events)
-  const inputs = [...(runId ? runInputs(events, runId) : []), ...pendingInput(events)]
+  const inputs = [...(runId ? runInputs(events, runId) : []), ...queuedInputs(events)]
 
   return (
     inputs.length > 0 &&

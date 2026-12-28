@@ -28,8 +28,8 @@ import {
   startedInput,
   tagged,
 } from './scenario.test-utils.ts'
-import { ended, fromPeer, sent } from './thread-requests.events.fixture.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { ended, fromPeer, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
+import { attemptOutcomes, projectPair, requestServer } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const user = RunId.make('user-run')
@@ -67,8 +67,15 @@ const outputLimit = { reason: 'OutputLimitReached', message: 'Incomplete.' } as 
 const awaited = { status: 'Running', waitingFor: ['API review'] } as const
 const idle = { status: 'Idle', waitingFor: undefined } as const
 const failed = { status: 'Failed', waitingFor: undefined } as const
-const wakes = { view: awaited, completable: false, accepted: ['outcome:check', 'next'] }
-const holds = { completable: true, accepted: ['next', 'outcome:check'] }
+
+const wakes = {
+  view: awaited,
+  completable: false,
+  submitted: ['outcome:check'],
+  accepted: ['outcome:check', 'next'],
+}
+
+const holds = { completable: true, submitted: [], accepted: ['next', 'outcome:check'] }
 
 type History = ReadonlyArray<ThreadEventData>
 
@@ -95,6 +102,15 @@ const fails = (runId: RunId): ThreadEventData => ({
   failure: outputLimit,
 })
 
+const changesAccount = (runId: RunId): History => [
+  { _tag: 'ProviderAccountChanged', runId },
+  {
+    _tag: 'RunEnded',
+    runId,
+    failure: { reason: 'AccountChanged', message: 'The account changed.' },
+  },
+]
+
 const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
 const peerCancels = (runId: RunId): ThreadEventData => ({ ...userStops(runId), source: peer })
 
@@ -116,6 +132,7 @@ const stops: ReadonlyArray<{
   readonly saved: (target: ThreadId) => History
   readonly view: ReturnType<typeof viewOf>
   readonly completable: boolean
+  readonly submitted: ReadonlyArray<string>
   readonly accepted: ReadonlyArray<string>
 }> = [
   {
@@ -211,6 +228,22 @@ const stops: ReadonlyArray<{
     ...holds,
   },
   {
+    name: 'an account change in a request run before the outcome was queued',
+    saved: (target) => [...askedByUser(target), ...requestRun, ...changesAccount(incoming)],
+    ...wakes,
+  },
+  {
+    name: 'an account change in a request run after the outcome was queued',
+    saved: (target) => [
+      ...askedByUser(target),
+      queuedOutcome(target, 'check', '{"request":"check"}'),
+      ...requestRun,
+      ...changesAccount(incoming),
+    ],
+    view: failed,
+    ...holds,
+  },
+  {
     name: 'two skipped request runs in a row',
     saved: (target) => [
       ...askedByUser(target),
@@ -247,10 +280,10 @@ const stops: ReadonlyArray<{
 
 test.each(stops)(
   'after $name, delivery, status and completion agree on the outcome',
-  ({ saved, view, completable, accepted }) =>
+  ({ saved, view, completable, submitted, accepted }) =>
     run(
       Effect.gen(function* () {
-        const { database, directory, source, target } = yield* projectPair
+        const { database, directory, source, target, project } = yield* projectPair
 
         const history = yield* appendEvents(database, source, saved(target))
 
@@ -261,15 +294,21 @@ test.each(stops)(
         ])
 
         expect(yield* completes(database, source)).toBe(completable)
+        expect(yield* attemptOutcomes(database, source, project)).toEqual([...submitted])
 
         const provider = scriptedProvider(Array.from({ length: 3 }, () => reply('Noted.')))
         const { execution, store } = yield* requestServer(database, directory, provider)
 
-        yield* Effect.sleep('400 millis')
+        const before = tagged(history, 'InputAccepted').length
+
+        yield* pollUntil(
+          store.read(source),
+          (current) =>
+            tagged(current, 'InputAccepted').length === before + submitted.length &&
+            !execution.agentBusy(source),
+        )
 
         yield* execution.submit({ id: source, inputId: InputId.make('next'), text: 'Go on.' })
-
-        const before = tagged(history, 'InputAccepted').length
 
         const events = yield* pollUntil(
           store.read(source),

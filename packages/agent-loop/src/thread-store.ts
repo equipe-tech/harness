@@ -17,6 +17,7 @@ import { eventWriter } from './event-writer.ts'
 import { receiptSource } from './input-receipt.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { wakesOnOutcome } from './outcome-wakes.ts'
+import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
 import { makeLogLookup } from './saved-search.ts'
@@ -97,6 +98,9 @@ export class ThreadStore extends Context.Service<
     readonly backgroundWaits: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<SavedWait>, ThreadStoreError>
+    readonly awaitedRequests: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlySet<InputId>, ThreadStoreError>
     readonly wakesOnOutcome: (threadId: ThreadId) => Effect.Effect<boolean, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
@@ -379,6 +383,7 @@ const makeStore = (
         .acknowledge(threadId, id)
         .pipe(Effect.mapError(appendError)),
     backgroundWaits: (threadId) => savedWaits(sql).read(threadId).pipe(Effect.mapError(readError)),
+    awaitedRequests: (threadId) => awaitedRequests(sql, threadId),
     wakesOnOutcome: (threadId) => wakesOnOutcome(sql, threadId),
     read,
     readForSequence: (threadId, sequence) =>

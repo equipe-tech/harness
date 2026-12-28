@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Stream } from 'effect'
 
@@ -13,6 +13,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { accepted, deliveryFixture, queued } from './agent-delivery.fixture.ts'
 import { run } from './scenario.test-utils.ts'
+import { sent } from './thread-requests.events.fixture.ts'
 
 const { inputId, origin, text } = queued
 const { runId } = accepted
@@ -169,6 +170,8 @@ test('a batch with an outcome that already ran retries instead of dropping the n
       yield* append([
         user,
         { ...accepted, inputId: human },
+        sent(runId, ThreadId.make('peer'), 'first'),
+        sent(runId, ThreadId.make('peer'), 'second'),
         { ...queued, ...outcome('first') },
         { ...accepted, inputId: outcome('first').inputId },
         { _tag: 'RunEnded', runId },

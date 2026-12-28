@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
+import { rename } from 'node:fs/promises'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -12,7 +13,16 @@ import {
   scriptedProvider,
   stop,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { createThread, pollUntil, resultOf, run } from './scenario.test-utils.ts'
+import {
+  appendEvents,
+  createThread,
+  pollUntil,
+  resultOf,
+  run,
+  startedInput,
+  tagged,
+} from './scenario.test-utils.ts'
+import { ended, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
 test('reopens the recorded request once after a crash and returns its answer once', () =>
@@ -409,3 +419,40 @@ test.each([
     }),
   ),
 )
+
+test('an accepted outcome resumes once the missing checkout of its sender is back', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target, project } = yield* projectPair
+      const woken = RunId.make('woken')
+      const user = RunId.make('user')
+      const moved = project + '-moved'
+
+      yield* appendEvents(database, source, [
+        ...startedInput(InputId.make('start'), user),
+        sent(user, target, 'check'),
+        ended(user),
+        { _tag: 'ThreadRequestClosed', request: InputId.make('check'), status: 'completed' },
+        queuedOutcome(target, 'check', '{"request":"check"}'),
+        { _tag: 'InputAccepted', inputId: InputId.make('outcome:check'), runId: woken },
+      ])
+
+      yield* Effect.promise(() => rename(project, moved))
+
+      const provider = scriptedProvider([stop])
+      const { store } = yield* requestServer(database, directory, provider)
+
+      expect(provider.requests).toHaveLength(0)
+
+      yield* Effect.promise(() => rename(moved, project))
+
+      const events = yield* pollUntil(
+        store.read(source),
+        (history) => tagged(history, 'RunEnded').length === 2,
+      )
+
+      expect(tagged(events, 'RunEnded').at(-1)).toMatchObject({ runId: woken })
+      expect(tagged(events, 'InputAccepted')).toHaveLength(2)
+      expect(provider.requests).toHaveLength(1)
+    }).pipe(Effect.timeout('8 seconds')),
+  ))

@@ -27,7 +27,7 @@ import {
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ended, fromPeer, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { attemptOutcomes, projectPair, requestServer } from './thread-requests.fixture.ts'
 
 const user = RunId.make('user-run')
 const requested = RunId.make('requested-run')
@@ -44,6 +44,11 @@ const archive = (database: string, target: ThreadId) =>
   Effect.flatMap(ThreadCatalog, (catalog) => catalog.archives.archive(target, 5)).pipe(
     Effect.provide(threadCatalogLayer(database)),
   )
+
+const archiveAndRestore = (database: string, id: ThreadId) =>
+  Effect.flatMap(ThreadCatalog, ({ archives }) =>
+    Effect.andThen(archives.archive(id, 5), archives.unarchive(id)),
+  ).pipe(Effect.provide(threadCatalogLayer(database)))
 
 const names = ({ tools }: ModelRequest) => tools.map(({ name }) => name)
 
@@ -440,8 +445,8 @@ test('a restart resumes a run that already accepted several outcomes', () =>
         ended(user),
         closed('api'),
         closed('web'),
-        queuedOutcome(target, 'api', '{"request":"api"}'),
-        queuedOutcome(target, 'web', '{"request":"web"}'),
+        queuedOutcome(target, 'api', 'The API is ready.'),
+        queuedOutcome(target, 'web', 'The page is ready.'),
         { _tag: 'InputAccepted', inputId: InputId.make('outcome:api'), runId: woken },
         { _tag: 'InputAccepted', inputId: InputId.make('outcome:web'), runId: woken },
       ])
@@ -455,7 +460,14 @@ test('a restart resumes a run that already accepted several outcomes', () =>
       )
 
       expect(tagged(events, 'RunEnded').at(-1)).toMatchObject({ runId: woken })
-      expect(wakes(events)).toEqual(['outcome:api outcome:web'])
+      expect(tagged(events, 'InputAccepted')).toHaveLength(3)
+
+      const resumed = provider.requestAt(0)
+      const context = JSON.stringify(resumed.messages)
+
+      expect(resumed.runId).toBe(woken)
+      expect(context.split('The API is ready.')).toHaveLength(2)
+      expect(context.split('The page is ready.')).toHaveLength(2)
     }),
   ))
 
@@ -495,5 +507,155 @@ test('an account change does not lose an outcome that was already queued', () =>
 
       expect(tagged(events, 'ThreadNotificationSkipped')).toEqual([])
       expect(wakes(events)).toEqual(['outcome:check'])
+    }),
+  ))
+
+test.each([
+  { when: 'before', earlier: [], later: [closed('check')] },
+  { when: 'after', earlier: [closed('check')], later: [] },
+])(
+  'a sender archived and restored $when the outcome closes gets only the requests sent afterwards',
+  ({ earlier, later }) =>
+    run(
+      Effect.gen(function* () {
+        const { database, source, target, project } = yield* projectPair
+
+        yield* appendEvents(database, source, [
+          ...startedInput(InputId.make('start'), user),
+          sent(user, target, 'check'),
+          ended(user),
+          ...earlier,
+        ])
+
+        yield* archiveAndRestore(database, source)
+
+        yield* appendEvents(database, source, [
+          ...later,
+          sent(user, target, 'fresh'),
+          closed('fresh'),
+        ])
+
+        expect(yield* attemptOutcomes(database, source, project)).toEqual(['outcome:fresh'])
+      }),
+    ),
+)
+
+test('a restart does not wake a restored sender for a request that was open when it was archived', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target } = yield* projectPair
+
+      yield* appendEvents(database, source, [
+        ...startedInput(InputId.make('start'), user),
+        sent(user, target, 'check'),
+        ended(user),
+      ])
+
+      yield* archiveAndRestore(database, source)
+
+      const provider = scriptedProvider([reply('Checked.'), reply('Noted.')])
+      const { store } = yield* requestServer(database, directory, provider)
+
+      const events = yield* pollUntil(
+        store.read(source),
+        (history) =>
+          tagged(history, 'ThreadNotificationSkipped').length > 0 ||
+          tagged(history, 'InputAccepted').length > 1,
+      )
+
+      expect(wakes(events)).toEqual([])
+      expect(tagged(events, 'ThreadRequestClosed')).toMatchObject([{ status: 'completed' }])
+    }),
+  ))
+
+test('an outcome queued before an account change waits for new input', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target, project } = yield* projectPair
+      const changed = RunId.make('changed')
+
+      yield* appendEvents(database, source, [
+        ...startedInput(InputId.make('start'), user),
+        sent(user, target, 'check'),
+        ended(user),
+        closed('check'),
+        queuedOutcome(target, 'check', '{"request":"check"}'),
+        ...fromPeer(InputId.make('incoming'), changed),
+        { _tag: 'ProviderAccountChanged', runId: changed },
+        {
+          _tag: 'RunEnded',
+          runId: changed,
+          failure: { reason: 'AccountChanged', message: 'The account changed.' },
+        },
+      ])
+
+      expect(yield* attemptOutcomes(database, source, project)).toEqual([])
+
+      const provider = scriptedProvider([reply('Hello.'), reply('Noted.')])
+      const { execution, store } = yield* requestServer(database, directory, provider)
+
+      yield* execution.submit({ id: source, inputId: InputId.make('next'), text: 'Go on.' })
+
+      const events = yield* pollUntil(
+        store.read(source),
+        (history) => tagged(history, 'RunEnded').length === 4 && !execution.agentBusy(source),
+      )
+
+      expect(tagged(events, 'ThreadNotificationSkipped')).toEqual([])
+
+      expect(
+        tagged(events, 'InputAccepted')
+          .slice(2)
+          .map(({ inputId }): string => inputId),
+      ).toEqual(['next', 'outcome:check'])
+    }),
+  ))
+
+test('a request queued before an account change waits for new input instead of failing', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target } = yield* projectPair
+      const changed = RunId.make('changed')
+
+      yield* appendEvents(database, source, [
+        ...startedInput(InputId.make('start'), user),
+        sent(user, target, 'check'),
+        ended(user),
+      ])
+
+      yield* appendEvents(database, target, [
+        ...startedInput(InputId.make('own'), changed),
+        {
+          _tag: 'InputQueued',
+          inputId: InputId.make('check'),
+          text: 'check',
+          origin: { thread: source, request: InputId.make('check'), kind: 'Request' },
+          delivery: 'FollowUp',
+          attachments: [],
+          mentions: [],
+        },
+        { _tag: 'ProviderAccountChanged', runId: changed },
+        {
+          _tag: 'RunEnded',
+          runId: changed,
+          failure: { reason: 'AccountChanged', message: 'The account changed.' },
+        },
+      ])
+
+      const provider = scriptedProvider(Array.from({ length: 4 }, () => reply('Noted.')))
+      const { execution, store } = yield* requestServer(database, directory, provider)
+
+      yield* execution.submit({ id: target, inputId: InputId.make('next'), text: 'Go on.' })
+
+      const events = yield* pollUntil(
+        store.read(target),
+        (history) => tagged(history, 'RunEnded').length === 3 && !execution.agentBusy(target),
+      )
+
+      expect(
+        tagged(events, 'InputAccepted')
+          .slice(1)
+          .map(({ inputId }): string => inputId),
+      ).toEqual(['next', 'check'])
     }),
   ))

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { join } from 'node:path'
 
@@ -16,7 +17,7 @@ import { SqlClient, Statement } from 'effect/sql'
 
 import { recordPlans, threadScans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -282,13 +283,13 @@ test('reports only caller request progress, never questions, notifications or la
     }),
   ))
 
-const waiting = (name: string) => {
+const waiting = (name: string, shownToPeers: string) => {
   const state = { status: 'Running', waitingFor: [name] }
 
   return {
     sidebar: { ...state, alert: null },
     detail: { ...state, alert: null },
-    status: { threads: [state] },
+    status: { threads: [{ ...state, waitingFor: [shownToPeers] }] },
   }
 }
 
@@ -328,7 +329,7 @@ test('the sidebar, the thread and thread_status agree after a request run fails 
         },
       ])
 
-      expect(yield* viewsOf(context)).toMatchObject(waiting('API review'))
+      expect(yield* viewsOf(context)).toMatchObject(waiting('API review', recipient))
 
       yield* store.appendBatch(target, [
         ...fromPeer(InputId.make('second'), stopped),
@@ -400,14 +401,14 @@ test('the sidebar, the thread and thread_status agree on what a sender waits for
 
       const sent = yield* views
 
-      expect(sent).toMatchObject(waiting('API review'))
+      expect(sent).toMatchObject(waiting('API review', recipient))
       expect(sent.detail).not.toHaveProperty('runId')
 
       yield* threads.organization.rename(recipient, 'Client')
 
       yield* store.append(target, { _tag: 'ThreadRequestClosed', request, status: 'completed' })
 
-      expect(yield* views).toMatchObject(waiting('Client'))
+      expect(yield* views).toMatchObject(waiting('Client', 'Client'))
 
       yield* store.appendBatch(target, [
         { _tag: 'InputAccepted', inputId: wake, runId: woken },
@@ -423,6 +424,89 @@ test('the sidebar, the thread and thread_status agree on what a sender waits for
       })
 
       expect(finished.detail).not.toHaveProperty('waitingFor')
+    }),
+  ))
+
+test('other threads see only the saved titles of the recipients that they can reach', () =>
+  run(
+    Effect.gen(function* () {
+      const context = yield* fixture
+      const { call, create, source, store, threads } = context
+      const runId = RunId.make('sending')
+      const titled = ThreadId.make('titled')
+      const untitled = ThreadId.make('untitled')
+      const hidden = ThreadId.make('hidden')
+
+      for (const id of [titled, untitled, hidden]) {
+        yield* create(id)
+
+        yield* store.appendBatch(id, [
+          ...startedInput(InputId.make('first-' + id), RunId.make('run-' + id)),
+          ended(RunId.make('run-' + id)),
+        ])
+      }
+
+      yield* threads.organization.rename(titled, 'Client')
+
+      yield* threads.organization.rename(hidden, 'Secret plan')
+
+      yield* threads.archives.archive(hidden, 5)
+
+      yield* store.appendBatch(target, [
+        { _tag: 'InputAccepted', inputId: InputId.make('start'), runId },
+        sent(runId, titled, 'one'),
+        sent(runId, untitled, 'two'),
+        sent(runId, hidden, 'three'),
+        ended(runId),
+      ])
+
+      const waitingFor = ['Another thread', 'Client', 'untitled']
+      const shown = { threads: [{ id: target, waitingFor }] }
+
+      expect(yield* call('thread_status', { threads: [target] })).toMatchObject(shown)
+
+      const listed = yield* call('threads', { status: 'Running' })
+
+      expect(listed).toMatchObject(shown)
+      expect(JSON.stringify(listed)).not.toContain('Start')
+
+      const { sidebar } = yield* viewsOf(context)
+
+      expect(sidebar?.waitingFor).toEqual(['Client', 'Secret plan', 'Start'])
+      expect(source).not.toBe(target)
+    }),
+  ))
+
+test('the sidebar and the thread still name a recipient when the title projection is missing', () =>
+  run(
+    Effect.gen(function* () {
+      const context = yield* fixture
+      const { create, database, store } = context
+      const runId = RunId.make('sending')
+      const recipient = ThreadId.make('recipient')
+
+      yield* create(recipient)
+
+      yield* store.appendBatch(target, [
+        { _tag: 'InputAccepted', inputId: InputId.make('start'), runId },
+        sent(runId, recipient, 'review'),
+        ended(runId),
+      ])
+
+      using db = new Database(database)
+
+      db.exec('DROP TABLE thread_workspace_state')
+
+      const views = yield* Effect.gen(function* () {
+        const reader = yield* WorkspaceReader
+        const { threads } = yield* reader.readWorkspace()
+
+        return [threads.find(({ id }) => id === target), yield* reader.GetThread({ id: target })]
+      }).pipe(Effect.provide(localWorkspace(database, context.authority)))
+
+      const expected = { status: 'Running', waitingFor: ['recipient'] }
+
+      expect(views).toMatchObject([expected, expected])
     }),
   ))
 

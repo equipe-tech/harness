@@ -467,3 +467,53 @@ test('upgrading a working journal from the previous release replaces its trigger
       )
     }),
   ))
+
+test('a waiting sender is invalidated when the displayed name of its recipient can change', () =>
+  withJournal((read, db) =>
+    Effect.gen(function* () {
+      const insert = db.query(
+        'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)',
+      )
+
+      insert.run(
+        'sender',
+        1,
+        '{"_tag":"ThreadRequested","request":"review","target":"client","notify":true}',
+      )
+
+      let cursor = yield* baseline(read)
+
+      const invalidates = Effect.fnUntraced(function* (change: () => void) {
+        change()
+
+        const next = yield* read(cursor)
+
+        if (!next) {
+          return yield* Effect.die('Missing workspace cursor')
+        }
+
+        cursor = next.cursor
+
+        return next.changes?.some(({ id }) => id === 'sender')
+      })
+
+      const steps = [
+        () =>
+          insert.run('client', 1, '{"_tag":"InputQueued","inputId":"first","text":"Check it."}'),
+        () => insert.run('client', 2, '{"_tag":"InputAccepted","inputId":"first","runId":"run"}'),
+        () => insert.run('client', 3, '{"_tag":"RunEnded","runId":"run"}'),
+        () => db.exec("INSERT INTO threads VALUES ('client', NULL)"),
+        () => db.exec("UPDATE threads SET title = 'Client' WHERE id = 'client'"),
+        () => db.exec("DELETE FROM threads WHERE id = 'client'"),
+      ]
+
+      expect(yield* Effect.forEach(steps, invalidates)).toEqual([
+        false,
+        true,
+        false,
+        false,
+        true,
+        true,
+      ])
+    }),
+  ))

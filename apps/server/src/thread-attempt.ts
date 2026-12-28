@@ -17,7 +17,12 @@ import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
 
-import { deliverAgent, prepareAgentDelivery, waitingForAgent } from './agent-delivery.ts'
+import {
+  deliverAgent,
+  prepareAgentDelivery,
+  waitingForAgent,
+  wakesOnSavedOutcome,
+} from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
@@ -214,11 +219,6 @@ export const savedEvents = (database: string, id: ThreadId, after?: number) =>
     after === undefined ? store.read(id) : store.readForFollow(id, after),
   ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
-const wakesOnSavedOutcome = (database: string, id: ThreadId) =>
-  Effect.flatMap(ThreadStore, (store) => store.wakesOnOutcome(id)).pipe(
-    Effect.provide(ThreadStore.sqlite(database)),
-  )
-
 const authorizeAgentCheckout = (database: string, attempt: AgentAttempt) =>
   attempt.authorize.pipe(
     Effect.tapError((error) =>
@@ -252,7 +252,7 @@ export const prepareAttempt = Effect.fnUntraced(function* (
         ? yield* prepareAgentDelivery(
             events,
             attempt,
-            yield* wakesOnSavedOutcome(database, thread.id),
+            yield* wakesOnSavedOutcome(database, attempt),
           )
         : waitingForAgent(events, attempt.agentWait)
 

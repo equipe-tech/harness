@@ -53,6 +53,47 @@ test('standalone completion respects queued and withdrawn inputs before the even
     }),
   ))
 
+test('standalone completion checks owed outcomes before the wait table exists', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id, peer, store, change } = yield* fixture
+      const plain = yield* peer()
+      const target = yield* peer()
+      const request = InputId.make('review')
+      const wake = RunId.make('wake')
+
+      yield* store.appendBatch(plain, [accepted, ended])
+
+      yield* store.appendBatch(id, [
+        accepted,
+        { _tag: 'ThreadRequested', request, target, runId, toolCallId, text: '', notify: true },
+        ended,
+        { _tag: 'ThreadRequestClosed', request, status: 'completed' },
+      ])
+
+      using db = new Database(filename)
+
+      db.exec('DROP TRIGGER request_waits_track; DROP TABLE request_waits;')
+
+      expect((yield* change(complete(plain, 2))).state).toBe('Completed')
+      expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
+
+      const settle = db.query(
+        'INSERT INTO thread_events (thread_id, sequence, payload) VALUES (?, ?, ?)',
+      )
+
+      settle.run(
+        id,
+        5,
+        JSON.stringify({ _tag: 'InputAccepted', inputId: 'outcome:review', runId: wake }),
+      )
+
+      settle.run(id, 6, JSON.stringify({ _tag: 'RunEnded', runId: wake }))
+
+      expect((yield* change(complete(id, 6))).state).toBe('Completed')
+    }),
+  ))
+
 test('keeps queued input, open tasks and paused workers visible until each is settled', () =>
   run(
     Effect.gen(function* () {
