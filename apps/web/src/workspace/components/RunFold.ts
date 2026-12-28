@@ -75,7 +75,7 @@ export const RunFoldPause = Html.component({
   name: 'RunFoldPause',
   props: Schema.Struct({ through: Schema.Natural }),
   model: Schema.Struct({}),
-  reads: { choices: { owner: RunFolds } },
+  reads: { choices: { provider: RunFolds } },
   message: RunFoldPauseMessage,
 }).make({
   init: () => ({}),
@@ -109,7 +109,7 @@ const RunFoldRow = Html.component({
   name: 'RunFoldRow',
   props: RunFoldRowProps,
   model: Schema.Struct({}),
-  reads: { choices: { owner: RunFolds } },
+  reads: { choices: { provider: RunFolds } },
   message: RunFoldRowMessage,
 }).make({
   init: () => ({}),

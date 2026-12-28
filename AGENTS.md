@@ -54,7 +54,7 @@ Skills live in `.agents/skills`. `.claude/skills` points to the same source.
 
 The workspace follows stable Effect v4 releases. The root catalog pins the exact installed version.
 Effect UI ships inside `effect` as `effect/ui`, `effect/ui/html`, `effect/ui/kit`, and their `testing` entries.
-Every Effect UI module is marked `@stability unstable`.
+Every Effect UI module is marked `@stability experimental`.
 Treat installed dependencies as the authority on available APIs.
 Before writing a helper, parser, or manual cache, search the installed Effect for an equivalent API.
 Run `bun run repos:sync` to read the pinned Effect source, `LLMS.md`, and the Effect UI guides under `repos/effect/ai-docs/src/90_ui/`.

@@ -1578,7 +1578,7 @@ test('restores a group draft, switches before autosave and sends the final edit 
 
     yield* play.expectMount(draftEditor('Saved review'))
 
-    yield* play.expect(Locator.text('Group: Release review')).toExist()
+    yield* play.expect(Locator.text('Group: Release review', { exact: false })).toExist()
 
     yield* play.mounted(ChipEditor, edited('Unsent review'))
 
@@ -1805,7 +1805,7 @@ test('distinguishes pinned accounts and windows without revealing account labels
 
     yield* play.expect(sidebarButton('Usage: Codex #1 · 5-hour window · 37% used')).toExist()
 
-    yield* play.expect(Locator.text('studio@example.com')).toBeAbsent()
+    yield* play.expect(Locator.text('studio@example.com', { exact: false })).toBeAbsent()
 
     yield* play.click(
       sidebarButton('Usage: Codex #2 · 5-hour window · 26% used, 7-day window · 14% used'),

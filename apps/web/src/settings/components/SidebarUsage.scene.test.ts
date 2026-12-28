@@ -80,7 +80,7 @@ test('an open card stays on its account and does not come back after its ring is
     .expect(label)
     .toExist()
     .loaded('usage', { accounts: [expired, work] })
-    .expect(Locator.text('work@example.com'))
+    .expect(Locator.text('work@example.com', { exact: false }))
     .toBeAbsent()
     .childEmit(Popover, 'sidebar-usage', PopoverEvents.Settled({ open: false }))
     .loaded('usage', { accounts: [lab, work] })

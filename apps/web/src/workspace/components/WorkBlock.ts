@@ -267,7 +267,7 @@ export const WorkBlock = Html.component({
     override: Schema.NullOr(ViewChoice),
   }),
   message: WorkBlockMessage,
-  reads: { choices: { owner: WorkViews, optional: true } },
+  reads: { choices: { provider: WorkViews, optional: true } },
 }).make({
   init: () => ({ override: null }),
   update: {

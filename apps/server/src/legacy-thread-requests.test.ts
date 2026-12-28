@@ -4,7 +4,7 @@ import { BunServices } from '@effect/platform-bun'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Effect, Redacted, Stream } from 'effect'
+import { Effect, Redacted, Result, Stream } from 'effect'
 import { MarkdownParser } from 'effect/ui/html'
 
 import { access, setup } from './attachments.fixture.ts'
@@ -246,7 +246,7 @@ test('an older client cannot follow an image or a link in the text of a notice',
     ).timeline ?? []
 
   const shownText = entry?._tag === 'Message' ? entry.text : ''
-  const [label, body, ...rest] = MarkdownParser.parseMarkdown(shownText).blocks
+  const [label, body, ...rest] = Result.getOrThrow(MarkdownParser.parseMarkdown(shownText)).blocks
 
   expect(label).toMatchObject({ _tag: 'Paragraph' })
   expect(body).toMatchObject({ _tag: 'CodeBlock' })
