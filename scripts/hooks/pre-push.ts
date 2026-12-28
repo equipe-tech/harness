@@ -1,6 +1,7 @@
 import { $ } from 'bun'
 
-import { passed, reportChecks, runCheck } from '../captured-checks.ts'
+import { passed, reportChecks, runCheck, Validation } from '../captured-checks.ts'
+import type { Stage } from '../captured-checks.ts'
 
 const zeroOid = '0000000000000000000000000000000000000000'
 
@@ -27,62 +28,85 @@ const resolveCommit = async (ref: string): Promise<string> => {
   return result.exitCode === 0 ? result.text().trim() : ''
 }
 
-const head = (await $`git rev-parse HEAD`.quiet().text()).trim()
+const prepare = async () => {
+  const head = (await $`git rev-parse HEAD`.quiet().text()).trim()
 
-if (toRefArg !== '') {
-  const toOid = await resolveCommit(toRefArg)
+  if (toRefArg !== '') {
+    const toOid = await resolveCommit(toRefArg)
 
-  if (toOid !== head) {
-    console.error(
-      `Refusing to validate pre-push: pushing ${toRefArg} (${toOid.slice(0, 8) || 'unknown'}) while HEAD is ${head.slice(0, 8)}. Check out the commit being pushed first.`,
-    )
+    if (toOid !== head) {
+      console.error(
+        `Refusing to validate pre-push: pushing ${toRefArg} (${toOid.slice(0, 8) || 'unknown'}) while HEAD is ${head.slice(0, 8)}. Check out the commit being pushed first.`,
+      )
 
-    process.exit(1)
+      return undefined
+    }
   }
-}
 
-const mergeBase = await $`git merge-base HEAD origin/next`.quiet().nothrow()
+  const mergeBase = await $`git merge-base HEAD origin/next`.quiet().nothrow()
 
-const mergeBaseSha = mergeBase.exitCode === 0 ? mergeBase.text().trim() : ''
+  const mergeBaseSha = mergeBase.exitCode === 0 ? mergeBase.text().trim() : ''
 
-const fromOid = await resolveCommit(fromRefArg)
+  const fromOid = await resolveCommit(fromRefArg)
 
-const candidateBase = fromOid || mergeBaseSha
-const selectBase = candidateBase !== '' && candidateBase !== head ? candidateBase : ''
-const range = mergeBaseSha !== '' ? `${mergeBaseSha}..HEAD` : 'HEAD'
+  const candidateBase = fromOid || mergeBaseSha
+  const selectBase = candidateBase !== '' && candidateBase !== head ? candidateBase : ''
+  const range = mergeBaseSha !== '' ? `${mergeBaseSha}..HEAD` : 'HEAD'
+  const testRunner = 'scripts/ci/run-tests.ts'
 
-const stages: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
-  [
-    ['bun', 'scripts/hooks/secret-scan.ts', range],
-    ['bash', 'scripts/verify.sh'],
-  ],
-  [['bun', 'scripts/ci/run-tests.ts', 'core']],
-  [['bun', 'scripts/ci/run-tests.ts', 'browser']],
-]
+  const stages: ReadonlyArray<ReadonlyArray<readonly [Stage, ReadonlyArray<string>]>> = [
+    [
+      ['scan', ['bun', 'scripts/hooks/secret-scan.ts', range]],
+      ['verify', ['bash', 'scripts/verify.sh']],
+    ],
+    [['core', ['bun', testRunner, 'core']]],
+    [['browser', ['bun', testRunner, 'browser']]],
+  ]
 
-const repositoryVariables = new Set(
-  (await $`git rev-parse --local-env-vars`.quiet().text()).split('\n'),
-)
-
-const environment = {
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(([variable]) => !repositoryVariables.has(variable)),
-  ),
-  ...(selectBase !== '' && { SELECT_BASE_SHA: selectBase }),
-}
-
-const results: Array<Awaited<ReturnType<typeof runCheck>>> = []
-
-for (const stage of stages) {
-  results.push(
-    ...(await Promise.all(
-      stage.map((command) => runCheck(command.join(' '), command, { env: environment })),
-    )),
+  const repositoryVariables = new Set(
+    (await $`git rev-parse --local-env-vars`.quiet().text()).split('\n'),
   )
 
-  if (!passed(results)) {
-    break
+  const environment = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([variable]) => !repositoryVariables.has(variable)),
+    ),
+    ...(selectBase !== '' && { SELECT_BASE_SHA: selectBase }),
   }
+
+  return { stages, environment }
 }
 
-reportChecks(results)
+const validation = new Validation('pre-push')
+
+await validation.run(async () => {
+  const prepared = await prepare()
+
+  if (prepared === undefined) {
+    return false
+  }
+
+  const { stages, environment } = prepared
+  const results: Array<Awaited<ReturnType<typeof runCheck>>> = []
+
+  for (const stage of stages) {
+    results.push(
+      ...(await Promise.all(
+        stage.map(([name, command]) =>
+          validation.stage(name, (capture) =>
+            runCheck(command.join(' '), command, {
+              env: environment,
+              ...(name !== 'scan' && { capture }),
+            }),
+          ),
+        ),
+      )),
+    )
+
+    if (!passed(results)) {
+      break
+    }
+  }
+
+  return reportChecks(results)
+})

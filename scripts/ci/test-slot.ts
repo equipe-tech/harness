@@ -3,6 +3,8 @@ import { chmod, mkdir } from 'node:fs/promises'
 import { availableParallelism, homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import type { TestRun } from './test-run.ts'
+
 const userSlot = join(homedir(), '.cache', 'harness', 'test-slot.sqlite')
 const pollMilliseconds = 250
 
@@ -25,10 +27,20 @@ const claim = (slot: Database) => {
 }
 
 export const withTestSlot = async <A>(
+  metrics: TestRun,
   run: () => Promise<A>,
-  file = userSlot,
-  longestWait = longestWaitMilliseconds,
+  {
+    file = userSlot,
+    longestWait = longestWaitMilliseconds,
+    pause = Bun.sleep,
+  }: {
+    readonly file?: string
+    readonly longestWait?: number
+    readonly pause?: (milliseconds: number) => Promise<void>
+  } = {},
 ): Promise<A> => {
+  metrics.slot = 'error'
+
   const directory = dirname(file)
 
   await mkdir(directory, { recursive: true })
@@ -39,19 +51,33 @@ export const withTestSlot = async <A>(
 
   slot.run('PRAGMA busy_timeout = 0')
 
-  if (!claim(slot)) {
-    console.log(waitingMessage)
+  if (claim(slot)) {
+    metrics.slot = 'free'
+  } else {
+    const start = metrics.now()
 
-    const deadline = performance.now() + longestWait
+    try {
+      console.log(waitingMessage)
 
-    while (!claim(slot)) {
-      if (performance.now() >= deadline) {
-        console.log('The other test run is still active. Starting anyway.')
+      const deadline = metrics.now() + longestWait
 
-        break
+      while (!claim(slot)) {
+        if (metrics.now() >= deadline) {
+          metrics.slot = 'timeout'
+
+          break
+        }
+
+        await pause(pollMilliseconds)
       }
+    } finally {
+      metrics.waitMs = Math.round(metrics.now()) - Math.round(start)
+    }
 
-      await Bun.sleep(pollMilliseconds)
+    if (metrics.slot === 'timeout') {
+      console.log('The other test run is still active. Starting anyway.')
+    } else {
+      metrics.slot = 'waited'
     }
   }
 
@@ -60,5 +86,6 @@ export const withTestSlot = async <A>(
 
 export const withSlotForFiles = <A>(
   files: ReadonlyArray<string>,
+  metrics: TestRun,
   run: () => Promise<A>,
-): Promise<A> => (files.length > availableParallelism() ? withTestSlot(run) : run())
+): Promise<A> => (files.length > availableParallelism() ? withTestSlot(metrics, run) : run())

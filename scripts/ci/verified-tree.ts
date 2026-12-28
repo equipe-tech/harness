@@ -5,6 +5,7 @@ import { lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promise
 import { dirname, join, relative } from 'node:path'
 
 import { installedPackages } from './installed-packages.ts'
+import { runReported, spawnMeasured, VerifyRun } from './test-run.ts'
 
 const git = (args: ReadonlyArray<string>, cwd = process.cwd()) => {
   const result = Bun.spawnSync(['git', ...args], { cwd })
@@ -102,8 +103,12 @@ const recordPass = async (command: ReadonlyArray<string>, before: Snapshot) => {
   }
 }
 
-const run = async (command: ReadonlyArray<string>) => {
-  const child = Bun.spawn([...command], { stdio: ['inherit', 'inherit', 'inherit'] })
+const run = async (command: ReadonlyArray<string>, metrics: VerifyRun) => {
+  const { child, exited } = spawnMeasured(
+    () => Bun.spawn([...command], { stdio: ['inherit', 'inherit', 'inherit'] }),
+    metrics,
+  )
+
   const interrupt = () => child.kill('SIGINT')
   const terminate = () => child.kill('SIGTERM')
 
@@ -111,7 +116,7 @@ const run = async (command: ReadonlyArray<string>) => {
 
   process.on('SIGTERM', terminate)
 
-  const exitCode = await child.exited
+  const exitCode = await exited
 
   process.off('SIGINT', interrupt)
 
@@ -120,20 +125,26 @@ const run = async (command: ReadonlyArray<string>) => {
   return exitCode
 }
 
-const verify = async (command: ReadonlyArray<string>) => {
+const verify = async (command: ReadonlyArray<string>, metrics: VerifyRun) => {
   if (process.env.CI) {
-    return await run(command)
+    return await run(command, metrics)
   }
 
   const before = await takeSnapshot(command).catch(warn)
 
   if (!process.env.HARNESS_FRESH_CHECKS && before !== undefined && existsSync(before.record)) {
+    metrics.reuse = 'hit'
+
     console.log('ok   these files already passed (HARNESS_FRESH_CHECKS=1 runs the checks again)')
 
     return 0
   }
 
-  const exitCode = await run(command)
+  if (before !== undefined) {
+    metrics.reuse = process.env.HARNESS_FRESH_CHECKS ? 'fresh' : 'miss'
+  }
+
+  const exitCode = await run(command, metrics)
 
   if (before !== undefined) {
     await (exitCode === 0 ? recordPass(command, before) : rm(before.record, { force: true })).catch(
@@ -144,4 +155,6 @@ const verify = async (command: ReadonlyArray<string>) => {
   return exitCode
 }
 
-process.exitCode = await verify(process.argv.slice(2))
+const metrics = new VerifyRun()
+
+process.exitCode = await runReported(metrics, () => verify(process.argv.slice(2), metrics))

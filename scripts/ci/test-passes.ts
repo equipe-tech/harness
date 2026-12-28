@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { installedPackages } from './installed-packages.ts'
 import { forgetDependencies, reachableFrom, readerInputs, suiteInputs } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
+import type { TestRun } from './test-run.ts'
 
 type SuiteTests = { readonly suite: Suite; readonly files: ReadonlyArray<string> }
 
@@ -117,24 +118,51 @@ const readInputs = (suites: ReadonlyArray<SuiteTests>): InputsByTest => {
   )
 }
 
-const recordedAt = (path: string) => {
+const passStatus = (path: string) => {
   try {
+    const now = Date.now()
     const recorded = lstatSync(path)
 
-    return recorded.isFile() ? Math.floor(recorded.mtimeMs) : undefined
-  } catch {
-    return undefined
+    if (!recorded.isFile()) {
+      return 'unknown'
+    }
+
+    const age = now - Math.floor(recorded.mtimeMs)
+
+    return age >= 0 && age <= lifetimeMs ? 'current' : 'stale'
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT'
+      ? 'absent'
+      : 'unknown'
   }
 }
 
-const isCurrentPass = (path: string) => {
-  const age = Date.now() - (recordedAt(path) ?? 0)
+const unpassed = (files: ReadonlyArray<string>, before: InputsByTest, metrics: TestRun) => {
+  const misses = { absent: 0, stale: 0, unknown: 0 }
 
-  return age >= 0 && age <= lifetimeMs
+  const pending = files.filter((file) => {
+    const inputs = before.get(file)
+    const status = inputs === undefined ? 'unknown' : passStatus(join(passes, inputs.fingerprint))
+
+    if (status === 'current') {
+      return false
+    }
+
+    misses[status] += 1
+
+    return true
+  })
+
+  metrics.selection = {
+    reuse: 'checked',
+    selected: files.length,
+    reused: files.length - pending.length,
+    pending: pending.length,
+    misses,
+  }
+
+  return pending
 }
-
-const hasPassed = (inputs: Inputs | undefined) =>
-  inputs !== undefined && isCurrentPass(join(passes, inputs.fingerprint))
 
 const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTests>) => {
   await mkdir(passes, { recursive: true })
@@ -144,7 +172,7 @@ const recordPasses = async (before: InputsByTest, suites: ReadonlyArray<SuiteTes
   }
 
   const expired = (await readdir(passes)).filter(
-    (name) => /^[0-9a-f]{64}$/u.test(name) && !isCurrentPass(join(passes, name)),
+    (name) => /^[0-9a-f]{64}$/u.test(name) && passStatus(join(passes, name)) !== 'current',
   )
 
   await Promise.all(expired.map((name) => rm(join(passes, name), { force: true })))
@@ -182,23 +210,35 @@ const readInputsIfPossible = (suites: ReadonlyArray<SuiteTests>) => {
 
 export const runUnpassedTests = async (
   suites: ReadonlyArray<SuiteTests>,
+  metrics: TestRun,
   run: (files: ReadonlyArray<string>) => Promise<number>,
-  reuse = !process.env.HARNESS_FRESH_CHECKS,
+  reuse: 'checked' | 'fresh' | 'discovery' = process.env.HARNESS_FRESH_CHECKS ? 'fresh' : 'checked',
 ): Promise<number> => {
   const files = suites.flatMap((suite) => suite.files)
 
   if (files.length === 0) {
+    metrics.bypass('empty', 0)
+
     return 0
   }
 
   if (process.env.CI) {
+    metrics.bypass('ci', files.length)
+
     return await run(files)
   }
 
   const before = readInputsIfPossible(suites)
 
-  const pending =
-    before === undefined || !reuse ? files : files.filter((file) => !hasPassed(before.get(file)))
+  let pending: ReadonlyArray<string> = files
+
+  if (reuse === 'discovery') {
+    metrics.selection = { reuse, selected: files.length, reused: 0, pending: null }
+  } else if (reuse === 'fresh' || before === undefined) {
+    metrics.bypass(reuse === 'fresh' ? 'fresh' : 'unavailable', files.length)
+  } else {
+    pending = unpassed(files, before, metrics)
+  }
 
   if (pending.length < files.length) {
     console.log(
