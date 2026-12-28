@@ -426,29 +426,32 @@ test('incremental operational state isolates waits, notices and lifecycle transi
   expect(projectThreadRun(branchBCancelled)).toEqual({ lastRunId: branchBRun })
   expect(pendingThreadWaits(branchBCancelled)).toEqual([])
   expect(unseenThreadWaits(branchBCancelled, branchBRun, 0)).toEqual([])
+
+  const reads = trackEventReads(branchBCancelled)
+
+  expect(unseenThreadWaits(branchBCancelled, branchARun, 0)).toEqual([])
+  expect(reads).toEqual([])
   expect(latestResponseSequence(branchBCancelled, branchARun)).toBe(0)
   expect(operationalState(branchBCancelled)?.notices.size).toBe(0)
   expect(projectThreadRun(trunk)).toEqual({ lastRunId: runId, completedSequence: 4 })
 })
 
-test('incremental operational state preserves cell, call and notice recovery transitions identically to raw scans', () => {
+test('incremental operational state preserves recovery transitions for a paused run with a nested call', () => {
   const cellId = CellId.make('cell-1')
   const outerCall = ToolCallId.make('exec-1')
   const nestedCall = ToolCallId.make('nested-1')
-  const noticeId = NoticeId.make('notice-read')
-  const peer = ThreadId.make('peer')
 
-  const raw = sequenced([
-    { _tag: 'ThreadNoticeQueued', notice: noticeId, source: peer, text: 'Note' },
+  const notice = {
+    notice: NoticeId.make('notice-read'),
+    source: ThreadId.make('peer'),
+    text: 'Note',
+  }
+
+  let tracked = held([{ _tag: 'ThreadNoticeQueued', ...notice }])
+
+  const events = sequencedAfter(2, [
     { _tag: 'InputAccepted', runId, inputId },
-    {
-      _tag: 'ThreadNoticeRead',
-      runId,
-      notice: noticeId,
-      source: peer,
-      text: 'Note',
-      sentAt: 1,
-    },
+    { _tag: 'ThreadNoticeRead', runId, ...notice, sentAt: 1 },
     {
       _tag: 'ItemCompleted',
       runId,
@@ -466,16 +469,32 @@ test('incremental operational state preserves cell, call and notice recovery tra
     { _tag: 'RunPaused', runId, reason: 'StreamFailed', message: 'drop' },
   ])
 
-  let tracked: ReadonlyArray<ThreadEvent> = raw.slice(0, 1)
-
-  followHistory(undefined, tracked)
-
-  for (let index = 1; index < raw.length; index += 1) {
-    tracked = appendHistory(tracked, raw.slice(index, index + 1))
+  for (const event of events) {
+    tracked = appendHistory(tracked, [event])
   }
 
+  const outcome = { _tag: 'InterruptedByRestart' } as const
+
   expect(operationalState(tracked)?.notices.size).toBe(0)
-  expect(projectThreadRun(tracked)).toEqual(projectThreadRun(raw))
-  expect(recoveryEvents(tracked)).toEqual(recoveryEvents(raw))
-  expect(recoverCells(tracked)).toEqual(recoverCells(raw))
+
+  expect(projectThreadRun(tracked)).toEqual({
+    runId,
+    lastRunId: runId,
+    failure: { reason: 'StreamFailed', message: 'drop' },
+  })
+
+  expect(recoveryEvents(tracked)).toEqual([
+    { _tag: 'ToolCallFinished', runId, toolCallId: outerCall, outcome },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: nestedCall,
+      nested: { cellId, line: 1 },
+      outcome,
+    },
+  ])
+
+  expect(recoverCells(tracked)).toEqual([
+    { _tag: 'CellEnded', cellId, runId, status: 'InterruptedByRestart' },
+  ])
 })
