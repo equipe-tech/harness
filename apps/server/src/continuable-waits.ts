@@ -1,5 +1,6 @@
+import { wakeDecision } from '@harness/agent-loop/outcome-wakes'
 import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import { lifecycleEvent, receiptEvent, ThreadStore } from '@harness/agent-loop/thread-store'
+import { receiptEvent, ThreadStore } from '@harness/agent-loop/thread-store'
 import { Effect, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -10,16 +11,13 @@ const readWaits = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
   const rows = yield* sql`
-    SELECT 1 FROM background_waits w JOIN threads t ON t.id = w.thread_id
-    WHERE w.ready = 1 AND t.archived_at IS NULL
-      AND (
-        SELECT CASE WHEN json_valid(payload) THEN
-          json_extract(payload, '$._tag') = 'RunEnded' AND json_type(payload, '$.failure') IS NULL
-        END
-        FROM thread_events WHERE thread_id = w.thread_id AND ${lifecycleEvent(sql)}
-        ORDER BY sequence DESC LIMIT 1
-      )
-      AND (w.input_id IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM (
+      SELECT thread_id, MAX(input_id IS NOT NULL) AS claimed FROM background_waits
+      WHERE ready = 1 GROUP BY thread_id
+    ) w JOIN threads t ON t.id = w.thread_id
+    WHERE t.archived_at IS NULL
+      AND (SELECT waits FROM (${sql.literal(wakeDecision('w.thread_id'))}))
+      AND (w.claimed OR NOT EXISTS (
         SELECT 1 FROM thread_events queued INDEXED BY thread_events_input_receipt
         WHERE queued.thread_id = w.thread_id AND ${receiptEvent(sql)}
           AND json_extract(queued.payload, '$._tag') = 'InputQueued'

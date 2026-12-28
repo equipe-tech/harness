@@ -1,4 +1,5 @@
 import { releaseThreadWaits, savedWaits } from '@harness/agent-loop/background-waits'
+import { decidingRunSucceeded } from '@harness/agent-loop/outcome-wakes'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
@@ -62,6 +63,7 @@ export const makeBackgroundCompletions = (
       thread: Pick<SavedThread, 'coordinator'>,
     ) {
       const store = yield* ThreadStore
+      const sql = yield* SqlClient.SqlClient
       const events = yield* store.read(id)
 
       if (delivery.owned(id)) {
@@ -77,9 +79,10 @@ export const makeBackgroundCompletions = (
         waits: yield* readWaits(id),
         events,
         coordinator: thread.coordinator === null,
+        continues: yield* decidingRunSucceeded(sql, id),
       })
 
-      yield* savedWaits(yield* SqlClient.SqlClient).release(id, released)
+      yield* savedWaits(sql).release(id, released)
 
       if (batch.length > 0) {
         yield* store.appendBatch(id, batch)

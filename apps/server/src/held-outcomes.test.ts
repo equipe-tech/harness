@@ -3,7 +3,8 @@ import { rename } from 'node:fs/promises'
 
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { InputId, NoticeId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, NoticeId, RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -28,14 +29,21 @@ import {
   startedInput,
   tagged,
 } from './scenario.test-utils.ts'
-import { ended, fromPeer, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
+import {
+  ended,
+  fromPeer,
+  peer,
+  peerCancels,
+  queuedOutcome,
+  sent,
+  userStops,
+} from './thread-requests.events.fixture.ts'
 import { attemptOutcomes, projectPair, requestServer } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 const user = RunId.make('user-run')
 const incoming = RunId.make('incoming-run')
 const request = InputId.make('incoming')
-const peer = ThreadId.make('peer')
 
 const viewOf = (view: Pick<ThreadSummary, 'status' | 'waitingFor'> | undefined) => ({
   status: view?.status,
@@ -118,9 +126,6 @@ const notice: ThreadEventData = {
   source: peer,
   text: 'Hold.',
 }
-
-const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
-const peerCancels = (runId: RunId): ThreadEventData => ({ ...userStops(runId), source: peer })
 
 const continues = (runId: RunId): History => [
   {
@@ -380,6 +385,31 @@ test.each(stops)(
       }),
     ),
 )
+
+test('an outcome queued before an account change does not hold a request that is still open', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target } = yield* projectPair
+
+      yield* appendEvents(database, source, [
+        ...startedInput(InputId.make('start'), user),
+        asked(target, user),
+        { ...sent(user, target, 'second'), title: 'Second review' },
+        ended(user),
+        { _tag: 'ThreadRequestClosed', request: InputId.make('check'), status: 'completed' },
+        queuedOutcome(target, 'check', '{"request":"check"}'),
+        ...requestRun,
+        ...changesAccount(incoming),
+      ])
+
+      const expected = {
+        status: 'Running',
+        waitingFor: ['API review', 'Second review'],
+      } as const
+
+      expect(yield* views(database, source)).toEqual({ sidebar: expected, detail: expected })
+    }),
+  ))
 
 test('a message of the user shows no result of an earlier run before it is accepted', () =>
   run(

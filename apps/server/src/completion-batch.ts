@@ -1,6 +1,10 @@
 import type { SavedWait } from '@harness/agent-loop/background-waits'
 import { runMayCoordinate, savedAuthority } from '@harness/agent-loop/run-authority'
-import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
+import {
+  openCommandSessions,
+  pendingInput,
+  queuedInputs,
+} from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
 import { InputId } from '@harness/contracts/ids'
@@ -96,6 +100,7 @@ type Source = {
   readonly waits: ReadonlyArray<SavedWait>
   readonly events: ReadonlyArray<ThreadEvent>
   readonly coordinator: boolean
+  readonly continues: boolean
 }
 
 type Reported = { readonly runId: RunId; readonly reports: Reports }
@@ -240,12 +245,15 @@ const queuedFollowUp = (waits: ReadonlyArray<SavedWait>, events: ReadonlyArray<T
   return waits.find(({ inputId }) => inputId !== null && queued.has(inputId))?.inputId ?? undefined
 }
 
+const defers = ({ events, continues }: Source) =>
+  projectThreadRun(events).runId !== undefined ||
+  (continues ? queuedInputs(events) : pendingInput(events)).length > 0
+
 export const completionBatch = (source: Source) => {
-  const { events, exits, waits } = source
-  const run = projectThreadRun(events)
+  const { events, exits, waits, continues } = source
   const recovered = recoverable(source)
 
-  if (run.runId === undefined) {
+  if (projectThreadRun(events).runId === undefined) {
     const inputId = queuedFollowUp(recovered, events)
 
     if (inputId !== undefined) {
@@ -253,7 +261,7 @@ export const completionBatch = (source: Source) => {
     }
   }
 
-  const waiting = run.runId !== undefined || pendingInput(events).length > 0
+  const waiting = defers(source)
   const { batch: closures, reported: exited, resumed } = exitBatch(source)
 
   const saved = recovered.flatMap((wait): ReadonlyArray<Reported> =>
@@ -262,7 +270,7 @@ export const completionBatch = (source: Source) => {
 
   const { authority, reports, later } = firstAuthority(
     events,
-    run.completedSequence === undefined || waiting ? [] : [...exited, ...saved],
+    !continues || waiting ? [] : [...exited, ...saved],
   )
 
   const done = Array.from(exits.keys()).filter(
