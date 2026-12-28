@@ -69,7 +69,7 @@ const cancellation = Effect.gen(function* () {
     restore: allow(true),
     revoke: allow(false),
     reconcile: reconcile(delivery),
-    start: submitAgent(target, request, text, origin, Effect.void).pipe(
+    start: submitAgent(target, [{ inputId: request, text, origin }], Effect.void).pipe(
       Effect.andThen(Deferred.await(entered)),
     ),
     busy: () => agentBusy(target),

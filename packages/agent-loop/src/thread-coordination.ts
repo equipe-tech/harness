@@ -54,6 +54,10 @@ export const executeCoordination = (
   )
 
 export const waitThreadName = 'wait_thread'
+
+export const retiredWaitError =
+  'wait_thread no longer exists. End your turn. Harness wakes you with the outcome of each request sent with notify.'
+
 export const WaitThread = Schema.Struct({ request: Schema.NonEmptyString })
 
 export const threadWaitReplies = Effect.fnUntraced(function* (

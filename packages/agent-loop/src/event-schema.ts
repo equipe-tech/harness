@@ -17,6 +17,7 @@ import {
   workerProgressIndex,
 } from './open-task-runs.ts'
 import { installProjectionRevisions, projectionRevisionsReady } from './projection-revisions.ts'
+import { installRequestWaits, requestWaitsReady } from './request-waits.ts'
 import { installRetainedOutputs, retainedOutputsReady } from './retained-output.ts'
 import { ReadSavedHistory, reportUpdate } from './schema-update.ts'
 import { installSearchStorage, searchStorageReady } from './search-schema.ts'
@@ -27,6 +28,7 @@ import {
   deliverySettlement,
   lifecycleEvent,
   receiptEvent,
+  requestedEvent,
 } from './thread-event-filters.ts'
 import { installLifecycleEvents } from './thread-lifecycle-events.ts'
 import { installWorkspaceState, workspaceStateReady } from './thread-workspace-state.ts'
@@ -74,6 +76,15 @@ const missesIndex = (reader: SqlClient.SqlClient, names: ReadonlyArray<string>) 
     (indexes) => indexes.filter((index) => !index.outdated).length < names.length,
   )
 
+const storageChecks = [
+  workspaceStateReady,
+  backgroundWaitsReady,
+  requestWaitsReady,
+  cellStorageReady,
+  retainedOutputsReady,
+  searchStorageReady,
+]
+
 const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlClient) {
   const columns = yield* eventColumns(reader)
 
@@ -87,13 +98,14 @@ const needsEventMigration = Effect.fnUntraced(function* (reader: SqlClient.SqlCl
     return true
   }
 
+  for (const ready of storageChecks) {
+    if (!(yield* ready(reader))) {
+      return true
+    }
+  }
+
   return (
     (yield* taskProjectionState(reader)) !== 'Ready' ||
-    !(yield* workspaceStateReady(reader)) ||
-    !(yield* backgroundWaitsReady(reader)) ||
-    !(yield* cellStorageReady(reader)) ||
-    !(yield* retainedOutputsReady(reader)) ||
-    !(yield* searchStorageReady(reader)) ||
     !(yield* historyRevisionCoverage(reader)).ready
   )
 })
@@ -125,7 +137,7 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
 
       yield* sql`
       CREATE INDEX IF NOT EXISTS thread_events_requests ON thread_events (thread_id, sequence)
-      WHERE CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
+      WHERE ${requestedEvent(sql)}
     `
 
       yield* sql`
@@ -176,6 +188,8 @@ const migrateEvents = (sql: SqlClient.SqlClient, server: boolean) =>
       yield* installWorkspaceState(sql)
 
       yield* installBackgroundWaits(sql)
+
+      yield* installRequestWaits(sql)
 
       yield* installCellStorage(sql)
 

@@ -1,18 +1,25 @@
-import { inputRun } from '@harness/agent-loop/run-cancellation'
-import { threadDatabaseReader, ThreadReadPolicy } from '@harness/agent-loop/thread-database'
+import { awaitedRequests, saveRequestWait } from '@harness/agent-loop/request-waits'
+import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
+import {
+  threadDatabaseReader,
+  threadDatabaseWriter,
+  ThreadReadPolicy,
+} from '@harness/agent-loop/thread-database'
+import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
+import { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Context, Effect, Layer, Option, Queue, Schedule, Schema, Semaphore } from 'effect'
+import { Context, Effect, Layer, Queue, Schedule, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { waitingForAgent } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import { notificationId, notificationTarget, requestSources } from './request-intent.ts'
+import { recordedRequest, requestSources } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
-import { senderRequests, senderSettled } from './sender-requests.ts'
+import { senderSettled, unsettledRequests } from './sender-requests.ts'
 
 const backoff = Schedule.min([Schedule.exponential('250 millis'), Schedule.spaced('30 seconds')])
 
@@ -36,7 +43,64 @@ const resumeSavedWait = Effect.fnUntraced(function* (
   }
 })
 
+const resumeAcceptedOutcome = Effect.fnUntraced(function* (
+  services: DeliveryServices,
+  policy: Policy,
+  source: ThreadId,
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId | undefined,
+) {
+  const first = history.find((event) => event._tag === 'InputAccepted' && event.runId === runId)
+
+  if (first?._tag !== 'InputAccepted') {
+    return
+  }
+
+  const { inputId } = first
+  const input = submittedInput(history, inputId)
+
+  if (input?._tag === 'InputQueued' && input.origin?.kind === 'Outcome') {
+    yield* services.resumeAcceptedAgent(source, inputId, Effect.asVoid(policy.access(source))).pipe(
+      Effect.catch(({ reason }) =>
+        Effect.logWarning('Could not resume an accepted thread notification.', {
+          source,
+          inputId,
+          reason,
+        }),
+      ),
+    )
+  }
+})
+
+const awaitParkedRequests = Effect.fnUntraced(function* (
+  database: string,
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  history: ReadonlyArray<ThreadEvent>,
+) {
+  const awaited = new Set(yield* awaitedRequests(sql, source))
+
+  for (const { request } of pendingThreadWaits(history)) {
+    const intent = recordedRequest(history, request)
+
+    if (intent && !awaited.has(intent.request)) {
+      yield* Effect.flatMap(SqlClient.SqlClient, (writer) =>
+        saveRequestWait(writer, source, intent),
+      ).pipe(
+        Effect.provide(threadDatabaseWriter(database)),
+        Effect.mapError((cause) => new ThreadStoreError({ operation: 'append', cause })),
+      )
+
+      awaited.add(intent.request)
+    }
+  }
+
+  return awaited
+})
+
 const restoreSender = Effect.fnUntraced(function* (
+  database: string,
+  sql: SqlClient.SqlClient,
   source: ThreadId,
   project: string,
   policy: Policy,
@@ -46,31 +110,16 @@ const restoreSender = Effect.fnUntraced(function* (
 ) {
   const events = yield* store.read(source)
   const { runId } = projectThreadRun(events)
+  const awaited = yield* awaitParkedRequests(database, sql, source, events)
 
   yield* resumeSavedWait(services, source, events, runId)
 
-  for (const { intent, outcome, history, pendingDelivery } of senderRequests(events)) {
-    const { request } = intent
+  yield* resumeAcceptedOutcome(services, policy, source, events, runId)
 
-    if (!outcome || pendingDelivery) {
-      register(trackRequest(source, project, intent, true, outcome))
-    } else if (runId && Option.contains(inputRun(history, notificationId(request)), runId)) {
-      yield* services
-        .resumeAcceptedAgent(
-          source,
-          notificationId(request),
-          Effect.asVoid(policy.access(source, notificationTarget(intent, outcome))),
-        )
-        .pipe(
-          Effect.catch(({ reason }) =>
-            Effect.logWarning('Could not resume an accepted thread notification.', {
-              source,
-              request,
-              reason,
-            }),
-          ),
-        )
-    }
+  for (const { intent, outcome } of unsettledRequests(events, awaited)) {
+    const entry = trackRequest(source, project, intent, true, outcome)
+
+    register({ ...entry, notify: entry.notify || awaited.has(intent.request) })
   }
 })
 
@@ -81,7 +130,7 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
   services: DeliveryServices,
 ) {
   const active = new Map<string, Delivery>()
-  const { cancel, prefetch, reconcile } = makeRequestDelivery(store, policy, services)
+  const { cancel, prefetch, reconcile } = makeRequestDelivery(store, policy, services, active)
   const work = yield* Semaphore.make(4)
   const queue = yield* Queue.unbounded<Delivery>()
   const scope = yield* Effect.scope
@@ -104,15 +153,20 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
 
     const inbox = yield* services.changes.subscribeWorkspace(() => false, [source, target])
 
+    let reported: string | undefined
+
+    const report = Effect.fnUntraced(function* (reason: string) {
+      if (reason !== 'Busy' && reason !== reported) {
+        reported = reason
+
+        yield* Effect.logWarning('Thread request reconciliation deferred.', { request, reason })
+      }
+    })
+
     const step = prefetch(entry).pipe(
       Effect.andThen(work.withPermit(entry.gate.withPermit(reconcile(entry)))),
       Effect.tapError((error) =>
-        error._tag === 'WorkspaceError' && error.reason === 'Busy'
-          ? Effect.void
-          : Effect.logWarning('Thread request reconciliation deferred.', {
-              request,
-              reason: error._tag === 'WorkspaceError' ? error.reason : error.operation,
-            }),
+        report(error._tag === 'WorkspaceError' ? error.reason : error.operation),
       ),
       Effect.retry(backoff),
     )
@@ -132,7 +186,16 @@ export const makeRequestTracker = Effect.fnUntraced(function* (
       continue
     }
 
-    const restore = restoreSender(source, project, policy, store, services, register).pipe(
+    const restore = restoreSender(
+      database,
+      sql,
+      source,
+      project,
+      policy,
+      store,
+      services,
+      register,
+    ).pipe(
       Effect.provideService(ThreadReadPolicy, () => 'Wait'),
       Effect.tapError(({ operation }) =>
         Effect.logWarning('Could not recover thread requests for this sender.', {

@@ -140,6 +140,7 @@ export const ThreadEventData = Schema.Union([
     mentions: Mentions,
     account: Schema.optionalKey(Schema.NonEmptyString),
     continuation: Schema.optionalKey(Schema.Literal(true)),
+    mayCoordinate: Schema.optionalKey(Schema.Literal(true)),
     model: Schema.optionalKey(Schema.NonEmptyString),
     background: Schema.optionalKey(
       Schema.Array(
@@ -320,7 +321,7 @@ export const ThreadEventData = Schema.Union([
     ...RunFailure.fields,
     pendingEnd: Schema.optionalKey(Schema.Literal('CommandSessionClosure')),
   }),
-  Schema.TaggedStruct('RunCancelled', { runId: RunId }),
+  Schema.TaggedStruct('RunCancelled', { runId: RunId, source: Schema.optionalKey(ThreadId) }),
   Schema.TaggedStruct('RunEnded', {
     runId: RunId,
     failure: Schema.optionalKey(RunFailure),

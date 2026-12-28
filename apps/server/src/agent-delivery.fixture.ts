@@ -85,7 +85,7 @@ export const deliveryFixture = (
       events: store.read(id),
       append: (events: ReadonlyArray<ThreadEventData>) => store.appendBatch(id, events),
       submit: (permission: Effect.Effect<void, WorkspaceError> = Effect.void) =>
-        submitAgent(id, inputId, text, origin, permission),
+        submitAgent(id, [{ inputId, text, origin }], permission),
       cancel: (target = inputId, requester?: AgentRequester) => cancelAgent(id, target, requester),
       resume: resumeAgent(id),
       recover: (permission: Effect.Effect<void, WorkspaceError> = authorize) =>

@@ -46,6 +46,7 @@ const sources = [
   { table: 'thread_starts', key: 'id', kind: 'Thread', unique: 'origin_input' },
   { table: 'thread_workspace_state', key: 'thread_id', kind: 'Thread' },
   { table: 'background_waits', key: 'thread_id', kind: 'Thread' },
+  { table: 'request_waits', key: 'thread_id', kind: 'Thread' },
   { table: 'projects', key: 'path', kind: 'Project' },
 ]
 
@@ -132,6 +133,15 @@ const replacements = sources.flatMap(({ table, key, kind, unique }) =>
       }),
 )
 
+const renamedRecipient = {
+  name: 'workspace_change_request_recipient',
+  sql: `CREATE TRIGGER workspace_change_request_recipient AFTER UPDATE OF title ON threads
+    BEGIN
+      INSERT INTO workspace_changes (kind, id)
+      SELECT 'Thread', thread_id FROM request_waits WHERE target = NEW.id;
+    END`,
+}
+
 export type JournalCoverage = { readonly signature: string; readonly version: number }
 
 const schemaVersion = (sql: SqlClient.SqlClient) =>
@@ -180,6 +190,7 @@ export const journalDefinitions = (rows: ReadonlyArray<SchemaDefinition>) => {
     ...maintenance,
     ...triggers.filter(({ table }) => definitions.has(table)),
     ...replacements.filter(({ table, unique }) => definitions.get(table)?.includes(unique)),
+    ...(definitions.has('threads') && definitions.has('request_waits') ? [renamedRecipient] : []),
   ]
 
   return {
@@ -225,7 +236,7 @@ export const installWorkspaceJournal = Effect.fnUntraced(function* (sql: SqlClie
     return yield* coverage(sql, signature)
   }
 
-  for (const trigger of [...maintenance, ...triggers, ...replacements]) {
+  for (const trigger of [...maintenance, ...triggers, ...replacements, renamedRecipient]) {
     if (definitions.has(trigger.name)) {
       yield* sql`DROP TRIGGER ${sql(trigger.name)}`
     }

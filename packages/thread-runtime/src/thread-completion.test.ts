@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -116,22 +116,56 @@ test('protects both sides of a request and the sender until the notification is 
       expect((yield* change(complete(target))).state).toBe('Completed')
       expect(yield* Effect.flip(change(complete(id, 4)))).toMatchObject({ reason: 'OpenRun' })
 
+      const notification = InputId.make('outcome:review')
+      const wake = RunId.make('wake')
+
       yield* store.appendBatch(id, [
         {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId: ResponseId.make('reply'),
-          item: { _tag: 'ToolCall', toolCallId, name: 'wait_thread', arguments: { request } },
+          ...queued,
+          inputId: notification,
+          origin: { thread: target, request, kind: 'Outcome' },
         },
+        { _tag: 'InputAccepted', inputId: notification, runId: wake },
+        { _tag: 'RunEnded', runId: wake },
+      ])
+
+      expect((yield* change(complete(id, 7))).state).toBe('Completed')
+    }),
+  ))
+
+test('an outcome held by a cancelled sender does not block completion', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, peer, store, change } = yield* fixture
+      const target = yield* peer()
+      const request = InputId.make('held')
+
+      yield* store.appendBatch(id, [
+        accepted,
         {
-          _tag: 'ToolCallFinished',
+          _tag: 'ThreadRequested',
+          request,
+          target,
           runId,
           toolCallId,
-          outcome: { _tag: 'Completed', content: '{"request":"review","status":"completed"}' },
+          text: 'Review',
+          notify: true,
+        },
+        { _tag: 'RunCancelled', runId },
+      ])
+
+      expect(yield* Effect.flip(change(complete(id, 3)))).toMatchObject({ reason: 'OpenRun' })
+
+      yield* store.appendBatch(id, [
+        { _tag: 'ThreadRequestClosed', request, status: 'completed' },
+        {
+          ...queued,
+          inputId: InputId.make('outcome:held'),
+          origin: { thread: target, request, kind: 'Outcome' },
         },
       ])
 
-      expect((yield* change(complete(id, 6))).state).toBe('Completed')
+      expect((yield* change(complete(id, 5))).state).toBe('Completed')
     }),
   ))
 

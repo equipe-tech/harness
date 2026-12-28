@@ -1,7 +1,8 @@
 import { appendFile } from 'node:fs/promises'
 
 import { BunServices } from '@effect/platform-bun'
-import { ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import type { Scope } from 'effect'
 
@@ -209,6 +210,60 @@ export const toolCall = (name: string, id = name, args: Schema.Json = {}): Provi
   _tag: 'ItemClosed',
   item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
 })
+
+export const savedRun = RunId.make('saved-run')
+
+const savedResponse = ResponseId.make('saved-response')
+
+export const parkedRun = (
+  waits: Readonly<Record<string, string>>,
+  delegated: Readonly<Record<string, string>> = {},
+): ReadonlyArray<ThreadEventData> => {
+  const inputId = InputId.make('saved-input')
+  const runId = savedRun
+
+  const item = (name: string, id: string, args: Schema.Json): ThreadEventData => ({
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: savedResponse,
+    item: { _tag: 'ToolCall', name, toolCallId: ToolCallId.make(id), arguments: args },
+  })
+
+  return [
+    {
+      _tag: 'InputQueued',
+      inputId,
+      text: 'Check the API.',
+      delivery: 'Interrupt',
+      attachments: [],
+      mentions: [],
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    ...Object.entries(delegated).map(([id, task]) => item('delegate', id, { task })),
+    ...Object.entries(waits).map(([id, request]) => item('wait_thread', id, { request })),
+    {
+      _tag: 'ResponseEnded',
+      runId,
+      responseId: savedResponse,
+      decision: 'Continue',
+      model: 'stub',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 0,
+    },
+    ...Object.entries(delegated).map(([id, task]): ThreadEventData => ({
+      _tag: 'TaskDelegated',
+      runId,
+      toolCallId: ToolCallId.make(id),
+      worker: ThreadId.make(`${id}-worker`),
+      task,
+    })),
+    ...Object.keys(waits).map((id): ThreadEventData => ({
+      _tag: 'ToolCallStarted',
+      runId,
+      toolCallId: ToolCallId.make(id),
+    })),
+  ]
+}
 
 export const exec = (id: string, code: string) => toolCall('exec', id, { code })
 

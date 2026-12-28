@@ -1,25 +1,24 @@
+import {
+  runMayCoordinate,
+  startedByUser,
+  unattendedRequests,
+} from '@harness/agent-loop/run-authority'
 import { ThreadCoordination, WaitThread } from '@harness/agent-loop/thread-coordination'
-import { userStartedRun } from '@harness/agent-loop/thread-projections'
-import { followRequest } from '@harness/agent-loop/thread-requests'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ToolCallIdentity } from '@harness/agent-loop/tool-registry'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
 
 import { makeCoordinationOperations } from './coordination-operations.ts'
-import { outcomeText, trackRequest } from './request-delivery.ts'
+import { outcomeText } from './outcome-delivery.ts'
+import { trackRequest } from './request-delivery.ts'
 import type { Delivery, DeliveryServices } from './request-delivery.ts'
-import {
-  checkWaitCycle,
-  planRequest,
-  recordedOutcome,
-  recordedRequest,
-  requestId,
-} from './request-intent.ts'
+import { planRequest, recordedOutcome, recordedRequest, requestId } from './request-intent.ts'
 import type { Policy } from './request-intent.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
@@ -36,7 +35,7 @@ const unavailable = () =>
 const invalidRequest = () =>
   new ToolFailure({ message: 'Unknown thread request. Use a request ID returned to this thread.' })
 
-const receipt = ({ request, target, create }: ThreadRequest) =>
+const receipt = ({ request, target, create, notify }: ThreadRequest) =>
   JSON.stringify({
     request,
     input: request,
@@ -45,10 +44,12 @@ const receipt = ({ request, target, create }: ThreadRequest) =>
     ...(create && {
       note: 'This receipt does not confirm that the thread started. Check its outcome or status before you report it as started.',
     }),
+    ...(notify && {
+      next: 'Queued, not read yet. Finish independent work, then end your turn. Harness wakes you with the outcome. Do not poll or send this again.',
+    }),
   })
 
 const waitForRequest = Effect.fnUntraced(function* (
-  policy: Policy,
   store: ThreadStore['Service'],
   source: ThreadId,
   request: string,
@@ -69,19 +70,6 @@ const waitForRequest = Effect.fnUntraced(function* (
       guard: { coordination: { source, target: outcome.targetRun && target } },
     }
   }
-
-  const state = followRequest(intent.request, yield* store.read(target))
-
-  if (state._tag === 'Running' && state.asking) {
-    yield* policy.access(source, target)
-
-    return {
-      content: JSON.stringify({ thread: target, request, status: 'waiting' }),
-      guard: { coordination: { source, target } },
-    }
-  }
-
-  yield* checkWaitCycle(store, source, target)
 
   return undefined
 })
@@ -107,6 +95,27 @@ const capacity = (active: ReadonlyMap<string, Delivery>, source: ThreadId, proje
   return sender < 8 && total < 32
 }
 
+const unattendedLimit = 32
+
+const checkLimits = (
+  history: ReadonlyArray<ThreadEvent>,
+  runId: RunId,
+  hasCapacity: boolean,
+): Effect.Effect<void, ToolFailure> => {
+  if (!hasCapacity) {
+    return new ToolFailure({
+      message:
+        'Too many outstanding thread requests. End your turn and continue when an outcome arrives, or cancel a request.',
+    })
+  }
+
+  return !startedByUser(history, runId) && unattendedRequests(history) >= unattendedLimit
+    ? new ToolFailure({
+        message: `This thread already sent ${unattendedLimit} requests since the last user message. Finish with what you have or report to the user.`,
+      })
+    : Effect.void
+}
+
 const makeSubmissions = (
   stored: ThreadLookup,
   store: ThreadStore['Service'],
@@ -122,18 +131,14 @@ const makeSubmissions = (
       source: ThreadId,
       { event, project }: Effect.Success<ReturnType<typeof planRequest>>,
     ) {
-      const prior = recordedRequest(yield* store.read(source), event.request)
+      const history = yield* store.read(source)
+      const prior = recordedRequest(history, event.request)
 
       if (prior) {
         return receipt(prior)
       }
 
-      if (!capacity(active, source, project)) {
-        return yield* new ToolFailure({
-          message:
-            'Too many outstanding thread requests. Wait for work to finish or cancel a request.',
-        })
-      }
+      yield* checkLimits(history, event.runId, capacity(active, source, project))
 
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
@@ -160,7 +165,7 @@ const makeSubmissions = (
     const { threadId: source, runId } = identity
     const events = yield* store.read(source)
 
-    if (!userStartedRun(events, runId)) {
+    if (!runMayCoordinate(events, runId)) {
       return yield* unavailable()
     }
 
@@ -230,8 +235,8 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const service = ThreadCoordination.of({
     allowed: (source) => policy.access(source).pipe(Effect.isSuccess),
     wait: (source, request) =>
-      waitForRequest(policy, store, source, request).pipe(
-        Effect.catchTag(['ThreadStoreError', 'WorkspaceError'], () => Effect.fail(unavailable())),
+      waitForRequest(store, source, request).pipe(
+        Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
       ),
     execute: (identity, name, args) =>
       Effect.flatMap(Deferred.await(ready), (execute) => execute(identity, name, args)),

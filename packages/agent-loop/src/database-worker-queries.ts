@@ -97,7 +97,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
 
   const rows = db
     .query<{ readonly name: string }, []>(
-      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state', 'background_waits')
+      `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state', 'background_waits', 'request_waits')
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
         WHERE state.name = 'epoch' AND change.name = 'sequence'`,
@@ -109,7 +109,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
   return {
     events: names.has('thread_events'),
     journal: names.has('journal'),
-    waits: names.has('background_waits'),
+    waits: names.has('background_waits') && names.has('request_waits'),
     workspaceState:
       names.has('thread_workspace_state') &&
       workspaceStateTriggers.every((trigger) => names.has(trigger)),

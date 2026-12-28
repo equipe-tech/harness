@@ -31,15 +31,17 @@ export const boundaries = {
   'apps/server/scripts/agent-loop-database.ts':
     'df7f3e723352f01ed629c3f89dc560a59ab01a66c1f06534b7ff82ff9fc720f2',
   'packages/agent-loop/src/background-waits.ts':
-    '3b6caf18bb7b7221b2b1269b31d1e4ad005185a8cab9293cfe74bd6a880e9daa',
+    'de3da5812f5476775d9be3bcb55070b35af53598c64aa22425e2ea61ea4a0d57',
+  'packages/agent-loop/src/request-waits.ts':
+    '6906fac787214ccaad66ddf1c8b7958e126e952888e360087df64511aaeeb857',
   'packages/agent-loop/src/resident-history.ts':
     '2e3d75c7b05b48a2ea60cb029d2c5c9f3da3eaf27ff1f35430ad3f61912053cf',
   'packages/agent-loop/src/run-end.ts':
     '1610d389fdcbf56f4853fec6057fa58ebd7ac410409fb3b51043ca444d292f2b',
   'packages/thread-runtime/src/run-observation.ts':
-    'fcf42cc341e948df324a7f7149687858e5c93807be49290482307c3aa004d012',
+    'e54c07d2728cc737be1d4c40b03e003c2e68bf4644f2313e92b8a82570bf0f17',
   'packages/agent-loop/src/thread-store.ts':
-    'be5854bf86bae21d88a377d9cfd1d660fc3079c07b6555f22e363fb2a9c0277f',
+    '96cb562915cfb61bde11bbfd8b130531838cdf6221331f2bd72a1b4ab6272ea1',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])

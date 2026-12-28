@@ -4,10 +4,9 @@ import { join } from 'node:path'
 import { savedWaits } from '@harness/agent-loop/background-waits'
 import type { ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
 import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
-import { pendingThreadWaits } from '@harness/agent-loop/thread-coordination'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Effect, FileSystem, Schema, Stream } from 'effect'
@@ -17,11 +16,12 @@ import {
   exec,
   responseEnded,
   scriptedProvider,
+  stubModel,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { nextProgress, observeRequest } from './request-progress.ts'
 import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
-import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
+import { pollUntil, reply, resultOf, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
 
@@ -49,12 +49,10 @@ const receipt = Schema.decodeUnknownSync(
   }),
 )
 
-const withReceipt =
-  (name: string): Turn =>
-  (request) =>
-    tool(name, {
-      request: receipt(resultOf(request, 'message_thread')?.outcome).content.request,
-    })(request)
+const cancelRequest: Turn = (request) =>
+  tool('cancel_thread_request', {
+    request: receipt(resultOf(request, 'message_thread')?.outcome).content.request,
+  })(request)
 
 const conversation = (source: ThreadId, sender: ReadonlyArray<Turn>, peer: ReadonlyArray<Turn>) => {
   const turns = { sender: [...sender], peer: [...peer] }
@@ -65,6 +63,7 @@ const conversation = (source: ThreadId, sender: ReadonlyArray<Turn>, peer: Reado
 
       return next ? next(request) : reply('Unexpected turn.')()
     }),
+    [{ ...stubModel, contextWindow: 200_000 }],
   )
 }
 
@@ -154,54 +153,6 @@ test('delivers the last answer once after the recipient ends two runs only to wa
     }),
   ))
 
-test('a parked wait returns the answer that follows the background wait', () =>
-  run(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const { database, directory, project, source, target } = yield* projectPair
-
-      const provider = conversation(
-        source,
-        [send(target), withReceipt('wait_thread'), reply('Done.')],
-        [...waits, reply('Shipped.')],
-      )
-
-      const { execution, store } = yield* requestServer(database, directory, provider)
-
-      yield* execution.submit({ id: source, inputId: InputId.make('start'), text: 'Ship.' })
-
-      const held = yield* pollUntil(
-        store.read(source),
-        (events) =>
-          tagged(events, 'ThreadRequestProgress').some(
-            ({ waitingFor }) => waitingFor !== undefined,
-          ) &&
-          pendingThreadWaits(events).length === 1 &&
-          !execution.agentBusy(source),
-      )
-
-      expect(tagged(held, 'ThreadRequestClosed')).toEqual([])
-
-      expect(tagged(held, 'ToolCallFinished').map(({ toolCallId }) => String(toolCallId))).toEqual([
-        'message_thread',
-      ])
-
-      yield* fs.writeFileString(join(project, 'tests'), '')
-
-      const history = yield* pollUntil(
-        store.read(source),
-        (events) => tagged(events, 'RunEnded').length === 1 && !execution.agentBusy(source),
-      )
-
-      expect(tagged(history, 'ToolCallFinished').at(-1)).toMatchObject({
-        toolCallId: 'wait_thread',
-        outcome: { content: expect.stringContaining('"answer":"Shipped."') },
-      })
-
-      expect(tagged(history, 'InputQueued')).toHaveLength(1)
-    }),
-  ))
-
 test('closes as cancelled without an answer when the user stops the awaited command', () =>
   run(
     Effect.gen(function* () {
@@ -282,7 +233,7 @@ test('the sender cancels a waiting request, which stops its command and never co
     Effect.gen(function* () {
       const { execution, store, provider, source, target, request, closed } = yield* waitingPeer(
         waits,
-        [withReceipt('cancel_thread_request'), reply('Cancelled.'), reply('Noted.')],
+        [cancelRequest, reply('Cancelled.'), reply('Noted.')],
       )
 
       yield* execution.submit({ id: source, inputId: InputId.make('stop'), text: 'Never mind.' })
@@ -418,15 +369,19 @@ const restarted = Effect.fnUntraced(function* (
   saved: ReadonlyArray<ThreadEventData>,
   peer: ReadonlyArray<Turn>,
   forget = false,
+  earlier: (source: ThreadId) => ReadonlyArray<ThreadEventData> = () => [],
 ) {
   const { database, directory, source, target } = yield* projectPair
 
   yield* Effect.gen(function* () {
     const store = yield* ThreadStore
 
-    yield* store.append(source, asked(target))
+    yield* store.appendBatch(source, [
+      asked(target),
+      { _tag: 'RunEnded', runId: RunId.make('sending') },
+    ])
 
-    yield* store.appendBatch(target, [...heldRun(source), ...saved])
+    yield* store.appendBatch(target, [...earlier(source), ...heldRun(source), ...saved])
 
     if (forget) {
       yield* savedWaits(yield* SqlClient.SqlClient).release(target, [command])
@@ -441,7 +396,7 @@ const restarted = Effect.fnUntraced(function* (
 
       const history = yield* pollUntil(
         store.read(source),
-        (events) => tagged(events, 'RunEnded').length === 1 && !execution.agentBusy(source),
+        (events) => tagged(events, 'RunEnded').length === 2 && !execution.agentBusy(source),
       )
 
       return { history, peer: yield* store.read(target) }
@@ -491,6 +446,84 @@ test.each([
       expect(tagged(history, 'InputQueued')).toHaveLength(1)
       expect(tagged(peer, 'RunEnded')).toHaveLength(turns)
       expect(provider.requests).toHaveLength(turns)
+    }),
+  ),
+)
+
+const ownRun = RunId.make('own-run')
+const woken = RunId.make('woken')
+const ownRequest = InputId.make('own')
+const ownOutcome = InputId.make('outcome:own')
+
+const ownRequestSent = (source: ThreadId): ReadonlyArray<ThreadEventData> => [
+  ...startedInput(InputId.make('own-start'), ownRun),
+  { ...asked(source), request: ownRequest, runId: ownRun },
+  { _tag: 'RunEnded', runId: ownRun },
+]
+
+const wokenRun: ReadonlyArray<ThreadEventData> = [
+  { _tag: 'ThreadRequestClosed', request: ownRequest, status: 'completed' },
+  {
+    ...input,
+    _tag: 'InputQueued',
+    inputId: ownOutcome,
+    origin: { thread: ThreadId.make('peer'), request: ownRequest, kind: 'Outcome' },
+    mayCoordinate: true,
+  },
+  { _tag: 'InputAccepted', inputId: ownOutcome, runId: woken },
+]
+
+const delegated: ReadonlyArray<ThreadEventData> = [
+  {
+    _tag: 'ItemCompleted',
+    runId: woken,
+    responseId: ResponseId.make('delegating'),
+    item: {
+      _tag: 'ToolCall',
+      toolCallId: ToolCallId.make('audit'),
+      name: 'delegate',
+      arguments: { task: 'Check the routes.' },
+    },
+  },
+  {
+    _tag: 'ResponseEnded',
+    runId: woken,
+    responseId: ResponseId.make('delegating'),
+    decision: 'Continue',
+    model: 'stub',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    promptCharacters: 0,
+  },
+  {
+    _tag: 'TaskDelegated',
+    runId: woken,
+    toolCallId: ToolCallId.make('audit'),
+    worker: ThreadId.make('audit-worker'),
+    task: 'Check the routes.',
+  },
+]
+
+test.each([
+  { state: 'is running', saved: wokenRun, turns: [reply('Noted.'), reply('Shipped.')] },
+  {
+    state: 'waits for a worker',
+    saved: [...wokenRun, ...delegated],
+    turns: [reply('Verified.'), reply('Noted.'), reply('Shipped.')],
+  },
+])('a restart while a woken run $state keeps the wait of another request', ({ saved, turns }) =>
+  run(
+    Effect.gen(function* () {
+      const { history, peer } = yield* restarted(saved, turns, false, ownRequestSent)
+
+      expect(tagged(history, 'ThreadRequestClosed')).toMatchObject([
+        { status: 'completed', answer: 'Shipped.' },
+      ])
+
+      expect(
+        tagged(peer, 'RunEnded')
+          .map(({ runId }) => runId)
+          .slice(0, 3),
+      ).toEqual([ownRun, bound, woken])
     }),
   ),
 )

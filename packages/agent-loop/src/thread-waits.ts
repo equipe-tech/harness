@@ -5,9 +5,10 @@ import { Effect, Result } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
 import { appendHistory } from './history-lineage.ts'
+import { runMayCoordinate } from './run-authority.ts'
 import { threadWaitReplies } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
-import { pendingInput, userStartedRun } from './thread-projections.ts'
+import { pendingInput } from './thread-projections.ts'
 import { waitsForRun } from './thread-status.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { settleToolCall } from './tool-pipeline.ts'
@@ -79,7 +80,7 @@ export const collectThreadWaits = Effect.fnUntraced(function* (
 
   for (const { runId, toolCallId, request } of waits) {
     const identity = { threadId, runId, toolCallId }
-    const service = userStartedRun(history, runId) ? coordination : undefined
+    const service = runMayCoordinate(history, runId) ? coordination : undefined
 
     saved.push(...(yield* finishWait(store, identity, project, service, request)))
   }

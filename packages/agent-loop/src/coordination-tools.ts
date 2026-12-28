@@ -5,13 +5,14 @@ import { ThreadSummary } from '@harness/contracts/workspace-sync'
 import { Schema, Struct } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
-import { executeCoordination, WaitThread, waitThreadName } from './thread-coordination.ts'
+import { executeCoordination, WaitThread } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
-import { compileTool, toolDefinition } from './tool-registry.ts'
+import { compileTool } from './tool-registry.ts'
 
 const notify = Schema.optionalKey(
   Schema.Boolean.annotate({
-    description: 'Receive one follow-up when the outcome is ready. Defaults to false.',
+    description:
+      'Harness wakes you with the outcome after your turn ends. Defaults to true. Set false when you need no answer.',
   }),
 )
 
@@ -73,12 +74,12 @@ export const MessageThread = Schema.Struct({
 const direct = [
   threadTool(
     'start_thread',
-    'Start an independent conversation in this project. Share the current checkout or create a new worktree from base. Returns a receipt without waiting. Queued does not mean started: the outcome reports a start that fails later.',
+    'Start an independent conversation in this project. Share the current checkout or create a new worktree from base. Returns a receipt without waiting. Queued does not mean started: the outcome reports a start that fails later. Do not poll for it.',
     StartThread,
   ),
   threadTool(
     'message_thread',
-    'Send a request to another thread of this project from tools.threads. Queues behind active work and returns a receipt without waiting.',
+    'Send a request to another thread of this project from tools.threads. A busy thread sees it only after its current turn. Returns a receipt without waiting.',
     MessageThread,
   ),
   threadTool(
@@ -87,13 +88,6 @@ const direct = [
     WaitThread,
   ),
 ]
-
-const wait = toolDefinition({
-  name: waitThreadName,
-  description:
-    'Wait for the outcome of one of your requests. Use the request ID from the receipt, not the thread ID.',
-  inputSchema: WaitThread,
-})
 
 export const ListThreads = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
@@ -129,7 +123,7 @@ const nested = [
   ),
   threadTool(
     'thread_status',
-    'Check thread state and request progress without conversation text. A running request with waitingFor ended its run and continues after those background waits. Includes lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
+    'Check thread state and request progress without conversation text. Waiting means that the user must answer a question there, which does not wake you. A thread or request with waitingFor ended its run and continues after that work. Do not poll for an outcome: end your turn. Includes lifecycle, sequence, revision and canComplete/canReopen hints. Returns JSON.',
     ThreadStatus,
   ),
   threadTool(
@@ -147,11 +141,9 @@ const nested = [
 export const coordinationNames = new Set([
   ...direct.map(({ definition }) => definition.name),
   ...nested.map(({ definition }) => definition.name),
-  wait.name,
 ])
 
 export const coordinationTools = (service: ThreadCoordination['Service']) => ({
   direct: direct.map((tool) => tool.bind(service)),
   nested: nested.map((tool) => tool.bind(service)),
-  wait,
 })

@@ -8,8 +8,10 @@ import { Effect, FileSystem, Stream } from 'effect'
 import {
   exec,
   loopScenario,
+  parkedRun,
   responseEnded,
   runAndRead,
+  savedRun,
   scriptedProvider,
   stop,
   stubModel,
@@ -22,6 +24,7 @@ import { codeModeCatalog, loopCatalog } from './code-mode-tools.ts'
 import { TaskDelegation } from './task-delegation.ts'
 import { pendingThreadWaits, ThreadCoordination } from './thread-coordination.ts'
 import { projectThreadStatus, runIsObserved } from './thread-status.ts'
+import { ThreadStore } from './thread-store.ts'
 import { ToolRegistry } from './tool-registry.ts'
 
 const submit = Effect.flatMap(AgentLoop, (loop) =>
@@ -39,7 +42,8 @@ const coordinate = (executed: Array<string>, reply: string, allowed = () => true
       }),
   })
 
-const wait = toolCall('wait_thread', 'collect', { request: 'review' })
+const park = (waits: Readonly<Record<string, string>>) =>
+  Effect.flatMap(ThreadStore, (store) => store.appendBatch(thread, parkedRun(waits)))
 
 test('reopens only pending waits after restart without resubmitting work or waking the model early', async () => {
   const calls: Array<string> = []
@@ -55,16 +59,7 @@ test('reopens only pending waits after restart without resubmitting work or waki
       }),
   })
 
-  const provider = scriptedProvider([
-    () =>
-      Stream.make(
-        toolCall('message_thread', 'send', { thread: 'client', text: 'Check API' }),
-        toolCall('wait_thread', 'ready', { request: 'earlier' }),
-        wait,
-        responseEnded('ToolUse'),
-      ),
-    stop,
-  ])
+  const provider = scriptedProvider([stop])
 
   await Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -73,11 +68,11 @@ test('reopens only pending waits after restart without resubmitting work or waki
     const parked = yield* loopScenario(
       provider.layer,
       [],
-      submitAndRead('Ask the client.'),
+      Effect.andThen(park({ ready: 'earlier', collect: 'review' }), runAndRead),
       database,
     )
 
-    const runId = provider.requestAt(0).runId
+    const runId = savedRun
     const open = [{ runId, toolCallId: ToolCallId.make('collect'), request: 'review' }]
 
     expect(pendingThreadWaits(parked)).toEqual(open)
@@ -90,18 +85,18 @@ test('reopens only pending waits after restart without resubmitting work or waki
 
     expect(pendingThreadWaits([...stillWaiting])).toEqual(open)
     expect(stillWaiting).toEqual(parked)
-    expect(provider.requests).toHaveLength(1)
+    expect(provider.requests).toHaveLength(0)
 
     outcome = '{"answer":"matches"}'
 
     const finished = yield* resume
 
-    expect(calls).toEqual(['send', 'ready', 'collect', 'collect', 'collect'])
+    expect(calls).toEqual(['ready', 'collect', 'collect', 'collect'])
     expect(pendingThreadWaits(finished)).toEqual([])
     expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
-    expect(provider.requestAt(1).runId).toBe(runId)
+    expect(provider.requestAt(0).runId).toBe(runId)
 
-    expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    expect(provider.requestAt(0).messages.at(-1)).toMatchObject({
       _tag: 'ToolResult',
       toolCallId: 'collect',
       outcome: { _tag: 'Completed', content: '{"answer":"matches"}' },
@@ -176,12 +171,42 @@ test('keeps discovery inside cells and prevents an agent input from inheriting u
   ).toMatchObject([{ outcome: { _tag: 'Failed' } }, { outcome: { _tag: 'Failed' } }])
 })
 
-test('refuses direct and cell calls for workers even with coordination in context', async () => {
+test('a new wait_thread call fails at once and tells the agent to end its turn', async () => {
   const provider = scriptedProvider([
-    () => Stream.make(wait, responseEnded('ToolUse')),
-    attempt,
+    () =>
+      Stream.make(
+        toolCall('wait_thread', 'collect', { request: 'review' }),
+        responseEnded('ToolUse'),
+      ),
     stop,
   ])
+
+  const calls: Array<string> = []
+
+  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
+    Effect.provide(TaskDelegation.layer()),
+    coordinate(calls, 'pending'),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('message_thread')
+  expect(provider.requestAt(0).tools.map(({ name }) => name)).not.toContain('wait_thread')
+  expect(calls).toEqual([])
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunEnded' })
+
+  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
+    toolCallId: 'collect',
+    outcome: {
+      _tag: 'Failed',
+      message:
+        'wait_thread no longer exists. End your turn. Harness wakes you with the outcome of each request sent with notify.',
+    },
+  })
+})
+
+test('refuses direct and cell calls for workers even with coordination in context', async () => {
+  const provider = scriptedProvider([attempt, stop])
 
   const calls: Array<string> = []
 
@@ -192,25 +217,22 @@ test('refuses direct and cell calls for workers even with coordination in contex
   )
 
   expect(provider.requestAt(0).tools.map(({ name }) => name)).not.toContain('start_thread')
-  expect(provider.requestAt(0).tools.map(({ name }) => name)).not.toContain('wait_thread')
   expect(calls).toEqual([])
-  expect(pendingThreadWaits(events)).toEqual([])
 
-  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
-    _tag: 'ToolResult',
-    toolCallId: 'collect',
-    outcome: { _tag: 'Failed' },
-  })
+  expect(events.filter((event) => event._tag === 'ToolCallFinished')).toMatchObject([
+    { outcome: { _tag: 'Failed' } },
+    { outcome: { _tag: 'Failed' } },
+  ])
 })
 
 test('cancelling the sender closes the parked call without cancelling the recipient', async () => {
-  const provider = scriptedProvider([() => Stream.make(wait, responseEnded('ToolUse'))])
+  const provider = scriptedProvider([])
   const calls: Array<string> = []
 
   const program = Effect.gen(function* () {
     const loop = yield* AgentLoop
 
-    yield* submit
+    yield* park({ collect: 'review' })
 
     yield* runAndRead
 
@@ -235,7 +257,7 @@ test('cancelling the sender closes the parked call without cancelling the recipi
   ])
 })
 
-test('rechecks permission for direct calls, cell calls and waits after tools were advertised', async () => {
+test('rechecks permission for direct and cell calls after tools were advertised', async () => {
   let allowed = true
   const calls: Array<string> = []
 
@@ -246,7 +268,7 @@ test('rechecks permission for direct calls, cell calls and waits after tools wer
       return Stream.make(
         toolCall('cancel_thread_request', 'withdraw', { request: 'another' }),
         exec('check', 'await tools.thread_status({threads:["client"]})'),
-        wait,
+        toolCall('message_thread', 'send', { thread: 'client', text: 'Check API' }),
         responseEnded('ToolUse'),
       )
     },
@@ -260,16 +282,13 @@ test('rechecks permission for direct calls, cell calls and waits after tools wer
     Effect.runPromise,
   )
 
-  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('wait_thread')
-  expect(provider.requestAt(1).tools.map(({ name }) => name)).not.toContain('wait_thread')
+  expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('message_thread')
+  expect(provider.requestAt(1).tools.map(({ name }) => name)).not.toContain('message_thread')
   expect(calls).toEqual([])
-  expect(pendingThreadWaits(events)).toEqual([])
 
-  expect(provider.requestAt(1).messages.at(-1)).toMatchObject({
-    _tag: 'ToolResult',
-    toolCallId: 'collect',
-    outcome: { _tag: 'Failed' },
-  })
+  expect(
+    events.filter((event) => event._tag === 'ToolCallFinished' && event.toolCallId === 'send'),
+  ).toMatchObject([{ outcome: { _tag: 'Failed' } }])
 })
 
 test('a prebuilt coordinator catalog cannot grant a worker or an ineligible run extra tools', () => {
@@ -285,6 +304,6 @@ test('a prebuilt coordinator catalog cannot grant a worker or an ineligible run 
 
     expect(base.directTools).toEqual([])
     expect(base.workTools(registry).definitions).toEqual([])
-    expect(base.coordinator.map(({ name }) => name)).not.toContain('wait_thread')
+    expect(base.coordinator.map(({ name }) => name)).not.toContain('message_thread')
   }
 })

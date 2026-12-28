@@ -316,19 +316,9 @@ export class AgentLoop extends Context.Service<
                 }
 
                 const saved = yield* store.readForRun(threadId)
-                const collect = action === 'Collect' || hasSiblings(phase)
-                const history = collect ? yield* withReplies(threadId, saved) : saved
+                const history = hasSiblings(phase) ? yield* withReplies(threadId, saved) : saved
 
-                const next =
-                  action === 'Collect' ? recoverDecision(history, run.id, false) : decision
-
-                if (!next) {
-                  control.phase = idle
-
-                  return idle
-                }
-
-                return yield* proceed(run, history, next, retriesAfter(ended, phase.retries))
+                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
               }),
             ),
           )

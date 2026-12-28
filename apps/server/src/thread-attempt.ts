@@ -214,6 +214,11 @@ export const savedEvents = (database: string, id: ThreadId, after?: number) =>
     after === undefined ? store.read(id) : store.readForFollow(id, after),
   ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
+const wakesOnSavedOutcome = (database: string, id: ThreadId) =>
+  Effect.flatMap(ThreadStore, (store) => store.wakesOnOutcome(id)).pipe(
+    Effect.provide(ThreadStore.sqlite(database)),
+  )
+
 const authorizeAgentCheckout = (database: string, attempt: AgentAttempt) =>
   attempt.authorize.pipe(
     Effect.tapError((error) =>
@@ -244,7 +249,11 @@ export const prepareAttempt = Effect.fnUntraced(function* (
 
     const ready =
       attempt._tag === 'Agent'
-        ? yield* prepareAgentDelivery(events, attempt)
+        ? yield* prepareAgentDelivery(
+            events,
+            attempt,
+            yield* wakesOnSavedOutcome(database, thread.id),
+          )
         : waitingForAgent(events, attempt.agentWait)
 
     if (!ready) {

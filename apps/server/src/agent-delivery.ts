@@ -6,7 +6,7 @@ import { isAgentInputDenied, AgentInputGuard, matchInput } from '@harness/agent-
 import type { CoordinationGuard } from '@harness/agent-loop/thread-input'
 import {
   hasQueuedUserInput,
-  pendingInput,
+  isQueuedInput,
   submittedInput,
 } from '@harness/agent-loop/thread-projections'
 import {
@@ -16,22 +16,25 @@ import {
 } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId, RunId } from '@harness/contracts/ids'
-import type { ThreadEvent, ThreadOrigin } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Option } from 'effect'
+import { Array as Arr, Deferred, Effect, Option } from 'effect'
 
 import { readOnly } from './workspace-unavailable.ts'
 
 type Authorization = Effect.Effect<void | CoordinationGuard, WorkspaceError>
+
+type QueuedInput = Extract<ThreadEventData, { _tag: 'InputQueued' }>
+
+export type AgentInput = Pick<QueuedInput, 'inputId' | 'text' | 'mayCoordinate'> &
+  Required<Pick<QueuedInput, 'origin'>>
 
 export type AgentWake = 'Pending' | { readonly readyRun: RunId }
 
 export type AgentDelivery = {
   readonly submitAgent: (
     id: ThreadId,
-    inputId: InputId,
-    text: string,
-    origin: ThreadOrigin,
+    inputs: Arr.NonEmptyReadonlyArray<AgentInput>,
     authorize: Authorization,
   ) => Effect.Effect<void, WorkspaceError>
   readonly resumeAgent: (id: ThreadId, wake?: AgentWake) => Effect.Effect<void, WorkspaceError>
@@ -56,13 +59,11 @@ export const readOnlyDelivery: AgentDelivery = {
   cancelAgent: readOnly,
 }
 
-type Delivery = { readonly text: string; readonly origin: ThreadOrigin }
-
 export type AgentAttempt = {
   readonly _tag: 'Agent'
   readonly id: ThreadId
   readonly inputId: InputId
-  readonly delivery: Delivery | 'Recover'
+  readonly delivery: Arr.NonEmptyReadonlyArray<AgentInput> | 'Recover'
   readonly authorize: Authorization
   readonly started: Deferred.Deferred<void, WorkspaceError>
 }
@@ -96,8 +97,8 @@ export const makeAgentSubmissions = (
     )
 
   return {
-    submitAgent: (id, inputId, text, origin, authorize) =>
-      start(id, inputId, { text, origin }, authorize),
+    submitAgent: (id, inputs, authorize) =>
+      start(id, Arr.headNonEmpty(inputs).inputId, inputs, authorize),
     resumeAcceptedAgent: (id, inputId, authorize) => start(id, inputId, 'Recover', authorize),
   }
 }
@@ -178,8 +179,8 @@ const recoverable = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
 
 const deliveryState = (
   events: ReadonlyArray<ThreadEvent>,
-  inputId: InputId,
-  { text, origin }: Delivery,
+  { inputId, text, origin }: AgentInput,
+  wakes: boolean,
 ) => {
   const prior = submittedInput(events, inputId)
 
@@ -192,17 +193,18 @@ const deliveryState = (
       return 'Accepted'
     }
 
-    if (!pendingInput(events).some((entry) => entry.inputId === inputId)) {
+    if (!isQueuedInput(events, inputId)) {
       return 'InvalidInput'
     }
   }
 
-  return hasQueuedUserInput(events) ? 'Busy' : 'Ready'
+  return hasQueuedUserInput(events) || (origin.kind === 'Outcome' && !wakes) ? 'Busy' : 'Ready'
 }
 
 export const prepareAgentDelivery = Effect.fnUntraced(function* (
   events: ReadonlyArray<ThreadEvent>,
   attempt: AgentAttempt,
+  wakes: boolean,
 ) {
   if (attempt.delivery === 'Recover') {
     if (recoverable(events, attempt.inputId)) {
@@ -218,7 +220,10 @@ export const prepareAgentDelivery = Effect.fnUntraced(function* (
     return yield* new WorkspaceError({ reason: 'Busy' })
   }
 
-  const state = deliveryState(events, attempt.inputId, attempt.delivery)
+  const [first, ...joined] = attempt.delivery
+  const own = deliveryState(events, first, wakes)
+  const changed = joined.some((input) => deliveryState(events, input, wakes) !== 'Ready')
+  const state = own === 'Ready' && changed ? 'Busy' : own
 
   if (state === 'InvalidInput' || state === 'Busy') {
     return yield* new WorkspaceError({ reason: state })
@@ -253,18 +258,25 @@ export const deliverAgent = Effect.fnUntraced(function* (
     ),
   )
 
-  yield* loop
-    .submit(id, delivery.text, 'FollowUp', inputId, [], undefined, undefined, [], delivery.origin)
-    .pipe(
-      Effect.andThen(loop.run(id, { agent: inputId })),
-      Effect.provideService(AgentInputGuard, guard ? { inputId, guard } : undefined),
-      Effect.catchIf(isAgentInputDenied, () =>
-        Effect.andThen(
-          loop.withdrawInput(id, inputId),
-          new WorkspaceError({ reason: 'Unauthorized' }),
-        ),
+  const inputIds = delivery.map((input) => input.inputId)
+
+  const requests = delivery.filter(({ origin }) => origin.kind === 'Request')
+
+  const submit = ({ inputId, text, origin, mayCoordinate }: AgentInput) =>
+    loop.submit(id, text, 'FollowUp', inputId, [], undefined, undefined, [], origin, mayCoordinate)
+
+  yield* Effect.forEach(delivery, submit, { discard: true }).pipe(
+    Effect.andThen(loop.run(id, { agent: inputIds })),
+    Effect.provideService(AgentInputGuard, guard ? { inputIds, guard } : undefined),
+    Effect.catchIf(isAgentInputDenied, () =>
+      Effect.andThen(
+        Effect.forEach(requests, (denied) => loop.withdrawInput(id, denied.inputId), {
+          discard: true,
+        }),
+        new WorkspaceError({ reason: 'Unauthorized' }),
       ),
-    )
+    ),
+  )
 
   if (!Deferred.isDoneUnsafe(started)) {
     return yield* new WorkspaceError({ reason: 'Busy' })

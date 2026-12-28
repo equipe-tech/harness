@@ -199,7 +199,7 @@ test('a newer snooze wins between the interrupted status read and wake', () =>
 
         compared ||= reads >= 2 && text.includes('SELECT coordinator, archived_at')
 
-        if (text.includes('SELECT 1 FROM thread_events') && ++reads === 2) {
+        if (text.trimStart().startsWith('SELECT 1 FROM thread_events') && ++reads === 2) {
           using db = new Database(database)
 
           db.run(`UPDATE threads SET lifecycle = json_set(lifecycle, '$.revision', 'later')`)

@@ -22,15 +22,18 @@ test('reopens the recorded request once after a crash and returns its answer onc
       const request = InputId.make('recorded')
 
       yield* ThreadStore.use((store) =>
-        store.append(source, {
-          _tag: 'ThreadRequested',
-          request,
-          target,
-          runId: RunId.make('sending'),
-          toolCallId: ToolCallId.make('ask'),
-          text: 'Get status',
-          notify: true,
-        }),
+        store.appendBatch(source, [
+          {
+            _tag: 'ThreadRequested',
+            request,
+            target,
+            runId: RunId.make('sending'),
+            toolCallId: ToolCallId.make('ask'),
+            text: 'Get status',
+            notify: true,
+          },
+          { _tag: 'RunEnded', runId: RunId.make('sending') },
+        ]),
       ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
       const provider = scriptedProvider([
@@ -45,7 +48,8 @@ test('reopens the recorded request once after a crash and returns its answer onc
           const events = yield* pollUntil(
             store.read(source),
             (history) =>
-              history.some((event) => event._tag === 'RunEnded') && !execution.agentBusy?.(source),
+              history.filter((event) => event._tag === 'RunEnded').length === 2 &&
+              !execution.agentBusy?.(source),
           )
 
           expect(events.filter((event) => event._tag === 'ThreadRequestClosed')).toMatchObject([
@@ -342,10 +346,10 @@ const consumedByWait: ReadonlyArray<ThreadEventData> = [
 const skipped = { _tag: 'ThreadNotificationSkipped', request: wait.request } as const
 
 test.each([
-  { cause: 'collaboration is turned off', revoke: true, later: [], skips: 1 },
-  { cause: 'a skip was already saved', revoke: false, later: [skipped], skips: 1 },
-  { cause: 'a wait took the result', revoke: false, later: consumedByWait, skips: 0 },
-])('recovery withdraws the queued notification when $cause', ({ revoke, later, skips }) =>
+  { cause: 'collaboration is turned off', revoke: true, later: [] },
+  { cause: 'a skip was already saved', revoke: false, later: [skipped] },
+  { cause: 'a wait took the result', revoke: false, later: consumedByWait },
+])('recovery withdraws the queued notification when $cause', ({ revoke, later }) =>
   run(
     Effect.gen(function* () {
       const { database, directory, source, target, allow } = yield* projectPair
@@ -393,7 +397,7 @@ test.each([
         store.read(source),
         (events) =>
           events.some((event) => event._tag === 'InputWithdrawn') &&
-          events.filter((event) => event._tag === 'ThreadNotificationSkipped').length === skips,
+          events.filter((event) => event._tag === 'ThreadNotificationSkipped').length === 1,
       )
 
       expect(history.filter((event) => event._tag === 'InputWithdrawn')).toMatchObject([

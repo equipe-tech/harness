@@ -1,9 +1,23 @@
+import { runInputs } from '@harness/agent-loop/run-authority'
+import { pendingInput } from '@harness/agent-loop/thread-projections'
+import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
 import type { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Struct } from 'effect'
 
 import { CommandSessions } from './command-sessions.ts'
+
+const startsFromWake = (events: ReadonlyArray<ThreadEvent>) => {
+  const { runId } = projectThreadRun(events)
+  const inputs = [...(runId ? runInputs(events, runId) : []), ...pendingInput(events)]
+
+  return (
+    inputs.length > 0 &&
+    inputs.every((input) => input?._tag === 'InputQueued' && (input.origin ?? input.background))
+  )
+}
 
 export const closeLostCommandSessions = Effect.fnUntraced(function* (
   threadId: ThreadId,
@@ -17,16 +31,23 @@ export const closeLostCommandSessions = Effect.fnUntraced(function* (
     return false
   }
 
+  const events = yield* store.read(threadId)
+  const waits = startsFromWake(events) ? yield* store.backgroundWaits(threadId) : []
+
+  const owed = new Set(
+    waits.flatMap(({ id, ready, inputId }) => (ready && inputId === null ? [id] : [])),
+  )
+
   const commands = new Map<number, BackgroundCommand | undefined>()
 
-  for (const event of yield* store.read(threadId)) {
+  for (const event of events) {
     if (event._tag === 'CommandSessionOpened') {
       commands.set(event.sessionId, event.background)
     }
   }
 
   const lost = Array.from(open).flatMap(([sessionId, runId]) => {
-    if (held.has(sessionId)) {
+    if (held.has(sessionId) || owed.has(sessionId)) {
       return []
     }
 
@@ -43,7 +64,9 @@ export const closeLostCommandSessions = Effect.fnUntraced(function* (
     ]
   })
 
-  yield* store.appendBatch(threadId, lost)
+  if (lost.length > 0) {
+    yield* store.appendBatch(threadId, lost)
+  }
 
-  return true
+  return lost.length > 0
 })

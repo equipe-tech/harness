@@ -22,6 +22,14 @@ export const insertedLifecycle = `
 
 const lifecycleTagList = runLifecycleTags.map((tag) => `'${tag}'`).join(', ')
 
+export const savedLifecycle = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN (${lifecycleTagList}) ELSE 1 END`
+
+export const savedAccepted =
+  "CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'InputAccepted' END"
+
+export const savedReceipt =
+  "CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') IN ('InputQueued', 'QuestionAnswered') END"
+
 export const lifecycleEvent = (
   sql: SqlClient.SqlClient,
   payload: Statement.Fragment = sql`payload`,
@@ -34,6 +42,12 @@ export const acceptedEvent = (
   payload: Statement.Fragment = sql`payload`,
 ) => sql`
   CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$._tag') = 'InputAccepted' END
+`
+
+export const eventTag = (sql: SqlClient.SqlClient) => sql`json_extract(payload, '$._tag')`
+
+export const requestedEvent = (sql: SqlClient.SqlClient) => sql`
+  CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'ThreadRequested' END
 `
 
 export const receiptEvent = (

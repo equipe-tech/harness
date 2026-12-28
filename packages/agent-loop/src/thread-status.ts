@@ -207,12 +207,12 @@ export const settledThreadStatus = (
   runStartedAt: number | null,
   waitingFor?: ThreadStatus['waitingFor'] | null,
 ): ThreadStatus => {
-  if (completedSequence === null) {
-    return { status: 'Idle', alert: null, runStartedAt }
+  if (waitingFor) {
+    return { status: 'Running', alert: null, runStartedAt, waitingFor }
   }
 
-  return waitingFor
-    ? { status: 'Running', alert: null, runStartedAt, waitingFor }
+  return completedSequence === null
+    ? { status: 'Idle', alert: null, runStartedAt }
     : {
         status: completedSequence > readSequence ? 'Done' : 'Idle',
         alert: { kind: 'Done', sequence: completedSequence },
@@ -258,7 +258,7 @@ export const projectThreadStatus = (
     }
   }
 
-  if (failure !== undefined) {
+  if (failure !== undefined && !waitingFor) {
     return failedStatus(events, runStartedAt, failure)
   }
 

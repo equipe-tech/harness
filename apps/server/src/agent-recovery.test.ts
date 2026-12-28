@@ -93,7 +93,11 @@ test('a stranded input cannot block new delivery or run without its own authoriz
 
       yield* append([queued])
 
-      yield* submitAgent(id, next, 'New work', { ...queued.origin, request: next }, Effect.void)
+      yield* submitAgent(
+        id,
+        [{ inputId: next, text: 'New work', origin: { ...queued.origin, request: next } }],
+        Effect.void,
+      )
 
       yield* released
 
@@ -172,14 +176,18 @@ test.each(blocked)('startup leaves the accepted run alone after %s', (_, event) 
   const started = Deferred.makeUnsafe<void, WorkspaceError>()
 
   const prepared = Effect.runSync(
-    prepareAgentDelivery(sequenced([queued, accepted, event]), {
-      _tag: 'Agent',
-      delivery: 'Recover',
-      inputId,
-      id: ThreadId.make('recipient'),
-      authorize: Effect.die('Unexpected authorization'),
-      started,
-    }),
+    prepareAgentDelivery(
+      sequenced([queued, accepted, event]),
+      {
+        _tag: 'Agent',
+        delivery: 'Recover',
+        inputId,
+        id: ThreadId.make('recipient'),
+        authorize: Effect.die('Unexpected authorization'),
+        started,
+      },
+      false,
+    ),
   )
 
   expect(prepared).toBe(false)
