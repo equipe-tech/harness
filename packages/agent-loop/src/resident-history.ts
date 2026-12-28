@@ -1,12 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Clock, Effect, Exit } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { AppendSettlement } from './database-protocol.ts'
+import type {
+  AppendInput,
+  AppendReceipt,
+  AppendSettlement,
+  CommittedRow,
+} from './database-protocol.ts'
 import { WriterOperation } from './database-statements.ts'
 import { lastSequence } from './history-retention.ts'
 import { makeHistoryViews } from './history-views.ts'
-import { readHistoryRows } from './saved-thread-history.ts'
+import { readCommittedEvents, readHistoryRows } from './saved-thread-history.ts'
 
 export type ResidentHistory = Effect.Success<ReturnType<typeof makeResidentHistory>>
 
@@ -15,6 +21,35 @@ const unrelated = new Set<typeof WriterOperation.Service>([
   'QuotaRead',
   'Observation',
 ])
+
+const materializeCommitted = (
+  sourceEvents: ReadonlyArray<ThreadEventData>,
+  receipts: ReadonlyArray<AppendReceipt>,
+  committed: ReadonlyArray<CommittedRow>,
+) => {
+  const entries: Array<{
+    readonly event: ThreadEvent
+    readonly characters: number
+    readonly output_zstd?: Uint8Array | null
+  }> = []
+
+  for (const [index, row] of committed.entries()) {
+    const receipt = receipts[index]
+    const data = receipt?.cell?._tag === 'Ended' ? receipt.cell.event : sourceEvents[index]
+
+    if (!receipt || !data) {
+      return undefined
+    }
+
+    entries.push({
+      event: { ...data, sequence: receipt.sequence, recordedAt: receipt.recordedAt },
+      characters: row.characters,
+      ...(row.output_zstd !== undefined && { output_zstd: row.output_zstd }),
+    })
+  }
+
+  return entries
+}
 
 export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number) {
   const histories = makeHistoryViews(capacity)
@@ -103,31 +138,70 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
     histories.releaseDetail(id)
   }
 
-  const advance = Effect.fnUntraced(function* (id: ThreadId, result: AppendSettlement) {
-    if (result._tag === 'Superseded') {
-      return
+  const readCommitted = Effect.fnUntraced(function* (
+    sourceEvents: ReadonlyArray<ThreadEventData>,
+    receipts: ReadonlyArray<AppendReceipt>,
+    committed: ReadonlyArray<CommittedRow>,
+    after: number,
+  ) {
+    const entries = materializeCommitted(sourceEvents, receipts, committed)
+
+    if (!entries) {
+      return undefined
     }
 
-    const { rows, receipts } = result
-    const held = histories.peek(id)
+    return yield* readCommittedEvents(entries, after, histories.textAllowance(committed))
+  })
 
-    if (!held) {
-      return
+  const decodeSettlement = Effect.fnUntraced(function* (
+    sourceEvents: ReadonlyArray<ThreadEventData>,
+    result: Extract<AppendSettlement, { readonly _tag: 'Committed' }>,
+    after: number,
+  ) {
+    const { committed, rows, receipts } = result
+
+    if (
+      committed &&
+      committed.length === receipts.length &&
+      receipts.every((receipt, index) => receipt.sequence === after + index + 1)
+    ) {
+      return yield* readCommitted(sourceEvents, receipts, committed, after)
     }
-
-    const after = lastSequence(held)
 
     if (
       !rows ||
       rows.length !== receipts.length ||
       rows.some((row, index) => row.sequence !== after + index + 1)
     ) {
+      return undefined
+    }
+
+    return yield* readHistoryRows(rows, after, histories.textAllowance(rows))
+  })
+
+  const advance = Effect.fnUntraced(function* (
+    id: ThreadId,
+    sourceEvents: ReadonlyArray<ThreadEventData>,
+    result: AppendSettlement,
+  ) {
+    if (result._tag === 'Superseded') {
+      return
+    }
+
+    const held = histories.peek(id)
+
+    if (!held) {
+      return
+    }
+
+    const added = yield* decodeSettlement(sourceEvents, result, lastSequence(held))
+
+    if (!added) {
       invalidate(id)
 
       return
     }
 
-    const added = yield* readHistoryRows(rows, after, histories.textAllowance(rows))
     const usedAt = yield* Clock.currentTimeMillis
 
     histories.expire(usedAt)
@@ -141,10 +215,12 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
   })
 
   const append = (
-    id: ThreadId,
-    submit: (returnRows: boolean) => Effect.Effect<AppendSettlement, SqlError>,
-  ) =>
-    Effect.acquireUseRelease(
+    input: AppendInput,
+    submit: (input: AppendInput, returnRows: boolean) => Effect.Effect<AppendSettlement, SqlError>,
+  ) => {
+    const id = input.threadId
+
+    return Effect.acquireUseRelease(
       Effect.sync(() => {
         loading.delete(id)
 
@@ -153,11 +229,17 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
         return histories.peek(id) !== undefined
       }),
       (returnRows) =>
-        submit(returnRows).pipe(
-          Effect.tap((result) =>
-            advance(id, result).pipe(Effect.catch(() => Effect.sync(() => invalidate(id)))),
-          ),
-        ),
+        Effect.suspend(() => {
+          const sent = returnRows ? { ...input, events: structuredClone(input.events) } : input
+
+          return submit(sent, returnRows).pipe(
+            Effect.tap((result) =>
+              advance(id, sent.events, result).pipe(
+                Effect.catch(() => Effect.sync(() => invalidate(id))),
+              ),
+            ),
+          )
+        }),
       (_, exit) =>
         Effect.sync(() => {
           const remaining = (inFlight.get(id) ?? 1) - 1
@@ -173,6 +255,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
           }
         }),
     )
+  }
 
   return {
     histories,
