@@ -288,14 +288,18 @@ export const makeToolPipeline = (
         )
       }),
     ).pipe(
-      Effect.withSpan('ToolPipeline.call', {
-        attributes: {
-          tool: call.name,
-          threadId,
-          runId: run.id,
-          toolCallId: call.toolCallId,
-          nested: call.nested !== undefined,
+      Effect.withSpan(
+        'ToolPipeline.call',
+        {
+          attributes: {
+            tool: call.name,
+            threadId,
+            runId: run.id,
+            toolCallId: call.toolCallId,
+            nested: call.nested !== undefined,
+          },
         },
-      }),
+        { captureStackTrace: false },
+      ),
     )
 }

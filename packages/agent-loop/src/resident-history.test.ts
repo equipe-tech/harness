@@ -484,3 +484,52 @@ test('losing both the append reply and retirement confirmation keeps reads on SQ
       expect(next[1]).not.toBe(first[1])
     }),
   ))
+
+test('reactivity subscriptions notify active history and task listeners across subscribe and unsubscribe cycles', () =>
+  scenario((store, database) =>
+    Effect.gen(function* () {
+      const seen: Array<string> = []
+
+      yield* store.append(thread, ended)
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* database.subscribeHistory(undefined, () => seen.push('all'))
+
+          yield* database.subscribeHistory(thread, () => seen.push('thread'))
+
+          yield* database.subscribeTasks(() => seen.push('tasks'))
+
+          yield* store.append(thread, {
+            _tag: 'TaskDelegated',
+            runId,
+            toolCallId: ToolCallId.make('call'),
+            worker: ThreadId.make('worker'),
+            task: 'Check',
+          })
+
+          database.notifyHistory(thread)
+        }),
+      )
+
+      expect(seen).toEqual(['all', 'thread', 'tasks', 'all', 'thread'])
+
+      seen.length = 0
+
+      yield* store.append(thread, ended)
+
+      database.notifyHistory(thread)
+
+      expect(seen).toEqual([])
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* database.subscribeHistory(thread, () => seen.push('resubscribed'))
+
+          yield* store.append(thread, ended)
+        }),
+      )
+
+      expect(seen).toEqual(['resubscribed'])
+    }),
+  ))

@@ -105,7 +105,11 @@ export const storedCells = (
   const record = <A, E>(threadId: ThreadId, operation: Effect.Effect<A, E>) =>
     operation.pipe(
       Effect.mapError(appendError),
-      Effect.withSpan(historyWriteSpan, { attributes: { threadId, eventCount: 1 } }),
+      Effect.withSpan(
+        historyWriteSpan,
+        { attributes: { threadId, eventCount: 1 } },
+        { captureStackTrace: false },
+      ),
     )
 
   const startCell = Effect.fnUntraced(function* (threadId: ThreadId, start: Start) {
