@@ -1,23 +1,39 @@
 import { expect, test } from 'bun:test'
 
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import {
+  CellId,
+  InputId,
+  NoticeId,
+  ResponseId,
+  RunId,
+  ThreadId,
+  ToolCallId,
+} from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 
-import { appendHistory, followHistory, historyPrefix } from './history-lineage.ts'
+import { appendHistory, followHistory, historyPrefix, operationalState } from './history-lineage.ts'
 import { windowStart } from './history-scan.ts'
+import {
+  latestResponseSequence,
+  pendingThreadWaits,
+  threadWaitReady,
+  unseenThreadWaits,
+  waitThreadName,
+} from './thread-coordination.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import {
   contextMessages,
   modelContext,
   openCommandSessions,
   pendingInput,
+  recoverCells,
   recoveryEvents,
   requiredAccount,
   submittedInput,
   withAcceptedInput,
 } from './thread-projections.ts'
 import type { PendingInput } from './thread-projections.ts'
-import { delegatedWorkers } from './thread-status.ts'
+import { delegatedWorkers, projectThreadRun } from './thread-status.ts'
 
 const runId = RunId.make('run')
 const inputId = InputId.make('queued')
@@ -39,6 +55,12 @@ const held = (data: ReadonlyArray<ThreadEventData>) => {
 
   return events
 }
+
+const sequencedAfter = (
+  offset: number,
+  data: ReadonlyArray<ThreadEventData>,
+): ReadonlyArray<ThreadEvent> =>
+  data.map((event, index) => ({ ...event, sequence: offset + index, recordedAt: null }))
 
 const accountOf = ({ account }: PendingInput) => account
 
@@ -287,5 +309,192 @@ test('a tool item arriving after run end still receives a recovery result', () =
 
   expect(recoveryEvents(events)).toEqual([
     { _tag: 'ToolCallFinished', runId, toolCallId, outcome: { _tag: 'NotRunAfterRestart' } },
+  ])
+})
+
+test('incremental operational state resolves run lifecycle, responses and absent waits without scanning history', () => {
+  const nextRun = RunId.make('next-run')
+  const responseId = ResponseId.make('resp-1')
+
+  const events = sequenced([
+    queued('first'),
+    { _tag: 'InputAccepted', runId, inputId },
+    reply('resp-1', 'Done'),
+    {
+      _tag: 'ResponseEnded',
+      runId,
+      responseId,
+      decision: 'End',
+      model: 'test',
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 100,
+    },
+    { _tag: 'RunEnded', runId },
+    { _tag: 'InputAccepted', runId: nextRun, inputId: InputId.make('second') },
+  ])
+
+  const base = events.slice(0, 5)
+
+  followHistory(undefined, base)
+
+  const current = appendHistory(base, events.slice(5))
+  const reads = trackEventReads(current)
+
+  expect(projectThreadRun(current)).toEqual({ runId: nextRun, lastRunId: nextRun })
+  expect(latestResponseSequence(current, runId)).toBe(4)
+  expect(latestResponseSequence(current, nextRun)).toBe(0)
+  expect(pendingThreadWaits(current)).toEqual([])
+  expect(unseenThreadWaits(current, nextRun, 0)).toEqual([])
+  expect(reads).toEqual([])
+})
+
+test('incremental operational state isolates waits, notices and lifecycle transitions across bifurcated branches', () => {
+  const branchARun = RunId.make('branch-a')
+  const branchBRun = RunId.make('branch-b')
+  const waitCall = ToolCallId.make('wait-1')
+  const noticeId = NoticeId.make('notice-1')
+  const peer = ThreadId.make('peer')
+
+  const trunk = held([
+    queued('first'),
+    { _tag: 'InputAccepted', runId, inputId },
+    reply('trunk-resp', 'Trunk'),
+    { _tag: 'RunEnded', runId },
+  ])
+
+  const branchAEvents = sequencedAfter(trunk.length + 1, [
+    { _tag: 'ThreadNoticeQueued', notice: noticeId, source: peer, text: 'Peer update' },
+    { _tag: 'InputAccepted', runId: branchARun, inputId: InputId.make('in-a') },
+    {
+      _tag: 'ItemCompleted',
+      runId: branchARun,
+      responseId: ResponseId.make('resp-a'),
+      item: {
+        _tag: 'ToolCall',
+        toolCallId: waitCall,
+        name: waitThreadName,
+        arguments: { request: 'req-a' },
+      },
+    },
+    { _tag: 'ToolCallStarted', runId: branchARun, toolCallId: waitCall },
+    {
+      _tag: 'ResponseEnded',
+      runId: branchARun,
+      responseId: ResponseId.make('resp-a'),
+      decision: 'End',
+      model: 'test',
+      usage: { input: 20, output: 5, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 120,
+    },
+    {
+      _tag: 'ToolCallFinished',
+      runId: branchARun,
+      toolCallId: waitCall,
+      outcome: { _tag: 'Completed', content: 'ready' },
+    },
+    { _tag: 'RunPaused', runId: branchARun, reason: 'RateLimited', message: 'slow down' },
+  ])
+
+  const branchBEvents = sequencedAfter(trunk.length + 1, [
+    { _tag: 'InputAccepted', runId: branchBRun, inputId: InputId.make('in-b') },
+    { _tag: 'RunCancelled', runId: branchBRun },
+  ])
+
+  const branchAOpen = appendHistory(trunk, branchAEvents.slice(0, 4))
+  const branchAReady = appendHistory(branchAOpen, branchAEvents.slice(4, 6))
+  const branchAPaused = appendHistory(branchAReady, branchAEvents.slice(6))
+  const branchBCancelled = appendHistory(trunk, branchBEvents)
+
+  expect(pendingThreadWaits(branchAOpen)).toEqual([
+    { runId: branchARun, toolCallId: waitCall, request: 'req-a' },
+  ])
+
+  expect(threadWaitReady(branchAReady, branchARun)).toBe(true)
+
+  expect(unseenThreadWaits(branchAReady, branchARun, 9)).toMatchObject([
+    { toolCallId: waitCall, sequence: 10, late: true },
+  ])
+
+  expect(projectThreadRun(branchAPaused)).toEqual({
+    runId: branchARun,
+    lastRunId: branchARun,
+    failure: { reason: 'RateLimited', message: 'slow down' },
+  })
+
+  expect(operationalState(branchAPaused)?.notices.has(noticeId)).toBe(true)
+
+  expect(projectThreadRun(branchBCancelled)).toEqual({ lastRunId: branchBRun })
+  expect(pendingThreadWaits(branchBCancelled)).toEqual([])
+  expect(unseenThreadWaits(branchBCancelled, branchBRun, 0)).toEqual([])
+
+  const reads = trackEventReads(branchBCancelled)
+
+  expect(unseenThreadWaits(branchBCancelled, branchARun, 0)).toEqual([])
+  expect(reads).toEqual([])
+  expect(latestResponseSequence(branchBCancelled, branchARun)).toBe(0)
+  expect(operationalState(branchBCancelled)?.notices.size).toBe(0)
+  expect(projectThreadRun(trunk)).toEqual({ lastRunId: runId, completedSequence: 4 })
+})
+
+test('incremental operational state preserves recovery transitions for a paused run with a nested call', () => {
+  const cellId = CellId.make('cell-1')
+  const outerCall = ToolCallId.make('exec-1')
+  const nestedCall = ToolCallId.make('nested-1')
+
+  const notice = {
+    notice: NoticeId.make('notice-read'),
+    source: ThreadId.make('peer'),
+    text: 'Note',
+  }
+
+  let tracked = held([{ _tag: 'ThreadNoticeQueued', ...notice }])
+
+  const events = sequencedAfter(2, [
+    { _tag: 'InputAccepted', runId, inputId },
+    { _tag: 'ThreadNoticeRead', runId, ...notice, sentAt: 1 },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('resp-rec'),
+      item: { _tag: 'ToolCall', toolCallId: outerCall, name: 'exec', arguments: { code: '1' } },
+    },
+    { _tag: 'ToolCallStarted', runId, toolCallId: outerCall },
+    { _tag: 'CellStarted', runId, cellId, toolCallId: outerCall },
+    {
+      _tag: 'ToolCallStarted',
+      runId,
+      toolCallId: nestedCall,
+      nested: { cellId, line: 1, name: 'read', arguments: { path: 'a.ts' } },
+    },
+    { _tag: 'RunPaused', runId, reason: 'StreamFailed', message: 'drop' },
+  ])
+
+  for (const event of events) {
+    tracked = appendHistory(tracked, [event])
+  }
+
+  const outcome = { _tag: 'InterruptedByRestart' } as const
+
+  expect(operationalState(tracked)?.notices.size).toBe(0)
+
+  expect(projectThreadRun(tracked)).toEqual({
+    runId,
+    lastRunId: runId,
+    failure: { reason: 'StreamFailed', message: 'drop' },
+  })
+
+  expect(recoveryEvents(tracked)).toEqual([
+    { _tag: 'ToolCallFinished', runId, toolCallId: outerCall, outcome },
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: nestedCall,
+      nested: { cellId, line: 1 },
+      outcome,
+    },
+  ])
+
+  expect(recoverCells(tracked)).toEqual([
+    { _tag: 'CellEnded', cellId, runId, status: 'InterruptedByRestart' },
   ])
 })

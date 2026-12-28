@@ -1,10 +1,11 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
-import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { HashMap, Option } from 'effect'
 
 import { operationalState } from './history-lineage.ts'
 import { runTasksOf } from './operational-state.ts'
+import type { ThreadRun } from './operational-state.ts'
 import { foldRunTasks, runTaskLists } from './run-tasks.ts'
 import type { OpenTask, WorkerCall } from './run-tasks.ts'
 import { pendingThreadWaits } from './thread-coordination.ts'
@@ -22,19 +23,20 @@ export const runLifecycleTags = [
   'RunEnded',
 ] as const
 
+const runLifecycleTagSet = new Set<string>(runLifecycleTags)
+
 type RunLifecycleEvent = Extract<ThreadEvent, { _tag: (typeof runLifecycleTags)[number] }>
 
 const isRunLifecycleEvent = (event: ThreadEvent): event is RunLifecycleEvent =>
-  runLifecycleTags.some((tag) => event._tag === tag)
-
-type ThreadRun = {
-  readonly runId?: RunId
-  readonly lastRunId?: RunId
-  readonly completedSequence?: number
-  readonly failure?: RunFailure
-}
+  runLifecycleTagSet.has(event._tag)
 
 export const projectThreadRun = (events: ReadonlyArray<ThreadEvent>): ThreadRun => {
+  const state = operationalState(events)
+
+  if (state !== undefined) {
+    return state.threadRun
+  }
+
   const last = events.findLast(isRunLifecycleEvent)
 
   if (last === undefined) {

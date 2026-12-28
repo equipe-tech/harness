@@ -1,6 +1,6 @@
 import type { InputId, NoticeId, RunId } from '@harness/contracts/ids'
-import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { HashMap, Option } from 'effect'
+import type { RunFailure, ThreadEvent } from '@harness/contracts/thread-event'
+import { HashMap, HashSet, Option } from 'effect'
 
 import { callRecoveryDraft, emptyCallRecovery } from './call-recovery.ts'
 import type { CallRecovery } from './call-recovery.ts'
@@ -9,6 +9,15 @@ import type { CellBook } from './cell-collection.ts'
 import { copyOnWrite } from './copy-on-write-map.ts'
 import { advanceRunTasks, emptyRunTasks, isTaskEvent } from './run-tasks.ts'
 import type { RunTasks } from './run-tasks.ts'
+
+export const waitThreadName = 'wait_thread'
+
+export type ThreadRun = {
+  readonly runId?: RunId
+  readonly lastRunId?: RunId
+  readonly completedSequence?: number
+  readonly failure?: RunFailure
+}
 
 type QueuedInput = Extract<ThreadEvent, { _tag: 'InputQueued' }>
 
@@ -29,6 +38,9 @@ export type OperationalState = {
   readonly length: number
   readonly ordered: boolean
   readonly lastSequence: number
+  readonly threadRun: ThreadRun
+  readonly latestResponse: HashMap.HashMap<RunId, number>
+  readonly waitRuns: HashSet.HashSet<RunId>
   readonly submissions: HashMap.HashMap<InputId, QueuedInput | Answer>
   readonly queued: ReadonlyMap<InputId, QueuedInput>
   readonly notices: ReadonlyMap<NoticeId, QueuedNotice>
@@ -46,10 +58,15 @@ export type OperationalState = {
   readonly compaction: Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> | undefined
 }
 
+const emptyThreadRun: ThreadRun = {}
+
 export const emptyOperationalState: OperationalState = {
   length: 0,
   ordered: true,
   lastSequence: Number.NEGATIVE_INFINITY,
+  threadRun: emptyThreadRun,
+  latestResponse: HashMap.empty(),
+  waitRuns: HashSet.empty(),
   submissions: HashMap.empty(),
   queued: new Map(),
   notices: new Map(),
@@ -79,18 +96,45 @@ type Draft = {
   -readonly [Key in keyof OperationalState]: OperationalState[Key]
 }
 
+type LazyDrafts = {
+  queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>> | undefined
+  notices: ReturnType<typeof noticeDraft> | undefined
+  commands: ReturnType<typeof commandDraft> | undefined
+  cells: ReturnType<typeof cellDraft> | undefined
+  calls: ReturnType<typeof callRecoveryDraft> | undefined
+  readonly state: OperationalState
+}
+
+const getQueued = (drafts: LazyDrafts) => (drafts.queued ??= copyOnWrite(drafts.state.queued))
+
+const getNotices = (drafts: LazyDrafts) => (drafts.notices ??= noticeDraft(drafts.state.notices))
+
+const getCommands = (drafts: LazyDrafts) =>
+  (drafts.commands ??= commandDraft(drafts.state.commands))
+
+const getCells = (drafts: LazyDrafts) => (drafts.cells ??= cellDraft(drafts.state.cells))
+
+const getCalls = (drafts: LazyDrafts) => (drafts.calls ??= callRecoveryDraft(drafts.state.calls))
+
 const recordSubmission = (draft: Draft, event: QueuedInput | Answer) => {
   if (!HashMap.has(draft.submissions, event.inputId)) {
     draft.submissions = HashMap.set(draft.submissions, event.inputId, event)
   }
 }
 
-const queue =
-  (draft: Draft, queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>>) =>
-  (event: QueuedInput, index: number) => {
+const dequeueInput = (drafts: LazyDrafts, inputId: InputId) => {
+  const queued = getQueued(drafts)
+
+  if (queued.read().has(inputId)) {
+    queued.write().delete(inputId)
+  }
+}
+
+const recordInput = (draft: Draft, drafts: LazyDrafts, event: ThreadEvent, index: number) => {
+  if (event._tag === 'InputQueued') {
     recordSubmission(draft, event)
 
-    queued.write().set(event.inputId, event)
+    getQueued(drafts).write().set(event.inputId, event)
 
     if (event.account !== undefined && !HashMap.has(draft.queuedAccounts, event.inputId)) {
       draft.queuedAccounts = HashMap.set(draft.queuedAccounts, event.inputId, {
@@ -98,24 +142,105 @@ const queue =
         account: event.account,
       })
     }
+
+    return true
   }
 
-const inputSteps = (draft: Draft, queued: ReturnType<typeof copyOnWrite<InputId, QueuedInput>>) => {
-  const dequeue = (inputId: InputId) => {
-    if (queued.read().has(inputId)) {
-      queued.write().delete(inputId)
+  if (event._tag === 'InputAccepted') {
+    dequeueInput(drafts, event.inputId)
+
+    draft.accepted = appended(draft.accepted, event.runId, { index, event })
+    draft.threadRun = { runId: event.runId, lastRunId: event.runId }
+
+    return true
+  }
+
+  if (event._tag === 'InputWithdrawn') {
+    dequeueInput(drafts, event.inputId)
+
+    return true
+  }
+
+  return false
+}
+
+const recordItem = (draft: Draft, drafts: LazyDrafts, event: ThreadEvent, index: number) => {
+  if (event._tag === 'ItemCompleted') {
+    draft.latestResponse = HashMap.set(draft.latestResponse, event.runId, event.sequence)
+
+    if (event.item._tag === 'ToolCall') {
+      if (event.item.name === waitThreadName) {
+        draft.waitRuns = HashSet.add(draft.waitRuns, event.runId)
+      }
+
+      getCells(drafts).advance(event)
+
+      getCalls(drafts).advance(event, index)
     }
+
+    return true
   }
 
-  return {
-    queue: queue(draft, queued),
-    accept: (event: AcceptedInput['event'], index: number) => {
-      dequeue(event.inputId)
+  if (event._tag === 'ResponseEnded') {
+    draft.latestResponse = HashMap.set(draft.latestResponse, event.runId, event.sequence)
 
-      draft.accepted = appended(draft.accepted, event.runId, { index, event })
-    },
-    dequeue,
+    return true
   }
+
+  if (event._tag === 'ToolCallStarted') {
+    getCalls(drafts).advance(event, index)
+
+    return true
+  }
+
+  if (event._tag === 'ToolCallFinished') {
+    if (!event.nested) {
+      getCells(drafts).advance(event)
+    }
+
+    getCalls(drafts).advance(event, index)
+
+    return true
+  }
+
+  return false
+}
+
+const recordRunBoundary = (draft: Draft, drafts: LazyDrafts, event: ThreadEvent, index: number) => {
+  if (event._tag === 'RunEnded') {
+    draft.threadRun =
+      event.failure === undefined
+        ? { lastRunId: event.runId, completedSequence: event.sequence }
+        : { lastRunId: event.runId, failure: event.failure }
+
+    getCells(drafts).advance(event)
+
+    getCalls(drafts).advance(event, index)
+
+    return true
+  }
+
+  if (event._tag === 'RunCancelled') {
+    draft.threadRun = { lastRunId: event.runId }
+
+    getCells(drafts).advance(event)
+
+    getCalls(drafts).advance(event, index)
+
+    return true
+  }
+
+  if (event._tag === 'RunPaused') {
+    draft.threadRun = {
+      runId: event.runId,
+      lastRunId: event.runId,
+      failure: { reason: event.reason, message: event.message },
+    }
+
+    return true
+  }
+
+  return false
 }
 
 const recordRun = (draft: Draft, event: ThreadEvent, index: number) => {
@@ -126,15 +251,30 @@ const recordRun = (draft: Draft, event: ThreadEvent, index: number) => {
     if (after !== before) {
       draft.tasks = HashMap.set(draft.tasks, event.runId, after)
     }
-  } else if (event._tag === 'QuestionAsked') {
+
+    draft.threadRun = { runId: event.runId, lastRunId: event.runId }
+
+    return true
+  }
+
+  if (event._tag === 'QuestionAsked') {
     draft.questions = HashMap.set(draft.questions, event.runId, event)
-  } else if (event._tag === 'QuestionAnswered') {
+    draft.threadRun = { runId: event.runId, lastRunId: event.runId }
+
+    return true
+  }
+
+  if (event._tag === 'QuestionAnswered') {
     recordSubmission(draft, event)
 
     draft.questions = HashMap.set(draft.questions, event.runId, event)
-
     draft.answers = appended(draft.answers, event.runId, event)
+    draft.threadRun = { runId: event.runId, lastRunId: event.runId }
+
+    return true
   }
+
+  return false
 }
 
 const recordAccount = (draft: Draft, event: ThreadEvent) => {
@@ -149,6 +289,20 @@ const recordAccount = (draft: Draft, event: ThreadEvent) => {
     }
   } else if (event._tag === 'HistoryCompacted') {
     draft.compaction = event
+  }
+}
+
+const recordSideChannel = (drafts: LazyDrafts, event: ThreadEvent) => {
+  if (
+    event._tag === 'CellStarted' ||
+    event._tag === 'CellEnded' ||
+    event._tag === 'CellOutputLost'
+  ) {
+    getCells(drafts).advance(event)
+  } else if (event._tag === 'ThreadNoticeQueued' || event._tag === 'ThreadNoticeRead') {
+    getNotices(drafts).advance(event)
+  } else if (event._tag === 'CommandSessionOpened' || event._tag === 'CommandSessionClosed') {
+    getCommands(drafts).advance(event)
   }
 }
 
@@ -180,17 +334,39 @@ export const noticeDraft = (source = emptyOperationalState.notices) => {
   return { advance, read: unread.read }
 }
 
+const advanceEvent = (draft: Draft, drafts: LazyDrafts, event: ThreadEvent, index: number) => {
+  if (
+    recordItem(draft, drafts, event, index) ||
+    recordInput(draft, drafts, event, index) ||
+    recordRunBoundary(draft, drafts, event, index) ||
+    recordRun(draft, event, index)
+  ) {
+    return
+  }
+
+  recordAccount(draft, event)
+
+  recordSideChannel(drafts, event)
+}
+
 export const extendOperationalState = (
   state: OperationalState,
   events: ReadonlyArray<ThreadEvent>,
 ): OperationalState => {
+  if (state.length >= events.length) {
+    return state
+  }
+
   const draft: Draft = { ...state }
-  const queued = copyOnWrite(state.queued)
-  const inputs = inputSteps(draft, queued)
-  const notices = noticeDraft(state.notices)
-  const commands = commandDraft(state.commands)
-  const cells = cellDraft(state.cells)
-  const calls = callRecoveryDraft(state.calls)
+
+  const drafts: LazyDrafts = {
+    queued: undefined,
+    notices: undefined,
+    commands: undefined,
+    cells: undefined,
+    calls: undefined,
+    state,
+  }
 
   for (let index = state.length; index < events.length; index += 1) {
     const event = events[index]
@@ -204,34 +380,16 @@ export const extendOperationalState = (
     draft.ordered &&= event.sequence > draft.lastSequence
     draft.lastSequence = event.sequence
 
-    if (event._tag === 'InputQueued') {
-      inputs.queue(event, index)
-    } else if (event._tag === 'InputAccepted') {
-      inputs.accept(event, index)
-    } else if (event._tag === 'InputWithdrawn') {
-      inputs.dequeue(event.inputId)
-    } else {
-      recordRun(draft, event, index)
-
-      recordAccount(draft, event)
-    }
-
-    notices.advance(event)
-
-    commands.advance(event)
-
-    cells.advance(event)
-
-    calls.advance(event, index)
+    advanceEvent(draft, drafts, event, index)
   }
 
   return {
     ...draft,
     length: events.length,
-    queued: queued.read(),
-    notices: notices.read(),
-    commands: commands.read(),
-    cells: cells.publish(),
-    calls: calls.publish(),
+    queued: drafts.queued ? drafts.queued.read() : state.queued,
+    notices: drafts.notices ? drafts.notices.read() : state.notices,
+    commands: drafts.commands ? drafts.commands.read() : state.commands,
+    cells: drafts.cells ? drafts.cells.publish() : state.cells,
+    calls: drafts.calls ? drafts.calls.publish() : state.calls,
   }
 }
