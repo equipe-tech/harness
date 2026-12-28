@@ -1,4 +1,4 @@
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { InstructionFile, ThreadEvent } from '@harness/contracts/thread-event'
@@ -91,54 +91,110 @@ export class DirectoryInstructions extends Context.Service<
   static readonly layer = Layer.effect(
     DirectoryInstructions,
     Effect.flatMap(FileSystem.FileSystem, (fs) => {
+      const directoriesAt = (root: string, real: string) =>
+        Effect.match(fs.stat(real), {
+          onFailure: () => directoryChain(root, dirname(real)),
+          onSuccess: ({ type }) =>
+            directoryChain(root, type === 'Directory' ? real : dirname(real)),
+        })
+
+      const ancestorDirectories = (root: string, path: string) => {
+        const parent = dirname(path)
+
+        return parent === path ? Effect.succeed([]) : directoriesTo(root, parent)
+      }
+
       const directoriesTo = (
         root: string,
         path: string,
         fallback?: Effect.Effect<Array<string>>,
+        directory = false,
       ): Effect.Effect<Array<string>> =>
         Effect.gen(function* () {
           const real = yield* Effect.option(fs.realPath(path))
 
           if (Option.isNone(real)) {
-            const parent = dirname(path)
-
-            return parent === path ? [] : yield* fallback ?? directoriesTo(root, parent)
+            return yield* fallback ?? ancestorDirectories(root, path)
           }
 
-          const info = yield* Effect.option(fs.stat(real.value))
-
-          return directoryChain(
-            root,
-            Option.exists(info, ({ type }) => type === 'Directory')
-              ? real.value
-              : dirname(real.value),
-          )
+          return directory
+            ? directoryChain(root, real.value)
+            : yield* directoriesAt(root, real.value)
         })
 
       const siblingLookup = Effect.fnUntraced(function* (root: string, parent: string) {
-        const fallback = yield* Effect.cached(directoriesTo(root, parent))
+        const pending = yield* Effect.cachedWithTTL(
+          Effect.gen(function* () {
+            const real = yield* Effect.option(fs.realPath(parent))
 
-        const resolved = yield* Effect.cached(
-          fs.realPath(parent).pipe(
-            Effect.map((directory) => ({ directory, chain: directoryChain(root, directory) })),
-            Effect.option,
-          ),
+            const fallback = yield* Effect.cached(
+              Option.isSome(real)
+                ? directoriesAt(root, real.value)
+                : ancestorDirectories(root, parent),
+            )
+
+            return { real, fallback }
+          }),
+          0,
         )
 
+        const fallback = Effect.flatMap(pending, (lookup) => lookup.fallback)
+
         return Effect.fnUntraced(function* (path: string) {
-          const real = yield* resolved
+          const info = yield* Effect.option(fs.lstat(path))
+          const type = Option.getOrUndefined(info)?.type
 
-          if (Option.isSome(real)) {
-            const file = join(real.value.directory, basename(path))
-            const info = yield* Effect.option(fs.lstat(file))
+          if (type === 'File') {
+            const { real } = yield* pending
 
-            if (Option.exists(info, ({ type }) => type === 'File')) {
-              return real.value.chain
+            if (Option.isSome(real)) {
+              return directoryChain(root, real.value)
             }
           }
 
-          return yield* directoriesTo(root, path, fallback)
+          return yield* directoriesTo(root, path, fallback, type === 'Directory')
         })
+      })
+
+      const directoryLookups = Effect.fnUntraced(function* (
+        root: string,
+        paths: ReadonlyArray<string>,
+        concurrency: number,
+      ) {
+        if (concurrency === 1) {
+          return yield* Effect.forEach(paths, (path) => directoriesTo(root, resolve(root, path)))
+        }
+
+        const touched = paths.map((path, index) => ({ path: resolve(root, path), index }))
+        const groups = Map.groupBy(touched, ({ path }) => dirname(path))
+
+        if (groups.size === touched.length) {
+          return yield* Effect.forEach(touched, ({ path }) => directoriesTo(root, path), {
+            concurrency,
+          })
+        }
+
+        const work: Array<Effect.Effect<void>> = []
+        const chains: Array<Array<string>> = []
+
+        for (const [parent, children] of groups) {
+          const lookup =
+            children.length > 1
+              ? yield* siblingLookup(root, parent)
+              : (path: string) => directoriesTo(root, path)
+
+          for (const { path, index } of children) {
+            work.push(
+              Effect.map(lookup(path), (chain) => {
+                chains[index] = chain
+              }),
+            )
+          }
+        }
+
+        yield* Effect.all(work, { concurrency, discard: true })
+
+        return chains
       })
 
       const readInstructions = (root: string, directory: string) => {
@@ -183,20 +239,7 @@ export class DirectoryInstructions extends Context.Service<
         const running = yield* Ref.get(active)
         const concurrency = Math.max(1, Math.floor(readConcurrency / running))
 
-        const touched = paths.map((path) => resolve(root, path))
-        const siblings = new Map<string, Effect.Success<ReturnType<typeof siblingLookup>>>()
-
-        for (const [parent, children] of Map.groupBy(touched, dirname)) {
-          if (children.length > 1) {
-            siblings.set(parent, yield* siblingLookup(root, parent))
-          }
-        }
-
-        const chains = yield* Effect.forEach(
-          touched,
-          (path) => siblings.get(dirname(path))?.(path) ?? directoriesTo(root, path),
-          { concurrency: paths.length < 2 ? 1 : concurrency },
-        )
+        const chains = yield* directoryLookups(root, paths, paths.length < 2 ? 1 : concurrency)
 
         const directories = [...new Set(chains.flat())]
 
