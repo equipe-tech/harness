@@ -172,14 +172,12 @@ export const threadExecutionLayer = <E>(
       const attempt = runAttempt(database, fs, home, stored)
       const { counted, activeRuns, working } = yield* makeExecutionCount
 
-      const observe = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
+      const observer = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
         tasks.taskFinished(id, runId),
       )
 
       const ownershipChanged = (id: ThreadId) => {
-        outputs.ownershipChanged(id, attempts.has(id))
-
-        changes.publish(id, 'Durable')
+        observer.ownershipChanged(id)
 
         completions.wake(id)
 
@@ -189,7 +187,7 @@ export const threadExecutionLayer = <E>(
       const environment = yield* makeThreadEnvironment(
         database,
         providers,
-        observe,
+        observer.observe,
         {
           settled: (id) => completions.recover(id),
           changed: (id) => changes.publish(id, 'Durable'),

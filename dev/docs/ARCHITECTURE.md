@@ -1033,6 +1033,10 @@ A committed text item with an index removes the whole draft with the same index,
 
 The watcher sends drafts in order of their first delta. A text-only wake needs no SQLite read while the detail is current. The watcher spaces `Streaming` frames at least 50 milliseconds apart. Each replaces the uncommitted suffix at a UTF-16 offset without splitting a surrogate pair. A CLI follower joining during a response receives uncommitted text only when one draft is open, so it never prints interleaved text twice.
 
+Durable hints already pending when a detail read starts still require a revision check. Until that check is due, the watcher can stream a draft at the exact sequence and run ID of the running detail. Streaming does not move the check deadline. A new durable hint during or after the detail read, a branch hint or an observed event ahead of the detail takes precedence over the draft.
+
+When `RunEnded` and the release of the run owner are both pending for a running thread, the watcher can start the pending read early if no new output tail has appeared. It uses the background read slots. Neither signal alone bypasses pacing, and the saved detail still determines the result.
+
 The watcher retains only the saved events it may need to reconcile uncommitted text. If the provider sends text before the observer sees an event, the watcher uses the first saved event for that response as the start of reconciliation. If there is no such event, it retains none. If the observer outpaces three detail reads, the watcher sends the third saved detail without uncommitted text and tries again on the next wake.
 
 The browser never projects events. See [ADR-0032](adr/0032-push-thread-views-and-uncommitted-text.md).
