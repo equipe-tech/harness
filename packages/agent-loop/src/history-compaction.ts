@@ -127,7 +127,7 @@ const measuredSize = (
   model: ModelImageInput,
   tail: ReadonlyArray<HistoryEntry>,
 ) => {
-  const answered = tail.find(
+  const answered = tail.findLast(
     (entry) => entry._tag === 'Response' && entry.response.responseId === measured.responseId,
   )
 
