@@ -20,6 +20,7 @@ import {
   parentRun,
   parentThread,
   sideChatServer,
+  unanswered,
 } from './side-chats.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { loadSavedDrafts } from './workspace/saved-drafts.ts'
@@ -334,6 +335,96 @@ test('restores a lost start after a reload and sends it with the same ids only o
       yield* play.expect(namedButton('Retry pending message')).toBeAbsent()
 
       expect(server.received).toMatchObject(sent)
+    }),
+  ))
+
+test('a listed side chat keeps its question until the server has it, and retries the same start', () =>
+  run(
+    Effect.gen(function* () {
+      const prepared = yield* Deferred.make<void>()
+      const outcomes = ['Refuse' as const, 'Down' as const]
+
+      const { play, received } = yield* opened([parentThread], {
+        prepares: Deferred.await(prepared),
+        starts: () => Effect.sync(() => outcomes.shift() ?? 'Refuse'),
+      })
+
+      yield* play.mounted(
+        Locator.inside(parentChat, parentField),
+        ChipEditor,
+        edited('/btw Why half to even?'),
+      )
+
+      yield* play.click(send)
+
+      const title = HtmlLocator.role('heading', { name: 'New side chat' })
+
+      yield* play.expect(namedButton('Delete side chat')).toBeDisabled()
+
+      yield* play.expect(title).toExist()
+
+      yield* play.expect(sideTab).toHaveText('Chats1')
+
+      yield* play.expect(Locator.inside(sideChat, pending)).toHaveText('Why half to even?')
+
+      yield* play.expect(namedButton('Open as thread')).toBeDisabled()
+
+      yield* play.expect(namedButton('Allow changes')).toBeDisabled()
+
+      yield* Deferred.succeed(prepared, undefined)
+
+      const panel = HtmlLocator.role('region', { name: 'Side chats' })
+
+      yield* play
+        .expect(Locator.inside(panel, HtmlLocator.role('alert')))
+        .toHaveText('This message could not be accepted.')
+
+      yield* play.expect(title).toExist()
+
+      yield* play.expect(sideTab).toHaveText('Chats1')
+
+      yield* play.click(Locator.inside(panel, namedButton('Send message')))
+
+      yield* play.expect(namedButton('Retry pending message')).toExist()
+
+      expect(received).toHaveLength(2)
+
+      expect(received[1]).toEqual(received[0])
+
+      const initialDrafts = yield* loadSavedDrafts
+      const [first] = received
+
+      if (first?._tag !== 'Start') {
+        throw new Error('Expected a start')
+      }
+
+      const server = yield* sideChatServer([parentThread, unanswered(first.request)])
+
+      const reloaded = yield* HtmlPlay.make(server.app(), { selected: parentId, initialDrafts })
+
+      yield* reloaded.click(openedPanel)
+
+      yield* reloaded.click(sideTab)
+
+      yield* reloaded.click(namedButton('Untitled thread, Idle'))
+
+      yield* TestClock.adjust('5 seconds')
+
+      yield* reloaded.expect(Locator.inside(sideChat, pending)).toHaveText('Why half to even?')
+
+      expect(server.received).toEqual([])
+
+      yield* reloaded.click(namedButton('Retry pending message'))
+
+      yield* reloaded.expect(namedButton('Stop side chat')).toExist()
+
+      yield* reloaded.expect(pending).toBeAbsent()
+
+      yield* reloaded.expect(HtmlLocator.role('heading', { name: 'Why half to even?' })).toExist()
+
+      yield* reloaded.expect(sideTab).toHaveText('Chats1')
+
+      expect(server.received).toEqual([first])
     }),
   ))
 

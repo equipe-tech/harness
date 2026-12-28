@@ -7,7 +7,7 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { mentionChip, mentionChipClass } from './MentionChip.ts'
-import { threadAnchor, ThreadTargets } from './ThreadLink.ts'
+import { linkTarget, threadAnchor, ThreadTargets } from './ThreadLink.ts'
 import type { PickThread } from './ThreadLink.ts'
 
 const reads = { targets: { owner: ThreadTargets, optional: true } } as const
@@ -23,7 +23,7 @@ const ThreadMention = Html.component({
   update: {},
   parts: ({ props, reads: { targets } }) => ({
     from: targets?.from,
-    target: targets?.threads[props.id],
+    target: linkTarget(targets, props.id),
   }),
 })
 

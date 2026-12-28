@@ -99,6 +99,12 @@ const startedDetail = ({
   timeline: [{ _tag: 'Message', sequence: 1, role: 'User', text, sentAt: null, inputId }],
 })
 
+export const unanswered = (request: StartSideChat): ThreadDetail => {
+  const { runId: _run, ...started } = startedDetail(request)
+
+  return { ...started, title: 'Untitled thread', status: 'Idle', sequence: 0, timeline: [] }
+}
+
 export const answered = (thread: ThreadDetail, text: string): ThreadDetail => {
   const { runId: _run, ...ended } = thread
   const sequence = thread.sequence + 1
@@ -119,6 +125,7 @@ type StartOutcome = 'Reply' | 'Lose' | 'Refuse' | 'Down' | 'Gone'
 
 type Answers = {
   readonly starts?: ((request: StartSideChat) => Effect.Effect<StartOutcome>) | undefined
+  readonly prepares?: Effect.Effect<void> | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
   readonly deletes?: Effect.Effect<void, WorkspaceError> | undefined
 }
@@ -129,6 +136,7 @@ export const sideChatServer = (
   threads: ReadonlyArray<ThreadDetail>,
   {
     starts = () => Effect.succeed('Reply'),
+    prepares,
     changes = Effect.void,
     deletes = Effect.void,
   }: Answers = {},
@@ -148,14 +156,24 @@ export const sideChatServer = (
       Effect.gen(function* () {
         received.push({ _tag: 'Start', request })
 
+        const placed = (row?: ThreadDetail) =>
+          SubscriptionRef.update(details, (current) => [
+            ...current.filter(({ id }) => id !== request.id),
+            ...(row ? [row] : []),
+          ])
+
+        if (prepares) {
+          yield* placed(unanswered(request))
+
+          yield* prepares
+        }
+
         const outcome = yield* starts(request)
 
         if (outcome === 'Reply' || outcome === 'Lose') {
-          yield* SubscriptionRef.update(details, (current) =>
-            current.some(({ id }) => id === request.id)
-              ? current
-              : [...current, startedDetail(request)],
-          )
+          yield* placed(startedDetail(request))
+        } else if (prepares) {
+          yield* placed()
         }
 
         return outcome === 'Reply' || outcome === 'Gone'

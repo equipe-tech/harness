@@ -102,10 +102,16 @@ const pendingStarts = ({ model, queries: { workspace, sideChat } }: AppScope) =>
   }
 
   return connected.value.threads
-    .filter(({ id }) => {
+    .filter((row) => {
+      const { id } = row
+      const side = model.drafts[id]?.side
       const loaded = sideChat && AsyncResult.isSuccess(sideChat) && sideChat.value.id === id
 
-      return model.drafts[id]?.side && (loaded || shownSideChat(model.workerPanel)?.id !== id)
+      return (
+        side &&
+        (side.started || !isSideChat(row)) &&
+        (loaded || shownSideChat(model.workerPanel)?.id !== id)
+      )
     })
     .map(({ id }) =>
       Subscription.make(`listed-side-${id}`, Stream.make(AppMessage.ListedSideChat({ id }))),

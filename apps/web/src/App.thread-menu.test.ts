@@ -161,6 +161,25 @@ test('a refused deletion names the open thread that blocks it and can be confirm
     .toExist()
 })
 
+test.each([
+  [{ workers: 0 }, 'messages and runs', ''],
+  [{ workers: 1 }, 'messages, runs, and worker', 'Workers1'],
+  [{ workers: 0, sideChats: 1 }, 'messages, runs, and side chat with its history', 'Side chats1'],
+  [
+    { workers: 1, sideChats: 2 },
+    'messages, runs, worker, and 2 side chats with their history',
+    'Workers1Side chats2',
+  ],
+])('the deletion of %o names what goes away', (counts, lost, facts) => {
+  scene()
+    .childEmit(Menu, menu, picked('Delete'))
+    .resolve(GetThreadDeletion, { ...impact, ...counts })
+    .expect(Locator.text(`Its ${lost} go with it. This can't be undone.`))
+    .toExist()
+    .expect(Locator.inside(HtmlLocator.role('alertdialog'), Locator.tag('dl')))
+    .toHaveText(`${other.title}${facts}`)
+})
+
 test('deletes the thread of the sidebar row and keeps the open conversation', () => {
   const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
 

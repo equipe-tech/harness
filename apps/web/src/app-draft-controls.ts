@@ -68,9 +68,10 @@ const askControls = (
     retryCancellation: undefined,
   }
 
-const sideSettings = (id: ThreadId, { side }: ThreadDraft) =>
-  unsentSide(side) &&
-  ((settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings }))
+const sideSettings = (id: ThreadId, { side }: ThreadDraft, summary: ThreadSummary | undefined) =>
+  summary === undefined && unsentSide(side)
+    ? (settings: typeof PickedSettings.Type) => AppMessage.PickedSideSettings({ id, settings })
+    : undefined
 
 export const renderDraft = (
   thread: ThreadDetail,
@@ -127,7 +128,7 @@ export const renderDraft = (
       AppMessage.ChangedSettingsSave({ id, ...change }),
     images,
     focus: composerFocus(state.workerPanel, isSideChat(thread)),
-    pickedSettings: sideSettings(id, draft),
+    pickedSettings: sideSettings(id, draft, summary),
     ...askControls(thread, draft, context, mentionable.connected && !save.saving),
   }
 }

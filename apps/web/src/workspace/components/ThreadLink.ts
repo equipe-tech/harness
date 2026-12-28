@@ -30,6 +30,15 @@ export type ThreadLinks<M> = Omit<typeof ThreadTargetsProps.Type, 'groups'> & {
   readonly groups?: Readonly<Record<string, ThreadGroupIcon>>
 }
 
+export const linkTarget = (
+  links: Pick<ThreadLinks<unknown>, 'from' | 'threads'> | undefined,
+  id: ThreadId | undefined,
+) => {
+  const target = id === undefined ? undefined : links?.threads[id]
+
+  return target?.reachable && links?.from === id ? { ...target, reachable: false } : target
+}
+
 export const ThreadTargets = Html.component({
   name: 'ThreadTargets',
   props: ThreadTargetsProps,
@@ -69,7 +78,7 @@ const ThreadTarget = Html.component({
   update: {},
   parts: ({ props, reads: { targets } }) => ({
     from: targets?.from,
-    target: targets?.threads[props.id],
+    target: linkTarget(targets, props.id),
   }),
 })
 

@@ -256,17 +256,22 @@ const removal = <M>(
   )
 }
 
+const starting = ({ summary, unsent, status }: SideChatEntry) =>
+  status === 'Running' && (summary === undefined || unsent)
+
 const headerActions = <M>(h: Html.H<M>, header: Header, actions: SideChatActions<M>) => {
   const { entry, archived, runId, change, live } = header
-  const { id, summary } = entry
+  const { id, summary, unsent } = entry
   const disabled = !live || change?.error === null
 
   return h.div
     .class('side-chat-actions')
     .children(
       runId !== undefined && action(h, 'stop', 'Stop side chat', actions.stopped(id, runId), !live),
-      summary !== undefined && !archived && lifecycleActions(h, header, disabled, actions),
-      removal(h, entry, disabled, actions),
+      summary !== undefined &&
+        !archived &&
+        lifecycleActions(h, header, disabled || unsent, actions),
+      removal(h, entry, disabled || starting(entry), actions),
     )
 }
 
@@ -290,7 +295,7 @@ export const sideChatHeader = <M>(h: Html.H<M>, header: Header, actions: SideCha
   const { entry, change, live } = header
   const failure = failureText(header)
   const state = headerState(header)
-  const starting = entry.summary === undefined && entry.status === 'Running'
+  const unanswered = entry.summary === undefined ? starting(entry) : entry.unsent
 
   return h.header
     .class('side-chat-header')
@@ -302,7 +307,7 @@ export const sideChatHeader = <M>(h: Html.H<M>, header: Header, actions: SideCha
           h.h2.class('truncate').attr('title', entry.title).children(entry.title),
           state !== undefined && h.span.class('worker-age').children(state),
         ),
-      accessControl(h, header, !live || starting || change?.error === null, actions),
+      accessControl(h, header, !live || unanswered || change?.error === null, actions),
       headerActions(h, header, actions),
       failure && h.p.class('side-chat-failure').attr('role', 'alert').children(failure),
     )

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
@@ -15,6 +16,7 @@ import { UploadImage } from './workspace/components/UploadImage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { RemoveSideChat, UpdateSideChat } from './workspace/side-chat-commands.ts'
 import { sideChatsOf, sideStatuses } from './workspace/side-chats.ts'
+import { newSideStart } from './workspace/side-start.ts'
 
 const id = ThreadId.make('side')
 
@@ -138,18 +140,76 @@ test('the access and model of a side chat change here until its first message le
   expect(story.model.drafts[id]).toMatchObject({ sending: true, side: { model: 'gpt-6.2-luna' } })
 })
 
-test('a promoted side chat does not pull back a user who went elsewhere', () => {
-  const story = started()
-    .send(AppMessage.OpenedSideChat({ id }))
-    .loaded('sideChat', chat)
-    .send(AppMessage.RequestedSideChange({ id, change: { _tag: 'OpenAsThread' } }))
+const settles = (row: ThreadDetail) =>
+  Story.start(AppNoDeps, {
+    selected: parentId,
+    initialDrafts: [
+      {
+        thread: id,
+        message: { text: 'Why?', mentions: [] },
+        side: newSideStart(parentThread),
+      },
+    ],
+  })
+    .loaded('workspace', { preview: false, threads: [parentThread, row] })
+    .loaded('thread', parentThread)
+    .subscriptions.includes(`listed-side-${id}`)
+
+test('a listed side chat gives up its start data only once it is a thread of its own', () => {
+  const { coordinator: _parent, sideChat: _side, ...own } = chat
+
+  expect([settles(chat), settles(own)]).toEqual([false, true])
+})
+
+test('a promoted side chat never pulls back a user who went elsewhere before or after the reply', () => {
+  const { coordinator: _parent, sideChat: _side, ...own } = chat
+  const promoted = { preview: false, threads: [parentThread, own, otherThread] }
+
+  const asked = () =>
+    started()
+      .send(AppMessage.OpenedSideChat({ id }))
+      .loaded('sideChat', chat)
+      .send(AppMessage.RequestedSideChange({ id, change: { _tag: 'OpenAsThread' } }))
+      .keepPending(UpdateSideChat)
+
+  const left = asked()
+    .send(AppMessage.PickedThread({ id: otherId }))
+    .resolve(RememberThread, undefined)
+    .loaded('thread', otherThread)
+    .resolve(UpdateSideChat, Component.noop)
+    .loaded('workspace', promoted)
+    .send(AppMessage.ListedPromotedThread({ id }))
+
+  const leftLater = asked()
     .resolve(UpdateSideChat, Component.noop)
     .send(AppMessage.PickedThread({ id: otherId }))
     .resolve(RememberThread, undefined)
     .loaded('thread', otherThread)
+    .loaded('workspace', promoted)
     .send(AppMessage.ListedPromotedThread({ id }))
 
-  expect(story.model.selected).toBe(otherId)
+  const stayed = asked()
+    .resolve(UpdateSideChat, Component.noop)
+    .loaded('workspace', promoted)
+    .send(AppMessage.ListedPromotedThread({ id }))
+
+  const outcomes = [left, leftLater, stayed].map(({ model }) => [
+    model.selected,
+    model.sideChats.promoted,
+  ])
+
+  expect(outcomes).toEqual([
+    [otherId, null],
+    [otherId, null],
+    [id, null],
+  ])
+
+  const refused = asked().fail(UpdateSideChat, new WorkspaceError({ reason: 'Busy' }))
+
+  expect(refused.model.sideChats).toMatchObject({
+    promoted: null,
+    changes: { [id]: { error: 'Busy' } },
+  })
 })
 
 test('a result announces nothing while its side chat is on screen', () => {

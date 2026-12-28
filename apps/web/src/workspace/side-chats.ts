@@ -7,6 +7,7 @@ import { Function, Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
+import { unsentSide } from './side-start.ts'
 import type { SideStart } from './side-start.ts'
 import { deletingThread } from './thread-changes.ts'
 import type { ThreadChange } from './thread-changes.ts'
@@ -79,12 +80,27 @@ const listedEntry = (thread: ThreadSummary): ReadonlyArray<SideChatEntry> =>
         },
       ]
 
+const newTitle = 'New side chat'
+
 const draftStatus = ({ started, gone }: SideStart, sending: boolean) => {
   if (gone) {
     return 'Failed'
   }
 
   return sending || started ? 'Running' : 'Idle'
+}
+
+const unansweredEntry = (
+  entry: SideChatEntry,
+  draft: Pick<ThreadDraft, 'side' | 'sending'> | undefined,
+): SideChatEntry => {
+  if (!draft || unsentSide(draft.side) === undefined) {
+    return entry
+  }
+
+  return draft.sending
+    ? { ...entry, title: newTitle, status: 'Running', unsent: true }
+    : { ...entry, unsent: true }
 }
 
 const draftEntry = (
@@ -95,7 +111,7 @@ const draftEntry = (
     ? [
         {
           id: ThreadId.make(id),
-          title: 'New side chat',
+          title: newTitle,
           status: draftStatus(side, sending),
           access: side.access,
           finished: false,
@@ -119,7 +135,8 @@ export const sideChatsOf = (
     ...threads
       .filter((thread) => thread.coordinator === parent && isSideChat(thread))
       .toSorted((left, right) => (left.position ?? 0) - (right.position ?? 0))
-      .flatMap(listedEntry),
+      .flatMap(listedEntry)
+      .map((entry) => unansweredEntry(entry, drafts[entry.id])),
     ...Object.entries(drafts)
       .filter(([id]) => !listed.has(id))
       .flatMap((entry) => draftEntry(parent, entry)),

@@ -42,6 +42,10 @@ const sentChange = ($: Update, id: ThreadId, change: SideChatChange) =>
     sideChats: (state) => ({
       ...state,
       changes: { ...state.changes, [id]: { change, error: null } },
+      promoted:
+        change._tag === 'OpenAsThread'
+          ? { id, navigation: $.model.manualNavigation }
+          : state.promoted,
     }),
   }).run(
     UpdateSideChat.make({ id, change }).pipe(
@@ -97,10 +101,7 @@ const settledChange = AppDef.update('SettledSideChange', ($, { id, error }) => {
         error === null
           ? Record.remove(state.changes, id)
           : { ...state.changes, [id]: { ...current, error } },
-      promoted:
-        error === null && current.change._tag === 'OpenAsThread'
-          ? { id, navigation: $.model.manualNavigation }
-          : state.promoted,
+      promoted: error !== null && state.promoted?.id === id ? null : state.promoted,
     }),
   }).run(...(focused ? [focusTab()] : []))
 })
