@@ -63,3 +63,5 @@ Thread store values through `store` and `load`, and tool convenience helpers fro
 - [Node.js `vm` security warning](https://nodejs.org/api/vm.html).
 
 2026-12-16: The work tool catalog now sends the model an index of signatures. A cell can inspect the full declaration and field notes with `api(name)`. Listing names with `api()` stays in QuickJS. Exact help and ranked searches use a synchronous worker host function over shared catalog bytes. No server invocation or nested call event occurs. Only a script's explicit output reaches the model, as in [ADR-0014](0014-work-through-code-mode.md).
+
+2026-12-28: [ADR-0130](0130-send-one-way-notices-between-threads.md) adds a third reason to yield a cell early: a notice from another thread, once every running call of the cell waits for a command. Work that is not such a wait finishes first.

@@ -5,6 +5,7 @@ import { ThreadSummary } from '@harness/contracts/workspace-sync'
 import { Schema, Struct } from 'effect'
 
 import { speeds, thinkingLevels } from './model-provider.ts'
+import type { CoordinationScope } from './run-authority.ts'
 import { executeCoordination, WaitThread } from './thread-coordination.ts'
 import type { ThreadCoordination } from './thread-coordination.ts'
 import { compileTool } from './tool-registry.ts'
@@ -71,6 +72,25 @@ export const MessageThread = Schema.Struct({
   notify,
 })
 
+export const sendNoticeName = 'send_notice'
+
+export const noticeLimits = { calls: 8, threads: 32, characters: 2000 }
+
+export const SendNotice = Schema.Struct({
+  threads: Schema.Array(ThreadId).annotate({
+    description: `1 to ${noticeLimits.threads} thread IDs from tools.threads.`,
+  }),
+  text: Schema.NonEmptyString.annotate({
+    description: `What the threads must know, up to ${noticeLimits.characters} characters. They read it as one quoted text.`,
+  }),
+})
+
+const sendNotice = threadTool(
+  sendNoticeName,
+  'Tell one or more threads of this project something that they must know now, such as to hold, reorder or resume heavy work while another task has priority. One-way: nobody answers and no outcome arrives, so ask for work or an answer with a request instead. A working thread reads it at its next step, in the same run. Any other thread is not woken and reads it when its next run starts or continues. Queued does not mean read. A hold stays until you lift it, so tell the same threads when they can resume. A notice never authorizes an action that needs approval.',
+  SendNotice,
+)
+
 const direct = [
   threadTool(
     'start_thread',
@@ -87,6 +107,7 @@ const direct = [
     'Withdraw your queued request, or request cancellation of its run or of the background waits that hold it open. A requested cancellation is not a confirmed stop.',
     WaitThread,
   ),
+  sendNotice,
 ]
 
 export const ListThreads = Schema.Struct({
@@ -143,7 +164,19 @@ export const coordinationNames = new Set([
   ...nested.map(({ definition }) => definition.name),
 ])
 
-export const coordinationTools = (service: ThreadCoordination['Service']) => ({
-  direct: direct.map((tool) => tool.bind(service)),
-  nested: nested.map((tool) => tool.bind(service)),
-})
+const noticeTools = new Set([sendNoticeName, 'threads', 'thread_status'])
+
+export const scopeAllows = (scope: CoordinationScope | undefined, name: string) =>
+  scope === 'Full' || (scope === 'Notices' && noticeTools.has(name))
+
+export const coordinationTools = (
+  service: ThreadCoordination['Service'],
+  scope: CoordinationScope,
+) => {
+  const bind = (tools: typeof direct) =>
+    tools
+      .filter(({ definition }) => scopeAllows(scope, definition.name))
+      .map((tool) => tool.bind(service))
+
+  return { direct: bind(direct), nested: bind(nested) }
+}

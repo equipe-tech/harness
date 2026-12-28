@@ -66,6 +66,9 @@ const eventLine = (now: () => number) =>
       InputAccepted: () => 'Input accepted.',
       InputWithdrawn: () => 'Input withdrawn.',
       ThreadRequested: () => undefined,
+      ThreadNoticeQueued: () => undefined,
+      ThreadNoticeRead: ({ source, text }) =>
+        `Notice from thread ${source.slice(0, 8)}: ${preview(text)}`,
       ThreadRequestProgress: () => undefined,
       ThreadNotificationSkipped: () => undefined,
       ThreadRequestClosed: () => undefined,

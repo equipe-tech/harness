@@ -8,6 +8,11 @@ import { submittedInput } from './thread-projections.ts'
 
 const settlementWindow = 256
 
+const notices = new Set<ThreadEvent['_tag']>(['ThreadNoticeQueued', 'ThreadNoticeRead'])
+
+export const besideNotices = (sql: SqlClient.SqlClient) =>
+  sql`COALESCE(json_extract(payload, '$._tag'), '') NOT IN ${sql.in(Array.from(notices))}`
+
 export type ReceiptLookup = {
   readonly threadId: ThreadId
   readonly inputId: InputId
@@ -25,7 +30,7 @@ const settlement = (
   prior: Extract<ThreadEvent, { _tag: 'InputQueued' | 'QuestionAnswered' }>,
 ) => {
   if (prior._tag === 'QuestionAnswered') {
-    const last = events.at(-1)
+    const last = events.findLast(({ _tag }) => !notices.has(_tag))
 
     return last?.sequence === prior.sequence + 1 ? last : undefined
   }

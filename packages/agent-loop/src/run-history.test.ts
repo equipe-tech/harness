@@ -1,15 +1,27 @@
 import { expect, test } from 'bun:test'
 
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import {
+  CellId,
+  InputId,
+  NoticeId,
+  ResponseId,
+  RunId,
+  ThreadId,
+  ToolCallId,
+} from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect, Result } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { estimateContext } from './history-compaction.ts'
+import { followHistory } from './history-lineage.ts'
 import { installHistoryRevisions } from './history-revisions.ts'
+import { reduceRunHistory } from './run-history.ts'
+import { sequenced } from './thread-events.test-utils.ts'
 import { makeThreadHistoryCache } from './thread-history-cache.ts'
+import { unreadNotices } from './thread-notices.ts'
 import {
   contextMessages,
   modelContext,
@@ -119,6 +131,37 @@ const scenario = (budget: number, firstKept = 12) =>
 
     return { cache, read, insert, sql }
   })
+
+const notice = (id: string) => ({ notice: NoticeId.make(id), source: other, text: id })
+
+test('a cut that archives a finished run keeps the read and unread notices around it', () => {
+  const read = notice('read')
+
+  const events = sequenced([
+    { _tag: 'ThreadNoticeQueued', ...read },
+    ...completed.slice(0, 2),
+    { _tag: 'ThreadNoticeRead', runId: previous, ...read, sentAt: 1 },
+    ...completed.slice(2),
+    { _tag: 'ThreadNoticeQueued', ...notice('unread') },
+    ...history.slice(completed.length),
+    cut(14),
+  ])
+
+  followHistory(undefined, events)
+
+  const reduced = reduceRunHistory({
+    events,
+    sizes: Uint32Array.from(events, () => 1000),
+    characters: events.length * 1000,
+  })
+
+  expect(reduced.archive).toBeDefined()
+  expect(unreadNotices(reduced.events)).toMatchObject([{ notice: 'unread' }])
+
+  expect(
+    reduced.events.flatMap((event) => (event._tag === 'ThreadNoticeQueued' ? [event.notice] : [])),
+  ).toEqual([read.notice, NoticeId.make('unread')])
+})
 
 test('an oversized history keeps the active exchange hot and retrieves archived input on retry', () =>
   Effect.gen(function* () {

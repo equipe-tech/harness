@@ -1,9 +1,4 @@
-import {
-  projectCallReply,
-  taskContinuation,
-  taskInputs,
-  workerInput,
-} from '@harness/agent-loop/task-delegation'
+import { projectCallReply, taskInputs, workerInput } from '@harness/agent-loop/task-delegation'
 import { serverDatabase } from '@harness/agent-loop/thread-database'
 import { submittedInput } from '@harness/agent-loop/thread-projections'
 import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-status'
@@ -22,6 +17,8 @@ import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-r
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import { makeCanResume, parkedResumption } from './parked-resumption.ts'
+import type { ParkedResumption } from './parked-resumption.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
 import { storedThread } from './thread-attempt.ts'
 import { pace } from './thread-changes.ts'
@@ -46,7 +43,7 @@ type WatchReason = 'Wake' | 'Tick'
 
 const concurrentDeliveries = 32
 
-type Watch = {
+type Watch = ParkedResumption & {
   readonly sequence: number
   readonly attempt: object | undefined
   readonly revision: string
@@ -54,7 +51,6 @@ type Watch = {
   readonly retryOnTick: ReadonlySet<number>
   readonly running: ReadonlyArray<ThreadId>
   readonly settingUp: ReadonlyArray<number>
-  readonly resumable: boolean
   readonly resumed: boolean
 }
 
@@ -67,6 +63,7 @@ export const makeDelegatedTasks = <E>(
   Effect.gen(function* () {
     const storage = yield* serverDatabase(database)
     const store = ThreadStore.sqlite(database)
+    const canResume = makeCanResume(database)
     const turns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
     const wakes = yield* Queue.sliding<void>(1)
     const watched = new Map<ThreadId, Watch>()
@@ -229,11 +226,8 @@ export const makeDelegatedTasks = <E>(
           deliveries[index] === 'SettingUp' ? [call.sequence] : [],
         )
 
-        const resumable =
-          !paused &&
-          settingUp.length === 0 &&
-          projectPendingQuestion(events) === undefined &&
-          (deliveries.includes('Replied') || taskContinuation(events) === 'Ready')
+        const settled =
+          !paused && settingUp.length === 0 && projectPendingQuestion(events) === undefined
 
         return {
           sequence,
@@ -247,7 +241,9 @@ export const makeDelegatedTasks = <E>(
           ),
           running: workers.filter((_, index) => deliveries[index] === 'Running'),
           settingUp,
-          resumable,
+          ...(settled
+            ? parkedResumption(events, deliveries.includes('Replied'))
+            : { resumable: false, noticed: false }),
           resumed: false,
         } satisfies Watch
       })
@@ -348,7 +344,9 @@ export const makeDelegatedTasks = <E>(
 
         watched.set(id, current)
 
-        if (!running && current.resumable && (!current.resumed || reason === 'Tick')) {
+        const due = !running && (!current.resumed || reason === 'Tick')
+
+        if (due && (yield* canResume(id, current))) {
           watched.set(id, { ...current, resumed: true })
 
           yield* execution.resume(id)

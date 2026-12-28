@@ -349,6 +349,10 @@ _Avoid_: Orchestrator, parent, lead
 **Thread request**:
 Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. The sender ends its turn, and the outcome wakes it unless the request turned `notify` off. The request does not transfer control of either thread.
 
+**Thread notice**:
+A one-way text that one coordinator leaves for others in the same project, such as to hold, reorder or resume heavy work. A working thread reads it at its next step. It wakes no thread, asks for no answer and never authorizes an action that needs approval.
+_Avoid_: Notification, which names the `notify` option of a thread request. Message, which names input
+
 **Coordination authority**:
 Whether a run may send thread requests and organize threads. A run has it if the user started it with a message, or if all the work that woke it belongs to runs that had it. A run that continues another run has the authority of that run.
 _Avoid_: Grant, permission

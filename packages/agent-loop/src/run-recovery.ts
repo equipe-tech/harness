@@ -2,7 +2,9 @@ import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Option } from 'effect'
 
-import { taskContinuation } from './task-delegation.ts'
+import { appendHistory } from './history-lineage.ts'
+import { canReadParkedNotices, taskContinuation } from './task-delegation.ts'
+import { readNotices } from './thread-notices.ts'
 import {
   openCommandSessions,
   recoverCells,
@@ -53,11 +55,7 @@ export const recoverRun = (
     store.append(threadId, event),
   )
 
-export const recoverDecision = (
-  history: ReadonlyArray<ThreadEvent>,
-  runId: RunId,
-  paused: boolean,
-) => {
+const recoverDecision = (history: ReadonlyArray<ThreadEvent>, runId: RunId, paused: boolean) => {
   if (projectPendingQuestion(history, runId)) {
     return undefined
   }
@@ -70,3 +68,23 @@ export const recoverDecision = (
 
   return tasks === 'Idle' ? replayDecision(history, runId) : 'Continue'
 }
+
+export const recoveredRun = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  runId: RunId,
+  history: ReadonlyArray<ThreadEvent>,
+  paused: boolean,
+) {
+  const decision = recoverDecision(history, runId, paused)
+
+  if (decision !== undefined || !canReadParkedNotices(history)) {
+    return { history, decision }
+  }
+
+  const read = yield* readNotices(store, threadId, runId, history)
+
+  return read.length === 0
+    ? { history, decision }
+    : { history: appendHistory(history, read), decision: 'Continue' as const }
+})

@@ -1,5 +1,6 @@
+import { scopeAllows, sendNoticeName } from '@harness/agent-loop/coordination-tools'
 import {
-  runMayCoordinate,
+  coordinationScope,
   startedByUser,
   unattendedRequests,
 } from '@harness/agent-loop/run-authority'
@@ -14,6 +15,7 @@ import { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
 
+import type { NoticeDelivery } from './agent-delivery.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { outcomeText } from './outcome-delivery.ts'
 import { trackRequest } from './request-delivery.ts'
@@ -27,6 +29,7 @@ import { storedThread } from './thread-attempt.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
+import { makeNoticeSender } from './thread-notices.ts'
 import { ThreadOrganization } from './thread-organization.ts'
 
 const unavailable = () =>
@@ -162,14 +165,8 @@ const makeSubmissions = (
   )
 
   return Effect.fnUntraced(function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
-    const { threadId: source, runId } = identity
-    const events = yield* store.read(source)
-
-    if (!runMayCoordinate(events, runId)) {
-      return yield* unavailable()
-    }
-
-    const prior = recordedRequest(events, requestId(identity))
+    const { threadId: source } = identity
+    const prior = recordedRequest(yield* store.read(source), requestId(identity))
 
     if (prior) {
       return receipt(prior)
@@ -183,19 +180,26 @@ const commands = (
   stored: ThreadLookup,
   store: ThreadStore['Service'],
   policy: Policy,
-  services: DeliveryServices,
+  services: DeliveryServices & NoticeDelivery,
   check: ThreadCreation['Service']['checkAgent'],
   tracker: RequestTracker,
   operations: ReturnType<typeof makeCoordinationOperations>,
 ) => {
   const { active, cancel } = tracker
   const submit = makeSubmissions(stored, store, policy, services, check, tracker)
+  const notify = makeNoticeSender(store, policy, services)
 
   return Effect.fnUntraced(
     function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
-      const { threadId: source } = identity
+      const { threadId: source, runId } = identity
+
+      if (!scopeAllows(coordinationScope(yield* store.read(source), runId), name)) {
+        return yield* unavailable()
+      }
 
       switch (name) {
+        case sendNoticeName:
+          return yield* notify(identity, args)
         case 'start_thread':
         case 'message_thread':
           return yield* submit(identity, name, args)

@@ -6,7 +6,8 @@ import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
 import type { LoopCatalog } from './code-mode-tools.ts'
 import type { ModelCapability, ModelSettings } from './model-provider.ts'
-import { runMayCoordinate } from './run-authority.ts'
+import { coordinationScope } from './run-authority.ts'
+import type { CoordinationScope } from './run-authority.ts'
 import type { Run } from './run-response.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
@@ -58,24 +59,28 @@ export const responseTools = Effect.fnUntraced(function* (
   }
 
   const standard = bind(base, work)
-  const extended = coordination && codeModeCatalog(work.definitions, models, coordination)
-  const enabled = extended && bind(extended, extended.workTools(registry))
+
+  const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
+    const catalog = codeModeCatalog(work.definitions, models, service, scope)
+
+    return bind(catalog, catalog.workTools(registry))
+  }
+
+  const scoped = coordination && {
+    Full: extend(coordination, 'Full'),
+    Notices: extend(coordination, 'Notices'),
+  }
 
   const select = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
     events: ReadonlyArray<ThreadEvent>,
   ) {
-    if (
-      enabled &&
-      coordination &&
-      runMayCoordinate(events, runId) &&
-      (yield* coordination.allowed(threadId, runId))
-    ) {
-      return enabled
-    }
+    const scope = coordinationScope(events, runId)
 
-    return standard
+    return scoped && coordination && scope && (yield* coordination.allowed(threadId, runId))
+      ? scoped[scope]
+      : standard
   })
 
   return {

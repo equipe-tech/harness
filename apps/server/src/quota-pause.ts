@@ -9,6 +9,7 @@ export const pauseNeutralTags: ReadonlyArray<ThreadEvent['_tag']> = [
   'ThreadRequestProgress',
   'ThreadRequestClosed',
   'ThreadNotificationSkipped',
+  'ThreadNoticeQueued',
 ]
 
 export const heldPause = (events: ReadonlyArray<ThreadEvent>) => {

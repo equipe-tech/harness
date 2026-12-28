@@ -1,5 +1,5 @@
 import type { SavedWait } from '@harness/agent-loop/background-waits'
-import { runMayCoordinate } from '@harness/agent-loop/run-authority'
+import { runMayCoordinate, savedAuthority } from '@harness/agent-loop/run-authority'
 import { openCommandSessions, pendingInput } from '@harness/agent-loop/thread-projections'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { BackgroundCommand } from '@harness/contracts/background-command'
@@ -28,7 +28,7 @@ const report = ({
 
 const continuation = (
   reports: Reports,
-  mayCoordinate: boolean,
+  authority: ReturnType<typeof savedAuthority>,
 ): Extract<ThreadEventData, { _tag: 'InputQueued' }> => ({
   _tag: 'InputQueued',
   inputId: InputId.make(crypto.randomUUID()),
@@ -38,7 +38,7 @@ const continuation = (
   background: reports,
   mentions: [],
   attachments: [],
-  ...(mayCoordinate && { mayCoordinate }),
+  ...authority,
 })
 
 export const backgroundClosure = (
@@ -135,17 +135,20 @@ const firstAuthority = (events: ReadonlyArray<ThreadEvent>, reported: ReadonlyAr
   const ready = reported.filter(({ reports }) => reports.length > 0)
   const mayCoordinate = runMayCoordinate(events, ready[0]?.runId)
   const reports: Array<Reports[number]> = []
+  const runs: Array<RunId | undefined> = []
   const later = new Set<number>()
 
   for (const entry of ready) {
     if (runMayCoordinate(events, entry.runId) === mayCoordinate) {
       reports.push(...entry.reports)
+
+      runs.push(entry.runId)
     } else {
       entry.reports.forEach(({ id }) => later.add(id))
     }
   }
 
-  return { mayCoordinate, reports, later }
+  return { authority: savedAuthority(events, runs), reports, later }
 }
 
 const watchDiagnostics = {
@@ -257,7 +260,7 @@ export const completionBatch = (source: Source) => {
     wait.ready ? [{ runId: wait.runId, reports: savedReport(wait, events) }] : [],
   )
 
-  const { mayCoordinate, reports, later } = firstAuthority(
+  const { authority, reports, later } = firstAuthority(
     events,
     run.completedSequence === undefined || waiting ? [] : [...exited, ...saved],
   )
@@ -278,7 +281,7 @@ export const completionBatch = (source: Source) => {
     return { batch, done, released, inputId: undefined, held }
   }
 
-  const followUp = continuation(reports, mayCoordinate)
+  const followUp = continuation(reports, authority)
 
   return { batch: [...batch, followUp], done, released, inputId: followUp.inputId, held }
 }

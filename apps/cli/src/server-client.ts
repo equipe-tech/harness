@@ -1,5 +1,6 @@
 import { BunSocket } from '@effect/platform-bun'
 import {
+  threadNoticesHeader,
   threadRequestsHeader,
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -53,7 +54,7 @@ const connect = Effect.gen(function* () {
     Effect.provide(protocol(workspaceUploadPath)),
   )
 
-  const requests = { [threadRequestsHeader]: '1' }
+  const requests = { [threadRequestsHeader]: '1', [threadNoticesHeader]: '1' }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>
     client.GetThread(request, { headers: requests })

@@ -27,7 +27,7 @@ import {
 } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ended, fromPeer, queuedOutcome, sent } from './thread-requests.events.fixture.ts'
-import { attemptOutcomes, projectPair, requestServer } from './thread-requests.fixture.ts'
+import { attemptOutcomes, names, projectPair, requestServer } from './thread-requests.fixture.ts'
 
 const user = RunId.make('user-run')
 const requested = RunId.make('requested-run')
@@ -49,8 +49,6 @@ const archiveAndRestore = (database: string, id: ThreadId) =>
   Effect.flatMap(ThreadCatalog, ({ archives }) =>
     Effect.andThen(archives.archive(id, 5), archives.unarchive(id)),
   ).pipe(Effect.provide(threadCatalogLayer(database)))
-
-const names = ({ tools }: ModelRequest) => tools.map(({ name }) => name)
 
 const wakes = (events: ReadonlyArray<ThreadEvent>) => {
   const accepted = tagged(events, 'InputAccepted').filter(({ inputId }) =>

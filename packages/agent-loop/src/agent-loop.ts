@@ -11,16 +11,15 @@ import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { replayableMemory } from './request-memory.ts'
-import { firstRequest, recoverResponse } from './response-recovery.ts'
+import { firstRequest, recoverResponse, requestAfter } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
-import { retriesAfter } from './response-retry.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
 import type { AgentCancellation, AgentCancellationResult } from './run-cancellation.ts'
 import { recordRunEnd } from './run-end.ts'
 import { endOnFailure, recordOpenRunPause } from './run-failure.ts'
-import { recoverDecision, recoverRun, runStartReader } from './run-recovery.ts'
+import { recoveredRun, recoverRun, runStartReader } from './run-recovery.ts'
 import { makeModelRequest } from './run-request.ts'
 import { hasSiblings, makeResponseRunner, responseFailure } from './run-response.ts'
 import type { Run, Streaming } from './run-response.ts'
@@ -30,10 +29,13 @@ import {
   interruptResponse,
   makeControl,
   makeRun,
+  signalNotice,
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
-import type { InputRejection } from './thread-input.ts'
+import type { CoordinationGuard, InputRejection } from './thread-input.ts'
+import { commitNotice } from './thread-notices.ts'
+import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
 import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
@@ -70,6 +72,11 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       inputId: InputId,
     ) => Effect.Effect<void, ThreadStoreError>
+    readonly queueNotice: (
+      threadId: ThreadId,
+      notice: ThreadNotice,
+      guard: CoordinationGuard,
+    ) => Effect.Effect<NoticeReceipt | 'busy', ThreadStoreError>
     readonly run: (
       threadId: ThreadId,
       admission?: RunAdmission,
@@ -156,6 +163,7 @@ export class AgentLoop extends Context.Service<
           Effect.gen(function* () {
             const { overflow: _overflow, ...attempt } = requestStart
             const stop = Deferred.makeUnsafe<void>()
+            const notice = Deferred.makeUnsafe<void>()
 
             const { pipeline, ...prepared } = yield* prepareRequest(
               threadId,
@@ -175,6 +183,7 @@ export class AgentLoop extends Context.Service<
               ),
               waitingForThread: waitsForRun(history, run.id).length > 0,
               stop,
+              notice,
               ...attempt,
               executeCall: pipeline(threadId, run, history, control),
             }
@@ -200,13 +209,13 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           decision: ResponseDecision,
-          retries: number,
+          next: RequestStart,
         ) {
           const pending = pendingInput(history)
           const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
 
           if (interrupts.length > 0 || decision === 'Continue') {
-            return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
+            return yield* openResponse(run, history, interrupts, next)
           }
 
           const failure =
@@ -252,20 +261,26 @@ export class AgentLoop extends Context.Service<
               const resumed = paused?.id === runId ? paused : undefined
               const recovered = resumed ? [] : yield* recoverRun(store, threadId, events)
 
-              const history = yield* withReplies(threadId, appendHistory(events, recovered))
+              const replied = yield* withReplies(threadId, appendHistory(events, recovered))
 
               if (runId === undefined) {
-                return yield* startRun(history)
+                return yield* startRun(replied)
               }
 
-              const decision = recoverDecision(history, runId, failure !== undefined)
+              const { history, decision } = yield* recoveredRun(
+                store,
+                threadId,
+                runId,
+                replied,
+                failure !== undefined,
+              )
 
               if (!decision) {
                 return idle
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const phase = yield* proceed(run, history, decision, 0)
+              const phase = yield* proceed(run, history, decision, firstRequest)
 
               pausedRuns.delete(threadId)
 
@@ -284,7 +299,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { ended, produced, decision } = settled
+                const { produced, decision } = settled
                 const failure = responseFailure(settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -318,7 +333,7 @@ export class AgentLoop extends Context.Service<
                 const saved = yield* store.readForRun(threadId)
                 const history = hasSiblings(phase) ? yield* withReplies(threadId, saved) : saved
 
-                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
+                return yield* proceed(run, history, decision, requestAfter(phase, settled))
               }),
             ),
           )
@@ -332,7 +347,9 @@ export class AgentLoop extends Context.Service<
             const settled = yield* streamResponse(
               streaming,
               Effect.sync(() => {
-                control.phase = { _tag: 'Settling', run: streaming.run, stop: streaming.stop }
+                const { run, stop, notice } = streaming
+
+                control.phase = { _tag: 'Settling', run, stop, notice }
               }),
             )
 
@@ -406,6 +423,18 @@ export class AgentLoop extends Context.Service<
           ),
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
+        queueNotice: (threadId, notice, guard) =>
+          Effect.scoped(
+            Effect.flatMap(RcMap.get(threads, threadId), (control) =>
+              commitNotice(store, threadId, notice, guard).pipe(
+                Effect.tap((receipt) =>
+                  receipt === 'queued' ? signalNotice(control) : Effect.void,
+                ),
+                Effect.uninterruptible,
+                control.gate.withPermitsIfAvailable(1),
+              ),
+            ),
+          ).pipe(Effect.map(Option.getOrElse(() => 'busy' as const))),
         run: (threadId, admission) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

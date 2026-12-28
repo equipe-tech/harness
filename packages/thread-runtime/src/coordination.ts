@@ -10,6 +10,7 @@ import type { PlaceThreads } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
+import type { SqlError } from 'effect/sql/SqlError'
 
 import { directoryRows } from './coordination-directory.ts'
 import {
@@ -279,6 +280,29 @@ export const authorizeOrganization = (
   target: ThreadId,
 ) => Effect.asVoid(access(sql, source, target))
 
+export type RecipientState = 'open' | 'archived' | 'unavailable'
+
+const recipientState = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  target: ThreadId,
+): Effect.fn.Return<RecipientState, WorkspaceError | SqlError> {
+  const { project } = yield* access(sql, source)
+
+  const [recipient] = yield* sql<{ readonly archived: number }>`
+    SELECT archived_at IS NOT NULL AS archived FROM threads t
+    WHERE id = ${target} AND id <> ${source} AND coordinator IS NULL AND read_only = 0
+      AND COALESCE(project, cwd) = ${project}
+      AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
+  `
+
+  if (!recipient) {
+    return 'unavailable'
+  }
+
+  return recipient.archived ? 'archived' : 'open'
+})
+
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
@@ -327,6 +351,8 @@ export const makeCoordination = (database: string) => {
       write((sql) => Effect.andThen(requireProject(sql, input.project), placeThreads(sql, input))),
     started: (source: ThreadId, target: ThreadId) =>
       write((sql) => recordStart(sql, source, target)),
+    recipient: (source: ThreadId, target: ThreadId) =>
+      read((sql) => recipientState(sql, source, target)),
     access: (source: ThreadId, target?: ThreadId) => read((sql) => access(sql, source, target)),
     checkGroup: (project: string, group: string) =>
       read((sql) => Effect.asVoid(placementGroup(sql, project, group))),

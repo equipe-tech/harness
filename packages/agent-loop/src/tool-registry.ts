@@ -56,6 +56,7 @@ export class ToolStopped extends Data.TaggedError('ToolStopped')<{
 export type ToolStop = {
   readonly deliverCell?: (delivery: CellDelivery) => void
   readonly requested: Effect.Effect<ToolStopReason>
+  readonly noticed?: Effect.Effect<void>
   readonly commit: <A, E>(
     start: () => Effect.Effect<A, E>,
     discard?: (value: A) => Effect.Effect<void>,

@@ -65,6 +65,7 @@ export type CellObservation = {
 type ObservationOptions = {
   readonly yieldTimeMs?: number | undefined
   readonly yieldRequested: Effect.Effect<void>
+  readonly noticed?: Effect.Effect<void>
   readonly terminate?: boolean
 }
 
@@ -322,6 +323,7 @@ export class CodeModeCells extends Context.Service<
               finished,
               cell.output.awaitYield(),
               options.yieldRequested,
+              (options.noticed ?? Effect.never).pipe(Effect.andThen(cell.waits.untilOnlyWaiting)),
               options.yieldTimeMs === undefined
                 ? cell.waits.defaultYield(cell.output.awaitUnread)
                 : Effect.sleep(options.yieldTimeMs),

@@ -6,6 +6,7 @@ const pauseCleanup = new Set<ThreadEvent['_tag']>([
   'CellOutputLost',
   'ToolCallFinished',
   'InputWithdrawn',
+  'ThreadNoticeQueued',
 ])
 
 export const pauseSettled = (

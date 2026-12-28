@@ -3,8 +3,8 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Effect, Option } from 'effect'
 
 import { hasRequestImages } from './model-provider.ts'
-import type { ProviderError } from './model-provider.ts'
-import { scheduleRetry } from './response-retry.ts'
+import type { ModelRequest, ProviderError } from './model-provider.ts'
+import { retriesAfter, scheduleRetry } from './response-retry.ts'
 import type { AccountChoice } from './run-account.ts'
 import type { Run, Streaming } from './run-response.ts'
 import { pendingInput, runAccount, runBindings } from './thread-projections.ts'
@@ -17,6 +17,7 @@ export type RequestStart = {
   readonly withheldForRejection: boolean
   readonly retries: number
   readonly startAt: number
+  readonly firstAcceptedSequence?: number | undefined
 }
 
 export const firstRequest: RequestStart = {
@@ -25,6 +26,27 @@ export const firstRequest: RequestStart = {
   retries: 0,
   startAt: 0,
 }
+
+export const requestAfter = (
+  {
+    request,
+    compactedForOverflow,
+    withheldForRejection,
+    retries,
+  }: Pick<Streaming, 'compactedForOverflow' | 'withheldForRejection' | 'retries'> & {
+    readonly request: Pick<ModelRequest, 'firstAcceptedSequence'>
+  },
+  { ended, superseded }: { readonly ended: Option.Option<unknown>; readonly superseded: boolean },
+): RequestStart =>
+  superseded
+    ? {
+        ...firstRequest,
+        compactedForOverflow,
+        withheldForRejection,
+        retries,
+        firstAcceptedSequence: request.firstAcceptedSequence,
+      }
+    : { ...firstRequest, retries: retriesAfter(ended, retries) }
 
 const interruptInput = (history: ReadonlyArray<ThreadEvent>) =>
   pendingInput(history).filter(({ delivery }) => delivery === 'Interrupt')

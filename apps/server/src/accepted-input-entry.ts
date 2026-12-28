@@ -1,4 +1,4 @@
-import type { InputId } from '@harness/contracts/ids'
+import type { InputId, NoticeId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
 
@@ -43,15 +43,31 @@ export const acceptedInputEntry = (
   return { ...inputMessage(input, event), ...mark }
 }
 
-export const queuedMessages = (
+export const noticeEntry = (
+  event: Tagged<'ThreadNoticeQueued' | 'ThreadNoticeRead'>,
+): Extract<TimelineEntry, { _tag: 'ThreadNotice' }> => {
+  const { sequence, notice, source, text } = event
+  const entry = { _tag: 'ThreadNotice', sequence, notice, source, text } as const
+
+  return event._tag === 'ThreadNoticeRead'
+    ? { ...entry, sentAt: event.sentAt }
+    : { ...entry, sentAt: event.recordedAt, queued: true }
+}
+
+export const queuedEntries = (
   history: ReadonlyArray<ThreadEvent>,
   queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>,
+  notices: ReadonlyMap<NoticeId, Tagged<'ThreadNoticeQueued'>>,
 ): ReadonlyArray<TimelineEntry> => {
   const held = new Set(heldPause(history)?.held.map(({ inputId }) => inputId))
 
-  return Array.from(queued.values()).flatMap((input) =>
+  const messages = Array.from(queued.values()).flatMap((input): ReadonlyArray<TimelineEntry> =>
     input.origin || held.has(input.inputId)
       ? [{ ...inputMessage(input, input), queued: true }]
       : [],
+  )
+
+  return [...messages, ...Array.from(notices.values(), noticeEntry)].toSorted(
+    (left, right) => left.sequence - right.sequence,
   )
 }

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ProviderError } from '@harness/agent-loop/model-provider'
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -516,6 +516,12 @@ test('holds a message through request updates until the scheduled run continues'
           status: 'completed',
         },
         { _tag: 'ThreadNotificationSkipped', request: peerRequest.request },
+        {
+          _tag: 'ThreadNoticeQueued',
+          notice: NoticeId.make('hold'),
+          source: peerRequest.target,
+          text: 'Hold.',
+        },
       ])
 
       const held = yield* detail
@@ -526,7 +532,11 @@ test('holds a message through request updates until the scheduled run continues'
         expect.objectContaining({ _tag: 'ThreadRequest', status: 'completed' }),
       )
 
-      expect(held.timeline.at(-1)).toMatchObject({ inputId: later, queued: true })
+      expect(held.timeline.slice(-2)).toMatchObject([
+        { inputId: later, queued: true },
+        { _tag: 'ThreadNotice', source: peerRequest.target, queued: true },
+      ])
+
       expect(provider.requests).toHaveLength(0)
 
       yield* TestClock.setTime(2500)

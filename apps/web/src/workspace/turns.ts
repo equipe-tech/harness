@@ -24,6 +24,12 @@ export const isAssistantMessage = (entry: TimelineEntry): entry is Message =>
 export const isFinalAnswer = (entry: TimelineEntry): entry is Message =>
   isAssistantMessage(entry) && entry.final === true
 
+const besideReplies = new Set<TimelineEntry['_tag']>([
+  'BackgroundFinished',
+  'ThreadRequest',
+  'ThreadNotice',
+])
+
 export const replySlots = Function.memoize((timeline: Timeline) => {
   const saved = new Map<number, number>()
   let next = 0
@@ -35,7 +41,7 @@ export const replySlots = Function.memoize((timeline: Timeline) => {
 
     if (entry._tag === 'Work') {
       next = entry.steps.findLast((step) => step._tag === 'Retry')?.sequence ?? next
-    } else if (entry._tag !== 'BackgroundFinished' && entry._tag !== 'ThreadRequest') {
+    } else if (!besideReplies.has(entry._tag)) {
       next = entry.sequence
     }
   }

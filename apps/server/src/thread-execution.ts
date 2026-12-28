@@ -39,7 +39,7 @@ import {
 import type { Cause } from 'effect'
 
 import { makeAgentSubmissions, pauseFailedWait, readOnlyDelivery } from './agent-delivery.ts'
-import type { AgentDelivery } from './agent-delivery.ts'
+import type { AgentDelivery, NoticeDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
@@ -83,6 +83,7 @@ export class ThreadExecution extends Context.Service<
   ThreadExecution,
   ReturnType<typeof threadAttachments> &
     AgentDelivery &
+    NoticeDelivery &
     EnvironmentAccess & {
       readonly changes: ThreadChanges
       readonly tail: (id: ThreadId) => ThreadTail | undefined
@@ -337,15 +338,16 @@ export const threadExecutionLayer = <E>(
 
       const submit = makeSubmission(database, stored, attempts, schedule)
 
-      const { cancelRun, cancelInput, withdrawInput, cancelAgent } = makeThreadCancellation({
-        database,
-        read: catalog.read,
-        authority,
-        owner: (id) => owners.get(id),
-        isRunning: (id) => attempts.has(id),
-        pausedInbox: pauses.inbox,
-        ownershipChanged,
-      })
+      const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
+        makeThreadCancellation({
+          database,
+          read: catalog.read,
+          authority,
+          owner: (id) => owners.get(id),
+          isRunning: (id) => attempts.has(id),
+          pausedInbox: pauses.inbox,
+          ownershipChanged,
+        })
 
       const cancelRequestWaits = makeRequestWaitCancellation(database, {
         authority,
@@ -462,6 +464,10 @@ export const threadExecutionLayer = <E>(
 
               return 'cancelled' as const
             }),
+          ),
+        queueNotice: (id, notice, guard) =>
+          command(queueNotice(id, notice, guard, RcMap.get(ownerTurns, id))).pipe(
+            Effect.tap(() => tasks.wake),
           ),
         acceptedInput: (request) =>
           savedReceipt(database, request).pipe(

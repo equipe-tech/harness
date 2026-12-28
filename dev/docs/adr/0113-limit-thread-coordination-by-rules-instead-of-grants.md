@@ -55,3 +55,4 @@ Every user-started run of a coordinator now receives the coordination tools, whi
 ## Notes
 
 - 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) also gives the coordination tools to a run that background work or an outcome woke, if all that work belongs to runs that had them. A run that continues another run has the authority of that run. Runs that the user did not start with a message can send at most 32 requests after the user last wrote or answered a question. Request chains stay refused.
+- 2026-12-28: [ADR-0130](0130-send-one-way-notices-between-threads.md) gives a run that another thread's request started `send_notice`, `tools.threads` and `tools.thread_status`, and no other coordination tool. Request chains stay refused.

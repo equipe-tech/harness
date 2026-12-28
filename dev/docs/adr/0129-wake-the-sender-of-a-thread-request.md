@@ -89,7 +89,7 @@ The upgrade also skips a `wait_thread` call that the older build saved but never
 
 If the trigger of `request_waits` is missing, the next start removes the rows that events have settled and adds the missing ones. The events do not record an archive, so a restored sender can then wake for a request from before it was archived.
 
-A message still cannot enter a run that is working. It queues until that run ends. Urgent one-way notices into a live run need a separate decision.
+A message still cannot enter a run that is working. It queues until that run ends. A one-way [notice](0130-send-one-way-notices-between-threads.md) reaches a live run at its next step, but it is not a message: it carries no request, gets no answer and wakes nobody.
 
 ## References
 
@@ -99,3 +99,7 @@ A message still cannot enter a run that is working. It queues until that run end
 - Design references, without copied text or code:
   - T3 Code at [`f57a389b`](https://github.com/pingdotgg/t3code/blob/f57a389bc1f5d5661c0ba7ef099fde97b76ce662/packages/contracts/src/orchestratorMcp.ts) (MIT), with its [thread management](https://github.com/pingdotgg/t3code/blob/f57a389bc1f5d5661c0ba7ef099fde97b76ce662/apps/server/src/orchestration-v2/ThreadManagementService.ts), for delegated work that wakes its parent and for bounded waits.
   - n8n Werk at [`0a1b3c7e`](https://github.com/n8n-io/werk/blob/0a1b3c7e93caa48e6bd532df26f1a753989b92bc/packages/host/src/bots/bot-handoff.ts) (Apache-2.0) for a handoff whose answer arrives as a later message, and for limits on repeated handoffs.
+
+## Notes
+
+- 2026-12-28: [ADR-0130](0130-send-one-way-notices-between-threads.md) adds one-way notices, which can reach a live run. A notice is not input, so it neither holds nor releases an outcome, also not after a change of the provider account. Item 6 still holds: a run that the request of another thread started may not send requests. It may send notices.

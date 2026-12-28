@@ -41,6 +41,7 @@ export type Streaming = {
   readonly pendingWorkers: ReadonlySet<ThreadId>
   readonly waitingForThread: boolean
   readonly stop: Deferred.Deferred<void>
+  readonly notice: Deferred.Deferred<void>
   readonly compactedForOverflow: boolean
   readonly withheldForRejection: boolean
   readonly retries: number
@@ -128,7 +129,7 @@ export const makeResponseRunner = (
   })
 
   const closeItem = (
-    { run, request, stop, executeCall }: Streaming,
+    { run, request, stop, notice, executeCall }: Streaming,
     item: ResponseItem,
     scope: Scope.Scope,
     stages: ReadonlyMap<string, CallStage>,
@@ -163,9 +164,14 @@ export const makeResponseRunner = (
 
       return Option.some(
         yield* Effect.forkIn(
-          executeCall(threadId, run, { toolCallId, name, arguments: args }, project, stop).pipe(
-            Effect.asVoid,
-          ),
+          executeCall(
+            threadId,
+            run,
+            { toolCallId, name, arguments: args },
+            project,
+            stop,
+            notice,
+          ).pipe(Effect.asVoid),
           scope,
           { startImmediately: true },
         ),
@@ -176,7 +182,7 @@ export const makeResponseRunner = (
     Effect.scopedWith((toolScope) =>
       Effect.gen(function* () {
         const tools: Array<ToolFiber> = []
-        const { refresh, stop, startAt, pendingWorkers } = phase
+        const { refresh, stop, notice, startAt, pendingWorkers } = phase
         let { request } = phase
         let ended = Option.none<ReturnType<typeof responseEndEvent>>()
         const waits: Array<RunWait> = []
@@ -302,9 +308,11 @@ export const makeResponseRunner = (
           request = yield* refresh
         }
 
+        const superseded = Deferred.isDoneUnsafe(notice)
+
         const response = yield* traceModelResponse(provider.models, request, (observe) =>
           Stream.suspend(() =>
-            Deferred.isDoneUnsafe(stop) ? Stream.empty : provider.stream(request),
+            superseded || Deferred.isDoneUnsafe(stop) ? Stream.empty : provider.stream(request),
           ).pipe(
             Stream.interruptWhen(Deferred.await(stop)),
             Stream.tap(observe),
@@ -312,7 +320,7 @@ export const makeResponseRunner = (
           ),
         ).pipe(Effect.result)
 
-        const interrupted = Deferred.isDoneUnsafe(stop)
+        const interrupted = superseded || Deferred.isDoneUnsafe(stop)
 
         yield* settle
 
@@ -321,10 +329,13 @@ export const makeResponseRunner = (
         return {
           response,
           ended,
-          decision: Option.isSome(ended) ? ended.value.decision : responseDecision(toolsRan),
+          decision: Option.isSome(ended)
+            ? ended.value.decision
+            : responseDecision(toolsRan || superseded),
           produced,
           toolsRan,
           interrupted,
+          superseded,
           isolated,
           waits: waits.map((wait): RunWait =>
             'worker' in wait && account !== undefined ? { ...wait, account } : wait,

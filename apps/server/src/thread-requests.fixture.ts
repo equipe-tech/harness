@@ -1,4 +1,5 @@
 import { BunServices } from '@effect/platform-bun'
+import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -12,11 +13,12 @@ import {
 import { Context, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import type { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { scriptedProvider, stubModel } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { readOnlyDelivery } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
 import { createThread, threadProject } from './scenario.test-utils.ts'
+import type { reply } from './scenario.test-utils.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
@@ -25,6 +27,14 @@ import { ThreadOrganization } from './thread-organization.ts'
 import { makeThreadRequests } from './thread-requests.ts'
 import { saveRule } from './thread-rules.ts'
 import { worktreeReclaimLayer } from './worktree-reclaim.ts'
+
+export const scripted = (route: (request: ModelRequest) => ReturnType<ReturnType<typeof reply>>) =>
+  scriptedProvider(
+    Array.from({ length: 16 }, () => route),
+    [{ ...stubModel, contextWindow: 200_000 }],
+  )
+
+export const names = ({ tools }: ModelRequest) => tools.map(({ name }) => name)
 
 export const requestServer = Effect.fnUntraced(function* (
   database: string,
@@ -79,6 +89,7 @@ export const requestServer = Effect.fnUntraced(function* (
   )
 
   return {
+    coordination: manager.service,
     execution: Context.get(context, ThreadExecution),
     creation: service,
     catalog: Context.get(context, ThreadCatalog),

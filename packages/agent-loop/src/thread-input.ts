@@ -13,7 +13,7 @@ import { Context, Data, Effect, Schema } from 'effect'
 import { AttachmentError } from './attachment-store.ts'
 import type { AttachmentStore } from './attachment-store.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
-import { runMayCoordinate } from './run-authority.ts'
+import { savedAuthority } from './run-authority.ts'
 import { submittedInput } from './thread-projections.ts'
 import { delegatedWorkers, projectPendingQuestion, projectThreadRun } from './thread-status.ts'
 import type { PendingQuestion } from './thread-status.ts'
@@ -341,7 +341,7 @@ const commitContinuation = Effect.fnUntraced(function* (
     mentions: [],
     continuation: true,
     ...(model && { model }),
-    ...(runMayCoordinate(events, projectThreadRun(events).lastRunId) && { mayCoordinate: true }),
+    ...savedAuthority(events, [projectThreadRun(events).lastRunId]),
   })
 
   return { inputId, interrupt: delivery === 'Interrupt' }

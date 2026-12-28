@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider, ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
+import { NoticeId, ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
@@ -326,6 +326,16 @@ test('a failed session closure pauses the run and preserves a committed final an
     expect(first).toMatchObject({ pendingEnd: 'CommandSessionClosure' })
     expect(yield* Effect.flip(loop.run(id))).toMatchObject({ operation: 'append' })
     expect((yield* store.read(id)).at(-1)).toEqual(first)
+
+    yield* store.append(id, {
+      _tag: 'ThreadNoticeQueued',
+      notice: NoticeId.make('hold'),
+      source: ThreadId.make('lead'),
+      text: 'Hold.',
+    })
+
+    expect(yield* Effect.flip(loop.run(id))).toMatchObject({ operation: 'append' })
+    expect((yield* store.read(id)).at(-1)).toMatchObject({ _tag: 'ThreadNoticeQueued' })
 
     using database = new Database(filename)
 

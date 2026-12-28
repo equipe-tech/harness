@@ -70,3 +70,7 @@ No event type and no table is added. An older build can read the histories.
 - [`packages/agent-loop/src/worker-stop.ts`](../../../packages/agent-loop/src/worker-stop.ts) commits a stop.
 - [`packages/agent-loop/src/task-delegation.ts`](../../../packages/agent-loop/src/task-delegation.ts) decides when a run continues.
 - [`apps/server/src/worker-stops.ts`](../../../apps/server/src/worker-stops.ts) cancels stale worker runs and retries.
+
+## Notes
+
+- 2026-12-28: [ADR-0130](0130-send-one-way-notices-between-threads.md) adds a second reason to continue a parked run: an unread notice from another thread. The workers go on, as after a worker reply.

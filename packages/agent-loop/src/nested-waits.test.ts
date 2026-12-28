@@ -6,7 +6,7 @@ import { TestClock } from 'effect/testing'
 
 import { signal, thread } from './agent-loop.fixture.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
-import { CommandWaitStarted } from './nested-waits.ts'
+import { CommandWaitStarted, ToolWorkStarted } from './nested-waits.ts'
 import { ThreadStore } from './thread-store.ts'
 
 const owner = { threadId: thread, runId: RunId.make('cell-run') }
@@ -51,13 +51,15 @@ const withScript = <A, E>(
         ...owner,
         source,
         toolCallId: ToolCallId.make('exec'),
-        tools: ['command', 'committed', 'hold'].map((name) => ({ name, help: '' })),
+        tools: ['command', 'committed', 'hold', 'edit'].map((name) => ({ name, help: '' })),
         invoke: (_cellId, { name, arguments: input }) =>
           Queue.offer(calls, name).pipe(
             Effect.andThen(
-              name === 'hold'
-                ? Effect.never
-                : commandWait(decodeWait(input).seconds ?? 30, Deferred.await(exit)),
+              name === 'edit'
+                ? Effect.andThen(Effect.flatten(ToolWorkStarted), Deferred.await(commit))
+                : name === 'hold'
+                  ? Effect.never
+                  : commandWait(decodeWait(input).seconds ?? 30, Deferred.await(exit)),
             ),
             Effect.andThen(name === 'committed' ? Deferred.await(commit) : Effect.void),
             Effect.as({ _tag: 'Completed', content: null } as const),
@@ -243,6 +245,41 @@ test('stops an extended wait on input without advancing the clock', async () => 
 
   expect(observation).toMatchObject({ state: { _tag: 'Yielded' }, output: 'printed' })
 })
+
+test.each([
+  { order: 'before', script: 'await tools.edit({}); await tools.command({})', calls: 1 },
+  {
+    order: 'beside',
+    script: 'await Promise.all([tools.command({}), tools.edit({})])',
+    calls: 2,
+  },
+])(
+  'a notice waits for work $order a command wait, then yields at once',
+  async ({ script, calls }) => {
+    const { early, observation } = await withScript(script, ({ started, commit, observe }) =>
+      Effect.gen(function* () {
+        const noticed = yield* Deferred.make<void>()
+
+        const observing = yield* observe({ noticed: Deferred.await(noticed) })
+
+        yield* started.pipe(Effect.repeat({ times: calls - 1 }))
+
+        yield* signal(noticed)
+
+        yield* TestClock.adjust('5 seconds')
+
+        const early = observing.pollUnsafe()
+
+        yield* signal(commit)
+
+        return { early, observation: yield* Fiber.join(observing) }
+      }),
+    )
+
+    expect(early).toBeUndefined()
+    expect(observation.state).toEqual({ _tag: 'Yielded' })
+  },
+)
 
 test('delivers an explicit yield during an extended wait without advancing the clock', async () => {
   const observation = await withScript(

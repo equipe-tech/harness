@@ -5,6 +5,7 @@ import { Cause, Deferred, Effect, Exit, Option, TxReentrantLock } from 'effect'
 import type { Schema } from 'effect'
 
 import type { AppendGuard } from './database-protocol.ts'
+import { ToolWorkStarted } from './nested-waits.ts'
 import { captureOutput } from './retained-output.ts'
 import type { ThreadStore } from './thread-store.ts'
 import { RetainToolOutput } from './tool-output.ts'
@@ -87,6 +88,7 @@ export const makeToolPipeline = (
     run: ToolRun,
     call: ToolInvocation,
     stop: Deferred.Deferred<void>,
+    notice: Deferred.Deferred<void> | undefined,
     onDiscard: (discard: Effect.Effect<void>) => void,
     deliverCell: (delivery: CellDelivery) => void,
   ) {
@@ -127,6 +129,7 @@ export const makeToolPipeline = (
     const control: ToolStop | undefined = tool.value.yieldOnStop
       ? {
           requested,
+          ...(notice && { noticed: Deferred.await(notice) }),
           deliverCell,
           commit: <A, E>(
             start: () => Effect.Effect<A, E>,
@@ -160,7 +163,8 @@ export const makeToolPipeline = (
           ? Effect.void
           : store.append(threadId, { _tag: 'ToolCallStarted', runId, toolCallId })
 
-        const execution = started.pipe(
+        const execution = Effect.flatten(ToolWorkStarted).pipe(
+          Effect.andThen(started),
           Effect.andThen(Effect.suspend(() => directories.forThread(threadId))),
           Effect.flatMap(
             (workingDirectory): Effect.Effect<ToolOutcome, ToolFailure | ToolStopped> => {
@@ -205,6 +209,7 @@ export const makeToolPipeline = (
     call: ToolInvocation,
     project?: ToolOutcomeProjection,
     stop: Deferred.Deferred<void> = run.cancel,
+    notice?: Deferred.Deferred<void>,
   ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -235,6 +240,7 @@ export const makeToolPipeline = (
                 run,
                 call,
                 stop,
+                notice,
                 (release) => {
                   discard = release
                 },

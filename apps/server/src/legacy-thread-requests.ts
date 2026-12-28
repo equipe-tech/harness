@@ -1,7 +1,8 @@
 import { agentInputLabel } from '@harness/agent-loop/event-text'
+import { quotedText } from '@harness/agent-loop/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { threadRequestsHeader } from '@harness/contracts/workspace-rpc'
+import { threadNoticesHeader, threadRequestsHeader } from '@harness/contracts/workspace-rpc'
 import type {
   ThreadDetail,
   ThreadFrame,
@@ -15,6 +16,24 @@ const requestEvents = new Set<ThreadEvent['_tag']>([
   'ThreadNotificationSkipped',
   'ThreadRequestClosed',
 ])
+
+const noticeEvents = new Set<ThreadEvent['_tag']>(['ThreadNoticeQueued', 'ThreadNoticeRead'])
+
+const withoutNotice = (entry: TimelineEntry): TimelineEntry => {
+  if (entry._tag !== 'ThreadNotice') {
+    return entry
+  }
+
+  const { sequence, source, text, queued, sentAt } = entry
+
+  return {
+    _tag: 'Message',
+    sequence,
+    role: 'Assistant',
+    text: `Notice from thread ${JSON.stringify(source)}, not user input${queued ? ', queued' : ''}:\n\n\`\`\`text\n${quotedText(text)}\n\`\`\``,
+    sentAt,
+  }
+}
 
 const legacyEntry = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag === 'ThreadRequest') {
@@ -51,23 +70,29 @@ const legacyEntry = (entry: TimelineEntry): TimelineEntry => {
   }
 }
 
-export const acceptsThreadRequests = (headers: Readonly<Record<string, string | undefined>>) =>
-  headers[threadRequestsHeader] === '1'
+type Translation = {
+  readonly detail: (thread: ThreadDetail) => ThreadDetail
+  readonly frame: (frame: ThreadFrame) => ThreadFrame
+  readonly shows: (output: ThreadOutput) => boolean
+}
 
-export const legacyDetail = (thread: ThreadDetail): ThreadDetail => ({
-  ...thread,
-  timeline: thread.timeline.map(legacyEntry),
-})
+const translateDetail = (
+  translate: (entry: TimelineEntry) => TimelineEntry,
+  thread: ThreadDetail,
+): ThreadDetail => ({ ...thread, timeline: thread.timeline.map(translate) })
 
-export const legacyFrame = (frame: ThreadFrame): ThreadFrame => {
+const translateFrame = (
+  translate: (entry: TimelineEntry) => TimelineEntry,
+  frame: ThreadFrame,
+): ThreadFrame => {
   switch (frame._tag) {
     case 'Detail':
-      return { ...frame, thread: legacyDetail(frame.thread) }
+      return { ...frame, thread: translateDetail(translate, frame.thread) }
     case 'Patch':
       return {
         ...frame,
         timeline: frame.timeline.map((edit) =>
-          edit._tag === 'Entries' ? { ...edit, insert: edit.insert.map(legacyEntry) } : edit,
+          edit._tag === 'Entries' ? { ...edit, insert: edit.insert.map(translate) } : edit,
         ),
       }
     default:
@@ -75,9 +100,38 @@ export const legacyFrame = (frame: ThreadFrame): ThreadFrame => {
   }
 }
 
-export const legacyOutput = (output: ThreadOutput) =>
-  output._tag !== 'EventAppended' ||
-  !(
-    requestEvents.has(output.event._tag) ||
-    (output.event._tag === 'InputQueued' && output.event.origin)
-  )
+const translation = (
+  translate: (entry: TimelineEntry) => TimelineEntry,
+  hidden: (event: ThreadEvent) => boolean,
+): Translation => ({
+  detail: (thread) => translateDetail(translate, thread),
+  frame: (frame) => translateFrame(translate, frame),
+  shows: (output) => output._tag !== 'EventAppended' || !hidden(output.event),
+})
+
+const beforeRequests = translation(
+  legacyEntry,
+  (event) =>
+    requestEvents.has(event._tag) || (event._tag === 'InputQueued' && event.origin !== undefined),
+)
+
+const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
+
+const beforeBoth: Translation = {
+  detail: (thread) => beforeRequests.detail(beforeNotices.detail(thread)),
+  frame: (frame) => beforeRequests.frame(beforeNotices.frame(frame)),
+  shows: (output) => beforeRequests.shows(output) && beforeNotices.shows(output),
+}
+
+export const olderClient = (
+  headers: Readonly<Record<string, string | undefined>>,
+): Translation | undefined => {
+  const requests = headers[threadRequestsHeader] === '1'
+  const notices = headers[threadNoticesHeader] === '1'
+
+  if (requests) {
+    return notices ? undefined : beforeNotices
+  }
+
+  return notices ? beforeRequests : beforeBoth
+}

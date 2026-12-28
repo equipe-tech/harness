@@ -7,7 +7,7 @@ import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { serverDatabase, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { projectPendingCalls } from '@harness/agent-loop/thread-status'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
@@ -45,6 +45,7 @@ import { capture, pollUntil, run, serve, threadProject } from './scenario.test-u
 import { savedEvents } from './thread-attempt.ts'
 import { makeThreadCancellation } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
+import { setCollaboration } from './thread-requests.fixture.ts'
 import { projectWork } from './timeline.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -535,6 +536,44 @@ test('tries a coordinator continuation again on the next tick when the first att
 
   expect(result.attempts).toEqual([result.id, result.id])
 })
+
+test('a parked coordinator with a notice is not resumed until collaboration is on again', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id } = yield* savedTask(accepted, [
+        ...parked,
+        {
+          _tag: 'ThreadNoticeQueued',
+          notice: NoticeId.make('hold'),
+          source: ThreadId.make('lead'),
+          text: 'Hold.',
+        },
+      ])
+
+      const attempts = yield* Queue.unbounded<ThreadId>()
+
+      yield* setCollaboration(database, false)
+
+      const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {
+        submit: () => Effect.succeed(taskInput),
+        resume: (thread) => Effect.asVoid(Queue.offer(attempts, thread)),
+        ...noCancellation,
+        isRunning: (thread) => thread === worker,
+      })
+
+      yield* Effect.forkScoped(tasks.watch)
+
+      expect(yield* nextMaintenance).toBe(1000)
+
+      expect(yield* Queue.clear(attempts)).toEqual([])
+
+      yield* setCollaboration(database, true)
+
+      yield* TestClock.adjust('1 second')
+
+      expect(yield* Queue.take(attempts)).toBe(id)
+    }).pipe(Effect.provide(TestClock.layer())),
+  ))
 
 const ownerlessCoordinator = (id: ThreadId, owned = () => false) =>
   Effect.gen(function* () {

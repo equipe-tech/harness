@@ -12,6 +12,8 @@ import {
   outcomeStatus,
 } from './event-text.ts'
 import { definedCall } from './instruction-paths.ts'
+import { noticeNote } from './notice-text.ts'
+import type { ReadNotice } from './notice-text.ts'
 import { continuationNote, retainedSessions, runNote } from './run-notes.ts'
 import type { RetainedSessions } from './run-notes.ts'
 import { userRecord } from './user-input-recall.ts'
@@ -22,6 +24,7 @@ export type RecallableEvent = {
   readonly sequence: number
   readonly label: string
   readonly text: string
+  readonly notice?: ReadNotice
 }
 
 type ToolCall = {
@@ -114,22 +117,24 @@ const resultEvent = (
     : undefined
 }
 
+const inputEvent = (event: Extract<ThreadEvent, { _tag: 'InputQueued' }>): RecallableEvent => {
+  const { sequence } = event
+
+  if (event.origin) {
+    return { sequence, label: agentInputLabel(event.origin), text: event.text }
+  }
+
+  return event.continuation
+    ? { sequence, label: 'run note', text: continuationNote(event) }
+    : { sequence, label: 'user input', text: inputText(event) }
+}
+
 const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent | undefined => {
   const { sequence } = event
 
   switch (event._tag) {
     case 'InputQueued':
-      if (!sources.accepted.has(event.inputId)) {
-        return undefined
-      }
-
-      if (event.origin) {
-        return { sequence, label: agentInputLabel(event.origin), text: event.text }
-      }
-
-      return event.continuation
-        ? { sequence, label: 'run note', text: continuationNote(event) }
-        : { sequence, label: 'user input', text: inputText(event) }
+      return sources.accepted.has(event.inputId) ? inputEvent(event) : undefined
     case 'QuestionAnswered':
       return userRecord(event, sources.accepted)
     case 'ItemCompleted':
@@ -138,6 +143,8 @@ const recallableEvent = (event: ThreadEvent, sources: Sources): RecallableEvent 
       return resultEvent(event, sources)
     case 'InstructionsLoaded':
       return undefined
+    case 'ThreadNoticeRead':
+      return { sequence, label: 'run note', text: noticeNote(event), notice: event }
     default: {
       const note = runNote(event, sources.sessions)
 

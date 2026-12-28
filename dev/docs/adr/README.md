@@ -134,6 +134,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0127](0127-reserve-github-quota-for-the-user.md) | Reserve GitHub quota for the user | Accepted |
 | [0128](0128-index-usage-from-histories-in-a-separate-file.md) | Index usage from histories in a separate file | Accepted |
 | [0129](0129-wake-the-sender-of-a-thread-request.md) | Wake the sender of a thread request instead of parking it | Accepted |
+| [0130](0130-send-one-way-notices-between-threads.md) | Send one-way notices between threads | Accepted |
 
 ## When to write an ADR
 

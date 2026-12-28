@@ -20,7 +20,9 @@ type Request = Extract<TimelineEntry, { _tag: 'ThreadRequest' }>
 
 type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
-type AgentEntry = Request | Message
+type Notice = Extract<TimelineEntry, { _tag: 'ThreadNotice' }>
+
+type AgentEntry = Request | Notice | Message
 
 type State = { readonly label: string; readonly glyph: ThreadSummary['status'] }
 
@@ -71,23 +73,45 @@ const requestState = (entry: Request): State => {
   return { ...state, label: waitText(entry) ?? state.label }
 }
 
-const exchangeOf = (entry: AgentEntry): Exchange =>
-  entry._tag === 'ThreadRequest'
-    ? {
-        kind: 'Request to',
-        outbound: true,
-        thread: entry.target,
-        states: [requestState(entry)],
-        failure: entry.reason && requestFailureText(entry.reason),
-        waits: entry.waitingFor && `Waiting for ${entry.waitingFor.join(', ')}`,
-        text: entry.text,
-      }
-    : receivedExchange(entry)
+const sentExchange = (entry: Request): Exchange => ({
+  kind: 'Request to',
+  outbound: true,
+  thread: entry.target,
+  states: [requestState(entry)],
+  failure: entry.reason && requestFailureText(entry.reason),
+  waits: entry.waitingFor && `Waiting for ${entry.waitingFor.join(', ')}`,
+  text: entry.text,
+})
 
-const foldOf = (entry: AgentEntry) =>
-  entry._tag === 'Message' && entry.inputId !== undefined
+const noticeExchange = ({ source, queued, text }: Notice): Exchange => ({
+  kind: 'Notice from',
+  outbound: false,
+  thread: source,
+  states: queued ? [states.queued] : [],
+  failure: undefined,
+  text,
+})
+
+const exchangeOf = (entry: AgentEntry): Exchange => {
+  switch (entry._tag) {
+    case 'ThreadRequest':
+      return sentExchange(entry)
+    case 'ThreadNotice':
+      return noticeExchange(entry)
+    case 'Message':
+      return receivedExchange(entry)
+  }
+}
+
+const foldOf = (entry: AgentEntry) => {
+  if (entry._tag === 'ThreadNotice') {
+    return entry.notice
+  }
+
+  return entry._tag === 'Message' && entry.inputId !== undefined
     ? `input:${entry.inputId}`
     : String(entry.sequence)
+}
 
 const excerptLength = 200
 
@@ -201,7 +225,9 @@ export const agentMessage = <M>(
               .attrs({ 'aria-label': `${kind} ${title}`, title })
               .children(
                 icon(h, outbound ? 'outgoing' : 'incoming'),
-                h.span.class('thread-request-title truncate').children(title),
+                h.span
+                  .class('thread-request-title truncate')
+                  .children(entry._tag === 'ThreadNotice' ? `${kind} ${title}` : title),
                 !expanded &&
                   h.span
                     .class('thread-request-excerpt truncate')

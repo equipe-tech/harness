@@ -1,0 +1,3 @@
+export const threadRequestsHeader = 'x-harness-thread-requests'
+
+export const threadNoticesHeader = 'x-harness-thread-notices'

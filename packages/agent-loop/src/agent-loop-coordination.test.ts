@@ -118,7 +118,7 @@ const attempt = () =>
     responseEnded('ToolUse'),
   )
 
-test('keeps discovery inside cells and prevents an agent input from inheriting user coordination tools', async () => {
+test('keeps discovery inside cells and limits the run of an agent request to notices', async () => {
   const provider = scriptedProvider([attempt, stop, attempt, stop])
   const executed: Array<string> = []
 
@@ -158,17 +158,33 @@ test('keeps discovery inside cells and prevents an agent input from inheriting u
 
   expect(user.tools.map(({ name }) => name)).toContain('start_thread')
   expect(user.tools.map(({ name }) => name)).not.toContain('threads')
-  expect(automatic.tools.map(({ name }) => name)).not.toContain('start_thread')
 
-  expect(automatic.tools.find(({ name }) => name === 'exec')?.description).not.toContain(
-    'tools.threads',
-  )
+  expect(automatic.tools.map(({ name }) => name)).toEqual([
+    'exec',
+    'wait',
+    'ask',
+    'delegate',
+    'message_worker',
+    'stop_worker',
+    'send_notice',
+  ])
 
-  expect(executed.toSorted()).toEqual(['cell:threads', 'start_thread'])
+  const cells = automatic.tools.find(({ name }) => name === 'exec')?.description
+
+  expect(cells).toContain('tools.threads')
+  expect(cells).toContain('tools.thread_status')
+  expect(cells).not.toContain('organize_thread')
+  expect(cells).not.toContain('group_threads')
+  expect(executed.toSorted()).toEqual(['cell:threads', 'cell:threads', 'start_thread'])
 
   expect(
-    events.filter((event) => event._tag === 'ToolCallFinished' && event.runId === automatic.runId),
-  ).toMatchObject([{ outcome: { _tag: 'Failed' } }, { outcome: { _tag: 'Failed' } }])
+    events.filter(
+      (event) =>
+        event._tag === 'ToolCallFinished' &&
+        event.runId === automatic.runId &&
+        event.toolCallId === 'create',
+    ),
+  ).toMatchObject([{ outcome: { _tag: 'Failed' } }])
 })
 
 test('a new wait_thread call fails at once and tells the agent to end its turn', async () => {

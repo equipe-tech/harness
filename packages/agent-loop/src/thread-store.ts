@@ -14,7 +14,7 @@ import { coordinationAccessSql, coordinationBindings } from './coordination-appe
 import type { AppendGuard } from './database-protocol.ts'
 import { openEventDatabase } from './event-schema.ts'
 import { eventWriter } from './event-writer.ts'
-import { receiptSource } from './input-receipt.ts'
+import { besideNotices, receiptSource } from './input-receipt.ts'
 import { projectedTasks, taskProgress } from './open-task-runs.ts'
 import { wakesOnOutcome } from './outcome-wakes.ts'
 import { awaitedRequests } from './request-waits.ts'
@@ -223,7 +223,12 @@ export const readInputReceiptEvents = (filename: string, threadId: ThreadId, inp
         SELECT sequence FROM receipt
         UNION ALL
         SELECT sequence + 1 FROM receipt WHERE tag = 'QuestionAnswered'
-          AND sequence + 1 = (SELECT MAX(sequence) FROM thread_events WHERE thread_id = ${threadId})
+          AND sequence + 1 = (
+            SELECT sequence FROM thread_events
+            WHERE thread_id = ${threadId}
+              AND ${besideNotices(sql)}
+            ORDER BY sequence DESC LIMIT 1
+          )
         UNION ALL
         SELECT (
           SELECT sequence FROM thread_events
