@@ -4,6 +4,7 @@ import type { IsolatedTask } from '@harness/agent-loop/task-checkouts'
 import type { ThreadId } from '@harness/contracts/ids'
 import { ByteSize, Data, Effect, FileSystem, Option } from 'effect'
 
+import { directoryIdentity } from './checkout-repair-path.ts'
 import { git } from './git-checkout.ts'
 import { jsonDigest } from './json-digest.ts'
 
@@ -80,26 +81,26 @@ const stagedTree = Effect.fnUntraced(function* (directory: string, index?: strin
   return yield* git(directory, ['write-tree'], undefined, env)
 })
 
-const commitTree = (
+const prepareCommit = Effect.fnUntraced(function* (
   directory: string,
   tree: string,
   parent: Option.Option<string>,
-  message: string,
-) =>
-  Effect.gen(function* () {
-    if (Option.isSome(parent) && (yield* treeOf(directory, parent.value)) === tree) {
-      return parent.value
-    }
+) {
+  if (Option.isSome(parent) && (yield* treeOf(directory, parent.value)) === tree) {
+    return () => Effect.succeed(parent.value)
+  }
 
-    const parents = Option.match(parent, { onNone: () => [], onSome: (head) => ['-p', head] })
+  const parents = Option.match(parent, { onNone: () => [], onSome: (head) => ['-p', head] })
 
-    return yield* git(
-      directory,
-      ['commit-tree', tree, ...parents, '-m', message],
-      undefined,
-      identity,
-    )
-  })
+  return (message: string) =>
+    git(directory, ['commit-tree', tree, ...parents, '-m', message], undefined, identity)
+})
+
+const commitTree = Effect.fnUntraced(function* (directory: string, tree: string, message: string) {
+  const commit = yield* prepareCommit(directory, tree, yield* readRef(directory, 'HEAD'))
+
+  return yield* commit(message)
+})
 
 const boundUntracked = Effect.fnUntraced(function* (root: string) {
   const fs = yield* FileSystem.FileSystem
@@ -118,12 +119,10 @@ const boundUntracked = Effect.fnUntraced(function* (root: string) {
   }
 })
 
-const copyIndex = Effect.fnUntraced(function* (root: string) {
+const copyIndex = Effect.fnUntraced(function* (index: string) {
   const fs = yield* FileSystem.FileSystem
   const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-index-' })
   const copy = join(scratch, 'index')
-
-  const index = yield* git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
 
   if (yield* fs.exists(index)) {
     const { atime, mtime } = yield* fs.stat(index)
@@ -138,12 +137,17 @@ const copyIndex = Effect.fnUntraced(function* (root: string) {
   return copy
 })
 
-export const snapshotCheckout = Effect.fnUntraced(function* (directory: string, message: string) {
+const locateCheckout = Effect.fnUntraced(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem
+
   const located = yield* git(directory, [
     'rev-parse',
     '--path-format=absolute',
     '--show-toplevel',
     '--git-common-dir',
+    '--absolute-git-dir',
+    '--git-path',
+    'index',
     '--show-prefix',
   ]).pipe(
     Effect.mapError(
@@ -154,8 +158,25 @@ export const snapshotCheckout = Effect.fnUntraced(function* (directory: string, 
     ),
   )
 
-  const [root = '', repository = '', prefix = ''] = located.split('\n')
+  const [root = '', repository = '', admin = '', index = '', prefix = ''] = located.split('\n')
 
+  const directories = yield* Effect.forEach(new Set([directory, root, repository, admin]), (path) =>
+    directoryIdentity(fs, path),
+  )
+
+  return {
+    root,
+    repository,
+    index,
+    prefix: prefix.replace(/\/$/u, ''),
+    key: jsonDigest([directory, located, directories]),
+  }
+})
+
+const snapshotCheckout = Effect.fnUntraced(function* ({
+  root,
+  index,
+}: Effect.Success<ReturnType<typeof locateCheckout>>) {
   if ((yield* git(root, ['ls-files', '--unmerged', '-z'])) !== '') {
     return yield* new TaskCheckoutRefused({
       message: 'The checkout has unmerged files. Resolve them before you delegate with isolate.',
@@ -164,11 +185,47 @@ export const snapshotCheckout = Effect.fnUntraced(function* (directory: string, 
 
   yield* boundUntracked(root)
 
-  const tree = yield* stagedTree(root, yield* copyIndex(root))
-  const commit = yield* commitTree(root, tree, yield* readRef(root, 'HEAD'), message)
+  const tree = yield* stagedTree(root, yield* copyIndex(index))
+  const head = yield* git(root, ['rev-parse', '--revs-only', 'HEAD^{commit}'])
+  const parent = head === '' ? Option.none<string>() : Option.some(head)
 
-  return { root, repository, prefix: prefix.replace(/\/$/u, ''), commit }
+  return yield* prepareCommit(root, tree, parent)
 }, Effect.scoped)
+
+export const makeResponseSnapshot = () => {
+  let key: string | undefined
+  let commit: Effect.Success<ReturnType<typeof snapshotCheckout>> | undefined
+
+  const checked = Effect.fnUntraced(function* (directory: string) {
+    const checkout = yield* locateCheckout(directory)
+
+    key ??= checkout.key
+
+    if (key !== checkout.key) {
+      return yield* new TaskCheckoutRefused({
+        message: 'The coordinator checkout changed during delegation. Try again.',
+      })
+    }
+
+    return checkout
+  })
+
+  return Effect.fnUntraced(function* (directory: string, message: string) {
+    const checkout = yield* checked(directory)
+
+    if (commit === undefined) {
+      const captured = yield* snapshotCheckout(checkout)
+
+      yield* checked(directory)
+
+      commit = captured
+    }
+
+    const { root, repository, prefix } = checkout
+
+    return { root, repository, prefix, commit: yield* commit(message) }
+  })
+}
 
 const finishHead = (worktree: string, result: string) =>
   git(worktree, ['diff-index', '--cached', '--quiet', result]).pipe(
@@ -194,9 +251,7 @@ export const captureResult = Effect.fnUntraced(function* (
   const tree = worktree === undefined ? undefined : yield* stagedTree(worktree)
 
   const commit =
-    worktree === undefined || tree === undefined
-      ? head
-      : yield* commitTree(worktree, tree, yield* readRef(worktree, 'HEAD'), message)
+    worktree === undefined || tree === undefined ? head : yield* commitTree(worktree, tree, message)
 
   const result = yield* createRef(repository, ref, commit)
 
@@ -213,14 +268,7 @@ export const preserveWorktree = Effect.fnUntraced(function* (
   worker: ThreadId,
 ) {
   const tree = yield* stagedTree(worktree)
-  const parent = yield* readRef(worktree, 'HEAD')
-
-  const commit = yield* commitTree(
-    worktree,
-    tree,
-    parent,
-    `harness: unsaved work of worker ${worker}`,
-  )
+  const commit = yield* commitTree(worktree, tree, `harness: unsaved work of worker ${worker}`)
 
   if (commit !== saved) {
     yield* createRef(worktree, `refs/harness/tasks/${worker}/removed/${commit}`, commit)

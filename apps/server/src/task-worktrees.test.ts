@@ -109,7 +109,7 @@ const fixture = Effect.gen(function* () {
     Effect.gen(function* () {
       const task = isolatedTaskOf(coordinator, name)
 
-      const base = yield* checkouts.snapshot(task)
+      const base = yield* checkouts.snapshotForResponse(task.coordinator)(task)
 
       const delegated = yield* record(task, { base })
 
@@ -889,7 +889,9 @@ test('refuses a worker whose thread was saved outside its worktree', async () =>
 
       const task = isolatedTaskOf(id, 'worker')
 
-      const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+      const delegated = yield* record(task, {
+        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
+      })
 
       yield* Effect.flatMap(ThreadCatalog, (catalog) =>
         catalog.prepareWorker(task.worker, id),
@@ -918,7 +920,10 @@ const unready = Effect.gen(function* () {
 
   const task = isolatedTaskOf(id, 'worker')
 
-  const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+  const delegated = yield* record(task, {
+    base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
+  })
+
   const worktree = join(home, '.harness/task-worktrees/project/worker')
 
   yield* refuseReady(
@@ -1169,7 +1174,11 @@ test('replaces the worktree of a start whose unlock failed', async () => {
       yield* committed
 
       const task = isolatedTaskOf(id, 'worker')
-      const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+
+      const delegated = yield* record(task, {
+        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
+      })
+
       const worktree = join(home, '.harness/task-worktrees/project/worker')
       const hook = join(root, '.git/hooks/post-checkout')
       const other = join(root, '.git/worktrees/other')
@@ -1358,7 +1367,9 @@ test('gives up after three attempts to create a worktree and records why', async
 
       const task = isolatedTaskOf(id, 'worker')
 
-      const delegated = yield* record(task, { base: yield* checkouts.snapshot(task) })
+      const delegated = yield* record(task, {
+        base: yield* checkouts.snapshotForResponse(task.coordinator)(task),
+      })
 
       expect(yield* starts(checkouts, delegated, id)).toEqual(bounded)
 
@@ -1388,7 +1399,9 @@ const refused = Effect.fnUntraced(function* (
 
   yield* prepare(root)
 
-  const failure = yield* Effect.flip(checkouts.snapshot(isolatedTaskOf(id, 'worker')))
+  const failure = yield* Effect.flip(
+    checkouts.snapshotForResponse(id)(isolatedTaskOf(id, 'worker')),
+  )
 
   return failure.message
 })

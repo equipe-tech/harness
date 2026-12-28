@@ -44,14 +44,16 @@ const recording = () => {
   const failures = new Map<string, string>()
 
   const checkouts = (history: Effect.Effect<ReadonlyArray<string>>): TaskCheckouts => ({
-    snapshot: ({ toolCallId }) =>
-      Effect.suspend(() => {
-        snapshots.push(toolCallId)
+    snapshotForResponse:
+      () =>
+      ({ toolCallId }) =>
+        Effect.suspend(() => {
+          snapshots.push(toolCallId)
 
-        return toolCallId === 'broken'
-          ? Effect.fail(new ToolFailure({ message: 'The checkout has unmerged files.' }))
-          : Effect.succeed(`base of ${toolCallId}`)
-      }),
+          return toolCallId === 'broken'
+            ? Effect.fail(new ToolFailure({ message: 'The checkout has unmerged files.' }))
+            : Effect.succeed(`base of ${toolCallId}`)
+        }),
     describe: () => Effect.succeed('It works in its own worktree /tmp/task.'),
     finish: ({ toolCallId }, partial) =>
       Effect.map(history, (tags) => {
