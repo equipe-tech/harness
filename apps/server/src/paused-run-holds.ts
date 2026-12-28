@@ -100,8 +100,16 @@ export const makePausedRunHolds = (
       )
     })
 
+  const release = (id: ThreadId) =>
+    Effect.suspend(() => {
+      const inbox = inboxes.get(id)
+
+      return inbox ? Effect.asVoid(Queue.end(inbox)) : Effect.void
+    })
+
   return {
     inbox: (id: ThreadId) => inboxes.get(id),
+    release,
     settle,
     drop,
     next,

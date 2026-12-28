@@ -45,60 +45,77 @@ test('identifies the sole blocking quota window of a scheduled pause', () =>
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
-test('recovers one opt-in after restart and resumes the bound run without another user input', () =>
-  run(
-    Effect.gen(function* () {
-      const forced: Array<boolean> = []
+test.each([
+  ['Thread', undefined],
+  ['SideChat', { access: 'ReadOnly' }],
+] as const)(
+  'recovers one opt-in after restart and resumes the bound run without another user input: %s',
+  (kind, sideChat) =>
+    run(
+      Effect.gen(function* () {
+        const forced: Array<boolean> = []
 
-      const { start, seed, detail, events, request, provider, reader } = yield* fixture((force) =>
-        Effect.sync(() => {
-          forced.push(force === true)
+        const { start, seed, detail, events, request, provider, reader } = yield* fixture(
+          (force) =>
+            Effect.sync(() => {
+              forced.push(force === true)
 
-          return force ? refreshed : limited
-        }),
-      )
+              return force ? refreshed : limited
+            }),
+          undefined,
+          undefined,
+          kind,
+        )
 
-      yield* seed
+        yield* seed
 
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const execution = yield* start
+        expect((yield* detail).sideChat).toEqual(sideChat)
 
-          expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const execution = yield* start
 
-          const before = yield* reader.revision(request.id)
+            expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
 
-          yield* execution.setQuotaResume(request)
+            const before = yield* reader.revision(request.id)
 
-          expect(yield* reader.revision(request.id)).not.toEqual(before)
+            yield* execution.setQuotaResume(request)
 
-          expect(yield* execution.setQuotaResume(request).pipe(Effect.flip)).toMatchObject({
-            reason: 'InvalidInput',
-          })
+            expect(yield* reader.revision(request.id)).not.toEqual(before)
 
-          yield* TestClock.setTime(1999)
+            expect(yield* execution.setQuotaResume(request).pipe(Effect.flip)).toMatchObject({
+              reason: 'InvalidInput',
+            })
 
-          expect(provider.requests).toHaveLength(0)
-        }),
-      )
+            yield* TestClock.setTime(1999)
 
-      expect((yield* detail).quotaResume?.schedule?.resetsAt).toBe(2000)
+            expect(provider.requests).toHaveLength(0)
+          }),
+        )
 
-      yield* TestClock.setTime(2500)
+        expect((yield* detail).quotaResume?.schedule?.resetsAt).toBe(2000)
 
-      yield* start
+        yield* TestClock.setTime(2500)
 
-      const history = yield* TestClock.withLive(
-        pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
-      )
+        yield* start
 
-      expect(forced).toEqual([false, false, true])
-      expect(provider.requests).toHaveLength(1)
-      expect(provider.requestAt(0)).toMatchObject({ runId: 'limited', account: { value: 'work' } })
-      expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(1)
-      expect((yield* detail).quotaResume).toBeUndefined()
-    }).pipe(Effect.provide(TestClock.layer())),
-  ))
+        const history = yield* TestClock.withLive(
+          pollUntil(events, (saved) => saved.at(-1)?._tag === 'RunEnded'),
+        )
+
+        expect(forced).toEqual([false, false, true])
+        expect(provider.requests).toHaveLength(1)
+
+        expect(provider.requestAt(0)).toMatchObject({
+          runId: 'limited',
+          account: { value: 'work' },
+        })
+
+        expect(history.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(1)
+        expect((yield* detail).quotaResume).toBeUndefined()
+      }).pipe(Effect.provide(TestClock.layer())),
+    ),
+)
 
 test('restores an interrupted claim until the bound run commits its first event', () =>
   run(

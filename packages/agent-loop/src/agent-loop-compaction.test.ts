@@ -5,6 +5,7 @@ import { Duration, Effect, Stream } from 'effect'
 
 import {
   assistantText,
+  overflow,
   responseEnded,
   runWithLoop,
   scriptedProvider,
@@ -47,9 +48,6 @@ const nearTheWindow = measuredEnd(900)
 const recall = testTool('recall', { lockMode: 'none', run: () => Effect.succeed('') })
 
 const partialText: ProviderEvent = { _tag: 'TextDelta', text: 'partial' }
-
-const overflow = () =>
-  Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' }))
 
 const answerLong = () => Stream.make(assistantText(longAnswer), measuredEnd(400))
 

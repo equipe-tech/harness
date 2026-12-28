@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Stream } from 'effect'
 
+import { withoutSideChats } from './side-chat-handlers.ts'
 import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import { makeWorkspaceBases } from './workspace-bases.ts'
@@ -9,15 +10,42 @@ import type { WorkspaceReader } from './workspace.ts'
 
 type Reader = Pick<WorkspaceReader['Service'], 'readWorkspace' | 'idle'>
 
+type Publication = { readonly workspace: Workspace; readonly revision: number }
+
 type Delivery = {
-  readonly workspace: Workspace
   readonly ticket: number
-  readonly revision: number
+  readonly complete: Publication
+  readonly withoutSideChats: Publication
+}
+
+type Bases = ReturnType<typeof makeWorkspaceBases>
+
+export type WorkspaceFeed = Pick<Bases, 'acquireBase'> & {
+  readonly watch: Stream.Stream<Workspace, WorkspaceError>
+  readonly fresh: Stream.Stream<Workspace, WorkspaceError>
+}
+
+const publications = (publish: Bases['publish']) => {
+  let last: Workspace | undefined
+  let revision = 0
+
+  return (workspace: Workspace, changed = !Equal.equals(last, workspace)): Publication => {
+    if (changed) {
+      revision++
+    }
+
+    last = workspace
+
+    publish(workspace, changed)
+
+    return { workspace, revision }
+  }
 }
 
 const deliveries = (
   requested: () => number,
-  publish: ReturnType<typeof makeWorkspaceBases>['publish'],
+  complete: Bases,
+  filtered: Bases,
   reader: Reader,
   changes: ThreadChanges,
 ) =>
@@ -26,7 +54,8 @@ const deliveries = (
     let previousSnapshot: Workspace | undefined
     let previousArchiveRevision = 0
     let delivered = 0
-    let revision = 0
+    const publishComplete = publications(complete.publish)
+    const publishFiltered = publications(filtered.publish)
 
     const cached = (snapshot: Workspace, archiveRevision: number, ticket: number) =>
       ticket === delivered &&
@@ -100,17 +129,17 @@ const deliveries = (
 
           const changed = !Equal.equals(previous, sent)
 
-          if (changed) {
-            revision++
-          } else if (ticket === delivered) {
+          if (!changed && ticket === delivered) {
             return
           }
 
-          publish(sent, changed)
-
           delivered = ticket
 
-          return { workspace: sent, ticket, revision }
+          return {
+            ticket,
+            complete: publishComplete(sent, changed),
+            withoutSideChats: publishFiltered(withoutSideChats(sent)),
+          }
         })
       },
       shouldCheck,
@@ -122,37 +151,47 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   changes: ThreadChanges,
 ) {
   let requested = 0
-  const { publish, acquireBase } = makeWorkspaceBases()
-  const shared = yield* deliveries(() => requested, publish, reader, changes)
+  const complete = makeWorkspaceBases()
+  const filtered = makeWorkspaceBases()
+  const shared = yield* deliveries(() => requested, complete, filtered, reader, changes)
 
-  const subscribe = (ticket: number) =>
-    Stream.suspend(() => {
-      let revision = 0
+  const feedOf = (view: 'complete' | 'withoutSideChats', { acquireBase }: Bases): WorkspaceFeed => {
+    const subscribe = (ticket: number) =>
+      Stream.suspend(() => {
+        let revision = 0
 
-      return shared.pipe(
-        Stream.filter((item) => {
-          if ((!item.workspace.preview && item.ticket < ticket) || item.revision === revision) {
-            return false
-          }
+        return shared.pipe(
+          Stream.filter((item) => {
+            const { workspace, revision: next } = item[view]
 
-          revision = item.revision
+            if ((!workspace.preview && item.ticket < ticket) || next === revision) {
+              return false
+            }
 
-          return true
-        }),
-        Stream.map(({ workspace }) => workspace),
-      )
-    })
+            revision = next
+
+            return true
+          }),
+          Stream.map((item) => item[view].workspace),
+        )
+      })
+
+    return {
+      acquireBase,
+      watch: subscribe(0),
+      fresh: Stream.suspend(() => {
+        const ticket = ++requested
+
+        changes.publishWorkspace('Resume')
+
+        return subscribe(ticket)
+      }),
+    }
+  }
 
   return {
-    acquireBase,
-    watch: subscribe(0),
-    fresh: Stream.suspend(() => {
-      const ticket = ++requested
-
-      changes.publishWorkspace('Resume')
-
-      return subscribe(ticket)
-    }),
+    ...feedOf('complete', complete),
+    withoutSideChats: feedOf('withoutSideChats', filtered),
   }
 })
 

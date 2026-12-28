@@ -30,7 +30,9 @@ export const resolveModelSettings = (selection: ThreadSettings) =>
 export const resolveStoredModelSettings = (selection: ThreadSettings) =>
   Effect.flatMap(ModelProvider, ({ models }) => selectModelSettings(models, selection))
 
-export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun') {}
+export class ThreadSettingsOpenRun extends Data.TaggedError('ThreadSettingsOpenRun')<{
+  readonly threadId: ThreadId
+}> {}
 
 class InvalidAccountSelection extends Data.TaggedError('InvalidAccountSelection')<{
   readonly account: string
@@ -134,11 +136,11 @@ export const storedThreadSettings = (sql: SqlClient.SqlClient) => {
 
   const ensureEditable = Effect.fnUntraced(function* (id: ThreadId) {
     if ((yield* sql`SELECT 1 FROM thread_starts WHERE id = ${id}`).length > 0) {
-      return yield* new ThreadSettingsOpenRun()
+      return yield* new ThreadSettingsOpenRun({ threadId: id })
     }
 
     if ((yield* readRun(id)).runId !== undefined) {
-      return yield* new ThreadSettingsOpenRun()
+      return yield* new ThreadSettingsOpenRun({ threadId: id })
     }
   })
 

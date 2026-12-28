@@ -4,6 +4,7 @@ import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
 import { legacyQuestion, replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
+import type { SideChat } from '@harness/contracts/side-chat'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 import type { RunFailure, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
@@ -322,5 +323,6 @@ export type PreviewCase = Pick<ThreadSummary, 'title' | 'status'> & {
   readonly events: ReadonlyArray<ThreadEvent>
   readonly detail?: Partial<ThreadDetail>
   readonly coordinator?: string
+  readonly sideChat?: SideChat
   readonly project?: string
 }

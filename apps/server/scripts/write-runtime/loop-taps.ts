@@ -94,7 +94,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/run-request.ts': {
-    hash: '1c2800d62ccf307bec7d1930cb8e18640fd7272c367a1dca2c82a70f424d84dc',
+    hash: 'de96d1194f299d7c83bb194c65cbab8d06e8ef3ab29b72aa4cbd3ecc172a3a2e',
     edits: [
       [
         'const opening = withAcceptedInput(history, input, runId)',
@@ -105,8 +105,8 @@ export const loopTaps = {
         "const current = hp.project(trace, 'current', () => modelContext(planned))",
       ],
       [
-        'const compaction = Option.flatMap(model,',
-        'const compaction = hp.compaction(trace, () => Option.flatMap(model,',
+        'const compactions = planCompactions(',
+        'const compactions = hp.compaction(trace, () => planCompactions(',
       ],
       [
         '    )\n\n    if (overflow && !overflow.hadMemory',
@@ -117,10 +117,9 @@ export const loopTaps = {
         ": ((source) => hp.project(trace, 'refresh', () => modelContext(source)))(appendHistory(compacted, loaded))",
       ],
       [
-        'const messages = contextMessages(',
-        "const messages = hp.project(trace, 'messages', () => contextMessages(",
+        'const { messages, guided } = requestMessages(model, compacted, context, inheritance, parent)',
+        "const { messages, guided } = hp.project(trace, 'messages', () => requestMessages(model, compacted, context, inheritance, parent))",
       ],
-      ['    )\n\n    const { preferredAccount:', '    ))\n\n    const { preferredAccount:'],
       [
         'return { request, refresh,',
         'trace.responseId = request.responseId\n    trace.end = performance.now()\n    return { request, refresh,',
@@ -128,7 +127,7 @@ export const loopTaps = {
     ],
   },
   'packages/agent-loop/src/history-compaction.ts': {
-    hash: 'e1310d1a7986ece239f28a539e91272cb8aebe4130cb6432fe2d272e12677e23',
+    hash: '98302a1652f201ec35ed5c7d30fcf8a159617440da3b6249b0aa360ba81272aa',
     edits: [
       [
         'measuredContext(measuredEvents)',

@@ -1,6 +1,7 @@
 import { agentInputLabel } from '@harness/agent-loop/event-text'
 import { quotedText } from '@harness/agent-loop/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
+import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { threadNoticesHeader, threadRequestsHeader } from '@harness/contracts/workspace-rpc'
 import type {
@@ -18,6 +19,8 @@ const requestEvents = new Set<ThreadEvent['_tag']>([
 ])
 
 const noticeEvents = new Set<ThreadEvent['_tag']>(['ThreadNoticeQueued', 'ThreadNoticeRead'])
+
+const sideChatEvents = new Set<ThreadEvent['_tag']>(['ParentObserved', 'InheritedHistoryCompacted'])
 
 const withoutNotice = (entry: TimelineEntry): TimelineEntry => {
   if (entry._tag !== 'ThreadNotice') {
@@ -117,21 +120,30 @@ const beforeRequests = translation(
 
 const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
 
-const beforeBoth: Translation = {
-  detail: (thread) => beforeRequests.detail(beforeNotices.detail(thread)),
-  frame: (frame) => beforeRequests.frame(beforeNotices.frame(frame)),
-  shows: (output) => beforeRequests.shows(output) && beforeNotices.shows(output),
+const beforeSideChats: Translation = {
+  detail: (thread) => thread,
+  frame: (frame) => frame,
+  shows: (output) => output._tag !== 'EventAppended' || !sideChatEvents.has(output.event._tag),
 }
+
+const both = (first: Translation, second: Translation): Translation => ({
+  detail: (thread) => second.detail(first.detail(thread)),
+  frame: (frame) => second.frame(first.frame(frame)),
+  shows: (output) => first.shows(output) && second.shows(output),
+})
+
+const translations = [
+  [threadNoticesHeader, beforeNotices],
+  [threadRequestsHeader, beforeRequests],
+  [sideChatsHeader, beforeSideChats],
+] as const
 
 export const olderClient = (
   headers: Readonly<Record<string, string | undefined>>,
-): Translation | undefined => {
-  const requests = headers[threadRequestsHeader] === '1'
-  const notices = headers[threadNoticesHeader] === '1'
-
-  if (requests) {
-    return notices ? undefined : beforeNotices
-  }
-
-  return notices ? beforeRequests : beforeBoth
-}
+): Translation | undefined =>
+  translations
+    .flatMap(([header, translate]) => (headers[header] === '1' ? [] : [translate]))
+    .reduce<Translation | undefined>(
+      (older, next) => (older === undefined ? next : both(older, next)),
+      undefined,
+    )

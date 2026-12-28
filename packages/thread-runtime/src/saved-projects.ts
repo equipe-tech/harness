@@ -63,13 +63,16 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const [start] = yield* sql`
-              SELECT failure FROM thread_starts WHERE json_extract(request, '$.project') = ${path}
+            const [start] = yield* sql<{
+              readonly id: ThreadId
+              readonly failure: string | null
+            }>`
+              SELECT id, failure FROM thread_starts WHERE json_extract(request, '$.project') = ${path}
               ORDER BY failure IS NOT NULL LIMIT 1
             `
 
             if (start?.failure === null) {
-              return yield* new ThreadSettingsOpenRun()
+              return yield* new ThreadSettingsOpenRun({ threadId: start.id })
             }
 
             if (start) {

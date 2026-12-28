@@ -142,6 +142,7 @@ test('warns about every loss, asks again when the impact changes, and leaves the
   const both = {
     revision: 'first-revision',
     workers: 2,
+    sideChats: 3,
     worktree: {
       path: worktreePath,
       state: 'Removable' as const,
@@ -168,8 +169,14 @@ test('warns about every loss, asks again when the impact changes, and leaves the
     .toExist()
     .expect(Locator.text('Ignored files in this worktree are also deleted.'))
     .toExist()
-    .expect(Locator.text("Its messages, runs, and 2 workers go with it. This can't be undone."))
+    .expect(
+      Locator.text(
+        "Its messages, runs, 2 workers, and 3 side chats with their history go with it. This can't be undone.",
+      ),
+    )
     .toExist()
+    .expect(Locator.inside(deletionDialog, Locator.tag('dl')))
+    .toHaveText(/Workers2Side chats3/u)
     .expect(
       Locator.text(
         'Harness removes the worktree with its uncommitted changes and commits that no branch holds.',

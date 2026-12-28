@@ -128,6 +128,9 @@ export const archiveNotice = <M>(h: Html.H<M>, notice: ArchiveNotice | null, und
       ],
     )
 
+export const inheritorOpenRunText =
+  'A thread opened from one of its side chats is running or waiting for you. Stop that thread first.'
+
 export const threadChangeFailureText = (
   reason: WorkspaceError['reason'],
   change: 'archive' | 'delete',
@@ -135,6 +138,8 @@ export const threadChangeFailureText = (
   switch (reason) {
     case 'OpenRun':
       return `Stop the run before you ${change} this thread.`
+    case 'InheritorOpenRun':
+      return inheritorOpenRunText
     case 'DeletionChanged':
       return 'This thread changed. Review it and confirm again.'
     case 'ServerOutdated':

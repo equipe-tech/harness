@@ -364,6 +364,21 @@ A collection of independent threads in one project. Group membership does not ch
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child
 
+**Side chat**:
+A thread that the user opens beside another thread to ask about it while it works. It reads the history of its parent up to a fork point and has its own history, runs and composer. It is not a worker: no agent gives it a task, and its answers do not return to the parent on their own.
+_Avoid_: Fork, subthread, aside
+
+**Parent**:
+The thread that a side chat was opened from. The catalog stores it as the coordinator of the side chat.
+_Avoid_: Main thread, source
+
+**Fork point**:
+The last sequence in the history of the parent that a side chat inherits. It never changes.
+_Avoid_: Snapshot, cutoff
+
+**Inherited context**:
+The part of a model request that Harness projects from the history of the parent through the fork point. No event of the parent is copied.
+
 **Worker role**:
 What a worker may do and how it should work, chosen by the `name` of a `delegate` call. `worker`, the default, has the work tools of an ordinary worker. `readonly` can only read, search, find files, and recall. Any other name is an agent definition. A worker keeps the role of its first task.
 _Avoid_: Agent type, persona, profile

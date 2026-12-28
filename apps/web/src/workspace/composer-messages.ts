@@ -37,7 +37,7 @@ export const composerMessages = {
   UploadedImage: { id: ThreadId, key: ImageKey, attachment: InputAttachment },
   FailedImage: { id: ThreadId, key: ImageKey, reason: WorkspaceError.fields.reason },
   RemovedImage: { id: ThreadId, key: ImageKey },
-  DraggedFilesIn: {},
+  DraggedFilesIn: { id: ThreadId },
   DraggedFilesOut: {},
   EnteredDraft: { id: ThreadId, newInputId: InputId, shown: Schema.NullOr(ShownRow) },
   SubmittedDraft: { id: ThreadId, newInputId: InputId },

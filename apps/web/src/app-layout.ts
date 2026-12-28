@@ -1,4 +1,8 @@
+import { Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
+
 import { AppDef } from './app-definition.ts'
+import { PanelOpener } from './workspace/components/WorkerBadges.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
 import {
   cancelledRailResize,
@@ -10,7 +14,8 @@ import {
 import { ownsDrag } from './workspace/width-drag.ts'
 import {
   cancelledResize,
-  closedPanel,
+  dismissedPanel,
+  focusedSideChat,
   movedResize,
   nudgedWidth,
   startedResize,
@@ -45,14 +50,19 @@ const toggledPanelSize = AppDef.update('ToggledWorkerPanelSize', ($) => {
 
 const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
-  const next = { ...closedPanel(panel), tray: panel.tray }
+  const next = dismissedPanel(panel)
 
   const closed = $.evolve({
     workerPanel: next,
     pullRequests: (pullRequests) => ({ ...pullRequests, menu: null }),
   })
 
-  return panel.resize === null ? closed : closed.run(savedPanelWidth(next))
+  return closed.run(
+    ...(panel.resize === null ? [] : [savedPanelWidth(next)]),
+    ...(focusedSideChat(panel) === null
+      ? []
+      : [HtmlCommand.focus(PanelOpener, () => Component.noop)]),
+  )
 })
 
 export const shellLayoutUpdates = {

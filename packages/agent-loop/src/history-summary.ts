@@ -227,8 +227,6 @@ const eventExcerpt = (event: ThreadEvent, sources: Sources): ReadonlyArray<Summa
         : []
     case 'ToolCallFinished':
       return toolExcerpts(event, sources)
-    case 'InstructionsLoaded':
-      return []
     case 'ThreadNoticeRead':
       return [
         { category: 'RunNote', notice: true, source, text: noticeExcerpt(event, noticeLimit) },
@@ -245,6 +243,8 @@ type HeldAnswers = {
   readonly heldBy?: RunId
   readonly releasedFrom?: RunId
 }
+
+const unsummarized = new Set<ThreadEvent['_tag']>(['InstructionsLoaded', 'ParentObserved'])
 
 const eventExcerpts = (
   events: ReadonlyArray<ThreadEvent>,
@@ -274,7 +274,7 @@ const eventExcerpts = (
 
       return sequence >= from && sequence < until
     })
-    .flatMap((event) => eventExcerpt(event, sources))
+    .flatMap((event) => (unsummarized.has(event._tag) ? [] : eventExcerpt(event, sources)))
     .flatMap((excerpt) => {
       const text =
         excerpt.category === 'File' || excerpt.category === 'Request'
@@ -367,6 +367,7 @@ const renderSummary = (
   { excerpts, dropped }: StoredExcerpts,
   budget: number,
   preferred: ReadonlyMap<SummaryExcerpt, SummaryExcerpt>,
+  thread: string | undefined,
 ) => {
   const firstRequest = excerpts.find(({ category }) => category === 'Request')
 
@@ -390,7 +391,7 @@ const renderSummary = (
 
   const selected = new Set<SummaryExcerpt>()
   const shown = new Set<Section>()
-  let used = baseCost(dropped + excerpts.length)
+  let used = baseCost(dropped + excerpts.length, thread)
 
   const costOf = (excerpt: SummaryExcerpt) => {
     const section = sectionOf(excerpt)
@@ -427,6 +428,7 @@ const renderSummary = (
       .filter((excerpt) => selected.has(excerpt))
       .map((excerpt) => preferred.get(excerpt) ?? excerpt),
     dropped + excerpts.length - selected.size,
+    thread,
   )
 }
 
@@ -437,6 +439,7 @@ export const compileSummary = ({
   stored,
   budget,
   fileOperations,
+  thread,
   ...answers
 }: HeldAnswers & {
   readonly events: ReadonlyArray<ThreadEvent>
@@ -445,6 +448,7 @@ export const compileSummary = ({
   readonly stored: StoredExcerpts
   readonly budget: number
   readonly fileOperations: FileOperations
+  readonly thread?: string
 }) => {
   const {
     added,
@@ -457,7 +461,7 @@ export const compileSummary = ({
   if (groups.length) {
     const all = [...stored.excerpts, ...added]
     const first = all.find((excerpt) => excerpt.category === 'Request')
-    const room = budget - baseCost(stored.dropped + all.length) - headingCost('Request')
+    const room = budget - baseCost(stored.dropped + all.length, thread) - headingCost('Request')
     const reserved = first && lineCost(first) <= room ? first : undefined
 
     if (reserved) {
@@ -481,5 +485,5 @@ export const compileSummary = ({
 
   const merged = mergeExcerpts(stored, added, preferred)
 
-  return { ...merged, summary: renderSummary(merged, budget, preferred) }
+  return { ...merged, summary: renderSummary(merged, budget, preferred, thread) }
 }

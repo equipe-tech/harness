@@ -23,12 +23,13 @@ import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
+import { unsentSide } from './workspace/side-start.ts'
 import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
 import { listsSkills } from './workspace/skill-mentions.ts'
 import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
-import { activeCoordinator } from './workspace/thread-summary.ts'
-import { shownWorker } from './workspace/worker-panel.ts'
+import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summary.ts'
+import { focusedSideChat, shownSideChat, shownWorker } from './workspace/worker-panel.ts'
 
 export const listedThread = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -56,6 +57,17 @@ export const defaultThread = (workspace: Workspace, changes: AppModel['threadCha
     (thread) => activeCoordinator(thread) && !deletingThread(changes, thread.id),
   )?.id
 
+const hostThread = (
+  workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
+  id: ThreadId | null,
+) => {
+  const thread = listedThread(workspace, id)
+
+  return thread && isSideChat(thread)
+    ? listedThread(workspace, thread.coordinator ?? null)?.id
+    : thread?.id
+}
+
 export const selectedId = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   { selected, created, threadChanges }: Pick<AppModel, 'selected' | 'created' | 'threadChanges'>,
@@ -67,16 +79,16 @@ export const selectedId = (
 
   const deleted = threadChanges.filter((change) => change.edit._tag === 'Delete' && !change.sending)
 
-  if (
-    selected !== null &&
-    !deletingThread(deleted, selected) &&
-    (selected === created || threadListed(workspace, selected))
-  ) {
-    return selected
+  if (selected !== null && !deletingThread(deleted, selected)) {
+    const shown = selected === created ? selected : hostThread(workspace, selected)
+
+    if (shown !== undefined) {
+      return shown
+    }
   }
 
   return (
-    (!deletingThread(deleted, initial) ? listedThread(workspace, initial)?.id : undefined) ??
+    (!deletingThread(deleted, initial) ? hostThread(workspace, initial) : undefined) ??
     defaultThread(workspace.value, deleted)
   )
 }
@@ -182,9 +194,32 @@ export const workspaceQueries = {
       const coordinator = selectedId(workspace, model, props.selected)
       const worker = workspace.value.threads.find((thread) => thread.id === id)
 
-      return worker?.coordinator !== undefined && worker.coordinator === coordinator
+      return worker !== undefined && isWorker(worker) && worker.coordinator === coordinator
         ? { id, preview: workspace.value.preview }
         : undefined
+    },
+  },
+  sideChat: {
+    query: GetThread,
+    dropPrevious: true as const,
+    restore: false as const,
+    args: ({ model, props, queries: { workspace } }: Selection) => {
+      const shown = shownSideChat(model.workerPanel)
+
+      if (
+        shown === null ||
+        !AsyncResult.isSuccess(workspace) ||
+        selectedId(workspace, model, props.selected) !== shown.parent
+      ) {
+        return undefined
+      }
+
+      const row = listedThread(workspace, shown.id)
+
+      const live =
+        row === undefined ? model.drafts[shown.id]?.side?.started === true : isSideChat(row)
+
+      return live ? { id: shown.id, preview: workspace.value.preview } : undefined
     },
   },
   pullRequestDetail: {
@@ -255,12 +290,23 @@ const previewArgs = (scope: AppScope) => {
   return keys.length > 0 ? { keys } : undefined
 }
 
-const threadSkillList = (
-  model: Pick<AppModel, 'drafts' | 'preferences'>,
+const typedDraft = (
+  { drafts, workerPanel }: Pick<AppModel, 'drafts' | 'workerPanel'>,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
 ) => {
-  const id = shownThread(thread)
-  const draft = id === null ? undefined : model.drafts[id]
+  const chat = focusedSideChat(workerPanel)
+  const typed = chat?.id ?? shownThread(thread)
+  const draft = typed === null ? undefined : drafts[typed]
+  const id = unsentSide(draft?.side ?? null)?.parent ?? typed
+
+  return { id, draft }
+}
+
+const threadSkillList = (
+  model: Pick<AppModel, 'drafts' | 'preferences' | 'workerPanel'>,
+  thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
+) => {
+  const { id, draft } = typedDraft(model, thread)
 
   return id !== null &&
     draft !== undefined &&
@@ -270,11 +316,10 @@ const threadSkillList = (
 }
 
 const threadFileSearch = (
-  model: Pick<AppModel, 'drafts'>,
+  model: Pick<AppModel, 'drafts' | 'workerPanel'>,
   thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>,
 ) => {
-  const id = shownThread(thread)
-  const draft = id === null ? undefined : model.drafts[id]
+  const { id, draft } = typedDraft(model, thread)
   const query = draft && fileQuery(draft)
 
   return id === null || query === undefined

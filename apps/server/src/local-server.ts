@@ -62,6 +62,7 @@ import { watchServerVitals } from './server-vitals.ts'
 import { serveWorkspace } from './server.ts'
 import { serviceStatus } from './service-manager.ts'
 import { awaitServiceStop } from './service-stop.ts'
+import { sideChatsLayer } from './side-chats.ts'
 import { listSkills } from './skills.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
@@ -272,6 +273,10 @@ const serve = Effect.fnUntraced(function* (
     ]),
   )
 
+  const sideChats = sideChatsLayer(database, authority, providers).pipe(
+    Layer.provide([catalog, Layer.succeed(TraceRetention, trace)]),
+  )
+
   const folders = localProjectFolders(models, accountsAt).pipe(
     Layer.provide([catalog, BunServices.layer]),
   )
@@ -336,6 +341,7 @@ const serve = Effect.fnUntraced(function* (
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
     ),
     deletion,
+    sideChats,
     organization: Layer.succeed(ThreadOrganization, Context.get(runtime, ThreadOrganization)),
     accounts: ProviderAccounts.fromControls(provider.accountControls ?? [], invalidate),
     github: GitHubConnection.layer.pipe(Layer.provide(BunServices.layer)),

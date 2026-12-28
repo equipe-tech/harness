@@ -41,7 +41,14 @@ export const runStopText = ({ cause, reason }: RunStopped) =>
 
 type StoppedThread = Pick<
   ThreadDetail,
-  'status' | 'stopSequence' | 'failure' | 'timeline' | 'quotaResume' | 'archivedAt' | 'coordinator'
+  | 'status'
+  | 'stopSequence'
+  | 'failure'
+  | 'timeline'
+  | 'quotaResume'
+  | 'archivedAt'
+  | 'coordinator'
+  | 'sideChat'
 >
 
 const latestStop = Function.memoize((timeline: ThreadDetail['timeline']) => ({

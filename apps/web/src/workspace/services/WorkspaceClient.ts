@@ -2,13 +2,8 @@ import type { CloneProgress, CloneRepository } from '@harness/contracts/github-r
 import type { ThreadId } from '@harness/contracts/ids'
 import type { CreateProject, ProjectCreation } from '@harness/contracts/project-creation'
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
+import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
-  threadFailureReadHeader,
-  threadMetadataHeader,
-  threadPartsHeader,
-  threadPatchHeader,
-  threadNoticesHeader,
-  threadRequestsHeader,
   Workspace,
   WorkspaceError,
   WorkspaceLiveRpc,
@@ -37,6 +32,7 @@ import {
   watchedSnapshot,
 } from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
+import { threadWatchHeaders } from './thread-headers.ts'
 import { disconnectCause, workspaceRecovered } from './workspace-recovery.ts'
 import type { WorkspaceOutage } from './workspace-recovery.ts'
 
@@ -133,7 +129,11 @@ const observeWorkspace = (open: OpenWatch) => {
     })
 
   return open((client, headers) => {
-    const base = Headers.set(Headers.fromInput(headers), workspaceSyncHeader, '1')
+    const base = Headers.setAll(Headers.fromInput(headers), {
+      [workspaceSyncHeader]: '1',
+      [sideChatsHeader]: '1',
+    })
+
     const cursor = held?.cursor
 
     resuming = cursor?.checkpoint !== undefined && globalThis.crypto?.subtle !== undefined
@@ -342,14 +342,7 @@ const threadSnapshots = (
           { id },
           {
             streamBufferSize: 0,
-            headers: Headers.setAll(Headers.fromInput(headers), {
-              [threadMetadataHeader]: '1',
-              [threadFailureReadHeader]: '1',
-              [threadPatchHeader]: '1',
-              [threadPartsHeader]: '1',
-              [threadRequestsHeader]: '1',
-              [threadNoticesHeader]: '1',
-            }),
+            headers: Headers.setAll(Headers.fromInput(headers), threadWatchHeaders),
           },
         ),
       ),

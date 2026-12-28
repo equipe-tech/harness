@@ -99,13 +99,13 @@ type Source = {
   readonly exits: ReadonlyMap<number, ExitRecord>
   readonly waits: ReadonlyArray<SavedWait>
   readonly events: ReadonlyArray<ThreadEvent>
-  readonly coordinator: boolean
+  readonly resumable: boolean
   readonly continues: boolean
 }
 
 type Reported = { readonly runId: RunId; readonly reports: Reports }
 
-const exitBatch = ({ id, commands, exits, events, coordinator }: Source) => {
+const exitBatch = ({ id, commands, exits, events, resumable }: Source) => {
   const { completed, saved } = completionHistory(events)
   const open = openCommandSessions(events)
   const batch: Array<ThreadEventData> = []
@@ -120,7 +120,7 @@ const exitBatch = ({ id, commands, exits, events, coordinator }: Source) => {
       batch.push(closed)
     }
 
-    if (!coordinator || !commands.pending(id, key)) {
+    if (!resumable || !commands.pending(id, key)) {
       continue
     }
 

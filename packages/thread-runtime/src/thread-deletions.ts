@@ -1,4 +1,5 @@
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
+import { eventWriter } from '@harness/agent-loop/event-writer'
 import type { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorktreeLoss } from '@harness/contracts/workspace-rpc'
@@ -6,10 +7,16 @@ import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import type { InheritanceSummary } from './inheritance-summary.ts'
+import { directInheritors, unsummarizedInheritors } from './side-chats.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 
 export class ThreadDeletionChanged extends Data.TaggedError('ThreadDeletionChanged') {}
+
+class ThreadInheritorChanged extends Data.TaggedError('ThreadInheritorChanged') {}
+
+class ThreadInheritorOpenRun extends Data.TaggedError('ThreadInheritorOpenRun') {}
 
 const SavedDiscard = Schema.Struct({
   path: Schema.NonEmptyString,
@@ -28,7 +35,41 @@ export const storedThreadDeletions = (
   sql: SqlClient.SqlClient,
   purge: ToolOutputSpill['Service']['purge'],
 ) => {
-  const { ensureEditable, hasEvents } = storedThreadSettings(sql)
+  const { ensureEditable, hasEvents, readRun } = storedThreadSettings(sql)
+  const inheritors = directInheritors(sql)
+  const unsummarized = unsummarizedInheritors(sql)
+  const write = eventWriter(sql)
+
+  const ensureInheritorsIdle = Effect.fnUntraced(function* (id: ThreadId) {
+    for (const reader of yield* inheritors(id)) {
+      const { runId, failure } = yield* readRun(reader.id)
+
+      if (runId !== undefined && failure === undefined) {
+        return yield* new ThreadInheritorOpenRun()
+      }
+    }
+  })
+
+  const replaceInherited = Effect.fnUntraced(function* (
+    id: ThreadId,
+    summaries: ReadonlyArray<InheritanceSummary>,
+  ) {
+    yield* ensureInheritorsIdle(id)
+
+    for (const reader of yield* unsummarized(id)) {
+      const summary = summaries.find((entry) => entry.id === reader)
+
+      const [latest] = yield* sql<{ readonly sequence: number }>`
+        SELECT COALESCE(MAX(sequence), 0) AS sequence FROM thread_events WHERE thread_id = ${reader}
+      `
+
+      if (!summary || latest?.sequence !== summary.after) {
+        return yield* new ThreadInheritorChanged()
+      }
+
+      yield* write(reader, summary.event)
+    }
+  })
 
   const pendingDiscards = SqlSchema.findAll({
     Request: Schema.Void,
@@ -54,6 +95,12 @@ export const storedThreadDeletions = (
   })
 
   return {
+    ensureInheritorsIdle: (id: ThreadId) =>
+      ensureInheritorsIdle(id).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === 'ThreadInheritorOpenRun' ? cause : onFindError(cause),
+        ),
+      ),
     snapshot: (id: ThreadId) => snapshot(id).pipe(Effect.mapError(onFindError)),
     failedStart: (id: ThreadId) =>
       sql`SELECT 1 FROM thread_starts WHERE id = ${id} AND failure IS NOT NULL`.pipe(
@@ -64,6 +111,7 @@ export const storedThreadDeletions = (
       id: ThreadId,
       confirmed: ReadonlyArray<typeof Member.Type>,
       discard: PendingDiscard | null,
+      summaries: ReadonlyArray<InheritanceSummary> = [],
     ) =>
       sql
         .withTransaction(
@@ -92,6 +140,8 @@ export const storedThreadDeletions = (
 
             yield* Effect.forEach(removed, ensureEditable, { discard: true })
 
+            yield* replaceInherited(id, summaries)
+
             if (current.some((member) => member.sequence > 0)) {
               yield* sql`DELETE FROM thread_events WHERE thread_id IN ${sql.in(removed)}`
             }
@@ -116,7 +166,10 @@ export const storedThreadDeletions = (
         )
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === 'ThreadSettingsOpenRun' || cause._tag === 'ThreadDeletionChanged'
+            cause._tag === 'ThreadSettingsOpenRun' ||
+            cause._tag === 'ThreadInheritorOpenRun' ||
+            cause._tag === 'ThreadInheritorChanged' ||
+            cause._tag === 'ThreadDeletionChanged'
               ? cause
               : onUpdateError(cause),
           ),

@@ -329,7 +329,7 @@ test('a burst of inputs and replies shares a busy command queue and finishes eve
                 index % 2 === 0
                   ? execution.submit(request)
                   : execution
-                      .submitReply(request, Effect.void)
+                      .submitReply(request, () => Effect.void)
                       .pipe(Effect.map(({ inputId }) => inputId))
 
               return send.pipe(

@@ -6,6 +6,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import {
+  isWorker,
   makeThreadRuntime,
   runtimeConfiguration,
   threadCatalogLayer,
@@ -31,6 +32,7 @@ import type { Scope } from 'effect'
 import { agentDefinitionsLayer } from './agent-definitions.ts'
 import { makeCheckoutAccess } from './checkout-access.ts'
 import type { CheckoutAccess } from './checkout-access.ts'
+import { makeInheritanceSummaries } from './inheritance-summaries.ts'
 import { makeRemoteCommands, remoteReach } from './remote-commands.ts'
 import type { RemoteCommands } from './remote-commands.ts'
 import { makeTaskWorktrees } from './task-worktrees.ts'
@@ -154,7 +156,7 @@ export const makeThreadEnvironment = <E>(
 
         const settings = runtimeConfiguration({ ...thread, ...selection })
 
-        const services = thread.coordinator === null ? coordinator : worker
+        const services = isWorker(thread) ? worker : coordinator
 
         const built = yield* build(thread.cwd, settings).pipe(
           Effect.provideContext(Context.merge(services, provider)),
@@ -172,6 +174,7 @@ export const makeThreadEnvironment = <E>(
       workingDirectory,
       runtime,
       taskWorktrees,
+      summarizeInheritance: yield* makeInheritanceSummaries(database, tools),
       withIdleCheckout: sessions.withIdleCheckout,
       closeCommandSessions: (ids: ReadonlyArray<ThreadId>) =>
         Effect.forEach(ids, sessions.closeThread, { discard: true }).pipe(

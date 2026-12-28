@@ -2,7 +2,15 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { ArchiveChange } from './components/ThreadArchive.ts'
 
-export const isWorker = (thread: ThreadSummary) => thread.coordinator !== undefined
+type Placed = Pick<ThreadSummary, 'coordinator' | 'sideChat'>
+
+export const hasParent = ({ coordinator }: Pick<ThreadSummary, 'coordinator'>) =>
+  coordinator !== undefined
+
+export const isSideChat = ({ coordinator, sideChat }: Placed) =>
+  coordinator !== undefined && sideChat !== undefined
+
+export const isWorker = (thread: Placed) => hasParent(thread) && !isSideChat(thread)
 
 export const isArchived = (thread: ThreadSummary, change?: ArchiveChange) =>
   change?.target ? change.target === 'Archived' : thread.archivedAt !== undefined
@@ -12,6 +20,9 @@ export const isRunning = ({ status, waitingFor }: ThreadSummary) =>
 
 export const hasOpenRun = (thread: ThreadSummary) =>
   isRunning(thread) || thread.status === 'Waiting'
+
+export const keepsRunOpen = (thread: ThreadSummary) =>
+  hasOpenRun(thread) || (thread.alert?.kind === 'Failed' && thread.alert.paused)
 
 export const waitText = ({ waitingFor }: Pick<ThreadSummary, 'waitingFor'>) => {
   if (waitingFor === undefined) {
@@ -27,7 +38,7 @@ export const isLifecycleHidden = ({ lifecycle }: ThreadSummary) =>
   lifecycle?.state === 'Completed' || lifecycle?.state === 'Snoozed'
 
 export const activeCoordinator = (thread: ThreadSummary, change?: ArchiveChange) =>
-  !isWorker(thread) && !isArchived(thread, change) && !isLifecycleHidden(thread)
+  !hasParent(thread) && !isArchived(thread, change) && !isLifecycleHidden(thread)
 
 export const archiveState = (
   thread: ThreadSummary,

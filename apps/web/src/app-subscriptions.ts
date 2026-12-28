@@ -5,6 +5,7 @@ import { HtmlSubscription } from 'effect/ui/html'
 
 import { attentionSubscription } from './app-attention.ts'
 import { commandSubscription } from './app-background.ts'
+import { chatThread, sideParent } from './app-chat-thread.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
@@ -17,6 +18,7 @@ import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import { composerThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
+import { sideChatSubscriptions } from './app-side-chat-subscriptions.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -27,11 +29,13 @@ import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { systemDark } from './settings/window-appearance.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { coversThread } from './workspace/inbox.ts'
 import { attentionShortcuts } from './workspace/inbox.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
+import { repeatedClicks } from './workspace/repeated-click.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
-import { overlaidPanelQuery } from './workspace/worker-panel.ts'
+import { focusedSideChat, overlaidPanelQuery } from './workspace/worker-panel.ts'
 
 const storageKeys = ({ preferencesSaved }: AppModel) =>
   Stream.suspend(() =>
@@ -56,8 +60,11 @@ const commandThread = ({ model, props, queries }: AppScope) => {
 }
 
 const escapeShortcut = ({ model, props, queries }: AppScope) => {
-  const state = { ...model, selected: selectedId(queries.workspace, model, props.selected) ?? null }
-  const message = escapeMessage(state, composerThread(queries.workspace, queries.thread, state))
+  const side = focusedSideChat(model.workerPanel)
+  const selected = side?.id ?? selectedId(queries.workspace, model, props.selected) ?? null
+  const state = { ...model, selected }
+  const thread = side ? chatThread({ model, queries }, side.id) : queries.thread
+  const message = escapeMessage(state, composerThread(queries.workspace, thread, state))
 
   return message === undefined
     ? []
@@ -77,6 +84,16 @@ const stepsThreads = ({ model, props, queries }: AppScope) =>
     ...model,
     selected: selectedId(queries.workspace, model, props.selected) ?? null,
   }) === null
+
+const remembersSideChat = ({ model, queries }: Pick<AppScope, 'model' | 'queries'>) => {
+  const { sideChat } = model.workerPanel
+
+  return (
+    sideChat !== null &&
+    !coversThread(model) &&
+    sideParent({ model, queries }, sideChat.id) === sideChat.parent
+  )
+}
 
 export const appSubscriptions = AppDef.subscriptions(({ model, props, queries }) => [
   AsyncResult.isSuccess(queries.workspace) &&
@@ -113,8 +130,12 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   attentionSubscription({ model, props, queries }),
   staleSelectionMenu({ model, props, queries }),
   draftSaveSubscription(model),
+  repeatedClicks,
   draftConnectionSubscription(model, queries),
   draftEchoSubscription(model, queries.thread),
+  draftConnectionSubscription(model, { workspace: queries.workspace, thread: queries.sideChat }),
+  draftEchoSubscription(model, queries.sideChat),
+  ...sideChatSubscriptions({ model, props, queries }),
   ...archiveSubscriptions(model, queries.workspace),
   ...threadChangeSubscriptions({ model, props, queries }),
   answeredSubscription(model, queries.thread),
@@ -130,6 +151,9 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
     { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
     ...escapeShortcut({ model, props, queries }),
+    ...(remembersSideChat({ model, queries })
+      ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
+      : []),
     ...(model.archiveNotice !== null && model.settings === null
       ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
       : []),

@@ -31,6 +31,8 @@ import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
+import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
+import { SideChats } from './side-chats.ts'
 import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -102,6 +104,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
         const archive = yield* ThreadArchive
+        const sideChats = yield* SideChats
         const deletion = yield* ThreadDeletion
         const organization = yield* ThreadOrganization
         const accounts = yield* ProviderAccounts
@@ -141,6 +144,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         return {
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
+          ...sideChatHandlers(sideChats, creation.ensureReady),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
@@ -212,9 +216,14 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             Effect.gen(function* () {
               yield* creation.ensureReady(request.id)
 
-              const { inputId, started } = yield* execution.submitReply(
-                request,
-                archive.reopen(request.id),
+              const { inputId, started } = yield* sideChats.send(
+                request.id,
+                execution.submitReply(request, (queued) =>
+                  Effect.andThen(
+                    queued ? Effect.void : archive.reopen(request.id),
+                    sideChats.resume(request.id),
+                  ),
+                ),
               )
 
               if (started) {
@@ -229,7 +238,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             execution.cancel(id, runId).pipe(Effect.tap(changed(id))),
           SetQuotaResume: execution.setQuotaResume,
           ContinueWithModel: (request) =>
-            execution.continueWithModel(request).pipe(Effect.tap(changed(request.id))),
+            sideChats
+              .send(request.id, execution.continueWithModel(request))
+              .pipe(Effect.tap(changed(request.id))),
           CancelThreadInput: ({ id, inputId }) =>
             execution.cancelInput(id, inputId).pipe(Effect.tap(changed(id))),
           GetNewChat: () =>
@@ -348,10 +359,13 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const pullRequests = yield* PullRequests
 
         return {
-          WatchWorkspace: (_, { headers }) =>
-            headers[workspaceSyncHeader] === '1'
-              ? workspaceFrames(workspace, reader.journal, headers[workspaceResumeHeader])
-              : workspace.watch,
+          WatchWorkspace: (_, { headers }) => {
+            const feed = showsSideChats(headers) ? workspace : workspace.withoutSideChats
+
+            return headers[workspaceSyncHeader] === '1'
+              ? workspaceFrames(feed, reader.journal, headers[workspaceResumeHeader])
+              : feed.watch
+          },
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),
           WatchPullRequests: () => pullRequests.legacyBadges,

@@ -39,6 +39,7 @@ import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
 import { ServerStatusReader } from './server-status.ts'
+import { SideChats } from './side-chats.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
@@ -270,6 +271,7 @@ type ServeOptions = {
   readonly archive?: Layer.Layer<ThreadArchive, never, ThreadExecution>
   readonly maintenance?: Layer.Layer<WorkspaceMaintenance, never, ThreadExecution>
   readonly deletion?: Layer.Layer<ThreadDeletion, never, ThreadExecution>
+  readonly sideChats?: Layer.Layer<SideChats, never, ThreadExecution>
   readonly organization?: Layer.Layer<ThreadOrganization>
   readonly accounts?: Layer.Layer<ProviderAccounts>
   readonly github?: Layer.Layer<GitHubConnection>
@@ -293,6 +295,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     archive: choose(options.archive, ThreadArchive.readOnly),
     maintenance: choose(options.maintenance, WorkspaceMaintenance.readOnly),
     deletion: choose(options.deletion, ThreadDeletion.readOnly),
+    sideChats: choose(options.sideChats, SideChats.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, NamingStore.readOnly),
     memory: choose(options.memory, WorkspaceMemory.readOnly),
@@ -369,6 +372,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         creation,
         archive,
         deletion,
+        layers.sideChats,
         layers.organization,
         layers.naming,
         layers.memory,

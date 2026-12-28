@@ -3,7 +3,7 @@ import { sep } from 'node:path'
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { archiveHistory } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Schema } from 'effect'
+import { Data, Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
@@ -17,6 +17,12 @@ export type ArchiveCondition = {
   readonly source?: ThreadId | undefined
   readonly completedRevision?: string | undefined
 }
+
+class ThreadMembersChanged extends Data.TaggedError('ThreadMembersChanged') {}
+
+type ArchiveGuard = ArchiveCondition & { readonly members?: ReadonlyArray<ThreadId> }
+
+const sameMembers = Schema.toEquivalence(Schema.Array(ThreadId))
 
 export const WorktreeRevision = Schema.Struct({
   path: Schema.NonEmptyString,
@@ -88,36 +94,57 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
     `,
   })
 
+  const ensureCondition = Effect.fnUntraced(function* (
+    id: ThreadId,
+    { source, completedRevision }: ArchiveCondition,
+  ) {
+    if (source !== undefined) {
+      yield* authorizeOrganization(sql, source, id)
+    }
+
+    if (completedRevision === undefined) {
+      return
+    }
+
+    const completed = yield* sql`
+      SELECT 1 FROM threads WHERE id = ${id}
+        AND json_extract(lifecycle, '$.state') = 'Completed'
+        AND json_extract(lifecycle, '$.revision') = ${completedRevision}
+    `
+
+    if (completed.length === 0) {
+      return yield* new ThreadDeletionChanged()
+    }
+  })
+
   return {
+    ensureCondition: (id: ThreadId, condition: ArchiveCondition) =>
+      ensureCondition(id, condition).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === 'ThreadDeletionChanged' ? cause : onFindError(cause),
+        ),
+      ),
     withWorkers: (id: ThreadId) => members(id).pipe(Effect.mapError(onFindError)),
     archive: (
       id: ThreadId,
       at: number,
       checkout: string | null = null,
-      { source, completedRevision }: ArchiveCondition = {},
+      { members: expected, ...condition }: ArchiveGuard = {},
     ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
-            if (source !== undefined) {
-              yield* authorizeOrganization(sql, source, id)
-            }
-
-            if (completedRevision !== undefined) {
-              const completed = yield* sql`
-                SELECT 1 FROM threads WHERE id = ${id}
-                  AND json_extract(lifecycle, '$.state') = 'Completed'
-                  AND json_extract(lifecycle, '$.revision') = ${completedRevision}
-              `
-
-              if (completed.length === 0) {
-                return yield* new ThreadDeletionChanged()
-              }
-            }
+            yield* ensureCondition(id, condition)
 
             yield* ensureEditable(id)
 
-            for (const worker of yield* members(id)) {
+            const current = yield* members(id)
+
+            if (expected !== undefined && !sameMembers(current, expected)) {
+              return yield* new ThreadMembersChanged()
+            }
+
+            for (const worker of current) {
               if (worker === id) {
                 continue
               }
@@ -129,7 +156,7 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
               }
 
               if (failure === undefined) {
-                return yield* new ThreadSettingsOpenRun()
+                return yield* new ThreadSettingsOpenRun({ threadId: worker })
               }
 
               yield* history.endPausedWorker(worker, runId, failure)
@@ -150,7 +177,9 @@ export const storedThreadArchives = (sql: SqlClient.SqlClient) => {
         )
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === 'ThreadSettingsOpenRun' || cause._tag === 'ThreadDeletionChanged'
+            cause._tag === 'ThreadSettingsOpenRun' ||
+            cause._tag === 'ThreadMembersChanged' ||
+            cause._tag === 'ThreadDeletionChanged'
               ? cause
               : onUpdateError(cause),
           ),

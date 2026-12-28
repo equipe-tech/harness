@@ -276,7 +276,8 @@ const makeProvider = Effect.fnUntraced(function* (
 
       const session = yield* launch()
 
-      const reminder = accountReminder(sessions.launches(threadId), request, account)
+      const known = sessions.launches(threadId, request.cacheThread)
+      const reminder = accountReminder(known, request, account)
 
       const imported = supportsStructuredImport(installed)
         ? yield* importHistory(

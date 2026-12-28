@@ -16,7 +16,11 @@ import type {
 } from '@harness/contracts/workspace-rpc'
 import { workspaceProof } from '@harness/contracts/workspace-sync'
 import type { WorkspaceCheckpoint } from '@harness/contracts/workspace-sync'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import {
+  parentThreads,
+  ThreadCatalog,
+  threadCatalogLayer,
+} from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Function, Layer, Option, Semaphore } from 'effect'
 import type { FileSystem, Scope } from 'effect'
@@ -139,7 +143,7 @@ const makeReader = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient
   const threads = yield* workspaceThreadRows(sql, sources)
-  const meter = savedContextMeter(sql, sources)
+  const meter = savedContextMeter(sql, sources, yield* parentThreads(filename))
   const timeline = Function.memoize(makeTimelineProjection())
   const workers = Function.memoize(projectWorkers)
 

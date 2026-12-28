@@ -13,7 +13,7 @@ import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, readOpenWorkers, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
@@ -469,6 +469,9 @@ export const makeDelegatedTasks = <E>(
           return yield* new WorkspaceError({ reason: 'NotFound' })
         }
 
+        const { coordinator } = found.value
+        const turn = coordinator !== null && isWorker(found.value) ? coordinator : id
+
         yield* Effect.gen(function* () {
           const result = yield* commit
 
@@ -479,7 +482,7 @@ export const makeDelegatedTasks = <E>(
           }
 
           yield* wake
-        }).pipe(Effect.uninterruptible, withCoordinator(found.value.coordinator ?? id))
+        }).pipe(Effect.uninterruptible, withCoordinator(turn))
       })
 
     return {

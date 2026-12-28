@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import { claudeModelFamily, Quota } from '@harness/contracts/provider-quota'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import type { ModelChoice, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -18,6 +18,7 @@ import { pickerAccounts } from '../model-accounts.ts'
 import { modelLabel, modelMenu } from '../model-menu.ts'
 import { chosenModel, ModelSettings, modelSummary, pickedModel } from '../model-settings.ts'
 import { WorkspaceClient, workspaceFailure } from '../services/WorkspaceClient.ts'
+import { PickedSettings } from '../side-chat-messages.ts'
 
 export const SettingsFailure = Schema.Union([
   WorkspaceError.fields.reason,
@@ -144,6 +145,7 @@ export const idleSettingsSave: typeof SettingsSave.Type = { saving: false, failu
 export const ThreadModelMenuEvents = UiSchema.TaggedEnum({
   ChangedSave: SettingsSave.fields,
   RequestedOpen: { open: Schema.Boolean },
+  PickedUnsent: PickedSettings.fields,
 })
 
 const ThreadModelMenuDef = Html.component({
@@ -155,6 +157,7 @@ const ThreadModelMenuDef = Html.component({
     quota: Schema.optionalKey(Quota),
     editable: Schema.Boolean,
     open: Schema.Boolean,
+    unsent: Schema.optionalKey(Schema.Boolean),
     picker: Schema.NullOr(Schema.Array(Schema.String)),
   }),
   model: Schema.Struct({
@@ -175,6 +178,17 @@ const ThreadModelMenuDef = Html.component({
     },
   },
 })
+
+const unsentPick = (
+  { account, ...picks }: ModelSettings,
+  { provider, imageInput }: Pick<ModelChoice, 'provider' | 'imageInput'>,
+) =>
+  ThreadModelMenuEvents.PickedUnsent({
+    ...picks,
+    ...(account && { account }),
+    provider,
+    imageInput: imageInput === true,
+  })
 
 const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }) => {
   const { choices } = $.queries
@@ -203,6 +217,10 @@ const picked = ThreadModelMenuDef.update('PickedModelSettings', ($, { settings }
 
   if (choice === undefined || changed.length === 0) {
     return $.model
+  }
+
+  if ($.props.unsent === true) {
+    return $.evolve({}).emit(unsentPick(next, choice))
   }
 
   const revision = $.model.revision + 1

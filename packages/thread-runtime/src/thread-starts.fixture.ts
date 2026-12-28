@@ -4,8 +4,12 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId } from '@harness/contracts/ids'
 import { Effect, FileSystem, Layer } from 'effect'
+import type { Scope } from 'effect'
 
 import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
+
+export const runScenario = <E>(scenario: Effect.Effect<void, E, Scope.Scope>) =>
+  scenario.pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 
 export const startProject = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

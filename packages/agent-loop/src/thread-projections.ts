@@ -6,12 +6,13 @@ import type {
   ThreadOrigin,
 } from '@harness/contracts/thread-event'
 import type { TurnItem } from '@harness/contracts/turn-item'
-import { Function, HashMap, Option } from 'effect'
+import { HashMap, Option } from 'effect'
 
 import { recoveredCalls } from './call-recovery.ts'
 import { callKey, cellInventory } from './cell-collection.ts'
 import { contextProjection } from './context-prefix.ts'
 import { appendHistory, operationalState } from './history-lineage.ts'
+import { detachMessageBatches, joinedMessages } from './message-batches.ts'
 import { commandDraft } from './operational-state.ts'
 import type { OperationalState } from './operational-state.ts'
 import {
@@ -24,6 +25,8 @@ import { toolProgress } from './tool-history.ts'
 import type { ModelToolResult } from './tool-history.ts'
 
 export { modelContext } from './model-context.ts'
+
+export { requestMessageBatches } from './message-batches.ts'
 
 export { projectAttachmentWithholdings } from './request-attachments.ts'
 
@@ -93,86 +96,11 @@ const collectMessages = ({ summary, held, tail }: ModelContext): ReadonlyArray<M
   return messages
 }
 
-type Messages = ReadonlyArray<ModelMessage>
-
-type MessageBatches = { readonly earlier: Messages; readonly recent: Messages }
-
-const messageBatches = new WeakMap<Messages, MessageBatches>()
-
-export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
-
-const detachMessageBatches = (messages: Messages) => {
-  messageBatches.delete(messages)
-}
-
-const joinedMessages = (earlier: Messages, recent: Messages) => {
-  const messages = earlier.concat(recent)
-
-  messageBatches.set(messages, { earlier, recent })
-
-  return messages
-}
-
 export const contextMessages = contextProjection(
   collectMessages,
   joinedMessages,
   detachMessageBatches,
 )
-
-const insertedNotes = (
-  messages: Messages,
-  notes: ReadonlyMap<number, string>,
-  offset: number,
-): Messages => {
-  const result: Array<ModelMessage> = []
-
-  for (const [index, message] of messages.entries()) {
-    const text = notes.get(index + offset)
-
-    if (text) {
-      result.push({ _tag: 'RunNote', text, memory: true })
-    }
-
-    result.push(message)
-  }
-
-  return result
-}
-
-const rememberedPrefix = Function.memoize((messages: Messages) => {
-  let last: { key: string; result: Messages } | undefined
-
-  return (notes: ReadonlyMap<number, string>) => {
-    const prefix = Array.from(notes).filter(([index]) => index < messages.length)
-
-    if (!prefix.length) {
-      return messages
-    }
-
-    const key = JSON.stringify(prefix)
-
-    if (last?.key !== key) {
-      last = { key, result: insertedNotes(messages, notes, 0) }
-    }
-
-    return last.result
-  }
-})
-
-export const withMemoryNotes = (messages: Messages, notes: ReadonlyMap<number, string>) => {
-  if (!notes.size) {
-    return messages
-  }
-
-  const batches = requestMessageBatches(messages)
-
-  return batches
-    ? joinedMessages(
-        rememberedPrefix(batches.earlier)(notes),
-        insertedNotes(batches.recent, notes, batches.earlier.length),
-      )
-    : insertedNotes(messages, notes, 0)
-}
 
 export const submittedInput = (events: ReadonlyArray<ThreadEvent>, inputId: InputId) => {
   const state = operationalState(events)

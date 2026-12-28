@@ -11,7 +11,7 @@ import type { AppModel } from './app-state.ts'
 import { pickedInboxThread, pickedThread, shownThreadId } from './app-thread-navigation.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
-import { closedPanel } from './workspace/worker-panel.ts'
+import { closedPanel, parentOwned } from './workspace/worker-panel.ts'
 
 const openedInbox = ({ listView }: AppModel) => ({
   arrival: null,
@@ -48,7 +48,11 @@ export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) =
   return target
     ? $.combine(
         ($) => pickedThread($, AppMessage.PickedThread({ id: target.id })),
-        ($) => $.evolve({ arrival: target.status === 'Waiting' ? 'Question' : 'Heading' }),
+        ($) =>
+          $.evolve({
+            arrival: target.status === 'Waiting' ? 'Question' : 'Heading',
+            workerPanel: parentOwned,
+          }),
       )
     : $.evolve({ ...openedInbox($.model), arrival: 'Heading' })
 }

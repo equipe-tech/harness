@@ -8,6 +8,7 @@ import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { pauseNeutralTags, quotaPause } from './quota-pause.ts'
+import { isWorkerRow } from './worker-row.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const ResumeJob = Schema.Struct({
@@ -39,6 +40,7 @@ const scheduledReset = ({ token, resetsAt, windows }: ResumeJob) => ({
 export const resumeDetail = (
   row: {
     readonly coordinator: string | null
+    readonly sideAccess?: string | null
     readonly archivedAt: number | null
     readonly resume: ResumeJob | null
   },
@@ -46,7 +48,7 @@ export const resumeDetail = (
   live: boolean | null,
   enabled: boolean,
 ): Pick<ThreadDetail, 'quotaResume'> => {
-  if (!enabled || live !== false || row.coordinator !== null || row.archivedAt !== null) {
+  if (!enabled || live !== false || isWorkerRow(row) || row.archivedAt !== null) {
     return {}
   }
 
@@ -105,7 +107,8 @@ export const makeQuotaResumeStore = Effect.fnUntraced(function* (database: strin
       const rows = yield* sql`
         INSERT INTO thread_quota_resumes (thread_id, job)
         SELECT id, ${value} FROM threads
-        WHERE id = ${job.id} AND archived_at IS NULL AND coordinator IS NULL AND model = ${job.model}
+        WHERE id = ${job.id} AND archived_at IS NULL AND (coordinator IS NULL OR side_access IS NOT NULL)
+          AND model = ${job.model}
           AND ${paused(job.id, job.stopSequence)}
         ON CONFLICT (thread_id) DO UPDATE SET job = excluded.job
         WHERE json_extract(job, '$.stopSequence') < ${job.stopSequence}

@@ -12,7 +12,7 @@ import { waitText } from '../thread-summary.ts'
 import { CopyButton } from './CopyButton.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
 import { messageTime } from './MessageTime.ts'
-import { threadAnchor } from './ThreadLink.ts'
+import { linkTarget, threadAnchor } from './ThreadLink.ts'
 import type { ThreadLinks } from './ThreadLink.ts'
 import { PromptFold } from './UserMessage.ts'
 
@@ -141,7 +141,7 @@ const threadAction = <M>(
   thread: ThreadId | undefined,
   links: ThreadLinks<M> | undefined,
 ) => {
-  const target = thread === undefined ? undefined : links?.threads[thread]
+  const target = linkTarget(links, thread)
 
   return (
     thread !== undefined &&
@@ -205,7 +205,7 @@ export const agentMessage = <M>(
   const exchange = exchangeOf(entry)
   const { kind, outbound, thread, failure, text } = exchange
   const fold = foldOf(entry)
-  const title = threadTitle(thread === undefined ? undefined : links?.threads[thread], thread)
+  const title = threadTitle(linkTarget(links, thread), thread)
 
   return PromptFold(h, {
     key: `request-${owner}-${fold}`,

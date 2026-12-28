@@ -16,6 +16,7 @@ export const WorktreeLoss = Schema.Literals(['UncommittedChanges', 'UnreachableC
 export const ThreadDeletion = Schema.Struct({
   revision: Schema.NonEmptyString,
   workers: Schema.Natural,
+  sideChats: Schema.optionalKey(Schema.Natural),
   worktree: Schema.NullOr(
     Schema.Struct({
       path: Schema.NonEmptyString,

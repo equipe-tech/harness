@@ -5,13 +5,16 @@ import {
 } from '@harness/contracts/workspace-rpc'
 import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { InheritanceSummary, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Schema } from 'effect'
 
 import { jsonDigest } from './json-digest.ts'
+import { catalogThread } from './project-folders.ts'
 import { TraceRetention } from './server-trace.ts'
+import { ensureNoOpenRun, stopSideChats } from './side-chat-stops.ts'
 import { coordinatorThread, lockedCatalogWrite, withWorkerLocks } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
+import { released } from './thread-stop.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -30,6 +33,8 @@ export class ThreadDeletion extends Context.Service<
     remove: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 }
+
+const inheritorOpenRun = () => new WorkspaceError({ reason: 'InheritorOpenRun' })
 
 const sameDeletion = Schema.toEquivalence(ThreadDeletionImpact)
 
@@ -53,6 +58,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
       const impactOf = (id: ThreadId) =>
         Effect.gen(function* () {
           const members = yield* catalog.deletions.snapshot(id).pipe(Effect.mapError(unavailable))
+          const chats = yield* catalog.sideChats.list(id).pipe(Effect.mapError(unavailable))
+          const isChat = (member: ThreadId) => chats.some((chat) => chat.id === member)
 
           const unplaced =
             members.length === 0 &&
@@ -65,26 +72,89 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
                 members.map((member) => member.id),
               )
 
-          const revision = jsonDigest([id, members, pending])
+          const confirmed = members.map((member) =>
+            isChat(member.id) ? { id: member.id } : member,
+          )
+
+          const revision = jsonDigest([id, confirmed, pending])
 
           const impact: ThreadDeletionImpact = {
             revision,
-            workers: Math.max(0, members.length - 1),
+            workers: Math.max(0, members.length - chats.length - 1),
+            ...(chats.length > 0 && { sideChats: chats.length }),
             worktree,
           }
 
-          return { members, impact, pending }
+          return { members, chats, impact, pending, unplaced }
         })
 
       const impact = (id: ThreadId) => impactOf(id).pipe(Effect.map(({ impact }) => impact))
 
-      const remove = (id: ThreadId, confirmed: ThreadDeletionImpact) =>
-        Effect.gen(function* () {
-          const { members, impact, pending } = yield* impactOf(id)
+      const confirmedImpact = (id: ThreadId, confirmed: ThreadDeletionImpact) =>
+        impactOf(id).pipe(
+          Effect.filterOrFail(
+            ({ impact }) => sameDeletion(impact, confirmed),
+            () => new WorkspaceError({ reason: 'DeletionChanged' }),
+          ),
+        )
 
-          if (!sameDeletion(impact, confirmed)) {
-            return yield* new WorkspaceError({ reason: 'DeletionChanged' })
-          }
+      const ensureInheritorsIdle = (id: ThreadId) =>
+        catalog.deletions
+          .ensureInheritorsIdle(id)
+          .pipe(
+            Effect.mapError(({ _tag }) =>
+              _tag === 'ThreadInheritorOpenRun' ? inheritorOpenRun() : unavailable(),
+            ),
+          )
+
+      const summarize = (reader: ThreadId) =>
+        Effect.flatMap(catalogThread(catalog, reader), (thread) =>
+          execution.summarizeInheritance(reader, thread),
+        )
+
+      const unsummarized = (id: ThreadId) =>
+        catalog.sideChats.unsummarizedInheritors(id).pipe(Effect.mapError(unavailable))
+
+      const prepareRemoval = Effect.fnUntraced(function* (
+        id: ThreadId,
+        confirmed: ThreadDeletionImpact,
+      ) {
+        const { chats, unplaced } = yield* confirmedImpact(id, confirmed)
+
+        if (unplaced) {
+          return []
+        }
+
+        yield* ensureNoOpenRun(catalog, id)
+
+        yield* ensureInheritorsIdle(id)
+
+        if (chats.length > 0) {
+          yield* stopSideChats(catalog, execution, id)
+        }
+
+        const readers = yield* unsummarized(id)
+
+        if (readers.length > 0) {
+          yield* confirmedImpact(id, confirmed)
+
+          yield* ensureNoOpenRun(catalog, id)
+
+          yield* ensureInheritorsIdle(id)
+
+          yield* Effect.forEach(readers, execution.releasePausedRun, { discard: true })
+        }
+
+        return readers
+      })
+
+      const commitRemoval = (
+        id: ThreadId,
+        confirmed: ThreadDeletionImpact,
+        summaries: ReadonlyArray<InheritanceSummary>,
+      ) =>
+        Effect.gen(function* () {
+          const { members, impact, pending } = yield* confirmedImpact(id, confirmed)
 
           const removed = yield* lockedCatalogWrite(
             authority,
@@ -93,9 +163,19 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
               authority,
               id,
               members.map((member) => member.id),
-              catalog.deletions.remove(id, members, pending),
+              catalog.deletions
+                .remove(id, members, pending, summaries)
+                .pipe(Effect.catchTag('ThreadInheritorChanged', () => Effect.succeed(undefined))),
             ),
           ).pipe(Effect.provideService(ThreadCatalog, catalog))
+
+          if (removed === undefined) {
+            return undefined
+          }
+
+          for (const summary of summaries) {
+            execution.changes.publish(summary.id, 'Durable')
+          }
 
           yield* execution.closeCommandSessions(removed)
 
@@ -105,6 +185,40 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
 
           return pending === null ? keptOutcome(impact.worktree) : yield* worktrees.discard(pending)
         }).pipe(worktrees.exclusive)
+
+      const removeOnce = Effect.fnUntraced(function* (
+        id: ThreadId,
+        confirmed: ThreadDeletionImpact,
+      ) {
+        const readers = yield* prepareRemoval(id, confirmed)
+
+        return yield* withWorkerLocks(
+          authority,
+          id,
+          readers,
+          Effect.gen(function* () {
+            const summaries = yield* Effect.forEach(readers, summarize)
+
+            return yield* commitRemoval(
+              id,
+              confirmed,
+              summaries.filter((summary) => summary !== undefined),
+            )
+          }),
+        ).pipe(
+          Effect.catchTag('ThreadLockError', ({ reason }) =>
+            reason === 'Busy' ? Effect.succeed(undefined) : Effect.fail(unavailable()),
+          ),
+        )
+      })
+
+      const remove = (id: ThreadId, confirmed: ThreadDeletionImpact) =>
+        removeOnce(id, confirmed).pipe(
+          Effect.repeat({ ...released, until: (outcome) => outcome !== undefined }),
+          Effect.flatMap((outcome) =>
+            outcome === undefined ? Effect.fail(inheritorOpenRun()) : Effect.succeed(outcome),
+          ),
+        )
 
       return ThreadDeletion.of({ impact, remove })
     }),

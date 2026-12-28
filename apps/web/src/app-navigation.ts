@@ -23,6 +23,7 @@ import { UpdatePill } from './workspace/components/UpdatePill.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
+import { sideStatuses } from './workspace/side-chats.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
 import type { SidebarShelf, SidebarView } from './workspace/sidebar-views.ts'
@@ -165,6 +166,7 @@ export const navigation = (
       lifecycleHold: (id) => lifecycleHold(workspace, state, [id]),
       reconnecting: workspace.value.reconnecting === true,
       previews: AsyncResult.getOrElse(previews, () => []),
+      sideStatuses: sideStatuses(workspace.value.threads),
       selected: sidebarSelected(state, workspace.value.preview),
       noProjects: AsyncResult.isSuccess(projects) && projects.value.projects.length === 0,
     },

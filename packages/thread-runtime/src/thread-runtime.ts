@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop, CommandSessionRecovery } from '@harness/agent-loop/agent-loop'
 import { ModelSettings } from '@harness/agent-loop/model-provider'
+import { ParentThreads } from '@harness/agent-loop/parent-threads'
+import type { Inheritance } from '@harness/agent-loop/parent-threads'
 import {
   serverDatabase,
   threadDatabaseReader,
@@ -14,6 +16,8 @@ import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import { ToolWorkingDirectory } from '@harness/agent-loop/tool-registry'
 import { workerPrompt } from '@harness/agent-loop/worker-role'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { RunId } from '@harness/contracts/ids'
+import type { SideChatAccess } from '@harness/contracts/side-chat'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
 import type { WorkerRole } from '@harness/contracts/worker-role'
 import { closeLostCommandSessions } from '@harness/tools/command-session-closure'
@@ -21,6 +25,7 @@ import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { parentThreads } from './parent-threads.ts'
 import { makeResidentThreads } from './resident-threads.ts'
 import { observeRun } from './run-observation.ts'
 import { attachmentStorage, onDemand, quotaStorage } from './run-storage.ts'
@@ -29,8 +34,10 @@ import type { RuntimeLoop } from './runtime-tools.ts'
 import { storedMemory } from './saved-memory.ts'
 import { storedProjects } from './saved-projects.ts'
 import type { ProjectHasFailedStart, SavedProject } from './saved-projects.ts'
-import { findStoredThread, readStoredThread } from './saved-thread.ts'
+import { findStoredThread, isWorker, readStoredThread } from './saved-thread.ts'
 import type { SavedThread } from './saved-thread.ts'
+import { storedSideChats } from './side-chats.ts'
+import type { SideChats } from './side-chats.ts'
 import { startDate } from './start-date.ts'
 import { storedTaskWorktrees } from './task-worktrees.ts'
 import { storedThreadArchives } from './thread-archives.ts'
@@ -46,6 +53,7 @@ import type { ThreadOrganization } from './thread-organization.ts'
 import { storedThreadPlacement } from './thread-placement.ts'
 import type { StoredThread as PlacedThread } from './thread-placement.ts'
 import { markSavedThreadRead } from './thread-read-sequence.ts'
+import { workerRow } from './thread-relation.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 import { storedThreadStarts } from './thread-starts.ts'
@@ -54,7 +62,7 @@ import { storedWorkspaceSettings } from './workspace-settings.ts'
 
 export type StoredThread = typeof PlacedThread.Type
 
-export { readStoredThread }
+export { isWorker, readStoredThread }
 
 export type { SavedThread }
 
@@ -97,6 +105,7 @@ export class ThreadCatalog extends Context.Service<
     readonly find: (id: ThreadId) => Effect.Effect<Option.Option<SavedThread>, ThreadCatalogError>
     readonly read: (id: ThreadId) => ReturnType<typeof readStoredThread>
     readonly openRunDirectories: Effect.Effect<ReadonlyArray<string>, ThreadCatalogError>
+    readonly openRun: (id: ThreadId) => Effect.Effect<RunId | undefined, ThreadCatalogError>
     readonly ensureSettingsEditable: (
       id: ThreadId,
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
@@ -106,6 +115,7 @@ export class ThreadCatalog extends Context.Service<
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly memory: ReturnType<typeof storedMemory>
     readonly archives: ThreadArchives
+    readonly sideChats: SideChats
     readonly starts: ReturnType<typeof storedThreadStarts>
     readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
@@ -163,6 +173,11 @@ export const readOpenWorkers = (filename: string) =>
       return []
     }
 
+    const marked = yield* sql`
+      SELECT 1 FROM pragma_table_info('threads') WHERE name = 'side_access'
+    `
+
+    const worker = marked.length > 0 ? workerRow(sql) : sql`t.coordinator IS NOT NULL`
     const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
 
     return yield* SqlSchema.findAll({
@@ -170,7 +185,7 @@ export const readOpenWorkers = (filename: string) =>
       Result: OpenWorker,
       execute: () => sql`
         SELECT t.id AS worker, t.coordinator FROM threads t
-        WHERE t.coordinator IS NOT NULL AND ((
+        WHERE ${worker} AND ((
           SELECT ${tag} FROM thread_events
           WHERE thread_id = t.id AND ${lifecycleEvent(sql)} AND ${tag} IN ${sql.in(runLifecycleTags)}
           ORDER BY sequence DESC LIMIT 1
@@ -211,6 +226,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
   const { record, branches } = storedThreadBranches(sql)
   const storage = storedThreadStorage(sql)
   const archives = storedThreadArchives(sql)
+  const sideChats = storedSideChats(sql)
   const deletions = storedThreadDeletions(sql, output.purge)
 
   return ThreadCatalog.of({
@@ -267,6 +283,11 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     find: (id) => lookup(id, find(id).pipe(Effect.mapError(onFindError)), true),
     read: (id) => lookup(id, readStoredThread(filename, id)),
     openRunDirectories: settings.openRunDirectories.pipe(Effect.mapError(onFindError)),
+    openRun: (id) =>
+      settings.readRun(id).pipe(
+        Effect.map(({ runId }) => runId),
+        Effect.mapError(onFindError),
+      ),
     ensureSettingsEditable: (id) =>
       settings.ensureEditable(id).pipe(Effect.mapError(onSettingsError)),
     updateSettings: (id, next) =>
@@ -281,9 +302,18 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
         change(archives.commitRestore(saved, remember, activate)),
     },
     branches,
+    sideChats: {
+      ...sideChats,
+      create: (request) => change(sideChats.create(request), request.id),
+      finish: (id, at) => change(sideChats.finish(id, at), id),
+      reopen: (id) => change(sideChats.reopen(id), id),
+      setAccess: (id, access) => change(sideChats.setAccess(id, access), id),
+      openAsThread: (id) => change(sideChats.openAsThread(id), id),
+    },
     deletions: {
       ...deletions,
-      remove: (id, confirmed, discard) => change(deletions.remove(id, confirmed, discard), id),
+      remove: (id, confirmed, discard, summaries) =>
+        change(deletions.remove(id, confirmed, discard, summaries), id),
     },
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
@@ -318,6 +348,14 @@ export type { ThreadAuthority, ThreadOwner } from './thread-authority.ts'
 
 export type { ArchiveCondition } from './thread-archives.ts'
 
+export { SideChatRefused } from './side-chats.ts'
+
+export { summarizeInheritance } from './inheritance-summary.ts'
+
+export type { InheritanceSummary } from './inheritance-summary.ts'
+
+export { parentThreads }
+
 export { readThreadMemory } from './memory-reader.ts'
 
 export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'
@@ -325,9 +363,14 @@ export { runtimeToolDefinitions, workToolServices } from './runtime-tools.ts'
 export type { RuntimeLoop } from './runtime-tools.ts'
 
 export const runtimeConfiguration = (
-  thread: Omit<typeof ModelSettings.Service, 'preferredAccount' | 'readOnlyTools'> & {
+  thread: Omit<
+    typeof ModelSettings.Service,
+    'preferredAccount' | 'readOnlyTools' | 'inherited' | 'sideChat'
+  > & {
     readonly account?: string | null | undefined
     readonly readOnly?: boolean | undefined
+    readonly inherited?: Inheritance | null | undefined
+    readonly sideChat?: { readonly access: SideChatAccess } | null | undefined
   },
 ): typeof ModelSettings.Service => ({
   model: thread.model,
@@ -336,6 +379,8 @@ export const runtimeConfiguration = (
   systemPrompt: thread.systemPrompt,
   ...(typeof thread.account === 'string' && { preferredAccount: thread.account }),
   ...(thread.readOnly && { readOnlyTools: true }),
+  ...(thread.inherited && { inherited: thread.inherited }),
+  ...(thread.sideChat && { sideChat: thread.sideChat.access }),
 })
 
 export const makeThreadRuntime = Effect.fnUntraced(function* (
@@ -346,6 +391,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
   const attachments = yield* Layer.build(attachmentStorage(filename))
   const quota = yield* Layer.build(quotaStorage(filename))
   const spill = yield* onDemand(ToolOutputSpill, ToolOutputSpill.forDatabase(filename))
+  const parents = yield* parentThreads(filename)
 
   return Effect.fnUntraced(function* (cwd: string, configuration: typeof ModelSettings.Service) {
     const observed = yield* Layer.build(observeRun).pipe(
@@ -358,6 +404,7 @@ export const makeThreadRuntime = Effect.fnUntraced(function* (
 
     const services = Context.mergeAll(observed, quota, attachments).pipe(
       Context.add(ToolOutputSpill, yield* spill),
+      Context.add(ParentThreads, parents),
       Context.add(CommandSessionRecovery, (threadId, open) =>
         Effect.provideContext(closeLostCommandSessions(threadId, open), sessions),
       ),

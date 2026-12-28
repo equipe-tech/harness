@@ -21,6 +21,7 @@ export class WorkspaceError extends Schema.TaggedError<WorkspaceError>()('Worksp
     'WorkerThread',
     'Archived',
     'OpenRun',
+    'InheritorOpenRun',
     'DeletionChanged',
     'ServerOutdated',
   ]),

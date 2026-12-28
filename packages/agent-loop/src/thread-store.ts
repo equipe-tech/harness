@@ -57,6 +57,8 @@ export type { SavedRow }
 
 export { collectLog } from './thread-log.ts'
 
+export { readRunInputs } from './run-input-events.ts'
+
 export { referencesInRun } from './run-references.ts'
 
 export { readSavedLog } from './saved-thread-log.ts'

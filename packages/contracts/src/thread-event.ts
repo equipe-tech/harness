@@ -194,6 +194,18 @@ export const ThreadEventData = Schema.Union([
   }),
   Schema.TaggedStruct('ThreadNoticeQueued', noticeFields),
   Schema.TaggedStruct('ThreadNoticeRead', { runId: RunId, ...noticeFields, sentAt: RecordedAt }),
+  Schema.TaggedStruct('ParentObserved', {
+    runId: RunId,
+    status: Schema.Literals(['Running', 'Waiting', 'Failed', 'Done', 'Idle']),
+    through: Schema.Natural,
+  }),
+  Schema.TaggedStruct('InheritedHistoryCompacted', {
+    runId: RunId,
+    firstKept: ThreadSequence,
+    summary: Schema.String,
+    excerpts: Schema.Array(SummaryExcerpt),
+    dropped: Schema.Natural,
+  }),
   Schema.TaggedStruct('ItemCompleted', { runId: RunId, responseId: ResponseId, item: TurnItem }),
   Schema.TaggedStruct('ResponseEnded', {
     runId: RunId,

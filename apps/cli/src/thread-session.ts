@@ -91,7 +91,7 @@ const makeProgress = (runId: RunId | undefined) => {
 }
 
 const writeQuestion = (
-  detail: Pick<ThreadDetail, 'pendingQuestion' | 'coordinator'> | undefined,
+  detail: Pick<ThreadDetail, 'pendingQuestion' | 'coordinator' | 'sideChat'> | undefined,
   line: TimelineWriter['line'],
 ) => {
   const question = detail?.pendingQuestion
@@ -116,7 +116,7 @@ const writeQuestion = (
     line('Answer every question in one reply.')
   }
 
-  if (detail.coordinator === undefined) {
+  if (detail.coordinator === undefined || detail.sideChat !== undefined) {
     return 'User'
   }
 

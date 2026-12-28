@@ -9,6 +9,7 @@ import type { ModelCapability, ModelSettings } from './model-provider.ts'
 import { coordinationScope } from './run-authority.ts'
 import type { CoordinationScope } from './run-authority.ts'
 import type { Run } from './run-response.ts'
+import { sideChatRefusal } from './side-chat-role.ts'
 import { pendingInterrupt } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { ThreadCoordination } from './thread-coordination.ts'
@@ -16,6 +17,12 @@ import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
 import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+
+type RequestOwner = {
+  readonly threadId: ThreadId
+  readonly runId: RunId
+  readonly events: ReadonlyArray<ThreadEvent>
+}
 
 export const responseTools = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
@@ -27,6 +34,7 @@ export const responseTools = Effect.fnUntraced(function* (
 ) {
   const registry = yield* ToolRegistry
   const directories = yield* ToolWorkingDirectory
+  const refusal = settings.sideChat && sideChatRefusal(settings.sideChat)
 
   const coordination = models
     ? Option.getOrUndefined(yield* Effect.serviceOption(ThreadCoordination))
@@ -36,7 +44,7 @@ export const responseTools = Effect.fnUntraced(function* (
   const work = base.workTools(registry)
 
   const bind = (catalog: typeof base, tools: ToolRegistry['Service']) => {
-    const nested = makeToolPipeline(store, tools, directories, undefined, !models)
+    const nested = makeToolPipeline(store, tools, directories, undefined, !models, refusal)
 
     const pipeline = (
       threadId: ThreadId,
@@ -52,7 +60,7 @@ export const responseTools = Effect.fnUntraced(function* (
         ),
       )
 
-      return makeToolPipeline(store, direct, directories, catalog.directCallError)
+      return makeToolPipeline(store, direct, directories, catalog.directCallError, false, refusal)
     }
 
     return { tools: models ? catalog.coordinator : catalog.worker, pipeline }
@@ -75,10 +83,15 @@ export const responseTools = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId,
     events: ReadonlyArray<ThreadEvent>,
+    parent?: Partial<RequestOwner>,
   ) {
-    const scope = coordinationScope(events, runId)
+    const owner: RequestOwner = { threadId, runId, events, ...parent }
+    const scope = coordinationScope(owner.events, owner.runId)
 
-    return scoped && coordination && scope && (yield* coordination.allowed(threadId, runId))
+    return scoped &&
+      coordination &&
+      scope &&
+      (yield* coordination.allowed(owner.threadId, owner.runId))
       ? scoped[scope]
       : standard
   })

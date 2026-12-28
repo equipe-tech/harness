@@ -15,9 +15,11 @@ import type {
   SubmitThreadInput,
   ThreadOutput,
 } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type {
+  InheritanceSummary,
   RuntimeLoop,
+  SavedThread,
   ThreadAuthority,
   ThreadOwner,
 } from '@harness/thread-runtime/thread-runtime'
@@ -34,11 +36,10 @@ import {
   Queue,
   RcMap,
   Semaphore,
-  Stream,
 } from 'effect'
-import type { Cause } from 'effect'
+import type { Cause, Stream } from 'effect'
 
-import { makeAgentSubmissions, pauseFailedWait, readOnlyDelivery } from './agent-delivery.ts'
+import { makeAgentSubmissions, pauseFailedWait } from './agent-delivery.ts'
 import type { AgentDelivery, NoticeDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
@@ -46,7 +47,7 @@ import { makeExecutionCount } from './execution-count.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
-import { makeRemoteCommands } from './remote-commands.ts'
+import { readOnlyExecution } from './read-only-execution.ts'
 import { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
 import { threadAttachments } from './thread-attachments.ts'
 import {
@@ -75,7 +76,9 @@ import type { automaticThreadTitle } from './thread-naming.ts'
 import { executionObserver, makeThreadOutputs } from './thread-outputs.ts'
 import type { ThreadTail } from './thread-outputs.ts'
 import { threadSettingsUpdate } from './thread-settings-update.ts'
+import { makeThreadStop } from './thread-stop.ts'
 import { clientSubmission, makeSubmission } from './thread-submission.ts'
+import { makeThreadTurns } from './thread-turns.ts'
 import { verifyCheckout } from './thread-watches.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -94,9 +97,10 @@ export class ThreadExecution extends Context.Service<
       ) => Effect.Effect<InputId, WorkspaceError>
       readonly submitReply: (
         request: SubmitThreadInput,
-        reopen: Effect.Effect<void, WorkspaceError>,
+        reopen: Parameters<typeof submitReply>[3],
       ) => ReturnType<typeof submitReply>
       readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
+      readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
       readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
       readonly continueWithModel: (
         request: ContinueWithModel,
@@ -108,36 +112,18 @@ export class ThreadExecution extends Context.Service<
       ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
       readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
       readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
+      readonly summarizeInheritance: (
+        id: ThreadId,
+        thread: Pick<SavedThread, 'inherited'>,
+      ) => Effect.Effect<InheritanceSummary | undefined, WorkspaceError>
+      readonly releasePausedRun: (id: ThreadId) => Effect.Effect<void>
+      readonly inTurn: Effect.Success<typeof makeThreadTurns>
       readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
       readonly activeRuns: Effect.Effect<number>
       readonly working: Stream.Stream<boolean>
     }
 >()('@harness/server/ThreadExecution') {
-  static readonly readOnly = Layer.succeed(ThreadExecution, {
-    changes: makeThreadChanges(),
-    remoteCommands: makeRemoteCommands(),
-    checkout: {
-      use: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-      reserveSwitch: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    },
-    ...readOnlyDelivery,
-    tail: () => undefined,
-    uploadAttachment: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    validateSubmission: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    acceptedInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    submit: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    submitReply: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    cancel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    setQuotaResume: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    continueWithModel: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    cancelInput: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    follow: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    updateSettings: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    closeCommandSessions: () => Effect.void,
-    withIdleCheckout: () => Effect.succeedNone,
-    activeRuns: Effect.succeed(0),
-    working: Stream.make(false),
-  })
+  static readonly readOnly = Layer.succeed(ThreadExecution, readOnlyExecution)
 }
 
 export const threadExecutionLayer = <E>(
@@ -222,8 +208,7 @@ export const threadExecutionLayer = <E>(
           const context = yield* environment.runtime(thread)
           const loop = Context.get(context, AgentLoop)
 
-          const inbox =
-            thread.coordinator === null ? yield* Queue.unbounded<Attempt, Cause.Done>() : undefined
+          const inbox = isWorker(thread) ? undefined : yield* Queue.unbounded<Attempt, Cause.Done>()
 
           if (inbox !== undefined) {
             yield* Effect.addFinalizer(() => pauses.abandon(id, inbox))
@@ -483,6 +468,13 @@ export const threadExecutionLayer = <E>(
             submitReply(database, stored, request, reopen, submitFromClient(request), submissions),
           ),
         cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
+        inTurn: yield* makeThreadTurns,
+        stop: makeThreadStop({
+          catalog,
+          authority,
+          isRunning: (id) => attempts.has(id),
+          cancel: (id, runId) => cancel(tasks.cancel(id, runId)),
+        }),
         setQuotaResume: quotaResumes.set,
         continueWithModel: quotaResumes.continueWith,
         cancelInput: (id, inputId) => cancel(tasks.cancelInput(id, inputId)),
@@ -490,6 +482,8 @@ export const threadExecutionLayer = <E>(
         updateSettings,
         closeCommandSessions: environment.closeCommandSessions,
         releaseTaskWorktrees: environment.taskWorktrees.release,
+        summarizeInheritance: environment.summarizeInheritance,
+        releasePausedRun: pauses.release,
         withIdleCheckout: environment.withIdleCheckout,
         activeRuns,
         working,

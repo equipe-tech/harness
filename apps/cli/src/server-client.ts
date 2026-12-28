@@ -1,4 +1,5 @@
 import { BunSocket } from '@effect/platform-bun'
+import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
   threadNoticesHeader,
   threadRequestsHeader,
@@ -54,7 +55,11 @@ const connect = Effect.gen(function* () {
     Effect.provide(protocol(workspaceUploadPath)),
   )
 
-  const requests = { [threadRequestsHeader]: '1', [threadNoticesHeader]: '1' }
+  const requests = {
+    [threadRequestsHeader]: '1',
+    [threadNoticesHeader]: '1',
+    [sideChatsHeader]: '1',
+  }
 
   const readThread = (request: Parameters<typeof client.GetThread>[0]) =>
     client.GetThread(request, { headers: requests })
@@ -112,6 +117,7 @@ const reasons: Record<WorkspaceError['reason'], string> = {
   WorkerThread: 'A worker thread takes input only from its coordinator.',
   Archived: 'The thread was archived while the message was sent. Send it again.',
   OpenRun: 'The thread has an open run.',
+  InheritorOpenRun: 'A thread opened from one of its side chats is still working.',
   DeletionChanged: 'The thread changed after the deletion was confirmed.',
   ServerOutdated: 'The Harness server is older than this client. Update it and retry.',
 }

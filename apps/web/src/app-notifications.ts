@@ -4,7 +4,7 @@ import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Subscription } from 'effect/ui'
 
-import { viewedCoordinator } from './app-attention.ts'
+import { viewedCoordinator, viewedSideChat } from './app-attention.ts'
 import { AppDef } from './app-definition.ts'
 import { dismissedUpdateToast, openedUpdateToast } from './app-desktop-update.ts'
 import { listedThread } from './app-queries.ts'
@@ -26,7 +26,7 @@ import {
   threadAlerts,
   threadStatuses,
 } from './settings/thread-alerts.ts'
-import { activeCoordinator } from './workspace/thread-summary.ts'
+import { activeCoordinator, isArchived, isSideChat } from './workspace/thread-summary.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Open = AppModel['openAlerts'][number]
@@ -43,13 +43,24 @@ const channelFor = (model: AppModel) => {
   return preferences.systemNotifications ? 'System' : 'Sound'
 }
 
+const viewedChats = (scope: Scope) =>
+  new Set<ThreadId | null>([viewedCoordinator(scope), viewedSideChat(scope)])
+
+const alertable = ({ workspace }: Scope['queries'], model: AppModel, row: ThreadSummary) =>
+  isSideChat(row)
+    ? !isArchived(row, model.archives[row.id]) &&
+      listedThread(workspace, row.coordinator ?? null) !== undefined
+    : activeCoordinator(row, model.archives[row.id])
+
 const alertKey = (id: ThreadId, row: ThreadSummary) =>
   row.alert ? `thread:${row.alert.kind}:${row.alert.sequence}:${id}` : `legacy:${row.status}:${id}`
 
 const canShow = ({ channel }: Open, preferences: Preferences) =>
   channel === 'Toast' ? preferences.inAppNotifications : preferences.systemNotifications
 
-const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
+const stillCurrent = ({ model, queries }: Scope, open: Open) => {
+  const { workspace } = queries
+
   if (
     connectedWorkspace(workspace) === undefined ||
     !allowsThreadAlert(open.status, model.preferences)
@@ -61,7 +72,7 @@ const stillCurrent = ({ model, queries: { workspace } }: Scope, open: Open) => {
 
   return (
     row !== undefined &&
-    activeCoordinator(row, model.archives[open.id]) &&
+    alertable(queries, model, row) &&
     (row.alert === undefined || (row.alert !== null && row.status !== 'Idle')) &&
     alertKey(open.id, row) === open.key
   )
@@ -76,13 +87,13 @@ export const retiredAlerts = (scope: Scope) => {
     return []
   }
 
-  const viewed = viewedCoordinator(scope)
+  const viewed = viewedChats(scope)
 
   return model.openAlerts
     .filter(
       (open) =>
         open.channel !== 'Sound' &&
-        (open.id === viewed ||
+        (viewed.has(open.id) ||
           !canShow(open, model.preferences) ||
           !stillCurrent(scope, open) ||
           (open.channel === 'System' && open.level !== model.preferences.notificationContent)),
@@ -118,7 +129,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
   const threads = observedThreads(workspace.value)
 
   const { preferences } = model
-  const viewed = viewedCoordinator($)
+  const viewed = viewedChats($)
   const channel = channelFor(model)
   const level = channel === 'Toast' ? 'Preview' : preferences.notificationContent
 
@@ -130,7 +141,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
   const fresh = alerts.flatMap(({ id, status }) => {
     const row = listedThread(workspace, id)
 
-    if (!row || id === viewed || !activeCoordinator(row, model.archives[id])) {
+    if (!row || viewed.has(id) || !alertable($.queries, model, row)) {
       return []
     }
 
@@ -139,7 +150,7 @@ const observed = AppDef.update('ObservedThreads', ($) => {
     const content = {
       status,
       ...(row.alert !== undefined && { alert: row.alert }),
-      title: row.title,
+      title: isSideChat(row) ? `Side chat: ${row.title}` : row.title,
       projectName: row.projectName,
       provider: row.provider,
       level,

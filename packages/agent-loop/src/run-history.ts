@@ -106,6 +106,7 @@ const exchanges = new Set<ThreadEvent['_tag']>([
   'CellOutputLost',
   'HistoryCompacted',
   'InstructionsLoaded',
+  'ParentObserved',
 ])
 
 const referencesRun = (event: ThreadEvent) =>
