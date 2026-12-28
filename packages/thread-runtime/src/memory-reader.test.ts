@@ -1,7 +1,13 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { threadDatabaseReader, threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
+import { MemoryReader } from '@harness/agent-loop/context-memory'
+import {
+  residentDatabaseWorkers,
+  serverDatabase,
+  threadDatabaseReader,
+  threadDatabaseWorkers,
+} from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { privateMemory } from '@harness/contracts/memory'
@@ -10,7 +16,8 @@ import { Context, Effect, Layer } from 'effect'
 import type { Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { readThreadMemory } from './memory-reader.ts'
+import { memoryReader, readThreadMemory } from './memory-reader.ts'
+import { ThreadCatalog, threadCatalogLayer } from './thread-runtime.ts'
 import { startProject } from './thread-starts.fixture.ts'
 
 const project = '/project'
@@ -220,5 +227,120 @@ test('notes stay readable before the event history exists, and a linked note wai
       yield* catalog.archives.archive(source, 1)
 
       expect(yield* topics).toEqual(['project Dock'])
+    }),
+  ))
+
+test('resident memoryReader serves warm hits without SQL, invalidates on writes, and skips caching unavailable linked notes', () =>
+  run(
+    Effect.gen(function* () {
+      const { caller, filename } = yield* setup
+      const requests: Array<string> = []
+
+      class Reader extends Worker {
+        override postMessage(message: { readonly _tag: string }) {
+          requests.push(message._tag)
+
+          super.postMessage(message)
+        }
+      }
+
+      const workers = yield* Layer.build(
+        residentDatabaseWorkers(filename, (url, reader) =>
+          reader ? new Reader(url) : new Worker(url),
+        ),
+      )
+
+      const catalog = Context.get(
+        yield* Layer.build(threadCatalogLayer(filename, 'Resident')).pipe(
+          Effect.provideContext(workers),
+        ),
+        ThreadCatalog,
+      )
+
+      const configure = (scope: MemoryScope, policy: MemoryPolicy) =>
+        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
+          catalog.memory.update({ project: scope, version, change: { _tag: 'Configure', policy } }),
+        )
+
+      const save = (scope: MemoryScope, topic: string) =>
+        Effect.flatMap(catalog.memory.read(scope), ({ version }) =>
+          catalog.memory.update({
+            project: scope,
+            version,
+            change: {
+              _tag: 'Save',
+              id: null,
+              note: { kind: 'Preference', topic, text: `${topic} text`, source: null },
+            },
+          }),
+        )
+
+      const store = Context.get(
+        yield* Layer.build(ThreadStore.sqlite(filename)).pipe(Effect.provideContext(workers)),
+        ThreadStore,
+      )
+
+      const read = Context.get(
+        yield* Layer.build(memoryReader(filename)).pipe(Effect.provideContext(workers)),
+        MemoryReader,
+      )
+
+      const database = yield* serverDatabase(filename).pipe(Effect.provideContext(workers))
+
+      if (!database) {
+        return yield* Effect.die('Missing server database')
+      }
+
+      const check = Effect.fnUntraced(function* (id: ThreadId) {
+        const before = requests.length
+        const notes = yield* read(id).pipe(Effect.provideContext(workers))
+
+        return {
+          queries: requests.slice(before),
+          topics: notes?.entries.map(({ topic }) => topic),
+        }
+      })
+
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: [] })
+      expect(yield* check(caller)).toEqual({ queries: [], topics: [] })
+
+      yield* configure(project, { ...privateMemory, workers: true })
+
+      yield* save(project, 'Dock')
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: ['Dock'] })
+      expect(yield* check(worker)).toEqual({ queries: [], topics: ['Dock'] })
+
+      yield* configure(project, privateMemory)
+
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: undefined })
+      expect(yield* check(worker)).toEqual({ queries: [], topics: undefined })
+
+      yield* database.writer.sql`
+        INSERT INTO memory_entries
+        (scope, id, kind, topic, identity, content, updated_at, thread_id, sequence, revision)
+        VALUES ('/project', 'linked', 'Decision', 'Bay', 'bay', 'Use bay two', 0, 'source', 1, 0)
+      `
+
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
+
+      yield* store.append(source, { _tag: 'RunEnded', runId: RunId.make('run') })
+
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock', 'Bay'] })
+      expect(yield* check(caller)).toEqual({ queries: [], topics: ['Dock', 'Bay'] })
+
+      yield* database.reader.withTransaction(
+        Effect.gen(function* () {
+          expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock', 'Bay'] })
+
+          yield* catalog.archives.archive(source, 1)
+
+          expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock', 'Bay'] })
+        }),
+      )
+
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
+      expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: ['Dock'] })
     }),
   ))

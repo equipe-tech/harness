@@ -51,16 +51,32 @@ const materializeCommitted = (
   return entries
 }
 
+const opensBackgroundWait = (events: ReadonlyArray<ThreadEventData>) =>
+  events.some(
+    (event) => event._tag === 'CommandSessionOpened' && event.background?.completion === 'resume',
+  )
+
+const emptyWaitsLimit = 1024
+
 export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number) {
   const histories = makeHistoryViews(capacity)
   const inFlight = new Map<ThreadId, number>()
   const loading = new Map<ThreadId, { readers: number }>()
+  const emptyWaits = new Set<ThreadId>()
+  let waitsGeneration = 0
+  let stateGeneration = 0
   let coverage = { verified: false }
   let writers = 0
   let closed = false
 
   const reset = (keepPrefix = false) => {
     coverage = { verified: false }
+
+    emptyWaits.clear()
+
+    waitsGeneration++
+
+    stateGeneration++
 
     if (keepPrefix) {
       histories.requireValidation()
@@ -224,6 +240,12 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
       Effect.sync(() => {
         loading.delete(id)
 
+        if (opensBackgroundWait(input.events)) {
+          emptyWaits.delete(id)
+
+          waitsGeneration++
+        }
+
         inFlight.set(id, (inFlight.get(id) ?? 0) + 1)
 
         return histories.peek(id) !== undefined
@@ -234,9 +256,15 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
 
           return submit(sent, returnRows).pipe(
             Effect.tap((result) =>
-              advance(id, sent.events, result).pipe(
-                Effect.catch(() => Effect.sync(() => invalidate(id))),
-              ),
+              result._tag === 'Superseded'
+                ? Effect.sync(() => {
+                    emptyWaits.delete(id)
+
+                    waitsGeneration++
+                  })
+                : advance(id, sent.events, result).pipe(
+                    Effect.catch(() => Effect.sync(() => invalidate(id))),
+                  ),
             ),
           )
         }),
@@ -251,18 +279,59 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
           }
 
           if (Exit.isFailure(exit)) {
+            emptyWaits.delete(id)
+
+            waitsGeneration++
+
             invalidate(id)
           }
         }),
     )
   }
 
+  const readWaits = <A, E>(
+    id: ThreadId,
+    read: () => Effect.Effect<ReadonlyArray<A>, E>,
+  ): Effect.Effect<ReadonlyArray<A>, E> =>
+    Effect.suspend(() => {
+      if (idle(id) && emptyWaits.has(id)) {
+        emptyWaits.delete(id)
+
+        emptyWaits.add(id)
+
+        return Effect.succeed<ReadonlyArray<A>>([])
+      }
+
+      const startGeneration = waitsGeneration
+      const track = idle(id)
+
+      return Effect.tap(read(), (rows) =>
+        Effect.sync(() => {
+          if (track && rows.length === 0 && idle(id) && waitsGeneration === startGeneration) {
+            if (!emptyWaits.has(id) && emptyWaits.size >= emptyWaitsLimit) {
+              const oldest = emptyWaits.values().next().value
+
+              if (oldest !== undefined) {
+                emptyWaits.delete(oldest)
+              }
+            }
+
+            emptyWaits.delete(id)
+
+            emptyWaits.add(id)
+          }
+        }),
+      )
+    })
+
   return {
     histories,
     coverage: () => (writers === 0 && !closed ? coverage : undefined),
+    stateGeneration: () => (writers === 0 && !closed ? stateGeneration : undefined),
     activity: { checkout, retiring: suspendReads },
     load,
     append,
+    readWaits,
     peek: (id: ThreadId) => (idle(id) ? histories.peek(id) : undefined),
   }
 })
