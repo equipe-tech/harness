@@ -303,6 +303,8 @@ test('resident memoryReader serves warm hits without SQL, invalidates on writes,
 
       expect(yield* check(caller)).toEqual({ queries: ['Query'], topics: [] })
       expect(yield* check(caller)).toEqual({ queries: [], topics: [] })
+      expect(yield* check(worker)).toEqual({ queries: ['Query'], topics: undefined })
+      expect(yield* check(worker)).toEqual({ queries: [], topics: undefined })
 
       yield* configure(project, { ...privateMemory, workers: true })
 

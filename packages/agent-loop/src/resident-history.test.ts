@@ -536,6 +536,23 @@ test('empty resident backgroundWaits skips SQL until a resume wait, writer SQL, 
 
       expect(yield* store.backgroundWaits(thread)).toEqual([])
       expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
+
+      yield* database.reader.withTransaction(
+        Effect.gen(function* () {
+          expect(yield* store.backgroundWaits(thread)).toEqual([])
+
+          yield* store.append(thread, openedResumeWait)
+
+          expect(yield* store.backgroundWaits(thread)).toEqual([])
+        }),
+      )
+
+      expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 7, name: 'build' }])
+
+      yield* store.acknowledgeWait(thread, 7)
+
+      expect(yield* store.backgroundWaits(thread)).toEqual([])
+      expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
     }),
   ))
 

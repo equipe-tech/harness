@@ -72,15 +72,15 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
   const reset = (keepPrefix = false) => {
     coverage = { verified: false }
 
-    emptyWaits.clear()
-
-    waitsGeneration++
-
-    stateGeneration++
-
     if (keepPrefix) {
       histories.requireValidation()
     } else {
+      emptyWaits.clear()
+
+      waitsGeneration++
+
+      stateGeneration++
+
       histories.clear()
     }
 
