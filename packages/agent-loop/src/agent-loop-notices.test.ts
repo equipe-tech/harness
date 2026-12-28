@@ -5,44 +5,31 @@ import { join } from 'node:path'
 
 import { NoticeId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import type { scriptedProvider } from './agent-loop.fixture.ts'
 import {
   answer,
   assistantText,
   exec,
   runWithDelegation,
   responseEnded,
-  scriptedProvider,
   signal,
   stop,
-  stubModel,
   testTool,
   thread,
   toolCall,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { ProviderError } from './model-provider.ts'
-import type { ModelRequest, ProviderEvent } from './model-provider.ts'
+import type { ProviderEvent } from './model-provider.ts'
 import { CommandWaitStarted } from './nested-waits.ts'
 import { TaskDelegation } from './task-delegation.ts'
+import { heard, history, notify, provide, start, unguarded } from './thread-notices.fixture.ts'
 import { projectOpenTasks, projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { Tool } from './tool-registry.ts'
-
-const lead = ThreadId.make('lead')
-
-const unguarded = Layer.effect(
-  ThreadStore,
-  Effect.map(ThreadStore, (store) => ({
-    ...store,
-    appendBatch: (id, events, output) => store.appendBatch(id, events, output),
-  })),
-).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
-
-const provide = (scripts: Parameters<typeof scriptedProvider>[0]) =>
-  scriptedProvider(scripts, [{ ...stubModel, contextWindow: 200_000 }])
 
 const runLoop = <A, E>(
   provider: ReturnType<typeof scriptedProvider>,
@@ -50,25 +37,7 @@ const runLoop = <A, E>(
   tools: ReadonlyArray<Tool> = [],
 ) => runWithDelegation(provider, TaskDelegation.layer(), program, tools, unguarded)
 
-const notify = (text: string) =>
-  Effect.flatMap(AgentLoop, (loop) =>
-    loop.queueNotice(
-      thread,
-      { notice: NoticeId.make(text), source: lead, text },
-      { coordination: { source: lead, target: thread } },
-    ),
-  )
-
-const start = Effect.gen(function* () {
-  const loop = yield* AgentLoop
-
-  yield* loop.submit(thread, 'Do the work.', 'Interrupt')
-
-  return yield* Effect.forkChild(loop.run(thread))
-})
-
 const again = Effect.flatMap(AgentLoop, (loop) => loop.run(thread))
-const history = Effect.flatMap(ThreadStore, (store) => store.read(thread))
 
 const pausedAt = (
   started: Deferred.Deferred<void>,
@@ -89,11 +58,6 @@ const gates = () => ({
   started: Deferred.makeUnsafe<void>(),
   release: Deferred.makeUnsafe<void>(),
 })
-
-const heard = (request: ModelRequest, text: string) =>
-  request.messages.filter(
-    (message) => message._tag === 'RunNote' && message.text.endsWith(`: "${text}"`),
-  ).length
 
 const count = (events: ReadonlyArray<ThreadEvent>, tag: ThreadEvent['_tag']) =>
   events.filter((event) => event._tag === tag).length
@@ -349,7 +313,7 @@ test('a parked run that stopped after it read a notice continues with it', async
 
       yield* Fiber.join(yield* start)
 
-      const fields = { notice: NoticeId.make('hold'), source: lead, text: 'hold' }
+      const fields = { notice: NoticeId.make('hold'), source: ThreadId.make('lead'), text: 'hold' }
 
       yield* store.appendBatch(thread, [
         { _tag: 'ThreadNoticeQueued', ...fields },

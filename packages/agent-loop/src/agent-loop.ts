@@ -11,9 +11,8 @@ import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
 import { QuotaLedger } from './quota-ledger.ts'
 import { replayableMemory } from './request-memory.ts'
-import { firstRequest, recoverResponse } from './response-recovery.ts'
+import { firstRequest, recoverResponse, requestAfter } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
-import { retriesAfter } from './response-retry.ts'
 import { responseTools } from './response-tools.ts'
 import { makeAccountChoice } from './run-account.ts'
 import { cancelAtGate, claimInput, withdrawInput } from './run-cancellation.ts'
@@ -77,7 +76,7 @@ export class AgentLoop extends Context.Service<
       threadId: ThreadId,
       notice: ThreadNotice,
       guard: CoordinationGuard,
-    ) => Effect.Effect<NoticeReceipt, ThreadStoreError>
+    ) => Effect.Effect<NoticeReceipt | 'busy', ThreadStoreError>
     readonly run: (
       threadId: ThreadId,
       admission?: RunAdmission,
@@ -210,13 +209,13 @@ export class AgentLoop extends Context.Service<
           run: Run,
           history: ReadonlyArray<ThreadEvent>,
           decision: ResponseDecision,
-          retries: number,
+          next: RequestStart,
         ) {
           const pending = pendingInput(history)
           const interrupts = pending.filter(({ delivery }) => delivery === 'Interrupt')
 
           if (interrupts.length > 0 || decision === 'Continue') {
-            return yield* openResponse(run, history, interrupts, { ...firstRequest, retries })
+            return yield* openResponse(run, history, interrupts, next)
           }
 
           const failure =
@@ -281,7 +280,7 @@ export class AgentLoop extends Context.Service<
               }
 
               const run = resumed ? { ...resumed, done } : yield* makeRun(runId, history, done)
-              const phase = yield* proceed(run, history, decision, 0)
+              const phase = yield* proceed(run, history, decision, firstRequest)
 
               pausedRuns.delete(threadId)
 
@@ -300,7 +299,7 @@ export class AgentLoop extends Context.Service<
             Effect.uninterruptible(
               Effect.gen(function* () {
                 const { run } = phase
-                const { ended, produced, decision } = settled
+                const { produced, decision } = settled
                 const failure = responseFailure(settled)
 
                 if (failure?._tag === 'ThreadStoreError') {
@@ -334,7 +333,7 @@ export class AgentLoop extends Context.Service<
                 const saved = yield* store.readForRun(threadId)
                 const history = hasSiblings(phase) ? yield* withReplies(threadId, saved) : saved
 
-                return yield* proceed(run, history, decision, retriesAfter(ended, phase.retries))
+                return yield* proceed(run, history, decision, requestAfter(phase, settled))
               }),
             ),
           )
@@ -425,11 +424,17 @@ export class AgentLoop extends Context.Service<
         withdrawInput: (threadId, inputId) =>
           guarded(threadId, () => withdrawInput(store, threadId, inputId)),
         queueNotice: (threadId, notice, guard) =>
-          guarded(threadId, (control) =>
-            commitNotice(store, threadId, notice, guard).pipe(
-              Effect.tap((receipt) => (receipt === 'queued' ? signalNotice(control) : Effect.void)),
+          Effect.scoped(
+            Effect.flatMap(RcMap.get(threads, threadId), (control) =>
+              commitNotice(store, threadId, notice, guard).pipe(
+                Effect.tap((receipt) =>
+                  receipt === 'queued' ? signalNotice(control) : Effect.void,
+                ),
+                Effect.uninterruptible,
+                control.gate.withPermitsIfAvailable(1),
+              ),
             ),
-          ),
+          ).pipe(Effect.map(Option.getOrElse(() => 'busy' as const))),
         run: (threadId, admission) =>
           Effect.scoped(
             Effect.flatMap(RcMap.get(threads, threadId), (control) =>

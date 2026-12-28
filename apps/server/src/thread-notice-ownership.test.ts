@@ -70,6 +70,28 @@ test('two threads that notify each other during their cancellation fail instead 
     }).pipe(Effect.provide(loopLayer(scriptedProvider([]).layer, []))),
   ))
 
+test('a thread whose loop is busy makes its owner refuse the notice as busy', () =>
+  run(
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const owners = new Map<ThreadId, RunOwner>()
+      const target = ThreadId.make('target')
+      const source = ThreadId.make('source')
+
+      yield* registerRunOwner(owners, target, {
+        ...loop,
+        queueNotice: () => Effect.succeed('busy'),
+      })
+
+      const refused = yield* Effect.flip(
+        owners.get(target)?.queueNotice?.(notice(source), { coordination: { source, target } }) ??
+          Effect.void,
+      )
+
+      expect(refused).toMatchObject({ reason: 'Busy' })
+    }).pipe(Effect.provide(loopLayer(scriptedProvider([]).layer, []))),
+  ))
+
 test('a notice for a thread that is just starting fails instead of waiting for its turn', () =>
   run(
     Effect.gen(function* () {

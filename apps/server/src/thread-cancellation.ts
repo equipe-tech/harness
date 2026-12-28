@@ -71,7 +71,20 @@ export const registerRunOwner = Effect.fnUntraced(function* (
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
     cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
     queueNotice: (notice, guard) =>
-      ifAvailable(cancellations, currentOwner(loop.queueNotice(id, notice, guard))),
+      ifAvailable(
+        cancellations,
+        currentOwner(
+          loop
+            .queueNotice(id, notice, guard)
+            .pipe(
+              Effect.flatMap((receipt) =>
+                receipt === 'busy'
+                  ? Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+                  : Effect.succeed(receipt),
+              ),
+            ),
+        ),
+      ),
   }
 
   yield* Effect.addFinalizer(() => {

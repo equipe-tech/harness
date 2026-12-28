@@ -27,7 +27,7 @@ import {
 import type { PendingInput } from './thread-projections.ts'
 import type { ThreadStore } from './thread-store.ts'
 
-const firstAcceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
+const acceptedSequence = (batch: ReadonlyArray<ThreadEvent>) =>
   batch.find((event) => event._tag === 'InputAccepted')?.sequence
 
 const initialAccount = Effect.fnUntraced(function* (
@@ -56,7 +56,7 @@ export const makeModelRequest = (
     runId: RunId,
     history: ReadonlyArray<ThreadEvent>,
     input: ReadonlyArray<PendingInput>,
-    { overflow, compactedForOverflow }: RequestStart,
+    { overflow, compactedForOverflow, firstAcceptedSequence }: RequestStart,
   ) {
     const opening = withAcceptedInput(history, input, runId)
 
@@ -150,7 +150,7 @@ export const makeModelRequest = (
       threadId,
       runId,
       responseId: ResponseId.make(crypto.randomUUID()),
-      firstAcceptedSequence: firstAcceptedSequence(accepted),
+      firstAcceptedSequence: firstAcceptedSequence ?? acceptedSequence(accepted),
       account: runAccount(events, runId),
       messages,
       readAttachment,

@@ -335,6 +335,7 @@ export const makeResponseRunner = (
           produced,
           toolsRan,
           interrupted,
+          superseded,
           isolated,
           waits: waits.map((wait): RunWait =>
             'worker' in wait && account !== undefined ? { ...wait, account } : wait,
