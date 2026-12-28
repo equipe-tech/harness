@@ -92,4 +92,4 @@ Old histories have no `waits` and keep their outcomes. An older build ignores th
 ## Notes
 
 - 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) removes the parked sender and the check for wait cycles. The sender ends its run and wakes with the outcome, and a question in the recipient does not wake it. Work shares a follow-up only when it has the same authority. A wait of a request and a wait of a user run therefore continue in separate runs.
-- 2026-12-28: A failed or cancelled run of another request in the recipient no longer closes a held request as `cancelled`. The wait still continues the recipient, and the sender gets the answer of that run.
+- 2026-12-28: A run of another request that fails or that its sender cancels in the recipient no longer closes a held request as `cancelled`. The wait still continues the recipient, and the sender gets the answer of that run. If the user stops that run, the wait is dropped when it ends, and the held request closes as `cancelled` as before.

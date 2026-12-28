@@ -29,7 +29,7 @@ The `background_waits` table holds one row for each thing that will continue a c
 
 ### The status
 
-While a coordinator has a ready row and its [deciding run](0129-wake-the-sender-of-a-thread-request.md#the-wake) ended successfully, the thread status is `Running`, without a run ID and with `waitingFor`, the names of the waits. `Waiting` keeps its meaning of a question for the user. If the deciding run failed, was cancelled or is paused, the thread keeps the status of its latest run. It also stays `Failed` while an account change left any input queued, including the follow-up itself, or a billing stop left a message of the user queued.
+While a coordinator has a ready row and its [deciding run](0129-wake-the-sender-of-a-thread-request.md#the-wake) ended successfully, the thread status is `Running`, without a run ID and with `waitingFor`, the names of the waits. `Waiting` keeps its meaning of a question for the user. If the deciding run failed, was cancelled or is paused, the thread keeps the status of its latest run. It also stays `Failed` while input that an account change left queued waits for newer input, which includes the follow-up itself, or while a billing stop left a message of the user queued.
 
 The thread has no open run. It holds no lock, accepts input, and allows every change that is allowed between runs. The alert and the unread result appear when the last row goes away. Rules and other agents cannot complete a waiting thread. The user can.
 
