@@ -280,7 +280,8 @@ test('an outcome does not restart a sender that the user stopped until a later r
 
       yield* pollUntil(
         store.read(source),
-        (history) => tagged(history, 'ThreadRequestClosed').length === 1,
+        (history) =>
+          tagged(history, 'ThreadRequestClosed').length === 1 && !execution.agentBusy(source),
       )
 
       yield* execution.submit({ id: source, inputId: InputId.make('next'), text: 'Go on.' })

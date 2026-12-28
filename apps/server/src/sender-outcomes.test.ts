@@ -614,7 +614,7 @@ test('an outcome queued before an account change waits for new input', () =>
 test('a request queued before an account change waits for new input instead of failing', () =>
   run(
     Effect.gen(function* () {
-      const { database, directory, source, target } = yield* projectPair
+      const { database, directory, source, target, project } = yield* projectPair
       const changed = RunId.make('changed')
 
       yield* appendEvents(database, source, [
@@ -641,6 +641,8 @@ test('a request queued before an account change waits for new input instead of f
           failure: { reason: 'AccountChanged', message: 'The account changed.' },
         },
       ])
+
+      expect(yield* attemptOutcomes(database, source, project)).toEqual([])
 
       const provider = scriptedProvider(Array.from({ length: 4 }, () => reply('Noted.')))
       const { execution, store } = yield* requestServer(database, directory, provider)

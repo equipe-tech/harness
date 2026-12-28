@@ -1,4 +1,9 @@
-import { hasQueuedUserInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import {
+  hasQueuedUserInput,
+  isQueuedInput,
+  submittedInput,
+  waitsForNewInput,
+} from '@harness/agent-loop/thread-projections'
 import type { RequestOutcome, ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { projectThreadRun } from '@harness/agent-loop/thread-status'
 import type { ThreadStore } from '@harness/agent-loop/thread-store'
@@ -211,7 +216,9 @@ export const makeRequestDelivery = (
       return
     }
 
-    if (state._tag === 'Queued' && idle(events)) {
+    const held = waitsForNewInput(events) && isQueuedInput(events, request)
+
+    if (state._tag === 'Queued' && idle(events) && !held) {
       yield* submitAgent(
         target,
         [{ inputId: request, text, origin: { thread: source, request, kind: 'Request' } }],

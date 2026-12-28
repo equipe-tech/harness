@@ -448,7 +448,10 @@ test('a request that its sender cancels does not hold the outcome that the recip
 
       yield* Deferred.await(working)
 
-      yield* pollUntil(store.read(third), (history) => tagged(history, 'RunEnded').length === 1)
+      yield* pollUntil(
+        store.read(third),
+        (history) => tagged(history, 'RunEnded').length === 1 && !execution.agentBusy(third),
+      )
 
       yield* execution.submit({ id: third, inputId: InputId.make('stop'), text: 'Never mind.' })
 
