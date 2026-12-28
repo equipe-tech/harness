@@ -118,7 +118,8 @@ const makeSessionCache = ({ owner, clock, idle, closing, directory, state }: Ses
 
   const launchKey = (id: ThreadId) => JSON.stringify([directory, id])
 
-  const launches = (id: ThreadId) => state.launches.get(launchKey(id))
+  const launches = (id: ThreadId, cacheThread = id) =>
+    state.launches.get(launchKey(id)) ?? state.launches.get(launchKey(cacheThread))
 
   const recordLaunch = (id: ThreadId, record: ProcessLaunches | undefined) => {
     const session = launchKey(id)

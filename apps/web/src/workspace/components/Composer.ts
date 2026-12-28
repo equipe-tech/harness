@@ -25,15 +25,17 @@ import { rejectsReference } from '../mention-support.ts'
 import type { MessageDraft } from '../message-draft.ts'
 import { threadModelLabel } from '../model-menu.ts'
 import { quotaPaused } from '../quota-pause.ts'
+import { singleClick } from '../repeated-click.ts'
 import {
   requireServerSupport,
   workspaceCall,
   WorkspaceClient,
 } from '../services/WorkspaceClient.ts'
-import { isRunning } from '../thread-summary.ts'
+import type { PickedSettings } from '../side-chat-messages.ts'
+import { isRunning, isSideChat } from '../thread-summary.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { chipEditor, imageDropZone } from './ChipEditor.ts'
-import type { FieldKeys } from './ChipEditor.ts'
+import type { ComposerFocus, FieldKeys } from './ChipEditor.ts'
 import { threadContext } from './ComposerContext.ts'
 import { composerDrawer, fieldDrawer } from './ComposerDrawer.ts'
 import type { Drawer } from './ComposerDrawer.ts'
@@ -196,12 +198,13 @@ type SubmitLook = {
   readonly label: string
   readonly busyLabel: string
   readonly name: IconName
+  readonly attributes?: typeof singleClick
 }
 
 const submitButton = <M>(
   h: Html.H<M>,
   { sending, disabled }: Send,
-  { look, label, busyLabel, name }: SubmitLook,
+  { look, label, busyLabel, name, attributes }: SubmitLook,
 ) =>
   h.button
     .class(buttonClass({ iconOnly: true }), look)
@@ -209,6 +212,7 @@ const submitButton = <M>(
       type: 'submit',
       'aria-label': sending ? busyLabel : label,
       'aria-busy': `${sending}`,
+      ...attributes,
     })
     .disabled(disabled)
     .children(icon(h, name))
@@ -237,6 +241,7 @@ const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
       type: 'button',
       'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
       'aria-busy': `${stop.stopping}`,
+      ...singleClick,
     })
     .disabled(stop.stopping || stop.stop === undefined)
     .on('click', () => stop.stop?.())
@@ -248,6 +253,7 @@ const continueButton = <M>(h: Html.H<M>, send: Send) =>
     label: 'Continue run',
     busyLabel: 'Continuing run',
     name: 'play',
+    attributes: singleClick,
   })
 
 type Frame<M, R, S> = {
@@ -326,6 +332,8 @@ type Controls<M> = {
     readonly failure: SettingsFailure | null
   }) => M
   readonly images: ImageControls<M>
+  readonly focus: ComposerFocus
+  readonly pickedSettings: ((settings: typeof PickedSettings.Type) => M) | undefined
 }
 
 export const modelEditable = (thread: ThreadDetail) =>
@@ -367,10 +375,15 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolea
     : draftActions(h, controls)
 }
 
+const chatLabels = (thread: ThreadDetail) =>
+  isSideChat(thread)
+    ? { label: 'Side chat reply', field: { label: 'Side chat message' } }
+    : { label: 'Reply', field: { ref: ComposerField } }
+
 const savedComposer = <M, R>(h: Html.H<M>, thread: ThreadDetail, slots: ComposerSlots<M, R>) =>
   composerFrame(h, {
     ...slots,
-    label: 'Reply',
+    label: chatLabels(thread).label,
     drawer: undefined,
     live: false,
     notice: undefined,
@@ -404,7 +417,7 @@ const liveComposer = <M, R>(
   composerFrame(h, {
     ...slots,
     drawer: controls.drawer,
-    label: 'Reply',
+    label: chatLabels(thread).label,
     live: true,
     recovery: checkoutRecovery(h, thread.id, controls.recovery ?? null),
     notice: controls.notice,
@@ -431,7 +444,8 @@ const liveComposer = <M, R>(
           keys: controls.keys,
           mentionScope: controls.mentionScope,
           autofocusKey: thread.id,
-          ref: ComposerField,
+          focus: controls.focus,
+          ...chatLabels(thread).field,
         }),
         composerActions(h, controls, quotaPaused(thread)),
       ),
@@ -452,8 +466,10 @@ const liveComposer = <M, R>(
           editable: modelEditable(thread),
           open: controls.modelMenu,
           picker: controls.picker,
+          ...(controls.pickedSettings && { unsent: true }),
         },
         onEmit: {
+          PickedUnsent: (settings) => controls.pickedSettings?.(settings),
           ChangedSave: controls.changedSettingsSave,
           RequestedOpen: ({ open }) => controls.changedModelMenu(open),
         },

@@ -90,6 +90,7 @@ const QuestionCardDef = Html.component({
     saved: Schema.optionalKey(AnswerDraft),
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
+    inline: Schema.optionalKey(Schema.Boolean),
     docked: Schema.optionalKey(DockedPreview),
   }),
   model: Schema.Struct({
@@ -372,7 +373,7 @@ const questionPrompt = (h: H, props: Props, question: Question, docked: boolean)
 
   const text = h.p
     .class('question-text')
-    .attrs({ id: 'question-text', ...arrivalAttributes(arrived) })
+    .attrs({ id: h.id('question-text'), ...arrivalAttributes(arrived) })
     .children(question.question)
 
   return h.div
@@ -381,7 +382,7 @@ const questionPrompt = (h: H, props: Props, question: Question, docked: boolean)
       arrived ? text.onMount(FocusArrival({ target: 'Question' })) : text,
       question.field === 'MultipleChoice' &&
         h.p.class('question-hint').children('Choose any that apply'),
-      splitsPreviews(question) && previewToggle(h, docked),
+      props.inline !== true && splitsPreviews(question) && previewToggle(h, docked),
     )
 }
 
@@ -457,7 +458,7 @@ const answerField = (
 ) => {
   const attributes = {
     placeholder: 'Your answer',
-    'aria-labelledby': 'question-text',
+    'aria-labelledby': h.id('question-text'),
     maxlength: String(threadInputLength),
     readonly: sending ? '' : undefined,
   }

@@ -1,6 +1,7 @@
 import { BunFileSystem } from '@effect/platform-bun'
 import { SqliteClient } from '@effect/sql-sqlite-bun'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Context, Effect, Layer, LayerMap, Option, Semaphore } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient } from 'effect/sql'
@@ -17,6 +18,7 @@ import { makeResidentHistory } from './resident-history.ts'
 import type { ResidentHistory } from './resident-history.ts'
 import { makeThreadHistoryCache, retainedCharacters } from './thread-history-cache.ts'
 import { makeLogSearch } from './thread-log.ts'
+import { ThreadStoreError } from './thread-store-error.ts'
 import { checkJournalCoverage, workspaceChanges } from './workspace-change-journal.ts'
 import type { JournalCoverage } from './workspace-change-journal.ts'
 
@@ -294,3 +296,30 @@ export const threadDatabaseReader = (filename: string) =>
         : SqliteClient.layer({ filename, readonly: true, busyTimeout: '250 millis' }),
     ),
   )
+
+export class ThreadHistories extends Context.Service<
+  ThreadHistories,
+  {
+    readonly read: (id: ThreadId) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
+  }
+>()('@harness/agent-loop/ThreadHistories') {
+  static readonly saved = (filename: string) =>
+    Layer.effect(
+      ThreadHistories,
+      Effect.gen(function* () {
+        const active = yield* serverDatabase(filename)
+
+        const history = active
+          ? active.history
+          : yield* makeThreadHistoryCache(yield* SqlClient.SqlClient)
+
+        return ThreadHistories.of({
+          read: (id) =>
+            Effect.mapError(
+              history.read(id),
+              (cause) => new ThreadStoreError({ operation: 'read', cause }),
+            ),
+        })
+      }),
+    ).pipe(Layer.provide(threadDatabaseReader(filename)))
+}

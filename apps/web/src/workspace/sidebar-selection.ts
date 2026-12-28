@@ -3,7 +3,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
-import { isArchived, isWorker } from './thread-summary.ts'
+import { hasParent, isArchived } from './thread-summary.ts'
 
 export const SidebarSelection = Schema.Struct({
   project: GroupThreads.fields.project,
@@ -14,7 +14,7 @@ export const SidebarSelection = Schema.Struct({
 export type SidebarSelection = typeof SidebarSelection.Type
 
 export const selectableThread = (thread: ThreadSummary) =>
-  !thread.starting && !isArchived(thread) && !isWorker(thread)
+  !thread.starting && !isArchived(thread) && !hasParent(thread)
 
 const observed = (thread: ThreadSummary) => ({ thread: thread.id, group: thread.group?.id ?? null })
 

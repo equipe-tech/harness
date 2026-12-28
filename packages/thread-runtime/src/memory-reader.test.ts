@@ -7,11 +7,10 @@ import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { privateMemory } from '@harness/contracts/memory'
 import type { MemoryNote, MemoryPolicy, MemoryScope } from '@harness/contracts/memory'
 import { Context, Effect, Layer } from 'effect'
-import type { Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { readThreadMemory } from './memory-reader.ts'
-import { startProject } from './thread-starts.fixture.ts'
+import { runScenario, startProject } from './thread-starts.fixture.ts'
 
 const project = '/project'
 const source = ThreadId.make('source')
@@ -62,11 +61,8 @@ const setup = Effect.gen(function* () {
   return { caller, catalog, filename, configure, save, edit, read, topics }
 })
 
-const run = <E>(scenario: Effect.Effect<void, E, Scope.Scope>) =>
-  scenario.pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
-
 test('each model lookup checks permission and notes in one reader request, without a transaction', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { caller, filename, save, configure } = yield* setup
       const requests: Array<string> = []
@@ -117,7 +113,7 @@ test('each model lookup checks permission and notes in one reader request, witho
   ))
 
 test('a broken event source does not retry a model lookup without its visibility check', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { save, edit, read } = yield* setup
 
@@ -130,7 +126,7 @@ test('a broken event source does not retry a model lookup without its visibility
   ))
 
 test('a project without notes still reports its history policy until memory is off or the project is removed', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { configure, edit, read } = yield* setup
 
@@ -159,7 +155,7 @@ test('a project without notes still reports its history policy until memory is o
   ))
 
 test('personal notes follow their own switch and yield to project notes with the same topic, newest first', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { configure, save, edit, topics } = yield* setup
 
@@ -192,7 +188,7 @@ test('personal notes follow their own switch and yield to project notes with the
   ))
 
 test('notes stay readable before the event history exists, and a linked note waits for its source', () =>
-  run(
+  runScenario(
     Effect.gen(function* () {
       const { catalog, filename, save, edit, read, topics } = yield* setup
 

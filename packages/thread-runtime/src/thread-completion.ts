@@ -7,6 +7,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
+import { workerRow } from './thread-relation.ts'
 import { storedThreadSettings } from './thread-settings.ts'
 
 const openRun = () => new WorkspaceError({ reason: 'OpenRun' })
@@ -37,7 +38,9 @@ const unfinishedWork = (
   settled: Statement.Fragment,
   wakes: boolean,
 ) => sql`
-  WITH members AS MATERIALIZED (SELECT id FROM threads WHERE id = ${id} OR coordinator = ${id}),
+  WITH members AS MATERIALIZED (
+    SELECT id FROM threads t WHERE id = ${id} OR (coordinator = ${id} AND ${workerRow(sql)})
+  ),
   inputs AS (
     SELECT thread_id, json_extract(payload, '$.inputId') AS input, sequence, 1 AS queued
     FROM thread_events INDEXED BY thread_events_input_receipt
@@ -55,7 +58,7 @@ const unfinishedWork = (
     FROM ${settled} WHERE thread_id IN (SELECT id FROM members)
       AND json_extract(payload, '$._tag') = 'InputWithdrawn'
   )
-  SELECT 1 FROM threads t WHERE coordinator = ${id} AND (
+  SELECT 1 FROM threads t WHERE coordinator = ${id} AND ${workerRow(sql)} AND (
     SELECT json_extract(payload, '$._tag') FROM thread_events INDEXED BY thread_events_lifecycle
     WHERE thread_id = t.id AND ${lifecycleEvent(sql)}
     ORDER BY sequence DESC LIMIT 1

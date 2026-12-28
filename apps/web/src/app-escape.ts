@@ -10,8 +10,13 @@ import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { closingTerminal } from './workspace/terminal-panel.ts'
-import { isRunning } from './workspace/thread-summary.ts'
-import { coversCoordinator, showsPullRequest, showsTerminals } from './workspace/worker-panel.ts'
+import { isRunning, isSideChat } from './workspace/thread-summary.ts'
+import {
+  coversCoordinator,
+  focusedSideChat,
+  showsPullRequest,
+  showsTerminals,
+} from './workspace/worker-panel.ts'
 
 const showsPullRequestMenu = ({ pullRequests, selected, workerPanel }: AppModel) =>
   pullRequests.menu?.id === selected && workerPanel.open && workerPanel.view === 'Overview'
@@ -38,6 +43,7 @@ const openLayers = (model: AppModel) => [
   model.threadMenu !== null,
   model.modelMenu !== null,
   model.deletion !== null,
+  model.sideChats.deletion !== null,
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),
@@ -53,7 +59,7 @@ const openLayers = (model: AppModel) => [
 const runsOnScreen = (model: AppModel, thread: ThreadDetail) =>
   isRunning(thread) &&
   !coversThread(model) &&
-  !coversCoordinator(model.workerPanel, model.overlaidPanel)
+  (isSideChat(thread) || !coversCoordinator(model.workerPanel, model.overlaidPanel))
 
 const dismissesSidebar = (model: AppModel) =>
   model.groupEditor !== null ||
@@ -75,7 +81,9 @@ const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
     return commandMessage(threadCommands, threadCommandContext(thread, model), 'stop')
   }
 
-  return triages(model) && !model.usageDialogOpen ? AppMessage.OpenedInbox() : undefined
+  return triages(model) && !model.usageDialogOpen && focusedSideChat(model.workerPanel) === null
+    ? AppMessage.OpenedInbox()
+    : undefined
 }
 
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {

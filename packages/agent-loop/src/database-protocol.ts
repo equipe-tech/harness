@@ -80,6 +80,8 @@ export type WorkspaceThreadRow = {
   readonly title: string | null
   readonly readSequence: number
   readonly coordinator: string | null
+  readonly sideAccess?: string | null
+  readonly sideFinishedAt?: number | null
   readonly archivedAt: number | null
   readonly pinnedAt: number | null
   readonly threadGroup?: string | null

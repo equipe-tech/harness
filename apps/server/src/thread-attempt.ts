@@ -1,5 +1,4 @@
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { inputRun, withdrawSavedInput } from '@harness/agent-loop/run-cancellation'
 import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
@@ -12,7 +11,7 @@ import type { Mention } from '@harness/contracts/mention'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { readStoredThread, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, readStoredThread, ThreadLockError } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Option } from 'effect'
 import type { Cause, FileSystem, Semaphore } from 'effect'
@@ -27,6 +26,7 @@ import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { resolveSkillMentions } from './skills.ts'
 import { attachmentRejection } from './thread-attachments.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
+import { workerAccount } from './worker-account.ts'
 
 export type ContinuationClaim = {
   readonly runId: RunId
@@ -181,38 +181,18 @@ export const storedThread = (database: string, id: ThreadId) =>
   )
 
 export const clientInputRejection = (
-  thread: Option.Option<Pick<SavedThread, 'coordinator' | 'archivedAt'>>,
+  thread: Option.Option<Pick<SavedThread, 'coordinator' | 'sideChat' | 'archivedAt'>>,
 ) => {
   if (Option.isNone(thread)) {
     return undefined
   }
 
-  if (thread.value.coordinator !== null) {
+  if (isWorker(thread.value)) {
     return new WorkspaceError({ reason: 'WorkerThread' })
   }
 
   return thread.value.archivedAt === null ? undefined : new WorkspaceError({ reason: 'Archived' })
 }
-
-const workerAccount = (
-  stored: ThreadLookup,
-  thread: Pick<SavedThread, 'coordinator' | 'model'>,
-  account: string | undefined,
-) =>
-  Effect.gen(function* () {
-    if (account === undefined || thread.coordinator === null) {
-      return account
-    }
-
-    const coordinator = yield* stored(thread.coordinator)
-    const { models } = yield* ModelProvider
-    const providerOf = (model: string) => models.find(({ id }) => id === model)?.provider
-
-    return Option.isSome(coordinator) &&
-      providerOf(coordinator.value.model) === providerOf(thread.model)
-      ? account
-      : undefined
-  })
 
 export const savedEvents = (database: string, id: ThreadId, after?: number) =>
   Effect.flatMap(ThreadStore, (store) =>
@@ -280,9 +260,7 @@ type Receipt = {
 }
 
 export const needsAttempt = (saved: Receipt, thread: SavedThread, current: Attempt | undefined) =>
-  saved.resume === 'Queued'
-    ? thread.coordinator === null
-    : saved.resume === 'Answer' && current === undefined
+  saved.resume === 'Queued' ? !isWorker(thread) : saved.resume === 'Answer' && current === undefined
 
 const receiptResume = (
   prior: NonNullable<ReturnType<typeof submittedInput>>,
@@ -333,7 +311,7 @@ const replyReceipt = (database: string, stored: ThreadLookup, request: SubmitThr
   Effect.gen(function* () {
     const found = yield* stored(request.id)
 
-    if (Option.isSome(found) && found.value.coordinator !== null) {
+    if (Option.isSome(found) && isWorker(found.value)) {
       return yield* new WorkspaceError({ reason: 'WorkerThread' })
     }
 
@@ -472,7 +450,7 @@ export const runAttempt =
       const prior = yield* savedReceipt(database, request)
 
       if (Option.isSome(prior)) {
-        if (prior.value.resume === 'Queued' && thread.coordinator === null && !held) {
+        if (prior.value.resume === 'Queued' && !isWorker(thread) && !held) {
           return yield* resumeQueuedInput(database, loop, current)
         }
 

@@ -1,13 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
-import {
-  threadNoticesHeader,
-  threadRequestsHeader,
-  WorkspaceError,
-} from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream } from 'effect'
 import { Query } from 'effect/ui'
 
 import { WatchedThread } from '../workspace/services/thread-frames.ts'
+import { threadReadHeaders } from '../workspace/services/thread-headers.ts'
 import {
   ThreadWatch,
   WorkspaceClient,
@@ -30,18 +27,13 @@ export class GetThread extends Query.StreamService<GetThread>()('workspace/GetTh
       return ({ id, preview }) => {
         const source = preview
           ? Stream.fromEffect(
-              client
-                .GetThread(
-                  { id },
-                  { headers: { [threadRequestsHeader]: '1', [threadNoticesHeader]: '1' } },
-                )
-                .pipe(
-                  Effect.mapError(workspaceFailure),
-                  Effect.filterOrFail(
-                    (detail) => detail.id === id,
-                    () => new WorkspaceError({ reason: 'Unavailable' }),
-                  ),
+              client.GetThread({ id }, { headers: threadReadHeaders }).pipe(
+                Effect.mapError(workspaceFailure),
+                Effect.filterOrFail(
+                  (detail) => detail.id === id,
+                  () => new WorkspaceError({ reason: 'Unavailable' }),
                 ),
+              ),
             )
           : recent.trackOpening(id, watchThread(id))
 

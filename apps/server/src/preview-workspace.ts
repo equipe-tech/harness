@@ -17,6 +17,7 @@ import { previewDossier, previewDossierHistory, previewDossierWorker } from './p
 import { previewImageBytes } from './preview-images.ts'
 import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
+import { previewSideChats } from './preview-side-chats.ts'
 import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { projectWork } from './timeline.ts'
@@ -58,6 +59,7 @@ const cases = [
   ...commands.cases,
   ...previewCases(previewTime),
   ...previewDelegation(previewTime),
+  ...previewSideChats(previewTime),
   previewDossierWorker(previewTime),
   ...previewDossierHistory(previewTime),
 ]
@@ -123,13 +125,15 @@ const threads = [
     thread(id, 'pull-request-cases', title, 'Claude', 'Idle', previewTime - 3 * hour),
   ),
   ...cases.map((entry) => {
-    const { id, title, status, events, coordinator, project = 'transcript-cases' } = entry
+    const { id, title, status, events, coordinator, sideChat } = entry
+    const { project = 'transcript-cases' } = entry
     const { runStartedAt } = projectThreadStatus(events, 0, true)
     const waitingFor = entry.detail?.waitingFor
 
     return {
       ...thread(id, project, title, 'Codex', status, events.at(-1)?.recordedAt ?? null),
       ...(coordinator !== undefined && { coordinator: ThreadId.make(coordinator) }),
+      ...(sideChat && { sideChat }),
       ...(runStartedAt !== null && { runStartedAt }),
       ...(waitingFor && { waitingFor }),
     }

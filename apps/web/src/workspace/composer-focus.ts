@@ -11,7 +11,12 @@ export type KeyPress = {
   readonly defaultPrevented: boolean
 }
 
-type FocusTarget = { readonly autofocus: boolean; readonly readOnly: boolean }
+type FocusTarget = {
+  readonly autofocus: boolean
+  readonly readOnly: boolean
+  readonly owns: boolean
+  readonly claims: boolean
+}
 
 const touchFirst = '(pointer: coarse), (hover: none)'
 
@@ -120,12 +125,21 @@ export const attachComposerFocus = (
   const view = document.defaultView
   let target = initial
 
-  const wanted = () => target.autofocus && view?.matchMedia(touchFirst).matches === false
+  const wanted = () =>
+    target.autofocus && target.owns && view?.matchMedia(touchFirst).matches === false
 
   const selecting = () => (document.getSelection()?.toString() ?? '') !== ''
 
+  const claimed = () => {
+    if (focusSpot(node) !== 'Hidden' && document.querySelector(openOverlays) === null) {
+      focus('End')
+    }
+  }
+
   const opened = () => {
-    if (wanted() && takesFocusOnOpen(focusSpot(node))) {
+    if (target.claims) {
+      claimed()
+    } else if (wanted() && takesFocusOnOpen(focusSpot(node))) {
       focus('End')
     }
   }
@@ -137,7 +151,12 @@ export const attachComposerFocus = (
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (target.autofocus && !target.readOnly && redirectsKey(event, focusSpot(node))) {
+    if (
+      target.autofocus &&
+      target.owns &&
+      !target.readOnly &&
+      redirectsKey(event, focusSpot(node))
+    ) {
       focus('End')
     }
   }
@@ -153,7 +172,7 @@ export const attachComposerFocus = (
 
   return {
     receive: (next: FocusTarget) => {
-      const reopened = next.autofocus && !target.autofocus
+      const reopened = (next.autofocus && !target.autofocus) || (next.claims && !target.claims)
 
       target = next
 

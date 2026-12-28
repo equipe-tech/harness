@@ -4,6 +4,7 @@ import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { SubmitThreadInput, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { isWorker } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread, ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { CommandSessions } from '@harness/tools/command-sessions'
 import { Effect, Option, Queue, Schedule } from 'effect'
@@ -60,7 +61,7 @@ export const makeBackgroundCompletions = (
 
     const saveBatch = Effect.fnUntraced(function* (
       id: ThreadId,
-      thread: Pick<SavedThread, 'coordinator'>,
+      thread: Pick<SavedThread, 'coordinator' | 'sideChat'>,
     ) {
       const store = yield* ThreadStore
       const sql = yield* SqlClient.SqlClient
@@ -84,7 +85,7 @@ export const makeBackgroundCompletions = (
         exits,
         waits,
         events,
-        coordinator: thread.coordinator === null,
+        resumable: !isWorker(thread),
         continues: mayContinue && (yield* decidingRunSucceeded(sql, id)),
       })
 

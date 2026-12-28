@@ -2,7 +2,7 @@ import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadSettingsError } from '@harness/contracts/thread-settings'
 import type { UpdateThreadSettings } from '@harness/contracts/thread-settings'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import {
   resolveModelSettings,
@@ -36,10 +36,10 @@ export const threadSettingsUpdate =
         catalog.find(id),
         Option.match({
           onNone: () => Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-          onSome: ({ cwd, model, thinking, speed, account, coordinator }) =>
+          onSome: ({ cwd, model, thinking, speed, account, ...thread }) =>
             Effect.succeed({
               cwd,
-              coordinator,
+              worker: isWorker(thread),
               saved: { model, thinking, speed, account },
               selection: { model, thinking, speed, ...changes },
               account: requestedAccount === undefined ? account : requestedAccount,
@@ -47,13 +47,13 @@ export const threadSettingsUpdate =
         }),
       )
 
-      const { cwd, coordinator, saved, selection, account } = yield* requested
+      const { cwd, worker, saved, selection, account } = yield* requested
 
       if (sameAccountSettings(saved, { ...selection, account })) {
         return
       }
 
-      if (coordinator !== null) {
+      if (worker) {
         return yield* new WorkspaceError({ reason: 'WorkerThread' })
       }
 

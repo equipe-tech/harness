@@ -22,7 +22,13 @@ test('only an opted-in socket receives a single replacement row after a thread r
       Stream.toPull(workspaceStream(url, (client) => client.WatchWorkspace(undefined, { headers })))
 
     const legacy = yield* watch({ authorization })
-    const incremental = yield* watch({ authorization, 'x-harness-workspace-sync': '1' })
+
+    const incremental = yield* watch({
+      authorization,
+      'x-harness-workspace-sync': '1',
+      'x-harness-side-chats': '1',
+    })
+
     const [before] = yield* legacy
     const [snapshot] = yield* incremental
 

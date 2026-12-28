@@ -13,12 +13,12 @@ import { isArchived, isWorker } from './workspace/thread-summary.ts'
 
 type LinkState = Pick<AppModel, 'threadChanges' | 'archives'>
 
-const isCoordinator = (thread: ThreadSummary) => !isWorker(thread) && !thread.starting
+const isLinkable = (thread: ThreadSummary) => !isWorker(thread) && !thread.starting
 
-const listedCoordinator = (workspace: WorkspaceResult, id: ThreadId) => {
+const linkableThread = (workspace: WorkspaceResult, id: ThreadId) => {
   const thread = listedThread(workspace, id)
 
-  return thread && isCoordinator(thread) ? thread : undefined
+  return thread && isLinkable(thread) ? thread : undefined
 }
 
 const projectThread = (
@@ -27,11 +27,11 @@ const projectThread = (
   from: ThreadId,
   id: ThreadId,
 ) => {
-  const target = listedCoordinator(workspace, id)
+  const target = linkableThread(workspace, id)
 
   return target &&
     !deletingThread(state.threadChanges, id) &&
-    listedCoordinator(workspace, from)?.project === target.project
+    linkableThread(workspace, from)?.project === target.project
     ? target
     : undefined
 }
@@ -57,7 +57,7 @@ export const linkedThread = (
 }
 
 const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: ThreadId) => {
-  const project = listedCoordinator(workspace, from)?.project
+  const project = linkableThread(workspace, from)?.project
 
   if (!AsyncResult.isSuccess(workspace) || project === undefined) {
     return { threads: {}, groups: {} }
@@ -68,7 +68,7 @@ const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: Threa
   const linked = workspace.value.threads.filter(
     (thread) =>
       thread.project === project &&
-      isCoordinator(thread) &&
+      isLinkable(thread) &&
       !deletingThread(state.threadChanges, thread.id),
   )
 
@@ -95,27 +95,28 @@ const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: Threa
 
 type Links = ThreadLinks<typeof AppMessage.Type>
 
-const resolved = new WeakMap<WorkspaceResult, LinkState & { readonly links: Links }>()
+type Resolved = Map<ThreadId, LinkState & { readonly links: Links }>
+
+const resolved = new WeakMap<WorkspaceResult, Resolved>()
 
 export const threadLinks = (
   workspace: WorkspaceResult,
   { threadChanges, archives }: LinkState,
   from: ThreadId,
 ): Links => {
-  const last = resolved.get(workspace)
+  const known: Resolved = resolved.get(workspace) ?? new Map()
+  const last = known.get(from)
 
-  if (
-    last?.links.from === from &&
-    last.threadChanges === threadChanges &&
-    last.archives === archives
-  ) {
+  if (last?.threadChanges === threadChanges && last.archives === archives) {
     return last.links
   }
 
   const targets = linkedTargets(workspace, { threadChanges, archives }, from)
   const links = { from, ...targets, pick: AppMessage.PickedThread }
 
-  resolved.set(workspace, { threadChanges, archives, links })
+  known.set(from, { threadChanges, archives, links })
+
+  resolved.set(workspace, known)
 
   return links
 }

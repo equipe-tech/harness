@@ -5,15 +5,14 @@ import { pickerModels } from '../settings/model-preferences.ts'
 import type { ModelPreferences } from '../settings/model-preferences.ts'
 import type { ConversationEntry } from './conversation-pages.ts'
 import { chosenModel } from './model-settings.ts'
+import { isWorker } from './thread-summary.ts'
 
 export const usageLimitOwner: Record<ProviderName, string> = { Claude: 'Claude', Codex: 'ChatGPT' }
 
-type PausedThread = Pick<ThreadDetail, 'quotaResume' | 'archivedAt' | 'coordinator'>
+type PausedThread = Pick<ThreadDetail, 'quotaResume' | 'archivedAt' | 'coordinator' | 'sideChat'>
 
 export const quotaPaused = (thread: PausedThread) =>
-  thread.quotaResume !== undefined &&
-  thread.archivedAt === undefined &&
-  thread.coordinator === undefined
+  thread.quotaResume !== undefined && thread.archivedAt === undefined && !isWorker(thread)
 
 export const limitPause = (entry: ConversationEntry | undefined) =>
   entry?._tag === 'RunStopped' &&

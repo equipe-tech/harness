@@ -1,9 +1,10 @@
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Function, Schema } from 'effect'
 
 import { CommandTarget } from './background-commands.ts'
 import { FinishedList } from './finished-fold.ts'
+import { isWorker } from './thread-summary.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
@@ -27,7 +28,18 @@ const PanelView = Schema.Literals([
   'Command',
   'Terminal',
   'Preview',
+  'SideChat',
 ])
+
+const ShownSideChat = Schema.Struct({ id: ThreadId, parent: ThreadId })
+
+const ComposerOwner = Schema.Literals(['Parent', 'Side'])
+
+const SidePlace = Schema.Struct({
+  id: ThreadId,
+  composer: ComposerOwner,
+  shown: Schema.Boolean,
+})
 
 export const WorkerPanel = Schema.Struct({
   tray: Schema.NullOr(Schema.Literals(['Workers', 'Commands'])),
@@ -43,6 +55,10 @@ export const WorkerPanel = Schema.Struct({
   unfolded: Schema.Array(FinishedList),
   focusedRow: Schema.NullOr(Schema.String),
   resize: Schema.NullOr(WidthDrag),
+  sideChat: Schema.NullOr(ShownSideChat),
+  composer: ComposerOwner,
+  claimsFocus: Schema.Boolean,
+  sidePlaces: Schema.Record(Schema.String, SidePlace),
 })
 
 export type WorkerPanel = typeof WorkerPanel.Type
@@ -61,13 +77,128 @@ export const closedWorkerPanel: WorkerPanel = {
   unfolded: [],
   focusedRow: null,
   resize: null,
+  sideChat: null,
+  composer: 'Parent',
+  claimsFocus: false,
+  sidePlaces: {},
+}
+
+const withoutPlace = ({ sidePlaces, sideChat }: WorkerPanel) => {
+  if (sideChat === null) {
+    return sidePlaces
+  }
+
+  const { [sideChat.parent]: _left, ...places } = sidePlaces
+
+  return places
+}
+
+const composerOwner = (panel: WorkerPanel) =>
+  focusedSideChat(panel) === null ? ('Parent' as const) : ('Side' as const)
+
+const leftPlaces = (panel: WorkerPanel) => {
+  const { sideChat, sidePlaces } = panel
+
+  return sideChat === null
+    ? sidePlaces
+    : {
+        ...sidePlaces,
+        [sideChat.parent]: {
+          id: sideChat.id,
+          composer: composerOwner(panel),
+          shown: shownSideChat(panel) !== null,
+        },
+      }
 }
 
 export const closedPanel = (panel: WorkerPanel): WorkerPanel => ({
   ...closedWorkerPanel,
   width: panel.width,
   splitDiff: panel.splitDiff,
+  sidePlaces: leftPlaces(panel),
 })
+
+export const dismissedPanel = (panel: WorkerPanel): WorkerPanel => ({
+  ...closedPanel(panel),
+  tray: panel.tray,
+  sidePlaces: withoutPlace(panel),
+})
+
+export const returnedPanel = (
+  panel: WorkerPanel,
+  parent: ThreadId | null,
+  { overlaid, waiting }: { readonly overlaid: boolean; readonly waiting: boolean },
+): WorkerPanel => {
+  const closed = closedPanel(panel)
+  const place = parent === null ? undefined : closed.sidePlaces[parent]
+
+  if (parent === null || place === undefined) {
+    return closed
+  }
+
+  const remembered = { ...closed, sideChat: { id: place.id, parent } }
+
+  return place.shown && !overlaid
+    ? {
+        ...remembered,
+        open: true,
+        view: 'SideChat',
+        composer: waiting ? 'Parent' : place.composer,
+      }
+    : remembered
+}
+
+export const parentOwned = (panel: WorkerPanel): WorkerPanel => ({
+  ...panel,
+  composer: 'Parent',
+  claimsFocus: false,
+})
+
+export const openedSideChat = (
+  panel: WorkerPanel,
+  sideChat: typeof ShownSideChat.Type,
+): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'SideChat',
+  sideChat,
+  composer: 'Side',
+  claimsFocus: true,
+})
+
+export const openedSideChats = (panel: WorkerPanel): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'SideChat',
+  ...(panel.sideChat !== null && { composer: 'Side', claimsFocus: true }),
+})
+
+export const leftSideChat = (panel: WorkerPanel, id: ThreadId): WorkerPanel =>
+  panel.sideChat?.id === id
+    ? { ...parentOwned(panel), sideChat: null, sidePlaces: withoutPlace(panel) }
+    : panel
+
+export const shownSideChat = ({ open, view, sideChat }: WorkerPanel) =>
+  open && view === 'SideChat' ? sideChat : null
+
+export const leftParent = (panel: WorkerPanel, parent: ThreadId): WorkerPanel => {
+  const { [parent]: _left, ...sidePlaces } = panel.sidePlaces
+
+  return panel.sideChat?.parent === parent
+    ? { ...parentOwned(panel), sideChat: null, sidePlaces }
+    : { ...panel, sidePlaces }
+}
+
+export const composerFocus = (panel: WorkerPanel, side: boolean) => {
+  const owns = (composerOwner(panel) === 'Side') === side
+
+  return { owns, claims: side && owns && panel.claimsFocus }
+}
+
+export const focusedSideChat = (panel: WorkerPanel) =>
+  panel.composer === 'Side' ? shownSideChat(panel) : null
 
 export const openedWorker = (panel: WorkerPanel, worker: ThreadId): WorkerPanel => ({
   ...panel,
@@ -190,9 +321,11 @@ export const cancelledResize = (panel: WorkerPanel): WorkerPanel =>
 export const workerProfilesOf = ({ workerProfiles = [] }: ThreadDetail) =>
   new Map(workerProfiles.map((profile) => [profile.id, profile]))
 
-export const workersOf = (workspace: Workspace, coordinator: ThreadDetail) => {
-  const workers = workspace.threads.filter((thread) => thread.coordinator === coordinator.id)
-  const order = coordinator.workers
+const rankedWorkers = (
+  threads: Workspace['threads'],
+  { id: parent, workers: order }: ThreadDetail,
+): ReadonlyArray<ThreadSummary> => {
+  const workers = threads.filter((thread) => thread.coordinator === parent && isWorker(thread))
 
   if (workers.length < 2 || order === undefined) {
     return workers
@@ -203,6 +336,20 @@ export const workersOf = (workspace: Workspace, coordinator: ThreadDetail) => {
   return workers.sort(
     (left, right) => (ranks.get(left.id) ?? order.length) - (ranks.get(right.id) ?? order.length),
   )
+}
+
+const rankings = Function.memoize(
+  (_threads: Workspace['threads']) => new Map<string, ReadonlyArray<ThreadSummary>>(),
+)
+
+export const workersOf = ({ threads }: Workspace, coordinator: ThreadDetail) => {
+  const ranked = rankings(threads)
+  const key = [coordinator.id, ...(coordinator.workers ?? [])].join(' ')
+  const workers = ranked.get(key) ?? rankedWorkers(threads, coordinator)
+
+  ranked.set(key, workers)
+
+  return workers
 }
 
 export const isActiveWorker = ({ status }: ThreadSummary) =>

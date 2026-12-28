@@ -5,11 +5,13 @@ import { AsyncResult } from 'effect/reactivity'
 import { resizer } from '#components/Resizer'
 
 import { workerActions } from './app-activity.ts'
+import type { MentionSources } from './app-commands.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
 import { pullRequestTabs } from './app-pull-request-view.ts'
 import { isComposing, openThread, usesGlass } from './app-sheet.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
+import { sideChatsView } from './app-side-chat-view.ts'
 import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalTab } from './app-terminals.ts'
@@ -20,6 +22,7 @@ import { workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
+import type { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import type { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { railLimits } from './workspace/sidebar-rail.ts'
 import type { SidebarRail } from './workspace/sidebar-rail.ts'
@@ -87,8 +90,10 @@ export const workerDock = (
   workspace: WorkspaceResult,
   thread: ThreadResult,
   worker: ThreadResult,
+  sideChat: ThreadResult,
   state: AppModel,
   pullRequest: PageQueries,
+  sources: MentionSources,
 ) => {
   const coordinator = openThread(thread, state.selected)
 
@@ -103,7 +108,12 @@ export const workerDock = (
 
   return workerPanel<
     typeof AppMessage.Type,
-    HttpClient.HttpClient | Scope.Scope | TerminalInput | TerminalWatch | WorkspaceClient
+    | HttpClient.HttpClient
+    | Scope.Scope
+    | TerminalInput
+    | TerminalWatch
+    | TimelinePositions
+    | WorkspaceClient
   >(
     h,
     {
@@ -121,6 +131,7 @@ export const workerDock = (
       environment: environmentSections(h, workspace, coordinator, state),
       pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
       terminal: terminalTab(h, workspace, coordinator, state),
+      sideChats: sideChatsView(h, { workspace, thread, sideChat }, coordinator, state, sources),
     },
     workerActions,
   )

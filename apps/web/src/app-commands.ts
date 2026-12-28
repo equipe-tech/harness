@@ -19,6 +19,7 @@ import { closedTrigger } from './workspace/composer-trigger.ts'
 import type { FileSearch } from './workspace/file-mentions.ts'
 import { leavingThreads } from './workspace/leaving-threads.ts'
 import type { ChipTarget } from './workspace/message-draft.ts'
+import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import { skillDrawer, slashDrawer } from './workspace/skill-mentions.ts'
 import type { SkillList } from './workspace/skill-mentions.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
@@ -32,12 +33,23 @@ type ThreadCommandContext = {
   readonly stop: typeof Stop.Type
   readonly archive: ArchiveChange
   readonly archived: boolean
+  readonly asks: boolean
 }
 
 export type ThreadCommandMessage = Extract<
   typeof AppMessage.Type,
-  { readonly _tag: 'ChangedModelMenu' | 'RequestedStop' | 'RequestedArchive' | 'StartedChat' }
+  {
+    readonly _tag:
+      | 'ChangedModelMenu'
+      | 'RequestedStop'
+      | 'RequestedArchive'
+      | 'StartedChat'
+      | 'RequestedSideChat'
+  }
 >
+
+const askBeside = ({ asks, thread }: ThreadCommandContext) =>
+  asks ? AppMessage.RequestedSideChat({ parent: thread.id }) : undefined
 
 export const threadCommands: ReadonlyArray<
   ComposerCommand<ThreadCommandContext, ThreadCommandMessage>
@@ -74,17 +86,27 @@ export const threadCommands: ReadonlyArray<
     description: 'Start a new chat in this project',
     run: ({ thread }) => AppMessage.StartedChat({ project: thread.project }),
   },
+  { name: 'btw', description: 'Ask in a side chat', run: askBeside },
+  { name: 'side', description: 'Ask in a side chat', run: askBeside },
 ]
+
+const leadsMessage = (draft: ThreadDraft | undefined) =>
+  draft?.trigger._tag === 'Open' && draft.trigger.start === 0
 
 export const threadCommandContext = (
   thread: ThreadDetail,
-  model: Pick<AppModel, 'stops' | 'archives'>,
+  model: Pick<AppModel, 'stops' | 'archives' | 'drafts'>,
   summary: ThreadSummary = thread,
+  connected = false,
 ): ThreadCommandContext => ({
   thread,
   stop: model.stops[thread.id] ?? idleStop,
   archive: model.archives[thread.id] ?? idleArchiveChange,
   archived: isArchived(summary, model.archives[thread.id]),
+  asks:
+    connected &&
+    hostsSideChats(summary, model.archives[thread.id]) &&
+    leadsMessage(model.drafts[thread.id]),
 })
 
 export type MentionSources = { readonly files: FileSearch; readonly skills: SkillList }
@@ -94,7 +116,7 @@ export type Mentionable = MentionSources & NamedSources
 export const namedSources = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
   detail: ThreadDetail,
-  state: Pick<AppModel, 'threadChanges' | 'archives' | 'sidebarNow'>,
+  state: Pick<AppModel, 'threadChanges' | 'archives' | 'sidebarNow' | 'drafts'>,
 ): NamedSources => {
   const now = state.sidebarNow
 
@@ -107,6 +129,9 @@ export const namedSources = (
 
   return {
     workers: workersOf(workspace.value, detail),
+    sideChats: sideChatsOf(workspace.value, state.drafts, state.threadChanges, detail.id).flatMap(
+      ({ summary }) => (summary === undefined ? [] : [summary]),
+    ),
     scope: { threads, project, from, leaving: leavingThreads(state) },
     now,
   }

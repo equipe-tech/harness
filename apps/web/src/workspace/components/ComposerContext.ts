@@ -5,6 +5,8 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { isSideChat } from '../thread-summary.ts'
+
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),
   h.span.class('truncate').children(label),
@@ -50,10 +52,15 @@ export const threadContext = <M, R = never>(
   thread: ThreadDetail,
   model: View.Content<M, R>,
 ) =>
-  composerContext(h, {
-    place: [
-      fact(h, 'folder', thread.projectName, thread.project),
-      thread.branch !== undefined && fact(h, 'branch', thread.branch),
-    ],
-    run: [model, thread.host !== undefined && fact(h, 'screen', thread.host).class('host-context')],
-  })
+  isSideChat(thread)
+    ? composerContext(h, { place: [], run: [model] })
+    : composerContext(h, {
+        place: [
+          fact(h, 'folder', thread.projectName, thread.project),
+          thread.branch !== undefined && fact(h, 'branch', thread.branch),
+        ],
+        run: [
+          model,
+          thread.host !== undefined && fact(h, 'screen', thread.host).class('host-context'),
+        ],
+      })

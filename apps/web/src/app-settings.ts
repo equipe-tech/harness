@@ -51,7 +51,7 @@ import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
-import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { hasParent, isArchived } from './workspace/thread-summary.ts'
 import { connectedWorkspace, currentWorkspace } from './workspace/workspace-connection.ts'
 
 const changedPreferences = (preferences: Preferences) =>
@@ -199,7 +199,7 @@ export const appUsage = (h: H, state: AppModel, surface: typeof UsagePage.props.
 const archivedThreads = (workspace: WorkspaceResult) =>
   AsyncResult.isSuccess(workspace)
     ? workspace.value.threads
-        .filter((thread) => isArchived(thread) && !isWorker(thread))
+        .filter((thread) => isArchived(thread) && !hasParent(thread))
         .toSorted((left, right) => (right.archivedAt ?? 0) - (left.archivedAt ?? 0))
     : []
 
@@ -211,7 +211,7 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
       live: connectedWorkspace(workspace) !== undefined,
       threads:
         snapshot?.threads.filter(
-          (thread) => !isArchived(thread) && !isWorker(thread) && !thread.starting,
+          (thread) => !isArchived(thread) && !hasParent(thread) && !thread.starting,
         ) ?? [],
     },
   })

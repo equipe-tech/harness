@@ -9,9 +9,7 @@ import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 import { resizer } from '#components/Resizer'
 import type { ResizerActions } from '#components/Resizer'
-import { ReturnFocus } from '#components/ReturnFocus'
 import { styleLength } from '#components/StyleLength'
-import { threadStatus } from '#components/ThreadStatus'
 
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
@@ -32,6 +30,8 @@ import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
+import { activityTab, closeTab, sideChatsTab } from './PanelTabs.ts'
+import type { SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
@@ -39,8 +39,6 @@ import type { PullRequestTabs } from './PullRequestTabs.ts'
 import type { TerminalTab } from './Terminals.ts'
 import { activeGroups } from './WorkerBadges.ts'
 import { identityText, workerIdentity } from './WorkerIdentity.ts'
-
-type Status = ThreadSummary['status']
 
 type Result<A> = AsyncResult.AsyncResult<A, WorkspaceError>
 
@@ -183,33 +181,6 @@ const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerAction
     resizerActions(actions),
   )
 
-const closeTab = <M>(h: Html.H<M>, label: string, close: M) =>
-  h.button
-    .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': label, title: label })
-    .onMount(ReturnFocus({ container: '.worker-tab-list', target: '[data-worker-overview]' }))
-    .on('click', close)
-    .children(icon(h, 'close'))
-
-const activityTab = <M>(
-  h: Html.H<M>,
-  title: string,
-  status: Status,
-  active: boolean,
-  open: M,
-  close: M,
-  label: string,
-) =>
-  h.div
-    .key(label)
-    .class('worker-tab')
-    .children(
-      panelTab(h, active, open)
-        .attr('title', title)
-        .children(threadStatus(h, status), h.span.class('truncate').children(title)),
-      closeTab(h, label, close),
-    )
-
 const workerOverview = <M, R>(
   h: Html.H<M>,
   { workers, profiles, panel, now }: PanelView<M, R>,
@@ -272,6 +243,7 @@ type PanelView<M, R> = {
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
+  readonly sideChats?: SideChatsView<M, R> | undefined
 }
 
 const workerView = <M, R>(h: Html.H<M>, view: PanelView<M, R>, id: ThreadId) => {
@@ -337,7 +309,14 @@ const panelActions = <M, R>(
   )
 }
 
-const openedTab = <M, R>({ panel, pullRequest, terminal, preview }: PanelView<M, R>) => ({
+const openedTab = <M, R>({
+  panel,
+  pullRequest,
+  terminal,
+  preview,
+  sideChats,
+}: PanelView<M, R>) => ({
+  sideChats: panel.view === 'SideChat' ? sideChats : undefined,
   pullRequest: showsPullRequest(panel) ? pullRequest : undefined,
   terminal: showsTerminals(panel) ? terminal : undefined,
   preview: panel.view === 'Preview' ? preview : undefined,
@@ -350,7 +329,8 @@ const panelSelection = <M, R>(view: PanelView<M, R>) => {
   const worker = workers.find(({ id }) => id === panel.worker)
   const shown = shownWorker(panel) === worker?.id ? worker : undefined
   const tab = openedTab(view)
-  const overview = !(selected ?? shown ?? tab.pullRequest ?? tab.terminal ?? tab.preview)
+
+  const overview = ![selected, shown, ...Object.values(tab)].some((open) => open !== undefined)
 
   return { command, selected, worker, shown, ...tab, overview }
 }
@@ -358,7 +338,14 @@ const panelSelection = <M, R>(view: PanelView<M, R>) => {
 const panelBody = <M, R>(
   h: Html.H<M>,
   view: PanelView<M, R>,
-  { selected, shown, pullRequest, terminal, preview }: ReturnType<typeof panelSelection<M, R>>,
+  {
+    selected,
+    shown,
+    pullRequest,
+    terminal,
+    preview,
+    sideChats,
+  }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) => {
   if (preview) {
@@ -373,7 +360,7 @@ const panelBody = <M, R>(
     return workerView(h, view, shown.id)
   }
 
-  return (pullRequest ?? terminal)?.body() ?? overview(h, view, actions)
+  return (pullRequest ?? terminal ?? sideChats)?.body() ?? overview(h, view, actions)
 }
 
 const previewTab = <M>(
@@ -392,7 +379,13 @@ const previewTab = <M>(
 
 const panelTabs = <M, R>(
   h: Html.H<M>,
-  { panel, pullRequest: tabs, terminal: terminals, preview: docked }: PanelView<M, R>,
+  {
+    panel,
+    pullRequest: tabs,
+    terminal: terminals,
+    preview: docked,
+    sideChats: chats,
+  }: PanelView<M, R>,
   {
     command,
     selected,
@@ -401,6 +394,7 @@ const panelTabs = <M, R>(
     terminal,
     preview,
     overview,
+    sideChats,
   }: ReturnType<typeof panelSelection<M, R>>,
   actions: WorkerActions<M>,
 ) =>
@@ -421,6 +415,7 @@ const panelTabs = <M, R>(
           .key('terminal')
           .class('worker-tab pull-request-tab')
           .children(panelTab(h, terminal !== undefined, terminals.opened).children('Terminal')),
+      chats && sideChatsTab(h, chats, sideChats !== undefined),
       docked && previewTab(h, docked, preview !== undefined, actions),
       worker &&
         activityTab(

@@ -1,6 +1,6 @@
 import { Schema } from 'effect'
 
-export const FinishedList = Schema.Literals(['Workers', 'Commands', 'PullRequests'])
+export const FinishedList = Schema.Literals(['Workers', 'Commands', 'PullRequests', 'SideChats'])
 
 export type FinishedList = typeof FinishedList.Type
 

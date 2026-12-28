@@ -188,7 +188,7 @@ export const questionOptions = <M>(h: Html.H<M>, messages: OptionMessages<M>, li
     .class(...layoutClass(question, docked))
     .attrs({
       role: question.field === 'MultipleChoice' ? 'group' : 'radiogroup',
-      'aria-labelledby': 'question-text',
+      'aria-labelledby': h.id('question-text'),
       'data-tiles': tilesPreviews(question) ? String(question.options.length) : undefined,
     })
 

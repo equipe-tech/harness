@@ -8,6 +8,7 @@ import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
+import { chatThread } from './app-chat-thread.ts'
 import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { listedThread } from './app-queries.ts'
@@ -19,6 +20,9 @@ import { changingThread } from './app-thread-delivery.ts'
 import { isCheckoutFailure } from './workspace/checkout-failure.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
 import { unchangedDraft } from './workspace/draft-submission.ts'
+import { beginSideChat } from './workspace/side-chat-commands.ts'
+import { unsentSide } from './workspace/side-start.ts'
+import type { SideStart } from './workspace/side-start.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { hasOpenRun, isArchived, isRunning, isWorker } from './workspace/thread-summary.ts'
@@ -84,7 +88,7 @@ export const rejectedSubmission = (
   outbox: rejectedOutbox(draft, error, workspace),
 })
 
-const activeOutbox = (model: AppModel, id: ThreadId) => {
+export const activeOutbox = (model: AppModel, id: ThreadId) => {
   const draft = model.drafts[id]
   const outbox = automatic(draft?.outbox)
 
@@ -160,8 +164,27 @@ const disconnectedDraft = AppDef.update('DisconnectedDraft', ($, { id, inputId }
     : $.model
 })
 
-export const sendInput = (input: SubmitThreadInput) => {
+const startedSideChat = (input: SubmitThreadInput, side: SideStart) => {
   const { id, inputId } = input
+
+  return beginSideChat(input, side).pipe(
+    Command.match({
+      onSuccess: (thread) =>
+        thread === id
+          ? AppMessage.AcceptedDraft({ id, inputId })
+          : AppMessage.RejectedDraft({ id, inputId, reason: 'Unavailable' }),
+      onFailure: ({ reason }) => AppMessage.RejectedDraft({ id, inputId, reason }),
+    }),
+  )
+}
+
+export const sendInput = (input: SubmitThreadInput, side: SideStart | null) => {
+  const { id, inputId } = input
+  const unsent = unsentSide(side)
+
+  if (unsent) {
+    return startedSideChat(input, unsent)
+  }
 
   return SendThreadInput.make(input).pipe(
     Command.match({
@@ -178,7 +201,8 @@ const canResume = (row: ThreadSummary) =>
   !row.starting && !isWorker(row) && !isArchived(row) && !hasOpenRun(row)
 
 const resumeTarget = ({ queries, model }: Update, id: ThreadId, sequence: number) => {
-  const { workspace, thread } = queries
+  const { workspace } = queries
+  const thread = chatThread({ model, queries }, id)
   const detail = composerThread(workspace, thread, { ...model, selected: id })
   const summary = listedThread(workspace, id)
 
@@ -199,7 +223,7 @@ export const retryOutbox = ($: Update, draft: ThreadDraft, input: SubmitThreadIn
           ...drafts,
           [input.id]: { ...draft, sending: true, error: null, outbox: 'Manual' as const },
         }),
-      }).run(sendInput(input))
+      }).run(sendInput(input, draft.side))
     : $.model
 
 const resumeInput = ($: Update, draft: ThreadDraft, id: ThreadId) => {
@@ -222,7 +246,7 @@ const reconnectedDraft = AppDef.update('ReconnectedDraft', ($, { id, inputId }) 
     !outbox?.disconnected ||
     draft?.submission?.input.inputId !== inputId ||
     draft.sending ||
-    !freshConnection($.queries, id)
+    !freshConnection({ workspace: $.queries.workspace, thread: chatThread($, id) }, id)
   ) {
     return $.model
   }
@@ -241,7 +265,8 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
     return false
   }
 
-  const { workspace, thread } = $.queries
+  const { workspace } = $.queries
+  const thread = chatThread($, id)
   const detail = composerThread(workspace, thread, { ...$.model, selected: id })
 
   if (AsyncResult.isInitial(workspace)) {
@@ -269,6 +294,10 @@ const heldAfterSave = (
     return null
   }
 
+  if (unsentSide(draft.side)) {
+    return disconnectedOutbox(draft, $.queries.workspace)
+  }
+
   if (
     (pending && current?.navigation !== $.model.manualNavigation) ||
     !deliveryTarget($, draft, input.id)
@@ -290,7 +319,7 @@ const savedSubmission = AppDef.update('SavedSubmission', ($, { id, inputId, pend
   const outbox = heldAfterSave($, draft, input, pending)
 
   return outbox === undefined
-    ? $.run(sendInput(input))
+    ? $.run(sendInput(input, draft.side))
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox, sending: false } }),
       })

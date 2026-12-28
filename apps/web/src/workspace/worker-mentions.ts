@@ -17,6 +17,7 @@ import { activityAge } from './thread-summary.ts'
 
 export type NamedSources = {
   readonly workers: ReadonlyArray<ThreadSummary>
+  readonly sideChats?: ReadonlyArray<ThreadSummary>
   readonly scope: MentionScope | undefined
   readonly now: number | null
 }
@@ -39,12 +40,12 @@ export const workerChip = (
 const workerStatus = ({ status }: ThreadSummary) =>
   status === 'Waiting' ? 'waiting for the coordinator' : threadStatusLabel[status].toLowerCase()
 
-const foundWorkers = (workers: ReadonlyArray<ThreadSummary>, query: string) =>
-  workers
-    .flatMap((worker) => {
-      const rank = nameRank(foldedName(worker.title), query)
+const foundRows = (rows: ReadonlyArray<ThreadSummary>, query: string) =>
+  rows
+    .flatMap((row) => {
+      const rank = nameRank(foldedName(row.title), query)
 
-      return rank === undefined ? [] : [{ worker, rank }]
+      return rank === undefined ? [] : [{ row, rank }]
     })
     .sort((left, right) => left.rank - right.rank)
 
@@ -53,17 +54,39 @@ const workerSection = <M>(
   query: string,
   picked: Picked<M>,
 ): Section<M> => {
-  const found = foundWorkers(workers, query)
+  const found = foundRows(workers, query)
 
   return {
     label: 'Agents',
     leads: (found[0]?.rank ?? Infinity) <= leadingRank,
-    rows: found.map(({ worker }) => ({
+    rows: found.map(({ row: worker }) => ({
       key: `worker:${worker.id}`,
       icon: { provider: worker.provider },
       label: worker.title,
       description: `Worker of this thread, ${workerStatus(worker)}`,
       picked: picked(workerChip(worker)),
+    })),
+  }
+}
+
+const sideChatSection = <M>(
+  sideChats: ReadonlyArray<ThreadSummary>,
+  now: number | null,
+  query: string,
+  picked: Picked<M>,
+): Section<M> => {
+  const found = foundRows(sideChats, query)
+
+  return {
+    label: 'Side chats',
+    leads: (found[0]?.rank ?? Infinity) <= leadingRank,
+    rows: found.map(({ row }) => ({
+      key: `thread:${row.id}`,
+      icon: 'thought',
+      label: row.title,
+      description: threadStatusLabel[row.status],
+      ...lastActive(row, now),
+      picked: picked(threadMention(row)),
     })),
   }
 }
@@ -153,12 +176,13 @@ export const mentionDrawer = <M>(
   query: string,
   picked: Picked<M>,
 ): DrawerContent<M> => {
-  const { workers, scope, now } = sources
+  const { workers, sideChats = [], scope, now } = sources
   const folded = foldedName(query)
   const content = fileDrawer(query, files, (path) => picked(fileChip(path)))
 
   const sections = [
     workerSection(workers, folded, picked),
+    sideChatSection(sideChats, now, folded, picked),
     ...(scope === undefined ? [] : threadSections(scope, now, folded, picked)),
   ].filter(({ rows }) => rows.length > 0)
 

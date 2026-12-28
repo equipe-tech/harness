@@ -13,7 +13,8 @@ import { attachmentDraftFields, emptyAttachments, isUploading } from './attachme
 import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
-import { isRunning } from './thread-summary.ts'
+import { SideStart } from './side-start.ts'
+import { isRunning, isWorker } from './thread-summary.ts'
 import { isUserMessage } from './turns.ts'
 
 export const PendingMessage = Schema.Struct({ inputId: InputId, text: Schema.String })
@@ -58,6 +59,7 @@ const Outbox = Schema.Union([
 ])
 
 export const ThreadDraft = Schema.Struct({
+  side: Schema.NullOr(SideStart),
   outbox: Schema.NullOr(Outbox),
   message: MessageDraft,
   trigger: Trigger,
@@ -73,6 +75,7 @@ export const ThreadDraft = Schema.Struct({
 export type ThreadDraft = typeof ThreadDraft.Type
 
 export const blankDraft: ThreadDraft = {
+  side: null,
   message: emptyMessage,
   outbox: null,
   trigger: closedTrigger,
@@ -135,7 +138,7 @@ export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: bo
 
   return input?.id === thread.id &&
     !isRunning(thread) &&
-    thread.coordinator === undefined &&
+    !isWorker(thread) &&
     !saving &&
     echoedInput(thread, draft) === undefined
     ? input
@@ -144,7 +147,7 @@ export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: bo
 
 export const acceptsImages = (thread: ThreadDetail, draft: ThreadDraft, saving: boolean) =>
   thread.imageInput === true &&
-  thread.coordinator === undefined &&
+  !isWorker(thread) &&
   thread.status !== 'Waiting' &&
   !draft.sending &&
   !saving

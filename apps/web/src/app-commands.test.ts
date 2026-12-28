@@ -39,7 +39,7 @@ const typed = (query: string) => ({
 const shown = (
   detail: ThreadDetail,
   query = '',
-  model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {} },
+  model: Parameters<typeof threadCommandContext>[1] = { stops: {}, archives: {}, drafts: {} },
 ) =>
   threadDrawer(typed(query), threadCommandContext(detail, model), nothing, true)
     ?.groups.filter(({ rows }) => rows.length > 0)
@@ -52,6 +52,7 @@ test('lists the commands that apply to the thread under Commands', () => {
     shown({ ...thread, status: 'Failed', runId }, '', {
       stops: { [id]: { ...idleStop, runId, sending: true } },
       archives: {},
+      drafts: {},
     }),
     shown({ ...thread, archivedAt: 1 }),
     shown({ ...thread, coordinator: ThreadId.make('coordinator') }),

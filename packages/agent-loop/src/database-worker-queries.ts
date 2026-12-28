@@ -33,6 +33,7 @@ type WorkspaceTables = {
   readonly workspaceState: boolean
   readonly journal: boolean
   readonly waits: boolean
+  readonly sideChats: boolean
 }
 
 type WorkspaceCache = {
@@ -100,7 +101,8 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
       `SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('thread_events', 'thread_workspace_state', 'background_waits', 'request_waits')
       UNION ALL SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'thread_events' AND name IN (${triggerList})
       UNION ALL SELECT 'journal' FROM pragma_table_info('workspace_change_cursor') state, pragma_table_info('workspace_changes') change
-        WHERE state.name = 'epoch' AND change.name = 'sequence'`,
+        WHERE state.name = 'epoch' AND change.name = 'sequence'
+      UNION ALL SELECT 'side_chats' FROM pragma_table_info('threads') WHERE name = 'side_finished_at'`,
     )
     .all()
 
@@ -110,6 +112,7 @@ const inspectWorkspaceTables = (db: Database): WorkspaceTables => {
     events: names.has('thread_events'),
     journal: names.has('journal'),
     waits: names.has('background_waits') && names.has('request_waits'),
+    sideChats: names.has('side_chats'),
     workspaceState:
       names.has('thread_workspace_state') &&
       workspaceStateTriggers.every((trigger) => names.has(trigger)),
@@ -135,10 +138,11 @@ const stateColumnsSql = (events: boolean) =>
 
 const project = 'COALESCE(t.project, t.cwd)'
 
-const buildThreadsSql = ({ events, waits }: WorkspaceTables) => `
+const buildThreadsSql = ({ events, waits, sideChats }: WorkspaceTables) => `
   WITH t AS MATERIALIZED (
     SELECT id, cwd, model, thinking, project, title, read_sequence, coordinator, archived_at,
-      pinned_at, thread_group, lifecycle, position
+      pinned_at, thread_group, lifecycle, position,
+      ${sideChats ? 'side_access, side_finished_at' : 'NULL AS side_access, NULL AS side_finished_at'}
     FROM threads t
     WHERE NOT EXISTS (SELECT 1 FROM projects r WHERE r.path = ${project} AND r.removed_at IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM thread_starts s WHERE s.id = t.id)
@@ -147,6 +151,7 @@ const buildThreadsSql = ({ events, waits }: WorkspaceTables) => `
   SELECT
     t.id, t.cwd, ${project} AS project, p.name AS projectName, t.model, t.thinking,
     t.read_sequence AS readSequence, t.coordinator AS coordinator,
+    t.side_access AS sideAccess, t.side_finished_at AS sideFinishedAt,
     t.archived_at AS archivedAt, t.pinned_at AS pinnedAt, t.thread_group AS threadGroup,
     t.lifecycle AS lifecycle, t.position AS position, ${waits ? heldWaitsSql('t.id') : 'NULL'} AS waits,
     ${stateColumnsSql(events)}

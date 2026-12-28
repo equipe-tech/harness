@@ -72,6 +72,7 @@ const eventLine = (now: () => number) =>
       ThreadRequestProgress: () => undefined,
       ThreadNotificationSkipped: () => undefined,
       ThreadRequestClosed: () => undefined,
+      ParentObserved: () => undefined,
       ItemCompleted: ({ item }) => itemLine(item),
       ResponseEnded: () => undefined,
       ResponseRetryScheduled: ({ reason, attempt, retryAt }) =>
@@ -101,6 +102,7 @@ const eventLine = (now: () => number) =>
       ProviderAccountBound: () => undefined,
       ProviderAccountChanged: () => 'Provider account changed.',
       HistoryCompacted: () => 'History compacted.',
+      InheritedHistoryCompacted: () => undefined,
       AttachmentsWithheld: () => undefined,
       InstructionsLoaded: ({ files }) =>
         `Loaded instructions: ${files.map(({ path }) => terminalInline(path)).join(', ')}.`,

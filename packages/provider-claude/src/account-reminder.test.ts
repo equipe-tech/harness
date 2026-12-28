@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
+import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Option } from 'effect'
 
 import { withAccountReminder } from './account-reminder.ts'
@@ -108,11 +109,30 @@ const restarts = (env: Readonly<Record<string, string>> = {}) =>
       const first = yield* turn(email, 'import', true)
       const second = yield* turn(email, 'import', true)
 
+      const beside = Effect.fnUntraced(function* (id: string, shared: boolean) {
+        const base = request([...messages, user('import')], {
+          account: Option.some(accountKey(email, 'stub-org')),
+        })
+
+        const events = yield* readEvents({
+          ...base,
+          threadId: ThreadId.make(id),
+          ...(shared && { cacheThread: base.threadId }),
+        })
+
+        const closed = events.find((event) => event._tag === 'ItemClosed')
+
+        return closed?.item._tag === 'AssistantText' ? closed.item.text : ''
+      })
+
+      const side = yield* beside('side', true)
+      const alone = yield* beside('alone', false)
+
       yield* signIn('second@example.com')
 
       const switched = yield* turn('second@example.com', 'import', true)
 
-      return { first, second, switched }
+      return { first, second, side, alone, switched }
     }).pipe(
       Effect.provide(
         stubLayer({
@@ -142,6 +162,15 @@ test('repeats the account reminder at each earlier launch of the same account', 
   expect(prompts(output.first)).toEqual([['reminder', 'launch'], ['live']])
 
   expect(prompts(output.second)).toEqual([['reminder', 'launch'], ['live'], ['reminder', 'import']])
+
+  expect(prompts(output.side)).toEqual([
+    ['reminder', 'launch'],
+    ['live'],
+    ['reminder', 'import'],
+    ['reminder', 'import'],
+  ])
+
+  expect(prompts(output.alone)).toEqual([['launch'], ['live'], ['import'], ['import']])
 
   expect(prompts(output.switched)).toEqual([['launch'], ['live'], ['import'], ['import']])
 })

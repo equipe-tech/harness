@@ -3,8 +3,8 @@ import { Effect, Option } from 'effect'
 
 import { approvedContext, MemoryReader } from './context-memory.ts'
 import { compactionWindow } from './history-compaction.ts'
+import { withMemoryNotes } from './message-batches.ts'
 import type { ModelProvider, ModelRequest, ModelCapability } from './model-provider.ts'
-import { withMemoryNotes } from './thread-projections.ts'
 
 const frame = (
   approved: ReturnType<typeof approvedContext>,

@@ -4,8 +4,8 @@ import { HashMap, Option } from 'effect'
 
 import { cellInventory, waitToolName } from './cell-collection.ts'
 import { operationalState } from './history-lineage.ts'
-import { runTasksOf } from './operational-state.ts'
-import type { AcceptedInput, OperationalState } from './operational-state.ts'
+import { furthestInherited, runTasksOf } from './operational-state.ts'
+import type { AcceptedInput, InheritedCompaction, OperationalState } from './operational-state.ts'
 import { foldRunTasks, isTaskEvent, runTaskLists } from './run-tasks.ts'
 import { unseenThreadWaits } from './thread-coordination.ts'
 import { latestResponseSequence, projectThreadRun, waitsForRun } from './thread-status.ts'
@@ -252,4 +252,12 @@ export const latestCompaction = (events: ReadonlyArray<ThreadEvent>) => {
         )
       : state.compaction,
   )
+}
+
+export const latestInheritedCompaction = (events: ReadonlyArray<ThreadEvent>) => {
+  const state = operationalState(events)
+
+  return state === undefined
+    ? events.reduce<InheritedCompaction | undefined>(furthestInherited, undefined)
+    : state.inherited
 }

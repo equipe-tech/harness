@@ -145,6 +145,22 @@ test('restores the row for another review when the confirmed deletion impact cha
     .expectExact(issued(GetThreadDeletion.make({ id: other.id })))
 })
 
+test('a refused deletion names the open thread that blocks it and can be confirmed again', () => {
+  scene()
+    .childEmit(Menu, menu, picked('Delete'))
+    .resolve(GetThreadDeletion, impact)
+    .click(confirmed)
+    .fail(DeleteThread, new WorkspaceError({ reason: 'InheritorOpenRun' }))
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText(
+      'A thread opened from one of its side chats is running or waiting for you. Stop that thread first.',
+    )
+    .expect(confirmed)
+    .toBeDisabled(false)
+    .expect(otherRow)
+    .toExist()
+})
+
 test('deletes the thread of the sidebar row and keeps the open conversation', () => {
   const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
 

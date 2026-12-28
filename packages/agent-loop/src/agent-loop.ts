@@ -9,7 +9,9 @@ import type { LoopCatalog } from './code-mode-tools.ts'
 import { instructionLoader } from './directory-instructions.ts'
 import { appendHistory } from './history-lineage.ts'
 import { ModelProvider, ModelSettings, ProviderError } from './model-provider.ts'
+import { ParentThreads } from './parent-threads.ts'
 import { QuotaLedger } from './quota-ledger.ts'
+import { makeRequestInheritance } from './request-inheritance.ts'
 import { replayableMemory } from './request-memory.ts'
 import { firstRequest, recoverResponse, requestAfter } from './response-recovery.ts'
 import type { RequestStart } from './response-recovery.ts'
@@ -98,6 +100,11 @@ export class AgentLoop extends Context.Service<
       const threads = yield* RcMap.make({ lookup: (_threadId: ThreadId) => makeControl })
       const pausedRuns = new Map<ThreadId, Run>()
       const model = Option.fromUndefinedOr(provider.models.find(({ id }) => id === settings.model))
+      const parents = Option.getOrUndefined(yield* Effect.serviceOption(ParentThreads))
+
+      if (settings.inherited && !parents) {
+        return yield* Effect.die('A thread that inherits history needs the ParentThreads service.')
+      }
 
       const tools = yield* responseTools(
         store,
@@ -125,6 +132,7 @@ export class AgentLoop extends Context.Service<
         accounts,
         loadInstructions,
         memory,
+        makeRequestInheritance(settings, model, parents),
       )
 
       const imageInput = Option.exists(model, (capability) => capability.imageInput)
@@ -134,7 +142,7 @@ export class AgentLoop extends Context.Service<
         provider,
         output.project,
         quota.observe,
-        delegation,
+        settings.sideChat ? undefined : delegation,
         tools.coordination,
       )
 

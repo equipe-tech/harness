@@ -50,6 +50,7 @@ import { Questions } from './question.ts'
 import { ContinueWithModel, QuotaPause, SetQuotaResume } from './quota-resume.ts'
 import { ServerStatus } from './server-status.ts'
 import { WorkspaceRecovery } from './server-trace.ts'
+import { sideChatRpcs } from './side-chat.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
@@ -57,7 +58,7 @@ import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
 import { lifecycleRpcs } from './thread-lifecycle.ts'
 import { RunUsage, ThreadMeters } from './thread-meters.ts'
-import { ThreadLocation, ThreadTitle } from './thread-organization.ts'
+import { organizationRpcs } from './thread-organization.ts'
 import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
@@ -127,6 +128,7 @@ const ThreadSessionState = ThreadDetail.mapFields(
     'id',
     'cwd',
     'coordinator',
+    'sideChat',
     'model',
     'thinking',
     'speed',
@@ -291,6 +293,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ...lifecycleRpcs,
   ...memoryRpcs,
   ...workerLimitRpcs,
+  ...sideChatRpcs,
   placementRpc,
   Rpc.make('EditThreadGroup', {
     payload: GroupThreads,
@@ -427,27 +430,7 @@ export const WorkspaceRpc = RpcGroup.make(
   ArchiveThread,
   ArchiveCompletedThread,
   UnarchiveThread,
-  Rpc.make('RenameThread', {
-    payload: { id: ThreadId, title: ThreadTitle },
-    error: WorkspaceError,
-  }),
-  Rpc.make('PinThread', {
-    payload: { id: ThreadId, pinned: Schema.Boolean },
-    error: WorkspaceError,
-  }),
-  Rpc.make('MarkThreadUnread', {
-    payload: { id: ThreadId },
-    error: WorkspaceError,
-  }),
-  Rpc.make('GetThreadLocation', {
-    payload: { id: ThreadId },
-    success: ThreadLocation,
-    error: WorkspaceError,
-  }),
-  Rpc.make('RevealThreadFolder', {
-    payload: { id: ThreadId },
-    error: WorkspaceError,
-  }),
+  ...organizationRpcs,
   Rpc.make('GetThreadDeletion', {
     payload: { id: ThreadId },
     success: ThreadDeletion,

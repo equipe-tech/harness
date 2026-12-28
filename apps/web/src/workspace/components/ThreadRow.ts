@@ -18,6 +18,7 @@ import { choices as lifecycle } from '../lifecycle-choices.ts'
 import { badgeLabel } from '../pull-request-label.ts'
 import { draggedReference } from '../reference-drag.ts'
 import { leavesRow } from '../row-focus.ts'
+import type { SideStatus } from '../side-chats.ts'
 import { completedGroupIds } from '../sidebar-groups.ts'
 import type { GroupAction } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -34,11 +35,13 @@ import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
+import { sideChatMark } from './SideChatMark.ts'
 import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
 import { highlightedTitle } from './TitleHighlight.ts'
 
 export type ThreadRowState = {
+  readonly sideStatuses?: ReadonlyMap<ThreadId, SideStatus>
   readonly search?: string | null
   readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
@@ -393,6 +396,7 @@ const listedRow = <M>(
   search: ThreadRowState['search'],
   hold: string | null | undefined,
   neighbors: NeighborSides | undefined,
+  side: SideStatus | undefined,
 ) => {
   const title = rowTitle(thread, tree)
 
@@ -424,7 +428,10 @@ const listedRow = <M>(
           title: `${title} (${described})`,
         })
         .on('click', activateRow(thread, actions, pick))
-        .children(rowContent(h, thread, tree, age, detail, badge, triaged, search)),
+        .children(
+          rowContent(h, thread, tree, age, detail, badge, triaged, search),
+          sideChatMark(h, side),
+        ),
       pickButton(h, thread, pick, actions),
       !thread.starting &&
         rowActions(
@@ -486,4 +493,5 @@ export const threadRow = <M>(
         state.search,
         state.lifecycleHold?.(thread.id),
         rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
+        state.sideStatuses?.get(thread.id),
       )

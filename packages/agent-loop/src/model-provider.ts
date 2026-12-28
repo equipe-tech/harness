@@ -1,6 +1,7 @@
 import type { ResponseId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { ProviderIssue, ProviderProbe } from '@harness/contracts/provider-account'
+import type { SideChatAccess } from '@harness/contracts/side-chat'
 import type {
   ModelUsage,
   ProviderFailureReason,
@@ -11,6 +12,7 @@ import { Array as Arr, Clock, Context, Data, Effect, Function, Layer, Stream } f
 import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
+import type { Inheritance } from './parent-threads.ts'
 import type { QuotaObservation } from './quota-ledger.ts'
 import { messageImages } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
@@ -53,6 +55,8 @@ export class ModelSettings extends Context.Service<
   ModelConfiguration & {
     readonly preferredAccount?: string | undefined
     readonly readOnlyTools?: boolean | undefined
+    readonly inherited?: Inheritance | undefined
+    readonly sideChat?: SideChatAccess | undefined
   }
 >()('@harness/agent-loop/ModelSettings') {}
 
@@ -105,6 +109,7 @@ export const matchAccount = <A extends Pick<ProviderAccount, 'id' | 'label'>>(
 
 export type ModelRequest = ModelConfiguration & {
   readonly threadId: ThreadId
+  readonly cacheThread?: ThreadId | undefined
   readonly runId: RunId
   readonly responseId: ResponseId
   readonly account: Option.Option<string>

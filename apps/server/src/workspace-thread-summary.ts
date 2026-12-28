@@ -3,12 +3,15 @@ import { basename } from 'node:path'
 import { WaitNames } from '@harness/agent-loop/background-waits'
 import { ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
+import { SideChatAccess } from '@harness/contracts/side-chat'
+import type { SideChat } from '@harness/contracts/side-chat'
 import { ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { threadSummaryTitle } from '@harness/contracts/workspace-sync'
 import { Schema } from 'effect'
 
+import { isWorkerRow } from './worker-row.ts'
 import { modelProvider } from './workspace-meters.ts'
 import type { MeterSources } from './workspace-meters.ts'
 
@@ -22,6 +25,8 @@ export const ThreadRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   readSequence: Schema.Natural,
   coordinator: Schema.NullOr(ThreadId),
+  sideAccess: Schema.optionalKey(Schema.NullOr(SideChatAccess)),
+  sideFinishedAt: Schema.optionalKey(Schema.NullOr(Schema.Natural)),
   archivedAt: Schema.NullOr(Schema.Natural),
   pinnedAt: Schema.NullOr(Schema.Natural),
   threadGroup: Schema.optionalKey(Schema.NullOr(Schema.fromJsonString(ThreadGroup))),
@@ -85,12 +90,27 @@ type SummaryRow = typeof ThreadRow.Type &
   }
 
 const summaryAlert = (row: SummaryRow, alert: SummaryStatus['alert']) =>
-  row.coordinator === null && row.archivedAt === null
+  !isWorkerRow(row) && row.archivedAt === null
     ? {
         alert,
         ...(alert?.kind === 'Failed' && { unseenFailure: alert.sequence > row.readSequence }),
       }
     : { alert: null }
+
+export const rowSideChat = ({
+  sideAccess,
+  sideFinishedAt,
+}: Pick<typeof ThreadRow.Type, 'sideAccess' | 'sideFinishedAt'>): {
+  readonly sideChat?: SideChat
+} =>
+  sideAccess
+    ? {
+        sideChat: {
+          access: sideAccess,
+          ...(typeof sideFinishedAt === 'number' && { finishedAt: sideFinishedAt }),
+        },
+      }
+    : {}
 
 const summaryPlace = ({ pinnedAt, position }: SummaryRow) => ({
   ...(pinnedAt !== null && { pinnedAt }),
@@ -110,6 +130,7 @@ export const toProjectedSummary = (
   lastActivityAt: row.lastActivityAt,
   ...(runStartedAt !== null && { runStartedAt }),
   ...(row.coordinator !== null && { coordinator: row.coordinator }),
+  ...rowSideChat(row),
   ...(row.archivedAt !== null && { archivedAt: row.archivedAt }),
   ...summaryPlace(row),
   ...(row.threadGroup && { group: row.threadGroup }),

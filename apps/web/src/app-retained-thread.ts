@@ -11,6 +11,8 @@ import type { MentionScope } from './workspace/mention-catalog.ts'
 import { withLengthNotice } from './workspace/message-draft.ts'
 import { threadModelLabel } from './workspace/model-menu.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
+import { isSideChat } from './workspace/thread-summary.ts'
+import { composerFocus } from './workspace/worker-panel.ts'
 
 export const retainedEditor = (
   h: H,
@@ -22,7 +24,7 @@ export const retainedEditor = (
   const draft = state.drafts[id] ?? blankDraft
 
   return composerFrame(h, {
-    label: 'Reply',
+    label: isSideChat(thread) ? 'Side chat reply' : 'Reply',
     live: true,
     drawer: undefined,
     notice: withLengthNotice(uploadFailureText(draft.uploadErrors), draft.message),
@@ -43,6 +45,8 @@ export const retainedEditor = (
           drawer: undefined,
           mentionScope,
           autofocusKey: id,
+          focus: composerFocus(state.workerPanel, isSideChat(thread)),
+          ...(isSideChat(thread) && { label: 'Side chat message' }),
         }),
         [sendButton(h, { sending: false, disabled: true })],
       ),

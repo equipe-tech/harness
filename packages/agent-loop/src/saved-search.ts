@@ -5,7 +5,7 @@ import { Effect, Semaphore } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 
 import { signalBits } from './evidence-signals.ts'
-import { authorizeIndex, sharedEvents } from './log-access.ts'
+import { authorizeIndex, indexedBounds, sharedEvents } from './log-access.ts'
 import type { LogAccess } from './log-access.ts'
 import { loadRetainedOutputs } from './retained-output.ts'
 import {
@@ -253,9 +253,8 @@ const indexedLookup = (
   ) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const lookup = reader.withTransaction(
-        Effect.andThen(
-          authorizeIndex(reader, id, access),
-          select(reader, id, query, expression, filename, fileOperations, access),
+        Effect.flatMap(indexedBounds(reader, id, query, access), (permitted) =>
+          select(reader, id, permitted, expression, filename, fileOperations, access),
         ),
       )
 

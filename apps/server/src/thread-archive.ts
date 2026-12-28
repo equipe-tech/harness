@@ -10,6 +10,7 @@ import type {
 import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { catalogThread } from './project-folders.ts'
+import { stopSideChats } from './side-chat-stops.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -36,7 +37,11 @@ export class ThreadArchive extends Context.Service<
 const failure = (reason: WorkspaceError['reason']) => () => new WorkspaceError({ reason })
 
 type CatalogWriteError = {
-  readonly _tag: 'ThreadCatalogError' | 'ThreadSettingsOpenRun' | 'ThreadDeletionChanged'
+  readonly _tag:
+    | 'ThreadCatalogError'
+    | 'ThreadSettingsOpenRun'
+    | 'ThreadInheritorOpenRun'
+    | 'ThreadDeletionChanged'
 }
 
 type CatalogWrite<A> = Effect.Effect<A, CatalogWriteError | ThreadLockError>
@@ -73,6 +78,7 @@ export const lockedCatalogWrite = <A>(
         Effect.catchTags({
           ThreadDeletionChanged: () => Effect.fail(failure('DeletionChanged')()),
           ThreadSettingsOpenRun: () => Effect.fail(failure('OpenRun')()),
+          ThreadInheritorOpenRun: () => Effect.fail(failure('InheritorOpenRun')()),
           ThreadCatalogError: () => Effect.fail(unavailable()),
         }),
       )
@@ -114,10 +120,12 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
               ? yield* archivedCheckout(fs, thread.value)
               : null
 
-            yield* catalog.archives.archive(id, at, identity, condition)
-          })
+            yield* catalog.archives.archive(id, at, identity, { ...condition, members })
 
-          yield* withWorkerLocks(authority, id, members, archive)
+            return true
+          }).pipe(Effect.catchTag('ThreadMembersChanged', () => Effect.succeed(false)))
+
+          return yield* withWorkerLocks(authority, id, members, archive)
         })
 
       const commitArchive = (id: ThreadId, condition?: ArchiveCondition) =>
@@ -125,12 +133,38 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
           Effect.provideService(ThreadCatalog, catalog),
         )
 
+      const ensureCondition = (id: ThreadId, condition: ArchiveCondition) =>
+        catalog.archives
+          .ensureCondition(id, condition)
+          .pipe(
+            Effect.mapError(({ _tag }) =>
+              _tag === 'ThreadDeletionChanged' ? failure('DeletionChanged')() : unavailable(),
+            ),
+          )
+
+      const archiveStopped = Effect.fnUntraced(function* (
+        id: ThreadId,
+        condition: ArchiveCondition = {},
+      ) {
+        yield* ensureCondition(id, condition)
+
+        yield* stopSideChats(catalog, execution, id)
+
+        return yield* worktrees.exclusive(commitArchive(id, condition))
+      })
+
       const archive = (id: ThreadId, condition?: ArchiveCondition) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
 
           if (thread.archivedAt === null || condition?.source !== undefined) {
-            yield* worktrees.exclusive(commitArchive(id, condition))
+            const archived = yield* archiveStopped(id, condition).pipe(
+              Effect.repeat({ until: (done) => done, times: 4 }),
+            )
+
+            if (!archived) {
+              return yield* new WorkspaceError({ reason: 'Busy' })
+            }
           }
 
           yield* catalog.archives

@@ -169,10 +169,19 @@ const serviceTiers: Record<Speed, 'priority' | 'ultrafast' | undefined> = {
 }
 
 export const responsesRequest = (
-  { threadId, model, systemPrompt, messages, tools, thinking, speed }: ModelRequest,
+  {
+    threadId,
+    cacheThread = threadId,
+    model,
+    systemPrompt,
+    messages,
+    tools,
+    thinking,
+    speed,
+  }: ModelRequest,
   images: RequestImages,
 ) => {
-  const key = new Bun.CryptoHasher('sha256').update(threadId).digest('hex')
+  const key = new Bun.CryptoHasher('sha256').update(cacheThread).digest('hex')
 
   return {
     key,

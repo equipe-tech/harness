@@ -4,15 +4,8 @@ import { Effect, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
 
-import {
-  activeComposer,
-  editedDraft,
-  enteredDrawerRow,
-  pickedMention,
-  placedMention,
-  ranCommand,
-  steppedPromptHistory,
-} from './app-composer.ts'
+import { chatThread } from './app-chat-thread.ts'
+import { activeComposer, editedDraft, steppedPromptHistory } from './app-composer.ts'
 import { AppDef, AppEvents } from './app-definition.ts'
 import {
   deliveryTarget,
@@ -33,8 +26,10 @@ import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
 import { draftSaveDelay, SaveDraft, sameSavedDraft, savedDraft } from './workspace/saved-drafts.ts'
+import { startedSide } from './workspace/side-start.ts'
 import { blankDraft, echoedInput, pendingMessage, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { leftParent } from './workspace/worker-panel.ts'
 
 const storedDraft = (model: AppModel, thread: ThreadId) =>
   savedDraft(thread, model.drafts[thread] ?? blankDraft)
@@ -84,9 +79,9 @@ export const draftSaveSubscription = (model: AppModel) =>
     Stream.fromEffect(Effect.as(Effect.sleep(draftSaveDelay), AppMessage.ElapsedDraftSaveDelay())),
   )
 
-const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
+export const submittedDraft = AppDef.update('SubmittedDraft', ($, { id, newInputId }) => {
   const draft = $.model.drafts[id] ?? blankDraft
-  const detail = openThread($.queries.thread, id)
+  const detail = openThread(chatThread($, id), id)
 
   if (pendingMessage(draft, detail) !== undefined) {
     return $.model
@@ -184,9 +179,11 @@ const confirmedDraft = (
   input: SubmitThreadInput,
   awaitingEcho: ThreadDraft['awaitingEcho'],
 ) => {
+  const side = startedSide(draft.side)
+
   const next = unchangedDraft(draft, input)
-    ? { ...blankDraft, continuedStop: draft.continuedStop, awaitingEcho }
-    : { ...draft, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
+    ? { ...blankDraft, side, continuedStop: draft.continuedStop, awaitingEcho }
+    : { ...draft, side, submission: null, outbox: null, sending: false, error: null, awaitingEcho }
 
   return persistedDraft($, input.id, next).evolve({
     pullRequests: (panel) => confirmedAgentDelivery(panel, input.id, input.inputId),
@@ -214,8 +211,8 @@ const retryState = (
 
 const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) => {
   const draft = $.model.drafts[id]
-  const { workspace, thread } = $.queries
-  const detail = composerThread(workspace, thread, { ...$.model, selected: id })
+  const thread = chatThread($, id)
+  const detail = composerThread($.queries.workspace, thread, { ...$.model, selected: id })
 
   if (!draft || !detail || thread.waiting || !activeComposer($, id)) {
     return $.model
@@ -231,7 +228,7 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
     ? retryOutbox($, draft, input)
     : $.evolve({
         drafts: (drafts) => ({ ...drafts, [id]: retryState(draft, 'Retrying') }),
-      }).run(sendInput(input))
+      }).run(sendInput(input, draft.side))
 })
 
 const settledCancellation = AppDef.update('SettledEditorSave', ($, { id, cancellation, saved }) => {
@@ -329,43 +326,10 @@ const rejectedDraft = AppDef.update(
   },
 )
 
-const savedMention = AppDef.update('PickedMention', ($, { id }) =>
-  $.combine(pickedMention, changedDraft($.model, id)),
-)
-
-const savedEnteredMention = AppDef.update('PickedMention', ($, { id }) =>
-  $.combine(placedMention, changedDraft($.model, id)),
-)
-
-const savedCommand = AppDef.update('RanCommand', ($, { id }) =>
-  $.combine(ranCommand, changedDraft($.model, id)),
-)
-
-const enteredDraft = AppDef.update('EnteredDraft', ($, { id, newInputId, shown }) => {
-  const entered = enteredDrawerRow($, id, shown)
-
-  if (entered === undefined) {
-    return submittedDraft($, AppMessage.SubmittedDraft({ id, newInputId }))
-  }
-
-  if (entered === 'Wait') {
-    return $.model
-  }
-
-  return entered._tag === 'RanCommand'
-    ? savedCommand($, entered)
-    : entered._tag === 'PickedMention'
-      ? savedEnteredMention($, entered)
-      : $.model
-})
-
 export const savedDraftUpdates = {
   EditedDraft: AppDef.update('EditedDraft', ($, { id }) =>
     $.combine(editedDraft, changedDraft($.model, id)),
   ),
-  PickedMention: savedMention,
-  RanCommand: savedCommand,
-  EnteredDraft: enteredDraft,
   SteppedPromptHistory: AppDef.update('SteppedPromptHistory', ($, { id }) =>
     $.combine(steppedPromptHistory, changedDraft($.model, id)),
   ),
@@ -421,7 +385,7 @@ export const savedDraftUpdates = {
     }
 
     const { input } = draft.submission
-    const pending = pendingMessage(draft, openThread($.queries.thread, id))
+    const pending = pendingMessage(draft, openThread(chatThread($, id), id))
 
     return confirmedDraft(
       $,
@@ -452,6 +416,7 @@ export const savedDraftUpdates = {
       ...clearedThreadChanges($, id),
       deletion: (prompt) => deletedThread(prompt, id, worktree),
       selected: (selected) => (selected === id ? null : selected),
+      workerPanel: (panel) => leftParent(panel, id),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,
       savingEditors: (count) => count + 1,
       pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),

@@ -121,11 +121,13 @@ export const ChipEditor = Mount.makeStream(
       unchipped: Schema.optionalKey(Schema.Int),
       historyScope: Schema.optionalKey(Schema.String),
       autofocus: Schema.optionalKey(Schema.Boolean),
+      owns: Schema.optionalKey(Schema.Boolean),
+      claims: Schema.optionalKey(Schema.Boolean),
     },
   },
   (
     node: MessageField,
-    { value, readOnly, acceptsImages, autofocus, unchipped, historyScope },
+    { value, readOnly, acceptsImages, autofocus, owns, claims, unchipped, historyScope },
     changes,
   ) =>
     typeof MutationObserver === 'undefined'
@@ -170,7 +172,16 @@ export const ChipEditor = Mount.makeStream(
 
             const focus = yield* Effect.acquireRelease(
               Effect.sync(() =>
-                attachComposerFocus(node, { autofocus: autofocus === true, readOnly }, field.focus),
+                attachComposerFocus(
+                  node,
+                  {
+                    autofocus: autofocus === true,
+                    readOnly,
+                    owns: owns !== false,
+                    claims: claims === true,
+                  },
+                  field.focus,
+                ),
               ),
               (attached) => Effect.sync(attached.detach),
             )
@@ -211,7 +222,12 @@ export const ChipEditor = Mount.makeStream(
                   historyScope: next.historyScope,
                 })
 
-                focus.receive({ autofocus: next.autofocus === true, readOnly: next.readOnly })
+                focus.receive({
+                  autofocus: next.autofocus === true,
+                  readOnly: next.readOnly,
+                  owns: next.owns !== false,
+                  claims: next.claims === true,
+                })
               }),
             ).pipe(Effect.forkScoped)
           })
@@ -223,6 +239,8 @@ export type FieldKeys<M> = {
   readonly previous: M | undefined
   readonly next: M | undefined
 }
+
+export type ComposerFocus = { readonly owns: boolean; readonly claims: boolean }
 
 type Field<M> = {
   readonly message: MessageDraft
@@ -239,6 +257,8 @@ type Field<M> = {
   readonly mentionScope?: MentionScope | undefined
   readonly historyScope?: string
   readonly autofocusKey?: string
+  readonly label?: string
+  readonly focus?: ComposerFocus | undefined
   readonly ref?: typeof ComposerField
 }
 
@@ -278,8 +298,14 @@ const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
   return ref === undefined ? keyed : keyed.ref(ref)
 }
 
+const focusFlags = <M>({ autofocusKey, focus }: Field<M>) => ({
+  ...(autofocusKey !== undefined && { autofocus: true }),
+  ...(focus?.owns === false && { owns: false }),
+  ...(focus?.claims && { claims: true }),
+})
+
 export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
-  const { autofocusKey, historyScope } = field
+  const { historyScope, label = 'Message draft' } = field
   const unchipped = unchippedCount(field.message, field.images)
 
   return identified(h, field)
@@ -289,7 +315,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
       contenteditable: 'true',
       spellcheck: 'true',
       'aria-multiline': 'true',
-      'aria-label': 'Message draft',
+      'aria-label': label,
       'aria-placeholder': field.placeholder || undefined,
       'aria-readonly': field.readOnly ? 'true' : undefined,
       'aria-controls': field.drawer?.list,
@@ -307,7 +333,7 @@ export const chipEditor = <M>(h: Html.H<M>, field: Field<M>) => {
         acceptsImages: field.images !== undefined,
         ...(unchipped > 0 && { unchipped }),
         ...(historyScope !== undefined && { historyScope }),
-        ...(autofocusKey !== undefined && { autofocus: true }),
+        ...focusFlags(field),
       }).pipe(Mount.map((change) => changeMessage(field, change) ?? Component.noop)),
     )
 }

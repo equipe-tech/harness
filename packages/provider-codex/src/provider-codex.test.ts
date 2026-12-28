@@ -278,6 +278,12 @@ test('replays only the same model signature and preserves foreign call IDs on bo
       yield* collect(provider, { ...input, responseId: ResponseId.make('another-response') })
 
       yield* collect(provider, { ...input, threadId: ThreadId.make('another-thread') })
+
+      yield* collect(provider, {
+        ...input,
+        threadId: ThreadId.make('side-chat'),
+        cacheThread: input.threadId,
+      })
     }).pipe(Effect.provide(layer)),
   )
 
@@ -317,6 +323,7 @@ test('replays only the same model signature and preserves foreign call IDs on bo
   expect(sent[0]?.body).toMatchObject({ prompt_cache_key: session })
   expect(sent[1]).toEqual(sent[0])
   expect(sent[2]?.session).not.toBe(session)
+  expect(sent[3]).toEqual(sent[0])
 })
 
 test('replays the failed tool outcome with its original call ID', async () => {

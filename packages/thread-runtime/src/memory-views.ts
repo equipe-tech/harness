@@ -5,6 +5,8 @@ import { Effect, Predicate, Schema } from 'effect'
 import type { SqlClient, Statement } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { ordinaryRow, workerRow } from './thread-relation.ts'
+
 const StoredPolicy = Schema.Struct({
   ...MemoryPolicy.fields,
   enabled: Schema.BooleanFromBit,
@@ -91,12 +93,12 @@ const decodeOwner = Schema.decodeUnknownEffect(
 const ownerRow = (sql: SqlClient.SqlClient, caller: ThreadId) => sql`
   SELECT COALESCE(t.project,t.cwd) AS project,c.id AS coordinator,
     COALESCE(m.enabled,1) AS enabled, COALESCE(m.history,'Private') AS history, COALESCE(m.workers,0) AS workers
-  FROM threads t JOIN threads c ON c.id=COALESCE(t.coordinator,t.id)
-    AND c.coordinator IS NULL AND c.archived_at IS NULL AND COALESCE(c.project,c.cwd)=COALESCE(t.project,t.cwd)
+  FROM threads t JOIN threads c ON c.id=CASE WHEN ${workerRow(sql)} THEN t.coordinator ELSE t.id END
+    AND (c.coordinator IS NULL OR c.id=t.id) AND c.archived_at IS NULL AND COALESCE(c.project,c.cwd)=COALESCE(t.project,t.cwd)
   LEFT JOIN projects p ON p.path=COALESCE(t.project,t.cwd)
   LEFT JOIN memory_settings m ON m.scope=COALESCE(t.project,t.cwd)
   WHERE t.id=${caller} AND t.archived_at IS NULL AND p.removed_at IS NULL
-    AND (t.coordinator IS NULL OR (m.enabled=1 AND m.workers=1))`
+    AND (${ordinaryRow(sql)} OR (m.enabled=1 AND m.workers=1))`
 
 export const memoryOwner = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

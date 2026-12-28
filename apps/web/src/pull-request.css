@@ -1210,6 +1210,11 @@ a.pull-request-number:hover {
     padding-inline: var(--space-2);
   }
 }
+@container workers (max-width: 440px) {
+  .worker-tabs:has(.pull-request-tab) .worker-tab-select {
+    padding-inline: var(--space-1-5);
+  }
+}
 @container workers (max-width: 395px) {
   .diff-viewed-label,
   .diff-previous {
@@ -1217,9 +1222,6 @@ a.pull-request-number:hover {
   }
   .stack-chip > .icon {
     display: none;
-  }
-  .worker-tabs:has(.pull-request-tab) .worker-tab-select {
-    padding-inline: var(--space-1-5);
   }
 }
 @media (hover: hover) and (pointer: fine) {

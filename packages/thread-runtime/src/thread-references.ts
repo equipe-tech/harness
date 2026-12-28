@@ -45,15 +45,37 @@ const referenceScope = (caller: ThreadId, run?: RunId, group?: string) => {
     acceptedGroup = group !== undefined
   })
 
-  return { caller, group, check }
+  return { caller, run, group, check }
 }
+
+const readsSideChatPair = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  caller: ThreadId,
+  source: ThreadId,
+  run: RunId | undefined,
+) {
+  const [pair] = yield* sql<{ readonly parent: string }>`
+    SELECT coordinator AS parent FROM threads
+    WHERE side_access IS NOT NULL AND archived_at IS NULL
+      AND ((id = ${caller} AND coordinator = ${source}) OR (id = ${source} AND coordinator = ${caller}))
+  `
+
+  if (!pair) {
+    return false
+  }
+
+  return (
+    pair.parent === source ||
+    (run !== undefined && (yield* referencesInRun(sql, caller, run, null, source)))
+  )
+})
 
 const visible = (sql: SqlClient.SqlClient, owner: Owner, group?: string) => sql`
   coordinator IS NULL AND id<>${owner.coordinator} AND archived_at IS NULL
   AND COALESCE(project,cwd)=${owner.project}
   AND ${group === undefined ? sql`1` : sql`json_valid(thread_group) AND json_extract(thread_group,'$.id')=${group}`}`
 
-const authorize = Effect.fnUntraced(function* (
+const projectGrant = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
   { caller, group, check }: ReturnType<typeof referenceScope>,
@@ -79,6 +101,48 @@ const authorize = Effect.fnUntraced(function* (
   yield* check(sql, owner, thread.groupId, source)
 
   return 'user' as const
+})
+
+const inheritedThrough = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  caller: ThreadId,
+  source: ThreadId,
+) {
+  const [link] = yield* sql<{ readonly through: number | null }>`
+    WITH RECURSIVE inherited(id, through) AS (
+      SELECT inherited_from, inherited_through FROM threads
+      WHERE id = ${caller} AND archived_at IS NULL AND inherited_from IS NOT NULL
+      UNION
+      SELECT t.inherited_from, t.inherited_through FROM threads t JOIN inherited ON t.id = inherited.id
+      WHERE t.inherited_from IS NOT NULL
+    )
+    SELECT MAX(through) AS through FROM inherited WHERE id = ${source}
+  `
+
+  return link?.through ?? undefined
+})
+
+const authorize = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  source: ThreadId,
+  reference: ReturnType<typeof referenceScope>,
+) {
+  const { caller, run } = reference
+
+  if (yield* readsSideChatPair(sql, caller, source, run)) {
+    return 'all' as const
+  }
+
+  const through = yield* inheritedThrough(sql, caller, source)
+  const granted = projectGrant(sql, source, reference)
+
+  if (through === undefined) {
+    return yield* granted
+  }
+
+  const later = yield* granted.pipe(Effect.catchTag('ToolFailure', () => Effect.succeed(undefined)))
+
+  return later === 'all' ? later : { through, later }
 })
 
 const logAccess =

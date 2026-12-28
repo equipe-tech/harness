@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 
-import { contextMessages, withMemoryNotes } from '@harness/agent-loop/thread-projections'
+import { contextMessages } from '@harness/agent-loop/thread-projections'
 import type { ModelContext } from '@harness/agent-loop/thread-projections'
 import { RunId, ToolCallId } from '@harness/contracts/ids'
 import { Option } from 'effect'
 
 import { imageAttachment } from '../../agent-loop/src/attachment.fixture.ts'
 import { appendContext } from '../../agent-loop/src/context-prefix.ts'
+import { withMemoryNotes } from '../../agent-loop/src/message-batches.ts'
 import { projectRequestInput } from '../../agent-loop/src/request-attachments.ts'
 import { request } from './provider-codex.fixture.ts'
 import { responsesRequest } from './responses-request.ts'

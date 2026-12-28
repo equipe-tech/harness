@@ -1,6 +1,7 @@
 import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 
 import { unrecordedStopText } from './run-stop.ts'
+import { isWorker } from './thread-summary.ts'
 import { retryText } from './work-summary.ts'
 
 type Notice = {
@@ -8,7 +9,7 @@ type Notice = {
   readonly text: string
 }
 
-type ZenThread = Pick<ThreadDetail, 'coordinator' | 'pendingQuestion'>
+type ZenThread = Pick<ThreadDetail, 'coordinator' | 'sideChat' | 'pendingQuestion'>
 
 const notice = (sequence: number, text: string): Notice => ({ sequence, text })
 
@@ -63,7 +64,7 @@ const zenLatestSequence = (thread: Pick<ThreadDetail, 'timeline' | 'pendingQuest
   )
 
 export const zenTailNotice = (thread: ZenThread) => {
-  if (thread.coordinator === undefined || thread.pendingQuestion === undefined) {
+  if (!isWorker(thread) || thread.pendingQuestion === undefined) {
     return undefined
   }
 

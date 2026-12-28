@@ -16,7 +16,7 @@ import { limitPause, quotaPaused } from '../quota-pause.ts'
 import { retryWait, runActivity, runActivityMark } from '../run-activity.ts'
 import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
-import { hasOpenRun, isRunning, waitText } from '../thread-summary.ts'
+import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
 import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
@@ -180,16 +180,9 @@ const entryView = <M>(
     case 'ZenNotice':
       return h.p.key(`step-notice-${entry.sequence}`).class('workspace-notice').children(entry.text)
     case 'Work':
-      return h.lazy(
-        workView<M>,
-        entry,
-        thread.id,
-        thread.coordinator !== undefined,
-        hasOpenRun(thread),
-        display,
-      )
+      return h.lazy(workView<M>, entry, thread.id, isWorker(thread), hasOpenRun(thread), display)
     case 'Answer':
-      return answerCard(h, thread.id, entry, thread.coordinator !== undefined)
+      return answerCard(h, thread.id, entry, isWorker(thread))
     case 'AttachmentsWithheld':
       return h.p
         .key(String(entry.sequence))
@@ -360,13 +353,14 @@ const contentView = <M>(
   retry: StopRetry<M> | undefined,
   reply: ReturnType<typeof streamingReply<M>> | undefined,
   { first, history, latest, sequence }: Pages,
+  empty: string,
 ) => {
   const content = h.div.class('timeline-content')
   const notice = display === 'Zen' ? zenTailNotice(thread) : undefined
   const stopped = unrecordedStopText(thread)
 
   if (pending === undefined && (notice ?? stopped) === undefined && emptyThread(thread)) {
-    return content.children(h.p.class('workspace-notice').children('No messages in this thread.'))
+    return content.children(h.p.class('workspace-notice').children(empty))
   }
 
   const tail = [
@@ -425,6 +419,7 @@ export const conversation = <M>(
     pending,
     retry,
     retained = false,
+    empty = 'No messages in this thread.',
   }: {
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
@@ -432,6 +427,7 @@ export const conversation = <M>(
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
+    readonly empty?: string | undefined
   } = {},
 ) => {
   const reply = workDisplay === 'Zen' ? undefined : streamingReply(h, thread, links)
@@ -451,6 +447,7 @@ export const conversation = <M>(
         retry,
         reply,
         pages,
+        empty,
       )
 
       const request = markRead ? viewedThreadRead(thread, summary) : undefined
