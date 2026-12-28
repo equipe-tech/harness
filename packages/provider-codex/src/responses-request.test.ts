@@ -1,10 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import {
-  contextMessages,
-  modelContext,
-  withMemoryNotes,
-} from '@harness/agent-loop/thread-projections'
+import { contextMessages, withMemoryNotes } from '@harness/agent-loop/thread-projections'
 import type { ModelContext } from '@harness/agent-loop/thread-projections'
 import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { RecordedAt } from '@harness/contracts/thread-event'
@@ -260,17 +256,21 @@ test('preserves prepared earlier input across saved prefix advances', () => {
     latest = buildMeasuredBody(current, RunId.make(`prun-${turn}`))
   }
 
-  const uncached = responsesRequest(
-    {
-      ...request,
-      runId: RunId.make('prun-20'),
-      messages: contextMessages(
-        projectRequestInput(modelContext([...current]), { imageInput: false }),
-      ),
-    },
-    () => '',
-  ).body
+  const expectedInput = [
+    { role: 'developer', content: request.systemPrompt },
+    ...Array.from({ length: 20 }, (_, index) => {
+      const turn = index + 1
+
+      return [
+        { role: 'user', content: `Prompt ${turn}` },
+        {
+          role: 'assistant',
+          content: [{ type: 'output_text', text: `Answer ${turn}` }],
+        },
+      ]
+    }).flat(),
+  ]
 
   expect(latest.input[1]).toBe(second.input[1])
-  expect(latest.input).toEqual(uncached.input)
+  expect(latest.input).toEqual(expectedInput)
 })

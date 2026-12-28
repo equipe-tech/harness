@@ -147,16 +147,6 @@ const findPreparedBase = (prefix: ModelRequest['messages'], model: string) => {
   }
 }
 
-const cachePrepared = (
-  messages: ModelRequest['messages'],
-  model: string,
-  items: ReadonlyArray<Schema.Json>,
-) => {
-  if (!hasRequestImages(messages)) {
-    prepared.set(messages, { model, items: [...items] })
-  }
-}
-
 const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
   const hit = prepared.get(prefix)
 
@@ -169,8 +159,6 @@ const earlierInput = (prefix: ModelRequest['messages'], model: string, images: R
 
   if (base === undefined) {
     appendMessages(items, current, model, images)
-
-    cachePrepared(current, model, items)
   }
 
   for (let index = trail.length - 1; index >= 0; index -= 1) {
@@ -179,9 +167,11 @@ const earlierInput = (prefix: ModelRequest['messages'], model: string, images: R
 
     if (node && batches) {
       appendMessages(items, batches.recent, model, images)
-
-      cachePrepared(node, model, items)
     }
+  }
+
+  if (!hasRequestImages(prefix)) {
+    prepared.set(prefix, { model, items })
   }
 
   return items

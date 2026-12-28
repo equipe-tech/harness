@@ -44,10 +44,6 @@ const detachContext = (context: ModelContext) => {
 }
 
 export const appendContext = (earlier: ModelContext, recent: ModelContext): ModelContext => {
-  if (recent.tail.length === 0) {
-    return earlier
-  }
-
   const context = { ...earlier, tail: earlier.tail.concat(recent.tail) }
 
   parts.set(context, { self: context, earlier, recent })
