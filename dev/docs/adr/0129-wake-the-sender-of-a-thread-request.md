@@ -29,6 +29,7 @@ A thread request never holds a run open. The sender ends its turn, and the outco
    - The deciding run holds the outcomes back if it ended with a failure, was cancelled or is paused. Most provider failures and usage limits pause a run instead of ending it. A pause lasts until the user continues or cancels the run. If the user cancels a paused run, that is a stop by the user, and the outcomes stay held back.
    - When another thread cancels a request run through `cancel_thread_request`, the optional field `RunCancelled.source` names that thread. Only the server writes it. Without the field, as in old events, the cancel counts as a stop by the user, and Harness does not skip the run.
    - A skipped run that changed the provider account still holds back the outcomes that were already queued, until any input is queued after the change. This is item 5 of the decision in [ADR-0018](0018-bind-each-run-to-its-provider-account.md): input from before the change never starts work on another account. The same applies to a request that was queued in its recipient.
+   - A message of the user that a run left queued when it ended with an account change or a billing restriction also holds the outcomes back. No run starts by itself then, and the message goes first. A message that is about to start a run changes nothing in the status.
 5. A question in the recipient belongs to the user and does not wake the sender. `tools.thread_status` shows it.
 
 ### The authority
@@ -44,7 +45,7 @@ A thread request never holds a run open. The sender ends its turn, and the outco
 
 ### The status
 
-11. While the thread awaits an outcome that nothing holds back, it is `Running` without an open run, and `waitingFor` names the recipients. The sidebar and the thread use the same titles as the rest of the interface. `tools.threads` and `tools.thread_status` show the saved title or, without one, the thread ID, and `Another thread` for a recipient that the directory hides. They never show a title that comes from conversation text. The user and other threads can write to it in the meantime. This also applies after a request run that Harness skips under item 4. A paused run shows the thread as `Failed`. In every other case the thread keeps the status of its latest run.
+11. While the thread awaits an outcome that nothing holds back, it is `Running` without an open run, and `waitingFor` names the recipients. The sidebar and the thread show the saved title or, without one, the title of the request, the first line of the recipient's first input as in the sidebar list, or the thread ID. `tools.threads` and `tools.thread_status` show the saved title or, without one, the thread ID, and `Another thread` for a recipient that the directory hides. They never show the unsaved title that is derived from the first input. A saved title can still summarize that input, because Harness generates automatic titles from it. The user and other threads can write to it in the meantime. This also applies after a request run that Harness skips under item 4. A paused run shows the thread as `Failed`. In every other case the thread keeps the status of its latest run.
 12. A thread that will still wake cannot be completed. The user can complete a thread whose outcomes are held back under item 4, once its requests are closed. Rules and other agents still cannot complete it after a failed run or with an unread result. Outcomes that are held back do not block archive either. A paused run is still open, so it refuses both as before.
 
 ## Invariants
@@ -83,6 +84,8 @@ If a request and a run of the user both left a background wait in the recipient,
 A follow-up that an older build queued runs once without the coordination tools, because it has no `mayCoordinate`.
 
 After a downgrade and a new upgrade, the server adds the missing `request_waits` row for each call that the older build parked. Two limits remain. A sender can wake once for an `unavailable` outcome, because the older build closed such a request without a notification. If the older build already ended the parked call of a request with `notify: false`, its outcome wakes nobody.
+
+The upgrade also skips a `wait_thread` call that the older build saved but never started. If its request has `notify: false` and the user continues the run, the call ends as not run after a restart, and the outcome wakes nobody. The agent sees the result of that call and can read the status with `tools.thread_status`.
 
 If the trigger of `request_waits` is missing, the next start removes the rows that events have settled and adds the missing ones. The events do not record an archive, so a restored sender can then wake for a request from before it was archived.
 
