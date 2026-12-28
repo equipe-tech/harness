@@ -149,9 +149,9 @@
     "@types/node": "26.6.7",
   },
   "catalog": {
-    "@effect/platform-bun": "4.2.0",
-    "@effect/sql-sqlite-bun": "4.2.0",
-    "effect": "4.2.0",
+    "@effect/platform-bun": "4.2.2",
+    "@effect/sql-sqlite-bun": "4.2.2",
+    "effect": "4.2.2",
     "typescript": "7.0.2",
   },
   "packages": {
@@ -205,11 +205,11 @@
 
     "@conventional-changelog/template": ["@conventional-changelog/template@1.4.1", "", {}, "sha512-mHyyEL0eIEqJ6+aF24+AdZRo4bu4W5GdUiCiCx5X7kfDY51ye8GQJ264uOINObrRSKxtSRCOWPpl9hbOy4UzxQ=="],
 
-    "@effect/platform-bun": ["@effect/platform-bun@4.2.0", "", { "dependencies": { "@effect/platform-node-shared": "4.2.0" }, "peerDependencies": { "effect": "^4.2.0" } }, "sha512-cfkZD1TAMFbLqujyMjTrMKiawBS3I6Yaf8piaGXdZvGSyMXYjnGoQaqxi0RB8BG53MWnGnEgprWgQUm/8Rzd9w=="],
+    "@effect/platform-bun": ["@effect/platform-bun@4.2.2", "", { "dependencies": { "@effect/platform-node-shared": "4.2.2" }, "peerDependencies": { "effect": "^4.2.2" } }, "sha512-J04zPWXD/M5PnWtPervc2QJx+tNgp8Du/atRtqZoudlAi+wsmhK9NKFXfl6gUn+dZnX0bC7m3paOweBJ6Esx6g=="],
 
-    "@effect/platform-node-shared": ["@effect/platform-node-shared@4.2.0", "", { "dependencies": { "@types/ws": "^8.18.2", "ws": "^8.23.1" }, "peerDependencies": { "effect": "^4.2.0" } }, "sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg=="],
+    "@effect/platform-node-shared": ["@effect/platform-node-shared@4.2.2", "", { "dependencies": { "@types/ws": "^8.18.2", "ws": "^8.23.1" }, "peerDependencies": { "effect": "^4.2.2" } }, "sha512-Q61yhwkWlxfDVQnkl32talb9ZXkeE+Y9TL3l/3iOrpeaSyAz+s2m3HBKlcj9dREdtcaXc4C2IXmWpWkXw3HC5A=="],
 
-    "@effect/sql-sqlite-bun": ["@effect/sql-sqlite-bun@4.2.0", "", { "peerDependencies": { "effect": "^4.2.0" } }, "sha512-f7xiJa0w5nz7bWCd0fgbHhDjf6Pa9Hd+BCJg9j4J5KPVZR9uk4hgyPVFlyJk6OJeIwRT9Ao/XieF0Xpi6nfMqg=="],
+    "@effect/sql-sqlite-bun": ["@effect/sql-sqlite-bun@4.2.2", "", { "peerDependencies": { "effect": "^4.2.2" } }, "sha512-4M5cKC+/SZCg8iXIaR2LFyxotdlbFFfE0iEhQw/PCi3JhhvEC2BjjOdd57Hh4dt7u6kJR5i4ZGP9TAmd0StN+g=="],
 
     "@electron-internal/extract-zip": ["@electron-internal/extract-zip@1.0.11", "", {}, "sha512-CJnEAEpghOV29cBCQCLUptZOwW4ttzFuSvGsRHwSbbSb03C/mo5crmt8Q3dpS1AC2L/KtYS3I1R+DSAHaUzZjA=="],
 
@@ -627,7 +627,7 @@
 
     "duplexer2": ["duplexer2@0.1.4", "", { "dependencies": { "readable-stream": "^2.0.2" } }, "sha512-asLFVfWWtJ90ZyOUHMqk7/S2w2guQKxUI2itj3d92ADHhxUSbCMGi1f1cBcJ7xM1To+pE/Khbwo1yuNbMEPKeA=="],
 
-    "effect": ["effect@4.2.0", "", {}, "sha512-F5lnrhVrAME4UWzeguo4Wi7PEKzWB9hLWa23FU1ZN5j3mY0EgJkLw0Oi+7Xu06IS+ek6Lyhop1lT3mN0+f6yvQ=="],
+    "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
     "ejs": ["ejs@3.1.10", "", { "dependencies": { "jake": "^10.8.5" }, "bin": { "ejs": "bin/cli.js" } }, "sha512-UeJmFfOrAQS8OJWPZ4qtgHyWExa088/MtK5UEyoJGFH67cDEXkZSviOiKRCZ4Xij0zxI3JECgYs3oKx+AizQBA=="],
 

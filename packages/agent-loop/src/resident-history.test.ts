@@ -485,6 +485,94 @@ test('losing both the append reply and retirement confirmation keeps reads on SQ
     }),
   ))
 
+const openedResumeWait = {
+  _tag: 'CommandSessionOpened',
+  runId,
+  sessionId: 7,
+  background: {
+    id: 7,
+    name: 'build',
+    completion: 'resume',
+    status: 'running',
+    startedAt: 1,
+    command: 'bun test',
+    lastLine: '',
+  },
+} as const
+
+test('empty resident backgroundWaits skips SQL until a resume wait, writer SQL, or reader transaction intervenes', () =>
+  scenario((store, database) =>
+    Effect.gen(function* () {
+      yield* store.append(thread, ended)
+
+      expect(yield* store.backgroundWaits(thread)).toEqual([])
+      expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
+
+      yield* store.append(thread, openedResumeWait)
+
+      expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 7, name: 'build' }])
+
+      yield* store.acknowledgeWait(thread, 7)
+
+      expect(yield* store.backgroundWaits(thread)).toEqual([])
+      expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
+
+      yield* database.writer.sql`
+        INSERT INTO background_waits (thread_id, id, run_id, name, ready)
+        VALUES (${thread}, 9, ${runId}, 'watch', 0)
+      `
+
+      expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 9, name: 'watch' }])
+
+      yield* database.reader.withTransaction(
+        Effect.gen(function* () {
+          expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 9, name: 'watch' }])
+
+          yield* store.acknowledgeWait(thread, 9)
+
+          expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 9, name: 'watch' }])
+        }),
+      )
+
+      expect(yield* store.backgroundWaits(thread)).toEqual([])
+      expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
+
+      yield* database.reader.withTransaction(
+        Effect.gen(function* () {
+          expect(yield* store.backgroundWaits(thread)).toEqual([])
+
+          yield* store.append(thread, openedResumeWait)
+
+          expect(yield* store.backgroundWaits(thread)).toEqual([])
+        }),
+      )
+
+      expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 7, name: 'build' }])
+
+      yield* store.acknowledgeWait(thread, 7)
+
+      expect(yield* store.backgroundWaits(thread)).toEqual([])
+      expect(yield* store.backgroundWaits(thread).pipe(withoutSql)).toEqual([])
+    }),
+  ))
+
+test('a delayed empty backgroundWaits read cannot hide a concurrent resume wait commit', () =>
+  scenario((store, _, delay) =>
+    Effect.gen(function* () {
+      yield* store.append(thread, ended)
+
+      delay.hold('Query')
+
+      const cold = yield* start(store.backgroundWaits(thread))
+      const release = yield* delay.next
+
+      yield* store.append(thread, openedResumeWait).pipe(Effect.ensuring(Effect.sync(release)))
+
+      expect(yield* Fiber.join(cold)).toEqual([])
+      expect(yield* store.backgroundWaits(thread)).toMatchObject([{ id: 7, name: 'build' }])
+    }),
+  ))
+
 test('reactivity subscriptions notify active history and task listeners across subscribe and unsubscribe cycles', () =>
   scenario((store, database) =>
     Effect.gen(function* () {

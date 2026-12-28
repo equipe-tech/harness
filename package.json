@@ -7,9 +7,9 @@
       "packages/*"
     ],
     "catalog": {
-      "@effect/platform-bun": "4.2.0",
-      "@effect/sql-sqlite-bun": "4.2.0",
-      "effect": "4.2.0",
+      "@effect/platform-bun": "4.2.2",
+      "@effect/sql-sqlite-bun": "4.2.2",
+      "effect": "4.2.2",
       "typescript": "7.0.2"
     }
   },

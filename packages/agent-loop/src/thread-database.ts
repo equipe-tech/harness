@@ -273,6 +273,13 @@ const openServerDatabase = Effect.fnUntraced(function* (
     monitor: reader.monitor,
     trackVersions: reader.trackVersions,
     history: histories,
+    readBackgroundWaits: <A, E>(id: ThreadId, read: () => Effect.Effect<ReadonlyArray<A>, E>) =>
+      resident
+        ? Effect.flatMap(Effect.serviceOption(reader.sql.transactionService), (transaction) =>
+            Option.isSome(transaction) ? read() : resident.readWaits(id, read),
+          )
+        : read(),
+    residentGeneration: () => resident?.stateGeneration(),
     search: yield* makeLogSearch,
     taskProgress: (threads: ReadonlyArray<ThreadId> | null) =>
       Effect.flatMap(reader.taskProgress(threads), decodeOptionalTaskProgress),

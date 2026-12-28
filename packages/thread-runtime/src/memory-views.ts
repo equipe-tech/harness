@@ -122,7 +122,7 @@ const missingHistory = ({ reason }: SqlError) =>
   (reason.cause.message === 'no such table: thread_events' ||
     reason.cause.message === 'no such table: thread_history_revisions')
 
-export const visibleMemory = Effect.fnUntraced(function* (
+export const visibleMemorySnapshot = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   caller: ThreadId,
 ) {
@@ -137,7 +137,7 @@ export const visibleMemory = Effect.fnUntraced(function* (
   const [owner] = yield* decodeOwner(rows.slice(0, 1))
 
   if (!owner?.enabled) {
-    return undefined
+    return { value: undefined, cacheable: true }
   }
 
   const saved = yield* decodeEntries(rows.filter(({ id }) => id !== null))
@@ -150,10 +150,16 @@ export const visibleMemory = Effect.fnUntraced(function* (
   )
 
   return {
-    history: owner.history,
-    entries: [
-      ...local.map((note) => ({ ...note, scope: 'project' as const })),
-      ...personal.map((note) => ({ ...note, scope: 'personal' as const })),
-    ],
+    value: {
+      history: owner.history,
+      entries: [
+        ...local.map((note) => ({ ...note, scope: 'project' as const })),
+        ...personal.map((note) => ({ ...note, scope: 'personal' as const })),
+      ],
+    },
+    cacheable: notes.length === saved.length,
   }
 })
+
+export const visibleMemory = (sql: SqlClient.SqlClient, caller: ThreadId) =>
+  Effect.map(visibleMemorySnapshot(sql, caller), ({ value }) => value)

@@ -124,16 +124,51 @@ type PreparedInput = {
 
 const prepared = new WeakMap<ModelRequest['messages'], PreparedInput>()
 
-const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
-  const cached = prepared.get(prefix)
+const findPreparedBase = (prefix: ModelRequest['messages'], model: string) => {
+  const trail: Array<ModelRequest['messages']> = []
+  let current: ModelRequest['messages'] = prefix
 
-  if (cached?.model === model) {
-    return cached.items
+  while (true) {
+    const cached = prepared.get(current)
+
+    if (cached?.model === model) {
+      return { current, base: cached.items, trail }
+    }
+
+    const batches = requestMessageBatches(current)
+
+    if (!batches || hasRequestImages(batches.recent)) {
+      return { current, base: undefined, trail }
+    }
+
+    trail.push(current)
+
+    current = batches.earlier
+  }
+}
+
+const earlierInput = (prefix: ModelRequest['messages'], model: string, images: RequestImages) => {
+  const hit = prepared.get(prefix)
+
+  if (hit?.model === model) {
+    return hit.items
   }
 
-  const items: Array<Schema.Json> = []
+  const { current, base, trail } = findPreparedBase(prefix, model)
+  const items: Array<Schema.Json> = base ? [...base] : []
 
-  appendMessages(items, prefix, model, images)
+  if (base === undefined) {
+    appendMessages(items, current, model, images)
+  }
+
+  for (let index = trail.length - 1; index >= 0; index -= 1) {
+    const node = trail[index]
+    const batches = node && requestMessageBatches(node)
+
+    if (node && batches) {
+      appendMessages(items, batches.recent, model, images)
+    }
+  }
 
   if (!hasRequestImages(prefix)) {
     prepared.set(prefix, { model, items })

@@ -297,6 +297,8 @@ const makeStore = (
 ) => {
   const write = eventWriter(sql)
   const saved = readSavedHistory(sql)
+  const waits = savedWaits(sql)
+  const writerWaits = savedWaits(database?.writer.sql ?? sql)
 
   const read = (threadId: ThreadId) =>
     (database ? database.history.read(threadId) : saved(threadId)).pipe(Effect.mapError(readError))
@@ -386,10 +388,12 @@ const makeStore = (
       commit(threadId, [event], output).pipe(Effect.map((saved) => Arr.getUnsafe(saved, 0))),
     appendBatch: commit,
     acknowledgeWait: (threadId, id) =>
-      savedWaits(database?.writer.sql ?? sql)
-        .acknowledge(threadId, id)
-        .pipe(Effect.mapError(appendError)),
-    backgroundWaits: (threadId) => savedWaits(sql).read(threadId).pipe(Effect.mapError(readError)),
+      writerWaits.acknowledge(threadId, id).pipe(Effect.mapError(appendError)),
+    backgroundWaits: (threadId) =>
+      (database
+        ? database.readBackgroundWaits(threadId, () => waits.read(threadId))
+        : waits.read(threadId)
+      ).pipe(Effect.mapError(readError)),
     awaitedRequests: (threadId) => awaitedRequests(sql, threadId),
     wakesOnOutcome: (threadId) => wakesOnOutcome(sql, threadId),
     read,

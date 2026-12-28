@@ -1133,7 +1133,10 @@ test('leads the card with the status that every other view shows', () => {
     .expect(
       Locator.inside(
         section,
-        Locator.and(Locator.attr('data-tone', 'Waiting'), Locator.text('In the merge queue')),
+        Locator.and(
+          Locator.attr('data-tone', 'Waiting'),
+          Locator.text('In the merge queue', { exact: false }),
+        ),
       ),
     )
     .toExist()

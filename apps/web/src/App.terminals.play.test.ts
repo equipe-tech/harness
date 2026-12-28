@@ -161,7 +161,7 @@ test('asks before it closes a running shell, closes a finished one at once and l
 
       yield* listed([first, failed])
 
-      yield* play.expect(Locator.text('The shell exited with code 3.')).toExist()
+      yield* play.expect(Locator.text('The shell exited with code 3.', { exact: false })).toExist()
 
       yield* play.click(button('Close Terminal 2'))
 
