@@ -1,9 +1,12 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 import { Statement } from 'effect/sql'
 
+import { appendEvents } from './database-worker-append.ts'
 import { modelContext } from './model-context.ts'
 import { scenario } from './resident-history.fixture.ts'
 import { residentDatabaseWorkers } from './thread-database.ts'
@@ -190,3 +193,50 @@ test('resident committed rows match cold SQLite reload and restart recovery acro
       expect(recoverCells(resident)).toEqual(recoverCells(reloaded))
     }),
   ))
+
+test('a canonical append replies with character counts and compressed output instead of saved rows', async () => {
+  using db = new Database(':memory:')
+
+  db.run(
+    'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, output_zstd BLOB)',
+  )
+
+  const ended = { _tag: 'RunEnded' as const, runId: RunId.make('run') }
+
+  const excess = { ...ended, transient: true }
+
+  const finished = {
+    _tag: 'ToolCallFinished' as const,
+    runId: RunId.make('run'),
+    toolCallId: ToolCallId.make('call'),
+    outcome: { _tag: 'Completed' as const, content: 'a'.repeat(4096) },
+  }
+
+  const write = { threadId: thread, recordedAt: 1, returnRows: true }
+
+  const [canonical, changed] = await appendEvents(
+    db,
+    [
+      { ...write, events: [ended, finished] },
+      { ...write, events: [excess] },
+    ],
+    async (connection) => {
+      connection.run('BEGIN')
+    },
+  )
+
+  expect(canonical).toEqual({
+    _tag: 'Committed',
+    receipts: [
+      { sequence: ThreadSequence.make(1), recordedAt: 1 },
+      { sequence: ThreadSequence.make(2), recordedAt: 1 },
+    ],
+    committed: [{ characters: 33 }, { characters: 4201, output_zstd: expect.any(Uint8Array) }],
+  })
+
+  expect(changed).toMatchObject({
+    rows: [{ sequence: 3, payload: '{"_tag":"RunEnded","runId":"run"}', output_zstd: null }],
+  })
+
+  expect(changed).not.toHaveProperty('committed')
+})
