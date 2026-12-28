@@ -24,7 +24,7 @@ import {
   tagged,
 } from './scenario.test-utils.ts'
 import { makeNoticeSender } from './thread-notices.ts'
-import { projectPair, requestServer } from './thread-requests.fixture.ts'
+import { projectPair, requestServer, setCollaboration } from './thread-requests.fixture.ts'
 
 const runId = RunId.make('sending')
 
@@ -154,6 +154,32 @@ test('a busy thread fails alone after a bounded retry', () =>
 
       expect(attempts.filter((id) => id === target)).toHaveLength(6)
       expect(attempts.filter((id) => id === other)).toHaveLength(1)
+    }),
+  ))
+
+test('a notice is refused when collaboration turns off after the recipient was checked', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, source, target, policy } = yield* projectPair
+      const { execution, store } = yield* requestServer(database, directory, scriptedProvider([]))
+      const receipts: Array<string> = []
+
+      const send = makeNoticeSender(store, policy, {
+        queueNotice: (...notice) =>
+          setCollaboration(database, false).pipe(
+            Effect.andThen(execution.queueNotice(...notice)),
+            Effect.tap((receipt) => Effect.sync(() => receipts.push(receipt))),
+          ),
+      })
+
+      const content = yield* send(
+        { threadId: source, runId, toolCallId: ToolCallId.make('tell') },
+        { threads: [target], text: 'Hold.' },
+      )
+
+      expect(statuses(content)).toEqual(['unavailable'])
+      expect(receipts).toEqual(['refused'])
+      expect(yield* store.read(target)).toEqual([])
     }),
   ))
 
