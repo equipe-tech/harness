@@ -302,7 +302,7 @@ test('shows the live target and blocks Enter when only a different project has t
     .loaded('checkout', checkout)
     .loaded('workspace', { preview: false, threads: [member] })
     .expectMount(newChatEditor(draft.message, draft))
-    .expect(Locator.text('Release reviews'))
+    .expect(Locator.text('Release reviews', { exact: false }))
     .toExist()
     .expect(send)
     .toBeDisabled(false)

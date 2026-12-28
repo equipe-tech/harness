@@ -63,7 +63,7 @@ test('allows refresh after a stalled initial status request times out', async ()
 
     yield* play.click(refresh)
 
-    yield* play.expect(Locator.text('59102')).toExist()
+    yield* play.expect(Locator.text('59102', { exact: false })).toExist()
 
     yield* play.expect(alert).toBeAbsent()
   }).pipe(
@@ -135,7 +135,7 @@ test('polls only while live and authorizes native actions from the latest confir
 
     yield* play.expect(links).toHaveCount(0)
 
-    yield* play.expect(Locator.text('59102')).toBeAbsent()
+    yield* play.expect(Locator.text('59102', { exact: false })).toBeAbsent()
 
     yield* TestClock.adjust('10 seconds')
 

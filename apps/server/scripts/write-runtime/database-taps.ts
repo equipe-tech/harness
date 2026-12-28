@@ -82,7 +82,7 @@ export const databaseTaps = {
     ],
   },
   'packages/agent-loop/src/database-pool.ts': {
-    hash: '3ab274ee4d85f5839fab01b368b6a217f5841c2afea1ebb35285fedc71c2a7a7',
+    hash: 'acb0c3adcdbd99fdd5d788c89951c54ada7d5d61d945565005e83fd61dcd8bad',
     edits: [
       [
         'import { makeLookupBorrower, statementConnection }',

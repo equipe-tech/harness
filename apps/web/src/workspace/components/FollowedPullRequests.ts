@@ -43,7 +43,7 @@ export const FollowedReader = Html.component({
   name: 'FollowedReader',
   model: Schema.Struct({}),
   message: Schema.Never,
-  reads: { followed: { owner: FollowedPullRequests, optional: true } },
+  reads: { followed: { provider: FollowedPullRequests, optional: true } },
 }).make({
   init: () => ({}),
   update: {},
