@@ -166,19 +166,21 @@ test('an answer resumes only at the adjacent end and sees replacements at the sa
 
         expect((yield* read)[1]).toBe(events[1])
 
-        yield* store.append(id, {
-          _tag: 'ThreadNoticeQueued',
-          notice: NoticeId.make('hold'),
-          source: worker,
-          text: 'Hold.',
-        })
+        const notice = { notice: NoticeId.make('hold'), source: worker, text: 'Hold.' }
 
-        expect((yield* read)[1]).toMatchObject({ _tag: 'ToolCallFinished', toolCallId })
+        for (const event of [
+          { _tag: 'ThreadNoticeQueued', ...notice },
+          { _tag: 'ThreadNoticeRead', runId, ...notice, sentAt: null },
+        ] as const) {
+          yield* store.append(id, event)
 
-        expect(heldReceipt(yield* store.read(id), inputId)).toMatchObject([
-          { _tag: 'QuestionAnswered' },
-          { _tag: 'ToolCallFinished' },
-        ])
+          expect((yield* read)[1]).toMatchObject({ _tag: 'ToolCallFinished', toolCallId })
+
+          expect(heldReceipt(yield* store.read(id), inputId)).toMatchObject([
+            { _tag: 'QuestionAnswered' },
+            { _tag: 'ToolCallFinished' },
+          ])
+        }
 
         yield* store.append(id, { _tag: 'RunEnded', runId })
 

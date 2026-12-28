@@ -154,3 +154,41 @@ test('a search snippet never starts inside the heading of a notice', () => {
     expect(JSON.stringify(snippet).length).toBeLessThan(800)
   }
 })
+
+test.each(['\u0001', '"', '漢'])(
+  'recall counts the escapes of %j in a notice toward its limit and still reads the whole text',
+  (character) => {
+    const text = character.repeat(300)
+    const events = history(text)
+    const marksOfHarness = 'Part of a notice: "" [notice continues]'.length
+
+    for (const limit of [1, 500, 1000]) {
+      let offset: number | undefined = 0
+      let read = ''
+
+      while (offset !== undefined) {
+        const range: string = Result.getOrThrow(
+          recallEvents(events, { sequence: 1, through: 1, offset, limit }),
+        )
+
+        const page = Schema.decodeUnknownSync(Range)(range)
+        const part = page.events[0]?.text ?? ''
+        const longest = Math.max(limit, JSON.stringify(character).length - 2)
+
+        expect(part.length).toBeLessThanOrEqual(longest + marksOfHarness)
+
+        const single = Result.getOrThrow(recallEvents(events, { sequence: 1, offset, limit }))
+
+        expect(single.endsWith(part)).toBe(true)
+
+        const body = onePart.exec(part.replace(/^.*claims to be: /u, ''))?.[1]
+
+        read += body ? decode(body) : ''
+
+        offset = page.next?.offset
+      }
+
+      expect(read).toBe(text)
+    }
+  },
+)

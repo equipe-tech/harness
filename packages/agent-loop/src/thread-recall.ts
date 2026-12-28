@@ -55,6 +55,25 @@ const charactersOf = ({ text, notice }: RecallableEvent) => (notice ? noticeUnit
 const partOf = ({ notice }: RecallableEvent, start: number, characters: ReadonlyArray<string>) =>
   notice ? noticePart(notice, start, start + characters.length) : characters.join('')
 
+const fitting = (characters: ReadonlyArray<string>, room: number, first: boolean) => {
+  let used = 0
+  let count = 0
+
+  for (const character of characters) {
+    const size = Array.from(character).length
+
+    if (used + size > room && !(first && count === 0)) {
+      break
+    }
+
+    used += size
+
+    count += 1
+  }
+
+  return { used, count }
+}
+
 const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
   const { sequence, offset, limit } = range
   const parts: Array<RecallableEvent> = []
@@ -69,7 +88,7 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
       return failure(`Event ${sequence} has no text to recall.`)
     }
 
-    if (remaining === 0 || parts.length === rangeEvents) {
+    if (parts.length === rangeEvents) {
       return more(event.sequence, 0)
     }
 
@@ -82,15 +101,21 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
       return failure(`Offset is outside event ${sequence}.`)
     }
 
-    const { notice: _notice, ...shown } = event
+    const { used, count } = fitting(slice, remaining, parts.length === 0)
 
-    parts.push({ ...shown, text: partOf(event, start, slice.slice(0, remaining)) })
-
-    if (slice.length > remaining) {
-      return more(event.sequence, start + remaining)
+    if (count === 0) {
+      return more(event.sequence, 0)
     }
 
-    remaining -= slice.length
+    const { notice: _notice, ...shown } = event
+
+    parts.push({ ...shown, text: partOf(event, start, slice.slice(0, count)) })
+
+    if (slice.length > count) {
+      return more(event.sequence, start + count)
+    }
+
+    remaining = Math.max(0, remaining - used)
 
     start = 0
   }
@@ -137,14 +162,15 @@ const readEvent = (
     return failure(`Offset is outside this event (${length} characters).`)
   }
 
-  const end = offset + characters.length
+  const shown = characters.slice(0, fitting(characters, limit, true).count)
+  const end = offset + shown.length
 
   return Result.succeed(
     [
       `[${sequence}] ${event.label}`,
       `Characters ${offset}-${end} of ${length}. ${end < length ? `Continue with offset ${end}.` : 'End of the event.'}`,
       '',
-      partOf(event, offset, characters),
+      partOf(event, offset, shown),
     ].join('\n'),
   )
 }
