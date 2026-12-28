@@ -10,10 +10,9 @@ import type {
   CommittedRow,
 } from './database-protocol.ts'
 import { WriterOperation } from './database-statements.ts'
-import { compressReply, shareReplies } from './history-compression.ts'
 import { lastSequence } from './history-retention.ts'
 import { makeHistoryViews } from './history-views.ts'
-import { readHistoryRows } from './saved-thread-history.ts'
+import { readCommittedEvents, readHistoryRows } from './saved-thread-history.ts'
 
 export type ResidentHistory = Effect.Success<ReturnType<typeof makeResidentHistory>>
 
@@ -151,41 +150,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
       return undefined
     }
 
-    const allowance = histories.textAllowance(committed)
-    const events: Array<ThreadEvent> = []
-    const sizes = new Uint32Array(entries.length)
-    const pending: Array<Effect.Effect<void>> = []
-    let characters = 0
-
-    for (const [index, { event, characters: length, output_zstd: output }] of entries.entries()) {
-      sizes[index] = length
-
-      characters += length
-
-      events.push(event)
-
-      const pack = characters > allowance ? compressReply(event, output) : undefined
-
-      if (pack) {
-        pending.push(
-          Effect.map(pack, (reply) => {
-            sizes[index] = length - reply.saved
-
-            characters -= reply.saved
-
-            events[index] = reply.event
-          }),
-        )
-      }
-    }
-
-    const sharedCharacters = after === 0 ? shareReplies(events, 0) : 0
-
-    if (pending.length > 0) {
-      yield* Effect.all(pending, { concurrency: 32, discard: true })
-    }
-
-    return { events, sizes, characters, sharedCharacters }
+    return yield* readCommittedEvents(entries, after, histories.textAllowance(committed))
   })
 
   const decodeSettlement = Effect.fnUntraced(function* (

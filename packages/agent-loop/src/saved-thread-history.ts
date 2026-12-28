@@ -24,6 +24,9 @@ const batchSize = 1024
 const batchCharacters = 1024 * 1024
 const parallelReplies = 32
 
+const isFullBatch = (count: number, characters: number) =>
+  count >= batchSize || characters >= batchCharacters
+
 const Anchor = Schema.Struct({
   ...EventRow.fields,
   payload: Schema.Null,
@@ -46,11 +49,10 @@ type ParsedRow = Pick<SavedRow, 'sequence' | 'recordedAt'> & {
 }
 
 const nextBatch = (rows: ReadonlyArray<SavedRow>, start: number) => {
-  const stop = Math.min(rows.length, start + batchSize)
   const batch: Array<ParsedRow> = []
-  let remaining = batchCharacters
+  let characters = 0
 
-  for (let index = start; index < stop && remaining > 0; index++) {
+  for (let index = start; index < rows.length && !isFullBatch(batch.length, characters); index++) {
     const row = Arr.getUnsafe(rows, index)
     const parsed = row.payload === null ? undefined : Option.getOrUndefined(parsePayload(row))
 
@@ -60,7 +62,7 @@ const nextBatch = (rows: ReadonlyArray<SavedRow>, start: number) => {
       return Effect.fail(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })))
     }
 
-    remaining -= parsed.characters
+    characters += parsed.characters
 
     batch.push({
       sequence: row.sequence,
@@ -77,30 +79,20 @@ const nextBatch = (rows: ReadonlyArray<SavedRow>, start: number) => {
 const isAnchor = (row: SavedRow | undefined, after: number) =>
   row?.payload === null && row.sequence === after
 
-export const readHistoryRows = Effect.fnUntraced(function* (
-  rows: ReadonlyArray<SavedRow>,
-  after: number,
-  textAllowance = Infinity,
-) {
-  const [first] = rows
-  const start = isAnchor(first, after) ? 1 : 0
-
-  if (start > 0) {
-    yield* decodeAnchor(first)
-  }
-
+const makeTail = (length: number, after: number, textAllowance: number) => {
   const events: Array<ThreadEvent> = []
-  const sizes = new Uint32Array(rows.length - start)
+  const sizes = new Uint32Array(length)
   const pending: Array<Effect.Effect<void>> = []
+  let batchStart = 0
   let characters = 0
   let sharedCharacters = 0
 
-  const append = (event: ThreadEvent, { characters: length, output }: ParsedRow) => {
+  const append = (event: ThreadEvent, size: number, output: StoredPayload['output_zstd']) => {
     const index = events.length
 
-    sizes[index] = length
+    sizes[index] = size
 
-    characters += length
+    characters += size
 
     events.push(event)
 
@@ -109,7 +101,7 @@ export const readHistoryRows = Effect.fnUntraced(function* (
     if (pack) {
       pending.push(
         Effect.map(pack, (reply) => {
-          sizes[index] = length - reply.saved
+          sizes[index] = size - reply.saved
 
           characters -= reply.saved
 
@@ -118,6 +110,77 @@ export const readHistoryRows = Effect.fnUntraced(function* (
       )
     }
   }
+
+  const finishBatch = Effect.fnUntraced(function* () {
+    if (after === 0) {
+      sharedCharacters += shareReplies(events, batchStart)
+    }
+
+    batchStart = events.length
+
+    if (pending.length > 0) {
+      yield* Effect.all(pending, { concurrency: parallelReplies, discard: true })
+
+      pending.length = 0
+    }
+  })
+
+  return {
+    append,
+    finishBatch,
+    read: () => ({ events, sizes, characters, sharedCharacters }),
+  }
+}
+
+type CommittedEvent = {
+  readonly event: ThreadEvent
+  readonly characters: number
+  readonly output_zstd?: StoredPayload['output_zstd']
+}
+
+export const readCommittedEvents = Effect.fnUntraced(function* (
+  entries: ReadonlyArray<CommittedEvent>,
+  after: number,
+  textAllowance: number,
+) {
+  const tail = makeTail(entries.length, after, textAllowance)
+  let count = 0
+  let characters = 0
+
+  for (const { event, characters: size, output_zstd: output } of entries) {
+    tail.append(event, size, output)
+
+    count += 1
+
+    characters += size
+
+    if (isFullBatch(count, characters)) {
+      yield* tail.finishBatch()
+
+      count = 0
+
+      characters = 0
+    }
+  }
+
+  yield* tail.finishBatch()
+
+  return tail.read()
+})
+
+export const readHistoryRows = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<SavedRow>,
+  after: number,
+  textAllowance: number = Infinity,
+) {
+  const [first] = rows
+  const start = isAnchor(first, after) ? 1 : 0
+
+  if (start > 0) {
+    yield* decodeAnchor(first)
+  }
+
+  const tail = makeTail(rows.length - start, after, textAllowance)
 
   for (let offset = start; offset < rows.length;) {
     if (offset > start) {
@@ -128,23 +191,17 @@ export const readHistoryRows = Effect.fnUntraced(function* (
     const decoded = yield* decodeBatch(batch)
 
     for (const [index, row] of decoded.entries()) {
-      append(toEvent(row), Arr.getUnsafe(batch, index))
+      const { characters, output } = Arr.getUnsafe(batch, index)
+
+      tail.append(toEvent(row), characters, output)
     }
 
-    if (after === 0) {
-      sharedCharacters += shareReplies(events, offset - start)
-    }
+    yield* tail.finishBatch()
 
     offset += batch.length
-
-    if (pending.length > 0) {
-      yield* Effect.all(pending, { concurrency: parallelReplies, discard: true })
-
-      pending.length = 0
-    }
   }
 
-  return { events, sizes, characters, sharedCharacters }
+  return tail.read()
 })
 
 export const readSavedHistory = (
