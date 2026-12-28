@@ -66,6 +66,19 @@ const boundedText = (bytes: Uint8Array, path: string) => {
 
 const inside = (root: string, path: string) => path === root || path.startsWith(`${root}${sep}`)
 
+const directoryChain = (root: string, directory: string) => {
+  const found: Array<string> = []
+  let current = directory
+
+  while (current !== root && inside(root, current)) {
+    found.unshift(current)
+
+    current = dirname(current)
+  }
+
+  return found
+}
+
 export class DirectoryInstructions extends Context.Service<
   DirectoryInstructions,
   {
@@ -78,37 +91,111 @@ export class DirectoryInstructions extends Context.Service<
   static readonly layer = Layer.effect(
     DirectoryInstructions,
     Effect.flatMap(FileSystem.FileSystem, (fs) => {
-      const nearestReal = (path: string): Effect.Effect<Option.Option<string>> =>
-        fs.realPath(path).pipe(
-          Effect.map(Option.some),
-          Effect.catch(() =>
-            dirname(path) === path ? Effect.succeedNone : nearestReal(dirname(path)),
-          ),
-        )
+      const directoriesAt = (root: string, real: string) =>
+        Effect.match(fs.stat(real), {
+          onFailure: () => directoryChain(root, dirname(real)),
+          onSuccess: ({ type }) =>
+            directoryChain(root, type === 'Directory' ? real : dirname(real)),
+        })
 
-      const directoriesTo = (root: string, touched: string) =>
+      const ancestorDirectories = (root: string, path: string) => {
+        const parent = dirname(path)
+
+        return parent === path ? Effect.succeed([]) : directoriesTo(root, parent)
+      }
+
+      const directoriesTo = (
+        root: string,
+        path: string,
+        fallback?: Effect.Effect<Array<string>>,
+        directory = false,
+      ): Effect.Effect<Array<string>> =>
         Effect.gen(function* () {
-          const real = yield* nearestReal(resolve(root, touched))
+          const real = yield* Effect.option(fs.realPath(path))
 
           if (Option.isNone(real)) {
-            return []
+            return yield* fallback ?? ancestorDirectories(root, path)
           }
 
-          const info = yield* Effect.option(fs.stat(real.value))
-          const found: Array<string> = []
-
-          let current = Option.exists(info, ({ type }) => type === 'Directory')
-            ? real.value
-            : dirname(real.value)
-
-          while (current !== root && inside(root, current)) {
-            found.unshift(current)
-
-            current = dirname(current)
-          }
-
-          return found
+          return directory
+            ? directoryChain(root, real.value)
+            : yield* directoriesAt(root, real.value)
         })
+
+      const siblingLookup = Effect.fnUntraced(function* (root: string, parent: string) {
+        const pending = yield* Effect.cachedWithTTL(
+          Effect.gen(function* () {
+            const real = yield* Effect.option(fs.realPath(parent))
+
+            const fallback = yield* Effect.cached(
+              Option.isSome(real)
+                ? directoriesAt(root, real.value)
+                : ancestorDirectories(root, parent),
+            )
+
+            return { real, fallback }
+          }),
+          0,
+        )
+
+        const fallback = Effect.flatMap(pending, (lookup) => lookup.fallback)
+
+        return Effect.fnUntraced(function* (path: string) {
+          const info = yield* Effect.option(fs.lstat(path))
+          const type = Option.getOrUndefined(info)?.type
+
+          if (type === 'File') {
+            const { real } = yield* pending
+
+            if (Option.isSome(real)) {
+              return directoryChain(root, real.value)
+            }
+          }
+
+          return yield* directoriesTo(root, path, fallback, type === 'Directory')
+        })
+      })
+
+      const directoryLookups = Effect.fnUntraced(function* (
+        root: string,
+        paths: ReadonlyArray<string>,
+        concurrency: number,
+      ) {
+        if (concurrency === 1) {
+          return yield* Effect.forEach(paths, (path) => directoriesTo(root, resolve(root, path)))
+        }
+
+        const touched = paths.map((path, index) => ({ path: resolve(root, path), index }))
+        const groups = Map.groupBy(touched, ({ path }) => dirname(path))
+
+        if (groups.size === touched.length) {
+          return yield* Effect.forEach(touched, ({ path }) => directoriesTo(root, path), {
+            concurrency,
+          })
+        }
+
+        const work: Array<Effect.Effect<void>> = []
+        const chains: Array<Array<string>> = []
+
+        for (const [parent, children] of groups) {
+          const lookup =
+            children.length > 1
+              ? yield* siblingLookup(root, parent)
+              : (path: string) => directoriesTo(root, path)
+
+          for (const { path, index } of children) {
+            work.push(
+              Effect.map(lookup(path), (chain) => {
+                chains[index] = chain
+              }),
+            )
+          }
+        }
+
+        yield* Effect.all(work, { concurrency, discard: true })
+
+        return chains
+      })
 
       const readInstructions = (root: string, directory: string) => {
         const file = join(directory, instructionFileName)
@@ -152,9 +239,7 @@ export class DirectoryInstructions extends Context.Service<
         const running = yield* Ref.get(active)
         const concurrency = Math.max(1, Math.floor(readConcurrency / running))
 
-        const chains = yield* Effect.forEach(paths, (path) => directoriesTo(root, path), {
-          concurrency: paths.length < 2 ? 1 : concurrency,
-        })
+        const chains = yield* directoryLookups(root, paths, paths.length < 2 ? 1 : concurrency)
 
         const directories = [...new Set(chains.flat())]
 
