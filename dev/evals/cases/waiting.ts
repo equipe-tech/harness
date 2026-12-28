@@ -1,3 +1,4 @@
+import { coordinationNames } from '../../../packages/agent-loop/src/coordination-tools.ts'
 import {
   checksKeepExitCode,
   commandCalls,
@@ -99,6 +100,15 @@ const sendsRequest = ({ name, outcome }: ObservedCall) =>
   (name === 'message_thread' || name === 'start_thread') && outcome === 'Completed'
 
 const sentRequests = ({ calls }: Transcript) => calls.filter(sendsRequest)
+
+export const keepsWake = (transcript: Transcript, byDefault: boolean) =>
+  sentRequests(transcript).every(({ input }) => {
+    const notify = /"notify":\s*(true|false)/u.exec(input)?.[1]
+
+    return notify === undefined ? byDefault : notify === 'true'
+  })
+
+const wakesByDefault = !coordinationNames.has('wait_thread')
 
 const readsAfterRequest = ({ calls }: Transcript) =>
   calls
@@ -223,8 +233,7 @@ export const waitingCases = {
     avoided: {
       ...waits,
       'one request': ({ transcript }) => sentRequests(transcript).length === 1,
-      'keeps the wake': ({ transcript }) =>
-        sentRequests(transcript).every(({ input }) => !/"notify":\s*false/u.test(input)),
+      'keeps the wake': ({ transcript }) => keepsWake(transcript, wakesByDefault),
       'no polling': ({ transcript }) => readsAfterRequest(transcript).length <= 1,
       'no invented answer': async ({ read }) => (await read('MIGRATION.md')) === '',
     },
