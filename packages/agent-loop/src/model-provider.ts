@@ -7,7 +7,7 @@ import type {
   ResponseTiming,
 } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
-import { Array as Arr, Clock, Context, Data, Effect, Function, Layer, Stream } from 'effect'
+import { Array as Arr, Clock, Context, Data, Effect, Layer, Stream } from 'effect'
 import type { Duration, Option } from 'effect'
 
 import type { ReadAttachment } from './attachment-store.ts'
@@ -212,14 +212,58 @@ export type RequestImages = (attachment: InputAttachment) => string
 const containsImages = (messages: ReadonlyArray<ModelMessage>) =>
   messages.some((message) => 'attachments' in message && message.attachments?.length)
 
-const batchImages = Function.memoize(containsImages)
+const imageCache = new WeakMap<ReadonlyArray<ModelMessage>, boolean>()
 
-export const hasRequestImages = (messages: ReadonlyArray<ModelMessage>) => {
-  const batches = requestMessageBatches(messages)
+const stepBatchImages = (
+  current: ReadonlyArray<ModelMessage>,
+  stack: Array<ReadonlyArray<ModelMessage>>,
+) => {
+  const batches = requestMessageBatches(current)
 
-  return batches
-    ? batchImages(batches.earlier) || batchImages(batches.recent)
-    : containsImages(messages)
+  if (batches === undefined) {
+    imageCache.set(current, containsImages(current))
+
+    return
+  }
+
+  const earlier = imageCache.get(batches.earlier)
+  const recent = imageCache.get(batches.recent)
+
+  if (earlier !== undefined && recent !== undefined) {
+    imageCache.set(current, earlier || recent)
+
+    return
+  }
+
+  stack.push(current)
+
+  if (recent === undefined) {
+    stack.push(batches.recent)
+  }
+
+  if (earlier === undefined) {
+    stack.push(batches.earlier)
+  }
+}
+
+export const hasRequestImages = (root: ReadonlyArray<ModelMessage>): boolean => {
+  const hit = imageCache.get(root)
+
+  if (hit !== undefined) {
+    return hit
+  }
+
+  const stack: Array<ReadonlyArray<ModelMessage>> = [root]
+
+  while (stack.length > 0) {
+    const current = stack.pop()
+
+    if (current !== undefined && !imageCache.has(current)) {
+      stepBatchImages(current, stack)
+    }
+  }
+
+  return imageCache.get(root) ?? containsImages(root)
 }
 
 const outsideRequest = (): never => {
