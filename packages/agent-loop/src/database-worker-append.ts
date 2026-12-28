@@ -144,8 +144,8 @@ const settleRows = (
     canonical.every((encoded, index) => isCanonicalEqual(sources[index], encoded))
   ) {
     return {
-      committed: payloads.map(({ rawPayload, output }): CommittedRow => ({
-        characters: rawPayload.length,
+      committed: payloads.map(({ characters, output }): CommittedRow => ({
+        characters,
         ...(output !== null && { output_zstd: output }),
       })),
     }

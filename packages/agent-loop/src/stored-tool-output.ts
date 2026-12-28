@@ -27,7 +27,8 @@ export const bodyChecksum = (body: Uint8Array, key: string | number, size: numbe
 
 export const storeEventPayloadDetail = (event: typeof StoredThreadEventData.Encoded) => {
   const payload = JSON.stringify(event)
-  const inline = { payload, output: null, rawPayload: payload }
+  const characters = payload.length
+  const inline = { payload, output: null, characters }
 
   if (
     event._tag !== 'ToolCallFinished' ||
@@ -50,14 +51,14 @@ export const storeEventPayloadDetail = (event: typeof StoredThreadEventData.Enco
   const zstd = {
     version: 1,
     bytes,
-    characters: payload.length,
-    checksum: bodyChecksum(output, bytes, payload.length),
+    characters,
+    checksum: bodyChecksum(output, bytes, characters),
   }
 
   const metadata = JSON.stringify({ ...event, outcome: { _tag: 'Completed', zstd } })
 
   return Buffer.byteLength(metadata) + output.byteLength < bytes
-    ? { payload: metadata, output, rawPayload: payload }
+    ? { payload: metadata, output, characters }
     : inline
 }
 
