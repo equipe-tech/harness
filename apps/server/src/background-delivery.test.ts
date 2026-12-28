@@ -5,6 +5,7 @@ import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { CommandSessions } from '@harness/tools/command-sessions'
 import { Context, Effect, Layer, Queue } from 'effect'
+import { Statement } from 'effect/sql'
 
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
@@ -100,6 +101,44 @@ test('a later successful run cannot authorize a cancelled or failed run’s cont
       expect(history.filter((event) => event._tag === 'InputQueued')).toEqual([])
     }).pipe(Effect.provide(layer)),
   ))
+
+test('only the exit of a resume command looks for the run that decides the continuation', () => {
+  let decisions = 0
+
+  const count: Statement.Transformer = (statement) =>
+    Effect.sync(() => {
+      decisions += statement.compile()[0].includes('RECURSIVE deciding') ? 1 : 0
+
+      return statement
+    })
+
+  return run(
+    Effect.gen(function* () {
+      const { id, start, store, release } = yield* heldThread
+      const runId = RunId.make('run')
+
+      const closed = (exits: number) =>
+        pollUntil(
+          store.read(id),
+          (events) => events.filter(({ _tag }) => _tag === 'CommandSessionClosed').length === exits,
+        )
+
+      yield* start(runId, 'notify')
+
+      release()
+
+      yield* closed(1)
+
+      expect(decisions).toBe(0)
+
+      yield* start(runId, 'resume')
+
+      yield* closed(2)
+
+      expect(decisions).toBeGreaterThan(0)
+    }).pipe(Effect.provideService(Statement.CurrentTransformer, count), Effect.provide(layer)),
+  )
+})
 
 test('delivers an awaited exit even after twenty newer results evict its log', () =>
   run(

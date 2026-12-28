@@ -21,7 +21,7 @@ The thread history records the provider account that serves each run. The provid
 2. Without a bound account, a provider that has accounts emits `AccountBound` before it sends the request. The loop commits a `ProviderAccountBound` event for the run before it reads further from the stream.
 3. With a bound account, the provider requests the credential of that account. If another account is saved, the response fails with `ProviderError` and the reason `AccountChanged` before any refresh or send. The same failure applies when 401 recovery finds another account.
 4. On `AccountChanged`, the loop commits `ProviderAccountChanged` and `RunEnded`, then returns the error.
-5. Input queued after the latest `ProviderAccountChanged` is the explicit action that authorizes another account. Until it arrives, pending input queued before the change starts no run, even after a restart.
+5. Input queued after the latest `ProviderAccountChanged` authorizes another account, also when Harness queues it for an outcome or the end of a background wait. Until it arrives, pending input queued before the change starts no run, even after a restart.
 6. The authorized run carries all pending input. Input that the stopped request accepted stays in the history, so the authorized run also sends it. The provider binds that run to the current account.
 
 ## Invariants
@@ -44,7 +44,7 @@ The thread history records the provider account that serves each run. The provid
 
 ## Consequences
 
-A thread can contain runs that different accounts served. A new run after an account change sends the full thread history to the new account, because the user authorized it with new input.
+A thread can contain runs that different accounts served. A new run after an account change sends the full thread history to the new account, because input queued after the change authorized it.
 The Claude provider does not report an account yet, so its runs have no binding. A Claude account change during a run is not detected.
 The account ID is stored in the thread database. It identifies an account but grants no access.
 
@@ -53,3 +53,7 @@ The account ID is stored in the thread database. It identifies an account but gr
 - [ADR-0009](0009-own-the-agent-loop-and-call-providers-as-models.md), [ADR-0011](0011-keep-one-history-and-cache-provider-sessions.md), and [ADR-0016](0016-store-chatgpt-credentials-in-the-os-credential-store.md).
 - [Model provider contract](../../../packages/agent-loop/src/model-provider.ts) and [Codex provider](../../../packages/provider-codex/src/provider-codex.ts).
 - [Codex agent loop tests](../../../packages/provider-codex/test/agent-loop.test.ts).
+
+## Notes
+
+- 2026-12-28: The new input does not have to come from the user. The outcome of a [thread request](0129-wake-the-sender-of-a-thread-request.md) and the end of a [background wait](0117-keep-background-waits-in-the-database.md) also count if Harness queues their input after the change. They can therefore start a run on the new account, which sends it the full thread history. Input from before the change still never starts work by itself.

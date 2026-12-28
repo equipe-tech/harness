@@ -5,7 +5,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient, Statement } from 'effect/sql'
 
-import { awaitedOutcomeWakes, latestRunSucceeded } from './outcome-wakes.ts'
+import { wakeDecision } from './outcome-wakes.ts'
 import {
   derivedNamesSql,
   hasRequestWait,
@@ -99,11 +99,12 @@ export const heldWaitsSql = (threadId: string, names = derivedNamesSql) =>
   `CASE WHEN EXISTS (SELECT 1 FROM ${table} WHERE thread_id = ${threadId} AND ready = 1)
     OR ${hasRequestWait(threadId)}
   THEN (SELECT json_group_array(name) FROM (
-    SELECT name FROM ${table} WHERE thread_id = ${threadId} AND ready = 1
-      AND ${latestRunSucceeded(threadId)}
-    UNION ALL SELECT awaited.name FROM (SELECT 1 WHERE ${awaitedOutcomeWakes(threadId)})
-      CROSS JOIN (${names(threadId)}) awaited
-    ORDER BY name
+    SELECT held.name FROM (${wakeDecision(threadId)}) decision CROSS JOIN (
+      SELECT name, 0 AS outcome FROM ${table} WHERE thread_id = ${threadId} AND ready = 1
+      UNION ALL SELECT name, 1 FROM (${names(threadId)})
+    ) held
+    WHERE CASE held.outcome WHEN 1 THEN decision.outcomes ELSE decision.waits END
+    ORDER BY held.name
   ) HAVING COUNT(*) > 0) END`
 
 export const changedWaitsSql = `SELECT 1 WHERE ? <> (

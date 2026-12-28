@@ -29,7 +29,7 @@ The `background_waits` table holds one row for each thing that will continue a c
 
 ### The status
 
-While a coordinator has a ready row and its latest run ended successfully, the thread status is `Running`, without a run ID and with `waitingFor`, the names of the waits. `Waiting` keeps its meaning of a question for the user. A failed, cancelled, paused or parked run keeps its own status.
+While a coordinator has a ready row and its [deciding run](0129-wake-the-sender-of-a-thread-request.md#the-wake) ended successfully, the thread status is `Running`, without a run ID and with `waitingFor`, the names of the waits. `Waiting` keeps its meaning of a question for the user. If the deciding run failed, was cancelled or is paused, the thread keeps the status of its latest run. It also stays `Failed` while input that an account change left queued waits for newer input, which includes the follow-up itself, or while a billing stop left a message of the user queued.
 
 The thread has no open run. It holds no lock, accepts input, and allows every change that is allowed between runs. The alert and the unread result appear when the last row goes away. Rules and other agents cannot complete a waiting thread. The user can.
 
@@ -41,7 +41,7 @@ The server reads the rows when it starts. It applies the same rules to a thread 
 - A finished command whose follow-up was still pending is reported with its saved outcome.
 - A saved follow-up that was not accepted is submitted again with the same input ID.
 
-The usual rules apply. The originating run and the latest run must have ended successfully. A question, a pause or queued input defers the follow-up. An archived thread gets none. A lost `notify` command adds a note with its name to the next run and wakes nobody. A lost `silent` command adds no note.
+The usual rules apply. The originating run and the deciding run must have ended successfully. A question, a pause or queued input defers the follow-up. An archived thread gets none. A lost `notify` command adds a note with its name to the next run and wakes nobody. A lost `silent` command adds no note.
 
 ### The external wait
 
@@ -95,3 +95,4 @@ A pull request kind needs its own decision about which state ends the watch.
 - 2026-12-25: [ADR-0118](0118-close-a-request-when-its-work-ends.md) changes the consequence for thread requests. A recipient that ends its run to wait keeps the request open. The `stop` action of the agent deletes the row of its command at once.
 - 2026-12-27: [ADR-0122](0122-keep-the-machine-awake-for-background-waits.md) keeps the machine awake while a wait can continue its thread.
 - 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) splits the follow-up of several waits by authority. One follow-up holds only work of runs that may coordinate, or only work of runs that may not. After a restart, a woken run therefore does not close a lost command whose own follow-up is still owed. The `request_waits` table holds the open thread requests of a sender, and both tables supply `waitingFor`.
+- 2026-12-28: A background wait follows the deciding run in item 4 of [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) instead of the latest run. Before, a request run that failed or that its sender cancelled made Harness delete the row when the command or watch ended, and nothing continued the thread. Unlike an outcome, a wait is still dropped when it ends after a stop by the user or after a failure of the thread's own run. An account change follows [ADR-0018](0018-bind-each-run-to-its-provider-account.md). A follow-up that was queued before the change stays queued until any input is queued after it. A follow-up that is not queued yet starts a run on the new account when the command or watch ends, but only if no earlier input is still queued. Otherwise it waits behind that input.

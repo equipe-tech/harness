@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-import { hasRequestWait, notificationIdSql } from './request-waits.ts'
+import { notificationIdSql } from './request-waits.ts'
 import {
   savedAccepted,
   savedLifecycle,
@@ -46,8 +46,6 @@ const startedByRequest = (threadId: string) => `EXISTS (
     ))
 )`
 
-export const latestRunSucceeded = (threadId: string) => succeeded(threadId, lastLifecycle(threadId))
-
 const lastEnd = (threadId: string) => `
   SELECT sequence AS ended_at, json_extract(payload, '$.failure.reason') AS reason
   FROM thread_events INDEXED BY thread_events_lifecycle
@@ -56,26 +54,31 @@ const lastEnd = (threadId: string) => `
   ORDER BY sequence DESC LIMIT 1
 `
 
-const userInputBeforeStop = (threadId: string) => `
-  SELECT sequence AS queued_at, json_extract(payload, '$.inputId') AS input
-  FROM last_end CROSS JOIN thread_events INDEXED BY thread_events_input_receipt
-  WHERE reason IN ('AccountChanged', 'BillingRestricted')
-    AND thread_id = ${threadId} AND ${savedReceipt} AND sequence < ended_at
-    AND json_extract(payload, '$._tag') = 'InputQueued' AND json_type(payload, '$.origin') IS NULL
+const unacceptedInput = (threadId: string) => `
+  SELECT input, MAX(queued_at) AS queued_at, MAX(own) AS own FROM (
+    SELECT json_extract(payload, '$.inputId') AS input, sequence AS queued_at,
+      json_type(payload, '$.origin') IS NULL AS own
+    FROM blocked CROSS JOIN thread_events INDEXED BY thread_events_input_receipt
+    WHERE thread_id = ${threadId} AND ${savedReceipt} AND sequence < ended_at
+      AND json_extract(payload, '$._tag') = 'InputQueued'
+      AND (reason = 'AccountChanged' OR (
+        json_type(payload, '$.origin') IS NULL AND json_type(payload, '$.background') IS NULL
+      ))
+    UNION ALL
+    SELECT json_extract(payload, '$.inputId'), NULL, NULL
+    FROM blocked CROSS JOIN thread_events INDEXED BY thread_events_accepted_run
+    WHERE thread_id = ${threadId} AND ${savedAccepted}
+  ) GROUP BY input HAVING COUNT(*) = COUNT(queued_at)
 `
 
-const leavesUserInputQueued = (threadId: string) => `EXISTS (
-  SELECT 1 FROM user_input WHERE input NOT IN (
-    SELECT json_extract(payload, '$.inputId')
-    FROM thread_events INDEXED BY thread_events_accepted_run
-    WHERE thread_id = ${threadId} AND ${savedAccepted}
-  ) AND NOT EXISTS (
+const strandedInput = (threadId: string) => `
+  SELECT MAX(own) FROM unaccepted WHERE NOT EXISTS (
     SELECT 1 FROM thread_events
     WHERE thread_id = ${threadId} AND sequence > queued_at AND ${settledDelivery}
       AND json_extract(payload, '$._tag') = 'InputWithdrawn'
       AND json_extract(payload, '$.inputId') = input
   )
-)`
+`
 
 const waitsForNewInput = (threadId: string) => `EXISTS (
   SELECT 1 FROM last_end WHERE reason = 'AccountChanged' AND NOT EXISTS (
@@ -91,7 +94,7 @@ const waitsForNewInput = (threadId: string) => `EXISTS (
   )
 )`
 
-const outcomeWakes = (threadId: string) => `(
+export const wakeDecision = (threadId: string) => `
   WITH RECURSIVE deciding(sequence) AS (
     SELECT ${lastLifecycle(threadId)}
     UNION ALL
@@ -100,18 +103,36 @@ const outcomeWakes = (threadId: string) => `(
     WHERE stop.thread_id = ${threadId} AND stop.sequence = deciding.sequence
       AND ${stoppedWithoutUser}
       AND opening.thread_id = ${threadId} AND opening.sequence = ${firstAccepted(threadId)}
+      AND opening.sequence < stop.sequence
       AND ${startedByRequest(threadId)}
-  ), last_end AS (${lastEnd(threadId)}), user_input AS (${userInputBeforeStop(threadId)})
-  SELECT (none_left OR ${succeeded(threadId, 'verdict.sequence')})
-    AND NOT ${leavesUserInputQueued(threadId)} AND NOT ${waitsForNewInput(threadId)}
-  FROM (SELECT COUNT(*) > COUNT(sequence) AS none_left, MIN(sequence) AS sequence FROM deciding) verdict
-)`
-
-export const awaitedOutcomeWakes = (threadId: string) =>
-  `CASE WHEN ${hasRequestWait(threadId)} THEN ${outcomeWakes(threadId)} ELSE 0 END`
-
-export const wakesOnOutcome = (sql: SqlClient.SqlClient, id: ThreadId) =>
-  sql.unsafe<{ readonly wakes: number }>(`SELECT ${outcomeWakes('?1')} AS wakes`, [id]).pipe(
-    Effect.map(([row]) => row?.wakes === 1),
-    Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+  ), verdict AS (
+    SELECT COUNT(*) > COUNT(sequence) AS none_left, MIN(sequence) AS sequence FROM deciding
+  ), decided AS (
+    SELECT none_left OR ${succeeded(threadId, 'verdict.sequence')} AS succeeded FROM verdict
+  ), last_end AS (${lastEnd(threadId)}), blocked AS (
+    SELECT ended_at, reason FROM last_end WHERE reason IN ('AccountChanged', 'BillingRestricted')
+  ), unaccepted AS (${unacceptedInput(threadId)}), judged AS MATERIALIZED (
+    SELECT succeeded, CASE WHEN succeeded THEN (${strandedInput(threadId)}) END AS stranded FROM decided
+  ), decision AS MATERIALIZED (
+    SELECT succeeded, succeeded AND stranded IS NULL AS waits,
+      succeeded AND stranded IS NOT 1 AND NOT ${waitsForNewInput(threadId)} AS outcomes
+    FROM judged
   )
+  SELECT succeeded, outcomes, waits FROM decision
+`
+
+const readDecision =
+  (column: 'succeeded' | 'outcomes') => (sql: SqlClient.SqlClient, id: ThreadId) =>
+    sql
+      .unsafe<{ readonly answer: number }>(
+        `SELECT ${column} AS answer FROM (${wakeDecision('?1')})`,
+        [id],
+      )
+      .pipe(
+        Effect.map(([row]) => row?.answer === 1),
+        Effect.mapError((cause) => new ThreadStoreError({ operation: 'read', cause })),
+      )
+
+export const wakesOnOutcome = readDecision('outcomes')
+
+export const decidingRunSucceeded = readDecision('succeeded')

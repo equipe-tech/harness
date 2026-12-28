@@ -4,10 +4,19 @@ import type { ThreadEventData } from '@harness/contracts/thread-event'
 
 export const ended = (runId: RunId): ThreadEventData => ({ _tag: 'RunEnded', runId })
 
+export const peer = ThreadId.make('peer')
+
+export const userStops = (runId: RunId) => ({ _tag: 'RunCancelled', runId }) as const
+
+export const peerCancels = (runId: RunId): ThreadEventData => ({
+  ...userStops(runId),
+  source: peer,
+})
+
 export const fromPeer = (
   inputId: InputId,
   runId: RunId,
-  thread = ThreadId.make('peer'),
+  thread = peer,
 ): ReadonlyArray<ThreadEventData> => [
   {
     _tag: 'InputQueued',
@@ -44,4 +53,19 @@ export const queuedOutcome = (
   delivery: 'FollowUp',
   attachments: [],
   mentions: [],
+})
+
+export const startedTests = (runId: RunId, sessionId: number): ThreadEventData => ({
+  _tag: 'CommandSessionOpened',
+  runId,
+  sessionId,
+  background: {
+    id: sessionId,
+    name: 'Tests',
+    command: 'true',
+    completion: 'resume',
+    status: 'running',
+    startedAt: 1,
+    lastLine: '',
+  },
 })
