@@ -179,21 +179,43 @@ export const skillPath = (
   home: string,
 ) => join(source === 'Project' ? directory : home, skillsFolder, entry, 'SKILL.md')
 
-const writtenSkill = /(?<![^\s([{"'`])\/([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w/-])/gu
+const writtenSkill = /(?<![^\s([{"'`])\/([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w/-]|\.\w)/gu
 
-export const writtenSkills = (available: SkillListing, text: string) => {
-  const names = new Set(Array.from(text.matchAll(writtenSkill), ([, name]) => name))
+export const invokedSkills = (
+  available: SkillListing,
+  { text, mentions }: { readonly text: string; readonly mentions: ReadonlyArray<Mention> },
+  limit: number,
+) => {
+  const selected = mentions.flatMap(({ end, target }) =>
+    target._tag === 'Skill' && end <= limit ? [target] : [],
+  )
 
-  return names.size === 0
-    ? Effect.succeed([])
-    : available.pipe(
-        Effect.map((skills) =>
-          skills.flatMap(({ name, description }) =>
-            names.has(name) ? [{ name, description }] : [],
-          ),
-        ),
-        Effect.orElseSucceed(() => []),
-      )
+  const written = new Set(
+    Array.from(text.matchAll(writtenSkill)).flatMap(({ 0: label, 1: name, index: start }) => {
+      const end = start + label.length
+
+      return end > limit || mentions.some((mention) => mention.start < end && start < mention.end)
+        ? []
+        : [name]
+    }),
+  )
+
+  if (selected.length === 0 && written.size === 0) {
+    return Effect.succeed([])
+  }
+
+  return available.pipe(
+    Effect.map((skills) =>
+      skills.filter(
+        ({ name, source, modelInvocation }, index) =>
+          selected.some((target) => target.name === name && target.source === source) ||
+          (written.has(name) &&
+            modelInvocation &&
+            skills.findIndex((skill) => skill.name === name) === index),
+      ),
+    ),
+    Effect.orElseSucceed(() => []),
+  )
 }
 
 const isSkill = ({ target }: SubmittedMention) => target._tag === 'Skill'

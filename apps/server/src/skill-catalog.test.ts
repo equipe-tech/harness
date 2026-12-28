@@ -7,7 +7,7 @@ import { BunServices } from '@effect/platform-bun'
 import { Effect, FileSystem } from 'effect'
 
 import { skillCatalog } from './skill-catalog.ts'
-import { listSkills, skillMentionsBeforeCheckout, writtenSkills } from './skills.ts'
+import { invokedSkills, listSkills, skillMentionsBeforeCheckout } from './skills.ts'
 
 let root = ''
 
@@ -50,6 +50,8 @@ beforeAll(async () => {
 
   await write(flags.project, 'kept', 'Explicit false', 'false')
 
+  await write(flags.home, 'kept', 'Personal kept')
+
   await write(flags.home, 'escaped', 'Fix <a> & "b"')
 
   await write(flags.home, 'verbose', 'd'.repeat(1100))
@@ -68,16 +70,49 @@ afterAll(async () => {
 })
 
 test.each([
-  ['/kept', ['Explicit false']],
-  ['Run (/kept), then /escaped.', ['Explicit false', 'Fix <a> & "b"']],
-  ['Read src/kept, /kept/file and /kept-more', []],
-])('finds the skills written in %j', async (text, descriptions) => {
+  ['/kept', 100, ['Explicit false']],
+  ['Run (/kept), then /escaped.', 100, ['Explicit false', 'Fix <a> & "b"']],
+  ['Read src/kept, /kept/file, /kept.md and /kept-more', 100, []],
+  ['/deploy', 100, []],
+  ['/kept', 5, ['Explicit false']],
+  ['/kept', 4, []],
+])('finds the skills written in %j within %i characters', async (text, limit, descriptions) => {
   const { project, home } = directories('flags')
 
-  const found = await run((fs) => writtenSkills(listSkills(fs, project, home), text))
+  const found = await run((fs) =>
+    invokedSkills(listSkills(fs, project, home), { text, mentions: [] }, limit),
+  )
 
   expect(found.map(({ description }) => description)).toEqual(descriptions)
 })
+
+test.each([
+  ['Project', 7, ['Project deploy']],
+  ['Personal', 7, ['Personal deploy']],
+  ['Project', 6, []],
+] as const)(
+  'describes only the selected %s skill within %i characters',
+  async (source, limit, descriptions) => {
+    const { project, home } = directories('flags')
+
+    const target = {
+      _tag: 'Skill',
+      name: 'deploy',
+      source,
+      path: '/deploy/SKILL.md',
+    } as const
+
+    const found = await run((fs) =>
+      invokedSkills(
+        listSkills(fs, project, home),
+        { text: '/deploy', mentions: [{ start: 0, end: 7, target }] },
+        limit,
+      ),
+    )
+
+    expect(found.map(({ description }) => description)).toEqual([...descriptions])
+  },
+)
 
 test('lists skills by their flag and hides a personal skill behind an opted-out project skill', async () => {
   const { project, home } = directories('flags')
@@ -92,6 +127,7 @@ test('lists skills by their flag and hides a personal skill behind an opted-out 
     'Project:quoted',
     'Personal:deploy',
     'Personal:escaped',
+    'Personal:kept',
     'Personal:verbose',
   ])
 

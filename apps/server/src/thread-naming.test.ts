@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
@@ -6,6 +7,7 @@ import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, ThreadId } from '@harness/contracts/ids'
+import type { SubmittedMention } from '@harness/contracts/mention'
 import { observeRun, RunObserver } from '@harness/thread-runtime/run-observation'
 import {
   harnessRuntimeLayer,
@@ -46,8 +48,14 @@ test.each([
         const release = yield* Deferred.make<void>()
         const finished = yield* Queue.unbounded<boolean>()
 
-        const prompts: Array<Pick<Parameters<NameSuggestion>[0], 'text' | 'account' | 'skills'>> =
-          []
+        const prompts: Array<{ text: string; account: unknown; skills: ReadonlyArray<string> }> = []
+
+        yield* Effect.promise(() =>
+          Bun.write(
+            join(directory, '.agents', 'skills', 'recover', 'SKILL.md'),
+            '---\nname: recover\ndescription: Repair account recovery\n---\nBody',
+          ),
+        )
 
         yield* QuotaLedger.use((ledger) =>
           ledger.observe({
@@ -60,18 +68,26 @@ test.each([
           }),
         ).pipe(Effect.provide(QuotaLedger.sqlite(database)))
 
-        const suggest: NameSuggestion = ({ text, account, skills = [] }) => {
-          prompts.push({ text, account, skills })
+        const suggest: NameSuggestion = ({ text, account, skills = Effect.succeed([]) }) =>
+          Effect.gen(function* () {
+            const described = yield* skills
 
-          if (prompts.length > 1) {
-            return Effect.succeed('Unexpected second suggestion')
-          }
+            prompts.push({
+              text,
+              account,
+              skills: described.map(({ description }) => description),
+            })
 
-          return Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as('Account recovery'),
-          )
-        }
+            if (prompts.length > 1) {
+              return 'Unexpected second suggestion'
+            }
+
+            yield* Deferred.succeed(entered, undefined)
+
+            yield* Deferred.await(release)
+
+            return 'Account recovery'
+          })
 
         const title = automaticThreadTitle(threads.organization, suggest, () =>
           Effect.succeed([
@@ -80,7 +96,7 @@ test.each([
               description: 'Repair account recovery',
               source: 'Personal',
               entry: 'recover',
-              modelInvocation: true,
+              modelInvocation: false,
             },
           ]),
         )
@@ -114,12 +130,17 @@ test.each([
           ThreadExecution,
         )
 
-        const submit = (text: string, key: string) =>
-          execution.submit({ id, text, inputId: InputId.make(key) })
+        const submit = (
+          text: string,
+          key: string,
+          mentions: ReadonlyArray<SubmittedMention> = [],
+        ) => execution.submit({ id, text, mentions, inputId: InputId.make(key) })
 
         const follow = execution.follow({ id, after: 0, resume: false }).pipe(Stream.runCollect)
 
-        yield* submit('/recover', 'first')
+        yield* submit('/recover/', 'first', [
+          { start: 0, end: 8, target: { _tag: 'Skill', name: 'recover', source: 'Personal' } },
+        ])
 
         yield* Deferred.await(entered)
 
@@ -156,9 +177,9 @@ test.each([
     expect(result).toEqual({
       prompts: [
         {
-          text: '/recover',
+          text: '/recover/',
           account: 'work',
-          skills: [{ name: 'recover', description: 'Repair account recovery' }],
+          skills: ['Repair account recovery'],
         },
       ],
       conversationAccount: Option.some('work'),

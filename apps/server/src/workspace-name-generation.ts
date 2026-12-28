@@ -10,6 +10,8 @@ import type { Layer } from 'effect'
 
 import { fittingEntries, shortDescription } from './prompt-listing.ts'
 
+type NamedSkill = Pick<SkillSummary, 'name' | 'description'>
+
 export type NamingRequest = {
   readonly kind: 'title' | 'branch'
   readonly text: string
@@ -17,10 +19,10 @@ export type NamingRequest = {
   readonly model: CreateThread['model']
   readonly namingModel?: NamingSettings['namingModel']
   readonly account?: CreateThread['account'] | null
-  readonly skills?: ReadonlyArray<Pick<SkillSummary, 'name' | 'description'>>
+  readonly skills?: Effect.Effect<ReadonlyArray<NamedSkill>>
 }
 
-const inputLimit = 4096
+export const namingInputLimit = 4096
 const responseLimit = 1024
 export const suggestedBranchLimit = 40
 
@@ -140,7 +142,7 @@ const namingSelection = (models: ReadonlyArray<ModelCapability>, request: Naming
   return { model, thinking, account, needsBinding: sameProvider && request.kind === 'title' }
 }
 
-const skillNotes = (skills: NonNullable<NamingRequest['skills']>) =>
+const skillNotes = (skills: ReadonlyArray<NamedSkill>) =>
   skills.length === 0
     ? []
     : [
@@ -173,6 +175,8 @@ const generateName = Effect.fnUntraced(function* (request: NamingRequest, text: 
     return null
   }
 
+  const skills = yield* request.skills ?? Effect.succeed([])
+
   const events = provider.stream({
     threadId: ThreadId.make(crypto.randomUUID()),
     runId: RunId.make(crypto.randomUUID()),
@@ -187,7 +191,7 @@ const generateName = Effect.fnUntraced(function* (request: NamingRequest, text: 
       'Return only a JSON object with a single field "name" containing the suggested string.',
       'Do not wrap it in a code fence.',
       'If the message lacks enough task context for a meaningful name, return {"name":null} instead of guessing.',
-      ...skillNotes(request.skills ?? []),
+      ...skillNotes(skills),
     ].join(' '),
     messages: [{ _tag: 'UserMessage', text, attachments: [], mentions: [] }],
     tools: [],
@@ -203,7 +207,7 @@ export const makeWorkspaceNaming = <E>(
 
   return (request: NamingRequest): Effect.Effect<string | null> =>
     Effect.suspend(() => {
-      const text = request.text.slice(0, inputLimit).trim()
+      const text = request.text.slice(0, namingInputLimit).trim()
 
       if (!text) {
         return Effect.succeed(null)

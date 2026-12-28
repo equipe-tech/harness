@@ -6,10 +6,11 @@ import type { FileSystem } from 'effect'
 
 import type { BranchOwnership } from './automatic-branch.ts'
 import { renameAutomaticBranch } from './rename-branch.ts'
-import { writtenSkills } from './skills.ts'
+import { invokedSkills } from './skills.ts'
 import type { SkillListing } from './skills.ts'
 import type { ThreadChanges } from './thread-changes.ts'
 import type { ThreadExecution } from './thread-execution.ts'
+import { namingInputLimit } from './workspace-name-generation.ts'
 import type { NamingRequest } from './workspace-name-generation.ts'
 import type { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -68,7 +69,7 @@ export const automaticThreadTitle =
       }
 
       const { cwd, text } = input
-      const skills = yield* writtenSkills(skillsAt(cwd), text)
+      const skills = invokedSkills(skillsAt(cwd), input, namingInputLimit)
       const title = yield* suggest({ kind: 'title', cwd, model, account, text, skills })
 
       return title ? yield* organization.setAutomaticTitle(id, title) : false
