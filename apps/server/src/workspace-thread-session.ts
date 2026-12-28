@@ -7,6 +7,7 @@ import { Effect, Option } from 'effect'
 import type { MeterSources } from './workspace-meters.ts'
 import { decodeLifecycle, toEvent } from './workspace-snapshot.ts'
 import type { workspaceThreadRows } from './workspace-thread-rows.ts'
+import { rowSideChat } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 export const sessionSettings = (
@@ -44,6 +45,7 @@ export const threadSessionReader = (
       sequence: row.sequence,
       ...sessionSettings(sources, row),
       ...(row.coordinator !== null && { coordinator: row.coordinator }),
+      ...rowSideChat(row),
       ...(runId !== undefined && { runId }),
       ...(pendingQuestion !== undefined && { pendingQuestion }),
     } satisfies ThreadSessionState

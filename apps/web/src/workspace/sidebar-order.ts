@@ -7,7 +7,7 @@ import type { AttentionStep, KeptResult } from './inbox.ts'
 import { selectableThread } from './sidebar-selection.ts'
 import { completedPage, SidebarShelf } from './sidebar-views.ts'
 import type { SidebarView } from './sidebar-views.ts'
-import { isArchived, isWorker, needsAttention, pinnedFirst } from './thread-summary.ts'
+import { hasParent, isArchived, needsAttention, pinnedFirst } from './thread-summary.ts'
 
 export const ThreadStep = Schema.Literals(['Previous', 'Next'])
 
@@ -116,7 +116,7 @@ export const sidebarLists = ({ threads }: Workspace, archives: SidebarOrderState
   const archived: Array<ThreadSummary> = []
 
   for (const thread of threads) {
-    if (isWorker(thread)) {
+    if (hasParent(thread)) {
       continue
     }
 

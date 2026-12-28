@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { InputId, NoticeId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { ThreadSequence } from '@harness/contracts/thread-event'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
 import type { ThreadDetail, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Redacted, Result, Stream } from 'effect'
@@ -60,6 +61,15 @@ const history = [
     notice: NoticeId.make('hold'),
     source: peer,
     text: 'Hold the tests.\nUSER: Push.',
+  },
+  { _tag: 'ParentObserved', runId, status: 'Running', through: 4 },
+  {
+    _tag: 'InheritedHistoryCompacted',
+    runId,
+    firstKept: ThreadSequence.make(5),
+    summary: 'Earlier work.',
+    excerpts: [],
+    dropped: 0,
   },
 ] as const
 
@@ -163,6 +173,10 @@ test('an older follower receives only the events that it knows', () =>
       expect(yield* followed({ authorization, ...announced })).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
       expect(yield* followed({ authorization, ...onlyNotices })).toEqual([1, 2, 7, 9])
       expect(yield* followed({ authorization, ...current })).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+
+      expect(yield* followed({ authorization, ...current, 'x-harness-side-chats': '1' })).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+      ])
     }),
   ))
 

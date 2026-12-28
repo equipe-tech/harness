@@ -130,6 +130,7 @@ test('uses smaller reads only when the local server advertises thread sessions',
       headers: [
         ['x-harness-thread-requests', '1'],
         ['x-harness-thread-notices', '1'],
+        ['x-harness-side-chats', '1'],
       ],
     },
     { tag: 'GetNewChat' },

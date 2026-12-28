@@ -18,6 +18,7 @@ import {
   NewChatDraft,
   newChatTarget,
 } from './new-chat-draft.ts'
+import { SideStart } from './side-start.ts'
 import { blankDraft } from './thread-draft.ts'
 import type { ThreadDraft } from './thread-draft.ts'
 
@@ -42,6 +43,7 @@ type SavedMessage = typeof SavedMessage.Type
 
 const draftFields = {
   message: SavedMessage,
+  side: Schema.optionalKey(SideStart),
   submitted: Schema.optionalKey(SubmitThreadInput),
   pending: Schema.optionalKey(Schema.Literal(true)),
   queued: Schema.optionalKey(Schema.Literal(true)),
@@ -206,11 +208,17 @@ const pendingSubmission = (
   }),
 })
 
+const savedText = (thread: ThreadId, message: MessageDraft, side: ThreadDraft['side']) => ({
+  thread,
+  message: savedMessage(message),
+  ...(side && { side }),
+})
+
 export const savedDraft = (
   thread: ThreadId,
-  { message, submission, sending, awaitingEcho, outbox, images }: ThreadDraft,
+  { message, submission, sending, awaitingEcho, outbox, images, side }: ThreadDraft,
 ): SavedDraft => {
-  const draft = { thread, message: savedMessage(message) }
+  const draft = savedText(thread, message, side)
 
   if (awaitingEcho?.retry) {
     const submitted = awaitingEcho.retry.input
@@ -267,16 +275,24 @@ export const loadSavedDrafts = Effect.gen(function* () {
 const canRetryRestored = (draft: ThreadDraft, input: SubmitThreadInput) =>
   !input.continuation && unchangedDraft(draft, input)
 
+const restoredOutbox = (
+  draft: ThreadDraft,
+  submitted: SubmitThreadInput,
+  pending: SavedDraft['pending'],
+): ThreadDraft =>
+  pending && canRetryRestored(draft, submitted) ? { ...draft, outbox: 'Manual' } : draft
+
 const restoredDraft = ({
   thread,
   message,
+  side,
   submitted,
   stopSequence,
   queued,
   pending,
   imageNames,
 }: SavedDraft): ThreadDraft => {
-  const draft = { ...blankDraft, message }
+  const draft = { ...blankDraft, message, ...(side && { side }) }
 
   if (submitted?.id !== thread) {
     return draft
@@ -303,9 +319,7 @@ const restoredDraft = ({
     },
   }
 
-  return pending && canRetryRestored(restored, submitted)
-    ? { ...restored, outbox: 'Manual' }
-    : restored
+  return restoredOutbox(restored, submitted, pending)
 }
 
 export const restoredDrafts = (

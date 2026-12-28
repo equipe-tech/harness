@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
-const top = `MAX(
+export const topPosition = `MAX(
   CAST(unixepoch('subsec') * 1000 AS INTEGER),
   COALESCE((SELECT MAX(position) FROM threads), 0) + 1
 )`
@@ -47,7 +47,7 @@ export const migrateThreadPositions = Effect.fnUntraced(function* (
     WHEN NEW.coordinator IS NULL AND NEW.position IS NULL
     BEGIN
       UPDATE threads SET position =
-        COALESCE((SELECT started_at FROM thread_starts WHERE id = NEW.id), ${sql.literal(top)})
+        COALESCE((SELECT started_at FROM thread_starts WHERE id = NEW.id), ${sql.literal(topPosition)})
       WHERE id = NEW.id;
     END
   `
@@ -63,7 +63,7 @@ export const migrateThreadPositions = Effect.fnUntraced(function* (
       END
     )
     BEGIN
-      UPDATE threads SET position = ${sql.literal(top)} WHERE id = NEW.id;
+      UPDATE threads SET position = ${sql.literal(topPosition)} WHERE id = NEW.id;
     END
   `
 })

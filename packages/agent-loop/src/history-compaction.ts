@@ -1,24 +1,33 @@
 import type { RunId } from '@harness/contracts/ids'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
-import { Function, Option } from 'effect'
+import { Option } from 'effect'
 
-import { contextProjection } from './context-prefix.ts'
 import { historyPrefix, operationalState } from './history-lineage.ts'
-import { latestCompaction, windowStart } from './history-scan.ts'
+import { latestCompaction, latestInheritedCompaction, windowStart } from './history-scan.ts'
 import { compileSummary } from './history-summary.ts'
 import { heldBeforeCut, measuredContext, modelContext } from './model-context.ts'
 import type { ModelCapability } from './model-provider.ts'
 import { promptCharacters } from './prompt-characters.ts'
-import { messageImages, projectRequestInput, withheldThrough } from './request-attachments.ts'
+import { projectRequestInput, withheldThrough } from './request-attachments.ts'
 import type { ModelImageInput } from './request-attachments.ts'
-import { contextMessages, entryMessages } from './thread-projections.ts'
-import type { HistoryEntry, ModelContext, ModelMessage } from './thread-projections.ts'
+import { combinedSize, contextSize, requestSize } from './request-size.ts'
+import type { RequestSize } from './request-size.ts'
+import { entryMessages } from './thread-projections.ts'
+import type { HistoryEntry, ModelContext } from './thread-projections.ts'
 import type { FileOperations, ToolDefinition } from './tool-registry.ts'
 
 type HistoryCompaction = Extract<ThreadEventData, { _tag: 'HistoryCompacted' }>
 
-type CompactionInput = {
+type InheritedSize = {
+  readonly sent: RequestSize
+  readonly request: RequestSize
+  readonly guided: boolean
+  readonly charactersPerToken: number
+}
+
+export type CompactionInput = {
   readonly adaptiveCompaction?: boolean
+  readonly inherited?: InheritedSize | undefined
   readonly events: ReadonlyArray<ThreadEvent>
   readonly runId: RunId
   readonly model: Pick<ModelCapability, 'id' | 'contextWindow'> & ModelImageInput
@@ -36,76 +45,18 @@ const recallGuidance = [
   'text(await tools.recall("subject"))',
 ].join('\n')
 
-export const recallInstructions = (context: ModelContext, hasRecall = false) =>
-  hasRecall && Option.isSome(context.summary) && !context.omitRecallGuidance ? recallGuidance : ''
+export const recallInstructions = (context: ModelContext, hasRecall = false, inherited = false) =>
+  hasRecall && (inherited || Option.isSome(context.summary)) && !context.omitRecallGuidance
+    ? recallGuidance
+    : ''
 
-const triggerFraction = 0.8
+export const triggerFraction = 0.8
 const compactionWindowLimit = 500_000
 const retainedFraction = 0.5
 const summaryFraction = 0.02
-const assumedCharactersPerToken = 4
+export const assumedCharactersPerToken = 4
 const assumedFraction = 0.05
 const summaryBudget = { minimum: 1000, maximum: 32_000 }
-
-const inlineImageTokens = 1600
-
-const messageCharacters = Function.memoize(
-  (message: ModelMessage): number =>
-    JSON.stringify(
-      message._tag === 'UserMessage'
-        ? { _tag: message._tag, text: message.text }
-        : message._tag === 'ToolResult' && message.attachments
-          ? { ...message, attachments: undefined }
-          : message,
-    ).length,
-)
-
-const arrayBrackets = '[]'.length
-
-const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
-  let images = 0
-  let characters = arrayBrackets
-
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index]
-
-    if (message === undefined) {
-      continue
-    }
-
-    if (index > 0) {
-      characters += 1
-    }
-
-    images += messageImages(message).length
-
-    characters += messageCharacters(message)
-  }
-
-  return { characters, imageTokens: images * inlineImageTokens }
-}
-
-type RequestSize = ReturnType<typeof requestSize>
-
-const combinedSize = (earlier: RequestSize, recent: RequestSize) => {
-  if (earlier.characters === arrayBrackets) {
-    return recent
-  }
-
-  if (recent.characters === arrayBrackets) {
-    return earlier
-  }
-
-  return {
-    characters: earlier.characters + recent.characters - arrayBrackets + 1,
-    imageTokens: earlier.imageTokens + recent.imageTokens,
-  }
-}
-
-const contextSize = contextProjection(
-  (context) => requestSize(contextMessages(context)),
-  combinedSize,
-)
 
 const eventsBefore = (events: ReadonlyArray<ThreadEvent>, sequence: number) => {
   const end = windowStart(events, sequence)
@@ -145,53 +96,56 @@ const measuredSize = (
   return answered?._tag === 'Response' ? combinedSize(sent, requestSize([answered.response])) : sent
 }
 
-export const estimateContext = (
-  {
-    events,
-    model,
-    systemPrompt,
-    tools,
-    hasRecall = false,
-    memoryCharacters = 0,
-  }: Pick<
-    CompactionInput,
-    'events' | 'model' | 'systemPrompt' | 'tools' | 'hasRecall' | 'memoryCharacters'
-  >,
-  context = modelContext(events),
-) => {
-  const compacted = Option.match(latestCompaction(events), {
-    onNone: () => 0,
-    onSome: ({ sequence }) => sequence,
-  })
+export type EstimateInput = Pick<
+  CompactionInput,
+  'events' | 'model' | 'systemPrompt' | 'tools' | 'hasRecall' | 'memoryCharacters' | 'inherited'
+>
 
-  const measured = events.findLast(
+const measuredResponse = (events: ReadonlyArray<ThreadEvent>, model: string) => {
+  const compacted = Math.max(
+    Option.getOrUndefined(latestCompaction(events))?.sequence ?? 0,
+    latestInheritedCompaction(events)?.sequence ?? 0,
+  )
+
+  return events.findLast(
     (event): event is Extract<ThreadEvent, { _tag: 'ResponseEnded' }> =>
       event._tag === 'ResponseEnded' &&
-      event.model === model.id &&
+      event.model === model &&
       event.sequence > compacted &&
       event.usage.input + event.usage.cacheRead + event.usage.cacheWrite > 0,
   )
+}
 
-  const prompt =
-    memoryCharacters +
-    promptCharacters({
-      systemPrompt: systemPrompt + recallInstructions(context, hasRecall),
-      tools,
-    })
+const estimatedPrompt = (
+  { systemPrompt, tools, hasRecall, memoryCharacters = 0, inherited }: EstimateInput,
+  context: ModelContext,
+) =>
+  memoryCharacters +
+  promptCharacters({
+    systemPrompt: systemPrompt + recallInstructions(context, hasRecall, inherited?.guided),
+    tools,
+  })
 
-  const request = contextSize(projectRequestInput(context, model, withheldThrough(events)))
+export const estimateContext = (source: EstimateInput, context = modelContext(source.events)) => {
+  const { events, model, inherited } = source
+  const prompt = estimatedPrompt(source, context)
+  const own = contextSize(projectRequestInput(context, model, withheldThrough(events)))
+  const request = inherited ? combinedSize(inherited.request, own) : own
+  const measured = measuredResponse(events, model.id)
 
   if (!measured) {
+    const charactersPerToken = inherited?.charactersPerToken ?? assumedCharactersPerToken
+
     return {
-      tokens:
-        Math.ceil((prompt + request.characters) / assumedCharactersPerToken) + request.imageTokens,
-      charactersPerToken: assumedCharactersPerToken,
+      tokens: Math.ceil((prompt + request.characters) / charactersPerToken) + request.imageTokens,
+      charactersPerToken,
     }
   }
 
   const { input, output, cacheRead, cacheWrite } = measured.usage
   const used = input + output + cacheRead + cacheWrite
-  const sent = measuredSize(events, measured, model, context.tail)
+  const ownSent = measuredSize(events, measured, model, context.tail)
+  const sent = inherited ? combinedSize(inherited.sent, ownSent) : ownSent
   const textTokens = Math.max(0, used - sent.imageTokens)
   const sentCharacters = measured.promptCharacters + sent.characters
   const assumed = model.contextWindow * assumedFraction
@@ -245,10 +199,17 @@ const cutCandidates = (
 export const compactionWindow = (model: Pick<ModelCapability, 'contextWindow'>) =>
   Math.min(model.contextWindow, compactionWindowLimit)
 
+export const summaryCharacters = (window: number, charactersPerToken: number) =>
+  Math.min(
+    summaryBudget.maximum,
+    Math.max(summaryBudget.minimum, Math.floor(window * charactersPerToken * summaryFraction)),
+  )
+
 const triggerTokens = ({ model, events }: CompactionInput, window: number) => {
   const previous = events.findLast(
     (event) =>
       event._tag === 'HistoryCompacted' ||
+      event._tag === 'InheritedHistoryCompacted' ||
       (event._tag === 'ResponseEnded' && event.model === model.id),
   )
 
@@ -260,6 +221,20 @@ const triggerTokens = ({ model, events }: CompactionInput, window: number) => {
   )
 }
 
+export const compactionTrigger = (input: CompactionInput, window: number) =>
+  input.adaptiveCompaction ? triggerTokens(input, window) : window * triggerFraction
+
+export const retainedTokens = (
+  { adaptiveCompaction, reason }: CompactionInput,
+  window: number,
+  tokens: number,
+  trigger: number,
+) => {
+  const target = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
+
+  return adaptiveCompaction ? Math.min(trigger * 0.65, target) : target
+}
+
 export const planCompaction = (
   input: CompactionInput,
   context = modelContext(input.events),
@@ -268,7 +243,7 @@ export const planCompaction = (
   const { tokens, charactersPerToken } = estimateContext(input, context)
   const window = compactionWindow(model)
 
-  const trigger = input.adaptiveCompaction ? triggerTokens(input, window) : window * triggerFraction
+  const trigger = compactionTrigger(input, window)
 
   if (reason === 'Trigger' && tokens < trigger) {
     return Option.none()
@@ -280,7 +255,7 @@ export const planCompaction = (
 
   const contextCharacters = (value: typeof context) => {
     const size = contextSize(value)
-    const guidance = recallInstructions(value, input.hasRecall)
+    const guidance = recallInstructions(value, input.hasRecall, input.inherited?.guided)
 
     return size.characters + guidance.length + Math.ceil(size.imageTokens * charactersPerToken)
   }
@@ -295,8 +270,7 @@ export const planCompaction = (
     .filter(held)
     .reduce((sum, entry) => sum + entryTokens(entry), 0)
 
-  const target = retainedFraction * (reason === 'Overflow' ? Math.min(window, tokens) : window)
-  const retained = input.adaptiveCompaction ? Math.min(trigger * 0.65, target) : target
+  const retained = retainedTokens(input, window, tokens, trigger)
 
   const previous = latestCompaction(events)
   const before = contextCharacters(projected)
@@ -304,10 +278,7 @@ export const planCompaction = (
   const projectedCut = (cut: Parameters<typeof modelContext>[1]) =>
     projectRequestInput(modelContext(events, cut), model, through)
 
-  const windowBudget = Math.min(
-    summaryBudget.maximum,
-    Math.max(summaryBudget.minimum, Math.floor(window * charactersPerToken * summaryFraction)),
-  )
+  const windowBudget = summaryCharacters(window, charactersPerToken)
 
   const compact = (
     { sequence: firstKept }: HistoryEntry,

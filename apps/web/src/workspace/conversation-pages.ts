@@ -4,6 +4,7 @@ import { Function } from 'effect'
 import type { WorkDisplay } from '../settings/preferences.ts'
 import { foldRuns, isExpanded, unfolded } from './run-folds.ts'
 import type { ReadingLimit, RunBlock, RunFold, RunFoldChoices, RunFoldLimit } from './run-folds.ts'
+import { isWorker } from './thread-summary.ts'
 import { isMessage, turnsOf } from './turns.ts'
 import { zenTranscript, zenWorkNotices } from './zen-timeline.ts'
 
@@ -248,7 +249,7 @@ export const conversationPages = (
   const pages =
     live && display !== 'Full' ? livePages(limit ?? noLimit)[display] : settledPages(limit)[display]
 
-  const byTimeline = thread.coordinator === undefined ? pages.coordinator : pages.worker
+  const byTimeline = isWorker(thread) ? pages.worker : pages.coordinator
 
   return byTimeline(thread.timeline)(choices)
 }

@@ -4,55 +4,42 @@ import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
 
 import { activitySlots } from './app-activity.ts'
-import { namedSources, threadCommandContext, threadDrawer } from './app-commands.ts'
-import type { Mentionable, MentionSources } from './app-commands.ts'
-import { escapeMessage } from './app-escape.ts'
+import { chatTimeline } from './app-chat-timeline.ts'
+import { namedSources } from './app-commands.ts'
+import type { MentionSources } from './app-commands.ts'
+import { renderDraft } from './app-draft-controls.ts'
+import type { ChatMentions } from './app-draft-controls.ts'
 import type { Triage } from './app-inbox-view.ts'
 import { newChat } from './app-new-chat.ts'
 import { questionArea } from './app-question.ts'
 import { retainedEditor } from './app-retained-thread.ts'
 import { sheetHeader } from './app-sheet-header.ts'
 import { threadStartup } from './app-startup.ts'
-import { AppMessage, stopBlocksRun } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { enterDraft, stopRetry, submitDraft } from './app-stop-retry.ts'
+import { stopRetry } from './app-stop-retry.ts'
 import { threadLinks } from './app-thread-links.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { backdrop, paintBackdrop } from './settings/components/Backdrop.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { glassEnabled } from './settings/window-appearance.ts'
-import type { FileRejection } from './workspace/attachment-draft.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
 import { pendingContext } from './workspace/components/ComposerContext.ts'
-import { shownRow } from './workspace/components/ComposerDrawer.ts'
-import { conversation } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
-import { idleSettingsSave } from './workspace/components/ThreadModelMenu.ts'
-import type { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
+import { PassageAction } from './workspace/components/PassageAction.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
-import type { Caret } from './workspace/composer-trigger.ts'
-import type { MessageDraft } from './workspace/message-draft.ts'
-import { steppedPrompt } from './workspace/prompt-history.ts'
-import type { HistoryStep } from './workspace/prompt-history.ts'
-import { runContinuation } from './workspace/run-continuation.ts'
-import { composerNotice, outboxNotice } from './workspace/run-notice.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
-import {
-  acceptsImages,
-  blankDraft,
-  draftBlocked,
-  pendingMessage,
-  queuedRetry,
-} from './workspace/thread-draft.ts'
-import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { isRunning } from './workspace/thread-summary.ts'
+import { hostsSideChats } from './workspace/side-chats.ts'
+import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
+import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 import { workspaceNotice } from './workspace/workspace-notice.ts'
 import { zenProgress, zenTranscript } from './workspace/zen-timeline.ts'
 
@@ -67,7 +54,11 @@ export type ThreadResult = AsyncResult.AsyncResult<DisplayedThread, WorkspaceErr
 export type AppScope = {
   readonly model: AppModel
   readonly props: { readonly selected: AppModel['selected'] }
-  readonly queries: { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
+  readonly queries: {
+    readonly workspace: WorkspaceResult
+    readonly thread: ThreadResult
+    readonly sideChat?: ThreadResult
+  }
 }
 
 export const isComposing = (
@@ -121,7 +112,7 @@ const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && !thread?.waiting
 
 const pendingQuestion = (thread: ThreadDetail) =>
-  thread.coordinator === undefined ? thread.pendingQuestion : undefined
+  isWorker(thread) ? undefined : thread.pendingQuestion
 
 const editableThread = (workspace: WorkspaceResult, thread: ThreadDetail | undefined) =>
   thread !== undefined &&
@@ -143,7 +134,7 @@ export const composerThread = (
   return editableThread(workspace, detail)
 }
 
-const imageControls = (
+export const imageControls = (
   workspace: WorkspaceResult,
   detail: ThreadDetail | undefined,
   state: AppModel,
@@ -165,7 +156,7 @@ const imageControls = (
     accepting: acceptsImages(thread, draft, saving),
     add: (files) => AppMessage.AddedImages({ id, images: pickedImages(files) }),
     remove: (key) => AppMessage.RemovedImage({ id, key }),
-    draggedIn: AppMessage.DraggedFilesIn(),
+    draggedIn: AppMessage.DraggedFilesIn({ id }),
     draggedOut: AppMessage.DraggedFilesOut(),
   }
 }
@@ -176,7 +167,7 @@ const threadArea = (
   data: ThreadDetail,
   state: AppModel,
   images: ImageControls<typeof AppMessage.Type> | undefined,
-  mentions: Mentionable,
+  mentions: ChatMentions,
   pending: boolean,
   summary: ThreadSummary | undefined,
   retained: boolean,
@@ -211,7 +202,7 @@ const turnRail = (h: H, data: DisplayedThread, display: Preferences['workDisplay
   hasMultipleTurns(data.timeline) &&
   h.lazy(turnNavigator, data.timeline, data.id, display)
 
-const threadView = (
+export const chatView = (
   h: H,
   workspace: WorkspaceResult,
   thread: ThreadResult,
@@ -238,8 +229,15 @@ const threadView = (
     ]
   }
 
-  const covered = coversCoordinator(state.workerPanel, state.overlaidPanel)
-  const mentions = { ...sources, ...namedSources(workspace, data, state) }
+  const side = isSideChat(data)
+  const covered = !side && coversCoordinator(state.workerPanel, state.overlaidPanel)
+
+  const mentions = {
+    ...sources,
+    ...namedSources(workspace, data, state),
+    connected: connectedWorkspace(workspace) !== undefined,
+  }
+
   const { workers } = mentions
 
   const area = threadArea(
@@ -265,12 +263,21 @@ const threadView = (
   })
 
   const links = threadLinks(workspace, state, data.id)
-  const options = { pending, retry, links, summary, retained: thread.waiting }
+  const retained = thread.waiting
 
   return [
-    conversation(h, data, markRead, workers, display, options),
-    turnRail(h, data, display),
-    area.onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
+    chatTimeline(h, data, {
+      markRead,
+      workers,
+      display,
+      links,
+      summary,
+      retained,
+      pending,
+      retry,
+    }),
+    !side && turnRail(h, data, display),
+    area.key('chat-area').onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
 }
 
@@ -307,12 +314,53 @@ const titledPullRequest = (state: AppModel, thread: ThreadDetail | ThreadSummary
   return badge && { badge, opened: AppMessage.OpenedWorkerOverview() }
 }
 
+const parentFocused = AppMessage.FocusedChat({ composer: 'Parent' })
+
+const passageAction = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadDetail | undefined,
+  state: AppModel,
+) =>
+  thread !== undefined &&
+  connectedWorkspace(workspace) !== undefined &&
+  hostsSideChats(thread, state.archives[thread.id]) &&
+  PassageAction(h, {
+    key: `passage-${thread.id}`,
+    props: { thread: thread.id },
+    onEmit: {
+      Asked: ({ thread: parent, passage }) =>
+        AppMessage.RequestedSideChat({ parent, quote: passage }),
+    },
+  })
+
 const arrives = ({ arrival, inboxOpen }: AppModel) => arrival !== null && !inboxOpen
 
 export const usesGlass = ({ preferences, systemDark }: AppModel) =>
   glassEnabled(preferences.theme.toLowerCase(), preferences.windowOpacity, systemDark ?? true)
 
 const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
+
+const parentSheet = (h: H, { workerPanel }: AppModel) =>
+  workerPanel.composer === 'Side'
+    ? h.main.class('sheet').on('focusin', parentFocused).on('pointerdown', parentFocused)
+    : h.main.class('sheet')
+
+export const chatDrop = (
+  { draggingFiles }: AppModel,
+  id: ThreadId | null,
+  images: ImageControls<typeof AppMessage.Type> | undefined,
+) => ({
+  images,
+  dragging: draggingFiles !== null && draggingFiles === id,
+  draggedIn: images?.draggedIn ?? AppMessage.DraggedFilesOut(),
+  draggedOut: AppMessage.DraggedFilesOut(),
+})
+
+const listedSummary = (workspace: WorkspaceResult, id: ThreadId | null) =>
+  AsyncResult.isSuccess(workspace)
+    ? workspace.value.threads.find((thread) => thread.id === id)
+    : undefined
 
 export const sheet = (
   h: H,
@@ -322,9 +370,7 @@ export const sheet = (
   sources: MentionSources,
   triage: Triage,
 ) => {
-  const summary = AsyncResult.isSuccess(workspace)
-    ? workspace.value.threads.find(({ id }) => id === state.selected)
-    : undefined
+  const summary = listedSummary(workspace, state.selected)
 
   if (isComposing(workspace, state.composing, state.selected)) {
     return homeSheet(h, state, summary?.project, workspace)
@@ -337,12 +383,11 @@ export const sheet = (
 
   const image = threadWallpaper(state)
 
-  const { area, overlay } = imageDropArea(h, h.main.class('sheet'), {
-    images,
-    dragging: state.draggingFiles,
-    draggedIn: AppMessage.DraggedFilesIn(),
-    draggedOut: AppMessage.DraggedFilesOut(),
-  })
+  const { area, overlay } = imageDropArea(
+    h,
+    parentSheet(h, state),
+    chatDrop(state, state.selected, images),
+  )
 
   return (
     image === null
@@ -364,86 +409,8 @@ export const sheet = (
       isLive(workspace, thread),
       triage.controls,
     ),
-    threadView(h, workspace, thread, state, images, sources, summary, triage.next),
+    chatView(h, workspace, thread, state, images, sources, summary, triage.next),
+    passageAction(h, workspace, current, state),
     overlay,
   )
-}
-
-const historyKey = (
-  thread: ThreadDetail,
-  draft: ThreadDraft,
-  workers: Mentionable['workers'],
-  step: typeof HistoryStep.Type,
-) =>
-  steppedPrompt(draft, thread, workers, step) === undefined
-    ? undefined
-    : AppMessage.SteppedPromptHistory({ id: thread.id, step })
-
-const retryActions = (id: ThreadId, draft: ThreadDraft, retry: ReturnType<typeof queuedRetry>) => ({
-  retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
-  retryCancellation:
-    draft.submission?.cancellation === 'Failed'
-      ? AppMessage.CancelledDraftRetry({ id, inputId: draft.submission.input.inputId })
-      : undefined,
-  cancelRetry:
-    retry && draft.outbox !== null
-      ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
-      : undefined,
-})
-
-const renderDraft = (
-  thread: ThreadDetail,
-  state: AppModel,
-  images: ImageControls<typeof AppMessage.Type>,
-  mentionable: Mentionable,
-  pending: boolean,
-  summary: ThreadSummary | undefined,
-) => {
-  const { id, runId } = thread
-  const draft = state.drafts[id] ?? blankDraft
-  const save = state.settingsSaves[id] ?? idleSettingsSave
-  const busy = save.saving || pending
-  const retry = queuedRetry(draft, thread, save.saving)
-  const context = threadCommandContext(thread, state, summary)
-  const { stop, archive } = context
-  const stopping = stopBlocksRun(stop, runId)
-  const { recovery, notice } = composerNotice(thread, draft, stop, save.failure, archive.error)
-  const drawer = threadDrawer(draft, context, mentionable, state.preferences.skillsInSlashMenu)
-
-  return {
-    message: draft.message,
-    blocked: draftBlocked(draft, busy || isRunning(thread)),
-    continuation: runContinuation(thread, draft, { saving: busy, stopping }),
-    now: state.sidebarNow,
-    quota: {
-      blocked: busy || stopping || draft.sending,
-      preferences: state.preferences.models,
-      addAccount: AppMessage.PickedSettingsArea({ area: 'Providers' }),
-    },
-    sending: draft.sending,
-    running: isRunning(thread),
-    ...retryActions(id, draft, retry),
-    recovery,
-    stopping,
-    picker: state.preferences.models.picker,
-    notice: outboxNotice(draft, state.manualNavigation) ?? notice,
-    edit: (message: MessageDraft, caret: Caret, rejected: ReadonlyArray<FileRejection>) =>
-      AppMessage.EditedDraft({ id, message, caret, rejected }),
-    moved: (caret: Caret) => AppMessage.MovedCaret({ id, caret }),
-    drawer,
-    modelMenu: state.modelMenu === id,
-    changedModelMenu: (open: boolean) => AppMessage.ChangedModelMenu({ id, open }),
-    entered: enterDraft(id, shownRow(drawer)),
-    submit: submitDraft(id),
-    stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
-    keys: {
-      escape: escapeMessage(state, thread),
-      previous: historyKey(thread, draft, mentionable.workers, 'Previous'),
-      next: historyKey(thread, draft, mentionable.workers, 'Next'),
-    },
-    mentionScope: mentionable.scope,
-    changedSettingsSave: (change: typeof SettingsSave.Type) =>
-      AppMessage.ChangedSettingsSave({ id, ...change }),
-    images,
-  }
 }

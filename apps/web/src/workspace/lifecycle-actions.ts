@@ -9,7 +9,7 @@ import type { AppModel } from '../app-state.ts'
 import { bulkPending, bulkTargets } from './bulk-threads.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
-import { hasOpenRun, isRunning } from './thread-summary.ts'
+import { isRunning, keepsRunOpen } from './thread-summary.ts'
 
 const LifecycleAction = Schema.Literals([
   'Complete',
@@ -97,13 +97,11 @@ export const lifecycleMessages = {
 }
 
 const completionBlock = (thread: ThreadSummary) => {
-  const { alert, lifecycle } = thread
-
-  if (lifecycle?.state === 'Completed') {
+  if (thread.lifecycle?.state === 'Completed') {
     return 'Already completed'
   }
 
-  return hasOpenRun(thread) || (alert?.kind === 'Failed' && alert.paused) ? 'Run still open' : null
+  return keepsRunOpen(thread) ? 'Run still open' : null
 }
 
 export const lifecycleBlock: Record<LifecycleAction, (row: ThreadSummary) => string | null> = {

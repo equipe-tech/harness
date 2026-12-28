@@ -1,6 +1,6 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
+import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Option } from 'effect'
 
@@ -11,7 +11,7 @@ const refusal = (thread: SavedThread | undefined) => {
     return 'NotFound'
   }
 
-  if (thread.coordinator !== null) {
+  if (isWorker(thread)) {
     return 'WorkerThread'
   }
 

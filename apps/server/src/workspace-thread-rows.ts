@@ -36,6 +36,8 @@ const SavedThread = Schema.Struct({
   account: Schema.NullOr(Schema.String),
   systemPrompt: Schema.NullOr(Schema.String),
   readOnly: Schema.NullOr(Schema.BooleanFromBit),
+  inheritedFrom: Schema.NullOr(ThreadId),
+  inheritedThrough: Schema.NullOr(Schema.Natural),
 })
 
 const activityFields = {
@@ -77,7 +79,8 @@ const threadQueries = (
 
   const threadFields = sql`
     t.id, t.cwd, ${project} AS project, ${projectName} AS projectName, t.model, t.thinking, ${title} AS title,
-    t.read_sequence AS readSequence, t.coordinator, t.archived_at AS archivedAt,
+    t.read_sequence AS readSequence, t.coordinator, ${columns.sideAccess} AS sideAccess,
+    ${columns.sideFinishedAt} AS sideFinishedAt, t.archived_at AS archivedAt,
     t.pinned_at AS pinnedAt, ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
     ${columns.position} AS position, ${columns.waits} AS waits
   `
@@ -177,6 +180,7 @@ const threadQueries = (
     Result: SavedThread,
     execute: (ids) => sql`SELECT ${threadFields}, t.speed, t.account,
       ${columns.resume} AS resume, ${columns.readOnly} AS readOnly,
+      ${columns.inheritedFrom} AS inheritedFrom, ${columns.inheritedThrough} AS inheritedThrough,
       t.system_prompt AS systemPrompt FROM threads t WHERE t.id IN ${sql.in(ids)}`,
   })
 
@@ -189,11 +193,14 @@ const threadQueries = (
       thinking: ThreadRow.fields.thinking,
       speed: SavedThread.fields.speed,
       coordinator: ThreadRow.fields.coordinator,
+      sideAccess: ThreadRow.fields.sideAccess,
+      sideFinishedAt: ThreadRow.fields.sideFinishedAt,
       sequence: Schema.Natural,
       runEvents: Schema.String,
     }),
     execute: (ids) => sql`
       SELECT t.id, t.cwd, t.model, t.thinking, t.speed, t.coordinator,
+        ${columns.sideAccess} AS sideAccess, ${columns.sideFinishedAt} AS sideFinishedAt,
         ${lastSequence} AS sequence, ${runEvents} AS runEvents
       FROM threads t WHERE t.id IN ${sql.in(ids)}
     `,
@@ -204,7 +211,8 @@ const threadQueries = (
     Result: Schema.Struct({ ...SavedRevision.fields, id: ThreadId, cwd: ThreadRow.fields.cwd }),
     execute: (ids) =>
       sql`SELECT t.id, ${lastSequence} AS sequence, t.read_sequence AS readSequence, t.cwd, t.model, t.thinking,
-        t.speed, t.account, t.archived_at AS archivedAt,
+        t.speed, t.account, t.archived_at AS archivedAt, t.coordinator,
+        ${columns.sideAccess} AS sideAccess, ${columns.sideFinishedAt} AS sideFinishedAt,
         ${columns.resume} AS resume, ${columns.waits} AS waits,
         t.title AS savedTitle, t.pinned_at AS pinnedAt,
         ${columns.threadGroup} AS threadGroup, ${columns.lifecycle} AS lifecycle,
@@ -217,7 +225,8 @@ const threadQueries = (
     previews: (keys: ReadonlyArray<ThreadAlertPreviewKey>) =>
       threadAlertPreviews(
         sql,
-        sql`${columns.listed} AND ${submitted} AND t.coordinator IS NULL AND t.archived_at IS NULL`,
+        sql`${columns.listed} AND ${submitted} AND t.archived_at IS NULL
+          AND (t.coordinator IS NULL OR ${columns.sideAccess} IS NOT NULL)`,
         lifecycleTable,
       )(keys),
     list,

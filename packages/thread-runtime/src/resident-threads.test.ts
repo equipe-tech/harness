@@ -91,6 +91,8 @@ const original = {
   account: null,
   archivedAt: null,
   readOnly: false,
+  sideChat: null,
+  inherited: null,
 }
 
 const settings = { model: 'next', thinking: 'high', speed: 'fast' }
@@ -194,6 +196,29 @@ const writers: ReadonlyArray<
     { coordinator: undefined, worker: undefined },
   ],
 ]
+
+test('a resident side chat never keeps an access that the user changed', () =>
+  run(
+    Effect.gen(function* () {
+      const { catalog, id, read } = yield* project
+      const side = ThreadId.make('side')
+
+      yield* catalog.sideChats.create({
+        id: side,
+        parent: id,
+        through: 0,
+        access: 'Edits',
+        settings,
+        account: null,
+      })
+
+      expect((yield* read(side))?.sideChat?.access).toBe('Edits')
+
+      yield* catalog.sideChats.setAccess(side, 'ReadOnly')
+
+      expect((yield* read(side))?.sideChat?.access).toBe('ReadOnly')
+    }),
+  ))
 
 test.each(writers)(
   'a committed %s replaces the resident coordinator and worker',
@@ -343,6 +368,8 @@ const saved: SavedThread = {
   coordinator: null,
   archivedAt: null,
   readOnly: false,
+  sideChat: null,
+  inherited: null,
 }
 
 const counted = (thread: SavedThread) => {

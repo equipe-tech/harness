@@ -1,4 +1,3 @@
-import type { ThreadId } from '@harness/contracts/ids'
 import { Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
@@ -25,6 +24,7 @@ import {
 } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
+import { enteredDraftUpdates } from './app-entered-draft.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
 import { inboxUpdates } from './app-inbox.ts'
 import { shellLayoutUpdates } from './app-layout.ts'
@@ -60,6 +60,8 @@ import {
   settingsLayer,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, windowWallpaper, workerDock } from './app-shell.ts'
+import { sideChatChangeUpdates } from './app-side-chat-changes.ts'
+import { sideChatUpdates } from './app-side-chats.ts'
 import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
 import { AppMessage, idleStop, initialModel } from './app-state.ts'
@@ -67,6 +69,7 @@ import { appSubscriptions } from './app-subscriptions.ts'
 import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from './app-terminals.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
+import { threadDeletionUpdates } from './app-thread-deletion.ts'
 import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
@@ -95,7 +98,6 @@ import {
   DeleteThread,
   deletionDialog,
   GetThreadDeletion,
-  openedDeletion,
 } from './workspace/components/ThreadDeletion.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
@@ -106,8 +108,8 @@ import { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
+import { sideChatLayers } from './workspace/side-chat-commands.ts'
 import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
-import { deletingThread, startedThreadChange } from './workspace/thread-changes.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
@@ -120,14 +122,6 @@ import {
   toggledFinished,
   openedWorker,
 } from './workspace/worker-panel.ts'
-
-const loadDeletion = (id: ThreadId) =>
-  GetThreadDeletion.make({ id }).pipe(
-    Command.match({
-      onSuccess: (impact) => AppMessage.LoadedDeletion({ id, impact }),
-      onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
-    }),
-  )
 
 export const AppNoDeps = AppDef.make({
   init: ($) => ({
@@ -210,6 +204,9 @@ export const AppNoDeps = AppDef.make({
           ? $.evolve({ selection: null })
           : $.evolve({ search: null, panelOpen: false }),
     ...savedDraftUpdates,
+    ...enteredDraftUpdates,
+    ...sideChatUpdates,
+    ...sideChatChangeUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
@@ -249,8 +246,8 @@ export const AppNoDeps = AppDef.make({
           }),
         changedDraft($.model, id),
       ),
-    DraggedFilesIn: ($) => $.evolve({ draggingFiles: true }),
-    DraggedFilesOut: ($) => $.evolve({ draggingFiles: false }),
+    DraggedFilesIn: ($, { id }) => $.evolve({ draggingFiles: id }),
+    DraggedFilesOut: ($) => $.evolve({ draggingFiles: null }),
     RequestedStop: requestedStop,
     StoppedRun: ($, { id, runId }) =>
       $.evolve({
@@ -273,61 +270,7 @@ export const AppNoDeps = AppDef.make({
     ...sidebarGroupUpdates,
     ...threadPlacementUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
-    RequestedDelete: ($, { id }) =>
-      $.model.deletion !== null || deletingThread($.model.threadChanges, id)
-        ? $.evolve({ threadOptions: false, threadMenu: null })
-        : $.evolve({ threadOptions: false, threadMenu: null, deletion: openedDeletion(id) }).run(
-            loadDeletion(id),
-          ),
-    LoadedDeletion: ($, { id, impact }) =>
-      $.model.deletion?.id === id
-        ? $.evolve({ deletion: (prompt) => prompt && { ...prompt, impact } })
-        : $.model,
-    ConfirmedDelete: ($) => {
-      const prompt = $.model.deletion
-
-      if (prompt === null || prompt.impact === null || prompt.sending || prompt.kept !== null) {
-        return $.model
-      }
-
-      const { id } = prompt
-
-      return $.evolve({
-        ...startedThreadChange($.model, id, { _tag: 'Delete' }),
-        deletion: { ...prompt, sending: true, error: null },
-      }).run(
-        DeleteThread.make({ id, confirmed: prompt.impact }).pipe(
-          Command.match({
-            onSuccess: (worktree) => AppMessage.DeletedThread({ id, worktree }),
-            onFailure: ({ reason }) => AppMessage.FailedDelete({ id, reason }),
-          }),
-        ),
-      )
-    },
-    FailedDelete: ($, { id, reason }) => {
-      const prompt = $.model.deletion
-
-      if (prompt?.id !== id) {
-        return $.model
-      }
-
-      const changed = reason === 'DeletionChanged'
-
-      const failed = $.evolve({
-        threadChanges: (changes) =>
-          changes.filter((change) => change.id !== id || change.edit._tag !== 'Delete'),
-        deletion: {
-          ...prompt,
-          sending: false,
-          error: reason,
-          impact: changed ? null : prompt.impact,
-        },
-      })
-
-      return changed ? failed.run(loadDeletion(id)) : failed
-    },
-    ClosedDeletion: ($) =>
-      $.model.deletion?.sending === true ? $.model : $.evolve({ deletion: null }),
+    ...threadDeletionUpdates,
     ToggledWorkerTray: ($) =>
       $.evolve({
         workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Workers' ? null : 'Workers' }),
@@ -388,11 +331,22 @@ export const AppNoDeps = AppDef.make({
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
     const titled = titledWorkspace(workspace, state)
 
-    const dock = workerDock(h, workspace, thread, h.queries.worker, state, {
-      detail: h.queries.pullRequestDetail,
-      checkoutFiles: h.queries.checkoutFiles,
-      diffFiles: h.queries.diffFiles,
-    })
+    const sources = { files: h.queries.files, skills: h.queries.skills }
+
+    const dock = workerDock(
+      h,
+      titled,
+      thread,
+      h.queries.worker,
+      h.queries.sideChat,
+      state,
+      {
+        detail: h.queries.pullRequestDetail,
+        checkoutFiles: h.queries.checkoutFiles,
+        diffFiles: h.queries.diffFiles,
+      },
+      sources,
+    )
 
     const maximized = dock !== undefined && model.workerPanel.maximized
 
@@ -420,12 +374,7 @@ export const AppNoDeps = AppDef.make({
         ),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
-        content(
-          h,
-          { workspace: titled, thread, files: h.queries.files, skills: h.queries.skills },
-          state,
-          maximized,
-        ),
+        content(h, { workspace: titled, thread, ...sources }, state, maximized),
         dock,
         deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
           closed: AppMessage.ClosedDeletion(),
@@ -485,6 +434,7 @@ export const App = AppNoDeps.pipe(
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,
       ...pullRequestLayers,
+      ...sideChatLayers,
       settingsLayer,
     ).pipe(
       Layer.provideMerge(TerminalInput.layer),

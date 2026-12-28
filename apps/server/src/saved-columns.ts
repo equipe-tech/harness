@@ -11,6 +11,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
   }>`SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('threads', 'thread_events', 'thread_starts', 'thread_quota_resumes', 'provider_quota', 'background_waits', 'request_waits', 'thread_workspace_state')
     UNION ALL SELECT name FROM sqlite_schema WHERE type = 'index' AND name IN ('thread_events_lifecycle', 'thread_events_input_receipt', ${workspaceWaitIndex})
     UNION ALL SELECT 'threads.read_only' FROM pragma_table_info('threads') WHERE name = 'read_only'
+    UNION ALL SELECT 'threads.inherited_through' FROM pragma_table_info('threads') WHERE name = 'inherited_through'
     UNION ALL SELECT 'thread_events.recorded_at' FROM pragma_table_info('thread_events') WHERE name = 'recorded_at'
     UNION ALL SELECT 'threads.thread_group' FROM pragma_table_info('threads') WHERE name = 'thread_group'
     UNION ALL SELECT 'threads.lifecycle' FROM pragma_table_info('threads') WHERE name = 'lifecycle'
@@ -30,6 +31,7 @@ export const savedTables = (sql: SqlClient.SqlClient) =>
         receiptIndex: names.has('thread_events_input_receipt'),
         waitIndex: names.has(workspaceWaitIndex),
         readOnly: names.has('threads.read_only'),
+        sideChats: names.has('threads.inherited_through'),
         recordedAt: names.has('thread_events.recorded_at'),
         groups: names.has('threads.thread_group'),
         lifecycle: names.has('threads.lifecycle'),
@@ -67,6 +69,10 @@ export const savedColumns = (
       heldWaitsSql('t.id', tables.derivedTitles ? derivedNamesSql : savedNamesSql),
     ),
     readOnly: saved(tables.readOnly, 't.read_only'),
+    sideAccess: saved(tables.sideChats, 't.side_access'),
+    sideFinishedAt: saved(tables.sideChats, 't.side_finished_at'),
+    inheritedFrom: saved(tables.sideChats, 't.inherited_from'),
+    inheritedThrough: saved(tables.sideChats, 't.inherited_through'),
     recordedAt: saved(tables.recordedAt, 'recorded_at'),
     threadGroup: saved(tables.groups, 't.thread_group'),
     lifecycle: saved(tables.lifecycle, 't.lifecycle'),

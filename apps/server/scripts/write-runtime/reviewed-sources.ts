@@ -11,7 +11,7 @@ export const boundaries = {
   'packages/agent-loop/src/database-statements.ts':
     '3cba70ede4ac3518b4ca5ef7a528141c4ee21167fd83e08cd785dfa6ee14085a',
   'packages/agent-loop/src/thread-database.ts':
-    'e0fa5d9c77c2a1379d45b81abab26672b1c70c005399cc572894c41c7b2b4900',
+    '35895e78888e608f6bb5179e2b2c0b21a1a0c0fcf9a0f1850b2e8207ab95530a',
   'packages/agent-loop/src/model-context.ts':
     '79103ad05927d5234187795dc89cf59184b29f70742d0fe98daebd2d8d589fb5',
   'packages/agent-loop/src/request-attachments.ts':
@@ -41,7 +41,7 @@ export const boundaries = {
   'packages/thread-runtime/src/run-observation.ts':
     '5b87b651cd4d443f8da02f006eff9db947aafa1ec7d84f6b0fe0ba6b7db9f4ba',
   'packages/agent-loop/src/thread-store.ts':
-    'b4b812b62830e8c648a488ee7aebb07ec436c52c4d10d2c72aac1c980d409eec',
+    'd9fc12de50065f708c6191a00d7f7ba899ea454a932d4674254fa1baa33dce04',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])

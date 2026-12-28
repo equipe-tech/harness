@@ -4,6 +4,7 @@ import { Digest } from 'effect/crypto'
 import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
+import { SideChat } from './side-chat.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 import { ThreadLifecycle } from './thread-lifecycle.ts'
 import { threadTitleLimit } from './thread-organization.ts'
@@ -50,6 +51,7 @@ export const ThreadSummary = Schema.Struct({
   lastActivityAt: RecordedAt,
   runStartedAt: Schema.optionalKey(RecordedAt),
   coordinator: Schema.optionalKey(ThreadId),
+  sideChat: Schema.optionalKey(SideChat),
   archivedAt: Schema.optionalKey(Schema.Natural),
   pinnedAt: Schema.optionalKey(Schema.Natural),
   position: Schema.optionalKey(Schema.Finite),

@@ -12,6 +12,7 @@ import { idleArchiveChange, threadChangeFailureText } from './workspace/componen
 import { threadModelLabel } from './workspace/model-menu.ts'
 import { runNotice } from './workspace/run-notice.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
+import { isSideChat } from './workspace/thread-summary.ts'
 import { shownPreview } from './workspace/worker-panel.ts'
 
 type Slot = View.Input<typeof AppMessage.Type, HttpClient.HttpClient | Scope.Scope>
@@ -55,7 +56,9 @@ export const questionArea = (
           live,
           ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
           ...(next !== undefined && { next }),
-          ...(state.arrival === 'Question' && { arrived: true }),
+          ...(isSideChat(thread)
+            ? { inline: true }
+            : state.arrival === 'Question' && { arrived: true }),
           ...(docked && { docked: docked.preview }),
         },
         onEmit: {

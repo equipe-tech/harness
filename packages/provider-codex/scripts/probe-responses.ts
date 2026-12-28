@@ -1,5 +1,5 @@
 import type { ModelProvider, ModelRequest, ProviderEvent } from '@harness/agent-loop/model-provider'
-import type { ResponseItem } from '@harness/agent-loop/thread-projections'
+import type { ModelMessage, ResponseItem } from '@harness/agent-loop/thread-projections'
 import { Effect, Option, Schema, Stream } from 'effect'
 import { Sse } from 'effect/encoding'
 
@@ -79,6 +79,13 @@ export const observeResponses = (
 
   return Object.assign(observe, { preconnect: send.preconnect })
 }
+
+export const user = (text: string): ModelMessage => ({
+  _tag: 'UserMessage',
+  attachments: [],
+  mentions: [],
+  text,
+})
 
 export const millis = (time: number) => Math.round(time * 100) / 100
 

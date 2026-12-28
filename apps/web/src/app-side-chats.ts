@@ -1,0 +1,248 @@
+import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { HtmlCommand } from 'effect/ui/html'
+
+import { sideParent } from './app-chat-thread.ts'
+import { activeComposer } from './app-composer.ts'
+import { AppDef } from './app-definition.ts'
+import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
+import { listedThread, selectedId } from './app-queries.ts'
+import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
+import { openThread } from './app-sheet.ts'
+import { requestedSideChat } from './app-side-chat-name.ts'
+import { AppMessage } from './app-state.ts'
+import { openedSideThread } from './app-thread-navigation.ts'
+import { isUploading } from './workspace/attachment-draft.ts'
+import { insertedChips } from './workspace/chip-text.ts'
+import { closedTrigger } from './workspace/composer-trigger.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
+import { quotedPassage } from './workspace/quoted-passage.ts'
+import { threadMention } from './workspace/reference-text.ts'
+import { hostsSideChats } from './workspace/side-chats.ts'
+import { asksBeside, sideQuestion } from './workspace/side-command.ts'
+import { editableSide, newSideStart } from './workspace/side-start.ts'
+import type { SideStart } from './workspace/side-start.ts'
+import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
+import {
+  coversCoordinator,
+  focusedSideChat,
+  openedSideChat,
+  openedSideChats,
+  parentOwned,
+} from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
+
+type Update = Parameters<typeof requestedSideChat>[0]
+
+const sideHost = ({ model, props, queries }: Update, parent: ThreadId) => {
+  const { workspace, thread } = queries
+  const detail = openThread(thread, parent)
+
+  return detail !== undefined &&
+    !thread.waiting &&
+    connectedWorkspace(workspace) !== undefined &&
+    selectedId(workspace, model, props.selected) === parent &&
+    hostsSideChats(listedThread(workspace, parent) ?? detail, model.archives[parent])
+    ? detail
+    : undefined
+}
+
+export const askableDraft = ($: Update, id: ThreadId) => {
+  const draft = $.model.drafts[id]
+
+  return (
+    draft !== undefined &&
+    !draft.sending &&
+    !isUploading(draft) &&
+    $.model.settingsSaves[id]?.saving !== true &&
+    sideHost($, id) !== undefined
+  )
+}
+
+const openedDraft = (
+  $: Update,
+  { parent, id, quote }: { parent: ThreadId; id: ThreadId; quote?: string | undefined },
+  side: SideStart,
+) => {
+  const message = (quote === undefined ? undefined : quotedPassage(quote)) ?? emptyMessage
+
+  return $.combine(
+    ($) =>
+      $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: { ...blankDraft, side, message } }),
+        workerPanel: (panel) => openedSideChat(panel, { id, parent }),
+      }),
+    ($) =>
+      quote === undefined
+        ? $.model
+        : $.evolve({
+            unsavedDrafts: (unsaved) => [...unsaved.filter((other) => other !== id), id],
+          }),
+  )
+}
+
+const askedQuestion = (
+  $: Update,
+  { parent, id, asked }: { parent: ThreadId; id: ThreadId; asked: InputId },
+  side: SideStart,
+) => {
+  const draft = $.model.drafts[parent]
+  const detail = openThread($.queries.thread, parent)
+
+  if (!draft || !detail || !askableDraft($, parent) || !asksBeside(detail, draft.message)) {
+    return $.model
+  }
+
+  const { images } = draft
+
+  const cleared = {
+    ...draft,
+    message: emptyMessage,
+    images: [],
+    uploadErrors: [],
+    error: null,
+    trigger: closedTrigger,
+    recall: null,
+  }
+
+  return $.combine(
+    ($) =>
+      $.evolve({
+        drafts: (drafts) => ({
+          ...drafts,
+          [parent]: cleared,
+          [id]: { ...blankDraft, side, images, message: sideQuestion(draft.message) },
+        }),
+        workerPanel: (panel) => openedSideChat(panel, { id, parent }),
+      }),
+    changedDraft($.model, parent),
+    ($) => submittedDraft($, AppMessage.SubmittedDraft({ id, newInputId: asked })),
+  )
+}
+
+const namedChat = AppDef.update('StartedSideChat', ($, { parent, id, quote, asked }) => {
+  const host = sideHost($, parent)
+
+  if (host === undefined || $.model.drafts[id] !== undefined) {
+    return $.model
+  }
+
+  const side = newSideStart(host)
+
+  return asked === undefined
+    ? openedDraft($, { parent, id, quote }, side)
+    : askedQuestion($, { parent, id, asked }, side)
+})
+
+const startedSideChat = AppDef.update('StartedSideChat', ($) =>
+  $.combine(($) => $.evolve({ sideChats: (state) => ({ ...state, opening: null }) }), namedChat),
+)
+
+const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
+  const parent = sideParent($, id)
+
+  return parent === undefined
+    ? $.model
+    : $.evolve({ workerPanel: (panel) => openedSideChat(panel, { id, parent }) })
+})
+
+const switchedChat = AppDef.update('SwitchedChat', ($) => {
+  const { workerPanel: panel, overlaidPanel } = $.model
+  const { sideChat } = panel
+
+  if (sideChat === null) {
+    return $.model
+  }
+
+  if (focusedSideChat(panel) === null) {
+    return $.evolve({ workerPanel: openedSideChat(panel, sideChat) })
+  }
+
+  const open = !coversCoordinator(panel, overlaidPanel)
+
+  return $.evolve({ workerPanel: { ...parentOwned(panel), open } }).run(
+    HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id: sideChat.parent })),
+  )
+})
+
+const focusedChat = AppDef.update('FocusedChat', ($, { composer }) => {
+  const panel = $.model.workerPanel
+
+  return panel.composer === composer && !panel.claimsFocus
+    ? $.model
+    : $.evolve({ workerPanel: { ...panel, composer, claimsFocus: false } })
+})
+
+const addedChat = AppDef.update('AddedSideChat', ($, { id }) => {
+  const row = listedThread($.queries.workspace, id)
+  const parent = row?.coordinator
+  const draft = parent === undefined ? undefined : ($.model.drafts[parent] ?? blankDraft)
+
+  if (
+    row === undefined ||
+    parent === undefined ||
+    draft === undefined ||
+    draft.sending ||
+    draft.message.mentions.some(({ target }) => target._tag === 'Thread' && target.thread === id)
+  ) {
+    return $.model
+  }
+
+  const end = draft.message.text.length
+  const message = insertedChips(draft.message, { start: end, end }, [threadMention(row)]).value
+
+  return $.combine(
+    ($) =>
+      $.evolve({
+        drafts: (drafts) => ({
+          ...drafts,
+          [parent]: { ...draft, message, trigger: closedTrigger, recall: null },
+        }),
+      }),
+    changedDraft($.model, parent),
+  )
+})
+
+const resumedChat = AppDef.update('ResumedSideChat', ($, { id, inputId }) => {
+  const draft = $.model.drafts[id]
+  const input = draft?.submission?.input
+
+  const outbox = activeOutbox($.model, id)
+
+  if (
+    !draft ||
+    input?.inputId !== inputId ||
+    !editableSide(draft) ||
+    outbox?.disconnected !== true
+  ) {
+    return $.model
+  }
+
+  return activeComposer($, id)
+    ? retryOutbox($, draft, input)
+    : $.evolve({
+        drafts: (drafts) => ({ ...drafts, [id]: { ...draft, outbox: 'Manual' as const } }),
+      })
+})
+
+export const sideChatUpdates = {
+  RequestedSideChat: requestedSideChat,
+  StartedSideChat: startedSideChat,
+  OpenedSideChat: openedChat,
+  OpenedSideChats: AppDef.update('OpenedSideChats', ($) =>
+    $.evolve({ workerPanel: openedSideChats }),
+  ),
+  FollowedSideChat: AppDef.update('FollowedSideChat', ($, { id }) => openedSideThread($, id, true)),
+  FocusedChat: focusedChat,
+  SwitchedChat: switchedChat,
+  AddedSideChat: addedChat,
+  ListedSideChat: AppDef.update('ListedSideChat', ($, { id }) =>
+    $.combine(
+      ($) =>
+        $.evolve({
+          drafts: (drafts) => updateDraft(drafts, id, (draft) => ({ ...draft, side: null })),
+        }),
+      changedDraft($.model, id),
+    ),
+  ),
+  ResumedSideChat: resumedChat,
+}

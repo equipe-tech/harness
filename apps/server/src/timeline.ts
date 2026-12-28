@@ -375,6 +375,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         pushEntry(noticeEntry(event), event.recordedAt)
       },
       ThreadNotificationSkipped: () => {},
+      ParentObserved: () => {},
       ThreadRequestProgress: requests.update,
       ThreadRequestClosed: requests.update,
       ProviderAccountBound: () => {},
@@ -382,6 +383,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
       HistoryCompacted: (event) => {
         openWork(event).steps.push({ _tag: 'Compaction', sequence: event.sequence })
       },
+      InheritedHistoryCompacted: () => {},
       InstructionsLoaded: (event) => {
         openWork(event).steps.push({
           _tag: 'Instructions',

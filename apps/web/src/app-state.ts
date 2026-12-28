@@ -47,6 +47,8 @@ import {
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
+import { sideChatMessages } from './workspace/side-chat-messages.ts'
+import { initialSideChats, SideChatState } from './workspace/side-chats.ts'
 import {
   sidebarGroupMessages,
   sidebarGroupFields,
@@ -78,6 +80,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...sidebarViewMessages,
   ...pullRequestMessages,
   ...terminalMessages,
+  ...sideChatMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   ExpiredPreviousThread: { id: ThreadId },
@@ -308,7 +311,7 @@ export const AppModel = Schema.Struct({
   threadChanges: Schema.Array(ThreadChange),
   threadChangeSequence: Schema.Natural,
   heldUnread: Schema.NullOr(HeldUnread),
-  draggingFiles: Schema.Boolean,
+  draggingFiles: Schema.NullOr(ThreadId),
   drafts: Schema.Record(Schema.String, ThreadDraft),
   unsavedDrafts: Schema.Array(ThreadId),
   savingEditors: Schema.Natural,
@@ -330,6 +333,7 @@ export const AppModel = Schema.Struct({
   commandAttempt: Schema.Natural,
   commandRequest: Schema.Natural,
   workerPanel: WorkerPanel,
+  sideChats: SideChatState,
   terminals: TerminalPanel,
   pullRequestBadges: Schema.Record(Schema.String, PullRequestBadge),
   pullRequests: PullRequestPanel,
@@ -419,7 +423,7 @@ export const initialModel = (
   threadChanges: [],
   threadChangeSequence: 0,
   heldUnread: null,
-  draggingFiles: false,
+  draggingFiles: null,
   drafts,
   unsavedDrafts: [],
   savingEditors: 0,
@@ -441,6 +445,7 @@ export const initialModel = (
   commandAttempt: 0,
   commandRequest: 0,
   workerPanel: closedWorkerPanel,
+  sideChats: initialSideChats,
   terminals: emptyTerminalPanel,
   pullRequestBadges: {},
   pullRequests: emptyPullRequestPanel,

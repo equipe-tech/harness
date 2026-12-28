@@ -1,6 +1,7 @@
 import { approvedContext } from '@harness/agent-loop/context-memory'
 import type { VisibleMemory } from '@harness/agent-loop/context-memory'
 import { compactionWindow, estimateContext } from '@harness/agent-loop/history-compaction'
+import type { EstimateInput } from '@harness/agent-loop/history-compaction'
 import type { ModelCapability, ProviderAccount } from '@harness/agent-loop/model-provider'
 import { readQuota, readQuotaBatch } from '@harness/agent-loop/quota-ledger'
 import { latestThreadAccount } from '@harness/agent-loop/thread-store'
@@ -14,6 +15,7 @@ import { Clock, Effect, Result } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { quotaAccounts } from './idle-thread-meters.ts'
+import { isWorkerRow } from './worker-row.ts'
 
 export type MeterSources = {
   readonly models: ReadonlyArray<ModelCapability>
@@ -42,6 +44,7 @@ type MeteredRow = {
   readonly model: string
   readonly systemPrompt: string | null
   readonly coordinator: string | null
+  readonly sideAccess?: string | null
   readonly readOnly?: boolean | null
 }
 
@@ -60,12 +63,12 @@ export const memoryCharacters = (
   memory: VisibleMemory | undefined,
 ) => approvedContext(memory, compactionWindow(model), tools.hasRecall ?? false)?.characters ?? 0
 
-const meteredTools = ({ coordinator, readOnly }: MeteredRow, { tools }: MeterSources) => {
-  if (coordinator === null) {
+const meteredTools = (row: MeteredRow, { tools }: MeterSources) => {
+  if (!isWorkerRow(row)) {
     return tools.coordinator
   }
 
-  return readOnly ? tools.readOnlyWorker : tools.worker
+  return row.readOnly ? tools.readOnlyWorker : tools.worker
 }
 
 export const contextMeter = (
@@ -73,6 +76,7 @@ export const contextMeter = (
   history: ReadonlyArray<ThreadEvent>,
   sources: MeterSources,
   memory?: VisibleMemory,
+  estimate: (source: EstimateInput) => { readonly tokens: number } = estimateContext,
 ) => {
   const model = meteredModel(row, history, sources)
 
@@ -82,7 +86,7 @@ export const contextMeter = (
 
   const window = compactionWindow(model)
 
-  const { tokens } = estimateContext({
+  const { tokens } = estimate({
     events: history,
     model,
     systemPrompt: row.systemPrompt,

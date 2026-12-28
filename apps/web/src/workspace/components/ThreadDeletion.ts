@@ -70,14 +70,33 @@ type WorktreeState = NonNullable<ThreadDeletion['worktree']>['state']
 
 type WorktreeLoss = NonNullable<ThreadDeletion['worktree']>['losses'][number]
 
-const consequence = (workers: number) => {
-  if (workers === 0) {
-    return 'Its messages and runs go with it.'
+const workersLost = (count: number) => {
+  if (count === 0) {
+    return []
   }
 
-  return workers === 1
-    ? 'Its messages, runs, and worker go with it.'
-    : `Its messages, runs, and ${workers} workers go with it.`
+  return [count === 1 ? 'worker' : `${count} workers`]
+}
+
+const sideChatsLost = (count: number) => {
+  if (count === 0) {
+    return []
+  }
+
+  return [count === 1 ? 'side chat with its history' : `${count} side chats with their history`]
+}
+
+const listed = new Intl.ListFormat('en', { type: 'conjunction' })
+
+const consequence = (impact: ThreadDeletion | null) => {
+  const lost = [
+    'messages',
+    'runs',
+    ...workersLost(impact?.workers ?? 0),
+    ...sideChatsLost(impact?.sideChats ?? 0),
+  ]
+
+  return `Its ${listed.format(lost)} go with it.`
 }
 
 const sharedCopy: Record<Exclude<WorktreeState, 'Removable'>, string> = {
@@ -132,6 +151,9 @@ const fact = <M>(h: Html.H<M>, label: string, value: string, full?: string) =>
       .children(value),
   )
 
+const counted = <M>(h: Html.H<M>, label: string, count = 0) =>
+  count > 0 ? [fact(h, label, String(count))] : []
+
 const changedFiles = <M>(h: Html.H<M>, worktree: NonNullable<ThreadDeletion['worktree']>) => {
   const { changes } = worktree
 
@@ -163,7 +185,8 @@ const facts = <M>(h: Html.H<M>, thread: Thread, impact: ThreadDeletion | null) =
       h.div
         .class('dialog-subject')
         .children(threadStatus(h, thread.status), h.dd.class('truncate').children(thread.title)),
-      impact !== null && impact.workers > 0 && fact(h, 'Workers', String(impact.workers)),
+      ...counted(h, 'Workers', impact?.workers),
+      ...counted(h, 'Side chats', impact?.sideChats),
       impact?.worktree &&
         fact(h, 'Worktree', shortPath(impact.worktree.path), impact.worktree.path),
       impact?.worktree && changedFiles(h, impact.worktree),
@@ -239,7 +262,7 @@ const confirmContent = <M>(
         dialog.title(h.h2.class('dialog-title')).children('Delete this thread?'),
         dialog
           .description(h.p.class('dialog-description'))
-          .children(`${consequence(impact?.workers ?? 0)} This can't be undone.`),
+          .children(`${consequence(impact)} This can't be undone.`),
       ),
     h.div.class('dialog-body').children(facts(h, thread, impact), ...worktreeNotices(h, impact)),
     h.div.class('dialog-footer').children(

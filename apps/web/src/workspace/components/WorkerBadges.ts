@@ -1,5 +1,5 @@
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
@@ -58,6 +58,8 @@ export const commandBadge = <M>(h: Html.H<M>, count: number, actions: WorkerActi
       icon(h, 'chevronUp'),
     )
 
+export const PanelOpener = Html.ref('PanelOpener', 'button')
+
 export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
   h.button
     .class(`toggle-workers ${buttonClass({ variant: 'ghost', iconOnly: true })}`)
@@ -66,5 +68,6 @@ export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
       'aria-label': 'Open the environment panel',
       title: 'Environment',
     })
+    .ref(PanelOpener)
     .on('click', actions.openedOverview)
     .children(icon(h, 'panelRight'))

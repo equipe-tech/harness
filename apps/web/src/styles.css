@@ -2025,7 +2025,7 @@ textarea:focus-visible {
 .timeline::-webkit-scrollbar {
   display: none;
 }
-.sheet > .timeline {
+:is(.sheet, .side-chat) > .timeline {
   --timeline-fade: var(--space-6);
   --timeline-cover: max(0px, var(--composer-cover, 0px) - var(--timeline-fade));
   grid-area: 2 / 1 / 4;
@@ -2034,7 +2034,7 @@ textarea:focus-visible {
   --timeline-fade: var(--timeline-start);
   --timeline-cover: 0px;
 }
-.sheet > .timeline .timeline-content {
+:is(.sheet, .side-chat) > .timeline .timeline-content {
   --timeline-end: calc(var(--space-6) + var(--composer-block, 0px));
 }
 .timeline-content,
@@ -3220,12 +3220,12 @@ textarea:focus-visible {
 .composer-area {
   padding: 0 var(--space-4) var(--space-6);
 }
-.sheet > .composer-area {
+:is(.sheet, .side-chat) > .composer-area {
   z-index: 1;
   grid-area: 3 / 1;
   pointer-events: none;
 }
-.sheet > .composer-area > * {
+:is(.sheet, .side-chat) > .composer-area > * {
   pointer-events: auto;
 }
 .composer-pills {
@@ -3234,7 +3234,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: center;
 }
-.sheet > .composer-area > .composer-pills {
+:is(.sheet, .side-chat) > .composer-area > .composer-pills {
   pointer-events: none;
 }
 .composer-pills:has(> .worker-badge) {
@@ -4691,7 +4691,140 @@ textarea:focus-visible {
 }
 .worker-panel .timeline {
   --timeline-start: var(--space-8);
+  position: relative;
   padding-inline: var(--space-5);
+}
+.side-chats {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.side-chat-nav {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+}
+.side-chat-nav > .worker-more {
+  width: auto;
+}
+.side-chat-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  max-height: 25dvh;
+  overflow-y: auto;
+}
+.side-chat-list > .worker-tab {
+  max-width: 220px;
+}
+.side-chat-list .worker-tab-select {
+  padding-inline-end: var(--space-2);
+}
+.side-chat-list .worker-tab-select:has(> .side-chat-finished) {
+  padding-inline-start: var(--space-2);
+}
+.side-chat-finished {
+  display: grid;
+  flex: none;
+}
+.side-chat-finished > .icon {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+.side-chat-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-5) var(--space-2);
+}
+.side-chat-title {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.side-chat-title > h2 {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-weight: var(--type-weight-medium);
+}
+.side-chat-access {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.side-chat-access > .button[aria-disabled='true'] {
+  background: none;
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.side-chat-actions {
+  display: flex;
+  margin-inline-start: auto;
+}
+.side-chat-failure {
+  flex-basis: 100%;
+  color: var(--control-destructive-ink);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.side-chat {
+  container: sheet / inline-size;
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.side-chat-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.passage-action {
+  position: absolute;
+  inset-block-start: max(
+    var(--passage-limit) + var(--space-1),
+    var(--passage-top) - var(--control-height-xs) - var(--space-1)
+  );
+  inset-inline-start: var(--passage-left);
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, var(--passage-inset)) max-content;
+  width: var(--passage-width);
+  pointer-events: none;
+}
+.passage-action[hidden] {
+  display: none;
+}
+.passage-action > button {
+  grid-column: 2;
+  pointer-events: auto;
+}
+.row-side-chat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-text-muted);
+}
+.row-side-chat > .icon {
+  width: var(--space-3);
+  height: var(--space-3);
 }
 .worker-panel .step-label:has(.step-prose) {
   flex-wrap: wrap;
@@ -4814,6 +4947,9 @@ textarea:focus-visible {
   }
   .composer-run .host-context {
     margin-inline-start: auto;
+  }
+  .composer-place:empty + .composer-run {
+    justify-content: flex-end;
   }
 }
 .composer-context :is(.selector, .context-fact, .model-label) {

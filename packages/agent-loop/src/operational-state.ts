@@ -34,6 +34,16 @@ export type AcceptedInput = {
 
 type QueuedAccount = { readonly index: number; readonly account: string }
 
+export type InheritedCompaction = Extract<ThreadEvent, { _tag: 'InheritedHistoryCompacted' }>
+
+export const furthestInherited = (
+  current: InheritedCompaction | undefined,
+  event: ThreadEvent,
+): InheritedCompaction | undefined =>
+  event._tag === 'InheritedHistoryCompacted' && event.firstKept >= (current?.firstKept ?? 0)
+    ? event
+    : current
+
 export type OperationalState = {
   readonly length: number
   readonly ordered: boolean
@@ -56,6 +66,7 @@ export type OperationalState = {
   readonly calls: CallRecovery
   readonly withheld: { readonly input: number; readonly cell: number }
   readonly compaction: Extract<ThreadEvent, { _tag: 'HistoryCompacted' }> | undefined
+  readonly inherited: InheritedCompaction | undefined
 }
 
 const emptyThreadRun: ThreadRun = {}
@@ -82,6 +93,7 @@ export const emptyOperationalState: OperationalState = {
   calls: emptyCallRecovery,
   withheld: { input: 0, cell: 0 },
   compaction: undefined,
+  inherited: undefined,
 }
 
 const appended = <K, V>(map: HashMap.HashMap<K, ReadonlyArray<V>>, key: K, value: V) =>
@@ -289,6 +301,8 @@ const recordAccount = (draft: Draft, event: ThreadEvent) => {
     }
   } else if (event._tag === 'HistoryCompacted') {
     draft.compaction = event
+  } else {
+    draft.inherited = furthestInherited(draft.inherited, event)
   }
 }
 

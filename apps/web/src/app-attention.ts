@@ -10,7 +10,7 @@ import { AppMessage, foreground } from './app-state.ts'
 import { heldUnread } from './app-thread-read.ts'
 import { inboxCount, sidebarLists } from './workspace/sidebar-order.ts'
 import { newerActivity } from './workspace/thread-read.ts'
-import { coversCoordinator } from './workspace/worker-panel.ts'
+import { coversCoordinator, shownSideChat } from './workspace/worker-panel.ts'
 
 const pageSelection = ({ model, props, queries: { workspace } }: AppScope) => {
   const selected = selectedId(workspace, model, props.selected) ?? null
@@ -42,6 +42,25 @@ export const viewedCoordinator = (shown: AppScope, open = pageSelection(shown).o
     !thread.waiting &&
     !coversCoordinator(model.workerPanel, model.overlaidPanel)
     ? open
+    : null
+}
+
+export const viewedSideChat = (scope: AppScope) => {
+  const {
+    model,
+    queries: { sideChat },
+  } = scope
+
+  const shown = shownSideChat(model.workerPanel)
+
+  if (shown === null || sideChat === undefined || sideChat.waiting) {
+    return null
+  }
+
+  return foreground(model) &&
+    pageSelection(scope).open === shown.parent &&
+    openThread(sideChat, shown.id) !== undefined
+    ? shown.id
     : null
 }
 

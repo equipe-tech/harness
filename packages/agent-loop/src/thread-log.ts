@@ -53,6 +53,8 @@ export type SavedLogQuery = LogBounds & {
   readonly anchor?: Source
 }
 
+export type GrantedLogQuery<Query> = Query & { readonly grantedThrough?: number }
+
 const recordSource = (event: ThreadEvent) => {
   switch (event._tag) {
     case 'InputQueued':

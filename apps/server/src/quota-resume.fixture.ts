@@ -1,6 +1,6 @@
 import { ModelProvider } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import {
@@ -47,9 +47,22 @@ export const fixture = Effect.fnUntraced(function* (
   usage: QuotaSources['usage'],
   provider: ReturnType<typeof scriptedProvider> = scriptedProvider([answer]),
   beforePause: ReadonlyArray<ThreadEventData> = [],
+  kind: 'Thread' | 'SideChat' = 'Thread',
 ) {
-  const { database, id, cwd, fs, directory } = yield* threadProject
+  const { database, id: parent, cwd, fs, directory } = yield* threadProject
   const catalog = yield* Layer.build(threadCatalogLayer(database))
+  const id = kind === 'Thread' ? parent : ThreadId.make('side')
+
+  if (kind === 'SideChat') {
+    yield* Context.get(catalog, ThreadCatalog).sideChats.create({
+      id,
+      parent,
+      through: 0,
+      access: 'ReadOnly',
+      settings: { model: 'stub', thinking: 'low', speed: 'standard' },
+      account: null,
+    })
+  }
 
   const recovery = yield* makeCheckoutRecovery(
     Context.get(catalog, ThreadCatalog),

@@ -16,7 +16,7 @@ import { readHistoryRows } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { lifecycleEvent, receiptEvent } from './thread-event-filters.ts'
 import { logRecordLimit } from './thread-log.ts'
-import type { LogQuery, SavedLogQuery } from './thread-log.ts'
+import type { GrantedLogQuery, LogQuery, SavedLogQuery } from './thread-log.ts'
 import { ToolFailure, toolFailureOr } from './tool-registry.ts'
 
 const logByteLimit = 32 * 1024 * 1024
@@ -230,11 +230,24 @@ export const readIndexEvents = Effect.fnUntraced(function* (
 
 const includesTools = (source: LogQuery['source']) => source === undefined || source === 'tool'
 
+const acceptancesOf = (
+  sql: SqlClient.SqlClient,
+  inputs: ReadonlyArray<string>,
+  from: number,
+  { grantedThrough = Number.MAX_SAFE_INTEGER }: GrantedLogQuery<SavedLogQuery>,
+) => sql`
+  sequence BETWEEN ${from} AND ${grantedThrough} AND ${lifecycleEvent(sql)}
+  AND json_extract(payload, '$._tag') = 'InputAccepted'
+  AND json_extract(payload, '$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(inputs)}))
+`
+
 export const readSavedLog = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   id: ThreadId,
-  { source, from = 1, through = Number.MAX_SAFE_INTEGER, relatedTo, anchor }: SavedLogQuery,
+  query: GrantedLogQuery<SavedLogQuery>,
 ) {
+  const { source, from = 1, through = Number.MAX_SAFE_INTEGER, relatedTo, anchor } = query
+
   const read = readBatches(
     sql,
     id,
@@ -259,13 +272,9 @@ export const readSavedLog = Effect.fnUntraced(function* (
   const results = events.filter((event) => event._tag === 'ToolCallFinished')
 
   if (inputs.length > 0) {
-    const acceptances = yield* read(sql`
-      sequence >= ${Math.min(from, relatedTo ?? from)} AND ${lifecycleEvent(sql)}
-      AND json_extract(payload, '$._tag') = 'InputAccepted'
-      AND json_extract(payload, '$.inputId') IN (SELECT value FROM json_each(${JSON.stringify(inputs)}))
-    `)
-
-    events = events.concat(acceptances)
+    events = events.concat(
+      yield* read(acceptancesOf(sql, inputs, Math.min(from, relatedTo ?? from), query)),
+    )
   }
 
   if (results.length > 0) {

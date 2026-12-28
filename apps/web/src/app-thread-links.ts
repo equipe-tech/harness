@@ -13,12 +13,12 @@ import { isArchived, isWorker } from './workspace/thread-summary.ts'
 
 type LinkState = Pick<AppModel, 'threadChanges' | 'archives'>
 
-const isCoordinator = (thread: ThreadSummary) => !isWorker(thread) && !thread.starting
+const isLinkable = (thread: ThreadSummary) => !isWorker(thread) && !thread.starting
 
-const listedCoordinator = (workspace: WorkspaceResult, id: ThreadId) => {
+const linkableThread = (workspace: WorkspaceResult, id: ThreadId) => {
   const thread = listedThread(workspace, id)
 
-  return thread && isCoordinator(thread) ? thread : undefined
+  return thread && isLinkable(thread) ? thread : undefined
 }
 
 const projectThread = (
@@ -27,11 +27,11 @@ const projectThread = (
   from: ThreadId,
   id: ThreadId,
 ) => {
-  const target = listedCoordinator(workspace, id)
+  const target = linkableThread(workspace, id)
 
   return target &&
     !deletingThread(state.threadChanges, id) &&
-    listedCoordinator(workspace, from)?.project === target.project
+    linkableThread(workspace, from)?.project === target.project
     ? target
     : undefined
 }
@@ -56,11 +56,19 @@ export const linkedThread = (
   return target && { archived: isArchived(target, state.archives[id]) }
 }
 
-const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: ThreadId) => {
-  const project = listedCoordinator(workspace, from)?.project
+type Links = ThreadLinks<typeof AppMessage.Type>
 
+type Targets = Pick<Links, 'threads' | 'groups'>
+
+const noTargets: Targets = { threads: {}, groups: {} }
+
+const projectTargets = (
+  workspace: WorkspaceResult,
+  state: LinkState,
+  project: string | undefined,
+): Targets => {
   if (!AsyncResult.isSuccess(workspace) || project === undefined) {
-    return { threads: {}, groups: {} }
+    return noTargets
   }
 
   const live = !workspace.value.reconnecting && !workspace.waiting
@@ -68,7 +76,7 @@ const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: Threa
   const linked = workspace.value.threads.filter(
     (thread) =>
       thread.project === project &&
-      isCoordinator(thread) &&
+      isLinkable(thread) &&
       !deletingThread(state.threadChanges, thread.id),
   )
 
@@ -87,35 +95,68 @@ const linkedTargets = (workspace: WorkspaceResult, state: LinkState, from: Threa
         const { id, title, status } = thread
         const archived = isArchived(thread, state.archives[id])
 
-        return [id, { title, status, archived, reachable: live && !archived && id !== from }]
+        return [id, { title, status, archived, reachable: live && !archived }]
       }),
     ),
   }
 }
 
-type Links = ThreadLinks<typeof AppMessage.Type>
+type Resolved = LinkState & {
+  readonly projects: Map<string | undefined, Targets>
+  readonly links: Map<ThreadId, Links>
+}
 
-const resolved = new WeakMap<WorkspaceResult, LinkState & { readonly links: Links }>()
+const keptLinks = 4
+
+const resolved = new WeakMap<WorkspaceResult, Resolved>()
+
+const resolvedLinks = (workspace: WorkspaceResult, { threadChanges, archives }: LinkState) => {
+  const last = resolved.get(workspace)
+
+  if (last?.threadChanges === threadChanges && last.archives === archives) {
+    return last
+  }
+
+  const next: Resolved = { threadChanges, archives, projects: new Map(), links: new Map() }
+
+  resolved.set(workspace, next)
+
+  return next
+}
+
+const sharedTargets = (
+  workspace: WorkspaceResult,
+  { projects, ...state }: Resolved,
+  from: ThreadId,
+) => {
+  const project = linkableThread(workspace, from)?.project
+  const targets = projects.get(project) ?? projectTargets(workspace, state, project)
+
+  projects.set(project, targets)
+
+  return targets
+}
 
 export const threadLinks = (
   workspace: WorkspaceResult,
-  { threadChanges, archives }: LinkState,
+  state: LinkState,
   from: ThreadId,
 ): Links => {
-  const last = resolved.get(workspace)
+  const known = resolvedLinks(workspace, state)
 
-  if (
-    last?.links.from === from &&
-    last.threadChanges === threadChanges &&
-    last.archives === archives
-  ) {
-    return last.links
+  const links = known.links.get(from) ?? {
+    from,
+    ...sharedTargets(workspace, known, from),
+    pick: AppMessage.PickedThread,
   }
 
-  const targets = linkedTargets(workspace, { threadChanges, archives }, from)
-  const links = { from, ...targets, pick: AppMessage.PickedThread }
+  known.links.delete(from)
 
-  resolved.set(workspace, { threadChanges, archives, links })
+  known.links.set(from, links)
+
+  for (const oldest of [...known.links.keys()].slice(0, -keptLinks)) {
+    known.links.delete(oldest)
+  }
 
   return links
 }

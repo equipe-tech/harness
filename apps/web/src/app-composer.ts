@@ -3,6 +3,7 @@ import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
+import { chatThread, sideParent } from './app-chat-thread.ts'
 import { namedSources, threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
@@ -14,6 +15,7 @@ import {
   titledWorkspace,
 } from './app-queries.ts'
 import { composerThread, openThread } from './app-sheet.ts'
+import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage, idleStop, startupRetry, stopBlocksRun } from './app-state.ts'
 import {
   advancedThread,
@@ -46,9 +48,12 @@ import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
+import { completedSideCommand } from './workspace/side-command.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
+import { isSideChat } from './workspace/thread-summary.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof startedChat>[0]
 
@@ -101,8 +106,8 @@ export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
 
 export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { id, step }) => {
   const draft = $.model.drafts[id] ?? blankDraft
-  const { thread, workspace } = $.queries
-  const detail = AsyncResult.isSuccess(thread) && thread.value.id === id ? thread.value : undefined
+  const { workspace } = $.queries
+  const detail = openThread(chatThread($, id), id)
 
   const workers =
     detail && AsyncResult.isSuccess(workspace) ? workersOf(workspace.value, detail) : []
@@ -133,7 +138,10 @@ const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
     ? selectedId(queries.workspace, model, props.selected)
     : (model.selected ?? props.selected)
 
-  return !model.composing && model.settings === null && selected === id
+  const shown =
+    selected === id || (selected !== null && sideParent({ model, queries }, id) === selected)
+
+  return !model.composing && model.settings === null && shown
 }
 
 export const activeComposer = ($: Update, id: ThreadId) =>
@@ -147,24 +155,25 @@ const currentDrawer = (
   const { model, queries } = $
   const draft = model.drafts[id]
 
-  if (
-    draft?.trigger._tag !== 'Open' ||
-    !activeComposer($, id) ||
-    coversCoordinator(model.workerPanel, model.overlaidPanel)
-  ) {
+  if (draft?.trigger._tag !== 'Open' || !activeComposer($, id)) {
     return undefined
   }
 
-  const { thread, skills } = queries
+  const { skills } = queries
+  const thread = chatThread($, id)
   const state = { ...model, selected: id }
   const workspace = titledWorkspace(queries.workspace, state)
   const detail = composerThread(workspace, thread, state)
 
-  if (detail === undefined) {
+  if (
+    detail === undefined ||
+    (!isSideChat(detail) && coversCoordinator(model.workerPanel, model.overlaidPanel))
+  ) {
     return undefined
   }
 
-  const context = threadCommandContext(detail, model, listedThread(workspace, id))
+  const connected = connectedWorkspace(queries.workspace) !== undefined
+  const context = threadCommandContext(detail, model, listedThread(workspace, id), connected)
 
   const drawer = threadDrawer(
     draft,
@@ -380,6 +389,8 @@ const commandStep = ($: Update, message: ThreadCommandMessage) => {
       return requestedArchive($, message)
     case 'StartedChat':
       return startedChat($, message)
+    case 'RequestedSideChat':
+      return requestedSideChat($, message)
   }
 }
 
@@ -399,10 +410,16 @@ export const ranCommand = AppDef.update('RanCommand', ($, choice) => {
     return $.model
   }
 
-  const removed = { ...draft, message: kept, trigger: closedTrigger }
+  const asks = message._tag === 'RequestedSideChat' && kept.text.trim() !== ''
+
+  const next = {
+    ...draft,
+    message: asks ? completedSideCommand(name, kept) : kept,
+    trigger: closedTrigger,
+  }
 
   return $.combine(
-    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: removed }) }),
-    ($) => commandStep($, message),
+    ($) => $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: next }) }),
+    ($) => (asks ? $.model : commandStep($, message)),
   )
 })

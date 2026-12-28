@@ -292,6 +292,9 @@ export const calls =
   () =>
     Stream.make(...events.map((event) => event()), responseEnded('ToolUse'))
 
+export const overflow = () =>
+  Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' }))
+
 export const stop = () => Stream.make(responseEnded())
 
 export const delegatePair = () =>

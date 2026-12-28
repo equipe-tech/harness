@@ -5,6 +5,7 @@ import type { SqlClient } from 'effect/sql'
 import { migrateCoordination } from './coordination-schema.ts'
 import { migrateMemory } from './memory-schema.ts'
 import { migrateSavedProjects } from './saved-projects.ts'
+import { migrateSideChats } from './side-chats.ts'
 import { createTaskWorktrees } from './task-worktrees.ts'
 import { migrateThreadArchives } from './thread-archives.ts'
 import { migrateThreadBranches } from './thread-branches.ts'
@@ -45,6 +46,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'
           AND name IN ('trim_storage_events', 'reset_worktree_revision', 'reset_branch_revision', 'forget_worktree_revision', 'rename_branch_revision', 'forget_project_directory')) = 6
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_thread_starts')
+        AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('side_access', 'side_finished_at', 'inherited_from', 'inherited_through')) = 4
+        AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'threads_inherited_from')
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name IN ('threads_origin_input', 'threads_coordinator', 'threads_project_cwd_archived', 'threads_group', 'threads_position')) = 5
     `.pipe(Effect.map((rows) => rows.length > 0))
 
@@ -119,6 +122,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           }
 
           yield* createTaskWorktrees(sql)
+
+          yield* migrateSideChats(sql, named)
 
           yield* migrateThreadArchives(sql)
 

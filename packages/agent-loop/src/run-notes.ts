@@ -159,7 +159,17 @@ const cellRestartNote = (event: Extract<ThreadEvent, { _tag: 'CellEnded' }>) =>
     ? `Restart interrupted historical cell ${event.cellId}. No live tools ran. Use wait on the source cell ${event.replayOf} for recorded outcomes.`
     : `Restart interrupted cell ${event.cellId}. Its tools may have partly run. The cell was not replayed. Use wait for recorded outcomes before retrying.`
 
-export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
+type ParentObserved = Extract<ThreadEvent, { _tag: 'ParentObserved' }>
+
+const parentStates: Record<ParentObserved['status'], string> = {
+  Running: 'is running',
+  Waiting: 'is waiting for an answer from the user',
+  Failed: 'stopped with a failure',
+  Done: 'finished its last run',
+  Idle: 'is idle',
+}
+
+const threadNote = (event: ThreadEvent) => {
   if (event._tag === 'ThreadRequested') {
     return note(
       event.runId,
@@ -171,6 +181,15 @@ export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
     return note(event.runId, noticeNote(event))
   }
 
+  return event._tag === 'ParentObserved'
+    ? note(
+        event.runId,
+        `The parent thread ${parentStates[event.status]}. Its history ends at sequence ${event.through}.`,
+      )
+    : undefined
+}
+
+export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
   if (event._tag === 'InstructionsLoaded') {
     return note(event.runId, instructionsNote(event.files))
   }
@@ -187,5 +206,5 @@ export const runNote = (event: ThreadEvent, sessions: RetainedSessions) => {
     return note(event.runId, cellRestartNote(event))
   }
 
-  return event._tag === 'CommandSessionClosed' ? lostSessionNote(event) : undefined
+  return event._tag === 'CommandSessionClosed' ? lostSessionNote(event) : threadNote(event)
 }

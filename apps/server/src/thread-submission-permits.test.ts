@@ -45,7 +45,10 @@ test('cancellation is saved while every submission permit is held by a reply', (
 
         const waiting = yield* Effect.forEach(Array.from({ length: 65 }), (_, index) =>
           execution
-            .submitReply({ id, inputId: InputId.make(`reply-${index}`), text: 'Wait' }, Effect.void)
+            .submitReply(
+              { id, inputId: InputId.make(`reply-${index}`), text: 'Wait' },
+              () => Effect.void,
+            )
             .pipe(hold, start),
         )
 
@@ -106,7 +109,7 @@ test('an open thread can start a submission while 64 replies wait for worktree r
           start(
             execution.submitReply(
               { id: archived, inputId: InputId.make(`held-${index}`), text: 'Wait' },
-              reopen,
+              () => reopen,
             ),
           ),
         )

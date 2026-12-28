@@ -17,6 +17,7 @@ import {
   outputText,
   report,
   requireValue,
+  user,
 } from './probe-responses.ts'
 import { runSpeeds } from './probe-speed.ts'
 
@@ -45,13 +46,6 @@ const makeRequest = (
   speed: 'standard',
   messages,
   tools,
-})
-
-const user = (text: string): ModelMessage => ({
-  _tag: 'UserMessage',
-  attachments: [],
-  mentions: [],
-  text,
 })
 
 const result = (toolCallId: ToolCallId, content: string): ModelMessage => ({
