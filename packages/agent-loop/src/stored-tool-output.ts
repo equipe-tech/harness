@@ -25,9 +25,9 @@ export const compressBody = Option.liftThrowable((body: string | Uint8Array) =>
 export const bodyChecksum = (body: Uint8Array, key: string | number, size: number) =>
   Bun.hash.xxHash32(body, Bun.hash.xxHash32(`${key}:${size}`))
 
-export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) => {
+export const storeEventPayloadDetail = (event: typeof StoredThreadEventData.Encoded) => {
   const payload = JSON.stringify(event)
-  const inline = { payload, output: null }
+  const inline = { payload, output: null, rawPayload: payload }
 
   if (
     event._tag !== 'ToolCallFinished' ||
@@ -57,8 +57,14 @@ export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) =
   const metadata = JSON.stringify({ ...event, outcome: { _tag: 'Completed', zstd } })
 
   return Buffer.byteLength(metadata) + output.byteLength < bytes
-    ? { payload: metadata, output }
+    ? { payload: metadata, output, rawPayload: payload }
     : inline
+}
+
+export const storeEventPayload = (event: typeof StoredThreadEventData.Encoded) => {
+  const { payload, output } = storeEventPayloadDetail(event)
+
+  return { payload, output }
 }
 
 export type StoredPayload = {

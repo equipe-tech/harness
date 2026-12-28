@@ -48,11 +48,17 @@ export type AppendWrite = AppendInput & {
   readonly returnRows?: boolean
 }
 
+export type CommittedRow = {
+  readonly characters: number
+  readonly output_zstd?: Uint8Array | null
+}
+
 export type AppendSettlement =
   | {
       readonly _tag: 'Committed'
       readonly receipts: ReadonlyArray<AppendReceipt>
       readonly rows?: ReadonlyArray<SavedRow>
+      readonly committed?: ReadonlyArray<CommittedRow>
     }
   | { readonly _tag: 'Superseded' }
 
