@@ -6,9 +6,10 @@ import { join, resolve } from 'node:path'
 
 import { Option, Schema } from 'effect'
 
-import { reportChecks, runCheck } from '../captured-checks.ts'
+import { reportChecks, runCheck, Validation } from '../captured-checks.ts'
 import { testCommand, withBundledWorkers, withTemporaryFiles } from './run-tests.ts'
 import { allSuites, selectTests } from './select-tests.ts'
+import { runReported, TestRun } from './test-run.ts'
 import { withSlotForFiles } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -17,7 +18,7 @@ const cachePath = join(root, '.cache', 'check-changed.json')
 
 const CachedPassSchema = Schema.fromJsonString(
   Schema.Struct({
-    fingerprint: Schema.String,
+    fingerprint: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
     summary: Schema.String,
   }),
 )
@@ -120,12 +121,16 @@ const computeTreeFingerprint = (base: string | undefined, files: ReadonlyArray<s
   return hash.digest('hex')
 }
 
-const main = async () => {
+const main = async (validation: Validation) => {
   const options = parseCheckChangedArgs(process.argv.slice(2))
   const base = resolveBaseRef(options.base)
   const changed = base === undefined ? undefined : collectChangedFiles(base)
   const hashedFiles = changed ?? collectChangedFiles('HEAD')
   const fingerprint = computeTreeFingerprint(base, hashedFiles)
+
+  let reuse: 'tree-absent' | 'tree-changed' | 'tree-invalid' | 'no-cache' = options.useCache
+    ? 'tree-absent'
+    : 'no-cache'
 
   if (options.useCache && existsSync(cachePath)) {
     const cached = Option.getOrUndefined(decodeCachedPass(readFileSync(cachePath, 'utf8')))
@@ -138,9 +143,15 @@ const main = async () => {
 
       console.log(`check:changed: cached pass (${scope}) - ${cached.summary}`)
 
-      return
+      validation.reuse = 'tree-hit'
+
+      return true
     }
+
+    reuse = cached === undefined ? 'tree-invalid' : 'tree-changed'
   }
+
+  validation.reuse = reuse
 
   const selections = allSuites.map((suite) => ({
     suite,
@@ -148,42 +159,59 @@ const main = async () => {
   }))
 
   const results = [
-    await runCheck('verify', ['bash', 'scripts/verify.sh'], {
-      cwd: root,
-      env: { ...process.env, ...(!options.useCache && { HARNESS_FRESH_CHECKS: '1' }) },
-    }),
+    await validation.stage('verify', (capture) =>
+      runCheck('verify', ['bash', 'scripts/verify.sh'], {
+        cwd: root,
+        env: { ...process.env, ...(!options.useCache && { HARNESS_FRESH_CHECKS: '1' }) },
+        capture,
+      }),
+    ),
   ]
 
   for (const { suite, files } of selections) {
-    if (files.length === 0) {
-      results.push({ label: `${suite} (skipped - 0 files)`, exitCode: 0, output: '' })
+    const result = await validation.stage(suite, (capture) => {
+      const metrics = new TestRun(suite)
 
-      continue
-    }
+      metrics.bypass(reuse, files.length)
 
-    const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
-      runCheck(
-        `${suite} (${String(files.length)} file(s))`,
-        testCommand(files.map((file) => `./${file}`)),
-        { cwd: root, env: { ...process.env, ...extraEnv } },
-      )
+      const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
+        runCheck(
+          `${suite} (${String(files.length)} file(s))`,
+          testCommand(files.map((file) => `./${file}`)),
+          { cwd: root, env: { ...process.env, ...extraEnv }, metrics },
+        )
 
-    results.push(
-      await withSlotForFiles(files, () =>
-        suite === 'core' ? withBundledWorkers(runFiles) : withTemporaryFiles(runFiles),
-      ),
-    )
+      const run = async () => {
+        if (files.length === 0) {
+          return { label: `${suite} (skipped - 0 files)`, exitCode: 0, output: '' }
+        }
+
+        return await withSlotForFiles(files, metrics, () =>
+          suite === 'core' ? withBundledWorkers(runFiles) : withTemporaryFiles(runFiles),
+        )
+      }
+
+      return runReported(metrics, run, capture)
+    })
+
+    results.push(result)
   }
 
-  reportChecks(results)
+  if (!reportChecks(results)) {
+    return false
+  }
 
   const summary = results.map((result) => result.label).join(', ')
 
   await mkdir(join(root, '.cache'), { recursive: true })
 
   await writeFile(cachePath, `${JSON.stringify({ fingerprint, summary }, undefined, 2)}\n`)
+
+  return true
 }
 
 if (import.meta.main) {
-  await main()
+  const validation = new Validation('check:changed')
+
+  await validation.run(() => main(validation))
 }

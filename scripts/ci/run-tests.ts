@@ -8,6 +8,7 @@ import { allSuites, changedSince, selectTests } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
 import { assignShards, readDurations } from './shards.ts'
 import { runUnpassedTests } from './test-passes.ts'
+import { runReported, spawnMeasured, TestRun } from './test-run.ts'
 import { withSlotForFiles, withTestSlot } from './test-slot.ts'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -89,14 +90,31 @@ export const testCommand = (args: ReadonlyArray<string>) => [
   ...args,
 ]
 
-const spawnTests = (args: ReadonlyArray<string>, extraEnv: Readonly<Record<string, string>>) =>
-  Bun.spawn(testCommand(args), {
-    cwd: root,
-    env: { ...process.env, ...extraEnv, HARNESS_TEST_TMPDIR: extraEnv.TMPDIR },
-    stdio: ['inherit', 'inherit', 'inherit'],
-  }).exited
+const spawnTests = (
+  metrics: TestRun,
+  args: ReadonlyArray<string>,
+  extraEnv: Readonly<Record<string, string>>,
+) => {
+  const command = testCommand(args)
+  const env = { ...process.env, ...extraEnv, HARNESS_TEST_TMPDIR: extraEnv.TMPDIR }
 
-const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<number> => {
+  return spawnMeasured(
+    () =>
+      Bun.spawn(command, {
+        cwd: root,
+        env,
+        stdio: ['inherit', 'inherit', 'inherit'],
+      }),
+    metrics,
+  ).exited
+}
+
+const runSuite = async (
+  metrics: TestRun,
+  suite: Suite,
+  shard?: string,
+  total = '1',
+): Promise<number> => {
   const index = shard ?? '1'
   const base = process.env.SELECT_BASE_SHA
 
@@ -131,6 +149,8 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   )
 
   if (assigned.length === 0) {
+    metrics.bypass(shard === undefined ? 'empty' : 'shard', 0)
+
     await prepareOutput(selection.files)
 
     return 0
@@ -139,11 +159,12 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   const runAndReport = (files: ReadonlyArray<string>, reported: ReadonlyArray<string>) => {
     const runFiles = (extraEnv: Readonly<Record<string, string>>) =>
       spawnTests(
+        metrics,
         ['--reporter=junit', `--reporter-outfile=${report}`, ...files.map((file) => `./${file}`)],
         extraEnv,
       )
 
-    return withSlotForFiles(files, async () => {
+    return withSlotForFiles(files, metrics, async () => {
       await prepareOutput(reported)
 
       return await (suite === 'browser'
@@ -153,12 +174,14 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   }
 
   if (shard !== undefined) {
+    metrics.bypass('shard', assigned.length)
+
     return await runAndReport(assigned, selection.files)
   }
 
   let ran = false
 
-  const exitCode = await runUnpassedTests([{ suite, files: assigned }], (files) => {
+  const exitCode = await runUnpassedTests([{ suite, files: assigned }], metrics, (files) => {
     ran = true
 
     return runAndReport(files, files)
@@ -171,8 +194,8 @@ const runSuite = async (suite: Suite, shard?: string, total = '1'): Promise<numb
   return exitCode
 }
 
-const runDirect = (args: ReadonlyArray<string>) =>
-  withBundledWorkers((extraEnv) => spawnTests(args, extraEnv))
+const runDirect = (metrics: TestRun, args: ReadonlyArray<string>) =>
+  withBundledWorkers((extraEnv) => spawnTests(metrics, args, extraEnv))
 
 const bunTestFiles = ['*{.,_}{test,spec}', '.*{.,_}{test,spec}', '.test', '.spec'].map(
   (name) => new Bun.Glob(`**/${name}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}`),
@@ -183,16 +206,26 @@ const hasUnselectedTests = (selected: ReadonlySet<string>) =>
     .flatMap((glob) => [...glob.scanSync({ cwd: root })])
     .some((path) => !/(?:^repos|(?:^|\/)node_modules)\//u.test(path) && !selected.has(path))
 
-const runAll = async (): Promise<number> => {
+const runAll = async (metrics: TestRun): Promise<number> => {
   const suites = allSuites.map((suite) => ({ suite, files: selectTests(suite, undefined).files }))
   const selected = new Set(suites.flatMap(({ files }) => files))
 
   if (hasUnselectedTests(selected)) {
-    return await runUnpassedTests(suites, () => withTestSlot(() => runDirect([])), false)
+    return await runUnpassedTests(
+      suites,
+      metrics,
+      () => withTestSlot(metrics, () => runDirect(metrics, [])),
+      'discovery',
+    )
   }
 
-  return await runUnpassedTests(suites, (files) =>
-    withSlotForFiles(files, () => runDirect(files.map((file) => `./${file}`))),
+  return await runUnpassedTests(suites, metrics, (files) =>
+    withSlotForFiles(files, metrics, () =>
+      runDirect(
+        metrics,
+        files.map((file) => `./${file}`),
+      ),
+    ),
   )
 }
 
@@ -218,14 +251,21 @@ const namesFiles = (args: ReadonlyArray<string>) =>
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const [first, index, total] = args
+  const metrics = new TestRun(isSuite(first) ? first : args.length === 0 ? 'all' : 'direct')
 
-  if (isSuite(first)) {
-    process.exitCode = await runSuite(first, index, total)
-  } else if (args.length === 0) {
-    process.exitCode = await runAll()
-  } else {
-    process.exitCode = await (namesFiles(args)
-      ? runDirect(args)
-      : withTestSlot(() => runDirect(args)))
-  }
+  process.exitCode = await runReported(metrics, async () => {
+    if (isSuite(first)) {
+      return await runSuite(metrics, first, index, total)
+    }
+
+    if (args.length === 0) {
+      return await runAll(metrics)
+    }
+
+    metrics.bypass('arguments', null)
+
+    return await (namesFiles(args)
+      ? runDirect(metrics, args)
+      : withTestSlot(metrics, () => runDirect(metrics, args)))
+  })
 }

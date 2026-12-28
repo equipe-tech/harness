@@ -3,15 +3,25 @@ import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { Schema } from 'effect'
+
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
+
 const script = join(import.meta.dirname, './verified-tree.ts')
 
 const inherited = Object.fromEntries(
   Object.entries(process.env).filter(
-    ([name]) => !name.startsWith('GIT_') && name !== 'CI' && name !== 'HARNESS_FRESH_CHECKS',
+    ([name]) =>
+      !name.startsWith('GIT_') &&
+      !['CI', 'HARNESS_FRESH_CHECKS', 'VALIDATION_SAMPLE_DIR', 'VALIDATION_IPC'].includes(name),
   ),
 )
 
-type Outcome = { readonly exitCode: number; readonly runs: number }
+type Outcome = {
+  readonly exitCode: number
+  readonly runs: number
+  readonly reports: ReadonlyArray<unknown>
+}
 
 let home: string
 
@@ -41,12 +51,20 @@ const createCheckout = async (name: string) => {
     check: string,
     env: Readonly<Record<string, string>> = {},
   ): Promise<Outcome> => {
-    const exitCode = await spawn(
+    const child = Bun.spawn(
       [process.execPath, script, 'sh', '-c', `echo run >> '${runs}'; ${check}`],
-      env,
+      { cwd: directory, env: { ...inherited, ...env }, stdout: 'ignore', stderr: 'pipe' },
     )
 
-    return { exitCode, runs: (await Bun.file(runs).text()).split('\n').length - 1 }
+    const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()])
+
+    const reports = stderr.split('\n').filter((line) => line.startsWith('verify-run '))
+
+    return {
+      exitCode,
+      runs: (await Bun.file(runs).text()).split('\n').length - 1,
+      reports: reports.map((line) => decode(line.slice('verify-run '.length))),
+    }
   }
 
   return { directory, spawn, verify }
@@ -158,6 +176,7 @@ const verifyWithoutRecord = async () => {
     await blocked.verify('true'),
     await exported.verify('true'),
     await exported.verify('exit 3'),
+    await exported.verify('printf partial >&2'),
   ]
 }
 
@@ -178,7 +197,7 @@ beforeAll(async () => {
 afterAll(() => rm(home, { recursive: true, force: true }))
 
 test('reuses a pass for the same files after a commit and runs again after an edit', () => {
-  expect(outcomes.reuse).toEqual([
+  expect(outcomes.reuse).toMatchObject([
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 2 },
@@ -187,7 +206,7 @@ test('reuses a pass for the same files after a commit and runs again after an ed
 })
 
 test('runs again after a failure or a file change during the run', () => {
-  expect(outcomes.rejected).toEqual([
+  expect(outcomes.rejected).toMatchObject([
     { exitCode: 3, runs: 1 },
     { exitCode: 3, runs: 2 },
     { exitCode: 0, runs: 3 },
@@ -198,7 +217,7 @@ test('runs again after a failure or a file change during the run', () => {
 })
 
 test('ignores recorded passes in CI and for fresh checks, and drops one that fails', () => {
-  expect(outcomes.fresh).toEqual([
+  expect(outcomes.fresh).toMatchObject([
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 2 },
     { exitCode: 0, runs: 3 },
@@ -210,7 +229,7 @@ test('ignores recorded passes in CI and for fresh checks, and drops one that fai
 })
 
 test('runs again when Git hides an edit, an ignored source appears, or a package link is lost', () => {
-  expect(outcomes.hidden).toEqual([
+  expect(outcomes.hidden).toMatchObject([
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 2 },
     { exitCode: 0, runs: 3 },
@@ -220,9 +239,50 @@ test('runs again when Git hides an edit, an ignored source appears, or a package
 })
 
 test('keeps the result of the checks when a pass cannot be recorded', () => {
-  expect(outcomes.unrecorded).toEqual([
+  expect(outcomes.unrecorded).toMatchObject([
     { exitCode: 0, runs: 1 },
     { exitCode: 0, runs: 1 },
     { exitCode: 3, runs: 2 },
+    { exitCode: 0, runs: 3 },
   ])
+})
+
+test('a blocked cache is unavailable rather than a missing record', () => {
+  expect(outcomes.unrecorded[0]?.reports).toMatchObject([{ reuse: 'unavailable', exit: 0 }])
+})
+
+test('a standalone report starts on a new line after an unterminated child diagnostic', () => {
+  expect(outcomes.unrecorded[3]?.reports).toMatchObject([{ outcome: 'passed', exit: 0 }])
+})
+
+test('reports the actual verification decision and never fabricates a process on a hit', () => {
+  expect(outcomes.reuse[0]?.reports).toMatchObject([
+    {
+      source: 'standalone',
+      reuse: 'miss',
+      outcome: 'passed',
+      exit: 0,
+      verifyMs: expect.any(Number),
+    },
+  ])
+
+  expect(outcomes.reuse[1]?.reports).toMatchObject([
+    {
+      reuse: 'hit',
+      outcome: 'skipped',
+      exit: null,
+      verifyMs: null,
+      totalMs: expect.any(Number),
+    },
+  ])
+
+  expect(outcomes.rejected[0]?.reports).toMatchObject([
+    { reuse: 'miss', outcome: 'failed', exit: 3 },
+  ])
+
+  expect(outcomes.fresh[1]?.reports).toEqual([])
+
+  expect(outcomes.fresh[2]?.reports).toMatchObject([{ reuse: 'fresh', exit: 0 }])
+
+  expect(outcomes.unrecorded[2]?.reports).toMatchObject([{ reuse: 'unavailable', exit: 3 }])
 })

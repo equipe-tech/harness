@@ -25,11 +25,14 @@ const driver = `
 import { readFile, writeFile } from 'node:fs/promises'
 
 import { runUnpassedTests } from './test-passes.ts'
+import { TestRun } from './test-run.ts'
 
 let ran: ReadonlyArray<string> = []
+const metrics = new TestRun('core')
 
 const exitCode = await runUnpassedTests(
   [{ suite: 'core', files: ['${alpha}', '${beta}', '${gamma}'] }],
+  metrics,
   async (files) => {
     ran = files
 
@@ -53,7 +56,7 @@ const exitCode = await runUnpassedTests(
   },
 )
 
-await Bun.write('ran.log', JSON.stringify({ exitCode, ran }))
+await Bun.write('ran.log', JSON.stringify({ exitCode, ran, selection: metrics.selection }))
 `
 
 const inherited = Object.fromEntries(
@@ -62,7 +65,11 @@ const inherited = Object.fromEntries(
   ),
 )
 
-const Outcome = Schema.Struct({ exitCode: Schema.Finite, ran: Schema.Array(Schema.String) })
+const Outcome = Schema.Struct({
+  exitCode: Schema.Finite,
+  ran: Schema.Array(Schema.String),
+  selection: Schema.Unknown,
+})
 
 const decodeOutcome = Schema.decodeUnknownSync(Schema.fromJsonString(Outcome))
 
@@ -153,6 +160,8 @@ beforeAll(async () => {
   await Promise.all([
     ...[
       'scripts/ci/test-passes.ts',
+      'scripts/ci/test-run.ts',
+      'scripts/ci/validation-sample.ts',
       'scripts/ci/installed-packages.ts',
       'scripts/ci/select-tests.ts',
       'dev/scripts/workspace-packages.ts',
@@ -326,6 +335,43 @@ test('runs every file after a failed run, in CI, and for fresh checks', () => {
   })
 })
 
+test('distinguishes missing records, stale passes and bypasses without counting completed files', () => {
+  expect(outcomes.failed.selection).toEqual({
+    reuse: 'checked',
+    selected: 3,
+    reused: 0,
+    pending: 3,
+    misses: { absent: 3, stale: 0, unknown: 0 },
+  })
+
+  expect(outcomes.importEdited.selection).toEqual({
+    reuse: 'checked',
+    selected: 3,
+    reused: 1,
+    pending: 2,
+    misses: { absent: 2, stale: 0, unknown: 0 },
+  })
+
+  expect(outcomes.expiredPass.selection).toMatchObject({ misses: { stale: 3 } })
+
+  expect(outcomes.futurePass.selection).toMatchObject({ misses: { stale: 3 } })
+
+  expect(outcomes.unrecorded.selection).toMatchObject({ misses: { unknown: 3 } })
+
+  expect(outcomes.afterFreshFailure.selection).toMatchObject({ misses: { absent: 3 } })
+
+  expect(outcomes.fresh.selection).toEqual({ reuse: 'fresh', selected: 3, reused: 0, pending: 3 })
+
+  expect(outcomes.inCi.selection).toEqual({ reuse: 'ci', selected: 3, reused: 0, pending: 3 })
+
+  expect(outcomes.withoutGit.selection).toEqual({
+    reuse: 'unavailable',
+    selected: 3,
+    reused: 0,
+    pending: 3,
+  })
+})
+
 test('runs every file when a pass is too old, is in the future, or cannot be read or saved', () => {
   expect(outcomes).toMatchObject({
     recentPass: { exitCode: 0, ran: [] },
@@ -340,7 +386,7 @@ test('runs every file when a pass is too old, is in the future, or cannot be rea
 test('changes only its own records inside the checkout', () => {
   expect(keptUnrelatedFile).toBe(true)
 
-  expect(outcomes.redirected).toEqual({ exitCode: 0, ran: [alpha, beta, gamma] })
+  expect(outcomes.redirected).toMatchObject({ exitCode: 0, ran: [alpha, beta, gamma] })
 
   expect(redirectedFiles).toEqual([])
 })
