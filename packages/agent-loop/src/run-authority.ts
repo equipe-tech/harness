@@ -30,8 +30,7 @@ const plainContinue = (input: Input) =>
   input?._tag === 'InputQueued' && input.continuation === true && !input.background
 
 const followsRequest = (input: Input) =>
-  input?._tag === 'InputQueued' &&
-  (input.origin?.kind === 'Request' || (input.continuation === true && !input.mayCoordinate))
+  input?._tag === 'InputQueued' && (input.origin?.kind === 'Request' || input.mayNotify === true)
 
 export type CoordinationScope = 'Full' | 'Notices'
 
@@ -58,6 +57,23 @@ export const coordinationScope = (
 
 export const runMayCoordinate = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
   coordinationScope(events, runId) === 'Full'
+
+export const savedAuthority = (
+  events: ReadonlyArray<ThreadEvent>,
+  runIds: ReadonlyArray<RunId | undefined>,
+): Pick<Extract<ThreadEvent, { _tag: 'InputQueued' }>, 'mayCoordinate' | 'mayNotify'> => {
+  const scopes = new Set(runIds.map((runId) => coordinationScope(events, runId)))
+
+  if (scopes.size !== 1) {
+    return {}
+  }
+
+  if (scopes.has('Full')) {
+    return { mayCoordinate: true }
+  }
+
+  return scopes.has('Notices') ? { mayNotify: true } : {}
+}
 
 export const startedByUser = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
   writtenByUser(runInputs(events, runId)[0])

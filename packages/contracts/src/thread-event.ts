@@ -144,6 +144,7 @@ export const ThreadEventData = Schema.Union([
     account: Schema.optionalKey(Schema.NonEmptyString),
     continuation: Schema.optionalKey(Schema.Literal(true)),
     mayCoordinate: Schema.optionalKey(Schema.Literal(true)),
+    mayNotify: Schema.optionalKey(Schema.Literal(true)),
     model: Schema.optionalKey(Schema.NonEmptyString),
     background: Schema.optionalKey(
       Schema.Array(

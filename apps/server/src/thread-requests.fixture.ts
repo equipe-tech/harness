@@ -34,6 +34,8 @@ export const scripted = (route: (request: ModelRequest) => ReturnType<ReturnType
     [{ ...stubModel, contextWindow: 200_000 }],
   )
 
+export const names = ({ tools }: ModelRequest) => tools.map(({ name }) => name)
+
 export const requestServer = Effect.fnUntraced(function* (
   database: string,
   home: string,

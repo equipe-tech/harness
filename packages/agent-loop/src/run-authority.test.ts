@@ -40,6 +40,11 @@ test.each([
   {
     name: 'a Continue without saved authority',
     saved: input('continue', { continuation: true }),
+    scope: undefined,
+  },
+  {
+    name: 'a Continue of a requested run',
+    saved: input('continue', { continuation: true, mayNotify: true }),
     scope: 'Notices',
   },
   {
@@ -65,7 +70,7 @@ test.each([
   {
     name: 'background work without saved authority in a user run',
     saved: [...input('user'), ...input('follow', { continuation: true, background: [] })],
-    scope: 'Notices',
+    scope: undefined,
   },
   { name: 'an unknown origin', saved: [{ _tag: 'RunEnded', runId } as const], scope: undefined },
 ])('coordination after $name is $scope', ({ saved, scope }) => {
