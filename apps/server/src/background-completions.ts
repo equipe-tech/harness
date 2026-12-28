@@ -72,14 +72,20 @@ export const makeBackgroundCompletions = (
         return undefined
       }
 
+      const exits = pending.get(id) ?? new Map<number, never>()
+      const waits = yield* readWaits(id)
+
+      const mayContinue =
+        waits.length > 0 || Array.from(exits.keys()).some((key) => commands.pending(id, key))
+
       const { batch, done, released, inputId, held } = completionBatch({
         id,
         commands,
-        exits: pending.get(id) ?? new Map<number, never>(),
-        waits: yield* readWaits(id),
+        exits,
+        waits,
         events,
         coordinator: thread.coordinator === null,
-        continues: yield* decidingRunSucceeded(sql, id),
+        continues: mayContinue && (yield* decidingRunSucceeded(sql, id)),
       })
 
       yield* savedWaits(sql).release(id, released)

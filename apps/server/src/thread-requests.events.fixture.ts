@@ -54,3 +54,18 @@ export const queuedOutcome = (
   attachments: [],
   mentions: [],
 })
+
+export const startedTests = (runId: RunId, sessionId: number): ThreadEventData => ({
+  _tag: 'CommandSessionOpened',
+  runId,
+  sessionId,
+  background: {
+    id: sessionId,
+    name: 'Tests',
+    command: 'true',
+    completion: 'resume',
+    status: 'running',
+    startedAt: 1,
+    lastLine: '',
+  },
+})

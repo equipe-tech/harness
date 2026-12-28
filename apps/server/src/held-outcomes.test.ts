@@ -36,6 +36,7 @@ import {
   peerCancels,
   queuedOutcome,
   sent,
+  startedTests,
   userStops,
 } from './thread-requests.events.fixture.ts'
 import { attemptOutcomes, projectPair, requestServer } from './thread-requests.fixture.ts'
@@ -386,7 +387,12 @@ test.each(stops)(
     ),
 )
 
-test('an outcome queued before an account change does not hold a request that is still open', () =>
+const waitsFor = (...waitingFor: ReadonlyArray<string>) => ({
+  sidebar: { status: 'Running', waitingFor },
+  detail: { status: 'Running', waitingFor },
+})
+
+test('an outcome queued before an account change holds a background wait but not a request that is still open', () =>
   run(
     Effect.gen(function* () {
       const { database, source, target } = yield* projectPair
@@ -395,6 +401,7 @@ test('an outcome queued before an account change does not hold a request that is
         ...startedInput(InputId.make('start'), user),
         asked(target, user),
         { ...sent(user, target, 'second'), title: 'Second review' },
+        startedTests(user, 900_001),
         ended(user),
         { _tag: 'ThreadRequestClosed', request: InputId.make('check'), status: 'completed' },
         queuedOutcome(target, 'check', '{"request":"check"}'),
@@ -402,12 +409,16 @@ test('an outcome queued before an account change does not hold a request that is
         ...changesAccount(incoming),
       ])
 
-      const expected = {
-        status: 'Running',
-        waitingFor: ['API review', 'Second review'],
-      } as const
+      expect<unknown>(yield* views(database, source)).toEqual(
+        waitsFor('API review', 'Second review'),
+      )
 
-      expect(yield* views(database, source)).toEqual({ sidebar: expected, detail: expected })
+      yield* appendEvents(database, source, [
+        { _tag: 'InputWithdrawn', inputId: InputId.make('outcome:check') },
+        { _tag: 'ThreadNotificationSkipped', request: InputId.make('check') },
+      ])
+
+      expect<unknown>(yield* views(database, source)).toEqual(waitsFor('Second review', 'Tests'))
     }),
   ))
 

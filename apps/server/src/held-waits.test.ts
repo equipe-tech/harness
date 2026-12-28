@@ -44,6 +44,7 @@ import {
   peerCancels,
   queuedOutcome,
   sent,
+  startedTests,
   userStops,
 } from './thread-requests.events.fixture.ts'
 import { projectPair, requestServer } from './thread-requests.fixture.ts'
@@ -262,20 +263,7 @@ type History = ReadonlyArray<ThreadEventData>
 
 const waited: History = [
   ...startedInput(InputId.make('start'), user),
-  {
-    _tag: 'CommandSessionOpened',
-    runId: user,
-    sessionId: command,
-    background: {
-      id: command,
-      name: 'Tests',
-      command: 'true',
-      completion: 'resume',
-      status: 'running',
-      startedAt: 1,
-      lastLine: '',
-    },
-  },
+  startedTests(user, command),
   ended(user),
 ]
 
@@ -432,6 +420,18 @@ const histories: ReadonlyArray<Case> = [
     lost: ['early', 'next'],
   },
   {
+    name: 'an account change in a request run whose queued message was withdrawn',
+    saved: () => [
+      ...waited,
+      ...requestRun,
+      ...queuedEarly,
+      ...changesAccount(incoming),
+      { _tag: 'InputWithdrawn', inputId: early },
+    ],
+    ...continues,
+    accepted: ['follow-up', 'next'],
+  },
+  {
     name: 'an account change in a request run that left an outcome queued',
     saved: (target) => [
       ...waited.slice(0, -1),
@@ -490,8 +490,8 @@ const saves = <A, E>(database: string, use: (sql: SqlClient.SqlClient) => Effect
 const attemptWaits = Effect.fnUntraced(
   function* (database: string, id: ThreadId) {
     const real = yield* makeThreadAuthority
-    const attempted = yield* Deferred.make<void>()
-    const submitted: Array<string> = []
+    const selected = yield* Deferred.make<unknown>()
+    const submitted = yield* Deferred.make<InputId>()
     const { background } = yield* CommandSessions
 
     yield* makeBackgroundCompletions(database, background, {
@@ -501,27 +501,29 @@ const attemptWaits = Effect.fnUntraced(
         withOwnership: (thread, use) =>
           real
             .withOwnership(thread, use)
-            .pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
+            .pipe(Effect.tap((inputId) => Deferred.succeed(selected, inputId))),
       },
       owned: () => false,
-      submit: ({ inputId }) => Effect.sync(() => submitted.push(inputId)),
+      submit: ({ inputId }) => Deferred.succeed(submitted, inputId),
       withdraw: () => Effect.die('Unexpected withdrawal'),
       changes: makeThreadChanges(),
     })
 
-    yield* Deferred.await(attempted)
-
-    yield* Effect.yieldNow
+    const inputId = yield* Deferred.await(selected)
 
     const [row, ...others] = yield* saves(database, (sql) => savedWaits(sql).read(id))
 
     expect(others).toEqual([])
 
-    if (!row) {
-      return 'Dropped'
+    if (inputId === undefined) {
+      return row ? 'Deferred' : 'Dropped'
     }
 
-    return row.inputId !== null && submitted.includes(row.inputId) ? 'Submitted' : 'Deferred'
+    expect<unknown>(yield* Deferred.await(submitted)).toBe(inputId)
+
+    expect(row).toMatchObject({ inputId })
+
+    return 'Submitted'
   },
   Effect.scoped,
   Effect.provide(CommandSessions.layer),
@@ -679,6 +681,79 @@ test('a command lost in a restart continues its thread after the interrupted req
       })
     }),
   ))
+
+const queuedRequest = (thread: ThreadId): ThreadEventData => ({
+  _tag: 'InputQueued',
+  inputId: InputId.make('earlier'),
+  text: 'earlier',
+  origin: { thread, request: InputId.make('earlier'), kind: 'Request' },
+  delivery: 'FollowUp',
+  attachments: [],
+  mentions: [],
+})
+
+const released = [
+  {
+    kind: 'an outcome',
+    asked: () => [],
+    saved: (target: ThreadId) => [
+      sent(user, target, 'check'),
+      ended(user),
+      closedRequest,
+      queuedOutcome(target, 'check', '{"request":"check"}'),
+    ],
+    first: 'outcome:check',
+  },
+  {
+    kind: 'a request',
+    asked: (source: ThreadId) => [
+      ...startedInput(InputId.make('ask'), own),
+      sent(own, source, 'earlier', false),
+      ended(own),
+    ],
+    saved: (target: ThreadId) => [ended(user), queuedRequest(target)],
+    first: 'earlier',
+  },
+]
+
+test.each(released)(
+  '$kind that an account change left queued runs before the follow-up once a new request run failed',
+  ({ asked, saved, first }) =>
+    run(
+      Effect.gen(function* () {
+        const { database, directory, source, target } = yield* projectPair
+
+        yield* appendEvents(database, target, asked(source))
+
+        yield* appendEvents(database, source, [
+          ...waited.slice(0, -1),
+          ...saved(target),
+          ...requestRun,
+          ...changesAccount(incoming),
+          ...laterRequestRun,
+          fails(later),
+        ])
+
+        const [sidebar] = yield* views(database, source)
+
+        expect(sidebar).toMatchObject({
+          status: 'Running',
+          waitingFor: expect.arrayContaining(['Tests']),
+        })
+
+        const provider = scriptedProvider([reply('Noted.'), reply('Checked.')])
+        const { execution, store } = yield* requestServer(database, directory, provider)
+
+        const events = yield* pollUntil(
+          store.read(source),
+          (history) => tagged(history, 'RunEnded').length === 5 && !execution.agentBusy(source),
+        )
+
+        expect(acceptedNames(events).slice(-2)).toEqual([first, 'follow-up'])
+        expect(yield* store.backgroundWaits(source)).toEqual([])
+      }),
+    ),
+)
 
 test('one sidebar read decides the waits of each thread from its own runs', () =>
   run(
