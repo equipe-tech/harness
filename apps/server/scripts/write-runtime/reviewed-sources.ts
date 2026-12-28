@@ -11,7 +11,7 @@ export const boundaries = {
   'packages/agent-loop/src/database-statements.ts':
     '3cba70ede4ac3518b4ca5ef7a528141c4ee21167fd83e08cd785dfa6ee14085a',
   'packages/agent-loop/src/thread-database.ts':
-    'ba980482d4ab1eb431183a8de1a1cb65b9ec2886e8c6c839aab7903764fb62e8',
+    '4e761737e7dc7206e737d6c5548ad7b8674799e2262c755e99073c9d0ef55a9d',
   'packages/agent-loop/src/model-context.ts':
     '79103ad05927d5234187795dc89cf59184b29f70742d0fe98daebd2d8d589fb5',
   'packages/agent-loop/src/request-attachments.ts':
@@ -35,7 +35,7 @@ export const boundaries = {
   'packages/agent-loop/src/request-waits.ts':
     'cc9d73cd3e8bbdd1c4ed7a929949befedfae0b73774c29ed8edd5db82f84928b',
   'packages/agent-loop/src/resident-history.ts':
-    '8e01654e40b741ed509d4a281c5160261dc45565dc96998ab596194006e699e6',
+    '04be1baf5d1c9c2c1a2cc62edc23620c697256d5994f91b6191fd7d6316a6b19',
   'packages/agent-loop/src/run-end.ts':
     '1610d389fdcbf56f4853fec6057fa58ebd7ac410409fb3b51043ca444d292f2b',
   'packages/thread-runtime/src/run-observation.ts':

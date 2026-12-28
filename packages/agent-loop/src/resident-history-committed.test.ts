@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 
 import { CellId, InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { ThreadSequence } from '@harness/contracts/thread-event'
-import { Effect } from 'effect'
+import { Effect, Fiber } from 'effect'
 import { Statement } from 'effect/sql'
 
 import { appendEvents } from './database-worker-append.ts'
@@ -240,3 +240,44 @@ test('a canonical append replies with character counts and compressed output ins
 
   expect(changed).not.toHaveProperty('committed')
 })
+
+test('a caller edit before the reply arrives does not change the committed resident history', () =>
+  scenario((store, database, delay) =>
+    Effect.gen(function* () {
+      yield* store.append(thread, { _tag: 'RunEnded', runId: RunId.make('seed') })
+
+      yield* store.readForRun(thread)
+
+      const request = {
+        _tag: 'InputQueued' as const,
+        inputId: in1,
+        text: 'committed',
+        delivery: 'FollowUp' as const,
+        attachments: [],
+        mentions: [],
+      }
+
+      delay.hold('Append')
+
+      const saving = yield* Effect.forkChild(store.append(thread, request), {
+        startImmediately: true,
+      })
+
+      const release = yield* delay.next
+
+      request.text = 'edited'
+
+      release()
+
+      yield* Fiber.join(saving)
+
+      const resident = yield* store.readForRun(thread).pipe(withoutSql)
+
+      const [saved] = yield* database.reader<{
+        readonly payload: string
+      }>`SELECT payload FROM thread_events WHERE thread_id = ${thread} AND sequence = 2`
+
+      expect(resident[1]).toMatchObject({ text: 'committed' })
+      expect(JSON.parse(saved?.payload ?? '')).toMatchObject({ text: 'committed' })
+    }),
+  ))

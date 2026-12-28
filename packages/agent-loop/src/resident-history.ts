@@ -3,7 +3,12 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Clock, Effect, Exit } from 'effect'
 import type { SqlError } from 'effect/sql/SqlError'
 
-import type { AppendReceipt, AppendSettlement, CommittedRow } from './database-protocol.ts'
+import type {
+  AppendInput,
+  AppendReceipt,
+  AppendSettlement,
+  CommittedRow,
+} from './database-protocol.ts'
 import { WriterOperation } from './database-statements.ts'
 import { compressReply, shareReplies } from './history-compression.ts'
 import { lastSequence } from './history-retention.ts'
@@ -245,11 +250,12 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
   })
 
   const append = (
-    id: ThreadId,
-    sourceEvents: ReadonlyArray<ThreadEventData>,
-    submit: (returnRows: boolean) => Effect.Effect<AppendSettlement, SqlError>,
-  ) =>
-    Effect.acquireUseRelease(
+    input: AppendInput,
+    submit: (input: AppendInput, returnRows: boolean) => Effect.Effect<AppendSettlement, SqlError>,
+  ) => {
+    const id = input.threadId
+
+    return Effect.acquireUseRelease(
       Effect.sync(() => {
         loading.delete(id)
 
@@ -258,13 +264,17 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
         return histories.peek(id) !== undefined
       }),
       (returnRows) =>
-        submit(returnRows).pipe(
-          Effect.tap((result) =>
-            advance(id, sourceEvents, result).pipe(
-              Effect.catch(() => Effect.sync(() => invalidate(id))),
+        Effect.suspend(() => {
+          const sent = returnRows ? { ...input, events: structuredClone(input.events) } : input
+
+          return submit(sent, returnRows).pipe(
+            Effect.tap((result) =>
+              advance(id, sent.events, result).pipe(
+                Effect.catch(() => Effect.sync(() => invalidate(id))),
+              ),
             ),
-          ),
-        ),
+          )
+        }),
       (_, exit) =>
         Effect.sync(() => {
           const remaining = (inFlight.get(id) ?? 1) - 1
@@ -280,6 +290,7 @@ export const makeResidentHistory = Effect.fnUntraced(function* (capacity: number
           }
         }),
     )
+  }
 
   return {
     histories,

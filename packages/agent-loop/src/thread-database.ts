@@ -208,7 +208,7 @@ const openServerDatabase = Effect.fnUntraced(function* (
 
   const append = Effect.fnUntraced(function* (input: AppendInput) {
     const result = resident
-      ? yield* resident.append(input.threadId, input.events, (rows) => writer.append(input, rows))
+      ? yield* resident.append(input, writer.append)
       : yield* writer.append(input)
 
     if (result._tag === 'Superseded') {
