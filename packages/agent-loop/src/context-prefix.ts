@@ -25,14 +25,28 @@ type Prefix = {
 
 const prefixes = new WeakMap<object, Prefix>()
 
-type Parts = { readonly earlier: ModelContext; readonly recent: ModelContext }
+type Parts = {
+  readonly self: ModelContext
+  readonly earlier: ModelContext
+  readonly recent: ModelContext
+}
 
-const parts = new WeakMap<ModelContext, Parts>()
+const parts = new WeakMap<object, Parts>()
+
+const detachers = new Set<(context: ModelContext) => void>()
+
+const detachContext = (context: ModelContext) => {
+  for (const detach of detachers) {
+    detach(context)
+  }
+
+  parts.delete(context)
+}
 
 export const appendContext = (earlier: ModelContext, recent: ModelContext): ModelContext => {
   const context = { ...earlier, tail: earlier.tail.concat(recent.tail) }
 
-  parts.set(context, { earlier, recent })
+  parts.set(context, { self: context, earlier, recent })
 
   return context
 }
@@ -40,14 +54,84 @@ export const appendContext = (earlier: ModelContext, recent: ModelContext): Mode
 export const contextProjection = <A extends object | boolean>(
   project: (context: ModelContext) => A,
   combine: (earlier: A, recent: A) => A,
+  onDetach?: (value: A) => void,
 ) => {
-  const read = Function.memoize(project)
+  const cache = new WeakMap<ModelContext, A>()
 
-  return (context: ModelContext) => {
-    const pair = parts.get(context)
+  const step = (current: ModelContext, stack: Array<ModelContext>) => {
+    const pair = parts.get(current)
 
-    return pair ? combine(read(pair.earlier), read(pair.recent)) : read(context)
+    if (pair === undefined) {
+      cache.set(current, project(current))
+
+      return
+    }
+
+    const earlier = cache.get(pair.earlier)
+    const recent = cache.get(pair.recent)
+
+    if (earlier !== undefined && recent !== undefined) {
+      cache.set(current, combine(earlier, recent))
+
+      return
+    }
+
+    stack.push(current)
+
+    if (recent === undefined) {
+      stack.push(pair.recent)
+    }
+
+    if (earlier === undefined) {
+      stack.push(pair.earlier)
+    }
   }
+
+  const read = (root: ModelContext): A => {
+    const hit = cache.get(root)
+
+    if (hit !== undefined) {
+      return hit
+    }
+
+    const stack: Array<ModelContext> = [root]
+
+    while (stack.length > 0) {
+      const current = stack.pop()
+
+      if (current !== undefined && !cache.has(current)) {
+        step(current, stack)
+      }
+    }
+
+    return cache.get(root) ?? project(root)
+  }
+
+  detachers.add((context) => {
+    let value = cache.get(context)
+
+    if (value === undefined) {
+      const pair = parts.get(context)
+
+      if (pair && cache.has(pair.earlier)) {
+        value = read(pair.self)
+      }
+    }
+
+    if (value === undefined) {
+      return
+    }
+
+    const nested = typeof value === 'object' ? parts.get(value)?.self : undefined
+
+    if (nested) {
+      detachContext(nested)
+    }
+
+    onDetach?.(value)
+  })
+
+  return read
 }
 
 const maxSuffix = 64
@@ -122,6 +206,22 @@ const canAdvance = (snapshot: HistorySnapshot, previous: Prefix | undefined, end
   end >= (prefixes.get(snapshot.lineage)?.source.length ?? 0) &&
   (!previous || end - previous.source.length >= advanceAfter)
 
+const trimContext = (context: ModelContext, sequence: number): ModelContext => {
+  const pair = parts.get(context)
+
+  if (pair && (pair.earlier.tail.at(-1)?.sequence ?? 0) <= sequence) {
+    const recentTail = pair.recent.tail.filter((entry) => entry.sequence <= sequence)
+
+    return recentTail.length === 0
+      ? pair.earlier
+      : recentTail.length === pair.recent.tail.length
+        ? context
+        : appendContext(pair.earlier, { ...pair.recent, tail: recentTail })
+  }
+
+  return { ...context, tail: context.tail.filter((entry) => entry.sequence <= sequence) }
+}
+
 const save = (
   events: History,
   snapshot: HistorySnapshot,
@@ -145,16 +245,16 @@ const save = (
   }
 
   const source = historyPrefix(events, end)
+  const saved = end === events.length ? context : trimContext(context, sequence)
 
-  const tail =
-    end === events.length
-      ? context.tail
-      : context.tail.filter((entry) => entry.sequence <= sequence)
+  if (previous && saved !== previous.context) {
+    detachContext(previous.context)
+  }
 
   prefixes.set(lineage, {
     source,
     cut,
-    context: { ...context, tail },
+    context: saved,
     indexed: previous && dependencies(previous),
   })
 }

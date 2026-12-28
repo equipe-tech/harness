@@ -101,6 +101,10 @@ const messageBatches = new WeakMap<Messages, MessageBatches>()
 
 export const requestMessageBatches = (messages: Messages) => messageBatches.get(messages)
 
+const detachMessageBatches = (messages: Messages) => {
+  messageBatches.delete(messages)
+}
+
 const joinedMessages = (earlier: Messages, recent: Messages) => {
   const messages = earlier.concat(recent)
 
@@ -109,7 +113,11 @@ const joinedMessages = (earlier: Messages, recent: Messages) => {
   return messages
 }
 
-export const contextMessages = contextProjection(collectMessages, joinedMessages)
+export const contextMessages = contextProjection(
+  collectMessages,
+  joinedMessages,
+  detachMessageBatches,
+)
 
 const insertedNotes = (
   messages: Messages,

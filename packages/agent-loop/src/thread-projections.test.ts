@@ -1,14 +1,18 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
+import { contextProjection } from './context-prefix.ts'
 import { estimateContext, planCompaction } from './history-compaction.ts'
-import { followHistory } from './history-lineage.ts'
+import { appendHistory, followHistory } from './history-lineage.ts'
+import { measuredContext } from './model-context.ts'
+import { hasRequestImages } from './model-provider.ts'
+import { projectRequestInput } from './request-attachments.ts'
 import { sequenced } from './thread-events.test-utils.ts'
-import { contextMessages, modelContext } from './thread-projections.ts'
-import type { ResponseItem } from './thread-projections.ts'
+import { contextMessages, modelContext, requestMessageBatches } from './thread-projections.ts'
+import type { ModelMessage, ResponseItem } from './thread-projections.ts'
 
 const runId = RunId.make('coordinator')
 const batch = ResponseId.make('batch')
@@ -492,4 +496,155 @@ test('holds a worker call whose unseen reply arrived before the cut', () => {
       outcome: { _tag: 'Completed', content: 'Tests pass' },
     },
   ])
+})
+
+const turnEvents = (turn: number): ReadonlyArray<ThreadEventData> => {
+  const turnInput = InputId.make(`in-${turn}`)
+  const turnRun = RunId.make(`run-${turn}`)
+  const turnResponse = ResponseId.make(`resp-${turn}`)
+
+  return [
+    {
+      _tag: 'InputQueued',
+      inputId: turnInput,
+      attachments: [],
+      mentions: [],
+      text: `Turn ${turn}`,
+      delivery: 'FollowUp',
+    },
+    { _tag: 'InputAccepted', runId: turnRun, inputId: turnInput },
+    {
+      _tag: 'ItemCompleted',
+      runId: turnRun,
+      responseId: turnResponse,
+      item: { _tag: 'AssistantText', text: `Reply ${turn}` },
+    },
+    {
+      _tag: 'ResponseEnded',
+      runId: turnRun,
+      responseId: turnResponse,
+      decision: 'End',
+      model: 'model',
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 100,
+    },
+    { _tag: 'RunEnded', runId: turnRun },
+  ]
+}
+
+test('advancing saved context prefixes projects incrementally while bounding retained batch depth', () => {
+  const projectedTailSizes: Array<number> = []
+
+  const countTail = contextProjection(
+    (context) => {
+      projectedTailSizes.push(context.tail.length)
+
+      return { count: context.tail.length }
+    },
+    (earlier, recent) => ({ count: earlier.count + recent.count }),
+  )
+
+  const all = sequenced(Array.from({ length: 30 }, (_, index) => turnEvents(index + 1)).flat())
+  let current: ReadonlyArray<ThreadEvent> = all.slice(0, 5)
+
+  followHistory(undefined, current)
+
+  let lastMessages = contextMessages(measuredContext(current))
+
+  expect(countTail(measuredContext(current)).count).toBe(2)
+
+  for (let turn = 2; turn <= 30; turn += 1) {
+    current = appendHistory(current, all.slice((turn - 1) * 5, turn * 5))
+
+    const context = measuredContext(current)
+
+    expect(countTail(context).count).toBe(turn * 2)
+
+    lastMessages = contextMessages(context)
+
+    expect(hasRequestImages(lastMessages)).toBe(false)
+  }
+
+  expect(Math.max(...projectedTailSizes)).toBeLessThanOrEqual(20)
+
+  let depth = 0
+  let cursor = requestMessageBatches(lastMessages)
+
+  while (cursor) {
+    depth += 1
+
+    cursor = requestMessageBatches(cursor.earlier)
+  }
+
+  expect(depth).toBeLessThanOrEqual(2)
+
+  const expected: ReadonlyArray<ModelMessage> = Array.from(
+    { length: 30 },
+    (_, index): ReadonlyArray<ModelMessage> => {
+      const turn = index + 1
+
+      return [
+        { _tag: 'UserMessage', text: `Turn ${turn}`, attachments: [], mentions: [] },
+        {
+          _tag: 'ModelResponse',
+          responseId: ResponseId.make(`resp-${turn}`),
+          items: [{ _tag: 'AssistantText', text: `Reply ${turn}` }],
+        },
+      ]
+    },
+  ).flat()
+
+  expect(lastMessages).toEqual(expected)
+})
+
+test('trims a trailing input acceptance without flattening the saved prefix', () => {
+  const all = sequenced(Array.from({ length: 9 }, (_, index) => turnEvents(index + 1)).flat())
+  let current: ReadonlyArray<ThreadEvent> = all.slice(0, 5)
+
+  followHistory(undefined, current)
+
+  const initialMessages = contextMessages(measuredContext(current))
+
+  current = appendHistory(current, all.slice(5, 42))
+
+  measuredContext(current)
+
+  current = appendHistory(current, all.slice(42, 43))
+
+  const finalContext = measuredContext(current)
+  const finalMessages = contextMessages(finalContext)
+
+  expect(finalContext.tail.map(({ sequence }) => sequence)).toEqual([
+    2, 3, 7, 8, 12, 13, 17, 18, 22, 23, 27, 28, 32, 33, 37, 38, 42, 43,
+  ])
+
+  const trimmedEarlier = requestMessageBatches(finalMessages)?.earlier
+
+  expect(trimmedEarlier && requestMessageBatches(trimmedEarlier)?.earlier).toBe(initialMessages)
+})
+
+test('detaches superseded request-projected message batches when a later prefix advances', () => {
+  const all = sequenced(Array.from({ length: 15 }, (_, index) => turnEvents(index + 1)).flat())
+  let current: ReadonlyArray<ThreadEvent> = all.slice(0, 5)
+
+  followHistory(undefined, current)
+
+  const firstProjected = contextMessages(
+    projectRequestInput(measuredContext(current), { imageInput: false }),
+  )
+
+  current = appendHistory(current, all.slice(5, 40))
+
+  const retired = contextMessages(
+    projectRequestInput(measuredContext(current), { imageInput: false }),
+  )
+
+  expect(requestMessageBatches(retired)?.earlier).toBe(firstProjected)
+
+  current = appendHistory(current, all.slice(40, 75))
+
+  contextMessages(projectRequestInput(measuredContext(current), { imageInput: false }))
+
+  expect(requestMessageBatches(retired)).toBeUndefined()
+  expect(retired).toHaveLength(16)
 })

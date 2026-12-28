@@ -2,11 +2,15 @@ import { expect, test } from 'bun:test'
 
 import { contextMessages, withMemoryNotes } from '@harness/agent-loop/thread-projections'
 import type { ModelContext } from '@harness/agent-loop/thread-projections'
-import { RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { RecordedAt } from '@harness/contracts/thread-event'
+import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import { Option } from 'effect'
 
 import { imageAttachment } from '../../agent-loop/src/attachment.fixture.ts'
 import { appendContext } from '../../agent-loop/src/context-prefix.ts'
+import { appendHistory, followHistory } from '../../agent-loop/src/history-lineage.ts'
+import { measuredContext } from '../../agent-loop/src/model-context.ts'
 import { projectRequestInput } from '../../agent-loop/src/request-attachments.ts'
 import { request } from './provider-codex.fixture.ts'
 import { responsesRequest } from './responses-request.ts'
@@ -185,4 +189,88 @@ test('reuses the prepared prefix with group references when the next run starts'
     role: 'user',
     content: expect.stringContaining('tools.recall({sessions:{group:"ID"}})'),
   })
+})
+
+const turnData = (turn: number): ReadonlyArray<ThreadEventData> => {
+  const turnInput = InputId.make(`p-${turn}`)
+  const turnRun = RunId.make(`prun-${turn}`)
+  const turnResponse = ResponseId.make(`presp-${turn}`)
+
+  return [
+    {
+      _tag: 'InputQueued',
+      inputId: turnInput,
+      text: `Prompt ${turn}`,
+      delivery: 'FollowUp',
+      mentions: [],
+      attachments: [],
+    },
+    { _tag: 'InputAccepted', runId: turnRun, inputId: turnInput },
+    {
+      _tag: 'ItemCompleted',
+      runId: turnRun,
+      responseId: turnResponse,
+      item: { _tag: 'AssistantText', text: `Answer ${turn}` },
+    },
+    {
+      _tag: 'ResponseEnded',
+      runId: turnRun,
+      responseId: turnResponse,
+      decision: 'End',
+      model: request.model,
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
+      promptCharacters: 80,
+    },
+    { _tag: 'RunEnded', runId: turnRun },
+  ]
+}
+
+const buildMeasuredBody = (events: ReadonlyArray<ThreadEvent>, runId: RunId) => {
+  const projected = projectRequestInput(measuredContext(events), { imageInput: false })
+
+  return responsesRequest({ ...request, runId, messages: contextMessages(projected) }, () => '')
+    .body
+}
+
+test('preserves prepared earlier input across saved prefix advances', () => {
+  let sequence = 0
+
+  const all = Array.from({ length: 20 }, (_, index) => turnData(index + 1))
+    .flat()
+    .map((event) => ({ ...event, sequence: ++sequence, recordedAt: RecordedAt.make(sequence) }))
+
+  let current: ReadonlyArray<ThreadEvent> = all.slice(0, 5)
+
+  followHistory(undefined, current)
+
+  buildMeasuredBody(current, RunId.make('prun-1'))
+
+  current = appendHistory(current, all.slice(5, 10))
+
+  const second = buildMeasuredBody(current, RunId.make('prun-2'))
+  let latest = second
+
+  for (let turn = 3; turn <= 20; turn += 1) {
+    current = appendHistory(current, all.slice((turn - 1) * 5, turn * 5))
+
+    latest = buildMeasuredBody(current, RunId.make(`prun-${turn}`))
+  }
+
+  const expectedInput = [
+    { role: 'developer', content: request.systemPrompt },
+    ...Array.from({ length: 20 }, (_, index) => {
+      const turn = index + 1
+
+      return [
+        { role: 'user', content: `Prompt ${turn}` },
+        {
+          role: 'assistant',
+          content: [{ type: 'output_text', text: `Answer ${turn}` }],
+        },
+      ]
+    }).flat(),
+  ]
+
+  expect(latest.input[1]).toBe(second.input[1])
+  expect(latest.input).toEqual(expectedInput)
 })
