@@ -64,6 +64,66 @@ test('sends only a bounded excerpt with no tools and returns the selected modelâ
   })
 })
 
+test('describes the invoked skills to the naming model and accepts a missing title', async () => {
+  const provider = scriptedProvider([
+    () => Stream.make(assistantText('{"name":null}'), responseEnded()),
+  ])
+
+  const name = await Effect.runPromise(
+    namingWith(provider)({
+      ...request,
+      text: '/comments',
+      skills: Effect.succeed([{ name: 'comments', description: 'Address "review" feedback' }]),
+    }),
+  )
+
+  const { systemPrompt, messages } = provider.requestAt(0)
+
+  expect(name).toBeNull()
+  expect(systemPrompt).toContain('return {"name":null} instead of guessing')
+
+  expect(systemPrompt).toContain(
+    String.raw`{"name":"comments","description":"Address \"review\" feedback"}`,
+  )
+
+  expect(messages).toMatchObject([{ text: '/comments' }])
+})
+
+test('caps the skill descriptions sent to the naming model', async () => {
+  const provider = scriptedProvider([() => Stream.make(answer('Bulk work'), responseEnded())])
+
+  const skills = Array.from({ length: 40 }, (_, index) => ({
+    name: `bulk-${String(index).padStart(2, '0')}`,
+    description: 'b'.repeat(1000),
+  }))
+
+  await Effect.runPromise(namingWith(provider)({ ...request, skills: Effect.succeed(skills) }))
+
+  const { systemPrompt } = provider.requestAt(0)
+
+  expect(systemPrompt).toContain('{"name":"bulk-00","description":')
+  expect(systemPrompt).not.toContain('{"name":"bulk-39","description":')
+})
+
+test('stops a stalled skill lookup at the naming deadline', async () => {
+  const provider = scriptedProvider([])
+
+  const name = await Effect.gen(function* () {
+    const reading = yield* Deferred.make<void>()
+    const skills = Effect.andThen(Deferred.succeed(reading, undefined), Effect.never)
+    const suggestion = yield* namingWith(provider)({ ...request, skills }).pipe(Effect.forkScoped)
+
+    yield* Deferred.await(reading)
+
+    yield* TestClock.adjust('15 seconds')
+
+    return yield* Fiber.join(suggestion)
+  }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise)
+
+  expect(name).toBeNull()
+  expect(provider.requests).toHaveLength(0)
+})
+
 test.each([
   ['branch', 'feat/add-search', 'feat/add-search'],
   ['branch', 'topic/repair-login', null],

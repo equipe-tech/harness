@@ -63,6 +63,7 @@ import { serveWorkspace } from './server.ts'
 import { serviceStatus } from './service-manager.ts'
 import { awaitServiceStop } from './service-stop.ts'
 import { sideChatsLayer } from './side-chats.ts'
+import { listSkills } from './skills.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
@@ -195,6 +196,7 @@ const serve = Effect.fnUntraced(function* (
   mode: LaunchMode,
   key: Uint8Array,
 ) {
+  const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
@@ -240,7 +242,9 @@ const serve = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => null),
     )
 
-  const titleOnHandoff = automaticThreadTitle(threads.organization, suggest)
+  const titleOnHandoff = automaticThreadTitle(threads.organization, suggest, (cwd) =>
+    listSkills(fs, cwd, homedir()),
+  )
 
   const reclaim = yield* Layer.build(
     worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
