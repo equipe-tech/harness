@@ -51,3 +51,7 @@ Every user-started run of a coordinator now receives the coordination tools, whi
 - [Access check](../../../packages/agent-loop/src/coordination-append.ts)
 - [Thread rules](../../../apps/server/src/thread-rules.ts)
 - [Rules in Settings](../../../apps/web/src/settings/components/ThreadRulesSection.ts)
+
+## Notes
+
+- 2026-12-27: [ADR-0129](0129-wake-the-sender-of-a-thread-request.md) also gives the coordination tools to a run that background work or an outcome woke, if all that work belongs to runs that had them. A run that continues another run has the authority of that run. Runs that the user did not start with a message can send at most 32 requests after the user last wrote or answered a question. Request chains stay refused.

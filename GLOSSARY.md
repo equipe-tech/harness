@@ -204,7 +204,7 @@ _Avoid_: Widget, artifact
 A figure made of HTML that runs isolated from the app.
 
 **Thread status**:
-The thread's current state projected from its history, live run owner, background waits, and read sequence. The states are running, waiting, failed, done, and idle. A thread with a background wait is running, and waiting means a pending question.
+The thread's current state projected from its history, live run owner, background waits, open thread requests, and read sequence. The states are running, waiting, failed, done, and idle. A thread that a background wait or the outcome of a thread request will wake is running. Waiting means a pending question.
 
 **Background wait**:
 Something that will continue a coordinator after its run ended: a background command with completion `resume`, or a watch.
@@ -347,7 +347,11 @@ An agent that delegates tasks to workers, answers their questions, and continues
 _Avoid_: Orchestrator, parent, lead
 
 **Thread request**:
-Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. It does not transfer control of either thread.
+Work one coordinator asks another coordinator in the same project to do. The request identifies one input and at most one outcome. It stays open while a background wait of its work will continue the recipient. The sender ends its turn, and the outcome wakes it unless the request turned `notify` off. The request does not transfer control of either thread.
+
+**Coordination authority**:
+Whether a run may send thread requests and organize threads. A run has it if the user started it with a message, or if all the work that woke it belongs to runs that had it. A run that continues another run has the authority of that run.
+_Avoid_: Grant, permission
 
 **Thread group**:
 A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.
