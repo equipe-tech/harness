@@ -38,18 +38,23 @@ const registrationIdentity = Effect.fnUntraced(function* (
   real: string,
   admin: string,
 ) {
+  let createdAt = 0
+
   const identifiers = yield* Effect.forEach([real, admin], (path) =>
     Effect.gen(function* () {
       const info = yield* fs.lstat(path)
       const inode = yield* Effect.fromOption(info.ino)
+      const birthtime = Option.getOrNull(info.birthtime)
 
       yield* ensureSafe(info.type === 'Directory')
 
-      return [String(info.dev), String(inode), Option.getOrNull(info.birthtime)]
+      createdAt = Math.max(createdAt, birthtime?.getTime() ?? Infinity)
+
+      return [String(info.dev), String(inode), birthtime]
     }),
   )
 
-  return jsonDigest(identifiers)
+  return { identity: jsonDigest(identifiers), createdAt }
 })
 
 export const archivedCheckout = Effect.fnUntraced(
@@ -64,7 +69,7 @@ export const archivedCheckout = Effect.fnUntraced(
     const real = yield* fs.realPath(cwd)
     const admin = yield* checkRepository(fs, project, real)
 
-    return yield* registrationIdentity(fs, real, admin)
+    return (yield* registrationIdentity(fs, real, admin)).identity
   },
   Effect.orElseSucceed(() => null),
 )
@@ -241,11 +246,19 @@ export const inspectStorage = Effect.fnUntraced(function* (
   const admin = yield* checkRepository(context.fs, project, real)
   const archived = yield* registrationIdentity(context.fs, real, admin)
 
-  yield* ensureSafe(users.every((user) => user.archivedCheckout === archived))
+  yield* ensureSafe(
+    users.every(({ archivedCheckout: observed, archivedAt }) =>
+      observed === null
+        ? archivedAt !== null && archived.createdAt < archivedAt
+        : observed === archived.identity,
+    ),
+  )
 
   const checkout = yield* storageCheckout(context.fs, target, real, policy.snapshotChanges)
 
-  yield* ensureSafe((yield* registrationIdentity(context.fs, real, admin)) === archived)
+  yield* ensureSafe(
+    (yield* registrationIdentity(context.fs, real, admin)).identity === archived.identity,
+  )
 
   const { identity, inspection, changes } = checkout
 

@@ -117,6 +117,9 @@ _Avoid_: Worker reply, which is the message that returns to the coordinator
 **Automatic branch**:
 A branch Harness names and creates for a new worktree when the user does not choose a name. The catalog records its owner and initial commit.
 
+**Retired branch**:
+A local branch that Harness replaced with a private ref because a pull request or the default branch has its commits. Unarchive can restore it.
+
 **Environment**:
 The place where a thread works and its state there: the checkout, its changes, and its pull requests.
 _Avoid_: Sandbox, workspace
@@ -162,7 +165,7 @@ The permanent removal of a coordinator, its workers, their histories, and the wo
 _Avoid_: Archive, purge
 
 **Worktree reclaim**:
-The removal of a worktree after every thread that uses it is archived. Unarchive recreates the checkout even when reclaim removed an unused automatic branch.
+The removal of a worktree after every thread that uses it is archived. Unarchive recreates the checkout even when reclaim removed an unused automatic branch or retired a settled one.
 _Avoid_: Worktree cleanup, garbage collection
 
 **Thread**:
