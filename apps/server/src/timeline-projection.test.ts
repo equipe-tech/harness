@@ -139,6 +139,38 @@ test('an unread notice stays in the timeline after the runs around it are sealed
   expect(notices(14)[0]).not.toHaveProperty('queued')
 })
 
+test('waiting input and notices stay in the order in which they arrived', () => {
+  const lead = ThreadId.make('lead')
+
+  const notice = (id: string) =>
+    ({ _tag: 'ThreadNoticeQueued', notice: NoticeId.make(id), source: lead, text: id }) as const
+
+  const saved: ReadonlyArray<ThreadEventData> = [
+    ...turn(firstRun, 'First'),
+    notice('hold'),
+    {
+      _tag: 'InputQueued',
+      inputId: InputId.make('check'),
+      text: 'Check it.',
+      origin: { thread: lead, request: InputId.make('check'), kind: 'Request' },
+      delivery: 'FollowUp',
+      attachments: [],
+      mentions: [],
+    },
+    notice('release'),
+  ]
+
+  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
+    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
+  )
+
+  expect(makeTimelineProjection()(history).timeline.slice(-3)).toMatchObject([
+    { _tag: 'ThreadNotice', notice: 'hold', queued: true },
+    { _tag: 'Message', role: 'Agent', text: 'Check it.', queued: true },
+    { _tag: 'ThreadNotice', notice: 'release', queued: true },
+  ])
+})
+
 test('a request names what its recipient waits for only while that wait lasts', () => {
   const request = InputId.make('check')
   const target = ThreadId.make('client')

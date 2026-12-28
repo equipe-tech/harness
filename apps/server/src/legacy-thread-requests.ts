@@ -30,7 +30,7 @@ const withoutNotice = (entry: TimelineEntry): TimelineEntry => {
     _tag: 'Message',
     sequence,
     role: 'Assistant',
-    text: `Notice from thread ${JSON.stringify(source)}, not user input${queued ? ', queued' : ''}: ${quotedText(text)}`,
+    text: `Notice from thread ${JSON.stringify(source)}, not user input${queued ? ', queued' : ''}:\n\n\`\`\`text\n${quotedText(text)}\n\`\`\``,
     sentAt,
   }
 }
@@ -110,21 +110,28 @@ const translation = (
 })
 
 const beforeRequests = translation(
-  (entry) => legacyEntry(withoutNotice(entry)),
+  legacyEntry,
   (event) =>
-    noticeEvents.has(event._tag) ||
-    requestEvents.has(event._tag) ||
-    (event._tag === 'InputQueued' && event.origin !== undefined),
+    requestEvents.has(event._tag) || (event._tag === 'InputQueued' && event.origin !== undefined),
 )
 
 const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
 
+const beforeBoth: Translation = {
+  detail: (thread) => beforeRequests.detail(beforeNotices.detail(thread)),
+  frame: (frame) => beforeRequests.frame(beforeNotices.frame(frame)),
+  shows: (output) => beforeRequests.shows(output) && beforeNotices.shows(output),
+}
+
 export const olderClient = (
   headers: Readonly<Record<string, string | undefined>>,
 ): Translation | undefined => {
-  if (headers[threadRequestsHeader] !== '1') {
-    return beforeRequests
+  const requests = headers[threadRequestsHeader] === '1'
+  const notices = headers[threadNoticesHeader] === '1'
+
+  if (requests) {
+    return notices ? undefined : beforeNotices
   }
 
-  return headers[threadNoticesHeader] === '1' ? undefined : beforeNotices
+  return notices ? beforeRequests : beforeBoth
 }

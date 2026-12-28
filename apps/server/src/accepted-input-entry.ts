@@ -67,5 +67,7 @@ export const queuedEntries = (
       : [],
   )
 
-  return [...messages, ...Array.from(notices.values(), noticeEntry)]
+  return [...messages, ...Array.from(notices.values(), noticeEntry)].toSorted(
+    (left, right) => left.sequence - right.sequence,
+  )
 }
