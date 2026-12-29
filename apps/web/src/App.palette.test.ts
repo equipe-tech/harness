@@ -281,3 +281,14 @@ test('Stop run stops the side chat that has the focus and leaves its parent runn
 
   expect(Object.keys(model.stops)).toEqual(['side'])
 })
+
+test('offers no archive once the list shows a run that the open conversation has not received', () => {
+  const { model } = story()
+    .loaded('workspace', {
+      threads: [{ ...open, status: 'Running', lastActivityAt: 90 }, ...others],
+      preview: false,
+    })
+    .send(AppMessage.PickedPaletteEntry({ key: 'command:Archive thread:open' }))
+
+  expect(model.palette).not.toBeNull()
+})

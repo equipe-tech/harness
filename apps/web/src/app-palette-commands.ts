@@ -105,8 +105,8 @@ const threadAction = (
     applies(context) ? AppMessage.PickedThreadAction({ id: context.thread.id, action }) : undefined,
   )
 
-const archiveStatus = ({ thread, detail, model }: ThreadContext) =>
-  archiveState(detail ?? thread, model.archives[thread.id], thread)
+const archiveStatus = ({ thread, model }: ThreadContext) =>
+  archiveState(thread, model.archives[thread.id])
 
 const pinnable = (context: ThreadContext, pinned: boolean) =>
   !archiveStatus(context).archived && (context.thread.pinnedAt !== undefined) === pinned
