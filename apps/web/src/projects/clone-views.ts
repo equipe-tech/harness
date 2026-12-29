@@ -207,7 +207,7 @@ export const repositoryRows = <M>(
 
   return OptionWindow(h, {
     key: filter,
-    props: { count, active, optionSize: 40 },
+    props: { count, active, reveal: active, optionSize: 40 },
     onEmit: { NearEnd: events.more },
     view: ({ list, plan }) =>
       list(

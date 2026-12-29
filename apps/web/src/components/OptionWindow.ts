@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html'
 const OptionWindowProps = Schema.Struct({
   count: Schema.Natural,
   active: Schema.Int,
+  reveal: Schema.Int,
   optionSize: Schema.Natural,
   headings: Schema.optionalKey(Schema.Array(Schema.Natural)),
   headingSize: Schema.optionalKey(Schema.Natural),
@@ -30,9 +31,10 @@ const layout = Function.memoize(
 
 const TrackOptions = Mount.makeStream(
   'TrackOptions',
-  { args: { active: Schema.Int, first: Schema.Int } },
+  { args: { active: Schema.Int, first: Schema.Int, reveal: Schema.Int } },
   (list: HTMLElement, initial, changes) => {
     const reveal = changes.pipe(
+      Stream.changesWith((previous, next) => previous.reveal === next.reveal),
       Stream.drop(initial.active > initial.first ? 0 : 1),
       Stream.tap(({ active, first }) =>
         Effect.sync(() => {
@@ -87,13 +89,13 @@ export const OptionWindow = Html.component({
       : next
   },
   parts: (p, model) => {
-    const { active, headings } = p.props
+    const { active, headings, reveal } = p.props
     const first = headings?.[0] === 0 ? 1 : 0
     const focused = active < 0 ? null : { index: active, key: null }
     const plan = Virtualizer.plan({ ...model, focused }, layout(p.props))
 
     return {
-      list: p.part('div', (element) => element.onMount(TrackOptions({ active, first }))),
+      list: p.part('div', (element) => element.onMount(TrackOptions({ active, first, reveal }))),
       plan,
     }
   },

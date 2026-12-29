@@ -144,7 +144,10 @@ type Update = Parameters<typeof closedPalette>[0]
 const closedPalette = AppDef.update('ClosedPalette', ($) => $.evolve({ palette: null }))
 
 const editedQuery = ($: Update, query: string) =>
-  $.evolve({ palette: (palette) => palette && { ...palette, query, active: null } })
+  $.evolve({
+    palette: (palette) =>
+      palette && { ...palette, query, active: null, reveal: palette.reveal + 1 },
+  })
 
 const openPalette = ($: Update) => {
   const { model, queries } = $
@@ -161,6 +164,7 @@ const openPalette = ($: Update) => {
     palette: {
       query: '',
       active: null,
+      reveal: 0,
       recent: lastActiveFirst([...live, ...setAside]).map(({ id }) => id),
       opening,
       location: null,
@@ -228,7 +232,9 @@ export const paletteUpdates = {
     const at = current === undefined ? -1 : entries.indexOf(current)
     const active = entries[ListNavigation.step(at, entries.length - 1, step)]?.key ?? null
 
-    return $.evolve({ palette: (palette) => palette && { ...palette, active } })
+    return $.evolve({
+      palette: (palette) => palette && { ...palette, active, reveal: palette.reveal + 1 },
+    })
   }),
   PointedPaletteEntry: AppDef.update('PointedPaletteEntry', ($, { key }) =>
     $.evolve({ palette: (palette) => palette && { ...palette, active: key } }),
@@ -273,6 +279,7 @@ export const appPalette = (h: H, scope: PaletteScope) => {
       {
         query: palette.query,
         active: palette.active,
+        reveal: palette.reveal,
         groups: paletteGroups(scope, palette),
         now: sidebarNow,
         badges: pullRequestBadges,

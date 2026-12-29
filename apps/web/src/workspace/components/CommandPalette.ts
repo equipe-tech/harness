@@ -25,6 +25,7 @@ type Badges = Readonly<Record<string, PullRequestBadge>>
 type PaletteView<M> = {
   readonly query: string
   readonly active: string | null
+  readonly reveal: number
   readonly groups: ReadonlyArray<PaletteGroup<M>>
   readonly now: number | null
   readonly badges: Badges
@@ -170,7 +171,7 @@ const groupEntries = <M>(
 
 const paletteList = <M>(
   h: Html.H<M>,
-  { query, groups, now, badges }: PaletteView<M>,
+  { query, reveal, groups, now, badges }: PaletteView<M>,
   active: number,
   count: number,
   actions: PaletteActions<M>,
@@ -184,6 +185,7 @@ const paletteList = <M>(
     props: {
       count: count + groups.length,
       active: active + above,
+      reveal,
       optionSize: entryHeight,
       headings,
       headingSize: headingHeight,

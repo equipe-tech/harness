@@ -11,6 +11,9 @@ const field = "document.querySelector('.palette-input')"
 const rows = "document.querySelectorAll('.palette [role=option]')"
 const highlighted = "document.querySelector('.palette [aria-selected=true]')"
 
+const twoFrames =
+  'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
+
 const openPalette = async (width = 1200, threads = 3) => {
   const page = await openPage({
     width,
@@ -91,9 +94,7 @@ test.each([
 
   await until(`${field} === null && ${focused}`)
 
-  await page.evaluate(
-    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
-  )
+  await page.evaluate(twoFrames)
 
   expect(await page.evaluate(focused)).toBe(true)
 })
@@ -124,4 +125,50 @@ test('rename reaches its field on a narrow window that the environment panel cov
   await page.press('Enter')
 
   await until(`document.activeElement.ariaLabel === 'Rename Task 0'`)
+})
+
+const list = "document.querySelector('.palette-list')"
+
+test('the pointer highlights a partly visible row without scrolling the list', async () => {
+  const { until, page, type } = await openPalette(1200, 100)
+
+  await type('task')
+
+  await until(`${rows}[0]?.ariaSetSize === '100'`)
+
+  await page.evaluate(`${list}.scrollTop = 1000`)
+
+  await until(`[...${rows}].some((row) => row.ariaPosInSet === '30')`)
+
+  const [x = 0, y = 0] = String(
+    await page.evaluate(
+      `(({ left, top }) => left + 40 + ' ' + (top + 4))(${list}.getBoundingClientRect())`,
+    ),
+  )
+    .split(' ')
+    .map(Number)
+
+  await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+
+  await until(`Number(${highlighted}?.ariaPosInSet) > 20`)
+
+  await page.evaluate(twoFrames)
+
+  expect(await page.evaluate(`${list}.scrollTop`)).toBe(1000)
+})
+
+test('an edit that keeps the same matches shows the first one again', async () => {
+  const { until, page, type } = await openPalette(1200, 100)
+
+  await type('task')
+
+  await until(`${rows}[0]?.ariaSetSize === '100'`)
+
+  await page.evaluate(`${list}.scrollTop = 1000`)
+
+  await page.evaluate(twoFrames)
+
+  await type(' ')
+
+  await until(`${field}.value === 'task ' && ${list}.scrollTop === 0`)
 })
