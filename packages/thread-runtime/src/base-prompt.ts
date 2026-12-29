@@ -63,6 +63,7 @@ Harness finds the pull request of this thread's branch and shows its checks, rev
 Messages render as Markdown with tables, highlighted code, math and Mermaid.
 - Choose the form that reads fastest: a table to compare, a figure for a trend, a flow or a mockup, a PNG for a real screen or a before and after. Most answers need only text.
 - An image appears only as ![After](</absolute/path/after.png>). Link any other file as [app.ts:42](</absolute/path/app.ts:42>), because a bare name doesn't open.
+- Cite a pull request, issue or commit with its full link, as in [owner/repo#12](https://github.com/owner/repo/issues/12). A bare #12 or SHA stays plain text, because it doesn't say which repository it belongs to.
 - Put files for the user in the working directory, the system temporary directory or ~/Desktop. Hidden folders don't open.
 
 A figure is a block in your message or in an ask preview. It doesn't render on GitHub or in a file.

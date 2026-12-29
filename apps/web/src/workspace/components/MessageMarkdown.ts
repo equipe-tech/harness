@@ -7,7 +7,7 @@ import type { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 
 import { assistantMarkdown, parseStreamingMarkdown, plainMarkdown } from '../assistant-markdown.ts'
-import { isGitHubUrl } from '../github-links.ts'
+import { isGitHubUrl, needsRemote } from '../github-links.ts'
 import { plainText } from '../markdown-text.ts'
 import { messageFileTarget } from '../message-file-target.ts'
 import { linkReference } from '../message-links.ts'
@@ -40,17 +40,34 @@ const origins: Record<
     readonly files: 'Inline' | 'Deferred' | 'Preview' | 'Text'
     readonly threads: boolean
     readonly pages: boolean
+    readonly bareReferences: boolean
   }
 > = {
-  Thread: { files: 'Inline', threads: true, pages: true },
-  HiddenPreview: { files: 'Deferred', threads: true, pages: true },
-  Worker: { files: 'Inline', threads: true, pages: false },
-  Agent: { files: 'Preview', threads: true, pages: false },
-  UnlistedAgent: { files: 'Text', threads: true, pages: false },
-  GitHub: { files: 'Text', threads: false, pages: false },
+  Thread: { files: 'Inline', threads: true, pages: true, bareReferences: false },
+  HiddenPreview: { files: 'Deferred', threads: true, pages: true, bareReferences: false },
+  Worker: { files: 'Inline', threads: true, pages: false, bareReferences: false },
+  Agent: { files: 'Preview', threads: true, pages: false, bareReferences: false },
+  UnlistedAgent: { files: 'Text', threads: true, pages: false, bareReferences: false },
+  GitHub: { files: 'Text', threads: false, pages: false, bareReferences: true },
 }
 
 const isWebUrl = (url: string) => /^https?:$/u.test(URL.parse(url)?.protocol ?? '')
+
+const staysText = (link: Markdown.Link, origin: Origin) => {
+  const reference = linkReference(link)
+
+  return reference !== undefined && needsRemote(reference) && !origins[origin].bareReferences
+}
+
+const gitHubSource = (link: Markdown.Link) => {
+  const reference = linkReference(link)
+
+  if (reference !== undefined) {
+    return { _tag: 'Reference' as const, reference }
+  }
+
+  return isGitHubUrl(link.url) ? { _tag: 'Url' as const, url: link.url } : undefined
+}
 
 const linkView = <M>(
   thread: ThreadId,
@@ -62,25 +79,16 @@ const linkView = <M>(
 
   return (h, link, content) => {
     const key = `${scope}-link-${occurrence++}`
-    const reference = linkReference(link)
+
+    if (staysText(link, origin)) {
+      return h.span.children(content)
+    }
 
     const title = Option.getOrUndefined(link.title)
+    const source = gitHubSource(link)
 
-    if (reference !== undefined || isGitHubUrl(link.url)) {
-      return gitHubLink(
-        h,
-        key,
-        {
-          thread,
-          title,
-          text: plainText(link.content),
-          source:
-            reference === undefined
-              ? { _tag: 'Url', url: link.url }
-              : { _tag: 'Reference', reference },
-        },
-        content,
-      )
+    if (source !== undefined) {
+      return gitHubLink(h, key, { thread, title, text: plainText(link.content), source }, content)
     }
 
     const linked = origins[origin].threads ? threadLinkTarget(link.url) : undefined

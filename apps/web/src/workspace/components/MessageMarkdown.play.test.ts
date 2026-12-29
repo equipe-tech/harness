@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Layer, Schema } from 'effect'
-import { FetchHttpClient } from 'effect/http'
+import { FetchHttpClient, HttpClient } from 'effect/http'
 import { Html } from 'effect/ui/html'
-import { HtmlPlay } from 'effect/ui/html/testing'
+import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, Scene, TestHost } from 'effect/ui/testing'
 
 import { MessageFileLink } from './MessageFileLink.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
+import type { Origin } from './MessageMarkdown.ts'
 
 const thread = ThreadId.make('chart')
 
@@ -132,4 +133,58 @@ test('preserves literal examples and switches only a saved Mermaid fence to a di
 
     yield* saved.expect(Locator.className('message-file-link')).toBeAbsent()
   }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+const referenceCount = (text: string, origin: Origin) => {
+  const Body = Html.component({
+    name: 'Body',
+    props: Schema.Struct({}),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => messageMarkdown(h, thread, '2', text, 0, origin),
+  })
+
+  const view = Body.view({}, {}, undefined, undefined, undefined, undefined, { lazy: undefined })
+
+  return Scene.children(view).length
+}
+
+test.each<[string, Origin, number]>([
+  ['#790 - CSS app-region', 'Thread', 0],
+  ['Built on a1b2c3d', 'Worker', 0],
+  ['#790 - CSS app-region', 'GitHub', 1],
+  ['acme/tool#790 and acme/tool@a1b2c3d', 'Thread', 2],
+  ['[#790](https://github.com/acme/tool/issues/790)', 'Thread', 1],
+])('links "%s" from %s as %i GitHub references', (text, origin, count) => {
+  expect(referenceCount(text, origin)).toBe(count)
+})
+
+test('shows a bare reference as written and keeps the destination of an authored link', async () => {
+  const url = 'https://github.com/acme/tool/pull/790'
+  const text = `#790 - CSS app-region\n\n## [#790](${url})`
+  const paragraph = Locator.tag('p')
+  const link = HtmlLocator.role('link')
+
+  const offline = Layer.merge(
+    TestHost.layer(),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.never),
+    ),
+  )
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Reply, { text, scope: '2' })
+
+    yield* play.expect(paragraph).toHaveText('#790 - CSS app-region')
+
+    yield* play.expect(Locator.inside(paragraph, link)).toBeAbsent()
+
+    yield* play.expect(link).toHaveCount(1)
+
+    yield* play.expect(link).toHaveAttribute('href', url)
+  }).pipe(Effect.scoped, Effect.provide(offline), Effect.runPromise)
 })
