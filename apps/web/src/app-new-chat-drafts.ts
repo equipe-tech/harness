@@ -8,6 +8,7 @@ import type { AppModel } from './app-state.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { groupDraftKey } from './workspace/new-chat-draft.ts'
 import { discardGroupDraft, saveNewChatDraft } from './workspace/saved-drafts.ts'
+import { GlideComposer } from './workspace/send-glide.ts'
 import { submittedMessage } from './workspace/thread-draft.ts'
 
 const writeNewChat = (draft: AppModel['newChatDraft'], revision: number, key?: string) => {
@@ -73,7 +74,7 @@ const changedNewChatDraft = AppDef.update('ChangedNewChatDraft', ($, { draft, st
   })
 })
 
-const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request }) => {
+const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request, starting }) => {
   const { chatProject, chatGroup, groupDrafts } = $.model
 
   if (
@@ -100,8 +101,10 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
     composing: true,
     inboxOpen: false,
     creating: inputId,
+    starting: starting ?? null,
     groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
   }).run(
+    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
     writeNewChat(draft, revision, key),
     CreateThread.make(request).pipe(
       Command.match({
@@ -113,7 +116,7 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
 })
 
 const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
-  const { inputId, request, start } = event
+  const { inputId, request, start, starting } = event
   const { chatStart, chatGroup, newChatDraft, newChatRevision } = $.model
 
   if (staleStart(start, chatStart)) {
@@ -127,10 +130,14 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
       composing: true,
       inboxOpen: false,
       creating: inputId,
+      starting: starting ?? null,
       newChatDraft: null,
       newChatRevision: revision,
       newChatSave: newChatDraft ? 'Saving' : 'Saved',
-    }).run(...(newChatDraft ? [writeNewChat(null, revision)] : []))
+    }).run(
+      ...(starting ? [GlideComposer.make({ input: inputId })] : []),
+      ...(newChatDraft ? [writeNewChat(null, revision)] : []),
+    )
   }
 
   return submittedGroupChat($, event)

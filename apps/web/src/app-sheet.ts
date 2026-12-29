@@ -26,7 +26,7 @@ import { glassEnabled } from './settings/window-appearance.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
-import { pendingContext } from './workspace/components/ComposerContext.ts'
+import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
@@ -35,6 +35,7 @@ import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
+import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -202,6 +203,23 @@ const turnRail = (h: H, data: DisplayedThread, display: Preferences['workDisplay
   hasMultipleTurns(data.timeline) &&
   h.lazy(turnNavigator, data.timeline, data.id, display)
 
+const openingView = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  { selected, starting }: AppModel,
+  pending: ReturnType<typeof shownPending>,
+  summary: ThreadSummary | undefined,
+) =>
+  pending !== undefined &&
+  starting?.request.inputId === pending.inputId &&
+  !AsyncResult.isFailure(thread)
+    ? startingChatView(h, pending.text, starting)
+    : [
+        workspaceNotice(h, workspace, thread, selected, pending?.text),
+        summary && disabledComposer(h, summary),
+      ]
+
 export const chatView = (
   h: H,
   workspace: WorkspaceResult,
@@ -216,16 +234,15 @@ export const chatView = (
   const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
-    return [
-      workspaceNotice(h, workspace, thread, state.selected, pending?.text),
-      pendingContext(h, summary),
-    ]
+    return openingView(h, workspace, thread, state, pending, summary)
   }
 
   if (data.starting) {
+    const branch = startupBranch(data, state.starting)
+
     return [
       threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
-      pendingContext(h, data),
+      disabledComposer(h, { ...data, ...(branch !== undefined && { branch }) }),
     ]
   }
 
@@ -289,7 +306,10 @@ const homeSheet = (
 ) => {
   const { background } = state.preferences
   const image = state.backgroundImage
-  const home = h.main.class('sheet sheet-home')
+
+  const home = h.main
+    .class('sheet sheet-home')
+    .attr('data-sent', sendingInput(state.starting, state.creating))
 
   return (
     image === null ? home : home.attr('data-backdrop', '').onMount(paintBackdrop(background, image))
@@ -341,10 +361,13 @@ export const usesGlass = ({ preferences, systemDark }: AppModel) =>
 
 const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
 
-const parentSheet = (h: H, { workerPanel }: AppModel) =>
-  workerPanel.composer === 'Side'
-    ? h.main.class('sheet').on('focusin', parentFocused).on('pointerdown', parentFocused)
-    : h.main.class('sheet')
+const parentSheet = (h: H, { workerPanel, starting, selected }: AppModel) => {
+  const main = h.main.class('sheet').attr('data-sent', openedInput(starting, selected))
+
+  return workerPanel.composer === 'Side'
+    ? main.on('focusin', parentFocused).on('pointerdown', parentFocused)
+    : main
+}
 
 export const chatDrop = (
   { draggingFiles }: AppModel,

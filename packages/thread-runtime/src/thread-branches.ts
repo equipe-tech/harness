@@ -63,10 +63,25 @@ export const storedThreadBranches = (sql: SqlClient.SqlClient) => {
     `,
   })
 
+  const pullRequestHeads = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ branch: Schema.NonEmptyString, head: Schema.NonEmptyString }),
+    execute: (path) => sql`
+      SELECT DISTINCT l.branch, json_extract(o.snapshot, '$.head') AS head
+      FROM threads t
+      JOIN thread_pull_requests l ON l.thread_id = t.id
+      JOIN pull_request_observations o
+        ON o.owner = l.owner AND o.name = l.name AND o.number = l.number
+      WHERE t.cwd = ${path} AND l.source = 'Branch' AND l.dismissed = 0
+        AND l.branch <> ''
+    `,
+  })
+
   return {
     record,
     branches: {
       find: (path: string) => find(path).pipe(Effect.mapError(onFindError)),
+      pullRequestHeads: (path: string) => pullRequestHeads(path).pipe(Effect.mapError(onFindError)),
       rename: (path: string, token: string, branch: string) =>
         rename({ path, token, branch }).pipe(Effect.asVoid, Effect.mapError(onUpdateError)),
       forget: (path: string) =>

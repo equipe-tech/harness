@@ -61,6 +61,7 @@ import { RunUsage, ThreadMeters } from './thread-meters.ts'
 import { organizationRpcs } from './thread-organization.ts'
 import { placementRpc } from './thread-placement.ts'
 import { ThreadSettingsError, UpdateThreadSettings } from './thread-settings.ts'
+import { StartupProgress } from './thread-startup.ts'
 import { TimelineEntry, ToolKind } from './thread-timeline.ts'
 import { TimelinePatch } from './timeline-patch.ts'
 import { UsageReport, UsageRequest } from './usage-report.ts'
@@ -95,6 +96,7 @@ export const ThreadDetail = Schema.Struct({
       request: CreateThread,
       revision: Schema.Natural,
       failure: Schema.optionalKey(WorkspaceError.fields.reason),
+      progress: Schema.optionalKey(StartupProgress),
     }),
   ),
   timeline: Schema.Array(TimelineEntry),

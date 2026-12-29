@@ -32,17 +32,18 @@ const alignments: Record<Markdown.Alignment, string | undefined> = {
 
 type Views<M> = Markdown.Views<M, HttpClient.HttpClient>
 
-type Origin = 'Thread' | 'Worker' | 'Agent' | 'UnlistedAgent' | 'GitHub'
+export type Origin = 'Thread' | 'HiddenPreview' | 'Worker' | 'Agent' | 'UnlistedAgent' | 'GitHub'
 
 const origins: Record<
   Origin,
   {
-    readonly files: 'Inline' | 'Preview' | 'Text'
+    readonly files: 'Inline' | 'Deferred' | 'Preview' | 'Text'
     readonly threads: boolean
     readonly pages: boolean
   }
 > = {
   Thread: { files: 'Inline', threads: true, pages: true },
+  HiddenPreview: { files: 'Deferred', threads: true, pages: true },
   Worker: { files: 'Inline', threads: true, pages: false },
   Agent: { files: 'Preview', threads: true, pages: false },
   UnlistedAgent: { files: 'Text', threads: true, pages: false },
@@ -111,7 +112,7 @@ const imageView = <M>(
   pick: PickThread<M> | undefined,
 ): Views<M>['Image'] => {
   const { files, threads } = origins[origin]
-  const inline = files === 'Inline' && !streaming
+  const inline = (files === 'Inline' || files === 'Deferred') && !streaming
   let occurrence = 0
 
   return (h, { url, alt, title }) => {
@@ -136,6 +137,7 @@ const imageView = <M>(
             thread,
             ...target,
             image: inline && /\.(?:a?png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(target.path),
+            deferred: files === 'Deferred',
             alt: label,
             title: Option.getOrUndefined(title),
           },

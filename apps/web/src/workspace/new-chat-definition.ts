@@ -10,10 +10,15 @@ import { ModelPreferences } from '../settings/model-preferences.ts'
 import { NewChatDraft } from './new-chat-draft.ts'
 import { newChatQueries } from './new-chat-queries.ts'
 import { chosenProject, NewChatMessage, NewChatModel } from './new-chat-state.ts'
+import { StartingChat } from './starting-chat.ts'
 import { PendingMessage } from './thread-draft.ts'
 
 export const NewChatEvents = UiSchema.TaggedEnum({
-  Submitted: { inputId: InputId, request: Schema.optionalKey(CreateThread) },
+  Submitted: {
+    inputId: InputId,
+    request: Schema.optionalKey(CreateThread),
+    starting: StartingChat,
+  },
   FailedSubmission: { inputId: InputId },
   ChangedDraft: { draft: Schema.NullOr(NewChatDraft) },
   Created: { id: ThreadId, pending: PendingMessage },

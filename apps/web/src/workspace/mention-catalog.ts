@@ -304,5 +304,5 @@ export const mentionedGroup = (scope: MentionScope, id: string) => {
     : undefined
 }
 
-export const groupIcon = (scope: MentionScope | undefined, id: string) =>
-  scope && mentionCatalog(scope).groups.get(id)?.group.icon
+export const savedGroup = (scope: MentionScope | undefined, id: string) =>
+  scope && mentionCatalog(scope).groups.get(id)?.group

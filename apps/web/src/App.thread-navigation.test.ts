@@ -13,7 +13,6 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { PromptFolds } from './workspace/components/UserMessage.ts'
@@ -126,7 +125,6 @@ test('opens the linked recipient in the app and keeps request status independent
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expect(secondHeading)
     .toExist()
 })
@@ -194,7 +192,6 @@ test('opens a thread that a reply links and leaves an unlisted one as plain text
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expect(secondHeading)
     .toExist()
 })
@@ -305,7 +302,6 @@ test('steps to the next and previous sidebar thread with Alt and the arrow keys 
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(secondHeading)
     .toExist()

@@ -1,10 +1,11 @@
-import { GroupThreads, ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
+import { GroupLook, groupLook, GroupThreads, ThreadGroup } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { PlacementSide, PlaceThreads, ThreadPositions } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Schema, Struct } from 'effect'
+import { Equal, Schema, Struct } from 'effect'
 
+import { GlyphCategory, GroupColor, GroupGlyph } from './group-looks.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 
 export const currentGroup = (
@@ -49,20 +50,32 @@ export const GroupAction = Schema.Literals([
 
 export type GroupAction = typeof GroupAction.Type
 
+const descriptionFields = {
+  name: Schema.String,
+  look: Schema.NullOr(GroupLook),
+  category: GlyphCategory,
+  query: Schema.String,
+}
+
+export const groupDescription = (group?: typeof ThreadGroup.Type) => ({
+  name: group?.name ?? '',
+  look: group ? groupLook(group) : null,
+  category: 'All' as const,
+  query: '',
+})
+
 const GroupEditor = Schema.Union([
   Schema.Struct({ mode: Schema.Literal('Move'), selection: SidebarSelection }),
   Schema.Struct({
     mode: Schema.Literal('Create'),
     selection: SidebarSelection,
-    name: Schema.String,
-    icon: Schema.NullOr(ThreadGroupIcon),
+    ...descriptionFields,
   }),
   Schema.Struct({
     mode: Schema.Literal('Edit'),
     project: Schema.String,
     original: ThreadGroup,
-    name: Schema.String,
-    icon: Schema.NullOr(ThreadGroupIcon),
+    ...descriptionFields,
   }),
   Schema.Struct({
     mode: Schema.Literal('Ungroup'),
@@ -74,7 +87,23 @@ const GroupEditor = Schema.Union([
 
 export type GroupEditor = typeof GroupEditor.Type
 
+export type DescribedGroup = Extract<GroupEditor, { mode: 'Create' | 'Edit' }>
+
+export const describedGroup = (editor: GroupEditor | null): DescribedGroup | null =>
+  editor?.mode === 'Create' || editor?.mode === 'Edit' ? editor : null
+
 const GroupFailure = Schema.Union([WorkspaceError.fields.reason, Schema.Literal('CopyDenied')])
+
+export const groupErrorText = (error: typeof GroupFailure.Type) => {
+  switch (error) {
+    case 'InvalidSettings':
+      return 'Group membership or name changed. Review the threads and try again.'
+    case 'CopyDenied':
+      return 'Could not copy to the clipboard.'
+    default:
+      return 'Could not update this group. Try again.'
+  }
+}
 
 const membershipFields = {
   project: GroupThreads.fields.project,
@@ -106,7 +135,10 @@ export const sidebarGroupMessages = {
   },
   ChoseDestination: { group: ThreadGroup.fields.id },
   EditedGroupTitle: { name: Schema.String },
-  PickedGroupIcon: { icon: Schema.NullOr(ThreadGroupIcon) },
+  PickedGroupGlyph: { glyph: Schema.NullOr(GroupGlyph) },
+  PickedGroupColor: { color: Schema.NullOr(GroupColor) },
+  PickedGlyphCategory: { category: GlyphCategory },
+  SearchedGlyphs: { query: Schema.String },
   SubmittedGroup: {},
   FailedGroupCopy: {},
   ClosedGroupEditor: {},
@@ -169,10 +201,16 @@ export const groupRequest = (edit: GroupEditor): typeof GroupThreads.Type | unde
       }
 
       if (edit.mode === 'Create') {
-        return { ...membershipRequest(edit.selection), action: 'create', name, icon: edit.icon }
+        return {
+          ...membershipRequest(edit.selection),
+          action: 'create',
+          name,
+          ...(edit.look && { look: edit.look }),
+        }
       }
 
-      const { project, original, icon } = edit
+      const { project, original, look } = edit
+      const expectedLook = groupLook(original)
 
       return {
         project,
@@ -180,7 +218,7 @@ export const groupRequest = (edit: GroupEditor): typeof GroupThreads.Type | unde
         group: original.id,
         expectedName: original.name,
         name,
-        ...((original.icon ?? null) !== icon && { icon, expectedIcon: original.icon ?? null }),
+        ...(!Equal.equals(expectedLook, look) && { look, expectedLook }),
       }
     }
   }

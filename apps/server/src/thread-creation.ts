@@ -4,6 +4,7 @@ import { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ToolFailure } from '@harness/agent-loop/tool-registry'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
+import { startupSteps } from '@harness/contracts/thread-startup'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { makeProjectPrompt, personalInstructions } from '@harness/thread-runtime/project-prompt'
@@ -18,6 +19,7 @@ import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option } from 'effect'
 import { agentBaseFetch } from './agent-base.ts'
 import { agentCatalog } from './agent-catalog.ts'
 import { agentStartCheck, refusedStart } from './agent-start.ts'
+import { branchPolicy } from './branch-policy.ts'
 import type { PublishFetch } from './checkout-fetch.ts'
 import { fetchBranchAhead, placeOnBranch } from './existing-branch.ts'
 import {
@@ -104,12 +106,6 @@ export const existingWorktree = (
     return path
   })
 
-const automaticBranchPolicy = [
-  'Harness created the branch for this worktree. Reuse it. Do not create or switch branches unless explicitly asked.',
-  'Once the task is clear, the coordinator must check the current name before committing. If it is provisional (harness/<hash>) or inaccurate, use await tools.rename_branch({name: "fix/login-form"}) in exec with a suitable English type/short-description.',
-  'Workers must not rename branches. If the tool refuses, keep the current branch. Do not bypass the tool with Git.',
-].join(' ')
-
 export const threadCreationLayer = <E>(
   providers: (cwd: string) => Layer.Layer<ModelProvider, E>,
   worktrees: (project: string) => string = worktreeRoot,
@@ -125,6 +121,7 @@ export const threadCreationLayer = <E>(
       const execution = yield* ThreadExecution
       const reclaim = yield* WorktreeReclaim
       const projectPrompt = yield* makeProjectPrompt
+      const { enter } = execution.changes.startup
 
       const nameBranch = suggest && automaticBranchName(catalog, reclaim, execution, fs, suggest)
 
@@ -286,6 +283,10 @@ export const threadCreationLayer = <E>(
               return yield* missingBase(agent !== undefined)
             }
 
+            if (startupSteps(choice).includes('Fetch')) {
+              yield* enter(startId, 'Fetch')
+            }
+
             return yield* agent?.base ?? fetchBase(project, choice)
           }).pipe(Effect.exit)
 
@@ -294,6 +295,8 @@ export const threadCreationLayer = <E>(
           }
 
           const fetched = yield* fetchBranchAhead(project, choice)
+
+          yield* enter(startId, 'Checkout')
 
           const placed = Effect.gen(function* () {
             const personal = yield* personalInstructions(home).pipe(
@@ -319,6 +322,8 @@ export const threadCreationLayer = <E>(
               agent?.allocation,
             )
 
+            yield* enter(startId, 'Agent')
+
             const { mentions, available } = yield* located(cwd)
 
             const { instructions, skills, agents } = yield* Effect.all(
@@ -333,16 +338,9 @@ export const threadCreationLayer = <E>(
               { concurrency: 3 },
             )
 
-            const branchPolicy =
-              automaticBranch !== undefined
-                ? automaticBranchPolicy
-                : cwd !== request.project
-                  ? 'Reuse this worktree and its selected branch. Do not rename, create or switch branches unless explicitly asked.'
-                  : ''
+            const policy = branchPolicy(automaticBranch !== undefined, cwd !== request.project)
 
-            const systemPrompt = [instructions, branchPolicy, skills, agents]
-              .filter(Boolean)
-              .join('\n\n')
+            const systemPrompt = [instructions, policy, skills, agents].filter(Boolean).join('\n\n')
 
             const id = yield* catalog
               .create({
@@ -414,7 +412,11 @@ export const threadCreationLayer = <E>(
           return 'Accepted'
         }
 
+        yield* enter(startId, 'Checkout')
+
         yield* recoverThreadCheckout(id, request, catalog, execution, reclaim)
+
+        yield* enter(startId, 'Agent')
 
         return 'Submit'
       })
