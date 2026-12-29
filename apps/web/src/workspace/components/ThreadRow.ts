@@ -52,6 +52,7 @@ export type ThreadRowState = {
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
   readonly selected: ThreadId | null
+  readonly overlaidSidebar?: boolean
   readonly selection?: SidebarSelection | null
   readonly threadMenu: ThreadMenu | null
   readonly threadRename: InlineRename | null
@@ -378,6 +379,7 @@ const listedRow = <M>(
   hold: string | null | undefined,
   neighbors: NeighborSides | undefined,
   side: SideStatus | undefined,
+  tooltip: string | undefined,
 ) => {
   const described = [
     thread.projectName,
@@ -405,6 +407,7 @@ const listedRow = <M>(
           'data-detail': detail === null ? undefined : '',
           'data-triaged': triaged ? '' : undefined,
           'aria-description': described,
+          title: tooltip,
         })
         .on('click', activateRow(thread, actions, pick))
         .children(
@@ -440,6 +443,12 @@ const rowMenu = ({ id }: ThreadSummary, { threadMenu }: ThreadRowState) =>
 const rowFailure = ({ id }: ThreadSummary, { threadActionFailure }: ThreadRowState) =>
   threadActionFailure?.id === id ? threadActionFailure : null
 
+const rowTooltip = (
+  thread: ThreadSummary,
+  { selected, overlaidSidebar }: ThreadRowState,
+  tree: boolean,
+) => (selected === thread.id || overlaidSidebar ? rowTitle(thread, tree) : undefined)
+
 export const threadRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -473,4 +482,5 @@ export const threadRow = <M>(
         state.lifecycleHold?.(thread.id),
         rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
         state.sideStatuses?.get(thread.id),
+        rowTooltip(thread, state, tree),
       )

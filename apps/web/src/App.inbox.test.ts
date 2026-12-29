@@ -168,6 +168,20 @@ test('names a triaged row by its excerpt but never repeats the status its descri
     .toHaveAttribute('aria-description', 'One, Finished')
 })
 
+const tooltip = (title: string) =>
+  Locator.and(Locator.className('thread-row'), Locator.attr('title', title))
+
+test('gives the full title of a row in a tooltip only where no preview card can open', () => {
+  scene()
+    .expect(tooltip('Current'))
+    .toExist()
+    .expect(tooltip('Release notes'))
+    .toBeAbsent()
+    .given((model) => ({ ...model, overlaidSidebar: true }))
+    .expect(tooltip('Release notes'))
+    .toExist()
+})
+
 test('seeing a question does not clear attention until the live conversation leaves Waiting', () => {
   const story = Story.start(AppNoDeps, { selected: waiting.id })
     .loaded('workspace', workspace)
