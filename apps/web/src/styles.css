@@ -5083,31 +5083,20 @@ textarea:focus-visible {
   flex: none;
   max-width: 100%;
 }
-@container sheet (max-width: 640px) {
-  .composer-context {
-    flex-wrap: wrap;
-    gap: 0;
-  }
-  :is(.sheet, .side-chat):has(> .composer-area > .composer-context) > .timeline {
-    --timeline-cover: var(--space-20);
-  }
-  .composer-place {
-    max-width: 100%;
-  }
-  .composer-run {
-    margin-inline-start: auto;
-  }
+.composer-place > :not(:last-child) {
+  flex-shrink: 0;
 }
-@container sheet (max-width: 480px) {
-  .composer-run {
-    flex: 1 1 100%;
-  }
-  .composer-run .host-context {
-    margin-inline-start: auto;
-  }
-  .composer-place:empty + .composer-run {
-    justify-content: flex-end;
-  }
+.composer-context[data-yielded~='detail'] > .composer-place:not(:empty) + .composer-run {
+  max-width: 70%;
+}
+.composer-context[data-yielded~='host'] .host-context > .truncate,
+.composer-context[data-yielded~='project'] .project-context > .truncate,
+.composer-context[data-yielded~='detail'] :is(.context-detail, .model-usage-percent) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .composer-context :is(.selector, .context-fact, .model-label) {
   height: var(--context-height);

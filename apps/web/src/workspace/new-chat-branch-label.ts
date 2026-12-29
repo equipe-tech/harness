@@ -72,6 +72,11 @@ export const branchLabel = (
   choice: Checkout | undefined,
 ) => {
   const described = describedBranch(checkout, model, choice)
+  const { label, detail } = described
 
-  return { shown: described.label, title: described.label, ...described }
+  return {
+    shown: label,
+    title: detail === undefined ? label : `${label} (${detail})`,
+    ...described,
+  }
 }

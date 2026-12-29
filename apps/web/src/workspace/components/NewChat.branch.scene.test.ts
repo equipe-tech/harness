@@ -8,6 +8,7 @@ import { Locator } from 'effect/ui/testing'
 import { emptyMessage } from '../message-draft.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import { InsetTimeline } from './InsetTimeline.ts'
 import {
   fixtureCheckout,
@@ -33,6 +34,7 @@ const composer = () =>
   HtmlScene.start(NewChatNoDeps, newChatProps)
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', { ...fixtureCheckout, current: 'main', branches: ['main'] })
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(emptyMessage))
     .mounted(ChipEditor, {
       _tag: 'Edited',
@@ -71,9 +73,11 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
 
   acknowledge(view, 'Submitted')
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
 
   acknowledge(view, 'FailedSubmission')
+    .mounted(FitComposerContext)
     .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
@@ -91,9 +95,11 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
 
   acknowledge(view, 'Submitted')
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
 
   acknowledge(view, 'FailedSubmission')
+    .mounted(FitComposerContext)
     .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()
@@ -124,12 +130,14 @@ test('a pending send keeps its message and branch when the project list fails to
   })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', { ...fixtureCheckout, current: branch, branches: [branch] })
+    .mounted(FitComposerContext)
     .mounted(ChipEditor, { _tag: 'Moved', caret: null })
     .keydown(draft, 'Enter')
     .expectExact(CreateThread)
 
   acknowledge(view, 'Submitted')
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .loadFailed('newChat', new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('status', { name: 'Pending user message' }))
     .toHaveText('Hello')

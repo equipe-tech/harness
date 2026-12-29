@@ -9,6 +9,7 @@ import { AppNoDeps, RailWidth } from './App.ts'
 import type { Preferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
@@ -30,15 +31,18 @@ const hasDraggableThreads = ({ preview, threads }: Workspace) => {
 
 export const threadScene =
   (workspace: Workspace, preferences?: Preferences) => (detail: ThreadDetail) => {
-    const view = HtmlScene.start(AppNoDeps, {
+    const loaded = HtmlScene.start(AppNoDeps, {
       selected: detail.id,
       ...(preferences !== undefined && { initialPreferences: preferences }),
     })
       .mounted(RailWidth)
       .loaded('workspace', workspace)
+      .mounted(FitComposerContext)
       .loaded('thread', detail)
       .mounted(FollowLatestTurn)
       .mounted(InsetTimeline)
+
+    const view = detail.pendingQuestion === undefined ? loaded : loaded.mounted(FitComposerContext)
 
     return hasDraggableThreads(workspace)
       ? view.expectMount(

@@ -60,6 +60,11 @@ export const projectSources = (h: H, model: NewChatModel) => [
     }),
 ]
 
+const projectLabel = (project: ReturnType<typeof projectsOf>[number] | undefined) =>
+  project === undefined
+    ? { label: 'Choose project', title: 'Choose project' }
+    : { label: project.name, title: `${project.name} (${project.path})` }
+
 export const projectMenu = (
   h: H,
   data: NewChatData,
@@ -78,10 +83,12 @@ export const projectMenu = (
     const label = `Group: ${group.name} · ${current?.name ?? model.project}`
 
     return h.span
-      .class('selector')
+      .class('selector project-context')
       .attr('title', `${label} (${model.project}) · ${group.id}`)
       .children(groupMark(h, groupLook(group)), h.span.class('truncate').children(label))
   }
+
+  const { label, title } = projectLabel(current)
 
   const items = pathMode
     ? browsed.map((folder) => ({ value: `folder:${folder.path}`, label: folder.name }))
@@ -110,8 +117,8 @@ export const projectMenu = (
         .attr('id', projectSelectorId)
         .children(
           combobox
-            .trigger(h.button.class('selector').attr('type', 'button'))
-            .children(...contextLabel(h, 'folder', current?.name ?? 'Choose project')),
+            .trigger(h.button.class('selector project-context').attrs({ type: 'button', title }))
+            .children(...contextLabel(h, 'folder', label)),
           combobox.positioner(h.div.class('menu-positioner')).children(
             combobox.popup(h.div.class('menu menu-project')).children(
               h.div
@@ -383,7 +390,9 @@ export const machineMenu = (h: H, data: NewChatData, model: NewChatModel) => {
     view: (combobox) =>
       h.div.class('selector-menu').children(
         combobox
-          .trigger(h.button.class('selector host-context').attr('type', 'button'))
+          .trigger(
+            h.button.class('selector host-context').attrs({ type: 'button', title: data.host }),
+          )
           .children(...contextLabel(h, 'screen', data.host)),
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('menu menu-machine')).children(

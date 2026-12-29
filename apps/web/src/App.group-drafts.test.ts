@@ -9,6 +9,7 @@ import { Locator, Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
@@ -251,6 +252,7 @@ test('a draft of a group with only completed and snoozed threads reopens from Ne
     .keepPending('recentThread')
     .expectMount(sidebarDrag([row], null, AppMessage.DroppedThreads))
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .click(HtmlLocator.role('button', { name: 'New chat' }))
     .expect(HtmlLocator.role('heading', { name: 'New chat' }))
     .toExist()

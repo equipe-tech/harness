@@ -8,6 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { button } from './projects/components/project-dialog-play.test-utils.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -47,6 +48,7 @@ test('hides acknowledged retry controls until a new attempt fails even with the 
     .loaded('workspace', { threads: [thread], preview: false })
     .loaded('thread', { ...detail, startup: { request, failure, revision: 0 } })
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expect(remove)
     .toExist()
     .click(retry)
@@ -120,6 +122,7 @@ test('recovers the submitted prompt from startup and retries only that request w
     .expect(button('Release notes options'))
     .toBeAbsent()
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .click(retry)
     .expectExact(CreateThread)
     .expect(retry)

@@ -1,11 +1,21 @@
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
+import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { attachContextFit } from '../composer-context-fit.ts'
 import { isSideChat } from '../thread-summary.ts'
+
+export const FitComposerContext = Mount.make('FitComposerContext', {}, (strip: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => attachContextFit(strip)),
+    (detach) => Effect.sync(detach),
+  ).pipe(Effect.as(Component.noop)),
+)
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),
@@ -21,6 +31,7 @@ type Context<M, R> = {
 export const composerContext = <M, R = never>(h: Html.H<M>, { place, run }: Context<M, R>) =>
   h.div
     .class('composer-context')
+    .onMount(FitComposerContext())
     .children(
       h.div.class('composer-place').children(...place),
       h.div.class('composer-run').children(...run),
@@ -42,7 +53,7 @@ export const placeContext = <M, R = never>(
 ) =>
   composerContext(h, {
     place: [
-      fact(h, 'folder', projectName, project),
+      fact(h, 'folder', projectName, `${projectName} (${project})`).class('project-context'),
       branch !== undefined && fact(h, 'branch', branch),
     ],
     run: [model, host !== undefined && fact(h, 'screen', host).class('host-context')],

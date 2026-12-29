@@ -12,6 +12,7 @@ import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.t
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { QuestionCard, QuestionCardEvents } from './workspace/components/QuestionCard.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -140,6 +141,7 @@ test('stays on the thread when its question closes without the submitted answer'
     .toExist()
     .loaded('thread', { ...closed, timeline: [answerEntry('reply')] })
     .keepPending('inboxPreviews')
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .subscription('answered-ask', settled(true))
     .expectExact(RememberThread.make({ id: ThreadId.make('third') }))

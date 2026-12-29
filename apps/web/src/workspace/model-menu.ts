@@ -44,7 +44,7 @@ const modelQuota = <M>(h: Html.H<M>, quota: Quota) =>
     .children(
       usageRing(h, quota.usedPercent),
       h.span.class('visually-hidden').children('Quota '),
-      `${quota.usedPercent}%`,
+      h.span.class('model-usage-percent').children(`${quota.usedPercent}%`),
     )
 
 const modelChip = <M>(h: Html.H<M>, model: ChipModel, quota: Quota | undefined) => [

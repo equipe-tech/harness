@@ -8,6 +8,7 @@ import { edited } from '../../app-scene.test-utils.ts'
 import { ChipTarget, emptyMessage } from '../message-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import {
   fixtureCheckout,
   fixtureChoices,
@@ -20,6 +21,7 @@ const opened = (skillsInSlashMenu = true) =>
   HtmlScene.start(NewChatNoDeps, { ...newChatProps, skillsInSlashMenu })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', fixtureCheckout)
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(emptyMessage))
 
 const draft = HtmlLocator.role('textbox', { name: 'Message draft' })
@@ -167,6 +169,7 @@ test('follows the workspace and the clock only while @ is open', () => {
   const view = HtmlScene.start(NewChatNoDeps, { ...newChatProps, threads: [thread] })
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', fixtureCheckout)
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(emptyMessage))
 
   const followed = () => ({

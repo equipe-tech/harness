@@ -19,6 +19,7 @@ import {
   workspaceProtocol,
   workspaceRequests,
 } from './workspace-rpc.test-utils.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -474,6 +475,7 @@ test('the early view leaves out the pending copy of a message it already holds',
     .loaded('recentThread', { ...opened, incomplete: true })
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
 
   view.expect(transcript).toHaveText(/Earlier answer.*Sent before$/u)
 
