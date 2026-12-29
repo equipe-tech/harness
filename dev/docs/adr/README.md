@@ -136,6 +136,8 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0129](0129-wake-the-sender-of-a-thread-request.md) | Wake the sender of a thread request instead of parking it | Accepted |
 | [0130](0130-send-one-way-notices-between-threads.md) | Send one-way notices between threads | Accepted |
 | [0131](0131-ask-beside-a-running-thread-in-a-side-chat.md) | Ask beside a running thread in a side chat | Accepted |
+| [0133](0133-continue-interrupted-runs-when-the-server-starts.md) | Continue interrupted runs when the server starts | Accepted |
+| [0134](0134-keep-the-display-on-while-agents-work.md) | Keep the display on while agents work | Accepted |
 
 ## When to write an ADR
 

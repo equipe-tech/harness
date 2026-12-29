@@ -254,7 +254,9 @@ test('a failed install handoff is reported and can be retried until the window c
 
   expect(await updates.install('1.3.0', null)).toBe('Installing')
 
+  expect(updates.installing()).toBe(true)
   expect(updates.failed()).toBe(true)
+  expect(updates.installing()).toBe(false)
 
   const retry = updates.install('1.3.0', null)
 

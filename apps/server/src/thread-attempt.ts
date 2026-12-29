@@ -100,6 +100,13 @@ export const attemptReads = (attempt: Attempt) =>
       : 'Wait'
   })
 
+export const refusesWait = (attempt: Attempt, error: unknown): error is WorkspaceError =>
+  attempt._tag === 'Continuation' &&
+  attempt.agentWait !== undefined &&
+  !Deferred.isDoneUnsafe(attempt.started) &&
+  error instanceof WorkspaceError &&
+  !['Busy', 'Unavailable', 'NotFound', 'Archived'].includes(error.reason)
+
 export const isAnswered = (attempt: Attempt) =>
   attempt._tag === 'Input' ? Deferred.isDone(attempt.accepted) : Deferred.isDone(attempt.started)
 

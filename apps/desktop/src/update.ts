@@ -30,7 +30,7 @@ const restartDetail = (owned: boolean, activeRuns: number | null) => {
   }
 
   const stops =
-    'Restarting stops runs on the server started by this window. Choose Later to finish your work first.'
+    'Restarting interrupts runs on the server started by this window. Runs active in the last hour continue after the update, up to five times for each message, but a command in progress does not run again. Choose Later to let long runs finish.'
 
   return activeRuns !== null && activeRuns > 0
     ? `The workspace reports ${runs(activeRuns)}. ${stops}`
@@ -189,4 +189,6 @@ export const startUpdates = ({ window, smoke, workspace, trusted }: UpdateWindow
       ipcMain.removeHandler(channel)
     }
   })
+
+  return updates.installing
 }

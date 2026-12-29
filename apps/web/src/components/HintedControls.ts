@@ -52,9 +52,17 @@ const namedAnchor = (control: HTMLElement) => {
   return control.id
 }
 
+const shortcutKeys = (control: HTMLElement) => {
+  const shortcuts = control.getAttribute('aria-keyshortcuts')?.split(' ') ?? []
+  const modifier = /mac|iphone|ipad/iu.test(navigator.userAgent) ? 'Meta+' : 'Control+'
+  const shortcut = shortcuts.find((keys) => keys.startsWith(modifier)) ?? shortcuts[0]
+
+  return shortcut?.split('+') ?? []
+}
+
 const hintOf = (control: HTMLElement): ControlHint | null => {
   const text = control.dataset['hint'] ?? control.ariaLabel ?? ''
-  const keys = control.getAttribute('aria-keyshortcuts')?.split('+') ?? []
+  const keys = shortcutKeys(control)
   const repeatsLabel = keys.length === 0 && control.innerText.trim() === text
 
   return text === '' || repeatsLabel || 'popupOpen' in control.dataset

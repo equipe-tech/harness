@@ -6,7 +6,7 @@ import { ChildProcessSpawner } from 'effect/process'
 import { TestClock } from 'effect/testing'
 
 import { activeWork } from './continuable-waits.ts'
-import { holdWhileWorking, keepAwake } from './keep-awake.ts'
+import { displaySleep, holdWhileWorking, keepAwake, systemSleep } from './keep-awake.ts'
 import { runTimed } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 
@@ -171,7 +171,7 @@ test('restarts an exited inhibitor only until the grace ends', async () => {
     )
 
     yield* Effect.forkScoped(
-      keepAwake(Stream.fromQueue(working)).pipe(
+      keepAwake(Stream.fromQueue(working), systemSleep).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       ),
     )
@@ -190,4 +190,17 @@ test('restarts an exited inhibitor only until the grace ends', async () => {
   }).pipe(runTimed, Effect.runPromise)
 
   expect(starts).toEqual(['start at 0s', 'start at 15s'])
+})
+
+const command = (held: typeof displaySleep, platform: 'darwin' | 'linux') => {
+  const made = held[platform]?.('42')
+
+  return made?._tag === 'StandardCommand' ? [made.command, ...made.args].join(' ') : undefined
+}
+
+test('holds the display apart from system sleep', () => {
+  expect(command(systemSleep, 'darwin')).toBe('caffeinate -i -s -w 42')
+  expect(command(displaySleep, 'darwin')).toBe('caffeinate -d -w 42')
+  expect(command(systemSleep, 'linux')).toStartWith('systemd-inhibit --what=sleep ')
+  expect(command(displaySleep, 'linux')).toStartWith('systemd-inhibit --what=idle ')
 })

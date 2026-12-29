@@ -35,7 +35,7 @@ beforeAll(async () => {
 
       yield* Queue.take(pulls)
 
-      for (const at of ['90 seconds', '90 seconds', '90 seconds'] as const) {
+      for (const at of ['3 minutes', '3 minutes', '3 minutes'] as const) {
         yield* TestClock.adjust(at)
 
         yield* Queue.offer(lines, { type: 'other' })
@@ -43,14 +43,14 @@ beforeAll(async () => {
         yield* Queue.take(pulls)
       }
 
-      yield* TestClock.adjust('2 minutes')
+      yield* TestClock.adjust('4 minutes')
 
       return yield* Fiber.join(response)
     }).pipe(Effect.provide(TestClock.layer())),
   )
 })
 
-test('keeps reading past two minutes of activity and fails after two minutes of silence', () => {
+test('keeps reading past four minutes of activity and fails after four minutes of silence', () => {
   expect(failure.reason).toBe('InactivityTimeout')
 })
 

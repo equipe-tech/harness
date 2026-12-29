@@ -17,6 +17,7 @@ import { isWorker, readOpenWorkers, ThreadCatalog } from '@harness/thread-runtim
 import { Clock, Effect, Option, Queue, RcMap, Semaphore } from 'effect'
 import type { Layer } from 'effect'
 
+import { RunHolds } from './interrupted-runs.ts'
 import { makeCanResume, parkedResumption } from './parked-resumption.ts'
 import type { ParkedResumption } from './parked-resumption.ts'
 import type { TaskWorktrees } from './task-worktrees.ts'
@@ -63,7 +64,8 @@ export const makeDelegatedTasks = <E>(
   Effect.gen(function* () {
     const storage = yield* serverDatabase(database)
     const store = ThreadStore.sqlite(database)
-    const canResume = makeCanResume(database)
+    const { held } = yield* RunHolds
+    const canResume = makeCanResume(database, held)
     const turns = yield* RcMap.make({ lookup: (_id: ThreadId) => Semaphore.make(1) })
     const wakes = yield* Queue.sliding<void>(1)
     const watched = new Map<ThreadId, Watch>()

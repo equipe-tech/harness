@@ -26,7 +26,10 @@ export const serviceCommand = Command.make('service').pipe(
   Command.withSubcommands([
     operation('install', 'Install and start the user service.'),
     operation('status', 'Show the service registration and server status.'),
-    operation('restart', 'Restart the service, interrupting its active runs.'),
+    operation(
+      'restart',
+      'Restart the service. Runs active in the last hour continue after it, up to five times for each message.',
+    ),
     operation('uninstall', 'Stop the service and remove it from startup.'),
   ]),
 )

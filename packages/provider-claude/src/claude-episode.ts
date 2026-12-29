@@ -465,12 +465,12 @@ export const streamEpisode = (
 
   const read = process.read.pipe(
     Effect.timeoutOrElse({
-      duration: '2 minutes',
+      duration: '4 minutes',
       orElse: () =>
         Effect.fail(
           new ProviderError({
             reason: 'InactivityTimeout',
-            message: 'Claude CLI sent no output for two minutes.',
+            message: 'Claude CLI sent no output for four minutes.',
           }),
         ),
     }),

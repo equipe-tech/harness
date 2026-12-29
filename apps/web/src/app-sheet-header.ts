@@ -29,12 +29,15 @@ const optionsControl = (h: H, state: AppModel, { detail: thread, summary }: Titl
     remove: AppMessage.RequestedDelete({ id: thread.id }),
   })
 
+const sidebarKeys = 'Meta+B Control+B'
+
 export const sidebarToggle = (h: H, state: AppModel, label: string) =>
   h.button
     .class('toggle-sidebar')
     .attrs({
       type: 'button',
       ...namedHint(label),
+      'aria-keyshortcuts': sidebarKeys,
       'aria-controls': 'workspace-sidebar',
       'aria-expanded': `${state.panelOpen}`,
     })
@@ -50,6 +53,7 @@ export const sidebarToggles = (h: H, state: AppModel) => [
       'aria-label': state.rail.collapsed
         ? 'Expand workspace sidebar'
         : 'Collapse workspace sidebar',
+      'aria-keyshortcuts': sidebarKeys,
       'aria-controls': 'workspace-sidebar',
       'aria-expanded': `${!state.rail.collapsed}`,
     })

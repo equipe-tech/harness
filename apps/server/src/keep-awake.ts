@@ -8,11 +8,13 @@ class SleepInhibitorExited extends Data.TaggedError('SleepInhibitorExited')<{
 const inhibitor = (command: string, args: ReadonlyArray<string>) =>
   ChildProcess.make(command, args, { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' })
 
-const inhibitors: Partial<Record<NodeJS.Platform, (pid: string) => ChildProcess.Command>> = {
-  darwin: (pid) => inhibitor('caffeinate', ['-i', '-s', '-w', pid]),
+type Inhibitors = Partial<Record<NodeJS.Platform, (pid: string) => ChildProcess.Command>>
+
+const inhibitors = (assertions: ReadonlyArray<string>, lock: string): Inhibitors => ({
+  darwin: (pid) => inhibitor('caffeinate', [...assertions, '-w', pid]),
   linux: (pid) =>
     inhibitor('systemd-inhibit', [
-      '--what=sleep',
+      `--what=${lock}`,
       '--who=Harness',
       '--why=Agents are working',
       '--mode=block',
@@ -21,7 +23,11 @@ const inhibitors: Partial<Record<NodeJS.Platform, (pid: string) => ChildProcess.
       '-f',
       '/dev/null',
     ]),
-}
+})
+
+export const systemSleep = inhibitors(['-i', '-s'], 'sleep')
+
+export const displaySleep = inhibitors(['-d'], 'idle')
 
 const backoff = Schedule.min([Schedule.exponential('5 seconds'), Schedule.spaced('10 minutes')])
 
@@ -39,8 +45,11 @@ export const holdWhileWorking = <E, R>(
     Stream.runDrain,
   )
 
-export const keepAwake = Effect.fnUntraced(function* (working: Stream.Stream<boolean>) {
-  const command = inhibitors[process.platform]?.(String(process.pid))
+export const keepAwake = Effect.fnUntraced(function* (
+  working: Stream.Stream<boolean>,
+  held: Inhibitors,
+) {
+  const command = held[process.platform]?.(String(process.pid))
 
   if (command === undefined) {
     return

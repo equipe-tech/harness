@@ -82,7 +82,7 @@ Rebuild after changing the CLI, server, workers or browser client. Use `bun run 
 
 Click the connection indicator beside **Settings** or go to **Settings > System > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
 
-To keep runs active after quitting the desktop app, wait for active runs to finish, then choose **Install service** and confirm in the native dialog. Installing, restarting or uninstalling from the desktop interrupts active runs and reloads the workspace. Uninstalling returns to a desktop-owned server. Keep the installing app in place. The browser, AppImage and servers started in a terminal show CLI instructions instead.
+To keep runs active after quitting the desktop app, choose **Install service** and confirm in the native dialog. Installing, restarting or uninstalling from the desktop interrupts active runs and reloads the workspace. Runs active in the last hour continue on the next server. Let longer steps finish first, or choose **Retry** afterwards. Uninstalling returns to a desktop-owned server. Keep the installing app in place. The browser, AppImage and servers started in a terminal show CLI instructions instead.
 
 For a terminal installation, use the [linked CLI](#run-a-thread-in-your-terminal) from a trusted checkout or the [native CLI](#build-the-native-cli-and-server). Keep the installing files in place. The desktop installer does not install the CLI or register a service.
 
@@ -96,13 +96,13 @@ Use the same `HARNESS_DATABASE` for every command and client. Installation recor
 - `harness service restart` restarts the server with its installed configuration. Reactivate or reopen the desktop app to reconnect to the new socket.
 - `harness service uninstall` stops the service and removes it from startup without deleting threads or credentials. Uninstall and reinstall to change the recorded paths or port.
 
-Restart and uninstall interrupt active runs on the service. If startup cannot be confirmed, check the registration with `harness service status` and check whether the port is free. Remove the registration with `harness service uninstall` if you no longer want automatic startup.
+Restart and uninstall interrupt active runs on the service. The next server continues a run whose last event is at most an hour old, up to five times for each message. Choose **Retry** to continue any other run. Quitting the desktop app or stopping a foreground server with Ctrl-C leaves its active runs until you choose **Retry** or send a message. If startup cannot be confirmed, check the registration with `harness service status` and check whether the port is free. Remove the registration with `harness service uninstall` if you no longer want automatic startup.
 
 ## Open the desktop app
 
 For an installed build on macOS or Linux, choose the [installer for your processor](../../README.md#desktop) from the [latest stable release](https://github.com/equipe-tech/harness/releases/latest). The installers include Electron, Bun, the web app, server and ripgrep. Provider sign-in and external tools such as Git, GitHub CLI and Claude Code are separate.
 
-The installed app checks for updates after launch, hourly and on resume. It downloads newer stable releases in the background. **Later** defers installation until you choose **Help > Check for Updates** or reopen the app. **Restart and Update** interrupts runs on a desktop-owned server. Wait for them to finish first. Run AppImages directly rather than from an extracted directory. Debian packages can request administrator approval.
+The installed app checks for updates after launch, hourly and on resume. It downloads newer stable releases in the background. **Later** defers installation until you choose **Help > Check for Updates** or reopen the app. **Restart and Update** interrupts runs on a desktop-owned server, and those active in the last hour continue after the update. Choose **Later** to let long runs finish. A command in progress does not run again. Run AppImages directly rather than from an extracted directory. Debian packages can request administrator approval.
 
 From the checkout, run:
 

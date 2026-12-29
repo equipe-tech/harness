@@ -439,7 +439,7 @@ test('fails and aborts when ChatGPT does not send headers within the connect dea
   })
 })
 
-test('resets the timeout on stream activity and aborts after two minutes of silence', async () => {
+test('resets the timeout on stream activity and aborts after four minutes of silence', async () => {
   const observed = await execute(
     Effect.gen(function* () {
       const frames = yield* Queue.unbounded<string>()
@@ -472,13 +472,13 @@ test('resets the timeout on stream activity and aborts after two minutes of sile
 
       const first = yield* Queue.take(deltas)
 
-      yield* TestClock.adjust('90 seconds')
+      yield* TestClock.adjust('3 minutes')
 
       yield* Queue.offer(frames, text('second'))
 
       const second = yield* Queue.take(deltas)
 
-      yield* TestClock.adjust('119 seconds')
+      yield* TestClock.adjust('239 seconds')
 
       const open = reading.pollUnsafe() === undefined
 

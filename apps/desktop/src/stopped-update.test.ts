@@ -160,9 +160,9 @@ const runDesktop = async ({ database, resources }: Prepared, updating: boolean) 
       await updateHeld(database)
     }
 
-    return { reply, clean: await runtime.stop(updating), forced }
+    return { reply, clean: await runtime.stop(updating, true), forced }
   } finally {
-    await runtime.stop(false)
+    await runtime.stop(false, false)
   }
 }
 
