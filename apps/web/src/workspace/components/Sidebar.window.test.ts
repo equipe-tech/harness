@@ -47,18 +47,23 @@ const pickView = async (page: Awaited<ReturnType<typeof openPage>>, label: strin
   await page.evaluate(`${item}.click()`)
 }
 
+const recordMenus = `(() => {
+  window.opened = []
+  new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      if (target.hasAttribute('data-menu-open')) window.opened.push(target.querySelector('button').title)
+    }
+  }).observe(document.body, { subtree: true, attributeFilter: ['data-menu-open'] })
+})()`
+
 test('leaves a held touch on a draggable row to the drag and opens the menu of a held heading', async () => {
   const page = await mount(360, 640)
 
   expect(await waitFor(page, `!!${row(1)}`)).toBe(true)
 
+  await page.evaluate(recordMenus)
+
   await page.evaluate(`(() => {
-    window.opened = []
-    new MutationObserver((changes) => {
-      for (const { target } of changes) {
-        if (target.hasAttribute('data-menu-open')) window.opened.push(target.className)
-      }
-    }).observe(document.body, { subtree: true, attributeFilter: ['data-menu-open'] })
     for (const target of [${row(1)}, document.querySelector('.project-head > .project-row')]) {
       const { x, y } = target.getBoundingClientRect()
       const touch = new Touch({ identifier: 1, target, clientX: x + 9, clientY: y + 9 })
@@ -68,7 +73,32 @@ test('leaves a held touch on a draggable row to the drag and opens the menu of a
 
   expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
 
-  expect(await page.evaluate('window.opened')).toEqual(['project-head'])
+  expect(await page.evaluate('window.opened')).toEqual(['Work'])
+})
+
+test('replaces the native menu of a normal row but not of a starting row or a rename field', async () => {
+  const page = await openPage({ width: 360, height: 640, body: '<body data-renaming>' })
+
+  const rename = 'document.querySelector(\'[aria-label="Rename Task 120"]\')'
+
+  expect(await waitFor(page, `!!${row(119)} && !!${rename} && !!${row(121)}`)).toBe(true)
+
+  await page.evaluate(recordMenus)
+
+  const keepsNativeMenu = (target: string) =>
+    page.evaluate(
+      `${target}.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 300, pointerType: 'mouse' }))`,
+    )
+
+  expect(await keepsNativeMenu(row(119))).toBe(true)
+
+  expect(await keepsNativeMenu(rename)).toBe(true)
+
+  expect(await keepsNativeMenu(row(121))).toBe(false)
+
+  expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
+
+  expect(await page.evaluate('window.opened')).toEqual(['Task 121 (Work, Idle)'])
 })
 
 test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar', async () => {

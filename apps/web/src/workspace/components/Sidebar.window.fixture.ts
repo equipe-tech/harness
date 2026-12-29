@@ -43,6 +43,9 @@ const members: ReadonlyArray<Partial<ThreadSummary>> = grouped
     ]
   : []
 
+const placed = (index: number): Partial<ThreadSummary> | undefined =>
+  renaming && index === 119 ? { starting: true } : members[index]
+
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
   title: index === 172 ? 'A\u0307İizmir' : `Task ${index}`,
@@ -52,7 +55,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   status: inbox || (active && index % 3 === 0) ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
   ...(lifecycle && filed(index)),
-  ...members[index],
+  ...placed(index),
   ...(index >= 240 && { archivedAt: index }),
 }))
 

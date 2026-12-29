@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Effect, Exit, Layer } from 'effect'
+import { Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
@@ -36,7 +36,6 @@ const threads: ReadonlyArray<ThreadSummary> = [
   api,
   { ...api, id: ThreadId.make('docs'), title: 'Docs' },
   { ...api, id: ThreadId.make('build'), title: 'Build', group: { id: 'release', name: 'Release' } },
-  { ...api, id: ThreadId.make('draft'), title: 'Draft', status: 'Running', starting: true },
 ]
 
 const requests = workspaceRequests('GetNewChat', 'GetProviderUsage', 'GetThreadLocation')
@@ -85,7 +84,6 @@ const menuOf = (entry: string) => Locator.inside(Locator.className(entry), menu)
 const rename = HtmlLocator.role('menuitem', { name: 'Rename thread' })
 const ungroup = HtmlLocator.role('menuitem', { name: 'Ungroup…' })
 const settings = HtmlLocator.role('menuitem', { name: 'Project settings' })
-const renameField = HtmlLocator.label('Rename Docs')
 const pointer = { x: 40, y: 60, pointerType: 'mouse' }
 
 for (const [heading, options, choice] of [
@@ -138,21 +136,11 @@ test('keeps the alignment of each open menu while another one opens', () =>
     }),
   ))
 
-test('opens the row menu from the keyboard and leaves starting and renamed rows to the browser', () =>
+test('opens the row menu from the keyboard', () =>
   withApp(({ play }) =>
     Effect.gen(function* () {
       yield* play.keydown(button('Docs'), 'F10', { shift: true })
 
-      yield* play.click(rename)
-
-      const renaming = yield* Effect.exit(play.fire(renameField, 'contextmenu', pointer))
-
-      yield* play.expect(renameField).toExist()
-
-      yield* play.expect(button('Draft')).toExist()
-
-      const starting = yield* Effect.exit(play.fire(button('Draft'), 'contextmenu', pointer))
-
-      expect([renaming, starting].map(Exit.isFailure)).toEqual([true, true])
+      yield* play.expect(rename).toExist()
     }),
   ))
