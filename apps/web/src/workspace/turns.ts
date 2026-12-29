@@ -105,6 +105,23 @@ const promptPreview = (prompt: TimelineEntry) => {
     : undefined
 }
 
+const exchangePrompt = (prompt: TimelineEntry) =>
+  isMessage(prompt) && prompt.origin
+    ? preview(`${prompt.origin.kind}: ${prompt.text}`)
+    : promptPreview(prompt)
+
+export const latestExchange = (timeline: Timeline) => {
+  const accepted = timeline.filter((entry) => !(isMessage(entry) && entry.queued))
+  const turn = turnsOf(accepted).turns.at(-1) ?? accepted
+  const prompt = turn.findLast(isUserMessage) ?? turn[0]
+  const reply = turn.findLast(isFinalAnswer) ?? turn.findLast(isAssistantMessage)
+
+  return {
+    prompt: (prompt && exchangePrompt(prompt)) || null,
+    reply: reply?.text ?? null,
+  }
+}
+
 export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
   turnsOf(timeline).turns.flatMap(([prompt, ...rest]) => {
     const text = prompt === undefined ? undefined : promptPreview(prompt)

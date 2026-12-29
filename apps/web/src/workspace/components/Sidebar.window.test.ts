@@ -23,7 +23,7 @@ const mount = (width: number, height: number, projects = false) =>
   })
 
 const sidebar = "document.getElementById('workspace-sidebar')"
-const row = (index: number) => `document.querySelector('button[title^="Task ${index} ("]')`
+const row = (index: number) => `document.querySelector('#thread-row-entry-${index} .thread-row')`
 
 const complete = (index: number) =>
   `document.querySelector('[aria-label="Complete Task ${index}"]')`
@@ -51,7 +51,7 @@ const recordMenus = `(() => {
   window.opened = []
   new MutationObserver((changes) => {
     for (const { target } of changes) {
-      if (target.hasAttribute('data-menu-open')) window.opened.push(target.querySelector('button').title)
+      if (target.hasAttribute('data-menu-open')) window.opened.push(target.querySelector('.thread-title').textContent)
     }
   }).observe(document.body, { subtree: true, attributeFilter: ['data-menu-open'] })
 })()`
@@ -101,7 +101,7 @@ test('replaces the native menu of a normal row but not of a starting row or a re
 
   expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
 
-  expect(await page.evaluate('window.opened')).toEqual(['Task 121 (Work, Idle)'])
+  expect(await page.evaluate('window.opened')).toEqual(['Task 121'])
 })
 
 test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar', async () => {
@@ -127,11 +127,13 @@ test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar'
 
   await page.evaluate(`${view('Snoozed')}.click()`)
 
-  expect(await waitFor(page, `${row(121)}?.title.includes('Snoozed until')`)).toBe(true)
+  expect(await waitFor(page, `${row(121)}?.ariaDescription.includes('Snoozed until')`)).toBe(true)
 
   await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
 
-  expect(await waitFor(page, `${row(239)}?.title.includes('Snoozed indefinitely')`)).toBe(true)
+  expect(await waitFor(page, `${row(239)}?.ariaDescription.includes('Snoozed indefinitely')`)).toBe(
+    true,
+  )
 
   expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
 

@@ -567,6 +567,9 @@ textarea:focus-visible {
 .shell > .sidebar {
   grid-area: 1 / 1;
 }
+.shell > .thread-preview-host {
+  display: contents;
+}
 .sidebar {
   --ink-text: var(--theme-sidebar-text);
   --ink-text-muted: var(--theme-sidebar-muted);
