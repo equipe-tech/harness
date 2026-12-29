@@ -63,13 +63,16 @@ test('leaves a held touch on a draggable row to the drag and opens the menu of a
 
   await page.evaluate(recordMenus)
 
-  await page.evaluate(`(() => {
-    for (const target of [${row(1)}, document.querySelector('.project-head > .project-row')]) {
+  const keepsDefault = await page.evaluate(`
+    [${row(1)}, document.querySelector('.project-head > .project-row')].map((target) => {
       const { x, y } = target.getBoundingClientRect()
       const touch = new Touch({ identifier: 1, target, clientX: x + 9, clientY: y + 9 })
-      target.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }))
-    }
-  })()`)
+      return target.dispatchEvent(
+        new TouchEvent('touchstart', { touches: [touch], bubbles: true, cancelable: true })
+      )
+    })`)
+
+  expect(keepsDefault).toEqual([true, true])
 
   expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
 
