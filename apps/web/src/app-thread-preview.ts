@@ -1,9 +1,11 @@
+import type { ThreadId } from '@harness/contracts/ids'
 import { AsyncResult } from 'effect/reactivity'
 
 import { liveSidebar, threadArgs } from './app-queries.ts'
 import type { H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { intendedThread } from './app-thread-prefetch.ts'
 import { ThreadPreviewCard } from './workspace/components/ThreadPreviewCard.ts'
 import type { ThreadPreviewTarget } from './workspace/components/ThreadPreviewCard.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
@@ -28,10 +30,14 @@ const occupied = (model: AppModel) =>
     model.rail.resize !== null,
   ].includes(true)
 
-export const previewTarget = (
-  { workspace, thread }: Queries,
-  state: AppModel,
-): ThreadPreviewTarget | null => {
+const preparesAnother = (queries: Queries, state: AppModel, id: ThreadId) => {
+  const intent = intendedThread(state, queries, state.selected)
+
+  return intent !== null && intent !== id
+}
+
+export const previewTarget = (queries: Queries, state: AppModel): ThreadPreviewTarget | null => {
+  const { workspace, thread } = queries
   const id = state.hoveredThread
 
   if (
@@ -39,7 +45,8 @@ export const previewTarget = (
     !AsyncResult.isSuccess(workspace) ||
     workspace.value.reconnecting ||
     occupied(state) ||
-    sidebarSelected(state, workspace.value.preview) === id
+    sidebarSelected(state, workspace.value.preview) === id ||
+    preparesAnother(queries, state, id)
   ) {
     return null
   }

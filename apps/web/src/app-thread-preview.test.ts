@@ -8,6 +8,8 @@ import { initialModel } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { previewTarget } from './app-thread-preview.ts'
 import { defaultPreferences } from './settings/preferences.ts'
+import { Trigger } from './workspace/composer-trigger.ts'
+import { blankDraft } from './workspace/thread-draft.ts'
 
 const open = {
   id: ThreadId.make('open'),
@@ -20,9 +22,10 @@ const open = {
 } as const
 
 const other = { ...open, id: ThreadId.make('other'), title: 'Other thread' }
+const last = { ...open, id: ThreadId.make('last'), title: 'Last thread' }
 
 const queries = {
-  workspace: AsyncResult.success({ threads: [open, other], preview: false }),
+  workspace: AsyncResult.success({ threads: [open, other, last], preview: false }),
   thread: AsyncResult.success(threadDetail(open)),
 }
 
@@ -45,4 +48,13 @@ test('previews the hovered thread but not the open one, nor over an overlay or a
       threadMenu: { id: other.id, opening: 1, location: null },
     }),
   ).toBeUndefined()
+})
+
+test('opens no second speculative read while an archive command prepares the next thread', () => {
+  const trigger = Trigger.Open({ character: '/', start: 0, query: 'a', active: null })
+  const archiving = { drafts: { [open.id]: { ...blankDraft, trigger } } }
+
+  expect(previewed(last.id)).toBe('Last thread')
+  expect(previewed(other.id, archiving)).toBe('Other thread')
+  expect(previewed(last.id, archiving)).toBeUndefined()
 })

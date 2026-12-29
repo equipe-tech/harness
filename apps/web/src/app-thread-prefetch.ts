@@ -65,7 +65,7 @@ const listedCoordinator = (workspace: Workspace, id: ThreadId | null): id is Thr
 
 type Queries = { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 
-const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
+export const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
   const { thread } = queries
 
   if (!AsyncResult.isSuccess(thread) || !archiveIntent(model, thread.value)) {
