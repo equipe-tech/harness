@@ -65,7 +65,7 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
           h.strong('Move to group'),
           h.button
             .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-            .attrs({ type: 'button', 'aria-label': 'Cancel', title: 'Cancel' })
+            .attrs({ type: 'button', 'aria-label': 'Cancel' })
             .disabled(disabled)
             .on('click', AppMessage.ClosedGroupEditor())
             .children(icon(h, 'close')),

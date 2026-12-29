@@ -2,6 +2,7 @@ import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { badgeLabel, badgeStack, stateMark, statusLook } from '../pull-request-label.ts'
@@ -80,7 +81,7 @@ export const titlePullRequest = <M>(h: Html.H<M>, badge: PullRequestBadge, opene
 
   return h.button
     .class(`title-pull-request ${buttonClass({ variant: 'ghost', size: 'xs' })}`)
-    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .attrs({ type: 'button', ...namedHint(label) })
     .on('click', opened)
     .children(state, h.span.attr('aria-hidden', 'true').children(`#${badge.number}`), ...rest)
 }

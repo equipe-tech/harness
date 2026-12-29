@@ -2,6 +2,7 @@ import type { Html } from 'effect/ui/html'
 import { Popover } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import type { PageActions, PageView } from '../pull-request-page-view.ts'
@@ -39,7 +40,7 @@ export const stackPopover = <M>(h: Html.H<M>, view: PageView, actions: PageActio
           .trigger({
             element: h.button
               .class(`stack-chip ${buttonClass({ variant: 'secondary', size: 'xs' })}`)
-              .attrs({ type: 'button', 'aria-label': label, title: label }),
+              .attrs({ type: 'button', ...namedHint(label) }),
           })
           .children(icon(h, 'stack'), `${stack.position}/${stack.layers.length}`),
         popover.portal(h.div.class('usage-portal'))?.children(

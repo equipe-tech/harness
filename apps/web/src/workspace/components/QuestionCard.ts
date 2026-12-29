@@ -364,7 +364,7 @@ const previewToggle = (h: H, docked: boolean) => {
 
   return h.button
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': label, title: label, 'aria-pressed': `${docked}` })
+    .attrs({ type: 'button', 'aria-label': label, 'aria-pressed': `${docked}` })
     .on('click', QuestionCardMessage.ToggledPreviewPanel())
     .children(icon(h, 'panelRight'))
 }

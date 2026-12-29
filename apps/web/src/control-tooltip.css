@@ -1,0 +1,51 @@
+.control-tooltip-positioner {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  pointer-events: none;
+}
+.control-tooltip-positioner[data-anchor-hidden] {
+  visibility: hidden;
+}
+.control-tooltip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: min(280px, calc(100vw - 2 * var(--space-2)));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--rounded-sm);
+  background: var(--surface-popover);
+  box-shadow:
+    0 0 0 var(--edge-hairline-width) var(--elevation-2-ring),
+    0 1px 2px var(--elevation-2-contact),
+    0 12px 32px -8px var(--elevation-2-drop);
+  color: var(--ink-text);
+  font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-sans);
+  overflow-wrap: anywhere;
+}
+[data-reachable] > .control-tooltip {
+  position: relative;
+  pointer-events: auto;
+}
+[data-reachable] > .control-tooltip::before {
+  position: absolute;
+  inset: 0 0 calc(-1 * var(--space-1-5));
+  content: '';
+}
+[data-reachable][data-side='bottom'] > .control-tooltip::before {
+  inset: calc(-1 * var(--space-1-5)) 0 0;
+}
+.control-tooltip > .keys {
+  flex: none;
+}
+:where(:root:not([data-reduced-motion])) .control-tooltip {
+  transition: opacity 100ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}

@@ -51,7 +51,7 @@ export const sidebarHeading = <M>(
       .children(
         h.button
           .class(control)
-          .attrs({ type: 'button', 'aria-label': 'Back to threads', title: 'Back to threads' })
+          .attrs({ type: 'button', 'aria-label': 'Back to threads' })
           .on('click', actions.switchedView(listView))
           .children(icon(h, 'chevronLeft')),
         h.h2.children(view),

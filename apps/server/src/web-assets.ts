@@ -10,6 +10,7 @@ export const web = new URL('../../web/', import.meta.url)
 export const staticAssets = [
   'src/tokens.css',
   'src/styles.css',
+  'src/control-tooltip.css',
   'src/sidebar-drag.css',
   'src/sidebar-selection.css',
   'src/bulk-threads.css',

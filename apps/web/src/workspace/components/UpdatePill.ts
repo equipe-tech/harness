@@ -4,6 +4,7 @@ import { Html } from 'effect/ui/html'
 import { Popover } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { withoutHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import {
@@ -123,6 +124,7 @@ export const UpdatePill = Html.component({
                 .attrs({
                   type: 'button',
                   'aria-label': description,
+                  ...withoutHint,
                   'aria-disabled': action === null ? 'true' : undefined,
                   'aria-busy': update.pending === null ? undefined : 'true',
                   'data-alert': action?._tag === 'Check' ? '' : undefined,

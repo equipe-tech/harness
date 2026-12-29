@@ -2,6 +2,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
@@ -100,7 +101,7 @@ export const choiceMenu = <M>(
     disabled = false,
     open,
     label,
-    title = label,
+    title,
     look,
     wrapperClass = 'pull-request-menu',
     menuClass = 'thread-row-menu',
@@ -113,6 +114,9 @@ export const choiceMenu = <M>(
     owner,
   }: ChoiceMenu<M>,
 ) => {
+  const hint =
+    title === undefined ? namedHint(label) : { 'aria-label': label, ...describedHint(title) }
+
   return Menu(h, {
     key,
     props: {
@@ -181,9 +185,7 @@ export const choiceMenu = <M>(
         })
       }
 
-      const trigger = menu
-        .trigger({ element: h.button.class(look).attrs({ 'aria-label': label, title }) })
-        .children(content)
+      const trigger = menu.trigger({ element: h.button.class(look).attrs(hint) }).children(content)
 
       const popup =
         menu.mounted &&

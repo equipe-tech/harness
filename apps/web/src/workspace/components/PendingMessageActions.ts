@@ -12,7 +12,6 @@ export const pendingActions = <M>(h: Html.H<M>, retry: M, cancel: M | undefined)
       .attrs({
         type: 'button',
         'aria-label': 'Cancel pending retry',
-        title: 'Cancel pending retry',
         ...singleClick,
       })
       .on('click', cancel)

@@ -9,6 +9,8 @@ import type { Scope } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import { describedHint } from '#components/ControlHint'
+
 import { counted } from '../count-label.ts'
 import type { PullRequestAction } from '../pull-request-action.ts'
 import { restackLook, stateMark, stateNames, statusLook } from '../pull-request-label.ts'
@@ -146,7 +148,7 @@ const identity = <M>(h: Html.H<M>, linked: LinkedPullRequest, shown: ReadonlyArr
     h.span.children(
       h.a
         .class('pull-request-number')
-        .attrs({ ...outbound, href: url, title: 'Open on GitHub' })
+        .attrs({ ...outbound, href: url, ...describedHint('Open on GitHub') })
         .children(`#${number}`),
     ),
     text !== undefined && h.span.children(text),

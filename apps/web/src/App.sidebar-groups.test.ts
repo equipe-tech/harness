@@ -150,7 +150,7 @@ test('disables grouping controls while the workspace reconnects and restores the
     .expect(complete)
     .toBeDisabled()
     .expect(complete)
-    .toHaveAttribute('title', 'Waiting for the connection')
+    .toHaveAttribute('data-hint', 'Waiting for the connection')
     .loaded('workspace', workspace)
     .expect(complete)
     .toBeDisabled(false)
