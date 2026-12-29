@@ -12,6 +12,7 @@ import { branchChatDraft, newChatDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
 import { loadNewChatDraft, newChatDraftKey } from '../saved-drafts.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import { atlasCheckout, atlasChoices, newChatEditor, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
@@ -63,6 +64,7 @@ test('keeps the branch choice until the existing menu picks another one', () => 
   HtmlScene.start(NewChatNoDeps, { ...props, draft })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', atlasCheckout)
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(draft.message, draft))
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: contributor/fix' }))
     .toExist()
@@ -85,6 +87,7 @@ test('says that a branch the project folder has runs in the current checkout', (
     HtmlScene.start(NewChatNoDeps, { ...props, draft })
       .loaded('newChat', atlasChoices)
       .loaded('checkout', { ...atlasCheckout, current })
+      .mounted(FitComposerContext)
       .expectMount(newChatEditor(draft.message, draft))
       .expect(control)
 

@@ -11,6 +11,7 @@ import { ChangeThreadLifecycle } from './app-lifecycle.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { button } from './button-locator.fixture.ts'
 import { FocusArrival } from './workspace/arrival-focus.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -60,6 +61,7 @@ const advanced = () =>
     .loaded('thread', threadDetail(notes))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
 
 test('reports a triage completion outside the sidebar after the advance and undoes it from there', () => {

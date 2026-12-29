@@ -6,6 +6,7 @@ import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import {
   fixtureCheckout,
   fixtureChoices,
@@ -30,6 +31,7 @@ const composer = () =>
   HtmlScene.start(NewChatNoDeps, newChatProps)
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', { ...fixtureCheckout, current: 'main', branches: ['main'] })
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(emptyMessage))
     .mounted(ChipEditor, {
       _tag: 'Edited',
@@ -69,6 +71,7 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
   acknowledge(view, 'Submitted').fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
 
   acknowledge(view, 'FailedSubmission')
+    .mounted(FitComposerContext)
     .expectMount(restored)
     .childEmit(Combobox, 'branch', opened)
     .childEmit(Combobox, 'branch', searched('feature/Login'))
@@ -90,6 +93,7 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
   )
 
   acknowledge(view, 'FailedSubmission')
+    .mounted(FitComposerContext)
     .expectMount(restored)
     .expect(HtmlLocator.role('combobox', { name: 'Choose branch: feature/Login' }))
     .toExist()

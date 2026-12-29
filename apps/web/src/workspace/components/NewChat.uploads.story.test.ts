@@ -11,6 +11,7 @@ import { DraftImage, ImageKey } from '../attachment-draft.ts'
 import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import {
   fixtureCheckout,
   fixtureChoices,
@@ -86,6 +87,7 @@ test('New chat accepts image drops over its header', () => {
             models: fixtureChoices.models.map((model) => ({ ...model, imageInput: true })),
           })
           .loaded('checkout', fixtureCheckout)
+          .mounted(FitComposerContext)
           .expectMount(newChatEditor({ text: '', mentions: [] }, undefined, true))
           .fire(title, 'dragenter')
           .expect(Locator.text('Drop images to attach'))

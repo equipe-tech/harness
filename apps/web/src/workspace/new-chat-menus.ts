@@ -76,7 +76,7 @@ export const projectMenu = (
     const label = `Group: ${group.name} · ${current?.name ?? model.project}`
 
     return h.span
-      .class('selector')
+      .class('selector project-context')
       .attr('title', `${label} (${model.project}) · ${group.id}`)
       .children(...contextLabel(h, group.icon ?? 'folder', label))
   }
@@ -108,7 +108,9 @@ export const projectMenu = (
         .attr('id', projectSelectorId)
         .children(
           combobox
-            .trigger(h.button.class('selector').attr('type', 'button'))
+            .trigger(
+              h.button.class('selector project-context').attrs({ type: 'button', title: project }),
+            )
             .children(...contextLabel(h, 'folder', current?.name ?? 'Choose project')),
           combobox.positioner(h.div.class('menu-positioner')).children(
             combobox.popup(h.div.class('menu menu-project')).children(
@@ -381,7 +383,9 @@ export const machineMenu = (h: H, data: NewChatData, model: NewChatModel) => {
     view: (combobox) =>
       h.div.class('selector-menu').children(
         combobox
-          .trigger(h.button.class('selector host-context').attr('type', 'button'))
+          .trigger(
+            h.button.class('selector host-context').attrs({ type: 'button', title: data.host }),
+          )
           .children(...contextLabel(h, 'screen', data.host)),
         combobox.positioner(h.div.class('menu-positioner')).children(
           combobox.popup(h.div.class('menu menu-machine')).children(

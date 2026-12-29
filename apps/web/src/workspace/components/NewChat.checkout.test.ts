@@ -9,6 +9,7 @@ import { NewChatEvents } from '../new-chat-definition.ts'
 import { blankNewChatDraft, newChatDraft, startedDraft } from '../new-chat-draft.ts'
 import type { NewChatDraft } from '../new-chat-draft.ts'
 import { NewChatMessage } from '../new-chat-state.ts'
+import { FitComposerContext } from './ComposerContext.ts'
 import { atlasCheckout, atlasChoices, newChatEditor, newChatProps } from './NewChat.test-utils.ts'
 import { CreateThread, NewChatNoDeps } from './NewChat.ts'
 
@@ -49,6 +50,7 @@ const missingCheckout = (saved: NewChatDraft, missing: RegExp, loaded = checkout
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', loaded)
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(saved.message, saved))
     .expect(HtmlLocator.role('combobox', { name: missing }))
     .toHaveAttribute('aria-invalid', 'true')
@@ -105,6 +107,7 @@ const openedBranches = (saved: NewChatDraft, remoteBases: ReadonlyArray<string>)
   HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
     .loaded('newChat', atlasChoices)
     .loaded('checkout', { ...checkout, remoteBases })
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(saved.message, saved))
     .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
 
@@ -301,6 +304,7 @@ test('shows the live target and blocks Enter when only a different project has t
     .loaded('newChat', atlasChoices)
     .loaded('checkout', checkout)
     .loaded('workspace', { preview: false, threads: [member] })
+    .mounted(FitComposerContext)
     .expectMount(newChatEditor(draft.message, draft))
     .expect(Locator.text('Release reviews', { exact: false }))
     .toExist()

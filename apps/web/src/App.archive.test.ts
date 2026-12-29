@@ -12,6 +12,7 @@ import { AppMessage } from './app-state.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun } from './workspace/components/Composer.ts'
+import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { NewChat } from './workspace/components/NewChat.ts'
@@ -258,6 +259,7 @@ test('replaces a failed archive notice with the result of a later Stop', () => {
     .fail(ArchiveThread, new WorkspaceError({ reason: 'OpenRun' }))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Stop the run before you archive this thread.')
@@ -306,6 +308,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', threadDetail(other))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(heading('Draft release notes'))
     .toExist()
@@ -313,6 +316,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()
@@ -331,6 +335,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', threadDetail(fresh))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(heading('Start the release'))
     .toExist()
@@ -341,6 +346,7 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
     .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()

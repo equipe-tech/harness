@@ -1,11 +1,21 @@
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
+import { Component, Mount } from 'effect/ui'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
+import { attachContextFit } from '../composer-context-fit.ts'
 import { isSideChat } from '../thread-summary.ts'
+
+export const FitComposerContext = Mount.make('FitComposerContext', {}, (strip: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => attachContextFit(strip)),
+    (detach) => Effect.sync(detach),
+  ).pipe(Effect.as(Component.noop)),
+)
 
 export const contextLabel = <M>(h: Html.H<M>, name: IconName, label: string, detail?: string) => [
   icon(h, name),
@@ -18,7 +28,7 @@ type Context<M, R> = {
   readonly run: View.Children<M, R>
 }
 
-export const composerContext = <M, R = never>(h: Html.H<M>, { place, run }: Context<M, R>) =>
+const contextStrip = <M, R = never>(h: Html.H<M>, { place, run }: Context<M, R>) =>
   h.div
     .class('composer-context')
     .children(
@@ -26,11 +36,19 @@ export const composerContext = <M, R = never>(h: Html.H<M>, { place, run }: Cont
       h.div.class('composer-run').children(...run),
     )
 
+export const composerContext = <M, R = never>(h: Html.H<M>, context: Context<M, R>) =>
+  contextStrip(h, context).onMount(FitComposerContext())
+
 const fact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
   h.span
     .class('context-fact')
     .attr('title', title)
     .children(...contextLabel(h, name, label))
+
+const projectFact = <M>(
+  h: Html.H<M>,
+  { projectName, project }: Pick<ThreadSummary, 'projectName' | 'project'>,
+) => fact(h, 'folder', projectName, project).class('project-context')
 
 export const pendingContext = <M>(h: Html.H<M>, thread: ThreadSummary | ThreadDetail | undefined) =>
   thread !== undefined &&
@@ -38,9 +56,9 @@ export const pendingContext = <M>(h: Html.H<M>, thread: ThreadSummary | ThreadDe
     .key('pending-context')
     .class('composer-area')
     .children(
-      composerContext(h, {
+      contextStrip(h, {
         place: [
-          fact(h, 'folder', thread.projectName, thread.project),
+          projectFact(h, thread),
           'branch' in thread && thread.branch !== undefined && fact(h, 'branch', thread.branch),
         ],
         run: [],
@@ -56,7 +74,7 @@ export const threadContext = <M, R = never>(
     ? composerContext(h, { place: [], run: [model] })
     : composerContext(h, {
         place: [
-          fact(h, 'folder', thread.projectName, thread.project),
+          projectFact(h, thread),
           thread.branch !== undefined && fact(h, 'branch', thread.branch),
         ],
         run: [
