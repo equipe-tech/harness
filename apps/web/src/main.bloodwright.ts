@@ -1,0 +1,341 @@
+import type { Page } from 'bloodwright-core/runner'
+import { expect, test } from 'bloodwright-core/runner'
+
+import { emulateMedia, serverUrl, until } from './bloodwright.test-utils.ts'
+
+test.use({ viewport: { width: 800, height: 600 } })
+
+const sessionTab = async (page: Page, action: string, paired = true) => {
+  await page.goto(serverUrl('/'))
+
+  return await page.evaluate(`(async () => {
+    const session = 'harness/session'
+    const draft = 'harness/new-chat-draft'
+    if (${paired}) localStorage.setItem(session, 'first')
+    else localStorage.removeItem(session)
+    const tab = document.createElement('iframe')
+    document.body.append(tab)
+    const ready = new Promise(resolve =>
+      window.addEventListener('opened', event => resolve(event.detail), { once: true }))
+    const script = tab.contentDocument.createElement('script')
+    script.type = 'module'
+    script.textContent = "import {openTab} from '/access.js'; parent.dispatchEvent(new CustomEvent('opened', {detail: openTab()}))"
+    tab.contentDocument.body.append(script)
+    const access = await ready
+    const failureOf = operation => {
+      try {
+        operation()
+      } catch (error) {
+        return error.name
+      }
+    }
+    const locked = new Promise(resolve => {
+      tab.onload = () => resolve(tab.contentWindow.location.pathname)
+    })
+    ${action}
+  })()`)
+}
+
+test('sending an older draft cannot remove a newer version saved in another tab', async ({
+  page,
+}) => {
+  const result = await sessionTab(
+    page,
+    `
+    const { openTab } = await import('/access.js')
+    const newer = openTab()
+    await newer.save('Older draft')
+    const restored = await access.load()
+    const pending = await navigator.locks.request(draft, async () => {
+      const saving = newer.save('Newer draft')
+      const first = await navigator.locks.query()
+      const clearing = access.save(null)
+      const second = await tab.contentWindow.navigator.locks.query()
+      const counts = [first, second].map(({ pending }) => pending.filter(lock => lock.name === draft).length)
+      return { counts, saving, clearing }
+    })
+    await Promise.all([pending.saving, pending.clearing])
+    const kept = await openTab().load()
+    await newer.save(null)
+    return [restored.message.text, pending.counts, kept?.message.text, await openTab().load()]
+  `,
+  )
+
+  expect(result).toEqual(['Older draft', [1, 2], 'Newer draft', null])
+})
+
+test('checks ownership separately when clearing group and ordinary drafts across tabs', async ({
+  page,
+}) => {
+  const result = await sessionTab(
+    page,
+    `
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    const one = { project: '/atlas', group: 'one' }
+    const two = { project: '/atlas', group: 'two' }
+    await other.save('Older', one)
+    await access.loadGroups()
+    await access.save('Second', two)
+    await access.save('Normal')
+    await other.save('Newer', one)
+    await access.save('', one)
+    await access.save('', two)
+    await access.save(null)
+    return [(await other.loadGroups()).map(d => d.message.text), await other.load()]
+  `,
+  )
+
+  expect(result).toEqual([['Newer'], null])
+})
+
+test('reports a discard that keeps a newer group draft from another tab, even when retried', async ({
+  page,
+}) => {
+  const result = await sessionTab(
+    page,
+    `
+    const { openTab } = await import('/access.js')
+    const other = openTab()
+    const group = { project: '/atlas', group: 'one' }
+    await other.save('Older', group)
+    await access.loadGroups()
+    await other.save('Newer', group)
+    const refused = [await access.discard(group), await access.discard(group)]
+    const kept = (await other.loadGroups()).map(d => d.message.text)
+    return [refused, kept, await other.discard(group), await other.loadGroups()]
+  `,
+  )
+
+  expect(result).toEqual([['NewerKept', 'NewerKept'], ['Newer'], 'Discarded', []])
+})
+
+test('rejects a pending save before the other tab receives the session removal', async ({
+  page,
+}) => {
+  const result = await sessionTab(
+    page,
+    `
+    access.storage.setItem(draft, 'first prompt')
+    const saved = localStorage.getItem(draft)
+    localStorage.removeItem(session)
+    localStorage.removeItem(draft)
+    const failure = failureOf(() => access.storage.setItem(draft, 'pending prompt'))
+    return [saved, failure, await locked, localStorage.getItem(draft)]
+  `,
+  )
+
+  expect(result).toEqual(['first prompt', 'InvalidStateError', '/locked', null])
+})
+
+test('cleans up after an in-flight draft write without removing preferences', async ({ page }) => {
+  const result = await sessionTab(
+    page,
+    `
+    localStorage.setItem('harness/preferences', 'kept')
+    localStorage.setItem('harness/drafts/thread', 'thread prompt')
+    const queued = await navigator.locks.request(draft, async () => {
+      access.lock()
+      const { pending } = await tab.contentWindow.navigator.locks.query()
+      localStorage.setItem(draft, 'pending prompt')
+      return [pending.some(lock => lock.name === draft), access.signal.aborted]
+    })
+    return [queued, await locked, localStorage.getItem(session), localStorage.getItem(draft),
+      localStorage.getItem('harness/drafts/thread'), localStorage.getItem('harness/preferences')]
+  `,
+  )
+
+  expect(result).toEqual([[true, true], '/locked', null, null, null, 'kept'])
+})
+
+test('a delayed lock leaves a replacement pairing and its draft intact', async ({ page }) => {
+  const result = await sessionTab(
+    page,
+    `
+    await navigator.locks.request(draft, () => {
+      access.lock()
+      tab.contentWindow.localStorage.setItem(session, 'second')
+      localStorage.setItem(draft, 'second prompt')
+    })
+    return [await locked, localStorage.getItem(session), localStorage.getItem(draft)]
+  `,
+  )
+
+  expect(result).toEqual(['/locked', 'second', 'second prompt'])
+})
+
+test('a tokenless tab can save but cannot delete the draft of a newly paired session', async ({
+  page,
+}) => {
+  const result = await sessionTab(
+    page,
+
+    `
+    access.storage.setItem(draft, 'preview prompt')
+    const saved = localStorage.getItem(draft)
+    localStorage.setItem(session, 'paired')
+    localStorage.setItem(draft, 'paired prompt')
+    const failure = failureOf(() => access.storage.removeItem(draft))
+    return [saved, failure, await locked, localStorage.getItem(draft)]
+  `,
+    false,
+  )
+
+  expect(result).toEqual(['preview prompt', 'InvalidStateError', '/locked', 'paired prompt'])
+})
+
+test('follows live changes to system glass and motion without losing accent or opacity', async ({
+  page,
+}) => {
+  const media = (dark: boolean, reduce = false) =>
+    emulateMedia(page, {
+      'prefers-color-scheme': dark ? 'dark' : 'light',
+      'prefers-reduced-motion': reduce ? 'reduce' : 'no-preference',
+    })
+
+  const transparent = () =>
+    page.evaluate(`['.shell', 'main.sheet'].map(selector =>
+    getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgba(0, 0, 0, 0)')`)
+
+  const root = (state: string) => expect(page.locator(`html${state}`)).toHaveCount(1)
+
+  await media(false)
+
+  await page.goto(serverUrl('/appearance'))
+
+  await page.evaluate(`(async () => {
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'System', systemNotifications: false, completionSound: 'None', accent: 'Purple', windowOpacity: 74,
+    }))
+    await import('/main.js')
+  })()`)
+
+  await until(page, "document.querySelector('main') !== null", 30_000)
+
+  expect(await transparent()).toEqual([true, false])
+
+  await media(true)
+
+  await root('[data-glass]:not([data-reduced-motion])')
+
+  await media(true, true)
+
+  await root('[data-glass][data-reduced-motion]')
+
+  expect(await transparent()).toEqual([false, true])
+
+  expect(
+    await page.evaluate(`(() => {
+    const bubble = document.createElement('div')
+    bubble.className = 'message-user'
+    bubble.style.setProperty('--theme-message-surface', '#ffffff')
+    bubble.style.setProperty('--theme-message-foreground', '#000000')
+    document.querySelector('main.sheet').append(bubble)
+    const style = getComputedStyle(bubble)
+    const pair = [style.backgroundColor,style.color]
+    bubble.remove()
+    return pair
+  })()`),
+  ).toEqual(['rgb(255, 255, 255)', 'rgb(0, 0, 0)'])
+
+  expect(
+    await page.evaluate(`(() => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.fillStyle = getComputedStyle(document.querySelector('.shell')).backgroundColor
+    ctx.fillRect(0, 0, 1, 1)
+    return ctx.getImageData(0, 0, 1, 1).data[3]
+  })()`),
+  ).toBe(189)
+
+  await media(true)
+
+  await root('[data-glass]:not([data-reduced-motion])')
+
+  await media(false)
+
+  await root(':not([data-glass], [data-reduced-motion])')
+
+  expect(await transparent()).toEqual([true, false])
+
+  expect(
+    await page.evaluate(`['--window-opacity', '--ink-primary', '--control-primary', '--theme-sidebar-selection', '--status-running'].map(
+    name => document.documentElement.style.getPropertyValue(name))`),
+  ).toEqual(['74%', 'light-dark(#8e4ec6, #8e4ec6)', 'light-dark(#8e4ec6, #8e4ec6)', '', ''])
+})
+
+test.describe('narrow window', () => {
+  test.use({ viewport: { width: 360, height: 600 } })
+
+  test('restores the local wallpaper after the first paint without a workspace snapshot', async ({
+    page,
+  }) => {
+    await page.goto(serverUrl('/'))
+
+    const restored = await page.evaluate(`new Promise((resolve, reject) => {
+    localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
+    let deadline = Infinity
+    let mountedFrames = 0
+    const check = () => {
+      const sheet = document.querySelector('main')
+      const wallpaper = document.querySelector('.window-wallpaper')
+      if (wallpaper?.style.getPropertyValue('--backdrop-image')) {
+        return resolve(mountedFrames >= 2 && !sheet.querySelector('.backdrop'))
+      }
+      if (performance.now() > deadline) return resolve(false)
+      if (sheet && mountedFrames++ === 0) deadline = performance.now() + 3000
+      requestAnimationFrame(check)
+    }
+    requestAnimationFrame(check)
+    import('/main.js').catch(reject)
+  })`)
+
+    expect(restored).toBe(true)
+  })
+})
+
+test('direct pairing isolates pending drafts even when two databases share thread IDs', async ({
+  page,
+}) => {
+  await page.goto(serverUrl('/'))
+
+  const result = await page.evaluate(`(async () => {
+    const { openTab } = await import('/access.js')
+    const first = openTab('first', 'workspace-a')
+    await first.queue('Private')
+    const renewed = openTab('renewed', 'workspace-a')
+    const restored = await renewed.loadThreads()
+    const other = openTab('second', 'workspace-b')
+    const before = await other.loadThreads()
+    await other.queue('Other')
+    const late = await renewed.loadThreads()
+    const after = await openTab().loadThreads()
+    return [restored[0]?.submitted?.text, restored[0]?.pending, before, late, after.map(d => d.message.text)]
+  })()`)
+
+  expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
+
+test('an explicit Off restores wallpaper transitions when the OS reduces motion', async ({
+  page,
+}) => {
+  await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+
+  await page.goto(serverUrl('/appearance'))
+
+  await page.evaluate(`(async () => {
+    localStorage.setItem('harness/preferences', JSON.stringify({
+      theme: 'Light', systemNotifications: false, completionSound: 'None', reduceMotion: 'Off',
+    }))
+    localStorage.setItem('harness/background-image', document.createElement('canvas').toDataURL('image/jpeg'))
+    await import('/main.js')
+  })()`)
+
+  await until(page, "!!document.querySelector('main.sheet .backdrop-overlay')", 30_000)
+
+  expect(
+    await page.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('main.sheet .backdrop-overlay'))
+    return [style.transitionProperty, style.transitionDuration]
+  })()`),
+  ).toEqual(['opacity', '0.2s'])
+})

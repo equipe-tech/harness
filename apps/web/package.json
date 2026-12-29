@@ -20,5 +20,8 @@
     "katex": "0.16.47",
     "pele": "1.13.0",
     "shiki": "4.6.0"
+  },
+  "devDependencies": {
+    "bloodwright-core": "0.2.0"
   }
 }

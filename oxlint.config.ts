@@ -1,6 +1,7 @@
 import cloudflare from '@cloudflare/oxlint-config'
 
 const testFiles = [
+  '**/*.bloodwright.ts',
   '**/*.test.{ts,tsx}',
   '**/*.fixture.{ts,tsx}',
   '**/*.test-utils.{ts,tsx}',

@@ -1,7 +1,7 @@
 [install]
 linker = "isolated"
 minimumReleaseAge = 604800
-minimumReleaseAgeExcludes = ["@types/bun", "bun-types"]
+minimumReleaseAgeExcludes = ["@types/bun", "bun-types", "bloodwright-core"]
 
 [test]
 preload = ["./dev/scripts/test-environment.ts", "./dev/scripts/test-timeout.ts"]
