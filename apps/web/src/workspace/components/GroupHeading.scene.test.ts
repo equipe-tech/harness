@@ -55,13 +55,18 @@ const Heading = Html.component({
       throw new Error('Missing group')
     }
 
-    return groupHeading(h, section, true, {
-      toggle: 'Toggle',
-      pick: (id) => `Pick ${id}`,
-      menu: preview ? false : (open) => (open ? 'Open' : 'Close'),
-      action: (value) => value,
-      newChat: true,
-    })
+    return groupHeading(
+      h,
+      section,
+      { key: section.key, context: false },
+      {
+        toggle: 'Toggle',
+        pick: (id) => `Pick ${id}`,
+        menu: preview ? false : (open) => (open ? 'Open' : 'Close'),
+        action: (value) => value,
+        newChat: true,
+      },
+    )
   },
 })
 

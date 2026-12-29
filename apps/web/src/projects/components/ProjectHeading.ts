@@ -10,14 +10,14 @@ import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
 import type { Choice, MenuOwner } from '../../workspace/components/ChoiceMenu.ts'
 import { inlineRenameField } from '../../workspace/components/InlineRenameField.ts'
 import type { InlineRename } from '../../workspace/inline-rename.ts'
+import type { HeadingMenu } from '../../workspace/sidebar-groups.ts'
 
 type ProjectHeading = {
   readonly project: string
   readonly name: string
   readonly collapsed: boolean
   readonly count: number
-  readonly menuOpen: boolean
-  readonly contextMenu: boolean
+  readonly menu: HeadingMenu | null
   readonly rename: InlineRename | null
 }
 
@@ -59,7 +59,7 @@ const optionsMenu = <M>(
 
   return choiceMenu(h, {
     key: `project-options-${heading.project}`,
-    open: heading.menuOpen,
+    open: heading.menu !== null,
     label: `${heading.name} options`,
     title: 'Project options',
     look: `project-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
@@ -68,7 +68,7 @@ const optionsMenu = <M>(
     content: icon(h, 'more'),
     choices,
     changed: actions.changedMenu,
-    context: heading.contextMenu,
+    context: heading.menu?.context === true,
     owner,
   })
 }
@@ -95,7 +95,9 @@ export const projectHeading = <M>(
     )
   }
 
-  const area = h.div.class('project-head').attr('data-menu-open', heading.menuOpen ? '' : undefined)
+  const area = h.div
+    .class('project-head')
+    .attr('data-menu-open', heading.menu === null ? undefined : '')
 
   const content = (options: View.Content<M, never>) => [
     h.button

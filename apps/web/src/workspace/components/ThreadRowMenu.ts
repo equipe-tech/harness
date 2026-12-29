@@ -18,7 +18,6 @@ import type { Choice, MenuOwner } from './ChoiceMenu.ts'
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
   readonly menu: ThreadMenu | null
-  readonly context: boolean
   readonly picked: boolean
   readonly neighbors: NeighborSides | undefined
 }
@@ -232,7 +231,7 @@ export const threadRowMenu = <M>(
   actions: ThreadRowMenuActions<M>,
   owner: MenuOwner<M>,
 ) => {
-  const { thread, menu, context } = row
+  const { thread, menu } = row
   const { picked } = actions
 
   const choices = choiceSections([
@@ -259,7 +258,7 @@ export const threadRowMenu = <M>(
     content: icon(h, 'more'),
     choices,
     changed: actions.changedOpen,
-    context,
+    context: menu?.context === true,
     owner,
   })
 }

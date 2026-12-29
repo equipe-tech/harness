@@ -12,7 +12,7 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { counted } from '../count-label.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { completedGroupIds, groupLifecycle } from '../sidebar-groups.ts'
-import type { GroupAction } from '../sidebar-groups.ts'
+import type { GroupAction, HeadingMenu } from '../sidebar-groups.ts'
 import { attentionQueue } from '../sidebar-order.ts'
 import type { projectGroups } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -27,7 +27,6 @@ type GroupActions<M> = {
   readonly toggle: M
   readonly pick: (id: ThreadId) => M
   readonly menu: ((open: boolean, context: boolean) => M) | false
-  readonly context?: boolean
   readonly action: (action: GroupAction, ids: ReadonlyArray<ThreadId>) => M
   readonly completed?: Section['members']
   readonly newChat: boolean
@@ -196,9 +195,11 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
 export const groupHeading = <M>(
   h: Html.H<M>,
   section: Section,
-  open: boolean,
+  menu: HeadingMenu | null,
   actions: GroupActions<M>,
 ) => {
+  const open = menu !== null
+
   const wrap = (children: View.Children<M, never>) =>
     h.div.class('thread-group-entry').children(children)
 
@@ -228,7 +229,7 @@ export const groupHeading = <M>(
     content: icon(h, 'more'),
     choices: groupChoices(section, actions),
     changed: actions.menu,
-    context: actions.context === true,
+    context: menu?.context === true,
     owner: { wrap, area, content },
   })
 }

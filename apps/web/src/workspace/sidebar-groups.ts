@@ -148,9 +148,25 @@ export const sidebarGroupMessages = {
   },
 }
 
+export const HeadingMenu = Schema.Struct({ key: Schema.String, context: Schema.Boolean })
+
+export type HeadingMenu = typeof HeadingMenu.Type
+
+export const changedHeadingMenu = (
+  current: HeadingMenu | null,
+  { key, context }: HeadingMenu,
+  open: boolean,
+) => {
+  if (open) {
+    return { key, context }
+  }
+
+  return current?.key === key ? null : current
+}
+
 export const sidebarGroupFields = {
   selection: Schema.NullOr(SidebarSelection),
-  groupMenu: Schema.NullOr(Schema.String),
+  groupMenu: Schema.NullOr(HeadingMenu),
   groupEditor: Schema.NullOr(GroupEditor),
   groupSequence: Schema.Natural,
   groupPending: Schema.Boolean,

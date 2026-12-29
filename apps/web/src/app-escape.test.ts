@@ -36,7 +36,10 @@ test('gives Escape to the menu before selection and to selection before stopping
   }
 
   expect(
-    escapeMessage({ ...picking, threadMenu: { id, location: null, opening: 1 } }, running),
+    escapeMessage(
+      { ...picking, threadMenu: { id, context: false, location: null, opening: 1 } },
+      running,
+    ),
   ).toBeUndefined()
 
   expect(escapeMessage(picking, running)).toEqual({ _tag: 'PressedEscape' })

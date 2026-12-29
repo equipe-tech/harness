@@ -50,6 +50,7 @@ import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-reques
 import { sideChatMessages } from './workspace/side-chat-messages.ts'
 import { initialSideChats, SideChatState } from './workspace/side-chats.ts'
 import {
+  HeadingMenu,
   sidebarGroupMessages,
   sidebarGroupFields,
   initialSidebarGroups,
@@ -309,11 +310,10 @@ export const AppModel = Schema.Struct({
   groupDrafts: Schema.Record(Schema.String, GroupDraft),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
-  projectOptions: Schema.NullOr(Schema.String),
+  projectOptions: Schema.NullOr(HeadingMenu),
   projectRename: Schema.NullOr(InlineRename),
   threadMenu: Schema.NullOr(ThreadMenu),
   threadMenuOpenings: Schema.Natural,
-  contextMenu: Schema.Boolean,
   threadActionFailure: Schema.NullOr(ThreadActionFailure),
   threadRename: Schema.NullOr(InlineRename),
   threadChanges: Schema.Array(ThreadChange),
@@ -427,7 +427,6 @@ export const initialModel = (
   projectRename: null,
   threadMenu: null,
   threadMenuOpenings: 0,
-  contextMenu: false,
   threadActionFailure: null,
   threadRename: null,
   threadChanges: [],

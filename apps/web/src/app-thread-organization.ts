@@ -29,9 +29,8 @@ const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open, con
   const opening = $.model.threadMenuOpenings + 1
 
   return $.evolve({
-    threadMenu: { id, opening, location: null },
+    threadMenu: { id, context, opening, location: null },
     threadMenuOpenings: opening,
-    contextMenu: context,
     threadActionFailure: null,
   }).run(
     GetThreadLocation.make({ id }).pipe(

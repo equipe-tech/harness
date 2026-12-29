@@ -2,6 +2,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
+import type { HeadingMenu } from '../sidebar-groups.ts'
 import { threadRow } from './ThreadRow.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
 import { threadSections } from './ThreadSections.ts'
@@ -18,13 +19,13 @@ type List<M> =
   | { readonly kind: 'flat'; readonly threads: ReadonlyArray<ThreadSummary> }
 
 type ListState = ThreadRowState & {
-  readonly groupMenu?: string | null
-  readonly projectOptions: string | null
+  readonly groupMenu?: HeadingMenu | null
+  readonly projectOptions: HeadingMenu | null
   readonly projectRename: { readonly target: string } | null
 }
 
 const retainedKeys = (state: ListState) => {
-  const groups = [state.groupMenu, state.projectOptions, state.projectRename?.target]
+  const groups = [state.groupMenu?.key, state.projectOptions?.key, state.projectRename?.target]
 
   const threads = [
     state.selected,

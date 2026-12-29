@@ -16,6 +16,7 @@ import {
   settledRename,
   startedRename,
 } from './workspace/inline-rename.ts'
+import { changedHeadingMenu } from './workspace/sidebar-groups.ts'
 
 export const changedProjectMenu = AppDef.update('ChangedProjectMenu', ($, { open }) =>
   $.evolve({ projectMenu: open }),
@@ -40,8 +41,7 @@ export const changedProjectOptions = AppDef.update(
   'ChangedProjectOptions',
   ($, { project, open, context }) =>
     $.evolve({
-      projectOptions: (current) => (open ? project : current === project ? null : current),
-      ...(open && { contextMenu: context }),
+      projectOptions: (current) => changedHeadingMenu(current, { key: project, context }, open),
     }),
 )
 

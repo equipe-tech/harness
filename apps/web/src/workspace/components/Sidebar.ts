@@ -15,6 +15,7 @@ import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
+import type { HeadingMenu } from '../sidebar-groups.ts'
 import {
   attentionQueue,
   inboxCount,
@@ -47,7 +48,7 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 )
 
 type SidebarState = ThreadRowState & {
-  readonly groupMenu?: string | null
+  readonly groupMenu?: HeadingMenu | null
   readonly view: SidebarView
   readonly listView: SidebarView
   readonly viewMenu: boolean
@@ -62,7 +63,7 @@ type SidebarState = ThreadRowState & {
   readonly panelOpen: boolean
   readonly projectMenu: boolean
   readonly noProjects: boolean
-  readonly projectOptions: string | null
+  readonly projectOptions: HeadingMenu | null
   readonly projectRename: InlineRename | null
   readonly archiveNotice: ArchiveNotice | null
 }
@@ -248,20 +249,20 @@ const projects = <M>(
           const toggle = actions.toggledProject(key)
           const menu = actions.changedGroupMenu
           const picked = actions.pickedGroupAction
+          const groupMenu = state.groupMenu?.key === key ? state.groupMenu : null
 
           return {
             key,
             threads,
             heading: () =>
               groupId !== null
-                ? groupHeading(h, section, state.groupMenu === key, {
+                ? groupHeading(h, section, groupMenu, {
                     toggle,
                     pick: actions.pickedThread,
                     menu: menu && picked ? (open, context) => menu(key, open, context) : false,
-                    context: state.contextMenu === true,
                     action: (action, ids) =>
                       picked ? picked(project, groupId, action, ids) : toggle,
-                    completed: state.groupMenu === key ? lists.completed : [],
+                    completed: groupMenu === null ? [] : lists.completed,
                     newChat: startable.has(key),
                     disabled: actions.groupingDisabled,
                   })
@@ -272,8 +273,7 @@ const projects = <M>(
                       name,
                       collapsed,
                       count,
-                      menuOpen: state.projectOptions === key,
-                      contextMenu: state.contextMenu === true,
+                      menu: state.projectOptions?.key === key ? state.projectOptions : null,
                       rename: state.projectRename?.target === key ? state.projectRename : null,
                     },
                     projectHeadingActions(actions, key, name),

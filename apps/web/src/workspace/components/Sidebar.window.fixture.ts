@@ -65,12 +65,10 @@ const queries = {
 const menus = (message: typeof AppMessage.Type) => ({
   ...(message._tag === 'ChangedSearch' && { search: message.text }),
   ...(message._tag === 'ChangedGroupMenu' && {
-    groupMenu: message.open ? message.key : null,
-    contextMenu: message.context,
+    groupMenu: message.open ? { key: message.key, context: message.context } : null,
   }),
   ...(message._tag === 'ChangedProjectOptions' && {
-    projectOptions: message.open ? message.project : null,
-    contextMenu: message.context,
+    projectOptions: message.open ? { key: message.project, context: message.context } : null,
   }),
   ...(message._tag === 'ChangedViewMenu' && { viewMenu: message.open }),
   ...(message._tag === 'ShowedMoreCompleted' && { completedShown: 20 }),
@@ -103,9 +101,13 @@ const Fixture = Html.component({
         return $.evolve({ selected: message.id })
       case 'ChangedThreadMenu':
         return $.evolve({
-          contextMenu: message.context,
           threadMenu: message.open
-            ? { id: message.id, opening: 1, location: { path: '/work', branch: 'main' } }
+            ? {
+                id: message.id,
+                context: message.context,
+                opening: 1,
+                location: { path: '/work', branch: 'main' },
+              }
             : null,
         })
       case 'ChangedThreadSubmenu':

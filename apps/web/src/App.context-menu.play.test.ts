@@ -7,7 +7,7 @@ import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
@@ -81,6 +81,7 @@ const withApp = <A, E>(body: (app: Effect.Success<typeof opened>) => Effect.Effe
   )
 
 const menu = HtmlLocator.role('menu')
+const menuOf = (entry: string) => Locator.inside(Locator.className(entry), menu)
 const rename = HtmlLocator.role('menuitem', { name: 'Rename thread' })
 const ungroup = HtmlLocator.role('menuitem', { name: 'Ungroup…' })
 const settings = HtmlLocator.role('menuitem', { name: 'Project settings' })
@@ -117,6 +118,25 @@ for (const [heading, options, choice] of [
       }),
     ))
 }
+
+test('keeps the alignment of each open menu while another one opens', () =>
+  withApp(({ play }) =>
+    Effect.gen(function* () {
+      yield* play.fire(button('Docs'), 'contextmenu', pointer)
+
+      yield* play.click(button('Service options'))
+
+      yield* play.expect(menuOf('thread-entry')).toHaveAttribute('data-align', 'start')
+
+      yield* play.fire(button('Release, 1 thread'), 'contextmenu', pointer)
+
+      yield* play.expect(menuOf('thread-group-entry')).toHaveAttribute('data-align', 'start')
+
+      yield* play
+        .expect(Locator.className('project-options-menu'))
+        .toHaveAttribute('data-align', 'end')
+    }),
+  ))
 
 test('opens the row menu from the keyboard and leaves starting and renamed rows to the browser', () =>
   withApp(({ play }) =>

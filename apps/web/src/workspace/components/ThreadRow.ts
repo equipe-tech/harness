@@ -55,7 +55,6 @@ export type ThreadRowState = {
   readonly selected: ThreadId | null
   readonly selection?: SidebarSelection | null
   readonly threadMenu: ThreadMenu | null
-  readonly contextMenu?: boolean
   readonly threadRename: InlineRename | null
   readonly threadActionFailure: ThreadActionFailure | null
   readonly pullRequestBadges: Readonly<Record<string, PullRequestBadge>>
@@ -322,7 +321,6 @@ const listedRow = <M>(
   age: string | null,
   detail: string | null,
   menu: ThreadMenu | null,
-  context: boolean,
   failure: ThreadActionFailure | null,
   position: number,
   count: number,
@@ -386,7 +384,7 @@ const listedRow = <M>(
 
   return threadRowMenu(
     h,
-    { thread, menu, context, picked: pick === 'Picked', neighbors },
+    { thread, menu, picked: pick === 'Picked', neighbors },
     {
       changedOpen: (open, fromRow) => changedMenu(thread.id, open, fromRow),
       changedSubmenu: (submenu, open) => actions.changedThreadSubmenu(thread.id, submenu, open),
@@ -437,7 +435,6 @@ export const threadRow = <M>(
         tree ? null : rowAge(thread, state.sidebarNow),
         secondLine(thread, state, tree),
         rowMenu(thread, state),
-        rowMenu(thread, state) !== null && state.contextMenu === true,
         rowFailure(thread, state),
         position,
         count,
