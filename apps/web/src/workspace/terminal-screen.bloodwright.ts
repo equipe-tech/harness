@@ -1,7 +1,7 @@
 import type { Page } from 'bloodwright-core/runner'
 import { expect, test } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until } from '../bloodwright.test-utils.ts'
+import { fixturePage, until } from '../bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./terminal-screen.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'terminal'],
@@ -19,7 +19,7 @@ const withoutWebgl = `HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCan
 })`
 
 const openWithoutWebgl = async (page: Page) => {
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: withoutWebgl })
+  await page.addInitScript(withoutWebgl)
 
   await open(page, { head, body: '<body data-without-webgl>' })
 }
@@ -33,11 +33,7 @@ const clickRow = async (page: Page, start: string) => {
     return { x: left + 3, y: top + height / 2 }
   })()`)
 
-  await page.send('Input.dispatchMouseEvent', { ...at, type: 'mouseMoved' })
-
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await page.send('Input.dispatchMouseEvent', { ...at, type, button: 'left', clickCount: 1 })
-  }
+  await page.mouse.click(at.x, at.y)
 }
 
 const openOutput = async (page: Page, output: (cols: number) => string, shown: string) => {
@@ -113,7 +109,7 @@ test('restyles an open terminal in place, with its text and a new size', async (
 test('follows the system color scheme without another resize of the shell', async ({ page }) => {
   await openWithoutWebgl(page)
 
-  const scheme = (value: 'light' | 'dark') => emulateMedia(page, { 'prefers-color-scheme': value })
+  const scheme = (value: 'light' | 'dark') => page.emulateMedia({ colorScheme: value })
 
   const paints = (color: string) =>
     until(

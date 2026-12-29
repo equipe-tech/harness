@@ -1,20 +1,5 @@
 import type { Page } from 'bloodwright-core/runner'
 
-type ProtocolValue =
-  | string
-  | number
-  | boolean
-  | ReadonlyArray<ProtocolValue>
-  | { readonly [name: string]: ProtocolValue }
-
-declare module 'bloodwright-core/runner' {
-  interface Page {
-    readonly keyboard: { press(key: string): Promise<void> }
-    send(method: string, params?: { readonly [name: string]: ProtocolValue }): Promise<void>
-    reload(): Promise<void>
-  }
-}
-
 type Fixture = {
   readonly stylesheets?: ReadonlyArray<string>
   readonly extraCss?: string
@@ -63,22 +48,9 @@ export const fixturePage = (entrypoint: string, options: Fixture = {}) => {
 }
 
 export const until = async (page: Page, condition: string, timeoutMs = 3000) => {
-  const met = await page.evaluate(`new Promise((resolve) => {
-    const deadline = performance.now() + ${timeoutMs}
-    const check = () => {
-      if (${condition}) resolve(true)
-      else if (performance.now() >= deadline) resolve(false)
-      else requestAnimationFrame(check)
-    }
-    check()
-  })`)
-
-  if (met !== true) {
-    throw new Error(`Condition not met within ${timeoutMs} ms: ${condition}`)
+  try {
+    await page.waitForFunction(`Boolean(${condition})`, undefined, { timeout: timeoutMs })
+  } catch (error) {
+    throw new Error(`Could not satisfy condition: ${condition}`, { cause: error })
   }
 }
-
-export const emulateMedia = (page: Page, features: Readonly<Record<string, string>>) =>
-  page.send('Emulation.setEmulatedMedia', {
-    features: Object.entries(features).map(([name, value]) => ({ name, value })),
-  })

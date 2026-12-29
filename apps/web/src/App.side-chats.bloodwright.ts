@@ -49,12 +49,6 @@ const openParent = async (page: Page) => {
 
   const announce = (name: string) => page.evaluate(`document.dispatchEvent(new Event('${name}'))`)
 
-  const mouse = async (at: { readonly x: number; readonly y: number }, clickCount: number) => {
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount })
-    }
-  }
-
   const centre = (label: string) =>
     page.evaluate<{ readonly x: number; readonly y: number }>(
       `(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(${button(label)}.getBoundingClientRect())`,
@@ -64,7 +58,7 @@ const openParent = async (page: Page) => {
 
   await click('Open the environment panel')
 
-  return { until, click, press, strayKey, announce, mouse, centre }
+  return { until, click, press, strayKey, announce, centre }
 }
 
 const openSideChat = async (page: Page) => {
@@ -95,7 +89,7 @@ for (const label of ['Stop run', 'Continue run']) {
   test(`the double click that sends a question never presses ${label}, and one click later does`, async ({
     page,
   }) => {
-    const { until, announce, mouse, centre } = await openParent(page)
+    const { until, announce, centre } = await openParent(page)
 
     if (label === 'Continue run') {
       await announce('stop-parent')
@@ -109,17 +103,21 @@ for (const label of ['Stop run', 'Continue run']) {
 
     const at = await centre('Send message')
 
-    await mouse(at, 1)
+    await page.mouse.click(at.x, at.y)
 
     await until(`${button(label)} !== undefined && ${sideField} !== null`)
 
-    await mouse(at, 2)
+    await page.mouse.down({ clickCount: 2 })
+
+    await page.mouse.up({ clickCount: 2 })
 
     await page.evaluate(frame)
 
     expect(await page.evaluate(requests)).toBe('Start ')
 
-    await mouse(await centre(label), 1)
+    const control = await centre(label)
+
+    await page.mouse.click(control.x, control.y)
 
     await until(`(${requests}).includes(', ')`)
   })
@@ -213,7 +211,7 @@ test('stray typing, focus and Escape follow the chat used last and never cross o
     ),
   ).toBe(true)
 
-  await page.evaluate(`${parentField}.focus()`)
+  await page.locator('message-field[aria-label="Message draft"]').focus()
 
   await strayKey('b')
 
@@ -383,12 +381,7 @@ test('the button leaves the composer when a shorter window takes the room below 
 
   await until(`(({ ask, passage }) => ask && ask.top >= passage.bottom)(${placement})`)
 
-  await page.send('Emulation.setDeviceMetricsOverride', {
-    width: 1280,
-    height: 610,
-    deviceScaleFactor: 1,
-    mobile: false,
-  })
+  await page.setViewportSize({ width: 1280, height: 610 })
 
   await until(`innerHeight === 610 && (({ ask, passage, composer }) =>
     ask && passage.bottom < composer.top && ask.bottom <= passage.top
@@ -398,7 +391,7 @@ test('the button leaves the composer when a shorter window takes the room below 
 test('a drag passes through the button, which takes a click after the release', async ({
   page,
 }) => {
-  const { until, mouse, centre } = await openParent(page)
+  const { until, centre } = await openParent(page)
 
   const word = (line: number, edge: 'left' | 'right') =>
     page.evaluate<{ readonly x: number; readonly y: number }>(`(() => {
@@ -410,12 +403,15 @@ test('a drag passes through the button, which takes a click after the release', 
       return { x: place.${edge}, y: place.top + place.height / 2 }
     })()`)
 
-  const drag = (type: string, at: { readonly x: number; readonly y: number }, buttons: number) =>
-    page.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons, clickCount: 1 })
+  const start = await word(-8, 'left')
 
-  await drag('mousePressed', await word(-8, 'left'), 1)
+  const end = await word(-6, 'right')
 
-  await drag('mouseMoved', await word(-6, 'right'), 1)
+  await page.mouse.move(start.x, start.y)
+
+  await page.mouse.down()
+
+  await page.mouse.move(end.x, end.y)
 
   await until("document.querySelector('.passage-action button') !== null")
 
@@ -427,17 +423,19 @@ test('a drag passes through the button, which takes a click after the release', 
     ),
   ).toBe(true)
 
-  await drag('mouseMoved', crossed, 1)
+  await page.mouse.move(crossed.x, crossed.y)
 
   await until("getSelection().toString().includes('Paragraph 55')")
 
-  await drag('mouseReleased', crossed, 0)
+  await page.mouse.up()
 
   await until(
     `(({ ask, passage }) => ask && ask.top >= passage.bottom && ask.top - passage.bottom < 16)(${placement})`,
   )
 
-  await mouse(await centre('Ask in side chat'), 1)
+  const ask = await centre('Ask in side chat')
+
+  await page.mouse.click(ask.x, ask.y)
 
   await until(`${sideField}?.textContent.includes('> Paragraph 55')`)
 })

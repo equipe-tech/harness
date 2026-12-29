@@ -295,13 +295,11 @@ test.describe('in a medium window', () => {
 
     expect(await page.evaluate(slot)).toEqual(['1', '0', 'New'])
 
-    const point = await page.evaluate<{ x: number; y: number }>(`(() => {
-    const { x, y, height } = ${status}.closest('.thread-group-heading').getBoundingClientRect()
+    const heading = page.locator(
+      '.thread-group-heading:has([aria-label^="Open Task 0 in Release"])',
+    )
 
-    return { x: x + 40, y: y + height / 2 }
-  })()`)
-
-    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await heading.hover()
 
     await until(page, `getComputedStyle(${newChat}).opacity === '1'`)
 
@@ -412,9 +410,7 @@ test.describe('in a wide window', () => {
     const filter = async (value: string) => {
       await page.evaluate('document.activeElement.select()')
 
-      await (value === ''
-        ? page.keyboard.press('Backspace')
-        : page.send('Input.insertText', { text: value }))
+      await (value === '' ? page.keyboard.press('Backspace') : page.keyboard.insertText(value))
     }
 
     await filter('tAsK 171')

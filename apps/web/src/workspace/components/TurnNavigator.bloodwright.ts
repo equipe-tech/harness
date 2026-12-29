@@ -1,7 +1,7 @@
 import { expect, test } from 'bloodwright-core/runner'
 import type { Page } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { fixturePage, until } from '../../bloodwright.test-utils.ts'
 import { alignedTurn, currentTurn, pickTurn } from './Conversation.turns.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./Conversation.window.fixture.ts'), {
@@ -12,7 +12,7 @@ const open = fixturePage(import.meta.resolve('./Conversation.window.fixture.ts')
 test.use({ viewport: { width: 1060, height: 720 } })
 
 const interruptGlide = async (page: Page, interrupt: string) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'no-preference' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
 
   await open(page, { body: '<body data-completed data-tall>' })
 
@@ -88,7 +88,7 @@ test('marks the historical Zen continuation current after its first page unmount
 test('finishes a smooth rail jump in a short conversation while the latest run folds', async ({
   page,
 }) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'no-preference' })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
 
   await open(page, {
     body: '<body data-short data-tall data-narrated data-summary data-count="2" data-answer="40">',
@@ -123,7 +123,7 @@ test('finishes a smooth rail jump in a short conversation while the latest run f
 })
 
 test('keeps a long rail whole and marks every turn in view', async ({ page }) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
 
   await open(page, { body: '<body data-completed>' })
 
@@ -151,7 +151,7 @@ test('keeps a long rail whole and marks every turn in view', async ({ page }) =>
 })
 
 const openShortRail = async (page: Page) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
 
   await open(page, { body: '<body data-short data-reading data-completed>' })
 
@@ -218,7 +218,7 @@ test('previews the turn under the pointer, then jumps to it on click', async ({ 
 })
 
 test('jumps with Enter pressed right after the arrow keys', async ({ page }) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
 
   await open(page, { body: '<body data-completed>' })
 

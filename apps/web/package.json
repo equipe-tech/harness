@@ -22,6 +22,6 @@
     "shiki": "4.6.0"
   },
   "devDependencies": {
-    "bloodwright-core": "0.2.0"
+    "bloodwright-core": "0.2.1"
   }
 }

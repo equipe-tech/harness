@@ -14,7 +14,7 @@ const withoutWebgl = `HTMLCanvasElement.prototype.getContext = new Proxy(
 test.use({ viewport: { width: 900, height: 800 } })
 
 test('keeps the sample text in the preview and redraws it at the chosen size', async ({ page }) => {
-  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: withoutWebgl })
+  await page.addInitScript(withoutWebgl)
 
   await open(page)
 

@@ -2,7 +2,7 @@ import { expect, test } from 'bloodwright-core/runner'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { painted } from './App.selectors.test-utils.ts'
-import { emulateMedia, fixturePage, until } from './bloodwright.test-utils.ts'
+import { fixturePage, until } from './bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./App.drop.fixture.ts'))
 
@@ -72,7 +72,7 @@ test('uploads a second heading drop while the first is pending and removes its t
 test('a live switch to dark glass releases the hidden thread wallpaper and restores it in light mode', async ({
   page,
 }) => {
-  const mode = (value: string) => emulateMedia(page, { 'prefers-color-scheme': value })
+  const mode = (value: 'light' | 'dark') => page.emulateMedia({ colorScheme: value })
   const sheet = painted('main.sheet')
   const wallpaper = painted('.window-wallpaper')
   const source = (target: string) => page.evaluate<string>(`${target}.slice(5,-2)`)

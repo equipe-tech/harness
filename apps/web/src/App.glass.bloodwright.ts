@@ -87,7 +87,7 @@ test('focusing the message field draws no border around it', async ({ page }) =>
 
   const resting = await page.evaluate(surfaces)
 
-  await page.evaluate("document.querySelector('.message-field').focus()")
+  await page.locator('message-field').focus()
 
   expect(await page.evaluate("document.activeElement.matches(':focus-visible')")).toBe(true)
 

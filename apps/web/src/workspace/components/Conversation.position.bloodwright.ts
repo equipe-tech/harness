@@ -1,7 +1,7 @@
 import { expect, test } from 'bloodwright-core/runner'
 import type { Page } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { fixturePage, until } from '../../bloodwright.test-utils.ts'
 import { alignedTurn, pickTurn } from './Conversation.turns.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./Conversation.window.fixture.ts'), {
@@ -230,7 +230,7 @@ test.describe('on a wide sheet', () => {
   test('restores the visible part of an offscreen reply after another thread and a new turn', async ({
     page,
   }) => {
-    await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
 
     await openConversation(page)
 
@@ -281,7 +281,7 @@ test.describe('on a wide sheet', () => {
   test('keeps an inline turn jump when the first live snapshot arrives before its first scroll', async ({
     page,
   }) => {
-    await emulateMedia(page, { 'prefers-reduced-motion': 'no-preference' })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
 
     await openConversation(page, 'data-inline')
 

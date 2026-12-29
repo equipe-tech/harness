@@ -29,28 +29,6 @@ const open = async (page: Page, attributes: string) => {
   })()`)
 }
 
-const clickInPlace = async (page: Page, selector: string) => {
-  const target = `document.querySelector('${selector}')`
-
-  const center = `(({ x, y, width, height }) => ({
-    x: x + width / 2,
-    y: y + height / 2,
-  }))(${target}.getBoundingClientRect())`
-
-  await until(
-    page,
-    `${target} && ((point) => ${target}.contains(document.elementFromPoint(point.x, point.y)))(${center})`,
-  )
-
-  const point = await page.evaluate<{ x: number; y: number }>(center)
-
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await page.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
-  }
-}
-
 test.use({ viewport: { width: 1060, height: 633 } })
 
 test('keeps the clicked row in place when a followed run expands, and follows again once closed', async ({
@@ -66,7 +44,7 @@ test('keeps the clicked row in place when a followed run expands, and follows ag
 
   expect(await page.evaluate('before > 0 && offset(latest()) < 0')).toBe(true)
 
-  await clickInPlace(page, latestFold)
+  await page.locator(latestFold).click()
 
   await until(page, 'fold().ariaExpanded === "true" && !jump.inert')
 
@@ -74,7 +52,7 @@ test('keeps the clicked row in place when a followed run expands, and follows ag
 
   expect(await page.evaluate('Math.abs(offset(fold()) - before) < 1')).toBe(true)
 
-  await clickInPlace(page, latestFold)
+  await page.locator(latestFold).click()
 
   await until(page, 'fold().ariaExpanded === "false" && atEnd() && jump.inert')
 })
@@ -88,7 +66,7 @@ test('keeps the clicked row in place when expanding moves the turn into a virtua
 
   await page.evaluate('window.before = offset(fold())')
 
-  await clickInPlace(page, latestFold)
+  await page.locator(latestFold).click()
 
   await until(page, 'latest().querySelector("[data-history-window]") && !jump.inert')
 
@@ -254,7 +232,7 @@ test('keeps focus and an opened fold unchanged while the run goes on', async ({ 
 
   await page.evaluate('frames()')
 
-  await clickInPlace(page, latestFold)
+  await page.locator(latestFold).click()
 
   await until(page, 'fold().ariaExpanded === "true" && !jump.inert')
 
@@ -345,7 +323,7 @@ test('restores the focused copy button after revealing a repaginated answer', as
 const focusLongFold = async (page: Page) => {
   await open(page, 'data-completed data-intermediate="110"')
 
-  await clickInPlace(page, latestFold)
+  await page.locator(latestFold).click()
 
   await until(page, 'fold()?.ariaExpanded === "true" && document.activeElement === fold()')
 }

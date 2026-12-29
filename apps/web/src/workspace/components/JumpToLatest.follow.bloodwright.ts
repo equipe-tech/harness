@@ -1,6 +1,6 @@
 import { expect, test } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { fixturePage, until } from '../../bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./JumpToLatest.follow.fixture.ts'))
 
@@ -33,7 +33,7 @@ test.describe('on a narrow sheet', () => {
   test('reaches the remeasured bottom at the first scrollend of a virtualized jump', async ({
     page,
   }) => {
-    await emulateMedia(page, { 'prefers-reduced-motion': 'no-preference' })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
 
     await open(page, { head: '<title>Virtualized jump</title>', body: '<body data-windowed>' })
 
@@ -57,7 +57,7 @@ test.describe('on a wide sheet', () => {
   test('jumps immediately when the saved motion choice overrides an animated OS', async ({
     page,
   }) => {
-    await emulateMedia(page, { 'prefers-reduced-motion': 'no-preference' })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
 
     await open(page)
 

@@ -13,14 +13,14 @@ test('takes the focus once when asked and leaves it alone across the retained ed
 
   await page.evaluate(`(() => { ${await fixture.text()} })()`)
 
-  await page.evaluate("document.querySelector('input').focus()")
+  await page.locator('input').focus()
 
   await page.evaluate("document.querySelector('#request').click()")
 
   await until(page, "document.activeElement.getAttribute('role') === 'textbox'")
 
   for (const shown of ['Retained', 'Live']) {
-    await page.evaluate("document.querySelector('input').focus()")
+    await page.locator('input').focus()
 
     await page.evaluate("document.querySelector('#swap').click()")
 

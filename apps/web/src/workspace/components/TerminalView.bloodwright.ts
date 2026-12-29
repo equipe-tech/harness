@@ -25,7 +25,7 @@ test('holds early input until the shell starts and says when the screen is behin
 
   await until(page, terminalFocused)
 
-  await page.send('Input.insertText', { text: 'early' })
+  await page.keyboard.insertText('early')
 
   await send(page, 'frame')
 

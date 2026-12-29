@@ -1,7 +1,7 @@
 import type { Page } from 'bloodwright-core/runner'
 import { expect, test } from 'bloodwright-core/runner'
 
-import { emulateMedia, serverUrl, until } from './bloodwright.test-utils.ts'
+import { serverUrl, until } from './bloodwright.test-utils.ts'
 
 test.use({ viewport: { width: 800, height: 600 } })
 
@@ -188,9 +188,9 @@ test('follows live changes to system glass and motion without losing accent or o
   page,
 }) => {
   const media = (dark: boolean, reduce = false) =>
-    emulateMedia(page, {
-      'prefers-color-scheme': dark ? 'dark' : 'light',
-      'prefers-reduced-motion': reduce ? 'reduce' : 'no-preference',
+    page.emulateMedia({
+      colorScheme: dark ? 'dark' : 'light',
+      reducedMotion: reduce ? 'reduce' : 'no-preference',
     })
 
   const transparent = () =>
@@ -318,7 +318,7 @@ test('direct pairing isolates pending drafts even when two databases share threa
 test('an explicit Off restores wallpaper transitions when the OS reduces motion', async ({
   page,
 }) => {
-  await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
 
   await page.goto(serverUrl('/appearance'))
 

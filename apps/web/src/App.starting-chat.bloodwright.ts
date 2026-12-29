@@ -1,7 +1,7 @@
 import { expect, test } from 'bloodwright-core/runner'
 import type { Page } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until as untilTrue } from './bloodwright.test-utils.ts'
+import { fixturePage, until as untilTrue } from './bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./App.starting-chat.browser.fixture.ts'), {
   stylesheets: ['tokens', 'styles'],
@@ -32,7 +32,7 @@ const written = async (page: Page, reducedMotion: 'reduce' | 'no-preference') =>
     await until(condition)
   }
 
-  await emulateMedia(page, { 'prefers-reduced-motion': reducedMotion })
+  await page.emulateMedia({ reducedMotion })
 
   await open(page)
 

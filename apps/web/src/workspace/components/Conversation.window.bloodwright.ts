@@ -1,6 +1,6 @@
 import { expect, test } from 'bloodwright-core/runner'
 
-import { emulateMedia, fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { fixturePage, until } from '../../bloodwright.test-utils.ts'
 import { alignedTurn, currentTurn, pickTurn } from './Conversation.turns.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./Conversation.window.fixture.ts'), {
@@ -14,7 +14,7 @@ test.describe('on a wide sheet', () => {
   test('aligns the chosen turn after tall preceding replies are measured with reduced motion', async ({
     page,
   }) => {
-    await emulateMedia(page, { 'prefers-reduced-motion': 'reduce' })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
 
     await open(page, { head: '<title>Reduced motion</title>', body: '<body data-tall>' })
 

@@ -144,16 +144,22 @@ const startRunner = () =>
     },
   )
 
-const stopServer = () => {
-  void server.stop(true)
-}
-
-process.on('SIGINT', stopServer)
-
-process.on('SIGTERM', stopServer)
-
 try {
-  process.exitCode = await startRunner().exited
+  const child = startRunner()
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
+
+  process.on('SIGINT', interrupt)
+
+  process.on('SIGTERM', terminate)
+
+  try {
+    process.exitCode = await child.exited
+  } finally {
+    process.off('SIGINT', interrupt)
+
+    process.off('SIGTERM', terminate)
+  }
 } finally {
   await server.stop(true)
 }
