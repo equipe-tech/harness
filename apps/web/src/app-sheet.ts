@@ -29,6 +29,7 @@ import type { ImageControls } from './workspace/components/Composer.ts'
 import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
+import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
@@ -38,6 +39,7 @@ import { hostsSideChats } from './workspace/side-chats.ts'
 import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
+import { turnQuestions } from './workspace/turn-questions.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
 import { coversCoordinator } from './workspace/worker-panel.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
@@ -107,6 +109,17 @@ const turnNavigator = (
   const turns = turnPreviews(display === 'Zen' ? zenTranscript(timeline) : timeline)
 
   return TurnNavigator(h, { key: `turns-${id}`, props: { turns } })
+}
+
+const questionPill = (
+  h: H,
+  timeline: ThreadDetail['timeline'],
+  id: ThreadId,
+  display: Preferences['workDisplay'],
+) => {
+  const questions = turnQuestions(display === 'Zen' ? zenTranscript(timeline) : timeline)
+
+  return JumpToQuestion(h, { key: `question-${id}`, props: { questions } })
 }
 
 const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
@@ -294,6 +307,7 @@ export const chatView = (
       retry,
     }),
     !side && turnRail(h, data, display),
+    !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
     area.key('chat-area').onMount(InsetTimeline({ pending: pending?.inputId ?? null })),
   ]
 }

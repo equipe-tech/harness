@@ -391,6 +391,9 @@ const steppedAttention = AppDef.update('SteppedAttention', ($, { step }) => {
 export const threadNavigationUpdates = {
   SteppedAttention: steppedAttention,
   HoveredThread: AppDef.update('HoveredThread', ($, { id }) => $.evolve({ hoveredThread: id })),
+  LeftThreadRow: AppDef.update('LeftThreadRow', ($, { id }) =>
+    $.evolve({ hoveredThread: (hovered) => (hovered === id ? null : hovered) }),
+  ),
   ExpiredPreviousThread: AppDef.update('ExpiredPreviousThread', ($, { id }) =>
     $.model.previousThread === id ? $.evolve({ previousThread: null }) : $.model,
   ),

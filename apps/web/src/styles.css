@@ -567,6 +567,9 @@ textarea:focus-visible {
 .shell > .sidebar {
   grid-area: 1 / 1;
 }
+.shell > .thread-preview-host {
+  display: contents;
+}
 .sidebar {
   --ink-text: var(--theme-sidebar-text);
   --ink-text-muted: var(--theme-sidebar-muted);
@@ -3437,7 +3440,33 @@ textarea:focus-visible {
     padding-inline: 0;
   }
 }
-.jump-latest-button {
+.jump-question {
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: center;
+  max-width: min(320px, 100% - 2 * var(--space-4));
+  margin-block-start: var(--space-2);
+  opacity: 0;
+  scale: 0.94;
+  translate: 0 calc(-1 * var(--space-2));
+  pointer-events: none;
+}
+.jump-question[data-open] {
+  opacity: 1;
+  scale: 1;
+  translate: none;
+}
+.jump-question-button {
+  max-width: 100%;
+  padding-inline-end: var(--space-1);
+}
+.jump-question-text {
+  min-width: 0;
+  padding-inline-end: var(--space-3);
+  overflow: hidden;
+  mask-image: linear-gradient(to right, white calc(100% - var(--space-3)), transparent);
+}
+:is(.jump-latest-button, .jump-question-button) {
   min-width: 0;
   overflow: hidden;
   border-radius: var(--rounded-full);
@@ -3447,7 +3476,7 @@ textarea:focus-visible {
     0 12px 32px -8px var(--elevation-2-drop);
   pointer-events: auto;
 }
-.jump-latest-button > .icon {
+:is(.jump-latest-button, .jump-question-button) > .icon {
   width: var(--badge-icon);
   height: var(--badge-icon);
   color: var(--ink-text-muted);
@@ -3462,6 +3491,12 @@ textarea:focus-visible {
   transition:
     grid-template-columns 320ms var(--ease-out),
     margin-inline-end 320ms var(--ease-out),
+    opacity 200ms var(--ease-out),
+    scale 320ms var(--ease-out),
+    translate 320ms var(--ease-out);
+}
+:where(:root:not([data-reduced-motion])) .jump-question {
+  transition:
     opacity 200ms var(--ease-out),
     scale 320ms var(--ease-out),
     translate 320ms var(--ease-out);

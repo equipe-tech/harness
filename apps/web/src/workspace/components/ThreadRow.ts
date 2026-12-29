@@ -32,7 +32,8 @@ import type {
   ThreadSubmenu,
 } from '../thread-organization.ts'
 import type { NeighborSides } from '../thread-placement.ts'
-import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
+import { lifecycleLabel, projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
+import { threadRowId } from '../thread-row-gestures.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
@@ -52,6 +53,7 @@ export type ThreadRowState = {
   readonly archives: Readonly<Record<string, ArchiveChange>>
   readonly sidebarNow: number | null
   readonly selected: ThreadId | null
+  readonly overlaidSidebar?: boolean
   readonly selection?: SidebarSelection | null
   readonly threadMenu: ThreadMenu | null
   readonly threadRename: InlineRename | null
@@ -87,11 +89,6 @@ export type ThreadRowActions<M> = {
 const wakeClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const wakeDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
-const lifecycleTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-
 const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null) => {
   if (now === null) {
     return null
@@ -108,22 +105,6 @@ const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null
   const at = lifecycle?.state === 'Completed' ? lifecycle.at : lastActivityAt
 
   return at === null ? null : activityAge(at, now)
-}
-
-const lifecycleLabel = ({ lifecycle }: ThreadSummary) => {
-  if (lifecycle?.state === 'Completed') {
-    const reason = lifecycle.reason ? `, ${lifecycle.reason.toLowerCase()}` : ''
-
-    return `Completed ${lifecycleTime.format(lifecycle.at)}${reason}`
-  }
-
-  if (lifecycle?.state === 'Snoozed') {
-    return lifecycle.until === undefined
-      ? 'Snoozed indefinitely'
-      : `Snoozed until ${lifecycleTime.format(lifecycle.until)}`
-  }
-
-  return undefined
 }
 
 const rowTitle = (thread: ThreadSummary, tree: boolean) =>
@@ -296,6 +277,7 @@ const item = <M>(
     .key(`thread:${thread.id}`)
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
+      id: threadRowId(thread.id),
       'data-window-key': `thread:${thread.id}`,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
@@ -398,9 +380,8 @@ const listedRow = <M>(
   hold: string | null | undefined,
   neighbors: NeighborSides | undefined,
   side: SideStatus | undefined,
+  tooltip: string | undefined,
 ) => {
-  const title = rowTitle(thread, tree)
-
   const described = [
     thread.projectName,
     (tree ? detail : threadRowDetail(thread, null)) ?? threadStatusLabel.Idle,
@@ -426,7 +407,8 @@ const listedRow = <M>(
           'data-status': thread.status,
           'data-detail': detail === null ? undefined : '',
           'data-triaged': triaged ? '' : undefined,
-          title: `${title} (${described})`,
+          'aria-description': described,
+          title: tooltip,
         })
         .on('click', activateRow(thread, actions, pick))
         .children(
@@ -462,6 +444,12 @@ const rowMenu = ({ id }: ThreadSummary, { threadMenu }: ThreadRowState) =>
 const rowFailure = ({ id }: ThreadSummary, { threadActionFailure }: ThreadRowState) =>
   threadActionFailure?.id === id ? threadActionFailure : null
 
+const rowTooltip = (
+  thread: ThreadSummary,
+  { selected, overlaidSidebar }: ThreadRowState,
+  tree: boolean,
+) => (selected === thread.id || overlaidSidebar ? rowTitle(thread, tree) : undefined)
+
 export const threadRow = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
@@ -495,4 +483,5 @@ export const threadRow = <M>(
         state.lifecycleHold?.(thread.id),
         rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
         state.sideStatuses?.get(thread.id),
+        rowTooltip(thread, state, tree),
       )

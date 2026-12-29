@@ -23,7 +23,7 @@ const mount = (width: number, height: number, projects = false) =>
   })
 
 const sidebar = "document.getElementById('workspace-sidebar')"
-const row = (index: number) => `document.querySelector('button[title^="Task ${index} ("]')`
+const row = (index: number) => `document.querySelector('#thread-row-entry-${index} > .thread-row')`
 
 const complete = (index: number) =>
   `document.querySelector('[aria-label="Complete Task ${index}"]')`
@@ -70,11 +70,13 @@ test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar'
 
   await page.evaluate(`${view('Snoozed')}.click()`)
 
-  expect(await waitFor(page, `${row(121)}?.title.includes('Snoozed until')`)).toBe(true)
+  expect(await waitFor(page, `${row(121)}?.ariaDescription.includes('Snoozed until')`)).toBe(true)
 
   await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
 
-  expect(await waitFor(page, `${row(239)}?.title.includes('Snoozed indefinitely')`)).toBe(true)
+  expect(await waitFor(page, `${row(239)}?.ariaDescription.includes('Snoozed indefinitely')`)).toBe(
+    true,
+  )
 
   expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
 
