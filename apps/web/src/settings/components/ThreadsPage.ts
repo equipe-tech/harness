@@ -9,7 +9,6 @@ import { threadChangeFailureText } from '../../workspace/components/ThreadArchiv
 import type { ArchiveChange } from '../../workspace/components/ThreadArchive.ts'
 import { activityAge } from '../../workspace/thread-summary.ts'
 import { ThreadRulesSection } from './ThreadRulesSection.ts'
-import { WorkerLimitSection } from './WorkerLimitSection.ts'
 
 type ThreadsPage = {
   readonly threads: ReadonlyArray<ThreadSummary>
@@ -73,7 +72,6 @@ export const threadsPage = <M>(h: Html.H<M>, page: ThreadsPage, actions: Threads
   h.div.class('settings-page').children(
     h.h1.class('settings-title').children('Threads'),
     ThreadRulesSection(h, { props: { live: page.live } }),
-    WorkerLimitSection(h, { props: { live: page.live } }),
     h.section
       .class('settings-section')
       .attr('aria-labelledby', 'settings-archived')

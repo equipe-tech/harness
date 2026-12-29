@@ -9,7 +9,7 @@ import { TestHost } from 'effect/ui/testing'
 import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { SetWorkerLimit, WorkerLimitSectionNoDeps } from './WorkerLimitSection.ts'
+import { SetWorkerLimit, WorkerLimitRow } from './WorkerLimitRow.ts'
 
 const field = HtmlLocator.role('textbox', { name: 'Parallel workers' })
 const save = HtmlLocator.role('button', { name: 'Save parallel workers' })
@@ -19,7 +19,7 @@ const sectionFor = (
   read: () => number,
   write: (limit: number) => Effect.Effect<number, WorkspaceError>,
 ) =>
-  WorkerLimitSectionNoDeps.pipe(
+  WorkerLimitRow.pipe(
     Component.provide(
       Layer.mergeAll(
         GetWorkerLimit.toLayer(Effect.succeed(() => Effect.sync(read))),
@@ -175,7 +175,7 @@ test('explains that a server without the setting is outdated', async () => {
     ),
   )
 
-  const section = WorkerLimitSectionNoDeps.pipe(
+  const section = WorkerLimitRow.pipe(
     Component.provide(
       Layer.mergeAll(GetWorkerLimit.layer, SetWorkerLimit.layer).pipe(Layer.provide(client)),
     ),

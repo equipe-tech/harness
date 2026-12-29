@@ -9,7 +9,9 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
 import { GetThreadRules } from '../../queries/GetThreadRules.ts'
+import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
 import { ThreadRulesSectionNoDeps, UpdateThreadRule } from './ThreadRulesSection.ts'
+import { SetWorkerLimit } from './WorkerLimitRow.ts'
 
 const on: ThreadRules = { inactivityDays: null, merged: false, coordination: true }
 const off: ThreadRules = { ...on, coordination: false }
@@ -24,6 +26,8 @@ const section = (
       Layer.mergeAll(
         GetThreadRules.toLayer(Effect.succeed(() => read)),
         UpdateThreadRule.toLayer(Effect.succeed(() => save)),
+        GetWorkerLimit.toLayer(Effect.succeed(() => Effect.succeed(16))),
+        SetWorkerLimit.toLayer(Effect.succeed(() => Effect.die('unexpected limit'))),
       ),
     ),
   )

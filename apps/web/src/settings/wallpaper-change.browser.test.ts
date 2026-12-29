@@ -55,7 +55,9 @@ test('a refused wallpaper write reports failure and leaves the wallpaper unchang
 
   await pick(page, 'failed.png', '#ffffff')
 
-  expect(await waitFor(page, "!!document.querySelector('.theme-settings [role=alert]')")).toBe(true)
+  expect(await waitFor(page, "!!document.querySelector('.settings-row-error[role=alert]')")).toBe(
+    true,
+  )
 
   expect(await release(page)).toEqual({ restored: null, matches: null })
 })

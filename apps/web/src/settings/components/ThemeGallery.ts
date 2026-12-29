@@ -6,7 +6,6 @@ import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
-import { WallpaperOperation } from '../background-image.ts'
 import { Preferences } from '../preferences.ts'
 import { Accent } from '../theme-accent.ts'
 import { builtInThemes, ColorMode, ColorTheme } from '../theme-colors.ts'
@@ -22,9 +21,8 @@ import {
   systemThemes,
 } from '../theme-library.ts'
 import type { ThemeLibrary } from '../theme-library.ts'
-import { ReduceMotion, systemDark, WindowOpacity } from '../window-appearance.ts'
+import { systemDark, WindowOpacity } from '../window-appearance.ts'
 import { rangeRow } from './RangeRow.ts'
-import { segments } from './Segments.ts'
 import { ThemeEditor } from './ThemeEditor.ts'
 import { ThemeImport } from './ThemeImport.ts'
 import { themeActions, themePicker, ThemePopup } from './ThemePicker.ts'
@@ -53,8 +51,6 @@ const Panel = UiSchema.TaggedEnum({
 
 type Panel = typeof Panel.Type
 
-const Files = Schema.Array(Schema.instanceOf(File))
-
 const ThemeGalleryMessage = UiSchema.TaggedEnum({
   ChangedPopup: { popup: ThemePopup, open: Schema.Boolean },
   PickedPalette: { mode: ColorMode, name: Schema.String, fixed: Schema.Boolean },
@@ -62,9 +58,6 @@ const ThemeGalleryMessage = UiSchema.TaggedEnum({
   ChangedScheme: { dark: Schema.Boolean },
   PickedAccent: { accent: Accent },
   MovedOpacity: { windowOpacity: WindowOpacity },
-  PickedMotion: { reduceMotion: ReduceMotion },
-  ChoseImage: { files: Files },
-  ClickedRemoveImage: {},
   ChangedContrast: { contrast: Schema.Number },
   ClickedReset: {},
   ClickedImport: { mode: ColorMode },
@@ -79,18 +72,9 @@ const ThemeGalleryMessage = UiSchema.TaggedEnum({
 
 const ThemeGalleryEvents = UiSchema.TaggedEnum({
   RequestedPreferences: { preferences: Preferences },
-  ChoseImage: { files: Files },
-  RequestedRemoval: {},
 })
 
 type H = Html.H<typeof ThemeGalleryMessage.Type>
-
-const motionSwitch = segments(
-  ReduceMotion,
-  'Reduce motion',
-  (reduceMotion): typeof ThemeGalleryMessage.Type =>
-    ThemeGalleryMessage.PickedMotion({ reduceMotion }),
-)
 
 const changed = (preferences: Preferences, patch: Partial<Preferences>) =>
   ThemeGalleryEvents.RequestedPreferences({ preferences: { ...preferences, ...patch } })
@@ -240,12 +224,7 @@ const themeDialog = (h: H, panel: Panel | null, themes: ReadonlyArray<ColorTheme
 
 export const ThemeGallery = Html.component({
   name: 'ThemeGallery',
-  props: Schema.Struct({
-    preferences: Preferences,
-    image: Schema.NullOr(Schema.instanceOf(Blob)),
-    operation: WallpaperOperation,
-    failure: Schema.NullOr(Schema.String),
-  }),
+  props: Schema.Struct({ preferences: Preferences }),
   model: Schema.Struct({
     dark: Schema.Boolean,
     popup: Schema.NullOr(ThemePopup),
@@ -279,9 +258,6 @@ export const ThemeGallery = Html.component({
       activeMode($.props.preferences, $.model.dark) === 'dark'
         ? $.emit(changed($.props.preferences, { windowOpacity }))
         : $.model,
-    PickedMotion: ($, { reduceMotion }) => $.emit(changed($.props.preferences, { reduceMotion })),
-    ChoseImage: ($, { files }) => $.emit(ThemeGalleryEvents.ChoseImage({ files })),
-    ClickedRemoveImage: ($) => $.emit(ThemeGalleryEvents.RequestedRemoval()),
     ChangedContrast: ($, { contrast }) =>
       $.emit(changed($.props.preferences, { colors: { ...$.props.preferences.colors, contrast } })),
     ClickedReset: ($) =>
@@ -373,13 +349,13 @@ export const ThemeGallery = Html.component({
     ClosedPanel: ($) => $.evolve({ panel: null }),
   },
   view: (h, model) => {
-    const { preferences, image, operation, failure } = h.props
+    const { preferences } = h.props
     const { theme, colors } = preferences
     const themes = [...builtInThemes, ...colors.custom]
     const mode = activeMode(preferences, model.dark)
     const night = selectedTheme(systemThemes(colors), 'dark')
 
-    return h.div.class('theme-sections').children(
+    return h.div.class('settings-sections').children(
       h.section
         .class('settings-section')
         .attr('aria-labelledby', 'settings-theme')
@@ -400,15 +376,9 @@ export const ThemeGallery = Html.component({
             ),
             ...themeControls(h, {
               preferences,
-              image,
-              operation,
-              failure,
               dark: mode === 'dark',
-              chosen: (files) => ThemeGalleryMessage.ChoseImage({ files }),
-              remove: ThemeGalleryMessage.ClickedRemoveImage(),
               accent: (accent) => ThemeGalleryMessage.PickedAccent({ accent }),
               opacity: (windowOpacity) => ThemeGalleryMessage.MovedOpacity({ windowOpacity }),
-              motion: motionSwitch(h, preferences.reduceMotion),
               switchToDark: ThemeGalleryMessage.PickedPalette({
                 mode: 'dark',
                 name: night.name,
@@ -433,7 +403,10 @@ export const ThemeGallery = Html.component({
             h.div
               .class('settings-row theme-tools')
               .children(
-                h.span.class('settings-row-title').children('Edit and export'),
+                h.span
+                  .class('settings-row-title')
+                  .attr('id', 'theme-tools')
+                  .children('Edit and export'),
                 h.div
                   .class('settings-row-control')
                   .children(
