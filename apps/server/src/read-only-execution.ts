@@ -28,6 +28,7 @@ export const readOnlyExecution = {
   closeCommandSessions: () => Effect.void,
   summarizeInheritance: readOnly,
   releasePausedRun: () => Effect.void,
+  continueRun: () => Effect.void,
   inTurn: <A, E>(_id: ThreadId, work: Effect.Effect<A, E>) => work,
   withIdleCheckout: () => Effect.succeedNone,
   activeRuns: Effect.succeed(0),

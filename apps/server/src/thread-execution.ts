@@ -55,6 +55,7 @@ import {
   isAnswered,
   makeContinuations,
   prepareAttempt,
+  refusesWait,
   reject,
   rejection,
   runAttempt,
@@ -118,6 +119,7 @@ export class ThreadExecution extends Context.Service<
         thread: Pick<SavedThread, 'inherited'>,
       ) => Effect.Effect<InheritanceSummary | undefined, WorkspaceError>
       readonly releasePausedRun: (id: ThreadId) => Effect.Effect<void>
+      readonly continueRun: (id: ThreadId) => Effect.Effect<void>
       readonly inTurn: Effect.Success<typeof makeThreadTurns>
       readonly withIdleCheckout: CommandSessions['Service']['withIdleCheckout']
       readonly activeRuns: Effect.Effect<number>
@@ -260,12 +262,7 @@ export const threadExecutionLayer = <E>(
 
             return current._tag === 'Continuation' &&
               current.agentWait &&
-              !Deferred.isDoneUnsafe(current.started) &&
-              error instanceof WorkspaceError &&
-              error.reason !== 'Busy' &&
-              error.reason !== 'Unavailable' &&
-              error.reason !== 'NotFound' &&
-              error.reason !== 'Archived'
+              refusesWait(current, error)
               ? pauseFailedWait(database, id, error, current.agentWait)
               : Effect.void
           }),
@@ -491,6 +488,7 @@ export const threadExecutionLayer = <E>(
         releaseTaskWorktrees: environment.taskWorktrees.release,
         summarizeInheritance: environment.summarizeInheritance,
         releasePausedRun: pauses.release,
+        continueRun: resume,
         withIdleCheckout: environment.withIdleCheckout,
         activeRuns,
         working,

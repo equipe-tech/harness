@@ -1,7 +1,7 @@
 import { schedule, startupDeadline } from './startup-deadline.ts'
 
 type DesktopApp = {
-  readonly stopServer: (updating: boolean) => Promise<boolean | undefined>
+  readonly stopServer: (updating: boolean, failed: boolean) => Promise<boolean | undefined>
   readonly incomplete: () => boolean
   readonly showErrorBox: (title: string, content: string) => void
   readonly exit: (code: number) => void
@@ -22,7 +22,7 @@ export const appShutdown = (app: DesktopApp, scheduled = schedule) => {
 
     deadline.end()
 
-    const clean = await app.stopServer(updating)
+    const clean = await app.stopServer(updating, failure)
 
     if (failure || clean === false || app.incomplete()) {
       app.showErrorBox(

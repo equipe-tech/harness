@@ -30,7 +30,7 @@ const restartDetail = (owned: boolean, activeRuns: number | null) => {
   }
 
   const stops =
-    'Restarting stops runs on the server started by this window. Choose Later to finish your work first.'
+    'Restarting interrupts runs on the server started by this window. They continue after the update, but a command in progress does not run again.'
 
   return activeRuns !== null && activeRuns > 0
     ? `The workspace reports ${runs(activeRuns)}. ${stops}`
@@ -45,9 +45,10 @@ type UpdateWindow = {
   readonly smoke: boolean
   readonly workspace: () => UpdateWorkspace | undefined
   readonly trusted: (url: string) => boolean
+  readonly installing: () => void
 }
 
-export const startUpdates = ({ window, smoke, workspace, trusted }: UpdateWindow) => {
+export const startUpdates = ({ window, smoke, workspace, trusted, installing }: UpdateWindow) => {
   configure()
 
   const contents = window.webContents
@@ -92,6 +93,8 @@ export const startUpdates = ({ window, smoke, workspace, trusted }: UpdateWindow
       },
       install: (version) => {
         installs.record(version)
+
+        installing()
 
         autoUpdater.quitAndInstall()
       },

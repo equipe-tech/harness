@@ -96,8 +96,12 @@ export const launchRuntime = (
       child.stdin.write(`${action}\n`)
     },
     messages,
-    async stop(updating: boolean) {
+    async stop(updating: boolean, holdRuns: boolean) {
       stopping = true
+
+      if (holdRuns) {
+        child.stdin.write('quit\n')
+      }
 
       child.stdin.end()
 

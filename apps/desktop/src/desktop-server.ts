@@ -23,6 +23,8 @@ const Request = Schema.Literals(['connect', 'install', 'restart', 'uninstall'])
 
 type Request = typeof Request.Type
 
+const isRequest = Schema.is(Request)
+
 const nextRequest = (requests: Queue.Dequeue<Request>, owned: boolean) =>
   Queue.take(requests).pipe(
     Effect.repeat({ until: (action) => (owned ? action === 'install' : action !== 'install') }),
@@ -41,11 +43,18 @@ export const connectDesktop = <E>(
   Effect.gen(function* () {
     const requests = yield* Queue.unbounded<Request>()
 
+    let holdRuns = Effect.void
+
     const listen = input.pipe(
       Stream.decodeText(),
       Stream.splitLines,
-      Stream.filter(Schema.is(Request)),
-      Stream.runForEach((action) => Queue.offer(requests, action)),
+      Stream.runForEach((line) => {
+        if (line === 'quit') {
+          return holdRuns
+        }
+
+        return isRequest(line) ? Queue.offer(requests, line) : Effect.void
+      }),
     )
 
     const serve = Effect.gen(function* () {
@@ -101,7 +110,17 @@ export const connectDesktop = <E>(
       const pending = desktopServiceStartup(entry, send(JSON.stringify({ starting: true })))
 
       const connect = withLocalServer(
-        (url, link, socket) => exchange(link, socket, url),
+        (url, link, socket, hold) => {
+          holdRuns = hold
+
+          return exchange(link, socket, url).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                holdRuns = Effect.void
+              }),
+            ),
+          )
+        },
         'Desktop',
         (updating) => send(JSON.stringify({ updating })),
       ).pipe(

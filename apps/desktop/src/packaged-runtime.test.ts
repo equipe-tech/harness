@@ -35,7 +35,7 @@ const busy = 'exec sleep 60'
 test('quitting during a history update stops a busy server after one second without a failure', async () => {
   await using server = await start(busy)
 
-  const stopped = server.runtime.stop(true)
+  const stopped = server.runtime.stop(true, false)
 
   server.advance(999)
 
@@ -51,7 +51,7 @@ test('quitting during a history update stops a busy server after one second with
 test('quitting at any other time gives a busy server ten seconds and reports the forced stop', async () => {
   await using server = await start(busy)
 
-  const stopped = server.runtime.stop(false)
+  const stopped = server.runtime.stop(false, false)
 
   server.advance(9999)
 
@@ -62,8 +62,20 @@ test('quitting at any other time gives a busy server ten seconds and reports the
   expect(await stopped).toBe(false)
 })
 
+test('only a quit by the user asks the server to hold its runs', async () => {
+  const heard = 'read -r line\ntest "$line" = quit'
+
+  await using quit = await start(heard)
+
+  await using failed = await start(heard)
+
+  expect(await quit.runtime.stop(false, true)).toBe(true)
+
+  expect(await failed.runtime.stop(false, false)).toBe(false)
+})
+
 test('an update that fails while quitting reports the failure', async () => {
   await using server = await start('read -r line\nexit 1')
 
-  expect(await server.runtime.stop(true)).toBe(false)
+  expect(await server.runtime.stop(true, false)).toBe(false)
 })

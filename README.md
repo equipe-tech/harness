@@ -13,7 +13,7 @@ Download the [latest stable release](https://github.com/equipe-tech/harness/rele
 | macOS | [Apple silicon (.dmg)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-macos-arm64.dmg) | [Intel (.dmg)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-macos-x64.dmg) |
 | Linux | [AppImage](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-arm64.AppImage) · [Debian (.deb)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-arm64.deb) | [AppImage](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-x64.AppImage) · [Debian (.deb)](https://github.com/equipe-tech/harness/releases/latest/download/Harness-linux-x64.deb) |
 
-Check the installer against [SHA256SUMS](https://github.com/equipe-tech/harness/releases/latest/download/SHA256SUMS) before opening it. The installed app downloads stable updates in the background. Choose **Restart and Update** when you are ready to stop any runs hosted by the window.
+Check the installer against [SHA256SUMS](https://github.com/equipe-tech/harness/releases/latest/download/SHA256SUMS) before opening it. The installed app downloads stable updates in the background. Choose **Restart and Update** when you are ready. Runs hosted by the window are interrupted and continue after the update.
 
 ## Run locally
 
