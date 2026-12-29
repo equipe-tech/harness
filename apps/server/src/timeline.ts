@@ -1,5 +1,5 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { CellId, InputId, NoticeId, RunId } from '@harness/contracts/ids'
+import type { CellId, NoticeId, RunId } from '@harness/contracts/ids'
 import { chosenPreviews } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
@@ -8,6 +8,8 @@ import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
+import { noQueuedInputs, trackQueuedInputs } from './queued-inputs.ts'
+import type { QueuedInputs } from './queued-inputs.ts'
 import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
@@ -58,7 +60,7 @@ type ProjectedWork = Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> &
 
 export type TimelineSeal = RunBoundary &
   Pick<ProjectedWork, 'timeline' | 'runningTools'> & {
-    readonly queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>
+    readonly queued: QueuedInputs
     readonly notices: ReadonlyMap<NoticeId, Tagged<'ThreadNoticeQueued'>>
     readonly boundaryAt: At
   }
@@ -69,7 +71,7 @@ export const emptySeal: TimelineSeal = {
   cells: new Set(),
   timeline: [],
   runningTools: [],
-  queued: new Map(),
+  queued: noQueuedInputs,
   notices: new Map(),
   boundaryAt: null,
 }
@@ -78,7 +80,7 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
   const { answer, runUsage } = projectResponses(history.slice(sealed.index))
   const withheld = Function.memoize(projectAttachmentWithholdings)
-  const queued = new Map(sealed.queued)
+  const queued = trackQueuedInputs(sealed.queued)
   const notices = new Map(sealed.notices)
   const requests = timelineRequests()
   const calls = new Map<string, Call>()
@@ -183,24 +185,18 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
 
   const apply = Match.type<ThreadEvent>().pipe(
     Match.tagsExhaustive({
-      InputQueued: (event) => {
-        queued.set(event.inputId, event)
-      },
+      InputQueued: queued.queue,
       InputAccepted: (event) => {
-        const input = queued.get(event.inputId)
+        const input = queued.accept(event)
         const joined = inputRuns.has(event.runId)
 
         inputRuns.add(event.runId)
 
         if (input) {
           pushEntry(acceptedInputEntry(event, input, joined), event.recordedAt)
-
-          queued.delete(event.inputId)
         }
       },
-      InputWithdrawn: (event) => {
-        queued.delete(event.inputId)
-      },
+      InputWithdrawn: queued.withdraw,
       ItemCompleted: (event) => {
         const { item } = event
 
@@ -407,6 +403,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         limitPause = event.reason === 'UsageLimitReached' ? event : undefined
       },
       RunCancelled: (event) => {
+        queued.closeRun()
+
         if (limitPause?.runId === event.runId && entries.at(-1)?.sequence === limitPause.sequence) {
           stopRun(event)
         } else {
@@ -414,6 +412,8 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         }
       },
       RunEnded: (event) => {
+        queued.closeRun()
+
         if (event.failure) {
           pushStop(event, { cause: 'Failed', reason: event.failure.reason })
         } else {
@@ -459,12 +459,12 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
             ...boundary,
             timeline: timeline(),
             runningTools: runningTools(),
-            queued: new Map(queued),
+            queued: queued.current(),
             notices: new Map(notices),
             boundaryAt,
           },
     result: (): ProjectedWork => ({
-      timeline: [...timeline(), ...queuedEntries(history, queued, notices)],
+      timeline: [...timeline(), ...queuedEntries(history, queued.current(), notices)],
       runningTools: runningTools(),
       ...(runUsage && { runUsage }),
     }),

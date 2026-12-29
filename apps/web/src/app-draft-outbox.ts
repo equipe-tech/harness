@@ -25,7 +25,7 @@ import { unsentSide } from './workspace/side-start.ts'
 import type { SideStart } from './workspace/side-start.ts'
 import { echoedInput, queuedRetry } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
-import { hasOpenRun, isArchived, isRunning, isWorker } from './workspace/thread-summary.ts'
+import { hasOpenRun, isArchived, isWorker } from './workspace/thread-summary.ts'
 import { isReconnecting } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof activeComposer>[0]
@@ -277,7 +277,7 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
     detail !== undefined &&
     !thread.waiting &&
     !isWorker(detail) &&
-    !isRunning(detail) &&
+    !stopBlocksRun($.model.stops[id] ?? idleStop, detail.runId) &&
     echoedInput(detail, draft) === undefined
   )
 }

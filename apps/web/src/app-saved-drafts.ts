@@ -1,5 +1,5 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
-import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
+import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect, Record, Stream, Struct } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Subscription } from 'effect/ui'
@@ -209,6 +209,9 @@ const retryState = (
     : draft
 }
 
+const retryBlocked = ({ settingsSaves, stops }: AppModel, { id, runId }: ThreadDetail) =>
+  settingsSaves[id]?.saving === true || stopBlocksRun(stops[id] ?? idleStop, runId)
+
 const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) => {
   const draft = $.model.drafts[id]
   const thread = chatThread($, id)
@@ -218,7 +221,7 @@ const retryQueuedDraft = AppDef.update('RetryQueuedDraft', ($, { id, inputId }) 
     return $.model
   }
 
-  const input = queuedRetry(draft, detail, $.model.settingsSaves[id]?.saving === true)
+  const input = queuedRetry(draft, detail, retryBlocked($.model, detail))
 
   if (input?.inputId !== inputId) {
     return $.model

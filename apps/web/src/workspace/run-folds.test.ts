@@ -128,6 +128,13 @@ test('folds every turn of a steered run once its last turn has the final answer'
   expect(rows(conversationPages(steered, 'Recent'))).toEqual([1, 'fold 2', 4, 'fold 5', 7])
 })
 
+test('starts the latest turn at the entry that each display shows first', () => {
+  const steered = live([user(1), said(2), joined(3)])
+
+  expect(conversationPages(steered, 'Recent').start?.sequence).toBe(3)
+  expect(conversationPages(steered, 'Zen').start?.sequence).toBe(1)
+})
+
 test('folds the earlier work of a running run and keeps its latest update and current work', () => {
   const timeline = [user(1), said(2), work(3), said(4), work(5), said(6), said(7), work(8)]
   const pages = conversationPages(live(timeline), 'Summary')
