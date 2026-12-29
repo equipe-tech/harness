@@ -30,9 +30,12 @@ const JumpToQuestionMessage = UiSchema.TaggedEnum({
   ClickedJump: {},
 })
 
-const passedQuestion = (timeline: HTMLElement, questions: typeof Questions.Type) => {
-  const active = isNearTimelineEnd(timeline) ? undefined : turnsInView(timeline)?.active
-  const question = questions.find(({ turn }) => turn === active)?.sequence
+const questionsByTurn = (questions: typeof Questions.Type) =>
+  new Map(questions.map(({ turn, sequence }) => [turn, sequence]))
+
+const passedQuestion = (timeline: HTMLElement, questions: ReadonlyMap<number, number>) => {
+  const inView = isNearTimelineEnd(timeline) ? undefined : turnsInView(timeline)
+  const question = inView && questions.get(inView.first)
 
   if (question === undefined) {
     return undefined
@@ -56,7 +59,7 @@ const TrackQuestion = Mount.makeStream(
           return
         }
 
-        let { questions } = initial
+        let questions = questionsByTurn(initial.questions)
         let jumped = initial.jump?.count ?? 0
         let reported: number | undefined
 
@@ -90,11 +93,21 @@ const TrackQuestion = Mount.makeStream(
 
         control.addEventListener('mousedown', (event) => event.preventDefault(), { signal })
 
+        control.addEventListener(
+          'click',
+          () => {
+            if (control.contains(control.ownerDocument.activeElement)) {
+              timeline.focus({ preventScroll: true })
+            }
+          },
+          { capture: true, signal },
+        )
+
         yield* Effect.addFinalizer(() => Effect.sync(() => listening.abort()))
 
         yield* Stream.runForEach(changes, ({ questions: latest, jump }) =>
           Effect.sync(() => {
-            questions = latest
+            questions = questionsByTurn(latest)
 
             if (jump === null || jump.count === jumped) {
               scheduleReport()

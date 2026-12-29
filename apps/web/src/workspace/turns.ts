@@ -3,7 +3,7 @@ import { Function } from 'effect'
 
 type Timeline = ThreadDetail['timeline']
 
-type Message = Extract<TimelineEntry, { _tag: 'Message' }>
+export type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
 type TurnPreview = {
   readonly sequence: number
@@ -91,7 +91,7 @@ export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunConti
     ? 'Run resumed automatically after a background command finished.'
     : 'Run continued.'
 
-const messagePreview = ({ text, attachments = [] }: Message) =>
+export const messagePreview = ({ text, attachments = [] }: Message) =>
   preview(text) || preview(attachments.map(({ name }) => name).join(', '))
 
 const promptPreview = (prompt: TimelineEntry) => {
@@ -124,21 +124,3 @@ export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
       },
     ]
   })
-
-export const turnQuestions = (timeline: Timeline) => {
-  let question: { readonly sequence: number; readonly text: string } | undefined
-
-  return turnsOf(timeline).turns.flatMap(([prompt]) => {
-    if (prompt === undefined) {
-      return []
-    }
-
-    const { sequence } = prompt
-
-    if (isMessage(prompt)) {
-      question = { sequence, text: messagePreview(prompt) }
-    }
-
-    return question === undefined ? [] : [{ turn: sequence, ...question }]
-  })
-}
