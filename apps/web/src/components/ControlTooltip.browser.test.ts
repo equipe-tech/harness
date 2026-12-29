@@ -194,3 +194,31 @@ test('names the control under a released drag', async () => {
 
   expect(await waitFor(page, shows(shortcut))).toBe(true)
 })
+
+test('follows the text of the control it holds and stays closed once dismissed', async () => {
+  const { page, hover } = await openControls()
+
+  await hover(held)
+
+  expect(await waitFor(page, shows('Run is open'))).toBe(true)
+
+  await page.evaluate(`${held}.dataset.hint = 'Waiting for the connection'`)
+
+  expect(await waitFor(page, shows('Waiting for the connection'))).toBe(true)
+
+  await page.press('Tab')
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.press('Escape')
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+
+  await page.evaluate(`${next}.ariaLabel = 'Last in queue'`)
+
+  await page.evaluate(
+    'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  )
+
+  expect(await page.evaluate(shows(''))).toBe(true)
+})

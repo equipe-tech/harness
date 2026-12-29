@@ -1,4 +1,4 @@
-import { Effect, Queue, Schema, Stream } from 'effect'
+import { Effect, Equal, Queue, Schema, Stream } from 'effect'
 import { UiSchema } from 'effect/ui'
 
 export const ControlHint = Schema.Struct({
@@ -20,7 +20,13 @@ const ControlSignal = UiSchema.TaggedEnum(controlSignals)
 
 type ControlSignal = typeof ControlSignal.Type
 
-type HeldControl = { readonly control: HTMLElement; readonly source: 'Pointer' | 'Focus' }
+type HeldControl = {
+  readonly control: HTMLElement
+  readonly source: 'Pointer' | 'Focus'
+  readonly hint: ControlHint | null
+}
+
+const hintAttributes = ['data-hint', 'aria-label', 'aria-keyshortcuts', 'data-popup-open']
 
 const hinted = '[data-hint], .button-icon[aria-label]'
 
@@ -62,6 +68,8 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     if (held?.source === source) {
       removals.disconnect()
 
+      changes.disconnect()
+
       held = null
 
       emit(ControlSignal.LeftControl())
@@ -74,28 +82,49 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     }
   })
 
-  const hold = (next: HeldControl) => {
-    const hint = hintOf(next.control)
+  const present = ({ control, source }: Omit<HeldControl, 'hint'>) => {
+    const hint = hintOf(control)
 
-    held = next
-
-    removals.disconnect()
-
-    removals.observe(next.control)
+    held = { control, source, hint }
 
     if (hint === null) {
       emit(ControlSignal.LeftControl())
     } else {
       emit(
-        next.source === 'Pointer'
+        source === 'Pointer'
           ? ControlSignal.HoveredControl({ hint })
           : ControlSignal.FocusedControl({ hint }),
       )
     }
   }
 
+  const changes = new MutationObserver(() => {
+    if (held && !Equal.equals(held.hint, hintOf(held.control))) {
+      present(held)
+    }
+  })
+
+  const hold = (next: Omit<HeldControl, 'hint'>) => {
+    removals.disconnect()
+
+    changes.disconnect()
+
+    present(next)
+
+    removals.observe(next.control)
+
+    changes.observe(next.control, {
+      attributeFilter: hintAttributes,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    })
+  }
+
   const dismiss = () => {
     if (held) {
+      changes.disconnect()
+
       emit(ControlSignal.DismissedTooltip())
     }
   }
@@ -163,7 +192,11 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     options,
   )
 
-  signal.addEventListener('abort', () => removals.disconnect())
+  signal.addEventListener('abort', () => {
+    removals.disconnect()
+
+    changes.disconnect()
+  })
 }
 
 export const hintedControls = Stream.suspend(() =>
