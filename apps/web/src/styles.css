@@ -1459,7 +1459,7 @@ textarea:focus-visible {
 }
 @media (hover: hover) and (pointer: fine) {
   .dialog .button-destructive:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--control-destructive) 88%, var(--light-gray-0));
+    background: color-mix(in oklab, var(--control-destructive) 88%, var(--dark-gray-0));
   }
 }
 .dialog.project-dialog {

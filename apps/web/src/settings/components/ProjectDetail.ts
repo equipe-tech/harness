@@ -151,8 +151,7 @@ const removalDialog = (
     open: removal !== null,
     closed: removal?.removing === true ? undefined : ProjectDetailMessage.ClosedRemoval(),
     title: `Remove ${project.name}?`,
-    description:
-      'Its threads leave the sidebar until you add the folder again. Files stay on disk.',
+    description: `Its threads leave the sidebar until you add ${project.shown} again. Files stay on disk.`,
     error: removal?.error && removalFailureText(removal.error),
     cancel: { disabled: removal?.removing === true },
     action: confirmButton(h, {

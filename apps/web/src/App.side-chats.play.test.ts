@@ -464,7 +464,7 @@ test('a refused finish keeps the side chat on screen, and a confirmed deletion c
         [parentThread, chat],
         {
           changes: Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
-          deletes: Effect.never,
+          deletes: () => Effect.never,
         },
         chat.id,
       )
@@ -509,7 +509,7 @@ test('a refused access change or deletion says why, and the next click works', (
 
             return refusal === undefined ? Effect.void : Effect.fail(refusal)
           }),
-          deletes: Effect.fail(new WorkspaceError({ reason: 'Busy' })),
+          deletes: () => Effect.fail(new WorkspaceError({ reason: 'Busy' })),
         },
         chat.id,
       )
@@ -541,6 +541,52 @@ test('a refused access change or deletion says why, and the next click works', (
         .toHaveText('This side chat is busy. Try again in a moment.')
 
       yield* play.expect(sideField).toExist()
+    }),
+  ))
+
+test('two pending deletions each reach the server, and a refusal names its own side chat', () =>
+  run(
+    Effect.gen(function* () {
+      const first = listed({ status: 'Idle' })
+      const second = listed({ id: ThreadId.make('second'), title: 'Who asked?', status: 'Idle' })
+      const refusal = yield* Deferred.make<void, WorkspaceError>()
+
+      const { play, received } = yield* opened(
+        [parentThread, first, second],
+        { deletes: (id) => (id === first.id ? Deferred.await(refusal) : Effect.never) },
+        first.id,
+      )
+
+      const dialog = HtmlLocator.role('alertdialog')
+      const confirm = Locator.inside(dialog, namedButton('Delete side chat'))
+      const secondTab = namedButton(/Who asked/u)
+
+      yield* play.click(namedButton('Delete side chat'))
+
+      yield* play.click(confirm)
+
+      yield* play.click(secondTab)
+
+      yield* play.click(namedButton('Delete side chat'))
+
+      yield* play.click(confirm)
+
+      yield* play.expect(secondTab).toBeAbsent()
+
+      expect(received).toEqual([
+        { _tag: 'Delete', id: first.id },
+        { _tag: 'Delete', id: second.id },
+      ])
+
+      yield* Deferred.fail(refusal, new WorkspaceError({ reason: 'Busy' }))
+
+      yield* play
+        .expect(Locator.inside(dialog, HtmlLocator.role('alert')))
+        .toHaveText('This side chat is busy. Try again in a moment.')
+
+      yield* play.expect(dialog).toHaveText(/“Why half to even\?”/u)
+
+      yield* play.expect(secondTab).toBeAbsent()
     }),
   ))
 

@@ -21,17 +21,8 @@ const PendingChange = Schema.Struct({
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
-const SideChatDeletion = Schema.Struct({
-  id: ThreadId,
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-})
-
-export type SideChatDeletion = typeof SideChatDeletion.Type
-
 export const SideChatState = Schema.Struct({
   changes: Schema.Record(Schema.String, PendingChange),
-  deletions: Schema.Array(SideChatDeletion),
   promoted: Schema.NullOr(Schema.Struct({ id: ThreadId, navigation: Schema.Natural })),
   opening: Schema.NullOr(ThreadId),
 })
@@ -40,7 +31,6 @@ export type SideChatState = typeof SideChatState.Type
 
 export const initialSideChats: SideChatState = {
   changes: {},
-  deletions: [],
   promoted: null,
   opening: null,
 }

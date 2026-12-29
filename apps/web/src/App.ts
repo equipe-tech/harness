@@ -102,7 +102,7 @@ import {
   GetThreadDeletion,
 } from './workspace/components/ThreadDeletion.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
-import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -336,7 +336,7 @@ export const AppNoDeps = AppDef.make({
   view: (h, model) => {
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
-    const deletion = shownPrompt(model.deletions)
+    const deletion = shownThreadPrompt(model.deletions)
     const titled = titledWorkspace(workspace, state)
 
     const sources = { files: h.queries.files, skills: h.queries.skills }

@@ -10,7 +10,8 @@ import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
-import type { SideChatDeletion, SideChatEntry, SideChatState } from '../side-chats.ts'
+import type { SideChatPrompt } from '../deletion-prompts.ts'
+import type { SideChatEntry, SideChatState } from '../side-chats.ts'
 import { finishedToggle } from './ActivityRow.ts'
 import { panelTab } from './PullRequestTabs.ts'
 import { inheritorOpenRunText } from './ThreadArchive.ts'
@@ -315,7 +316,7 @@ export const sideChatHeader = <M>(h: Html.H<M>, header: Header, actions: SideCha
 
 export const sideChatDeletion = <M>(
   h: Html.H<M>,
-  deletion: SideChatDeletion | null,
+  deletion: SideChatPrompt | null,
   title: string | undefined,
   actions: Pick<SideChatActions<M>, 'closedDeletion' | 'confirmedDeletion'>,
 ) =>

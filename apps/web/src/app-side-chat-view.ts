@@ -18,10 +18,9 @@ import {
   sideChatNotice,
 } from './workspace/components/SideChats.ts'
 import type { SideChatActions } from './workspace/components/SideChats.ts'
-import { shownPrompt } from './workspace/deletion-prompts.ts'
+import { shownSidePrompt } from './workspace/deletion-prompts.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import type { SideChatEntry } from './workspace/side-chats.ts'
-import { deletingThread } from './workspace/thread-changes.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import { isArchived, isSideChat } from './workspace/thread-summary.ts'
 import { composerFocus, shownSideChat } from './workspace/worker-panel.ts'
@@ -105,12 +104,6 @@ const missing = (h: H, workspace: WorkspaceResult, id: ThreadId) => {
 
 const sideFocused = AppMessage.FocusedChat({ composer: 'Side' })
 
-const openChat = ({ workerPanel, threadChanges }: AppModel) => {
-  const chat = shownSideChat(workerPanel)
-
-  return chat === null || deletingThread(threadChanges, chat.id) ? undefined : chat.id
-}
-
 const body = (
   h: H,
   queries: AppScope['queries'],
@@ -120,7 +113,7 @@ const body = (
   sources: MentionSources,
 ) => {
   const { workspace } = queries
-  const shown = openChat(model)
+  const shown = shownSideChat(model.workerPanel)?.id
   const entry = entries.find(({ id }) => id === shown)
   const { owns, claims } = composerFocus(model.workerPanel, true)
   const live = connectedWorkspace(workspace) !== undefined
@@ -144,7 +137,7 @@ const body = (
 }
 
 export const sideChatDeletionDialog = (h: H, workspace: WorkspaceResult, model: AppModel) => {
-  const prompt = shownPrompt(model.sideChats.deletions)
+  const prompt = shownSidePrompt(model.deletions)
 
   return sideChatDeletion(h, prompt, deletionTitle(workspace, prompt), actions)
 }

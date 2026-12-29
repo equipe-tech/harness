@@ -1,12 +1,12 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadDeletion, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 
-import { answeredPrompt, withoutPrompt } from '../deletion-prompts.ts'
+import { answeredPrompt, threadPrompt, withoutPrompt } from '../deletion-prompts.ts'
+import type { DeletionPrompt, ThreadPrompt } from '../deletion-prompts.ts'
 import { workspaceCall } from '../services/WorkspaceClient.ts'
 import { threadChangeFailureText } from './ThreadArchive.ts'
 
@@ -25,19 +25,8 @@ export class DeleteThread extends Command.Service<DeleteThread>()('workspace/Del
   static readonly layer = this.toLayer(workspaceCall((client) => client.DeleteThread))
 }
 
-const KeptWorktree = WorktreeOutcome.cases.Kept
-
-export const DeletionPrompt = Schema.Struct({
-  id: ThreadId,
-  impact: Schema.NullOr(ThreadDeletion),
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-  kept: Schema.NullOr(KeptWorktree),
-})
-
-export type DeletionPrompt = typeof DeletionPrompt.Type
-
-export const openedDeletion = (id: ThreadId): DeletionPrompt => ({
+export const openedDeletion = (id: ThreadId): ThreadPrompt => ({
+  _tag: 'Thread',
   id,
   impact: null,
   sending: false,
@@ -50,14 +39,14 @@ export const deletedThread = (
   id: ThreadId,
   worktree: WorktreeOutcome,
 ): ReadonlyArray<DeletionPrompt> => {
-  const prompt = prompts.find((entry) => entry.id === id)
+  const prompt = threadPrompt(prompts, id)
 
   return worktree._tag === 'Kept' && prompt?.impact?.worktree?.state === 'Removable'
     ? answeredPrompt(prompts, { ...prompt, sending: false, kept: worktree })
     : withoutPrompt(prompts, id)
 }
 
-type KeptWorktree = typeof KeptWorktree.Type
+type KeptWorktree = typeof WorktreeOutcome.cases.Kept.Type
 
 type Worktree = NonNullable<ThreadDeletion['worktree']>
 
@@ -150,7 +139,7 @@ const worktreeDetails = <M>(h: Html.H<M>, impact: ThreadDeletion | null) => {
 
 export const deletionDialog = <M>(
   h: Html.H<M>,
-  prompt: DeletionPrompt | null,
+  prompt: ThreadPrompt | null,
   title: string | undefined,
   actions: DeletionActions<M>,
 ) => {

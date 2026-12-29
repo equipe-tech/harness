@@ -1,6 +1,6 @@
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Function, Schema } from 'effect'
+import { Function, Record, Schema } from 'effect'
 
 import { CommandTarget } from './background-commands.ts'
 import { FinishedList } from './finished-fold.ts'
@@ -175,9 +175,23 @@ export const openedSideChats = (panel: WorkerPanel): WorkerPanel => ({
   ...(panel.sideChat !== null && { composer: 'Side', claimsFocus: true }),
 })
 
-export const leftSideChat = (panel: WorkerPanel, id: ThreadId): WorkerPanel =>
-  panel.sideChat?.id === id
-    ? { ...parentOwned(panel), sideChat: null, sidePlaces: withoutPlace(panel) }
+export const leftSideChat = (panel: WorkerPanel, id: ThreadId): WorkerPanel => {
+  const left = panel.sideChat?.id === id
+
+  const sidePlaces = Record.filter(
+    left ? withoutPlace(panel) : panel.sidePlaces,
+    (place) => place.id !== id,
+  )
+
+  return left ? { ...parentOwned(panel), sideChat: null, sidePlaces } : { ...panel, sidePlaces }
+}
+
+export const returnedSideChat = (
+  panel: WorkerPanel,
+  sideChat: typeof ShownSideChat.Type,
+): WorkerPanel =>
+  panel.open && panel.view === 'SideChat' && panel.sideChat === null
+    ? { ...panel, sideChat }
     : panel
 
 export const shownSideChat = ({ open, view, sideChat }: WorkerPanel) =>

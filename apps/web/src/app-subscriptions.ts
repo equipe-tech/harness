@@ -80,7 +80,6 @@ const escapeShortcut = ({ model, props, queries }: AppScope) => {
 
 const stepsThreads = ({ model, props, queries }: AppScope) =>
   shownPrompt(model.deletions) === null &&
-  shownPrompt(model.sideChats.deletions) === null &&
   model.projectSource === null &&
   shownMergePrompt({
     ...model,
