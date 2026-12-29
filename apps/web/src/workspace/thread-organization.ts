@@ -26,6 +26,7 @@ export type ThreadSubmenu = typeof ThreadSubmenu.Type
 
 export const ThreadMenu = Schema.Struct({
   id: ThreadId,
+  context: Schema.Boolean,
   submenu: Schema.optionalKey(ThreadSubmenu),
   opening: Schema.Natural,
   location: Schema.NullOr(ThreadLocation),

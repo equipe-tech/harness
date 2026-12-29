@@ -104,7 +104,6 @@ const options = (h: H, preferences: UsagePreferences, open: boolean) =>
             element: h.button.class(iconButton).attrs({
               type: 'button',
               'aria-label': 'Usage settings',
-              title: 'Usage settings',
             }),
           })
           .children(icon(h, 'sliders')),
@@ -240,7 +239,6 @@ const UsagePageNoDeps = Html.component({
         .attrs({
           type: 'button',
           'aria-label': 'Refresh usage',
-          title: 'Refresh usage',
           'aria-busy': `${busy}`,
         })
         .disabled(busy)

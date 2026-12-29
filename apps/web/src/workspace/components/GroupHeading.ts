@@ -1,9 +1,11 @@
 import { groupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Array as Arr } from 'effect'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -11,7 +13,7 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { counted } from '../count-label.ts'
 import { lifecycleChoices } from '../lifecycle-choices.ts'
 import { completedGroupIds, groupLifecycle } from '../sidebar-groups.ts'
-import type { GroupAction } from '../sidebar-groups.ts'
+import type { GroupAction, HeadingMenu } from '../sidebar-groups.ts'
 import { attentionQueue } from '../sidebar-order.ts'
 import type { projectGroups } from '../sidebar-order.ts'
 import { selectableThread } from '../sidebar-selection.ts'
@@ -25,7 +27,7 @@ type Section = ReturnType<typeof projectGroups>[number]
 type GroupActions<M> = {
   readonly toggle: M
   readonly pick: (id: ThreadId) => M
-  readonly menu: ((open: boolean) => M) | false
+  readonly menu: ((open: boolean, context: boolean) => M) | false
   readonly action: (action: GroupAction, ids: ReadonlyArray<ThreadId>) => M
   readonly completed?: Section['members']
   readonly newChat: boolean
@@ -133,7 +135,7 @@ const groupIndicator = <M>(
 
   return h.button
     .class(`group-status ${control}`)
-    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .attrs({ type: 'button', 'aria-label': label })
     .on('click', pick(target.id))
     .children(threadStatus(h, target.status))
 }
@@ -159,7 +161,7 @@ const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M
     .attrs({
       type: 'button',
       'aria-label': `New chat in ${name}`,
-      title: disabled ? 'Waiting for the connection' : 'New chat in group',
+      ...describedHint(disabled ? 'Waiting for the connection' : 'New chat in group'),
     })
     .disabled(disabled)
     .on('click', start)
@@ -194,32 +196,41 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
 export const groupHeading = <M>(
   h: Html.H<M>,
   section: Section,
-  open: boolean,
+  menu: HeadingMenu | null,
   actions: GroupActions<M>,
-) =>
-  h.div
-    .class('thread-group-heading')
-    .attr('data-menu-open', open ? '' : undefined)
-    .children(
-      groupToggle(h, section, actions.toggle),
-      h.span
-        .class('group-indicator')
-        .children(
-          groupIndicator(h, section, actions.pick),
-          actions.newChat &&
-            groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
-        ),
-      h.span.class('group-trailing').children(
-        groupCount(h, section),
-        actions.menu !== false &&
-          choiceMenu(h, {
-            key: `group-options-${section.key}`,
-            open,
-            label: `Group options for ${section.name}`,
-            look: `group-options ${control}`,
-            content: icon(h, 'more'),
-            choices: groupChoices(section, actions),
-            changed: actions.menu,
-          }),
+) => {
+  const open = menu !== null
+
+  const wrap = (children: View.Children<M, never>) =>
+    h.div.class('thread-group-entry').children(children)
+
+  const area = h.div.class('thread-group-heading').attr('data-menu-open', open ? '' : undefined)
+
+  const content = (options: View.Content<M, never> | null) => [
+    groupToggle(h, section, actions.toggle),
+    h.span
+      .class('group-indicator')
+      .children(
+        groupIndicator(h, section, actions.pick),
+        actions.newChat &&
+          groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
       ),
-    )
+    h.span.class('group-trailing').children(groupCount(h, section), options),
+  ]
+
+  if (actions.menu === false) {
+    return wrap([area.children(content(null))])
+  }
+
+  return choiceMenu(h, {
+    key: `group-options-${section.key}`,
+    open,
+    label: `Group options for ${section.name}`,
+    look: `group-options ${control}`,
+    content: icon(h, 'more'),
+    choices: groupChoices(section, actions),
+    changed: actions.menu,
+    context: menu?.context === true,
+    owner: { wrap, area, content },
+  })
+}

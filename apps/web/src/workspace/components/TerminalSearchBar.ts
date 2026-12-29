@@ -37,7 +37,7 @@ export const terminalSearchBar = <M>(
   const step = (label: string, name: 'chevronUp' | 'chevronDown', message: M) =>
     h.button
       .class(iconButton)
-      .attrs({ type: 'button', 'aria-label': label, title: label })
+      .attrs({ type: 'button', 'aria-label': label })
       .disabled(query === '')
       .on('click', message)
       .children(icon(h, name))
@@ -76,7 +76,7 @@ export const terminalSearchBar = <M>(
       step('Next match', 'chevronDown', stepped('Next')),
       h.button
         .class(iconButton)
-        .attrs({ type: 'button', 'aria-label': 'Close search', title: 'Close search' })
+        .attrs({ type: 'button', 'aria-label': 'Close search' })
         .on('click', closed)
         .children(icon(h, 'close')),
     )

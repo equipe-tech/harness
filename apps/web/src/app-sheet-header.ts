@@ -1,6 +1,7 @@
 import type { View } from 'effect/ui'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { workerActions } from './app-activity.ts'
@@ -33,7 +34,7 @@ export const sidebarToggle = (h: H, state: AppModel, label: string) =>
     .class('toggle-sidebar')
     .attrs({
       type: 'button',
-      'aria-label': label,
+      ...namedHint(label),
       'aria-controls': 'workspace-sidebar',
       'aria-expanded': `${state.panelOpen}`,
     })

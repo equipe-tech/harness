@@ -19,6 +19,7 @@ import { settledGroupMove, startedGroupMove } from './workspace/group-moves.ts'
 import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import {
+  changedHeadingMenu,
   currentGroup,
   describedGroup,
   groupDescription,
@@ -71,11 +72,13 @@ const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: A
 }
 
 export const staleSelectionMenu = (scope: AppScope) =>
-  scope.model.groupMenu === selectionMenuKey &&
+  scope.model.groupMenu?.key === selectionMenuKey &&
   !offersSelectionMenu(scope) &&
   Subscription.make(
     'stale-selection-menu',
-    Stream.make(AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open: false })),
+    Stream.make(
+      AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open: false, context: false }),
+    ),
   )
 
 const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
@@ -326,8 +329,8 @@ const describeGroup = (
 }
 
 export const sidebarGroupUpdates = {
-  ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open }) =>
-    $.evolve({ groupMenu: (current) => (open ? key : current === key ? null : current) }),
+  ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open, context }) =>
+    $.evolve({ groupMenu: (current) => changedHeadingMenu(current, { key, context }, open) }),
   ),
   PickedGroupAction: pickedGroupAction,
   PickedSelection: pickedSelection,

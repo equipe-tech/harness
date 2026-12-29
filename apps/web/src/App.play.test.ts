@@ -32,6 +32,7 @@ import {
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
+import { mountingHost as host } from './mounting-host.test-utils.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import {
   interruptibleWatch,
@@ -204,14 +205,6 @@ const app = (
     ),
   )
 }
-
-const host = Layer.effect(
-  TestHost.TestHost,
-  Effect.map(TestHost.TestHost, (service) => ({
-    ...service,
-    host: { ...service.host, runsMounts: true },
-  })),
-).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
 const alertHost = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const viewQuestions = HtmlLocator.role('button', { name: 'View questions' })
@@ -797,7 +790,7 @@ test('skips a passing hover and releases the next speculative watch while still 
     yield* play.expect(HtmlLocator.role('button', { name: 'Send message' })).toBeDisabled()
 
     expect(watches).toEqual([id, held.id, held.id])
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('opens the prepared successor before archive completes without reading it ahead of the user', async () => {

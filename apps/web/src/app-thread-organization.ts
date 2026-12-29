@@ -33,7 +33,7 @@ export const loadThreadLocation = (id: ThreadId, opening: number) =>
     }),
   )
 
-const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) => {
+const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open, context }) => {
   if (!open || startingThread($.queries, id)) {
     return $.evolve({ threadMenu: (menu) => (menu?.id === id ? null : menu) })
   }
@@ -41,7 +41,7 @@ const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) =
   const opening = $.model.threadMenuOpenings + 1
 
   return $.evolve({
-    threadMenu: { id, opening, location: null },
+    threadMenu: { id, context, opening, location: null },
     threadMenuOpenings: opening,
     threadActionFailure: null,
   }).run(loadThreadLocation(id, opening))

@@ -23,7 +23,7 @@ const mount = (width: number, height: number, projects = false) =>
   })
 
 const sidebar = "document.getElementById('workspace-sidebar')"
-const row = (index: number) => `document.querySelector('button[title^="Task ${index} ("]')`
+const row = (index: number) => `document.querySelector('#thread-row-entry-${index} .thread-row')`
 
 const complete = (index: number) =>
   `document.querySelector('[aria-label="Complete Task ${index}"]')`
@@ -45,6 +45,63 @@ const pickView = async (page: Awaited<ReturnType<typeof openPage>>, label: strin
 
   await page.evaluate(`${item}.click()`)
 }
+
+const recordMenus = `(() => {
+  window.opened = []
+  new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      if (target.hasAttribute('data-menu-open')) window.opened.push(target.querySelector('.thread-title').textContent)
+    }
+  }).observe(document.body, { subtree: true, attributeFilter: ['data-menu-open'] })
+})()`
+
+test('leaves a held touch on a draggable row to the drag and opens the menu of a held heading', async () => {
+  const page = await mount(360, 640)
+
+  expect(await waitFor(page, `!!${row(1)}`)).toBe(true)
+
+  await page.evaluate(recordMenus)
+
+  const keepsDefault = await page.evaluate(`
+    [${row(1)}, document.querySelector('.project-head > .project-row')].map((target) => {
+      const { x, y } = target.getBoundingClientRect()
+      const touch = new Touch({ identifier: 1, target, clientX: x + 9, clientY: y + 9 })
+      return target.dispatchEvent(
+        new TouchEvent('touchstart', { touches: [touch], bubbles: true, cancelable: true })
+      )
+    })`)
+
+  expect(keepsDefault).toEqual([true, true])
+
+  expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
+
+  expect(await page.evaluate('window.opened')).toEqual(['Work'])
+})
+
+test('replaces the native menu of a normal row but not of a starting row or a rename field', async () => {
+  const page = await openPage({ width: 360, height: 640, body: '<body data-renaming>' })
+
+  const rename = 'document.querySelector(\'[aria-label="Rename Task 120"]\')'
+
+  expect(await waitFor(page, `!!${row(119)} && !!${rename} && !!${row(121)}`)).toBe(true)
+
+  await page.evaluate(recordMenus)
+
+  const keepsNativeMenu = (target: string) =>
+    page.evaluate(
+      `${target}.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 300, pointerType: 'mouse' }))`,
+    )
+
+  expect(await keepsNativeMenu(row(119))).toBe(true)
+
+  expect(await keepsNativeMenu(rename)).toBe(true)
+
+  expect(await keepsNativeMenu(row(121))).toBe(false)
+
+  expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
+
+  expect(await page.evaluate('window.opened')).toEqual(['Task 121'])
+})
 
 test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-lifecycle>' })
@@ -69,11 +126,13 @@ test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar'
 
   await page.evaluate(`${view('Snoozed')}.click()`)
 
-  expect(await waitFor(page, `${row(121)}?.title.includes('Snoozed until')`)).toBe(true)
+  expect(await waitFor(page, `${row(121)}?.ariaDescription.includes('Snoozed until')`)).toBe(true)
 
   await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
 
-  expect(await waitFor(page, `${row(239)}?.title.includes('Snoozed indefinitely')`)).toBe(true)
+  expect(await waitFor(page, `${row(239)}?.ariaDescription.includes('Snoozed indefinitely')`)).toBe(
+    true,
+  )
 
   expect(await page.evaluate(`${sidebar}.scrollWidth <= ${sidebar}.clientWidth`)).toBe(true)
 

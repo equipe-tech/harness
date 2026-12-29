@@ -3,7 +3,7 @@ import { Function } from 'effect'
 
 type Timeline = ThreadDetail['timeline']
 
-type Message = Extract<TimelineEntry, { _tag: 'Message' }>
+export type Message = Extract<TimelineEntry, { _tag: 'Message' }>
 
 type TurnPreview = {
   readonly sequence: number
@@ -91,6 +91,9 @@ export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunConti
     ? 'Run resumed automatically after a background command finished.'
     : 'Run continued.'
 
+export const messagePreview = ({ text, attachments = [] }: Message) =>
+  preview(text) || preview(attachments.map(({ name }) => name).join(', '))
+
 const promptPreview = (prompt: TimelineEntry) => {
   if (prompt._tag === 'RunContinued') {
     return continuationText(prompt)
@@ -100,9 +103,24 @@ const promptPreview = (prompt: TimelineEntry) => {
     return preview(`${prompt.origin.kind} from ${prompt.origin.thread}: ${prompt.text}`)
   }
 
-  return isUserMessage(prompt)
-    ? preview(prompt.text) || preview((prompt.attachments ?? []).map(({ name }) => name).join(', '))
-    : undefined
+  return isUserMessage(prompt) ? messagePreview(prompt) : undefined
+}
+
+const exchangePrompt = (prompt: TimelineEntry) =>
+  isMessage(prompt) && prompt.origin
+    ? preview(`${prompt.origin.kind}: ${prompt.text}`)
+    : promptPreview(prompt)
+
+export const latestExchange = (timeline: Timeline) => {
+  const accepted = timeline.filter((entry) => !(isMessage(entry) && entry.queued))
+  const turn = turnsOf(accepted).turns.at(-1) ?? accepted
+  const prompt = turn.findLast(isUserMessage) ?? turn[0]
+  const reply = turn.findLast(isFinalAnswer) ?? turn.findLast(isAssistantMessage)
+
+  return {
+    prompt: (prompt && exchangePrompt(prompt)) || null,
+    reply: reply?.text ?? null,
+  }
 }
 
 export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>

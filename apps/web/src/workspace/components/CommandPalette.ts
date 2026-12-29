@@ -16,8 +16,8 @@ import { highlightedEntry, paletteEntries } from '../command-palette.ts'
 import type { PaletteEntry, PaletteGroup, PaletteKey } from '../command-palette.ts'
 import { counted } from '../count-label.ts'
 import { queryWords } from '../palette-ranking.ts'
+import { rowAge } from '../thread-row-time.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
-import { rowAge } from './ThreadRow.ts'
 import { highlightedTitle } from './TitleHighlight.ts'
 
 type Badges = Readonly<Record<string, PullRequestBadge>>

@@ -194,7 +194,6 @@ const tool = <M>(
     .attrs({
       type: 'button',
       'aria-label': label,
-      title: label,
       'aria-pressed': pressed === undefined ? undefined : `${pressed}`,
     })
     .on('click', message)

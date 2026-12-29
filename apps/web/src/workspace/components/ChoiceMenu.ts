@@ -2,6 +2,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
@@ -39,12 +40,19 @@ export const choiceSections = <M>(
 const menuItems = <M>(choices: ReadonlyArray<Choice<M>>) =>
   choices.map(({ value, label, disabled = false }) => ({ value, label, disabled }))
 
-const choiceEvents = <M>(choices: ReadonlyArray<Choice<M>>, changed: (open: boolean) => M) => {
+const areaId = (key: string) => `${encodeURIComponent(key)}-area`
+
+const choiceEvents = <M>(
+  key: string,
+  choices: ReadonlyArray<Choice<M>>,
+  changed: (open: boolean, context: boolean) => M,
+) => {
   const byValue = new Map(choices.map((choice) => [choice.value, choice.message]))
 
   return {
-    RequestedOpen: () => changed(true),
-    RequestedClose: () => changed(false),
+    RequestedOpen: ({ triggerId }: { readonly triggerId: string | null }) =>
+      changed(true, triggerId === areaId(key)),
+    RequestedClose: () => changed(false, false),
     Picked: ({ value }: { readonly value: string }) => byValue.get(value),
     Highlighted: () => undefined,
     RequestedQuery: () => undefined,
@@ -60,6 +68,12 @@ const itemContent = <M>(h: Html.H<M>, choice: Choice<M>) => [
   h.span.class('truncate').children(choice.label),
 ]
 
+export type MenuOwner<M> = {
+  readonly wrap: (children: View.Children<M, never>) => View.Content<M, never>
+  readonly area: Html.Element<M, never, Html.Events, HTMLDivElement, 'div'>
+  readonly content: (options: View.Content<M, never>) => View.Children<M, never>
+}
+
 type ChoiceMenu<M> = {
   readonly key: string
   readonly id?: string
@@ -74,7 +88,9 @@ type ChoiceMenu<M> = {
   readonly sideOffset?: number
   readonly content: View.Input<M>
   readonly choices: ReadonlyArray<Choice<M>>
-  readonly changed: (open: boolean) => M
+  readonly changed: (open: boolean, context: boolean) => M
+  readonly context?: boolean
+  readonly owner?: MenuOwner<M>
 }
 
 export const choiceMenu = <M>(
@@ -85,7 +101,7 @@ export const choiceMenu = <M>(
     disabled = false,
     open,
     label,
-    title = label,
+    title,
     look,
     wrapperClass = 'pull-request-menu',
     menuClass = 'thread-row-menu',
@@ -94,12 +110,23 @@ export const choiceMenu = <M>(
     content,
     choices,
     changed,
+    context = false,
+    owner,
   }: ChoiceMenu<M>,
 ) => {
+  const hint =
+    title === undefined ? namedHint(label) : { 'aria-label': label, ...describedHint(title) }
+
   return Menu(h, {
     key,
-    props: { id, disabled, open, items: menuItems(choices), side, align: 'end', sideOffset },
-    onEmit: choiceEvents(choices, changed),
+    props: {
+      id,
+      disabled,
+      open,
+      items: menuItems(choices),
+      ...(!context && { side, align: 'end', sideOffset }),
+    },
+    onEmit: choiceEvents(key, choices, changed),
     view: (menu) => {
       const item = (choice: Choice<M>) => {
         const { value, href } = choice
@@ -118,16 +145,18 @@ export const choiceMenu = <M>(
         return part.children(itemContent(h, choice))
       }
 
-      const submenuItem = (choice: Choice<M>, nested: Submenu<M>) =>
-        Menu(h, {
-          key: `${key}-${choice.value}`,
+      const submenuItem = (choice: Choice<M>, nested: Submenu<M>) => {
+        const submenuKey = `${key}-${choice.value}`
+
+        return Menu(h, {
+          key: submenuKey,
           props: {
             parentItem: choice.value,
             open: nested.open,
             items: menuItems(nested.choices),
             sideOffset,
           },
-          onEmit: choiceEvents(nested.choices, nested.changed),
+          onEmit: choiceEvents(submenuKey, nested.choices, nested.changed),
           view: (submenu) =>
             h.div.class('menu-submenu').children(
               menu
@@ -154,30 +183,36 @@ export const choiceMenu = <M>(
                 ),
             ),
         })
+      }
 
-      return h.span
-        .class(wrapperClass)
-        .children(
-          menu
-            .trigger({ element: h.button.class(look).attrs({ 'aria-label': label, title }) })
-            .children(content),
-          menu.mounted &&
+      const trigger = menu.trigger({ element: h.button.class(look).attrs(hint) }).children(content)
+
+      const popup =
+        menu.mounted &&
+        menu
+          .positioner(h.div.class('menu-positioner'))
+          .children(
             menu
-              .positioner(h.div.class('menu-positioner'))
+              .popup(h.div.class('menu', menuClass))
               .children(
-                menu
-                  .popup(h.div.class('menu', menuClass))
-                  .children(
-                    choices.flatMap((choice) => [
-                      choice.divided === true &&
-                        menu.separator(h.div.key(`divider-${choice.value}`).class('menu-divider')),
-                      choice.submenu === undefined
-                        ? item(choice)
-                        : submenuItem(choice, choice.submenu),
-                    ]),
-                  ),
+                choices.flatMap((choice) => [
+                  choice.divided === true &&
+                    menu.separator(h.div.key(`divider-${choice.value}`).class('menu-divider')),
+                  choice.submenu === undefined ? item(choice) : submenuItem(choice, choice.submenu),
+                ]),
               ),
-        )
+          )
+
+      if (owner === undefined) {
+        return h.span.class(wrapperClass).children(trigger, popup)
+      }
+
+      return owner.wrap([
+        menu
+          .contextTrigger(owner.area.attrs({ id: areaId(key), tabindex: '-1' }))
+          .children(owner.content(h.span.class(wrapperClass).children(trigger))),
+        popup,
+      ])
     },
   })
 }

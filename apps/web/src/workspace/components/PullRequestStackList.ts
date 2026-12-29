@@ -42,7 +42,7 @@ const threadControl = <M>(
     message !== undefined &&
     h.button
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({ type: 'button', 'aria-label': label, title: label })
+      .attrs({ type: 'button', 'aria-label': label })
       .on('click', message)
       .children(icon(h, thread === undefined ? 'newChat' : 'delegate'))
   )

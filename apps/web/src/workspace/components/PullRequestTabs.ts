@@ -87,7 +87,7 @@ export const pullRequestBar = <M, R>(
   const refreshButton = h.button
     .key('refresh')
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': 'Refresh', title: 'Refresh' })
+    .attrs({ type: 'button', 'aria-label': 'Refresh' })
     .disabled(refresh === undefined)
 
   return [
@@ -103,7 +103,6 @@ export const pullRequestBar = <M, R>(
           ...outbound,
           href: url,
           'aria-label': 'Open on GitHub',
-          title: 'Open on GitHub',
         })
         .children(gitHubMark(h)),
     controls,
@@ -114,6 +113,6 @@ export const backToChat = <M>(h: Html.H<M>, back: M) =>
   h.button
     .key('back')
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': 'Back to the chat', title: 'Back to the chat' })
+    .attrs({ type: 'button', 'aria-label': 'Back to the chat' })
     .on('click', back)
     .children(icon(h, 'chevronLeft'))

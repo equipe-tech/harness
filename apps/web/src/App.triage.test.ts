@@ -327,12 +327,12 @@ test('disables Complete with its reason while a reconnection would refuse the re
     .expect(complete)
     .toBeDisabled(false)
     .expect(complete)
-    .toHaveAttribute('title', 'Complete')
+    .toHaveAttribute('data-hint', 'Complete')
     .loaded('workspace', reconnecting)
     .expect(complete)
     .toBeDisabled()
     .expect(complete)
-    .toHaveAttribute('title', 'Complete: Waiting for the connection')
+    .toHaveAttribute('data-hint', 'Complete: Waiting for the connection')
 })
 
 test('disables Complete with its reason while a held message would refuse the request', () => {
@@ -353,7 +353,7 @@ test('disables Complete with its reason while a held message would refuse the re
     .expect(complete)
     .toBeDisabled()
     .expect(complete)
-    .toHaveAttribute('title', 'Complete: A message to this thread is still being sent')
+    .toHaveAttribute('data-hint', 'Complete: A message to this thread is still being sent')
 })
 
 test('retires a docked preview once its question closes elsewhere', () => {

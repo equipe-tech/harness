@@ -2,11 +2,10 @@ import { Effect, Equal, Function, Queue, Schema, Stream } from 'effect'
 import { Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { releaseFollow } from '../timeline-follow.ts'
-import { isTimelineNavigating, timelineGlide } from '../timeline-glide.ts'
-import { isNearTimelineEnd, turnScrollTarget } from '../timeline-scroll.ts'
+import { isTimelineNavigating } from '../timeline-glide.ts'
+import { trackTurnJumps } from '../turn-jump.ts'
 import { markCount, markOfTurn, turnAtOffset } from '../turn-rail.ts'
-import { renderedTurnsEvent, revealTurnEvent } from './HistoryWindow.ts'
+import { turnsInView, watchTurns } from '../turns-in-view.ts'
 
 const Jump = Schema.Struct({ turn: Schema.Number, count: Schema.Number })
 
@@ -45,108 +44,10 @@ export const TurnNavigatorMessage = UiSchema.TaggedEnum({
   ClearedSelection: {},
 })
 
-const readingLine = 1 / 3
-
 const turnIndices = Function.memoize(
   (turns: typeof TurnNavigatorProps.Type.turns) =>
     new Map(turns.map(({ sequence }, index) => [sequence, index])),
 )
-
-const trackTurnJumps = (timeline: HTMLElement, signal: AbortSignal) => {
-  let waiting: number | undefined
-
-  const glide = timelineGlide(timeline, signal, () => {
-    waiting = undefined
-  })
-
-  const start = () => {
-    if (waiting === undefined) {
-      return
-    }
-
-    const top = turnScrollTarget(timeline, waiting)
-
-    if (top === undefined) {
-      return
-    }
-
-    const { scrollHeight, clientHeight } = timeline
-
-    if (!isNearTimelineEnd({ scrollHeight, clientHeight, scrollTop: top })) {
-      releaseFollow(timeline)
-    }
-
-    const turn = waiting
-
-    const behavior = glide.start(top, () => {
-      const measured = turnScrollTarget(timeline, turn)
-
-      if (measured !== undefined) {
-        timeline.scrollTo({ top: measured, behavior: 'instant' })
-      }
-    })
-
-    waiting = undefined
-
-    timeline.scrollTo({ top, behavior })
-  }
-
-  timeline.addEventListener(renderedTurnsEvent, start, { signal })
-
-  return (turn: number) => {
-    glide.cancel()
-
-    waiting = turn
-
-    timeline.dispatchEvent(new CustomEvent(revealTurnEvent, { detail: turn }))
-
-    start()
-  }
-}
-
-const contentPadding = (timeline: HTMLElement) => {
-  const content = timeline.querySelector(':scope > .timeline-content')
-
-  if (content === null) {
-    return { start: 0, end: 0 }
-  }
-
-  const { paddingTop, paddingBottom } = getComputedStyle(content)
-
-  return { start: Number.parseFloat(paddingTop) || 0, end: Number.parseFloat(paddingBottom) || 0 }
-}
-
-const turnsInView = (timeline: HTMLElement): typeof TurnsInView.Type | undefined => {
-  const { top } = timeline.getBoundingClientRect()
-  const { start, end } = contentPadding(timeline)
-
-  const turns = [...timeline.querySelectorAll<HTMLElement>('[data-turn], [data-continued]')].map(
-    (node) => ({
-      turn: Number(node.dataset['turn'] ?? node.dataset['continued']),
-      top: node.getBoundingClientRect().top - top,
-      bottom: node.getBoundingClientRect().bottom - top,
-    }),
-  )
-
-  const [earliest] = turns
-
-  if (earliest === undefined) {
-    return undefined
-  }
-
-  const line = timeline.clientHeight * readingLine
-  const active = (turns.findLast((turn) => turn.top <= line) ?? earliest).turn
-
-  const visible = turns.filter(
-    (turn) => turn.bottom > start && turn.top < timeline.clientHeight - end,
-  )
-
-  return {
-    active,
-    first: visible[0]?.turn ?? active,
-    last: visible.at(-1)?.turn ?? active,
-  }
-}
 
 const railTimeline = (rail: HTMLElement) =>
   rail.closest?.('.turn-navigator')?.parentElement?.querySelector<HTMLElement>(':scope > .timeline')
@@ -171,27 +72,9 @@ export const TrackTurns = Mount.makeStream(
           }
         }
 
-        let reportFrame: number | undefined
-
-        const scheduleReport = () => {
-          if (reportFrame !== undefined) {
-            return
-          }
-
-          reportFrame = requestAnimationFrame(() => {
-            reportFrame = undefined
-
-            report()
-          })
-        }
-
         const listening = new AbortController()
         const jumpToTurn = trackTurnJumps(timeline, listening.signal)
-
-        timeline.addEventListener('scroll', scheduleReport, {
-          passive: true,
-          signal: listening.signal,
-        })
+        const scheduleReport = watchTurns(timeline, listening.signal, report)
 
         timeline.addEventListener(
           'scrollend',
@@ -205,29 +88,7 @@ export const TrackTurns = Mount.makeStream(
           { signal: listening.signal },
         )
 
-        timeline.addEventListener(renderedTurnsEvent, scheduleReport, { signal: listening.signal })
-
-        const content = timeline.querySelector(':scope > .timeline-content')
-
-        const resizes = new ResizeObserver(scheduleReport)
-
-        resizes.observe(timeline)
-
-        if (content !== null) {
-          resizes.observe(content, { box: 'border-box' })
-        }
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            if (reportFrame !== undefined) {
-              cancelAnimationFrame(reportFrame)
-            }
-
-            listening.abort()
-
-            resizes.disconnect()
-          }),
-        )
+        yield* Effect.addFinalizer(() => Effect.sync(() => listening.abort()))
 
         let jumped = initial.jump?.count ?? 0
 

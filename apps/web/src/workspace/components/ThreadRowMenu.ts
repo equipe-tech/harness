@@ -13,7 +13,7 @@ import type { ThreadAction, ThreadMenu, ThreadSubmenu } from '../thread-organiza
 import type { NeighborSides } from '../thread-placement.ts'
 import { canMarkUnread, isArchived } from '../thread-summary.ts'
 import { choiceMenu, choiceSections } from './ChoiceMenu.ts'
-import type { Choice } from './ChoiceMenu.ts'
+import type { Choice, MenuOwner } from './ChoiceMenu.ts'
 
 type ThreadRowMenu = {
   readonly thread: ThreadSummary
@@ -23,7 +23,7 @@ type ThreadRowMenu = {
 }
 
 type ThreadRowMenuActions<M> = {
-  readonly changedOpen: (open: boolean) => M
+  readonly changedOpen: (open: boolean, context: boolean) => M
   readonly changedSubmenu: (submenu: ThreadSubmenu, open: boolean) => M
   readonly picked: (action: ThreadAction) => M
   readonly toggle: M | undefined
@@ -229,6 +229,7 @@ export const threadRowMenu = <M>(
   h: Html.H<M>,
   row: ThreadRowMenu,
   actions: ThreadRowMenuActions<M>,
+  owner: MenuOwner<M>,
 ) => {
   const { thread, menu } = row
   const { picked } = actions
@@ -249,6 +250,7 @@ export const threadRowMenu = <M>(
   return choiceMenu(h, {
     key: `thread-menu-${thread.id}`,
     open: menu !== null,
+    disabled: thread.starting === true,
     label: `${thread.title} options`,
     title: 'Thread options',
     look: `row-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
@@ -256,5 +258,7 @@ export const threadRowMenu = <M>(
     content: icon(h, 'more'),
     choices,
     changed: actions.changedOpen,
+    context: menu?.context === true,
+    owner,
   })
 }

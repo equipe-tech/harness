@@ -1,5 +1,6 @@
 import type { Html } from 'effect/ui/html'
 
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { settingsGroups } from '../settings-area.ts'
@@ -29,7 +30,7 @@ export const settingsMenu = <M>(
         .children(icon(h, 'chevronLeft'), h.span('Settings')),
       h.button
         .class('close-sidebar')
-        .attrs({ type: 'button', 'aria-label': 'Close settings menu' })
+        .attrs({ type: 'button', ...namedHint('Close settings menu') })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
       h.nav

@@ -116,7 +116,7 @@ const actions = (h: H, choices: ReadonlyArray<SelectionChoice>, menuOpen: boolea
     return h.button
       .key(value)
       .class(control, 'selection-shortcut')
-      .attrs({ type: 'button', 'aria-label': label, title: label })
+      .attrs({ type: 'button', 'aria-label': label })
       .disabled(message === undefined)
       .on('click', () => message)
       .children(icon(h, glyph))
@@ -128,7 +128,7 @@ const actions = (h: H, choices: ReadonlyArray<SelectionChoice>, menuOpen: boolea
     look: control,
     content: icon(h, 'more'),
     choices,
-    changed: (open) => AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open }),
+    changed: (open) => AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open, context: false }),
   }),
 ]
 
@@ -143,7 +143,7 @@ export const selectionBar = (
     .children(
       h.button
         .class(control)
-        .attrs({ type: 'button', 'aria-label': 'Clear selection', title: 'Clear selection' })
+        .attrs({ type: 'button', 'aria-label': 'Clear selection' })
         .disabled(busy)
         .on('click', AppMessage.ClearedSelection())
         .children(icon(h, 'close')),

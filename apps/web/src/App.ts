@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { Toaster } from 'effect/ui/kit'
 
+import { ControlTooltip } from '#components/ControlTooltip'
 import { brandMark } from '#components/Icon'
 import { notificationToasts } from '#components/NotificationToasts'
 import { styleLength } from '#components/StyleLength'
@@ -74,6 +75,7 @@ import { threadDeletionUpdates } from './app-thread-deletion.ts'
 import { dropsDelayedAction, navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
+import { threadPreviewCard } from './app-thread-preview.ts'
 import { RenameProject } from './projects/project-commands.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
@@ -381,6 +383,7 @@ export const AppNoDeps = AppDef.make({
         ),
         showsSidebarOverlay(model) && sidebarScrim(h),
         AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
+        threadPreviewCard(h, { workspace, thread }, state),
         content(h, { workspace: titled, thread, ...sources }, state, maximized),
         dock,
         deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
@@ -397,6 +400,7 @@ export const AppNoDeps = AppDef.make({
             (key) => AppMessage.OpenedAlert({ key }),
             (key) => AppMessage.DismissedAlert({ key }),
           ),
+        ControlTooltip(h, {}),
       )
 
     return FollowedPullRequests(h, {

@@ -65,6 +65,14 @@ export const waitFor = (page: Bun.WebView, condition: string, timeoutMs = 3000) 
     check()
   })`)
 
+export const emulateHover = (page: Bun.WebView, hover: boolean) =>
+  page.evaluate(`(() => {
+    for (const rule of Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))) {
+      if (rule.media?.mediaText === '(hover: hover) and (pointer: fine)') rule.media.mediaText = '${hover ? 'all' : 'not all'}'
+      else if (rule.media?.mediaText === '(hover: none)') rule.media.mediaText = '${hover ? 'not all' : 'all'}'
+    }
+  })()`)
+
 export const sharedBrowserPage = () => {
   const pages = new Map<string, Bun.WebView>()
 

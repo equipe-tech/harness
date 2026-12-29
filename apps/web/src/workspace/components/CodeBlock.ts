@@ -73,7 +73,7 @@ export const codeWrap = <M>(
   return {
     toggle: Toggle(h, { props: { pressed }, onToggle })
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({ 'aria-label': 'Wrap lines', title: 'Wrap lines' })
+      .attr('aria-label', 'Wrap lines')
       .children(icon(h, 'wrapLines')),
     pre: h.pre
       .class('code-block-code')
