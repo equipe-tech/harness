@@ -12,7 +12,7 @@ test('uploads a second heading drop while the first is pending and removes its t
 }) => {
   await open(page)
 
-  await page.locator('[data-image-drop] [role=textbox]').waitFor({ state: 'attached' })
+  await page.locator('[data-image-drop] message-field').waitFor({ state: 'attached' })
 
   await page.evaluate(`(() => {
     window.uploads = []

@@ -44,7 +44,7 @@ const glass = (on: boolean) => `document.documentElement.toggleAttribute('data-g
 const open = async (page: Page) => {
   await openFixture(page)
 
-  await page.locator('.message-field').waitFor()
+  await page.locator('message-field').waitFor()
 
   await page.evaluate(settled)
 }
@@ -126,7 +126,7 @@ test('picking a composer style in Settings restyles the open thread without a re
     .first()
     .click()
 
-  await page.locator('.message-field').waitFor()
+  await page.locator('message-field').waitFor()
 
   expect(await page.evaluate(inset)).toEqual([16, 16])
 })
