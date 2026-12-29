@@ -118,6 +118,14 @@ test.each(['default', 'wide'])(
       await waitFor(page, "document.querySelector('.sheet > .timeline') !== null", 30_000),
     ).toBe(true)
 
+    expect(
+      await waitFor(
+        page,
+        "parseFloat(document.querySelector('.sheet').style.getPropertyValue('--composer-cover')) > 24",
+        30_000,
+      ),
+    ).toBe(true)
+
     const mask = await page.evaluate<string>(`(() => {
       document.querySelector('.shell').dataset.chatWidth = '${width}'
 

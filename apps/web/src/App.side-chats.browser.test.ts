@@ -258,6 +258,43 @@ test('stray typing, focus and Escape follow the chat used last and never cross o
   await until(`${parentField}.textContent === 'bc'`)
 })
 
+test.each([
+  ['wide', 1600],
+  ['default', 1600],
+  ['default', 560],
+] as const)(
+  'the conversation fades out behind a question before the context row in %s width at %i pixels',
+  async (chatWidth, width) => {
+    const { page, until, announce } = await openParent(width)
+
+    await page.evaluate(`document.querySelector('.shell').dataset.chatWidth = '${chatWidth}'`)
+
+    await announce('ask-parent')
+
+    await until("document.querySelector('.sheet > .composer-area > .composer-context') !== null")
+
+    const { fadeEnd, card, context } = await page.evaluate<{
+      readonly fadeEnd: number
+      readonly card: number
+      readonly context: number
+    }>(`(() => {
+      const timeline = document.querySelector('.sheet > .timeline')
+      const top = (name) => document.querySelector(name).getBoundingClientRect().top
+      const [, cover = 0] = getComputedStyle(timeline).maskImage.match(/100%(?: - ([0-9.]+)px[)])?[)]$/)
+
+      return {
+        fadeEnd: timeline.getBoundingClientRect().bottom - Number(cover),
+        card: top('.sheet > .composer-area .question-card'),
+        context: top('.sheet > .composer-area > .composer-context'),
+      }
+    })()`)
+
+    expect(fadeEnd).toBeGreaterThan(card)
+
+    expect(fadeEnd).toBeLessThanOrEqual(context)
+  },
+)
+
 test('a question that arrives in the parent leaves the side chat and its focus in place', async () => {
   const { page, until, click, strayKey } = await openSideChat(1280)
 
