@@ -26,7 +26,7 @@ import { glassEnabled } from './settings/window-appearance.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
-import { pendingContext } from './workspace/components/ComposerContext.ts'
+import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
@@ -202,6 +202,23 @@ const turnRail = (h: H, data: DisplayedThread, display: Preferences['workDisplay
   hasMultipleTurns(data.timeline) &&
   h.lazy(turnNavigator, data.timeline, data.id, display)
 
+const openingView = (
+  h: H,
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  { selected, starting }: AppModel,
+  pending: ReturnType<typeof shownPending>,
+  summary: ThreadSummary | undefined,
+) =>
+  pending !== undefined &&
+  starting?.request.inputId === pending.inputId &&
+  !AsyncResult.isFailure(thread)
+    ? startingChatView(h, pending.text, starting)
+    : [
+        workspaceNotice(h, workspace, thread, selected, pending?.text),
+        summary && disabledComposer(h, summary),
+      ]
+
 export const chatView = (
   h: H,
   workspace: WorkspaceResult,
@@ -216,16 +233,13 @@ export const chatView = (
   const pending = shownPending(state, thread, data)
 
   if (data === undefined) {
-    return [
-      workspaceNotice(h, workspace, thread, state.selected, pending?.text),
-      pendingContext(h, summary),
-    ]
+    return openingView(h, workspace, thread, state, pending, summary)
   }
 
   if (data.starting) {
     return [
       threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
-      pendingContext(h, data),
+      disabledComposer(h, data),
     ]
   }
 

@@ -174,6 +174,8 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
           }
 
           for (const summary of summaries) {
+            execution.changes.startup.forget(summary.id)
+
             execution.changes.publish(summary.id, 'Durable')
           }
 

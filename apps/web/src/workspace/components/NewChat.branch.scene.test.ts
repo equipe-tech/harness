@@ -6,6 +6,7 @@ import { Combobox, ComboboxEvents } from 'effect/ui/kit'
 
 import { emptyMessage } from '../message-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
+import { InsetTimeline } from './InsetTimeline.ts'
 import {
   fixtureCheckout,
   fixtureChoices,
@@ -66,7 +67,9 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     base: 'main',
   })
 
-  acknowledge(view, 'Submitted').fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
+  acknowledge(view, 'Submitted')
+    .mounted(InsetTimeline)
+    .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
 
   acknowledge(view, 'FailedSubmission')
     .expectMount(restored)
@@ -84,10 +87,9 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     name: 'feature/Login',
   })
 
-  acknowledge(view, 'Submitted').fail(
-    CreateThread,
-    new WorkspaceError({ reason: 'BranchNameConflict' }),
-  )
+  acknowledge(view, 'Submitted')
+    .mounted(InsetTimeline)
+    .fail(CreateThread, new WorkspaceError({ reason: 'BranchNameConflict' }))
 
   acknowledge(view, 'FailedSubmission')
     .expectMount(restored)

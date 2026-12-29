@@ -1321,7 +1321,9 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* Deferred.succeed(accepted, newId)
 
-    yield* play.expect(Locator.text('Opening conversation…')).toExist()
+    yield* play
+      .expect(HtmlLocator.role('textbox', { name: 'Message draft' }))
+      .toHaveAttribute('aria-disabled', 'true')
 
     yield* play.expect(pending).toHaveText(title)
 

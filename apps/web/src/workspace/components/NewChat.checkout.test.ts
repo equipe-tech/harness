@@ -273,6 +273,17 @@ const grouped = { ...props, project: '/atlas', draft: groupDraft }
 test('a group draft stays bound to its project and submits the group ID, not the name', () => {
   const inputId = InputId.make('group-input')
 
+  const request = {
+    inputId,
+    project: '/atlas',
+    group: 'reviews',
+    text: 'Review changes',
+    checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
+    model: 'sol',
+    thinking: 'medium',
+    speed: 'standard',
+  } as const
+
   Story.start(NewChatNoDeps, grouped)
     .loaded('newChat', atlasChoices)
     .loaded('workspace', { preview: false, threads: [member] })
@@ -282,16 +293,8 @@ test('a group draft stays bound to its project and submits the group ID, not the
     .emitted(
       NewChatEvents.Submitted({
         inputId,
-        request: {
-          inputId,
-          project: '/atlas',
-          group: 'reviews',
-          text: 'Review changes',
-          checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
-          model: 'sol',
-          thinking: 'medium',
-          speed: 'standard',
-        },
+        request,
+        starting: { request, projectName: 'atlas', provider: 'Codex', host: 'fixture' },
       }),
     )
 })

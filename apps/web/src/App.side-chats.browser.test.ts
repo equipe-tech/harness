@@ -15,7 +15,7 @@ const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.brows
 
 const policy = '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">'
 
-const field = (label: string) => `document.querySelector('[role="textbox"][aria-label="${label}"]')`
+const field = (label: string) => `document.querySelector('message-field[aria-label="${label}"]')`
 
 const parentField = field('Message draft')
 const sideField = field('Side chat message')
