@@ -101,6 +101,54 @@ test.each([
   ),
 )
 
+test('saves an icon that an older build does not know outside the field that it reads', () =>
+  run(
+    Effect.gen(function* () {
+      const { coordination, stored } = yield* split
+      const rename = { project, group: 'api', action: 'rename' } as const
+      const rocket = { glyph: 'rocket', color: 'blue' }
+
+      yield* coordination.group({ ...rename, look: rocket, expectedLook: { glyph: 'bolt' } })
+
+      const saved = '{"id":"api","name":"API","look":{"glyph":"rocket","color":"blue"}}'
+
+      expect(yield* stored).toEqual([saved, saved, null])
+
+      expect(
+        yield* Effect.flip(
+          coordination.group({ ...rename, look: null, expectedLook: { glyph: 'bolt' } }),
+        ),
+      ).toMatchObject({ reason: 'InvalidSettings' })
+
+      yield* coordination.group({ ...rename, look: { glyph: 'bolt', color: 'red' } })
+
+      const colored =
+        '{"id":"api","name":"API","icon":"bolt","look":{"glyph":"bolt","color":"red"}}'
+
+      expect(yield* stored).toEqual([colored, colored, null])
+
+      yield* coordination.group({ ...rename, look: { glyph: 'bolt' } })
+
+      expect(yield* stored).toEqual([newer, newer, null])
+    }).pipe(Effect.scoped),
+  ))
+
+test('restores the look and the new name after an older build rewrites one member', () =>
+  run(
+    Effect.gen(function* () {
+      const { coordination, first, second, save } = yield* split
+      const look = { glyph: 'bolt', color: 'red' }
+
+      yield* save(first, JSON.stringify({ id: 'api', name: 'API', icon: 'bolt', look }))
+
+      yield* save(second, '{"id":"api","name":"Client","icon":"bolt"}')
+
+      expect((yield* coordination.get(project)).groups).toEqual([
+        { id: 'api', name: 'Client', icon: 'bolt', look, threads: [first, second] },
+      ])
+    }).pipe(Effect.scoped),
+  ))
+
 test('moving the only member with the icon keeps it on the group left behind', () =>
   run(
     Effect.gen(function* () {

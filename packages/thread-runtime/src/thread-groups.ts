@@ -1,4 +1,4 @@
-import { ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
+import { groupLook, GroupLook, ThreadGroup, ThreadGroupIcon } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema } from 'effect'
 import type { SqlClient } from 'effect/sql'
@@ -9,23 +9,42 @@ const decodeGroups = Schema.decodeUnknownEffect(
       id: ThreadGroup.fields.id,
       name: ThreadGroup.fields.name,
       icon: Schema.NullOr(ThreadGroupIcon),
+      look: Schema.NullOr(Schema.fromJsonString(GroupLook)),
       threads: Schema.fromJsonString(Schema.Array(ThreadId)),
     }),
   ),
 )
 
-export const groupMetadata = (name: string, icon?: ThreadGroupIcon | null, id?: string) => ({
+const isIcon = Schema.is(ThreadGroupIcon)
+
+const savedLook = (look: GroupLook) => {
+  const { glyph, color } = look
+
+  if (!isIcon(glyph)) {
+    return { look }
+  }
+
+  return { icon: glyph, ...(color && { look }) }
+}
+
+export const groupMetadata = (
+  name: string,
+  look?: GroupLook | null,
+  id?: string,
+): typeof ThreadGroup.Type => ({
   id: id ?? crypto.randomUUID(),
   name,
-  ...(icon && { icon }),
+  ...(look && savedLook(look)),
 })
 
 export const readGroups = (sql: SqlClient.SqlClient, project: string, group?: string) =>
   sql`
     SELECT json_extract(thread_group, '$.id') AS id,
-      substr(MIN((json_extract(thread_group, '$.icon') IS NOT NULL)
+      substr(MIN((CASE WHEN json_extract(thread_group, '$.look') IS NOT NULL THEN 2
+          WHEN json_extract(thread_group, '$.icon') IS NOT NULL THEN 1 ELSE 0 END)
         || json_extract(thread_group, '$.name')), 2) AS name,
       MAX(json_extract(thread_group, '$.icon')) AS icon,
+      MAX(json_extract(thread_group, '$.look')) AS look,
       json_group_array(threads.id ORDER BY threads.id) AS threads
     FROM threads WHERE thread_group IS NOT NULL AND coordinator IS NULL
       AND COALESCE(project, cwd) = ${project}
@@ -34,8 +53,12 @@ export const readGroups = (sql: SqlClient.SqlClient, project: string, group?: st
   `.pipe(
     Effect.flatMap(decodeGroups),
     Effect.map((groups) =>
-      groups.map(({ id, name, icon, threads }) => ({
-        metadata: groupMetadata(name, icon, id),
+      groups.map(({ id, name, icon, look, threads }) => ({
+        metadata: groupMetadata(
+          name,
+          groupLook({ ...(icon && { icon }), ...(look && { look }) }),
+          id,
+        ),
         threads,
       })),
     ),

@@ -13,6 +13,7 @@ export const staticAssets = [
   'src/sidebar-drag.css',
   'src/sidebar-selection.css',
   'src/bulk-threads.css',
+  'src/group-looks.css',
   'src/inbox.css',
   'src/lifecycle-views.css',
   'src/lifecycle-actions.css',

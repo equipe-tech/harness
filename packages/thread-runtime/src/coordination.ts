@@ -3,12 +3,12 @@ import {
   coordinationBindings,
 } from '@harness/agent-loop/coordination-append'
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
-import { ThreadGroup } from '@harness/contracts/coordination'
+import { groupLook, ThreadGroup } from '@harness/contracts/coordination'
 import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PlaceThreads } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Equal, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -58,18 +58,30 @@ const groupName = (name?: string) => {
   return validName(trimmed) ? Effect.succeed(trimmed) : Effect.fail(invalid())
 }
 
-const renamedGroup = (
-  current: typeof ThreadGroup.Type,
-  { name, icon, expectedIcon }: typeof GroupThreads.Type,
-) => {
-  if (expectedIcon !== undefined && expectedIcon !== (current.icon ?? null)) {
+const requestedLook = ({ icon, look }: typeof GroupThreads.Type) => {
+  if (look !== undefined || icon === undefined) {
+    return look
+  }
+
+  return icon && { glyph: icon }
+}
+
+const renamedGroup = (current: typeof ThreadGroup.Type, input: typeof GroupThreads.Type) => {
+  const { name, expectedIcon, expectedLook } = input
+  const saved = groupLook(current)
+  const look = requestedLook(input)
+
+  if (
+    (expectedIcon !== undefined && expectedIcon !== (current.icon ?? null)) ||
+    (expectedLook !== undefined && !Equal.equals(expectedLook, saved))
+  ) {
     return Effect.fail(invalid())
   }
 
-  const title = name === undefined && icon !== undefined ? current.name : name
+  const title = name === undefined && look !== undefined ? current.name : name
 
   return Effect.map(groupName(title), (validated) =>
-    groupMetadata(validated, icon === undefined ? current.icon : icon, current.id),
+    groupMetadata(validated, look === undefined ? saved : look, current.id),
   )
 }
 
@@ -134,7 +146,7 @@ const editGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   input: typeof GroupThreads.Type,
 ) {
-  const { action, name, icon } = input
+  const { action, name } = input
 
   yield* healGroups(sql, input.project)
 
@@ -142,7 +154,7 @@ const editGroup = Effect.fnUntraced(function* (
     const threads = yield* selectedThreads(sql, input)
     const title = yield* groupName(name ?? 'New group')
 
-    return yield* assignGroup(sql, threads, groupMetadata(title, icon))
+    return yield* assignGroup(sql, threads, groupMetadata(title, requestedLook(input)))
   }
 
   if (action === 'remove' && input.group === undefined) {
