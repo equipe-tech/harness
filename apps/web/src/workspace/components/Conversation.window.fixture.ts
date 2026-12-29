@@ -6,9 +6,10 @@ import { BrowserHost, Html } from 'effect/ui/html'
 
 import { TimelinePositions } from '../services/TimelinePositions.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
-import { turnPreviews } from '../turns.ts'
+import { turnPreviews, turnQuestions } from '../turns.ts'
 import { conversation } from './Conversation.ts'
 import { JumpToLatest } from './JumpToLatest.ts'
+import { JumpToQuestion } from './JumpToQuestion.ts'
 import { TurnNavigator } from './TurnNavigator.ts'
 
 const promptText = (title: string) =>
@@ -419,6 +420,7 @@ const Fixture = Html.component({
         pending: pendingPrompt(h.props.echo, prompted),
       }),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
+      JumpToQuestion(h, { props: { questions: turnQuestions(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
           props: { progress: { sequence: thread.sequence, streamed: 0, notice: null } },

@@ -91,6 +91,9 @@ export const continuationText = (entry: Extract<TimelineEntry, { _tag: 'RunConti
     ? 'Run resumed automatically after a background command finished.'
     : 'Run continued.'
 
+const messagePreview = ({ text, attachments = [] }: Message) =>
+  preview(text) || preview(attachments.map(({ name }) => name).join(', '))
+
 const promptPreview = (prompt: TimelineEntry) => {
   if (prompt._tag === 'RunContinued') {
     return continuationText(prompt)
@@ -100,9 +103,7 @@ const promptPreview = (prompt: TimelineEntry) => {
     return preview(`${prompt.origin.kind} from ${prompt.origin.thread}: ${prompt.text}`)
   }
 
-  return isUserMessage(prompt)
-    ? preview(prompt.text) || preview((prompt.attachments ?? []).map(({ name }) => name).join(', '))
-    : undefined
+  return isUserMessage(prompt) ? messagePreview(prompt) : undefined
 }
 
 export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
@@ -123,3 +124,21 @@ export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
       },
     ]
   })
+
+export const turnQuestions = (timeline: Timeline) => {
+  let question: { readonly sequence: number; readonly text: string } | undefined
+
+  return turnsOf(timeline).turns.flatMap(([prompt]) => {
+    if (prompt === undefined) {
+      return []
+    }
+
+    const { sequence } = prompt
+
+    if (isMessage(prompt)) {
+      question = { sequence, text: messagePreview(prompt) }
+    }
+
+    return question === undefined ? [] : [{ turn: sequence, ...question }]
+  })
+}
