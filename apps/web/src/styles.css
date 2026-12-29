@@ -669,6 +669,7 @@ textarea:focus-visible {
   position: relative;
 }
 .thread-group-heading {
+  position: relative;
   display: flex;
   align-items: center;
   height: var(--control-height-sm);
@@ -680,6 +681,14 @@ textarea:focus-visible {
   flex: 1;
   min-width: 0;
   background: none;
+}
+.thread-group-heading > .project-row::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.thread-group-heading .button {
+  position: relative;
 }
 .thread-group-heading[data-menu-open] {
   background: var(--state-hover);
@@ -719,7 +728,7 @@ textarea:focus-visible {
   }
   .thread-group-heading:is(:hover, [data-menu-open]) .sidebar-count:not(:only-child),
   .group-trailing:has(.group-options:focus-visible) > .sidebar-count {
-    display: none;
+    visibility: hidden;
   }
   .group-new-chat:not(:focus-visible) {
     opacity: 0;
