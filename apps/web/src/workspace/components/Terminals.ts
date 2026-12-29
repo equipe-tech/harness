@@ -60,7 +60,7 @@ const terminalItem = <M>(
       panelTab(h, shown, actions.picked(terminal.id)).children(name),
       h.button
         .class(compactIcon)
-        .attrs({ type: 'button', 'aria-label': `Close ${name}`, title: `Close ${name}` })
+        .attrs({ type: 'button', 'aria-label': `Close ${name}` })
         .on('click', actions.closed(terminal.id))
         .children(icon(h, 'close')),
     )
@@ -128,7 +128,7 @@ export const terminalsView = <M>(
           h.button
             .key('new')
             .class(compactIcon)
-            .attrs({ type: 'button', 'aria-label': 'New terminal', title: 'New terminal' })
+            .attrs({ type: 'button', 'aria-label': 'New terminal' })
             .disabled(panel.opening !== null || panel.terminals === null)
             .on('click', actions.created)
             .children(icon(h, 'plus')),

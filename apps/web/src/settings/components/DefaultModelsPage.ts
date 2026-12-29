@@ -7,6 +7,7 @@ import { SortableList } from 'effect/ui/kit'
 
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon, providerIcon } from '#components/Icon'
 
 import { GetNewChat } from '../../queries/GetNewChat.ts'
@@ -95,7 +96,7 @@ const pickerRow = (
     list
       .handle({ element: h.button, id: model.id })
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'picker-handle')
-      .attrs({ 'aria-label': `Reorder ${model.name}`, title: 'Drag to reorder' })
+      .attrs({ 'aria-label': `Reorder ${model.name}`, ...describedHint('Drag to reorder') })
       .children(icon(h, 'grip')),
     providerIcon(h, model.provider),
     h.span
@@ -107,7 +108,7 @@ const pickerRow = (
     options.ids.length > 1 &&
       h.button
         .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'picker-remove')
-        .attrs({ type: 'button', 'aria-label': `Remove ${model.name}`, title: 'Remove' })
+        .attrs({ type: 'button', 'aria-label': `Remove ${model.name}`, ...describedHint('Remove') })
         .on('click', DefaultModelsPageMessage.Removed({ ids: options.ids, id: model.id }))
         .children(icon(h, 'remove')),
   )

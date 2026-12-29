@@ -2,6 +2,7 @@ import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import { RadioGroup } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { dialogFrame } from '#components/DialogFrame'
 import type { DialogParts } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
@@ -68,8 +69,7 @@ const colorChoices = (h: H, { look }: DescribedGroup, pending: boolean) => {
             .radio({ element: h.button.key(value).attr('type', 'button'), value })
             .class('group-color')
             .attrs({
-              'aria-label': label,
-              title: label,
+              ...namedHint(label),
               'data-group-color': value === plain ? undefined : value,
             })
         }),
@@ -122,7 +122,7 @@ const glyphChoices = (h: H, { look, category, query }: DescribedGroup, pending: 
           radios
             .radio({ element: h.button.key(value).attr('type', 'button'), value })
             .class('group-glyph')
-            .attrs({ 'aria-label': lookLabel(value), title: lookLabel(value) })
+            .attrs({ ...namedHint(lookLabel(value)) })
             .children(icon(h, value)),
         ),
       ),

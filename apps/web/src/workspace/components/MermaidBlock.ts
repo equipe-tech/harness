@@ -4,6 +4,7 @@ import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { exportMermaid, MermaidFormat } from '../mermaid-export.ts'
@@ -111,7 +112,7 @@ const zoomControls = (h: H, zoom: number) => {
   const button = (label: string, text: string, target: number | undefined) =>
     h.button
       .class(controls)
-      .attrs({ type: 'button', 'aria-label': label, title: label })
+      .attrs({ type: 'button', ...namedHint(label) })
       .disabled(target === undefined)
       .on('click', MermaidBlockMessage.ChangedZoom({ zoom: target ?? zoom }))
       .children(text)
@@ -133,7 +134,7 @@ const exportControls = (h: H, download: Model['download']) =>
     MermaidFormat.literals.map((format) =>
       h.button
         .class(controls)
-        .attrs({ type: 'button', 'aria-label': `Export ${format}`, title: `Export ${format}` })
+        .attrs({ type: 'button', ...namedHint(`Export ${format}`) })
         .disabled(exporting(download))
         .on('click', MermaidBlockMessage.ClickedExport({ format }))
         .children(download === format ? 'Saving…' : format),
@@ -160,7 +161,7 @@ const diagramDialog = (h: H, model: Model, image: Diagram) =>
       h.div.class('dialog-host').children(
         dialog
           .trigger(h.button.class(iconButton))
-          .attrs({ 'aria-label': 'Expand diagram', title: 'Expand diagram' })
+          .attr('aria-label', 'Expand diagram')
           .children(icon(h, 'expand')),
         dialog.portal(h.div)?.children(
           dialog.backdrop(h.div.class('dialog-backdrop')),
@@ -182,13 +183,13 @@ const diagramDialog = (h: H, model: Model, image: Diagram) =>
                         type: 'button',
                         'aria-label': 'Full screen',
                         'aria-pressed': `${model.fullscreen}`,
-                        title: model.fullscreen ? 'Exit full screen' : 'Full screen',
+                        ...describedHint(model.fullscreen ? 'Exit full screen' : 'Full screen'),
                       })
                       .on('click', MermaidBlockMessage.ToggledFullscreen())
                       .children(icon(h, model.fullscreen ? 'collapse' : 'expand')),
                     dialog
                       .close(h.button.class(iconButton))
-                      .attrs({ 'aria-label': 'Close diagram', title: 'Close diagram' })
+                      .attr('aria-label', 'Close diagram')
                       .children(icon(h, 'close')),
                   ),
                 ),

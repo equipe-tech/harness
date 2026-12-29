@@ -2,6 +2,7 @@ import type { Html } from 'effect/ui/html'
 import { SortableList } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon, providerIcon } from '#components/Icon'
 
 import { accountOrigin } from '../provider-diagnostics.ts'
@@ -129,7 +130,7 @@ const windowRow = <M>(
             type: 'button',
             'aria-pressed': `${pinned}`,
             'aria-label': `Pin ${label}`,
-            title: `${action} ${name}`,
+            ...describedHint(`${action} ${name}`),
           })
           .on('click', toggle)
           .children(icon(h, 'pin')),
@@ -177,7 +178,10 @@ export const usageList = <M>(
                           buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }),
                           'picker-handle',
                         )
-                        .attrs({ 'aria-label': `Reorder ${name}`, title: 'Drag to reorder' })
+                        .attrs({
+                          'aria-label': `Reorder ${name}`,
+                          ...describedHint('Drag to reorder'),
+                        })
                         .children(icon(h, 'grip')),
                     h.h3
                       .class('settings-section-title provider-title')

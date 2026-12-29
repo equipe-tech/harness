@@ -45,7 +45,6 @@ const DataFigure = Html.component({
           .attrs({
             type: 'button',
             'aria-label': 'Show the numbers',
-            title: 'Show the numbers',
             'aria-pressed': `${table}`,
           })
           .on('click', { _tag: 'ToggledTable' })

@@ -2,6 +2,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { attentionShortcuts } from '../inbox.ts'
@@ -47,8 +48,9 @@ export const triageControls = <M>(
             .class(buttonClass({ variant, size: 'xs' }))
             .attrs({
               type: 'button',
-              'aria-label': label,
-              title: hold === null ? label : `${label}: ${hold}`,
+              ...(hold === null
+                ? namedHint(label)
+                : { 'aria-label': label, ...describedHint(`${label}: ${hold}`) }),
             })
             .disabled(hold !== null)
             .on('click', requested(action))
@@ -63,7 +65,6 @@ export const triageControls = <M>(
             type: 'button',
             'aria-label': label,
             'aria-keyshortcuts': `Alt+Shift+${key}`,
-            title: `${label} · Alt+Shift+${key.slice(5)}`,
           })
           .disabled(total < 2)
           .on('click', stepped(step))

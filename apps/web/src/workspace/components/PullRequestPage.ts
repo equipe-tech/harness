@@ -3,6 +3,7 @@ import { pullRequestStatus } from '@harness/contracts/pull-request-status'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { gitHubMark, icon } from '#components/Icon'
 
 import { stateMark } from '../pull-request-label.ts'
@@ -38,14 +39,14 @@ const heading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
       listed &&
         h.button
           .class(`page-back ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
-          .attrs({ type: 'button', 'aria-label': 'All pull requests', title: 'All pull requests' })
+          .attrs({ type: 'button', 'aria-label': 'All pull requests' })
           .on('click', actions.openedList)
           .children(icon(h, 'chevronLeft')),
       stateChip(h, pullRequest),
       h.span.class('page-place truncate').children(`${name} #${number}`),
       h.button
         .class('page-diffstat')
-        .attrs({ type: 'button', 'aria-label': 'View changes', title: 'View changes' })
+        .attrs({ type: 'button', ...namedHint('View changes') })
         .on('click', actions.openedChanges)
         .children(
           h.span.class('diff-added').children(`+${additions}`),
@@ -54,7 +55,7 @@ const heading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
       h.div.class('page-links').children(
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-          .attrs({ type: 'button', 'aria-label': 'Copy link', title: 'Copy link' })
+          .attrs({ type: 'button', 'aria-label': 'Copy link' })
           .on('click', actions.base.copiedLink(url))
           .children(icon(h, 'copy')),
         h.a
@@ -63,7 +64,6 @@ const heading = <M>(h: Html.H<M>, view: PageView, actions: PageActions<M>) => {
             ...outbound,
             href: url,
             'aria-label': 'Open on GitHub',
-            title: 'Open on GitHub',
           })
           .children(gitHubMark(h)),
       ),

@@ -6,6 +6,7 @@ import type { Html } from 'effect/ui/html'
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -84,7 +85,7 @@ export const sideChatNav = <M>(
       finishedToggle(h, finished.length, expanded, actions.toggledFinished),
       h.button
         .class(buttonClass({ variant: 'ghost', size: 'xs' }), 'side-chat-new')
-        .attrs({ type: 'button', 'aria-label': 'New side chat', title: 'New side chat' })
+        .attrs({ type: 'button', ...namedHint('New side chat') })
         .disabled(!live)
         .on('click', actions.requested(parent))
         .children(icon(h, 'plus'), 'New'),
@@ -131,7 +132,7 @@ type Header = {
 const action = <M>(h: Html.H<M>, name: IconName, label: string, clicked: M, disabled: boolean) =>
   h.button
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .attrs({ type: 'button', 'aria-label': label })
     .disabled(disabled)
     .on('click', clicked)
     .children(icon(h, name))
@@ -177,7 +178,7 @@ const accessButton = <M>(
   const readOnly = access === 'ReadOnly'
 
   const held = busy && {
-    title: openRunText.SetAccess,
+    'data-hint': openRunText.SetAccess,
     'aria-disabled': 'true' as const,
     'aria-describedby': accessReason,
   }

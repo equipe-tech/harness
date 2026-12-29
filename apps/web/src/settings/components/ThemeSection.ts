@@ -4,6 +4,7 @@ import type { Html } from 'effect/ui/html'
 import { makeRadioGroup } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import type { WallpaperOperation } from '../background-image.ts'
@@ -98,7 +99,7 @@ const accentRow = <M>(h: Html.H<M>, preferences: Preferences, picked: (accent: A
                 element: h.button
                   .key(value)
                   .class('accent-swatch')
-                  .attrs({ type: 'button', title: label, 'aria-label': label }),
+                  .attrs({ type: 'button', ...namedHint(label) }),
                 value,
               })
               .children(

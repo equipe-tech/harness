@@ -3,6 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 import { Toaster } from 'effect/ui/kit'
 
+import { ControlTooltip } from '#components/ControlTooltip'
 import { brandMark } from '#components/Icon'
 import { notificationToasts } from '#components/NotificationToasts'
 import { styleLength } from '#components/StyleLength'
@@ -398,6 +399,7 @@ export const AppNoDeps = AppDef.make({
             (key) => AppMessage.OpenedAlert({ key }),
             (key) => AppMessage.DismissedAlert({ key }),
           ),
+        ControlTooltip(h, {}),
       )
 
     return FollowedPullRequests(h, {
