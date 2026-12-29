@@ -14,6 +14,17 @@ const usage = "document.querySelector('.usage-trigger')"
 
 const row = (index: number) => `document.querySelector('#thread-row-task-${index}')`
 
+const besideRow = (index: number) => `(() => {
+  const cards = document.querySelectorAll('.thread-preview-positioner:popover-open')
+
+  if (cards.length !== 1 || !cards[0].textContent.includes('Ask ${index}.')) return false
+
+  const card = cards[0].getBoundingClientRect()
+  const row = ${row(index)}.getBoundingClientRect()
+
+  return card.width > 0 && card.height > 0 && card.left >= row.right && Math.abs(card.top - row.top) < 1
+})()`
+
 const openSidebar = async () => {
   const page = await openPage({ width: 1280, height: 800 })
 
@@ -78,4 +89,16 @@ test('the buttons of a row close the card and keep it closed until the pointer i
   await point(2)
 
   await until(`${card} !== null`)
+})
+
+test('the card stands beside the row under the pointer and follows it to another row', async () => {
+  const { until, point } = await openSidebar()
+
+  await point(0)
+
+  await until(besideRow(0))
+
+  await point(2)
+
+  await until(besideRow(2))
 })
