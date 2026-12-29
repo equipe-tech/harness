@@ -152,7 +152,7 @@ export const navigation = (
   const settings = settingsArea(workspace, state)
 
   if (settings !== null) {
-    return appSettingsMenu(h, settings, state)
+    return appSettingsMenu(h, settings, workspace, state)
   }
 
   if (!AsyncResult.isSuccess(workspace)) {

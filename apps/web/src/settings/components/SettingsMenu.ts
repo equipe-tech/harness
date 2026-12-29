@@ -16,6 +16,7 @@ type SettingsMenu = {
   readonly search: string
   readonly panelOpen: boolean
   readonly hidden: ReadonlyArray<SettingsArea>
+  readonly preview: boolean
 }
 
 type SettingsMenuActions<M> = {
@@ -164,6 +165,6 @@ export const settingsMenu = <M>(
         .attrs({ type: 'button', ...namedHint('Close settings menu') })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
-      settingsSearch(h, menu.search, searchSettings(menu.search, menu.hidden), actions),
+      settingsSearch(h, menu.search, searchSettings(menu.search, menu), actions),
       menu.search.trim() === '' && areaList(h, menu, actions.picked),
     )

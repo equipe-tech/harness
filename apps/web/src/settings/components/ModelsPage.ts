@@ -60,7 +60,10 @@ const defaultSection = (
       h.h2.class('settings-section-title').attr('id', 'models-default').children('Default model'),
       h.div.class('settings-rows').children(
         h.div.class('settings-row default-model-row').children(
-          h.span.class('settings-row-title').children('Default model'),
+          h.span
+            .class('settings-row-title')
+            .attr('id', 'default-model-title')
+            .children('Default model'),
           modelMenu(h, {
             key: 'default-model',
             models: preferred.models,

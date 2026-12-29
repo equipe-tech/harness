@@ -10,7 +10,7 @@ export type SettingMatch = {
   readonly target: string | null
 }
 
-type Entry = readonly [title: string, target: string, terms?: string]
+type Entry = readonly [title: string, target: string, terms?: string, access?: 'LiveOnly']
 
 const areaTerms: Record<SettingsArea, string> = {
   Appearance: 'look style interface',
@@ -71,7 +71,7 @@ const entries: Partial<Record<SettingsArea, ReadonlyArray<Entry>>> = {
     ['Blinking cursor', 'terminal-cursor-blink', 'caret blink'],
   ],
   Models: [
-    ['Default model', 'models-default', 'new chat thinking effort speed fast'],
+    ['Default model', 'default-model-title', 'new chat thinking effort speed fast'],
     ['Automatic thread titles', 'automatic-titles', 'naming rename'],
     ['Naming model', 'naming-model', 'title branch name'],
     ['Your model picker', 'models-picker', 'add remove reorder favorite list'],
@@ -87,21 +87,35 @@ const entries: Partial<Record<SettingsArea, ReadonlyArray<Entry>>> = {
   Worktrees: [
     ['New worktree', 'default-new-worktree', 'new chat isolate checkout default'],
     ['Start from remote', 'default-from-remote', 'new chat base branch latest origin fetch'],
-    ['Automatic cleanup', 'storage-retention', 'archived remove delete retention keep days'],
-    ['Snapshot changes', 'storage-snapshots', 'archived save backup'],
-    ['Worktrees by project', 'storage-projects', 'size free clean up'],
-    ['Event history', 'storage-history', 'log cleanup'],
+    [
+      'Automatic cleanup',
+      'storage-retention',
+      'archived remove delete retention keep days',
+      'LiveOnly',
+    ],
+    ['Snapshot changes', 'storage-snapshots', 'archived save backup', 'LiveOnly'],
+    ['Worktrees by project', 'storage-projects', 'size free clean up', 'LiveOnly'],
+    ['Event history', 'storage-history', 'log cleanup', 'LiveOnly'],
   ],
-  Server: [['Background service', 'server-service', 'start at login startup install restart']],
+  Server: [
+    ['Background service', 'server-service', 'start at login startup install restart', 'LiveOnly'],
+  ],
 }
 
 const settings = SettingsArea.literals.flatMap((area) => [
-  { area, title: area, target: null, text: `${area} ${areaTerms[area]}`.toLowerCase() },
-  ...(entries[area] ?? []).map(([title, target, terms = '']) => ({
+  {
+    area,
+    title: area,
+    target: null,
+    text: `${area} ${areaTerms[area]}`.toLowerCase(),
+    liveOnly: false,
+  },
+  ...(entries[area] ?? []).map(([title, target, terms = '', access]) => ({
     area,
     title,
     target,
     text: `${title} ${area} ${terms}`.toLowerCase(),
+    liveOnly: access === 'LiveOnly',
   })),
 ])
 
@@ -121,7 +135,7 @@ const distance = (title: string, query: string) => {
 
 export const searchSettings = (
   query: string,
-  hidden: ReadonlyArray<SettingsArea>,
+  { hidden, preview }: { readonly hidden: ReadonlyArray<SettingsArea>; readonly preview: boolean },
 ): ReadonlyArray<SettingMatch> => {
   const words = query.toLowerCase().split(/\s+/u).filter(Boolean)
 
@@ -133,7 +147,10 @@ export const searchSettings = (
 
   return settings
     .filter(
-      ({ area, text }) => !hidden.includes(area) && words.every((word) => text.includes(word)),
+      ({ area, text, liveOnly }) =>
+        !hidden.includes(area) &&
+        !(preview && liveOnly) &&
+        words.every((word) => text.includes(word)),
     )
     .toSorted((left, right) => distance(left.title, phrase) - distance(right.title, phrase))
 }

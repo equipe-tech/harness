@@ -155,20 +155,17 @@ export const ThreadRulesSectionNoDeps = Html.component({
       .children(
         header('Collaboration', 'agent-collaboration', 'Agents working together'),
         h.div.class('settings-rows').children(
-          loaded
-            ? switchRow(h, {
-                id: 'thread-collaboration',
-                title: 'Let agents work with other threads',
-                detail:
-                  'Agents can start, message and organize threads in the same project and read their final answers.',
-                checked: rules.value.coordination,
-                disabled,
-                toggled: (value) =>
-                  ThreadRulesMessage.EditedRule({ change: { field: 'coordination', value } }),
-              })
-            : h.div
-                .class('settings-row')
-                .children(unloadedSettings(h, subject, AsyncResult.isFailure(rules))),
+          loaded &&
+            switchRow(h, {
+              id: 'thread-collaboration',
+              title: 'Let agents work with other threads',
+              detail:
+                'Agents can start, message and organize threads in the same project and read their final answers.',
+              checked: rules.value.coordination,
+              disabled,
+              toggled: (value) =>
+                ThreadRulesMessage.EditedRule({ change: { field: 'coordination', value } }),
+            }),
           WorkerLimitRow(h, { key: 'worker-limit', props: { live } }),
         ),
       )

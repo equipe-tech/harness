@@ -354,7 +354,9 @@ export const AppModel = Schema.Struct({
   settings: Schema.NullOr(SettingsArea),
   settingsProject: Schema.NullOr(Schema.String),
   settingsSearch: Schema.String,
-  settingsTarget: Schema.NullOr(Schema.Struct({ id: Schema.String, request: Schema.Natural })),
+  settingsTarget: Schema.NullOr(
+    Schema.Struct({ id: Schema.NullOr(Schema.String), request: Schema.Natural }),
+  ),
   preferences: Preferences,
   systemDark: Schema.NullOr(Schema.Boolean),
   pendingPreferenceSaves: Schema.Natural,

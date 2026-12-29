@@ -106,10 +106,7 @@ export const settingsSearchUpdates = {
   PickedSetting: AppDef.update('PickedSetting', ($, { area, target }) =>
     $.evolve({
       ...pickedSettingsArea($.model, area),
-      settingsTarget:
-        target === null
-          ? null
-          : { id: target, request: ($.model.settingsTarget?.request ?? 0) + 1 },
+      settingsTarget: { id: target, request: ($.model.settingsTarget?.request ?? 0) + 1 },
     }),
   ),
 }
@@ -191,7 +188,12 @@ export const quotaAlertSubscription = (
   )
 }
 
-export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
+export const appSettingsMenu = (
+  h: H,
+  area: SettingsArea,
+  workspace: WorkspaceResult,
+  state: AppModel,
+) =>
   settingsMenu(
     h,
     {
@@ -199,6 +201,7 @@ export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
       search: state.settingsSearch,
       panelOpen: state.panelOpen,
       hidden: state.desktopUpdate === null ? ['Updates'] : [],
+      preview: AsyncResult.isSuccess(workspace) && workspace.value.preview,
     },
     {
       closed: AppMessage.ClosedSettings(),
