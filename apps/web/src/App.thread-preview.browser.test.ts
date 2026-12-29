@@ -102,3 +102,42 @@ test('the card stands beside the row under the pointer and follows it to another
 
   await until(besideRow(2))
 })
+
+test('a scroll closes the card, which opens again only after the mouse moves', async () => {
+  const { page, until, point } = await openSidebar()
+
+  const scroll = (distance: number) =>
+    page.evaluate<number>(`(document.getElementById('workspace-sidebar').scrollTop += ${distance})`)
+
+  const staysClosed = async (index: number) => {
+    await until(`${card} === null`)
+
+    expect(await waitFor(page, `${card} !== null`, 1200)).toBe(false)
+
+    expect(await page.evaluate(`${row(index)}.matches(':hover')`)).toBe(true)
+  }
+
+  await point(0)
+
+  await until(besideRow(0))
+
+  expect(await scroll(1)).toBe(1)
+
+  await staysClosed(0)
+
+  await point(0, '.icon')
+
+  await until(besideRow(0))
+
+  await scroll(
+    await page.evaluate<number>(
+      `${row(2)}.getBoundingClientRect().top - ${row(0)}.getBoundingClientRect().top`,
+    ),
+  )
+
+  await staysClosed(2)
+
+  await point(2)
+
+  await until(besideRow(2))
+})

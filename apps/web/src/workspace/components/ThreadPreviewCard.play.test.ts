@@ -111,7 +111,7 @@ test('opens after the pointer rests on a row and closes when it leaves or presse
 
     play.root.send({ _tag: 'PressedPointer' })
 
-    play.root.send({ _tag: 'PressedKey' })
+    play.root.send({ _tag: 'Dismissed' })
 
     play.root.send({ _tag: 'MovedPointer' })
 

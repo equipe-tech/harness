@@ -28,7 +28,6 @@ const ThreadPreviewCardModel = Schema.Struct({
   reserved: Schema.Boolean,
   onRow: Schema.Boolean,
   quietUntil: Schema.NullOr(Schema.Literals(['NextRow', 'PointerMoves'])),
-  scrolls: Schema.Natural,
 })
 
 type Model = typeof ThreadPreviewCardModel.Type
@@ -40,9 +39,8 @@ const Message = UiSchema.TaggedEnum({
   ReceivedExcerpt: { id: ThreadId, excerpt: Schema.NullOr(ThreadExcerpt) },
   EndedRead: { id: ThreadId },
   PressedPointer: {},
-  PressedKey: {},
+  Dismissed: {},
   MovedPointer: {},
-  ScrolledSidebar: {},
   MovedOnRow: { id: ThreadId, place: Schema.Literals(['Row', 'Controls', 'Outside']) },
   LeftRows: {},
 })
@@ -52,8 +50,8 @@ const targetId = ({ target }: { readonly target: ThreadPreviewTarget | null }) =
 
 const gestureMessages = {
   Pressed: Message.PressedPointer(),
-  Typed: Message.PressedKey(),
-  Scrolled: Message.ScrolledSidebar(),
+  Typed: Message.Dismissed(),
+  Scrolled: Message.Dismissed(),
 }
 
 const watchGestures = Subscription.make(
@@ -66,8 +64,8 @@ const watchRow = (id: ThreadId) =>
     Stream.map(pointerPlaces(id), (place) => Message.MovedOnRow({ id, place })),
   )
 
-const restOnRow = (id: ThreadId, { open, scrolls }: Model) =>
-  Subscription.make('thread-preview-rest', [id, scrolls], () =>
+const restOnRow = (id: ThreadId, { open }: Model) =>
+  Subscription.make('thread-preview-rest', [id], () =>
     Stream.fromEffect(
       Effect.sleep(open ? 0 : '800 millis').pipe(
         Effect.andThen(Effect.sync(() => Message.RestedOnRow({ id, clipped: clipsTitle(id) }))),
@@ -138,7 +136,6 @@ export const ThreadPreviewCard = Html.component({
     reserved: false,
     onRow: false,
     quietUntil: null,
-    scrolls: 0,
   }),
   onPropsChange: (props, previous) =>
     Message.ChangedTarget({ moved: targetId(props) !== targetId(previous) }),
@@ -174,11 +171,10 @@ export const ThreadPreviewCard = Html.component({
     EndedRead: ($, { id }) =>
       targetId($.props) === id ? $.evolve({ open: false, quietUntil: 'PointerMoves' }) : $.model,
     PressedPointer: ($) => $.evolve({ open: false, quietUntil: 'NextRow' }),
-    PressedKey: ($) =>
+    Dismissed: ($) =>
       $.evolve({ open: false, quietUntil: (quiet) => quiet ?? ('PointerMoves' as const) }),
     MovedPointer: ($) =>
       $.evolve({ quietUntil: (quiet) => (quiet === 'PointerMoves' ? null : quiet) }),
-    ScrolledSidebar: ($) => $.evolve({ open: false, scrolls: (scrolls) => scrolls + 1 }),
     MovedOnRow: ($, { id, place }) => {
       if (targetId($.props) !== id) {
         return $.model
