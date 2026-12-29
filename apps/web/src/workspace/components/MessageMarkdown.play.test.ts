@@ -9,6 +9,7 @@ import { Locator, Scene, TestHost } from 'effect/ui/testing'
 
 import { MessageFileLink } from './MessageFileLink.ts'
 import { messageMarkdown } from './MessageMarkdown.ts'
+import type { Origin } from './MessageMarkdown.ts'
 
 const thread = ThreadId.make('chart')
 
@@ -132,4 +133,31 @@ test('preserves literal examples and switches only a saved Mermaid fence to a di
 
     yield* saved.expect(Locator.className('message-file-link')).toBeAbsent()
   }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+const referenceCount = (text: string, origin: Origin) => {
+  const Body = Html.component({
+    name: 'Body',
+    props: Schema.Struct({}),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => messageMarkdown(h, thread, '2', text, 0, origin),
+  })
+
+  const view = Body.view({}, {}, undefined, undefined, undefined, undefined, { lazy: undefined })
+
+  return Scene.children(view).length
+}
+
+test.each<[string, Origin, number]>([
+  ['#790 - CSS app-region', 'Thread', 0],
+  ['Built on a1b2c3d', 'Worker', 0],
+  ['#790 - CSS app-region', 'GitHub', 1],
+  ['acme/tool#790 and acme/tool@a1b2c3d', 'Thread', 2],
+  ['[#790](https://github.com/acme/tool/issues/790)', 'Thread', 1],
+])('links "%s" from %s as %i GitHub references', (text, origin, count) => {
+  expect(referenceCount(text, origin)).toBe(count)
 })
