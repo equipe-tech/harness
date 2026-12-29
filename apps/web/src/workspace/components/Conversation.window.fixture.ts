@@ -6,9 +6,11 @@ import { BrowserHost, Html } from 'effect/ui/html'
 
 import { TimelinePositions } from '../services/TimelinePositions.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { turnQuestions } from '../turn-questions.ts'
 import { turnPreviews } from '../turns.ts'
 import { conversation } from './Conversation.ts'
 import { JumpToLatest } from './JumpToLatest.ts'
+import { JumpToQuestion } from './JumpToQuestion.ts'
 import { TurnNavigator } from './TurnNavigator.ts'
 
 const promptText = (title: string) =>
@@ -73,6 +75,7 @@ const workerHistory = Array.from({ length: 300 }, (_, index): TimelineEntry => (
 
 const fixtureProps = Schema.Struct({
   count: Schema.Natural,
+  lead: Schema.Natural,
   completed: Schema.Boolean,
   reading: Schema.Boolean,
   paged: Schema.Boolean,
@@ -111,21 +114,22 @@ const stepAt = (index: number, props: typeof fixtureProps.Type) => {
     : readStep(602 + index, `file-${index}.ts`)
 }
 
-const continuation: ReadonlyArray<TimelineEntry> = [
-  ...transcript.slice(0, 2),
-  { _tag: 'RunContinued', sequence: 3 },
+const continuation = (lead: number): ReadonlyArray<TimelineEntry> => [
+  ...transcript.slice(0, 2 * lead + 2),
+  { _tag: 'RunContinued', sequence: 2 * lead + 3 },
   {
     _tag: 'Work',
-    sequence: 4,
+    sequence: 2 * lead + 4,
     startedAt: null,
     finishedAt: null,
     open: false,
     steps: Array.from({ length: 300 }, (_, index) => ({
       _tag: 'WorkerQuestion',
-      sequence: 4 + index,
+      sequence: 2 * lead + 4 + index,
       text: `Question ${index}?`,
     })),
   },
+  ...transcript.slice(400, 400 + 2 * lead),
 ]
 
 const paragraphs = (count: number) => '\n\nMore detail.'.repeat(count)
@@ -239,7 +243,7 @@ const detail = (count: number, props: typeof fixtureProps.Type): ThreadDetail =>
       ? runReplies(count, props)
       : latestReplies(602 + count, props)
 
-  const history = props.zen ? continuation : props.tall ? tallReplies : transcript
+  const history = props.zen ? continuation(props.lead) : props.tall ? tallReplies : transcript
 
   return {
     id: ThreadId.make('history'),
@@ -419,6 +423,7 @@ const Fixture = Html.component({
         pending: pendingPrompt(h.props.echo, prompted),
       }),
       TurnNavigator(h, { props: { turns: turnPreviews(thread.timeline) } }),
+      JumpToQuestion(h, { props: { questions: turnQuestions(thread.timeline) } }),
       h.div.class('composer-area').children(
         JumpToLatest(h, {
           props: { progress: { sequence: thread.sequence, streamed: 0, notice: null } },
@@ -432,6 +437,7 @@ BrowserHost.mount(
   Fixture,
   {
     count: Number(document.body.dataset['count'] ?? 150),
+    lead: Number(document.body.dataset['lead'] ?? 0),
     completed: document.body.hasAttribute('data-completed'),
     reading: document.body.hasAttribute('data-reading'),
     paged: document.body.hasAttribute('data-paged'),
