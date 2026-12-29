@@ -1,6 +1,10 @@
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+import { chatThread } from './app-chat-thread.ts'
 import { threadCommandContext, threadCommands } from './app-commands.ts'
+import { selectedId } from './app-queries.ts'
+import { composerThread } from './app-sheet.ts'
+import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
@@ -86,6 +90,15 @@ const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
   return triages(model) && !model.usageDialogOpen && focusedSideChat(model.workerPanel) === null
     ? AppMessage.OpenedInbox()
     : undefined
+}
+
+export const focusedChat = ({ model, props, queries }: AppScope) => {
+  const side = focusedSideChat(model.workerPanel)
+  const selected = side?.id ?? selectedId(queries.workspace, model, props.selected) ?? null
+  const state = { ...model, selected }
+  const thread = side ? chatThread({ model, queries }, side.id) : queries.thread
+
+  return { state, thread: composerThread(queries.workspace, thread, state) }
 }
 
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {

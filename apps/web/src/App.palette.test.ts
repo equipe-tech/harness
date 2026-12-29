@@ -11,6 +11,7 @@ import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FocusPalette } from './workspace/components/CommandPalette.ts'
+import { CancelThreadRun } from './workspace/components/Composer.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -252,4 +253,31 @@ test.each([
     .send(navigation)
 
   expect(view.pending.map(({ command }) => command.name)).not.toContain('HtmlCommand.waitForPaint')
+})
+
+const pressedEnter = AppMessage.EnteredPalette({ shown: { query: '', key: null } })
+
+test('Stop run stops the side chat that has the focus and leaves its parent running', () => {
+  const running = { status: 'Running', runId: RunId.make('run') } as const
+
+  const side = {
+    ...row('side', 'Ask beside', { coordinator: open.id, sideChat: { access: 'ReadOnly' } }),
+    status: 'Running' as const,
+  }
+
+  const { model } = Story.start(AppNoDeps, { selected: open.id })
+    .loaded('workspace', { threads: [{ ...open, status: 'Running' }, side], preview: false })
+    .loaded('thread', { ...threadDetail(open), ...running })
+    .send(AppMessage.PickedThread({ id: side.id }))
+    .keepPending(RememberThread)
+    .loaded('sideChat', { ...threadDetail(side), runId: RunId.make('side-run') })
+    .send(AppMessage.ToggledPalette())
+    .keepPending(GetThreadLocation)
+    .keepPending('projects')
+    .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
+    .send(pressedEnter)
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .keepPending(CancelThreadRun)
+
+  expect(Object.keys(model.stops)).toEqual(['side'])
 })

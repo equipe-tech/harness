@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import type { IconName } from '#components/Icon'
 
 import { threadCommandContext, threadCommands } from './app-commands.ts'
+import { focusedChat } from './app-escape.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
 import { openThread } from './app-sheet.ts'
 import type { AppScope, WorkspaceResult } from './app-sheet.ts'
@@ -14,7 +15,6 @@ import { terminalHost } from './app-terminals.ts'
 import { shownThreadId } from './app-thread-navigation.ts'
 import type { PaletteEntry, PaletteKey } from './workspace/command-palette.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
-import type { CommandName } from './workspace/composer-commands.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { lifecycleBlock, lifecycleHold } from './workspace/lifecycle-actions.ts'
 import type { LifecycleAction } from './workspace/lifecycle-actions.ts'
@@ -82,11 +82,11 @@ const onThread =
       ? run({ ...context, thread: context.thread })
       : undefined
 
-const composerCommand = (name: CommandName) =>
-  onThread(
-    ({ detail, model }) =>
-      detail && commandMessage(threadCommands, threadCommandContext(detail, model), name),
-  )
+const stopRun = onThread(({ scope }) => {
+  const { state, thread } = focusedChat(scope)
+
+  return thread && commandMessage(threadCommands, threadCommandContext(thread, state), 'stop')
+})
 
 const lifecycleCommand = (action: LifecycleAction) =>
   onThread(({ thread, model, workspace }) =>
@@ -123,7 +123,10 @@ const copyLocation = (action: 'CopyPath' | 'CopyBranch') =>
     return AppMessage.PickedThreadAction({ id, action, location: loaded.place })
   })
 
-const chooseModel = composerCommand('model')
+const chooseModel = onThread(
+  ({ detail, model }) =>
+    detail && commandMessage(threadCommands, threadCommandContext(detail, model), 'model'),
+)
 
 const commands: ReadonlyArray<PaletteCommand> = [
   {
@@ -132,7 +135,7 @@ const commands: ReadonlyArray<PaletteCommand> = [
     shortcut: ['Command', 'N'],
     run: ({ live }) => (live ? AppMessage.StartedChat({}) : undefined),
   },
-  { label: 'Stop run', icon: 'stop', run: composerCommand('stop') },
+  { label: 'Stop run', icon: 'stop', run: stopRun },
   {
     label: 'New side chat',
     icon: 'thought',
@@ -247,6 +250,7 @@ const commands: ReadonlyArray<PaletteCommand> = [
 
 export const commandEntries = (scope: AppScope): ReadonlyArray<PaletteEntry<Message>> => {
   const context = commandContext(scope)
+  const target = focusedChat(scope).state.selected
 
   return commands.flatMap(({ label, run, ...look }) => {
     const message = run(context)
@@ -256,7 +260,7 @@ export const commandEntries = (scope: AppScope): ReadonlyArray<PaletteEntry<Mess
       : [
           {
             ...look,
-            key: `command:${label}:${context.model.selected}`,
+            key: `command:${label}:${target}`,
             title: label,
             text: foldedText(label),
             message,
