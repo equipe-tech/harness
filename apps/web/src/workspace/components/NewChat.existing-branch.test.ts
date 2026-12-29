@@ -91,9 +91,15 @@ test('says that a branch the project folder has runs in the current checkout', (
       .expectMount(newChatEditor(draft.message, draft))
       .expect(control)
 
-  chat('release').toHaveText(/current checkout/)
+  chat('release')
+    .toHaveText(/current checkout/)
+    .expect(control)
+    .toHaveAttribute('title', 'release (current checkout)')
 
-  chat('main').toHaveText(/worktree/)
+  chat('main')
+    .toHaveText(/worktree/)
+    .expect(control)
+    .toHaveAttribute('title', 'release (worktree)')
 })
 
 const stored = {

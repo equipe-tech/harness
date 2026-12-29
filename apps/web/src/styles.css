@@ -5081,10 +5081,13 @@ textarea:focus-visible {
 }
 .composer-run {
   flex: none;
-  max-width: 70%;
-}
-.composer-place:empty + .composer-run {
   max-width: 100%;
+}
+.composer-place > :not(:last-child) {
+  flex-shrink: 0;
+}
+.composer-context[data-yielded~='detail'] > .composer-place:not(:empty) + .composer-run {
+  max-width: 70%;
 }
 .composer-context[data-yielded~='host'] .host-context > .truncate,
 .composer-context[data-yielded~='project'] .project-context > .truncate,

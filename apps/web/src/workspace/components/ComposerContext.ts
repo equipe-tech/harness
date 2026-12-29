@@ -53,7 +53,7 @@ export const placeContext = <M, R = never>(
 ) =>
   composerContext(h, {
     place: [
-      fact(h, 'folder', projectName, project).class('project-context'),
+      fact(h, 'folder', projectName, `${projectName} (${project})`).class('project-context'),
       branch !== undefined && fact(h, 'branch', branch),
     ],
     run: [model, host !== undefined && fact(h, 'screen', host).class('host-context')],

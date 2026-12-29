@@ -5,7 +5,7 @@ import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
 import { threadModelLabel } from '../model-menu.ts'
-import { threadContext } from './ComposerContext.ts'
+import { composerContext, contextLabel, threadContext } from './ComposerContext.ts'
 
 const thread: ThreadDetail = {
   id: ThreadId.make('fit'),
@@ -21,22 +21,41 @@ const thread: ThreadDetail = {
   model: 'gpt-6.2-sol',
   thinking: 'high',
   speed: 'standard',
-  host: 'studio-macbook-air',
   meters: { quota: { usedPercent: 61, window: 300, observedAt: 0, resetsAt: 0 } },
 }
 
 const Message = UiSchema.TaggedEnum({ SwitchedBranch: {} })
+
+const {
+  branch,
+  detail,
+  host = 'studio-macbook-air',
+  projectName = thread.projectName,
+} = document.body.dataset
 
 const Fixture = Html.component({
   name: 'ComposerContextFitFixture',
   model: Schema.Struct({ branch: Schema.String }),
   message: Message,
 }).make({
-  init: () => ({ branch: 'fix/responsive-data-line-wrapping' }),
+  init: () => ({ branch: branch ?? 'fix/responsive-data-line-wrapping' }),
   update: { SwitchedBranch: ($) => $.evolve({ branch: 'next' }) },
-  view: (h, { branch }) =>
+  view: (h, model) =>
     h.div.children(
-      threadContext(h, { ...thread, branch }, threadModelLabel(h, thread)),
+      detail === undefined
+        ? threadContext(
+            h,
+            { ...thread, host, projectName, branch: model.branch },
+            threadModelLabel(h, thread),
+          )
+        : composerContext(h, {
+            place: [
+              h.span
+                .class('context-fact')
+                .children(...contextLabel(h, 'branch', model.branch, detail)),
+            ],
+            run: [threadModelLabel(h, thread)],
+          }),
       h.button.attr('type', 'button').on('click', Message.SwitchedBranch()).children('Switch'),
     ),
 })

@@ -6,8 +6,8 @@ const openPage = serveBrowserFixture(import.meta.resolve('./ComposerContext.fit.
   stylesheets: ['tokens', 'styles'],
 })
 
-const page = async () => {
-  const opened = await openPage({ width: 1000, height: 400 })
+const page = async (body = '<body>') => {
+  const opened = await openPage({ width: 1000, height: 400, body })
 
   expect(await waitFor(opened, "document.querySelector('.composer-context') !== null")).toBe(true)
 
@@ -24,7 +24,7 @@ const page = async () => {
     }
 
     window.shown = () =>
-      [...strip.querySelectorAll('.truncate, .model-usage-percent')]
+      [...strip.querySelectorAll('.truncate, .context-detail, .model-usage-percent')]
         .filter((label) => label.getBoundingClientRect().width > 1)
         .map((label) => label.textContent)
 
@@ -102,5 +102,77 @@ test('shows the names again when a shorter branch leaves room for them', async (
   expect(switched).toEqual({
     long: ['serra-corretora', 'fix/responsive-data-line-wrapping', '6.2 Sol', '61%'],
     short: ['serra-corretora', 'next', '6.2 Sol', '61%', 'studio-macbook-air'],
+  })
+})
+
+test('truncates a very long branch on a wide line without folding the other names', async () => {
+  const branch = `feature/${'quarterly-reconciliation-'.repeat(12)}`
+
+  const strip = await page(`<body data-branch="${branch}">`)
+
+  const wide = await strip.evaluate(`(async () => {
+    await resize(900)
+
+    const label = document.querySelectorAll('.composer-place .truncate')[1]
+
+    return {
+      clipped: label.scrollWidth > label.clientWidth,
+      readable: label.clientWidth >= 240,
+      oneLine: onOneLine(),
+      shown: shown(),
+    }
+  })()`)
+
+  expect(wide).toEqual({
+    clipped: true,
+    readable: true,
+    oneLine: true,
+    shown: ['serra-corretora', branch, '6.2 Sol', '61%', 'studio-macbook-air'],
+  })
+})
+
+test('hides the branch detail only while the line is too narrow for it', async () => {
+  const strip = await page(
+    '<body data-branch="release/quarterly-reconciliation" data-detail="current checkout">',
+  )
+
+  const samples = await strip.evaluate(`(async () => {
+    const samples = []
+
+    for (const width of [900, 280, 900]) {
+      await resize(width)
+
+      samples.push(shown())
+    }
+
+    return samples
+  })()`)
+
+  const everything = ['release/quarterly-reconciliation', 'current checkout', '6.2 Sol', '61%']
+
+  expect(samples).toEqual([everything, ['release/quarterly-reconciliation', '6.2 Sol'], everything])
+})
+
+test('keeps a long machine name while the short project and branch leave room for it', async () => {
+  const strip = await page(
+    '<body data-project-name="app" data-branch="next" data-host="studio-macbook-air-of-design">',
+  )
+
+  const snug = await strip.evaluate(`(async () => {
+    await resize(900)
+
+    const line = document.querySelector('.composer-context')
+    const [place, run] = [...line.children].map((side) => side.getBoundingClientRect())
+
+    await resize(900 - Math.floor(run.left - place.right) + 10)
+
+    const { width } = line.children[1].getBoundingClientRect()
+
+    return { mostOfTheLine: width > line.clientWidth * 0.7, shown: shown() }
+  })()`)
+
+  expect(snug).toEqual({
+    mostOfTheLine: true,
+    shown: ['app', 'next', '6.2 Sol', '61%', 'studio-macbook-air-of-design'],
   })
 })
