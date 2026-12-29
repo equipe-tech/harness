@@ -23,6 +23,7 @@ export const staticAssets = [
   'src/pull-request.css',
   'src/message-file.css',
   'src/visuals.css',
+  'src/palette.css',
   'src/visual-page.css',
   'src/terminal.css',
   'assets/geist.woff2',

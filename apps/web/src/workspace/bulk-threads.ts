@@ -83,10 +83,10 @@ const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> =
 }
 
 const inView = (row: ThreadSummary, model: AppModel) => {
-  const { view, search, openShelves } = model
+  const { view, openShelves } = model
   const state = row.lifecycle?.state
 
-  if (search !== null || state === undefined || state === 'Active') {
+  if (state === undefined || state === 'Active') {
     return true
   }
 

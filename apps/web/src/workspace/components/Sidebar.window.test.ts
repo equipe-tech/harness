@@ -32,7 +32,6 @@ const item = (label: string) =>
   `document.activeElement.role === 'menuitem' && document.activeElement.textContent === '${label}'`
 
 const rows = "document.querySelectorAll('button[data-status]').length"
-const search = "document.querySelector('input[type=search]')"
 
 const view = (name: string) =>
   `Array.from(document.querySelectorAll('.sidebar button')).find(button => button.textContent.startsWith('${name}'))`
@@ -263,79 +262,18 @@ test('adds only the alert to the scroll extent while a failed rename stays offsc
   expect(await page.evaluate(`[!!${field}, ${extent}]`)).toEqual([true, baseline + 20])
 })
 
-test('filters across all threads without losing search focus or expanding the DOM on view changes', async () => {
+test('keeps the DOM bounded when the view changes after a deep scroll', async () => {
   const page = await mount(1200, 640)
 
   await page.evaluate(`${sidebar}.scrollTop = ${sidebar}.scrollHeight`)
 
-  await page.evaluate("document.querySelectorAll('aside button')[1].click()")
-
-  expect(await waitFor(page, `document.activeElement === ${search} && !!${row(2)}`)).toBe(true)
-
-  expect(await page.evaluate(rows)).toBeLessThan(80)
-
-  const filter = (value: string) =>
-    page.evaluate(`(() => {
-      const field = ${search}
-      field.value = ${JSON.stringify(value)}
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-
-  await filter('tAsK 171')
-
-  expect(await waitFor(page, `${rows} === 1 && !!${row(171)}`)).toBe(true)
-
-  expect(await page.evaluate(`${row(171)}.querySelector('mark')?.textContent`)).toBe('Task 171')
-
-  await filter('71')
-
-  expect(await waitFor(page, `${row(171)}?.querySelector('mark')?.textContent === '71'`)).toBe(true)
-
-  await filter('i')
-
-  expect(await waitFor(page, `${rows} === 1`)).toBe(true)
-
-  expect(
-    await page.evaluate(
-      `Array.from(document.querySelectorAll('.thread-title mark'), mark => mark.textContent)`,
-    ),
-  ).toEqual(['İ', 'i', 'i'])
-
-  await filter('\u0307i')
-
-  expect(
-    await waitFor(
-      page,
-      `document.querySelector('.thread-title mark')?.textContent.startsWith('\u0307')`,
-    ),
-  ).toBe(true)
-
-  expect(await page.evaluate("document.querySelector('.thread-title').textContent")).toBe(
-    'A\u0307İizmir',
-  )
-
-  expect(await page.evaluate("document.querySelector('.thread-title mark').textContent")).toBe(
-    '\u0307İi',
-  )
-
-  await filter('')
-
-  expect(
-    await waitFor(
-      page,
-      `document.activeElement === ${search} && ${row(120)}?.ariaCurrent === 'true'`,
-    ),
-  ).toBe(true)
-
-  expect(await page.evaluate(rows)).toBeLessThan(80)
-
-  await page.evaluate("document.querySelectorAll('aside button')[1].click()")
-
-  expect(await waitFor(page, `!${search}`)).toBe(true)
+  expect(await waitFor(page, `!!${row(238)}`)).toBe(true)
 
   await pickView(page, 'Group by status')
 
-  expect(await waitFor(page, `!${search} && !!${row(1)}`)).toBe(true)
+  await page.evaluate(`${sidebar}.scrollTop = 0`)
+
+  expect(await waitFor(page, `!!${row(1)}`)).toBe(true)
 
   expect(await page.evaluate(rows)).toBeLessThan(80)
 

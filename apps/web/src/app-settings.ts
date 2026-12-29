@@ -79,7 +79,6 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     settings: 'Appearance',
     usageDialogOpen: false,
     settingsProject: null,
-    search: null,
     panelOpen: false,
     threadOptions: false,
     rail: shownRail,
@@ -170,8 +169,11 @@ export const quotaAlertSubscription = (
   )
 }
 
+export const hiddenSettings = ({ desktopUpdate }: AppModel): ReadonlyArray<SettingsArea> =>
+  desktopUpdate === null ? ['Updates'] : []
+
 export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
-  settingsMenu(h, area, state.panelOpen, state.desktopUpdate === null ? ['Updates'] : [], {
+  settingsMenu(h, area, state.panelOpen, hiddenSettings(state), {
     closed: AppMessage.ClosedSettings(),
     picked: (picked) => AppMessage.PickedSettingsArea({ area: picked }),
     closedSidebar: AppMessage.ClosedSidebar(),

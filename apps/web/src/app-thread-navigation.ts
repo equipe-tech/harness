@@ -59,7 +59,7 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
   chatGroup: null,
   chatStart: (start: number) => (project === undefined && !restart ? start : start + 1),
   panelOpen: false,
-  search: null,
+  palette: null,
   workerPanel: closedPanel,
   settings: null,
   modelMenu: null,
@@ -353,7 +353,7 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
 export const pickedInboxThread = AppDef.update('PickedInboxThread', ($, { id }) =>
   $.combine(
     ($) => pickedThread($, AppMessage.PickedThread({ id })),
-    ($) => $.evolve({ view: 'Inbox', search: null, selection: null }),
+    ($) => $.evolve({ view: 'Inbox', selection: null }),
   ),
 )
 

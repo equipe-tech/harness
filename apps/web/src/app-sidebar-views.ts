@@ -7,7 +7,6 @@ export const sidebarViewUpdates = {
       view,
       ...(isListView(view) && { listView: view }),
       viewMenu: false,
-      search: null,
       selection: null,
       groupMenu: null,
       groupEditor: null,

@@ -1,0 +1,225 @@
+import { expect, test } from 'bun:test'
+
+import { RunId, ThreadId } from '@harness/contracts/ids'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { HtmlCommand } from 'effect/ui/html'
+import { HtmlLocator } from 'effect/ui/html/testing'
+import { Locator, Story } from 'effect/ui/testing'
+
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { AppNoDeps } from './App.ts'
+import { ChipEditor } from './workspace/components/ChipEditor.ts'
+import { FocusPalette } from './workspace/components/CommandPalette.ts'
+import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { emptyMessage } from './workspace/message-draft.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import { SaveShellLayout } from './workspace/shell-layout.ts'
+import { CopyText, GetThreadLocation } from './workspace/thread-organization.ts'
+
+const open: ThreadSummary = {
+  id: ThreadId.make('open'),
+  project: '/work/harness',
+  projectName: 'harness',
+  title: 'Fix the composer',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: 50,
+}
+
+const row = (id: string, title: string, extra: Partial<ThreadSummary>): ThreadSummary => ({
+  ...open,
+  id: ThreadId.make(id),
+  title,
+  ...extra,
+})
+
+const release = { id: 'release', name: 'Release' }
+
+const others = [
+  row('notes', 'Release notes', { lastActivityAt: 10 }),
+  row('audit', 'Audit the ação log', { lastActivityAt: 30 }),
+  row('done', 'Ship the binary', {
+    group: release,
+    lastActivityAt: 20,
+    lifecycle: { state: 'Completed', revision: 'a', at: 1 },
+  }),
+  row('later', 'Sign the build', {
+    group: release,
+    lastActivityAt: 40,
+    lifecycle: { state: 'Snoozed', revision: 'b', at: 1 },
+  }),
+]
+
+const field = HtmlLocator.role('combobox', { name: 'Search threads, projects and commands' })
+const palette = HtmlLocator.role('dialog', { name: 'Command palette' })
+const shortcut = { key: 'k', meta: true }
+
+const opened = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
+  const listed = { ...open, ...extra }
+  const shown = threadDetail(listed)
+
+  return threadScene({ threads: [listed, ...others], preview: false })(shown)
+    .expectMount(blankEditor)
+    .fireDocument('keydown', shortcut)
+    .mounted(FocusPalette)
+    .resolve(GetThreadLocation, { path: '/work/harness', branch: 'main' })
+    .keepPending('projects')
+}
+
+const titles = (view: ReturnType<typeof opened>) =>
+  view.all(HtmlLocator.role('option')).map(({ attrs }) => attrs?.['title'])
+
+const highlighted = (view: ReturnType<typeof opened>) =>
+  view.get(Locator.attr('aria-selected', 'true')).attrs?.['title']
+
+test('starts with the latest active threads and then the commands of the open thread', () => {
+  expect(titles(opened()).slice(0, 4)).toEqual([
+    'Audit the ação log',
+    'Release notes',
+    'New chat',
+    'New side chat',
+  ])
+})
+
+test('finds completed and snoozed threads by their group and marks the text without accents', () => {
+  const view = opened().type(field, 'release')
+
+  expect(titles(view)).toEqual(['Release notes', 'Sign the build', 'Ship the binary'])
+
+  view.type(field, 'LOG acao')
+
+  expect(view.all(Locator.tag('mark')).map((mark) => Locator.textOf(mark))).toEqual(['ação', 'log'])
+})
+
+const story = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
+  const thread = { ...open, ...extra }
+
+  return Story.start(AppNoDeps, { selected: open.id })
+    .loaded('workspace', { threads: [thread, ...others], preview: false })
+    .loaded('thread', threadDetail(thread))
+    .send(AppMessage.ToggledPalette())
+    .resolve(GetThreadLocation, { path: '/work/harness', branch: 'main' })
+    .keepPending('projects')
+}
+
+test('Enter runs the row for the text just typed when the key was pressed on older results', () => {
+  const view = story()
+    .send(AppMessage.EditedPaletteQuery({ query: 'notes' }))
+    .send(AppMessage.EnteredPalette({ shown: { query: 'audit', key: 'thread:audit' } }))
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .expectExact(RememberThread.make({ id: ThreadId.make('notes') }))
+
+  expect(view.model.palette).toBeNull()
+})
+
+test('Enter ignores a command that stopped applying after it was shown', () => {
+  const view = story({ status: 'Running', runId: RunId.make('run') })
+    .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
+    .loaded('thread', threadDetail(open))
+    .send(AppMessage.EnteredPalette({ shown: { query: 'stop run', key: 'command:Stop run' } }))
+
+  expect(view.model.palette?.query).toBe('stop run')
+})
+
+test('ignores Enter and Escape while an input method composes', () => {
+  opened()
+    .type(field, 'notes')
+    .keydown(field, 'Enter', { composing: true })
+    .expectIgnored()
+    .keydown(field, 'Escape', { composing: true })
+    .expectIgnored()
+    .expect(field)
+    .toHaveValue('notes')
+})
+
+test('Escape clears the text first and then closes', () => {
+  opened()
+    .type(field, 'notes')
+    .keydown(field, 'Escape')
+    .expect(field)
+    .toHaveValue('')
+    .keydown(field, 'Escape')
+    .expect(palette)
+    .toBeAbsent()
+})
+
+test('arrows wrap around the results and typing highlights the first one again', () => {
+  const view = opened().type(field, 'release').keydown(field, 'ArrowUp')
+
+  expect(highlighted(view)).toBe('Ship the binary')
+  expect(highlighted(view.keydown(field, 'ArrowDown'))).toBe('Release notes')
+  expect(highlighted(view.keydown(field, 'ArrowDown').type(field, 'the'))).toBe('Fix the composer')
+})
+
+const threadCommands = (view: ReturnType<typeof opened>) =>
+  titles(view.type(field, 'thread')).filter((title) => title?.endsWith(' thread'))
+
+test('offers only the commands that apply to the open thread', () => {
+  const running = opened({ status: 'Running', runId: RunId.make('run') })
+  const archived = opened({ archivedAt: 5 })
+
+  const pinned = opened({
+    pinnedAt: 3,
+    lifecycle: { state: 'Completed', revision: 'c', at: 1 },
+  })
+
+  expect(threadCommands(running)).toEqual(['Pin thread', 'Rename thread', 'Delete thread'])
+
+  expect(threadCommands(archived)).toEqual(['Rename thread', 'Unarchive thread', 'Delete thread'])
+
+  expect(threadCommands(pinned)).toEqual([
+    'Reopen thread',
+    'Unpin thread',
+    'Rename thread',
+    'Archive thread',
+    'Delete thread',
+  ])
+})
+
+test('offers no command that writes in the read-only preview', () => {
+  const view = threadScene({ threads: [open], preview: true })(threadDetail(open))
+    .expectMount(ChipEditor({ value: emptyMessage, readOnly: true, acceptsImages: false }))
+    .fireDocument('keydown', shortcut)
+    .mounted(FocusPalette)
+
+  expect(titles(view)).toEqual([
+    'Toggle environment panel',
+    'Toggle sidebar',
+    'Inbox',
+    'Archived threads',
+  ])
+})
+
+test('copies the branch that the palette loaded and asks before it deletes', () => {
+  opened()
+    .type(field, 'copy branch')
+    .keydown(field, 'Enter')
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .expectExact(issued(CopyText.make({ text: 'main' })))
+
+  opened()
+    .type(field, 'delete')
+    .keydown(field, 'Enter')
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .expectExact(issued(GetThreadDeletion.make({ id: open.id })))
+    .expect(HtmlLocator.role('alertdialog', { name: 'Delete this thread?' }))
+    .toExist()
+})
+
+test('rename reveals the row of a thread that the sidebar hides', () => {
+  const { model } = story()
+    .send(AppMessage.ToggledRail())
+    .keepPending(SaveShellLayout)
+    .send(AppMessage.SwitchedView({ view: 'Archived' }))
+    .send(AppMessage.ToggledProject({ project: open.project }))
+    .send(AppMessage.PickedPaletteEntry({ key: 'command:Rename thread' }))
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+
+  expect([model.threadRename?.target, model.view, model.collapsed, model.rail.collapsed]).toEqual([
+    open.id,
+    'Threads',
+    [],
+    false,
+  ])
+})

@@ -32,6 +32,7 @@ import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
+import { appPalette, paletteUpdates } from './app-palette.ts'
 import {
   addedProject,
   appProjectDialog,
@@ -110,7 +111,7 @@ import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
 import { sideChatLayers } from './workspace/side-chat-commands.ts'
-import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
@@ -195,11 +196,7 @@ export const AppNoDeps = AppDef.make({
             ? current.filter((item) => item !== project)
             : [...current, project],
       }),
-    ToggledSearch: ($) =>
-      $.model.search === null
-        ? $.evolve({ search: '', panelOpen: true, rail: shownRail, settings: null })
-        : $.evolve({ search: null, panelOpen: true }),
-    ChangedSearch: ($, { text }) => $.evolve({ search: text }),
+    ...paletteUpdates,
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) =>
@@ -207,7 +204,7 @@ export const AppNoDeps = AppDef.make({
         ? $.evolve({ groupEditor: null, groupError: null })
         : $.model.selection
           ? $.evolve({ selection: null })
-          : $.evolve({ search: null, panelOpen: false }),
+          : $.evolve({ panelOpen: false }),
     ...savedDraftUpdates,
     ...enteredDraftUpdates,
     ...sideChatUpdates,
@@ -388,6 +385,7 @@ export const AppNoDeps = AppDef.make({
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
         appProjectDialog(h, model),
+        appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
           notificationToasts(
             h,

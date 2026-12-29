@@ -30,6 +30,7 @@ import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
 import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { focusedSideChat, shownSideChat, shownWorker } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 export const listedThread = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -155,7 +156,10 @@ export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
   projects: {
     query: GetNewChat,
-    args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
+    args: ({ model, queries: { workspace } }: Selection) =>
+      hasNoThreads(workspace) || (model.palette !== null && connectedWorkspace(workspace))
+        ? {}
+        : undefined,
   },
   thread: {
     query: GetThread,

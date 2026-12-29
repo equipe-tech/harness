@@ -5,11 +5,11 @@ import type { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
 import { gitHubMark, icon } from '#components/Icon'
+import { OptionWindow } from '#components/OptionWindow'
 import { styleLength } from '#components/StyleLength'
 import { styleVariables } from '#components/StyleVariables'
 
 import type { CloneFailure, CloneJob } from './clone-state.ts'
-import { CloneRepositoryWindow } from './components/clone-repository-window.ts'
 import { dialogButton } from './project-dialog.ts'
 import { progressDetail, pushedLabel, repositoryKey, sentence } from './repository-list.ts'
 
@@ -205,9 +205,9 @@ export const repositoryRows = <M>(
       .attr('aria-hidden', 'true')
       .onMount(RepositorySpace({ width: height }))
 
-  return CloneRepositoryWindow(h, {
+  return OptionWindow(h, {
     key: filter,
-    props: { count, active },
+    props: { count, active, optionSize: 40 },
     onEmit: { NearEnd: events.more },
     view: ({ list, plan }) =>
       list(

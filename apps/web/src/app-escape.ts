@@ -40,6 +40,7 @@ const editsPullRequest = (model: AppModel) => {
 }
 
 const openLayers = (model: AppModel) => [
+  model.palette !== null,
   model.threadOptions,
   model.threadMenu !== null,
   model.modelMenu !== null,
@@ -67,7 +68,6 @@ const dismissesSidebar = (model: AppModel) =>
   model.groupEditor !== null ||
   model.groupError !== null ||
   model.selection !== null ||
-  model.search !== null ||
   showsSidebarOverlay(model)
 
 const triages = (model: AppModel) => model.view === 'Inbox' && !coversThread(model)

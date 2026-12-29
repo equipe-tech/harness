@@ -1,24 +1,42 @@
-import { Effect, Schema, Stream } from 'effect'
+import { Effect, Function, Schema, Stream } from 'effect'
 import { Mount, UiSchema, Virtualizer } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-const layout = (count: number) => ({
-  count,
-  itemSize: 40,
-  measure: false,
-  initialCount: 12,
-  overscan: 6,
+const OptionWindowProps = Schema.Struct({
+  count: Schema.Natural,
+  active: Schema.Int,
+  optionSize: Schema.Natural,
+  headings: Schema.optionalKey(Schema.Array(Schema.Natural)),
+  headingSize: Schema.optionalKey(Schema.Natural),
 })
 
-const TrackRepositories = Mount.makeStream(
-  'TrackRepositories',
-  { args: { active: Schema.Int } },
+const layout = Function.memoize(
+  ({ count, optionSize, headings, headingSize }: typeof OptionWindowProps.Type) => {
+    const props = { count, itemSize: optionSize, measure: false, initialCount: 20, overscan: 6 }
+
+    if (headings === undefined || headingSize === undefined) {
+      return props
+    }
+
+    const sizes = Array<number>(count).fill(optionSize)
+
+    for (const heading of headings) {
+      sizes[heading] = headingSize
+    }
+
+    return { ...props, sizes }
+  },
+)
+
+const TrackOptions = Mount.makeStream(
+  'TrackOptions',
+  { args: { active: Schema.Int, first: Schema.Int } },
   (list: HTMLElement, initial, changes) => {
     const reveal = changes.pipe(
-      Stream.drop(initial.active > 0 ? 0 : 1),
-      Stream.tap(({ active }) =>
+      Stream.drop(initial.active > initial.first ? 0 : 1),
+      Stream.tap(({ active, first }) =>
         Effect.sync(() => {
-          if (active <= 0) {
+          if (active <= first) {
             list.scrollTop = 0
           } else {
             list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -52,16 +70,16 @@ const TrackRepositories = Mount.makeStream(
 
 const WindowEvents = UiSchema.TaggedEnum({ NearEnd: {} })
 
-export const CloneRepositoryWindow = Html.component({
-  name: 'CloneRepositoryWindow',
-  props: Schema.Struct({ count: Schema.Natural, active: Schema.Int }),
+export const OptionWindow = Html.component({
+  name: 'OptionWindow',
+  props: OptionWindowProps,
   events: WindowEvents,
   model: Virtualizer.Model,
   message: Virtualizer.Message,
 }).make({
-  init: ($) => Virtualizer.init(layout($.props.count)),
+  init: ($) => Virtualizer.init(layout($.props)),
   update: ($, message) => {
-    const next = $.set(Virtualizer.update($.model, layout($.props.count), message).model)
+    const next = $.set(Virtualizer.update($.model, layout($.props), message).model)
 
     return message._tag === 'MovedViewport' &&
       message.start + message.height >= message.length - 120
@@ -69,12 +87,13 @@ export const CloneRepositoryWindow = Html.component({
       : next
   },
   parts: (p, model) => {
-    const { count, active } = p.props
+    const { active, headings } = p.props
+    const first = headings?.[0] === 0 ? 1 : 0
     const focused = active < 0 ? null : { index: active, key: null }
-    const plan = Virtualizer.plan({ ...model, focused }, layout(count))
+    const plan = Virtualizer.plan({ ...model, focused }, layout(p.props))
 
     return {
-      list: p.part('div', (element) => element.onMount(TrackRepositories({ active }))),
+      list: p.part('div', (element) => element.onMount(TrackOptions({ active, first }))),
       plan,
     }
   },

@@ -1,0 +1,107 @@
+import { expect, test } from 'bun:test'
+
+import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
+
+const openPage = serveBrowserFixture(import.meta.resolve('./App.palette.browser.fixture.ts'), {
+  stylesheets: ['tokens', 'styles', 'palette'],
+})
+
+const composer = 'document.querySelector(\'message-field[aria-label="Message draft"]\')'
+const field = "document.querySelector('.palette-input')"
+const rows = "document.querySelectorAll('.palette [role=option]')"
+const highlighted = "document.querySelector('.palette [aria-selected=true]')"
+
+const openPalette = async (width = 1200, threads = 3) => {
+  const page = await openPage({
+    width,
+    height: 640,
+    head: '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">',
+    body: `<body data-threads="${threads}">`,
+  })
+
+  const until = async (condition: string, timeout = 5000) =>
+    expect([condition, await waitFor(page, condition, timeout)]).toEqual([condition, true])
+
+  const type = (text: string) => page.cdp('Input.insertText', { text })
+
+  const toggle = () =>
+    page.evaluate(
+      "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }))",
+    )
+
+  await until(`${composer} !== null`, 20_000)
+
+  await page.evaluate(`${composer}.focus()`)
+
+  await type('Keep this')
+
+  await toggle()
+
+  await until(`document.activeElement === ${field}`)
+
+  return { page, until, type, toggle }
+}
+
+test('keeps 2,000 matches reachable in a bounded list with the highlighted row in view', async () => {
+  const { page, until, type } = await openPalette(360, 2000)
+
+  await type('task')
+
+  await until(`${rows}[0]?.ariaSetSize === '2000'`)
+
+  expect(await page.evaluate(`${rows}.length`)).toBeLessThan(60)
+
+  await page.press('ArrowUp')
+
+  await until(`${highlighted}?.ariaPosInSet === '2000'`)
+
+  await until(`(() => {
+    const list = document.querySelector('.palette-list').getBoundingClientRect()
+    const row = ${highlighted}.getBoundingClientRect()
+    return row.height > 0 && row.top >= list.top && row.bottom <= list.bottom
+  })()`)
+
+  expect(
+    await page.evaluate(
+      `[${rows}.length < 60, document.documentElement.scrollWidth <= innerWidth]`,
+    ),
+  ).toEqual([true, true])
+})
+
+test('returns the focus and the draft to the composer when it closes', async () => {
+  const { until, page } = await openPalette()
+
+  await page.press('Escape')
+
+  await until(`${field} === null && document.activeElement === ${composer}`)
+
+  expect(await page.evaluate(`${composer}.textContent`)).toBe('Keep this')
+})
+
+test.each([
+  ['rename', `document.activeElement.ariaLabel === 'Rename Task 0'`],
+  ['choose model', `document.activeElement.closest('.menu-model') !== null`],
+  ['delete', `document.activeElement.closest('[role=alertdialog]') !== null`],
+])('leaves the focus where the %s command moves it', async (query, focused) => {
+  const { until, page, type } = await openPalette()
+
+  await type(query)
+
+  await page.press('Enter')
+
+  await until(`${field} === null && ${focused}`)
+
+  await page.evaluate(
+    'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+  )
+
+  expect(await page.evaluate(focused)).toBe(true)
+})
+
+test('finds a project without threads', async () => {
+  const { until, type } = await openPalette()
+
+  await type('empty')
+
+  await until(`${highlighted}?.title === 'empty-project'`)
+})

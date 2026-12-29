@@ -56,8 +56,8 @@ export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch }: Ap
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !groupingLocked(model)
 
-export const acceptsDrops = ({ groupEditor, view, search }: AppModel) =>
-  groupEditor === null && view === 'Threads' && search === null
+export const acceptsDrops = ({ groupEditor, view }: AppModel) =>
+  groupEditor === null && view === 'Threads'
 
 const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: AppScope) => {
   if (!AsyncResult.isSuccess(workspace)) {

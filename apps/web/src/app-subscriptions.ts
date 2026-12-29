@@ -148,8 +148,20 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ),
   ),
   HtmlSubscription.shortcuts([
-    { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
-    { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
+    {
+      key: 'k',
+      mod: true,
+      whileTyping: true,
+      whileModal: model.palette !== null,
+      message: AppMessage.ToggledPalette(),
+    },
+    {
+      key: 'n',
+      mod: true,
+      whileTyping: true,
+      whileModal: model.palette !== null,
+      message: AppMessage.StartedChat({}),
+    },
     ...escapeShortcut({ model, props, queries }),
     ...(remembersSideChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
