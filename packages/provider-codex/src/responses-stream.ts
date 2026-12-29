@@ -360,12 +360,12 @@ export const responsesStream = (
     Stream.pipeThroughChannel(Sse.decode()),
     Stream.mapError((error) => (error._tag === 'ProviderError' ? error : invalid('SSE event'))),
     Stream.timeoutOrElse({
-      duration: '2 minutes',
+      duration: '4 minutes',
       orElse: () =>
         Stream.fail(
           new ProviderError({
             reason: 'InactivityTimeout',
-            message: 'ChatGPT Responses sent no events for two minutes.',
+            message: 'ChatGPT Responses sent no events for four minutes.',
           }),
         ),
     }),
