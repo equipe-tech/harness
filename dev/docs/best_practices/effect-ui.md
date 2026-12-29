@@ -86,7 +86,9 @@ The Wonder file `Harness · Shell` is the source for the visual system. Its `Sys
 - Status colors mark the state of an agent or a pull request only. The icon of a thread group can have a color that the user chose, from the palette in `group-looks.css`. That color never fills a row, a heading or a background. Every other element is gray.
 - In a rule with `:has()`, name the element that the rule styles with a class, as in `.tabs:has(> .late)` or `.tabs:has(> .late) > .tab`. A bare `> *` or `> :first-child` can make the browser restyle the whole app when any element is added.
 - The server blocks inline styles. Express a state with a class or an attribute.
-- Never put `title` on a control. A `.button-icon` shows its `aria-label` in the tooltip. Any other control takes `namedHint`, and `describedHint` adds text that the name does not have. Keep `title` for truncated content.
+- Never put `title` on a control. Keep `title` for truncated content.
+- The tooltip shows `data-hint`, or the `aria-label` of a `.button-icon` without one. It stays closed when that text repeats the visible label and the control has no `aria-keyshortcuts`.
+- Use `namedHint` to name any other control whose visible content does not name it. Use `describedHint` for text that the name lacks, such as why the control is disabled. Use `withoutHint` on a `.button-icon` that opens its own popover on hover.
 - Check each new or changed view at a width of 360 pixels. Long text must wrap or truncate, and every control must stay reachable.
 
 ## Layers
