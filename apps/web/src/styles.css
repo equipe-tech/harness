@@ -1099,14 +1099,14 @@ textarea:focus-visible {
     margin-inline-end: calc(var(--row-actions) - var(--space-0-5));
   }
 }
-.project:has(> .thread-group-heading) > ul {
+.project:has(> .thread-group-entry) > ul {
   padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
-.project:has(> .thread-group-heading) > ul > li {
+.project:has(> .thread-group-entry) > ul > li {
   position: relative;
 }
-.project:has(> .thread-group-heading) > ul > li:not(:last-child)::before,
-.project:has(> .thread-group-heading) > ul > .thread-item::after {
+.project:has(> .thread-group-entry) > ul > li:not(:last-child)::before,
+.project:has(> .thread-group-entry) > ul > .thread-entry::after {
   position: absolute;
   inset-block: 0;
   inset-inline-start: calc(var(--control-icon) / -2);
@@ -1115,10 +1115,10 @@ textarea:focus-visible {
   content: '';
   pointer-events: none;
 }
-.project:has(> .thread-group-heading) > ul > .thread-item:not(:last-child)::before {
+.project:has(> .thread-group-entry) > ul > .thread-entry:not(:last-child)::before {
   inset-block-start: calc(var(--space-4) - var(--rounded-sm));
 }
-.project:has(> .thread-group-heading) > ul > .thread-item::after {
+.project:has(> .thread-group-entry) > ul > .thread-entry::after {
   inset-block-end: auto;
   width: var(--space-3);
   height: var(--space-4);

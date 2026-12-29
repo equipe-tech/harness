@@ -8,10 +8,10 @@ import { KeyValueStore } from 'effect/persistence'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
-import { TestHost } from 'effect/ui/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App, AppNoDeps, RailWidth } from './App.ts'
+import { mountingHost as host } from './mounting-host.test-utils.ts'
 import { button } from './projects/components/project-dialog-play.test-utils.ts'
 import {
   interruptibleWatch,
@@ -56,14 +56,6 @@ const requests = workspaceRequests(
   'GetNewChat',
   'SubmitThreadInput',
 )
-
-const host = Layer.effect(
-  TestHost.TestHost,
-  Effect.map(TestHost.TestHost, (service) => ({
-    ...service,
-    host: { ...service.host, runsMounts: true },
-  })),
-).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
 const mount = Effect.gen(function* () {
   const frames = yield* Queue.unbounded<ThreadDetail>()

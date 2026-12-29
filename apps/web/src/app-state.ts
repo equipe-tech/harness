@@ -50,6 +50,7 @@ import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-reques
 import { sideChatMessages } from './workspace/side-chat-messages.ts'
 import { initialSideChats, SideChatState } from './workspace/side-chats.ts'
 import {
+  HeadingMenu,
   sidebarGroupMessages,
   sidebarGroupFields,
   initialSidebarGroups,
@@ -101,7 +102,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedProjectSource: { source: ProjectSource },
   ClosedProjectSource: {},
   AddedProject: { project: ProjectChoice },
-  ChangedProjectOptions: { project: Schema.String, open: Schema.Boolean },
+  ChangedProjectOptions: {
+    project: Schema.String,
+    open: Schema.Boolean,
+    context: Schema.Boolean,
+  },
   StartedProjectRename: { project: Schema.String, name: Schema.String },
   EditedProjectName: { name: Schema.String },
   SubmittedProjectName: {},
@@ -110,7 +115,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CancelledProjectRename: {},
   OpenedProjectSettings: { project: Schema.String },
   PickedSettingsProject: { project: Schema.NullOr(Schema.String) },
-  ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean },
+  ChangedThreadMenu: { id: ThreadId, open: Schema.Boolean, context: Schema.Boolean },
   ChangedThreadSubmenu: { id: ThreadId, submenu: ThreadSubmenu, open: Schema.Boolean },
   LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
   FailedThreadAction: { failure: ThreadActionFailure },
@@ -306,7 +311,7 @@ export const AppModel = Schema.Struct({
   groupDrafts: Schema.Record(Schema.String, GroupDraft),
   projectMenu: Schema.Boolean,
   projectSource: Schema.NullOr(ProjectSource),
-  projectOptions: Schema.NullOr(Schema.String),
+  projectOptions: Schema.NullOr(HeadingMenu),
   projectRename: Schema.NullOr(InlineRename),
   threadMenu: Schema.NullOr(ThreadMenu),
   threadMenuOpenings: Schema.Natural,

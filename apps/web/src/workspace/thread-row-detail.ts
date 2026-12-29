@@ -6,27 +6,6 @@ import { threadStatusLabel } from '#components/ThreadStatus'
 import { counted } from './count-label.ts'
 import { activityAge, waitText } from './thread-summary.ts'
 
-const lifecycleTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-
-export const lifecycleLabel = ({ lifecycle }: ThreadSummary) => {
-  if (lifecycle?.state === 'Completed') {
-    const reason = lifecycle.reason ? `, ${lifecycle.reason.toLowerCase()}` : ''
-
-    return `Completed ${lifecycleTime.format(lifecycle.at)}${reason}`
-  }
-
-  if (lifecycle?.state === 'Snoozed') {
-    return lifecycle.until === undefined
-      ? 'Snoozed indefinitely'
-      : `Snoozed until ${lifecycleTime.format(lifecycle.until)}`
-  }
-
-  return undefined
-}
-
 const runningDetail = (thread: ThreadSummary, now: number | null) => {
   const { starting, runStartedAt } = thread
   const wait = waitText(thread)

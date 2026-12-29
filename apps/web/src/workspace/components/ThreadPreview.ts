@@ -7,7 +7,8 @@ import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import type { ThreadExcerpt } from '../thread-excerpt.ts'
-import { lifecycleLabel, threadRowDetail } from '../thread-row-detail.ts'
+import { threadRowDetail } from '../thread-row-detail.ts'
+import { lifecycleLabel } from '../thread-row-time.ts'
 import { activityAge } from '../thread-summary.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 

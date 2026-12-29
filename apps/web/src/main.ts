@@ -24,6 +24,7 @@ import { workspaceRecoveryReports } from './workspace/services/workspace-recover
 import { workspaceSocketProtocol, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { loadShellLayout } from './workspace/shell-layout.ts'
 import { ThreadHistory, threadHistoryChange, threadOfUrl } from './workspace/thread-history.ts'
+import { keepTouchDrag } from './workspace/touch-drag.ts'
 
 const rememberThread = RememberThread.toLayer((request) =>
   Effect.sync(() => {
@@ -71,6 +72,8 @@ if (container) {
   )
 
   keepRowFocus(container)
+
+  keepTouchDrag(container)
 
   const http = Layer.effect(
     HttpClient.HttpClient,

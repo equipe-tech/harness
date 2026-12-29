@@ -32,6 +32,7 @@ import {
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
+import { mountingHost as host } from './mounting-host.test-utils.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import {
   interruptibleWatch,
@@ -204,14 +205,6 @@ const app = (
     ),
   )
 }
-
-const host = Layer.effect(
-  TestHost.TestHost,
-  Effect.map(TestHost.TestHost, (service) => ({
-    ...service,
-    host: { ...service.host, runsMounts: true },
-  })),
-).pipe(Layer.provideMerge(TestHost.layer()), Layer.provideMerge(TestClock.layer()))
 
 const alertHost = TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))
 const viewQuestions = HtmlLocator.role('button', { name: 'View questions' })

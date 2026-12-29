@@ -128,7 +128,7 @@ const actions = (h: H, choices: ReadonlyArray<SelectionChoice>, menuOpen: boolea
     look: control,
     content: icon(h, 'more'),
     choices,
-    changed: (open) => AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open }),
+    changed: (open) => AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open, context: false }),
   }),
 ]
 

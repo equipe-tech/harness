@@ -52,8 +52,8 @@ const sidebarActions = (preview: boolean) => ({
   pickedProjectSource:
     !preview && ((source: ProjectSource) => AppMessage.PickedProjectSource({ source })),
   startedProjectChat: !preview && ((project: string) => AppMessage.StartedChat({ project })),
-  changedProjectOptions: (project: string, open: boolean) =>
-    AppMessage.ChangedProjectOptions({ project, open }),
+  changedProjectOptions: (project: string, open: boolean, context: boolean) =>
+    AppMessage.ChangedProjectOptions({ project, open, context }),
   startedProjectRename:
     !preview &&
     ((project: string, name: string) => AppMessage.StartedProjectRename({ project, name })),
@@ -63,7 +63,9 @@ const sidebarActions = (preview: boolean) => ({
   cancelledProjectRename: AppMessage.CancelledProjectRename(),
   deletedThread: !preview && ((id: ThreadId) => AppMessage.RequestedDelete({ id })),
   changedThreadMenu:
-    !preview && ((id: ThreadId, open: boolean) => AppMessage.ChangedThreadMenu({ id, open })),
+    !preview &&
+    ((id: ThreadId, open: boolean, context: boolean) =>
+      AppMessage.ChangedThreadMenu({ id, open, context })),
   changedThreadSubmenu: (id: ThreadId, submenu: ThreadSubmenu, open: boolean) =>
     AppMessage.ChangedThreadSubmenu({ id, submenu, open }),
   pickedThreadAction: (id: ThreadId, action: ThreadAction) =>
@@ -83,7 +85,8 @@ const liveActions = {
     AppMessage.PickedSelection({ id, mode }),
   groupAction: (id: ThreadId, action: 'Move' | 'Remove') =>
     AppMessage.PickedRowGroup({ id, action }),
-  changedGroupMenu: (key: string, open: boolean) => AppMessage.ChangedGroupMenu({ key, open }),
+  changedGroupMenu: (key: string, open: boolean, context: boolean) =>
+    AppMessage.ChangedGroupMenu({ key, open, context }),
   pickedGroupAction: (
     project: string,
     group: string,

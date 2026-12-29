@@ -11,6 +11,7 @@ import { GetGitHubCli } from '../../queries/GetGitHubCli.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
 import { startedRename } from '../inline-rename.ts'
 import { keepRowFocus } from '../row-focus.ts'
+import { keepTouchDrag } from '../touch-drag.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
@@ -42,6 +43,9 @@ const members: ReadonlyArray<Partial<ThreadSummary>> = grouped
     ]
   : []
 
+const placed = (index: number): Partial<ThreadSummary> | undefined =>
+  renaming && index === 119 ? { starting: true } : members[index]
+
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
   title: index === 172 ? 'A\u0307İizmir' : `Task ${index}`,
@@ -51,7 +55,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   status: inbox || (active && index % 3 === 0) ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
   ...(lifecycle && filed(index)),
-  ...members[index],
+  ...placed(index),
   ...(index >= 240 && { archivedAt: index }),
 }))
 
@@ -63,7 +67,12 @@ const queries = {
 
 const menus = (message: typeof AppMessage.Type) => ({
   ...(message._tag === 'ChangedSearch' && { search: message.text }),
-  ...(message._tag === 'ChangedGroupMenu' && { groupMenu: message.open ? message.key : null }),
+  ...(message._tag === 'ChangedGroupMenu' && {
+    groupMenu: message.open ? { key: message.key, context: message.context } : null,
+  }),
+  ...(message._tag === 'ChangedProjectOptions' && {
+    projectOptions: message.open ? { key: message.project, context: message.context } : null,
+  }),
   ...(message._tag === 'ChangedViewMenu' && { viewMenu: message.open }),
   ...(message._tag === 'ShowedMoreCompleted' && { completedShown: 20 }),
 })
@@ -96,7 +105,12 @@ const Fixture = Html.component({
       case 'ChangedThreadMenu':
         return $.evolve({
           threadMenu: message.open
-            ? { id: message.id, opening: 1, location: { path: '/work', branch: 'main' } }
+            ? {
+                id: message.id,
+                context: message.context,
+                opening: 1,
+                location: { path: '/work', branch: 'main' },
+              }
             : null,
         })
       case 'ChangedThreadSubmenu':
@@ -126,6 +140,8 @@ const Fixture = Html.component({
 })
 
 keepRowFocus(document.body)
+
+keepTouchDrag(document.body)
 
 BrowserHost.mount(Fixture, {}, document.body).pipe(
   Layer.provide([FetchHttpClient.layer, GetGitHubCli.toLayer(() => Effect.never)]),

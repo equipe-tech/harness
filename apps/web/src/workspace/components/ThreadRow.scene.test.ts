@@ -58,7 +58,7 @@ const Row = Html.component({
         selection: h.props.selection,
         sidebarNow: 300_000,
         threadMenu: h.props.thread.group
-          ? { id: h.props.thread.id, opening: 1, location: null, submenu: 'Group' }
+          ? { id: h.props.thread.id, context: false, opening: 1, location: null, submenu: 'Group' }
           : null,
         threadRename: null,
         threadActionFailure: null,

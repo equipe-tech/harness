@@ -45,7 +45,7 @@ test('previews the hovered thread but not the open one, nor over an overlay or a
 
   expect(
     previewed(other.id, {
-      threadMenu: { id: other.id, opening: 1, location: null },
+      threadMenu: { id: other.id, context: false, opening: 1, location: null },
     }),
   ).toBeUndefined()
 })

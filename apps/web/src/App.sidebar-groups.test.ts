@@ -236,6 +236,17 @@ const groupScene = (...extra: ReadonlyArray<ThreadSummary>) =>
     .expectMount(blankEditor)
     .expectMount(sidebarDrag([grouped, docs, ...extra], null, AppMessage.DroppedThreads))
 
+test('aligns the group menu to its options button when that button has its own id', () => {
+  groupScene()
+    .childEmit(
+      Menu,
+      groupMenu,
+      MenuEvents.RequestedOpen({ reason: 'trigger-press', triggerId: 'hinted-control-1' }),
+    )
+    .expect(HtmlLocator.role('menu'))
+    .toHaveAttribute('data-align', 'end')
+})
+
 test('keeps a starting chat in its group without blocking a new chat or an ungroup', () => {
   const starting = { ...grouped, id: ThreadId.make('starting'), starting: true as const }
 

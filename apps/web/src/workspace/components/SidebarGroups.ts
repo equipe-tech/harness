@@ -154,7 +154,7 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
         : selectionBar(h, workspace, {
             selection,
             plans,
-            menuOpen: groupMenu === selectionMenuKey,
+            menuOpen: groupMenu?.key === selectionMenuKey,
             busy,
           }),
     panel: showsLifecyclePanel(model)
