@@ -7282,7 +7282,6 @@ button.usage-stat:hover:not(:disabled),
   inset-block-start: var(--space-12);
   inset-inline-start: 22%;
   width: 56%;
-  height: 84px;
 }
 .backdrop-preview-field {
   display: flex;
@@ -7292,8 +7291,9 @@ button.usage-stat:hover:not(:disabled),
   padding-inline: var(--space-4) var(--composer-button-inset);
   color: var(--ink-text-muted);
 }
-.backdrop-preview-tray {
-  flex: 1;
+.backdrop-preview-tray::before {
+  content: '';
+  height: var(--context-height);
 }
 .backdrop-preview-placeholder {
   flex: 1;
