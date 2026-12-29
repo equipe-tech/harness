@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 import { HtmlPlay } from 'effect/ui/html/testing'
@@ -46,7 +47,7 @@ const hover = (
   id: string | null,
 ) => Effect.sync(() => play.root.setProps(over(id))).pipe(Effect.andThen(TestHost.settle))
 
-const previews = (read: (id: ThreadId) => Effect.Effect<ThreadDetail>) => {
+const previews = (read: (id: ThreadId) => Effect.Effect<ThreadDetail, WorkspaceError>) => {
   const reads: Array<string> = []
 
   const threads = GetThread.toLayer(({ id }) => {
@@ -161,6 +162,75 @@ test('moves to the next row at once and never shows the late reply of the previo
     yield* TestHost.settle
 
     yield* play.expect(card).toHaveText(/Ask next.*Answer next/su)
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+test('a row hovered again never shows the answer of the hover before', async () => {
+  const second = Deferred.makeUnsafe<ThreadDetail, WorkspaceError>()
+  let hovers = 0
+
+  const { platform } = previews((id) => {
+    hovers += 1
+
+    return hovers === 1 ? Effect.succeed(answered(id)) : Deferred.await(second)
+  })
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ThreadPreviewCard, over(null))
+
+    yield* hover(play, 'first')
+
+    yield* TestClock.adjust('1 second')
+
+    yield* play.expect(card).toHaveText(/Answer first/u)
+
+    yield* hover(play, null)
+
+    yield* TestClock.adjust('1 second')
+
+    yield* hover(play, 'first')
+
+    yield* TestClock.adjust('1 second')
+
+    yield* play.expect(placeholder).toExist()
+
+    yield* Deferred.fail(second, new WorkspaceError({ reason: 'Unavailable' }))
+
+    yield* TestHost.settle
+
+    yield* play.expect(placeholder).toBeAbsent()
+
+    yield* play.expect(card).toHaveText(/^Title of first(?!.*Answer)/su)
+  }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
+})
+
+test('closes when its read ends, so an open card never shows an answer that it stopped following', async () => {
+  const { platform, reads } = previews((id) => Effect.succeed(answered(id)))
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ThreadPreviewCard, over(null))
+
+    yield* hover(play, 'first')
+
+    yield* TestClock.adjust('14 seconds')
+
+    yield* play.expect(card).toHaveText(/Answer first/u)
+
+    yield* TestClock.adjust('30 seconds')
+
+    yield* play.expect(card).toBeAbsent()
+
+    expect(reads).toEqual(['first'])
+
+    play.root.send({ _tag: 'MovedPointer' })
+
+    yield* TestHost.settle
+
+    yield* TestClock.adjust('1 second')
+
+    yield* play.expect(card).toHaveText(/Answer first/u)
+
+    expect(reads).toEqual(['first', 'first'])
   }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
 })
 

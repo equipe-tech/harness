@@ -36,7 +36,9 @@ type Model = typeof ThreadPreviewCardModel.Type
 const Message = UiSchema.TaggedEnum({
   ChangedTarget: { moved: Schema.Boolean },
   RestedOnRow: { id: ThreadId, clipped: Schema.Boolean },
+  StartedRead: {},
   ReceivedExcerpt: { id: ThreadId, excerpt: Schema.NullOr(ThreadExcerpt) },
+  EndedRead: { id: ThreadId },
   PressedPointer: {},
   PressedKey: {},
   MovedPointer: {},
@@ -75,16 +77,20 @@ const restOnRow = (id: ThreadId, { open, scrolls }: Model) =>
 
 const readExcerpt = ({ read }: ThreadPreviewTarget) =>
   Subscription.make('thread-preview-read', [read.id, read.preview, read.generation ?? 0], () =>
-    hoveredThread(read).pipe(
-      Stream.filter((result) => !AsyncResult.isInitial(result)),
-      Stream.map((result) =>
-        AsyncResult.isSuccess(result) && result.value.id === read.id
-          ? threadExcerpt(result.value)
-          : null,
+    Stream.succeed(Message.StartedRead()).pipe(
+      Stream.concat(
+        hoveredThread(read).pipe(
+          Stream.filter((result) => !AsyncResult.isInitial(result)),
+          Stream.map((result) =>
+            AsyncResult.isSuccess(result) && result.value.id === read.id
+              ? threadExcerpt(result.value)
+              : null,
+          ),
+          Stream.changes,
+          Stream.map((excerpt) => Message.ReceivedExcerpt({ id: read.id, excerpt })),
+        ),
       ),
-      Stream.concat(Stream.succeed(null)),
-      Stream.changes,
-      Stream.map((excerpt) => Message.ReceivedExcerpt({ id: read.id, excerpt })),
+      Stream.concat(Stream.succeed(Message.EndedRead({ id: read.id }))),
     ),
   )
 
@@ -162,13 +168,11 @@ export const ThreadPreviewCard = Html.component({
         reserved: $.model.received?.id !== id,
       })
     },
-    ReceivedExcerpt: ($, { id, excerpt }) => {
-      const { received } = $.model
-
-      return targetId($.props) !== id || (excerpt === null && received?.id === id)
-        ? $.model
-        : $.evolve({ received: { id, excerpt } })
-    },
+    StartedRead: ($) => $.evolve({ received: null }),
+    ReceivedExcerpt: ($, { id, excerpt }) =>
+      targetId($.props) === id ? $.evolve({ received: { id, excerpt } }) : $.model,
+    EndedRead: ($, { id }) =>
+      targetId($.props) === id ? $.evolve({ open: false, quietUntil: 'PointerMoves' }) : $.model,
     PressedPointer: ($) => $.evolve({ open: false, quietUntil: 'NextRow' }),
     PressedKey: ($) =>
       $.evolve({ open: false, quietUntil: (quiet) => quiet ?? ('PointerMoves' as const) }),
