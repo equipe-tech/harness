@@ -28,7 +28,7 @@ const PassageActionMessage = UiSchema.TaggedEnum({
 const messageOf = (node: Node | null) =>
   node?.parentElement?.closest('.sheet > .timeline .message-assistant') ?? null
 
-const placedPassage = (message: Element, selected: DOMRect) => {
+const placedPassage = (message: Element, range: Range) => {
   const timeline = message.closest('.timeline')
   const sheet = timeline?.parentElement
 
@@ -39,15 +39,18 @@ const placedPassage = (message: Element, selected: DOMRect) => {
   const visible = timeline.getBoundingClientRect()
   const origin = sheet.getBoundingClientRect()
   const composer = sheet.querySelector(':scope > .composer-area')?.getBoundingClientRect()
+  const floor = composer?.top ?? visible.bottom
+  const selected = range.getBoundingClientRect()
+  const end = [...range.getClientRects()].findLast(({ width }) => width > 0) ?? selected
 
-  return selected.bottom <= visible.top || selected.top >= (composer?.top ?? visible.bottom)
+  return selected.bottom <= visible.top || selected.top >= floor
     ? undefined
     : {
         left: visible.left - origin.left,
         width: visible.width,
-        inset: Math.max(0, selected.left - visible.left),
-        top: selected.top - origin.top,
-        limit: visible.top - origin.top,
+        inset: Math.max(0, end.right - visible.left),
+        top: end.bottom - origin.top,
+        limit: floor - origin.top,
       }
 }
 
@@ -69,7 +72,7 @@ const selectedPassage = (): typeof Passage.Type | null => {
     return null
   }
 
-  const place = placedPassage(message, selection.getRangeAt(0).getBoundingClientRect())
+  const place = placedPassage(message, selection.getRangeAt(0))
 
   return place ? { text, ...place } : null
 }

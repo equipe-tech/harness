@@ -294,24 +294,28 @@ test('a passage selected in a reply opens a side chat that quotes it and sends n
   const { page, until, click } = await openSideChat(1280)
 
   await page.evaluate(`(() => {
-    const words = [...document.querySelectorAll('main .message-assistant p')].at(-1).firstChild
+    const lines = [...document.querySelectorAll('main .message-assistant p')].slice(-6)
     const range = document.createRange()
-    range.setStart(words, 0)
-    range.setEnd(words, 'Paragraph 59'.length)
+    range.setStart(lines[0].firstChild, 0)
+    range.setEnd(lines[2].firstChild, 'Paragraph 56'.length)
     getSelection().removeAllRanges()
     getSelection().addRange(range)
   })()`)
 
   await until(`(() => {
-    const passage = getSelection().rangeCount && getSelection().getRangeAt(0).getBoundingClientRect()
+    const words = [...document.querySelectorAll('main .message-assistant p')].at(-4).firstChild
+    const last = document.createRange()
+    last.setStart(words, 'Paragraph '.length)
+    last.setEnd(words, 'Paragraph 56'.length)
+    const word = last.getBoundingClientRect()
     const ask = document.querySelector('.passage-action button')?.getBoundingClientRect()
-    return ask && ask.bottom <= passage.top && passage.top - ask.bottom < 16 && Math.abs(ask.left - passage.left) < 16
+    return ask && ask.top >= word.bottom && ask.top - word.bottom < 16 && Math.abs(ask.left - word.right) < 2
   })()`)
 
   await click('Ask in side chat')
 
   await until(
-    `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 59')`,
+    `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 56')`,
   )
 
   expect(
@@ -337,6 +341,49 @@ test('the button for a long passage stays inside the visible conversation', asyn
     const ask = document.querySelector('.passage-action button')?.getBoundingClientRect()
     return ask && Boolean(document.elementFromPoint(ask.left + ask.width / 2, ask.top + ask.height / 2)?.closest('.passage-action'))
   })()`)
+})
+
+test('a drag that crosses the button keeps extending the selected passage', async () => {
+  const { page, until } = await openParent(1280)
+
+  const point = async (expression: string) => {
+    const [x = 0, y = 0] = String(await page.evaluate(expression))
+      .split(' ')
+      .map(Number)
+
+    return { x, y }
+  }
+
+  const word = (line: number, edge: 'left' | 'right') =>
+    point(`(() => {
+      const words = [...document.querySelectorAll('main .message-assistant p')].at(${line}).firstChild
+      const range = document.createRange()
+      range.setStart(words, 0)
+      range.setEnd(words, 'Paragraph 50'.length)
+      const place = range.getBoundingClientRect()
+      return place.${edge} + ' ' + (place.top + place.height / 2)
+    })()`)
+
+  const drag = (type: string, at: { readonly x: number; readonly y: number }) =>
+    page.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: 1, clickCount: 1 })
+
+  await drag('mousePressed', await word(-8, 'left'))
+
+  await drag('mouseMoved', await word(-6, 'right'))
+
+  await until("document.querySelector('.passage-action button') !== null")
+
+  await drag(
+    'mouseMoved',
+    await point(`(() => {
+      const ask = document.querySelector('.passage-action button').getBoundingClientRect()
+      return ask.left + ask.width / 2 + ' ' + (ask.top + ask.height / 2)
+    })()`),
+  )
+
+  await until(
+    "getSelection().toString().includes('Paragraph 55') && document.querySelector('.passage-action button') !== null",
+  )
 })
 
 test('a narrow window shows the question of the parent on return, and one key moves both ways', async () => {

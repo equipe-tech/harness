@@ -4797,9 +4797,9 @@ textarea:focus-visible {
 }
 .passage-action {
   position: absolute;
-  inset-block-start: max(
-    var(--passage-limit) + var(--space-1),
-    var(--passage-top) - var(--control-height-xs) - var(--space-1)
+  inset-block-start: min(
+    var(--passage-limit) - var(--control-height-xs) - var(--space-1),
+    var(--passage-top) + var(--space-1)
   );
   inset-inline-start: var(--passage-left);
   z-index: 2;
@@ -4814,6 +4814,9 @@ textarea:focus-visible {
 .passage-action > button {
   grid-column: 2;
   pointer-events: auto;
+}
+.timeline:active ~ .passage-action > button {
+  pointer-events: none;
 }
 .row-side-chat {
   display: inline-flex;
