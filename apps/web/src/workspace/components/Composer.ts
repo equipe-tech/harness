@@ -262,6 +262,7 @@ type Frame<M, R, S> = {
   readonly label: string
   readonly drawer: Drawer<M> | undefined
   readonly live: boolean
+  readonly disabled?: boolean
   readonly notice: string | undefined
   readonly noticeAction?: View.Content<M> | undefined
   readonly submit: (() => M) | undefined
@@ -288,7 +289,10 @@ export const composerFrame = <M, R = never, S = never>(h: Html.H<M>, frame: Fram
           .children(frame.notice, frame.noticeAction && ' ', frame.noticeAction),
       h.form
         .class('composer')
-        .attr('data-mode', frame.live ? 'live' : 'preview')
+        .attrs({
+          'data-mode': frame.live ? 'live' : 'preview',
+          'aria-disabled': frame.disabled ? 'true' : undefined,
+        })
         .on('submit', () => frame.submit?.())
         .children(
           frame.drawer === undefined
@@ -375,6 +379,8 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolea
     : draftActions(h, controls)
 }
 
+export const replyPlaceholder = 'Reply · @ mentions · / commands · $ skills'
+
 const chatLabels = (thread: ThreadDetail) =>
   isSideChat(thread)
     ? { label: 'Side chat reply', field: { label: 'Side chat message' } }
@@ -434,7 +440,7 @@ const liveComposer = <M, R>(
         controls.images,
         chipEditor(h, {
           message: controls.message,
-          placeholder: 'Reply · @ mentions · / commands · $ skills',
+          placeholder: replyPlaceholder,
           readOnly: controls.sending,
           edit: controls.edit,
           moved: controls.moved,

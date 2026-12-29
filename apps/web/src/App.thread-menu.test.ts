@@ -11,7 +11,6 @@ import { Locator } from 'effect/ui/testing'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import {
@@ -65,7 +64,6 @@ test('puts a pending pin first for both the list and the keyboard, then restores
     .resolve(RememberThread, undefined)
     .loaded('thread', { ...detail, ...other })
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .fail(PinThread, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(Locator.inside(Locator.attr('aria-posinset', '2'), otherRow))
@@ -104,7 +102,6 @@ test('drops an unread mark on reopen even if its command succeeds later', () => 
     .resolve(RememberThread, undefined)
     .loaded('thread', { ...detail, ...other })
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .resolve(MarkThreadUnread, Component.noop)
     .expect(otherRow)

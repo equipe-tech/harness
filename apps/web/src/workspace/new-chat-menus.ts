@@ -1,3 +1,4 @@
+import { groupLook } from '@harness/contracts/coordination'
 import type {
   Checkout,
   NewChat as NewChatData,
@@ -15,6 +16,7 @@ import { projectSourceDialog } from '../projects/components/ProjectSourceDialog.
 import { folderMeta } from '../projects/folder-meta.ts'
 import { sourcesMenu } from '../projects/project-sources.ts'
 import { contextLabel } from './components/ComposerContext.ts'
+import { groupMark } from './components/GroupMark.ts'
 import { modelMenu } from './model-menu.ts'
 import type { ChosenModel } from './model-settings.ts'
 import { branchLabel } from './new-chat-branch-label.ts'
@@ -78,7 +80,7 @@ export const projectMenu = (
     return h.span
       .class('selector')
       .attr('title', `${label} (${model.project}) · ${group.id}`)
-      .children(...contextLabel(h, group.icon ?? 'folder', label))
+      .children(groupMark(h, groupLook(group)), h.span.class('truncate').children(label))
   }
 
   const items = pathMode

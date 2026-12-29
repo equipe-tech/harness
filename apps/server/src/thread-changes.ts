@@ -2,6 +2,8 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { Clock, Duration, Effect, Latch, Stream } from 'effect'
 import type { Scope } from 'effect'
 
+import { makeStartupProgress } from './startup-progress.ts'
+
 type ThreadChange = 'Durable' | 'Text' | 'Read' | 'Interactive' | 'Branch' | 'RunEnded' | 'Released'
 
 type Change = ThreadChange | 'Resume' | 'Recheck'
@@ -150,10 +152,14 @@ export const makeThreadChanges = (
   const workspaceWatchers = new Map<Inbox, (id: ThreadId, change: ThreadChange) => boolean>()
   let archiveRevision = initialArchiveRevision
 
-  const publish = (id: ThreadId, change: ThreadChange) => {
+  const wakeThread = (id: ThreadId, change: ThreadChange) => {
     for (const inbox of watchers.get(id) ?? []) {
       inbox.wake(change)
     }
+  }
+
+  const publish = (id: ThreadId, change: ThreadChange) => {
+    wakeThread(id, change)
 
     if (change !== 'Text' && change !== 'Branch') {
       for (const [inbox, accepts] of workspaceWatchers) {
@@ -172,6 +178,7 @@ export const makeThreadChanges = (
 
   return {
     publish,
+    startup: makeStartupProgress((id) => wakeThread(id, 'Interactive')),
     archiveRevision: () => archiveRevision,
     publishArchive: (id: ThreadId) => {
       archiveRevision++

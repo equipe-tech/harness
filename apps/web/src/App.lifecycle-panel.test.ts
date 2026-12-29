@@ -5,7 +5,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
-import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
@@ -52,7 +52,7 @@ test('makes selection and group editing reachable without an inert Undo after a 
     .type(HtmlLocator.label('Group name'), 'Ship')
     .expect(panelButton('Undo'))
     .toBeAbsent()
-    .click(panelButton('Cancel'))
+    .childEmit(Dialog, 'group-dialog', DialogEvents.RequestedClose({ reason: 'close-press' }))
     .click(panelButton('Clear selection'))
     .expect(panelButton('Clear selection'))
     .toBeAbsent()

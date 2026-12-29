@@ -24,12 +24,21 @@ const settings = (kind: 'side' | 'tabs' | 'list') => {
     ['Code font', 'Geist Mono'],
     ['Default model', '6.2 Sol'],
     ['Workers at once', '4'],
+    ...(kind === 'list'
+      ? [
+          ['Claude account', 'Personal'],
+          ['Codex account', 'Work'],
+          ['Merge method', 'Squash'],
+          ['Archive after', '30 days'],
+          ['Storage used', '1.2 GB'],
+        ]
+      : []),
   ]
     .map(([name, value]) => `<div>${name}<em>${value}</em></div>`)
     .join('')
 
   return page(
-    `<style>body{padding:0}.app{display:grid;height:460px;border-radius:12px;overflow:hidden;background:var(--surface-sheet);font-size:15px}.side{grid-template-columns:200px 1fr}.tabs{grid-template-rows:auto 1fr}nav{display:flex;flex-direction:column;gap:4px;padding:24px 14px;background:var(--surface-frame)}.tabs nav{flex-direction:row;padding:20px 40px 0;background:none}nav span{padding:8px 14px;border-radius:10px;color:var(--ink-text-muted)}nav span:first-child{background:var(--state-selected);color:var(--ink-text)}main{padding:28px 40px}section{border-radius:16px;background:var(--surface-raised)}section div{display:flex;justify-content:space-between;align-items:center;padding:14px 18px}section div+div{border-top:1px solid var(--edge-default)}em{padding:5px 12px;border-radius:9px;background:var(--control-badge);font-style:normal;font-size:14px}</style><div class="app ${kind}">${kind === 'list' ? '' : `<nav>${nav}</nav>`}<main><section>${rows}</section></main></div>`,
+    `<style>body{padding:0}.app{display:grid;min-height:460px;border-radius:12px;overflow:hidden;background:var(--surface-sheet);font-size:15px}.side{grid-template-columns:200px 1fr}.tabs{grid-template-rows:auto 1fr}nav{display:flex;flex-direction:column;gap:4px;padding:24px 14px;background:var(--surface-frame)}.tabs nav{flex-direction:row;padding:20px 40px 0;background:none}nav span{padding:8px 14px;border-radius:10px;color:var(--ink-text-muted)}nav span:first-child{background:var(--state-selected);color:var(--ink-text)}main{padding:28px 40px}section{border-radius:16px;background:var(--surface-raised)}section div{display:flex;justify-content:space-between;align-items:center;padding:14px 18px}section div+div{border-top:1px solid var(--edge-default)}em{padding:5px 12px;border-radius:9px;background:var(--control-badge);font-style:normal;font-size:14px}</style><div class="app ${kind}">${kind === 'list' ? '' : `<nav>${nav}</nav>`}<main><section>${rows}</section></main></div>`,
     'width="880"',
   )
 }

@@ -6,6 +6,7 @@ import { Html } from 'effect/ui/html'
 import { icon } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
+import { groupMark } from './GroupMark.ts'
 import { mentionChip, mentionChipClass } from './MentionChip.ts'
 import { linkTarget, threadAnchor, ThreadTargets } from './ThreadLink.ts'
 import type { PickThread } from './ThreadLink.ts'
@@ -36,7 +37,7 @@ const GroupMention = Html.component({
 }).make({
   init: () => ({}),
   update: {},
-  parts: ({ props, reads: { targets } }) => ({ glyph: targets?.groups[props.id] }),
+  parts: ({ props, reads: { targets } }) => ({ look: targets?.groups[props.id] ?? null }),
 })
 
 export const threadMention = <M>(
@@ -68,5 +69,5 @@ export const groupMention = <M>(h: Html.H<M>, key: string, id: string, label: st
   GroupMention(h, {
     key,
     props: { id },
-    view: ({ glyph }) => mentionChip(h, 'conversation', icon(h, glyph ?? 'folder'), label),
+    view: ({ look }) => mentionChip(h, 'conversation', groupMark(h, look), label),
   })

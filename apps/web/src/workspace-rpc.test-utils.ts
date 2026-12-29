@@ -30,6 +30,8 @@ type BackgroundStreams = {
 
 export const live = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
 
+export const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+
 export const interruptibleWatch = <A>(queue: Queue.Dequeue<A | null>) =>
   Stream.fromQueue(queue).pipe(
     Stream.mapEffect((value) =>
