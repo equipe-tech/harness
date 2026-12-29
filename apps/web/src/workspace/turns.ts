@@ -105,19 +105,14 @@ const promptPreview = (prompt: TimelineEntry) => {
     : undefined
 }
 
-const exchangePrompt = (prompt: TimelineEntry) =>
-  isMessage(prompt) && prompt.origin
-    ? preview(`${prompt.origin.kind}: ${prompt.text}`)
-    : promptPreview(prompt)
-
 export const latestExchange = (timeline: Timeline) => {
-  const accepted = timeline.filter((entry) => !(isMessage(entry) && entry.queued))
-  const turn = turnsOf(accepted).turns.at(-1) ?? accepted
-  const prompt = turn.findLast(isUserMessage) ?? turn[0]
-  const reply = turn.findLast(isFinalAnswer) ?? turn.findLast(isAssistantMessage)
+  const asked = timeline.findLastIndex(isUserMessage)
+  const prompt = timeline[asked]
+  const since = timeline.slice(asked + 1)
+  const reply = since.findLast(isFinalAnswer) ?? since.findLast(isAssistantMessage)
 
   return {
-    prompt: (prompt && exchangePrompt(prompt)) || null,
+    prompt: (prompt && promptPreview(prompt)) || null,
     reply: reply?.text ?? null,
   }
 }
