@@ -19,6 +19,7 @@ import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
@@ -156,10 +157,12 @@ export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
   projects: {
     query: GetNewChat,
-    args: ({ model, queries: { workspace } }: Selection) =>
-      hasNoThreads(workspace) || (model.palette !== null && connectedWorkspace(workspace))
-        ? {}
-        : undefined,
+    args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
+  },
+  savedProjects: {
+    query: ListProjects,
+    args: ({ model, queries }: Selection) =>
+      model.palette !== null && connectedWorkspace(queries.workspace) ? {} : undefined,
   },
   thread: {
     query: GetThread,

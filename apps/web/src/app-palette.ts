@@ -1,4 +1,8 @@
-import type { NewChat, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ProjectSummary,
+  ThreadSummary,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { HtmlCommand } from 'effect/ui/html'
@@ -28,7 +32,9 @@ type Message = typeof AppMessage.Type
 type Entry = PaletteEntry<Message>
 
 type PaletteScope = AppScope & {
-  readonly queries: { readonly projects: AsyncResult.AsyncResult<NewChat, WorkspaceError> }
+  readonly queries: {
+    readonly savedProjects: AsyncResult.AsyncResult<ReadonlyArray<ProjectSummary>, WorkspaceError>
+  }
 }
 
 const recentCount = 6
@@ -67,13 +73,13 @@ const inOpeningOrder = (
   )
 }
 
-const projectEntries = ({ queries: { workspace, projects } }: PaletteScope) => {
+const projectEntries = ({ queries: { workspace, savedProjects } }: PaletteScope) => {
   if (!AsyncResult.isSuccess(workspace) || workspace.value.preview) {
     return []
   }
 
-  const names = AsyncResult.isSuccess(projects)
-    ? projects.value.projects.map(({ path, name }) => [path, name] as const)
+  const names = AsyncResult.isSuccess(savedProjects)
+    ? savedProjects.value.map(({ path, name }) => [path, name] as const)
     : new Map(workspace.value.threads.map((row) => [row.project, row.projectName] as const))
 
   return Array.from(names, ([project, title]): Entry => ({

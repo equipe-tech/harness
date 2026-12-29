@@ -39,6 +39,7 @@ const requests = workspaceRequests(
   'GetThreadDeletion',
   'GetThreadLocation',
   'GetThreadRules',
+  'ListProjects',
   'ListSkills',
   'MarkThreadRead',
 )
@@ -50,7 +51,7 @@ const http = workspaceHttp(requests).pipe(
         Effect.succeed({
           quotas: {},
           host: 'studio',
-          projects: [{ path: '/work/empty', name: 'empty-project' }],
+          projects: [],
           models: [
             {
               id: 'gpt-6.2-sol',
@@ -71,6 +72,8 @@ const http = workspaceHttp(requests).pipe(
       GetThreadLocation: () => Effect.succeed({ path: '/work/harness', branch: 'main' }),
       GetThreadRules: () =>
         Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
+      ListProjects: () =>
+        Effect.succeed([{ path: '/work/empty', name: 'empty-project', shown: '~/empty' }]),
       ListSkills: () => Effect.succeed([]),
       MarkThreadRead: () => Effect.void,
     }),

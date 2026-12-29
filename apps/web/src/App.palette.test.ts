@@ -67,7 +67,7 @@ const opened = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
     .fireDocument('keydown', shortcut)
     .mounted(FocusPalette)
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'main' })
-    .keepPending('projects')
+    .keepPending('savedProjects')
 }
 
 const titles = (view: ReturnType<typeof opened>) =>
@@ -103,7 +103,7 @@ const story = (extra: Partial<ThreadDetail & ThreadSummary> = {}) => {
     .loaded('thread', threadDetail(thread))
     .send(AppMessage.ToggledPalette())
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'main' })
-    .keepPending('projects')
+    .keepPending('savedProjects')
 }
 
 test('Enter runs the row for the text just typed when the key was pressed on older results', () => {
@@ -273,7 +273,7 @@ test('Stop run stops the side chat that has the focus and leaves its parent runn
     .loaded('sideChat', { ...threadDetail(side), runId: RunId.make('side-run') })
     .send(AppMessage.ToggledPalette())
     .keepPending(GetThreadLocation)
-    .keepPending('projects')
+    .keepPending('savedProjects')
     .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
     .send(pressedEnter)
     .resolve(HtmlCommand.WaitForPaint, undefined)
@@ -299,7 +299,7 @@ test('ignores the branch lookup of an earlier opening on the same thread', () =>
     .loaded('thread', threadDetail(open))
     .send(AppMessage.ToggledPalette())
     .keepPending(GetThreadLocation)
-    .keepPending('projects')
+    .keepPending('savedProjects')
     .send(AppMessage.ToggledPalette())
     .send(AppMessage.ToggledPalette())
     .resolve(GetThreadLocation, { path: '/work/harness', branch: 'old' })

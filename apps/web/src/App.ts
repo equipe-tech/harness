@@ -81,6 +81,7 @@ import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
@@ -420,6 +421,7 @@ export const App = AppNoDeps.pipe(
       RestartTerminal.layer,
       GetInboxPreviews.layer,
       GetNewChat.layer,
+      ListProjects.layer,
       GetPullRequestDetail.layer,
       GetCheckoutFiles.layer,
       GetDiffFiles.layer,
