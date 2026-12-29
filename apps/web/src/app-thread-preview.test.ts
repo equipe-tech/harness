@@ -58,3 +58,15 @@ test('opens no second speculative read while an archive command prepares the nex
   expect(previewed(other.id, archiving)).toBe('Other thread')
   expect(previewed(last.id, archiving)).toBeUndefined()
 })
+
+test('names the hovered thread by a rename that the server has not confirmed', () => {
+  const rename = {
+    id: other.id,
+    sequence: 1,
+    edit: { _tag: 'Rename', previous: other.title, title: 'Renamed thread' },
+    sending: true,
+    overlay: true,
+  } as const
+
+  expect(previewed(other.id, { threadChanges: [rename] })).toBe('Renamed thread')
+})

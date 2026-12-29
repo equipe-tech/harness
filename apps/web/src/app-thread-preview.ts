@@ -51,8 +51,12 @@ export const previewTarget = (queries: Queries, state: AppModel): ThreadPreviewT
     return null
   }
 
-  const { threads } = liveSidebar(workspace.value, thread, state.selected, state.threadChanges)
-  const row = threads.find((entry) => entry.id === id)
+  const hovered = {
+    ...workspace.value,
+    threads: workspace.value.threads.filter((entry) => entry.id === id),
+  }
+
+  const [row] = liveSidebar(hovered, thread, state.selected, state.threadChanges).threads
 
   return row === undefined
     ? null
