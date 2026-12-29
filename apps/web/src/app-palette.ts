@@ -59,18 +59,13 @@ const listedThreads = ({ model, props, queries: { workspace, thread } }: AppScop
   return { live, setAside: [...completed, ...snoozed] }
 }
 
-const lastActiveFirst = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.toSorted((left, right) => (right.lastActivityAt ?? 0) - (left.lastActivityAt ?? 0))
-
 const inOpeningOrder = (
   threads: ReadonlyArray<ThreadSummary>,
-  { recent }: Pick<CommandPalette, 'recent'>,
+  { activity }: Pick<CommandPalette, 'activity'>,
 ) => {
-  const places = new Map(recent.map((id, index) => [id, index]))
+  const activeAt = ({ id, lastActivityAt }: ThreadSummary) => activity[id] ?? lastActivityAt ?? 0
 
-  return threads.toSorted(
-    (left, right) => (places.get(left.id) ?? -1) - (places.get(right.id) ?? -1),
-  )
+  return threads.toSorted((left, right) => activeAt(right) - activeAt(left))
 }
 
 const projectEntries = ({ queries: { workspace, savedProjects } }: PaletteScope) => {
@@ -165,7 +160,9 @@ const openPalette = ($: Update) => {
       query: '',
       active: null,
       reveal: 0,
-      recent: lastActiveFirst([...live, ...setAside]).map(({ id }) => id),
+      activity: Object.fromEntries(
+        [...live, ...setAside].map(({ id, lastActivityAt }) => [id, lastActivityAt ?? 0]),
+      ),
       opening,
       location: null,
     },

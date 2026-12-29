@@ -310,3 +310,14 @@ test('ignores the branch lookup of an earlier opening on the same thread', () =>
 
   expect(reopened.model.palette?.location?.place.branch).toBe('new')
 })
+
+test('a thread that joins the list while the palette is open takes its place by activity', () => {
+  const back = row('back', 'Restore the archive', { lastActivityAt: 20 })
+  const view = opened().loaded('workspace', { threads: [open, ...others, back], preview: false })
+
+  expect(titles(view).slice(0, 3)).toEqual([
+    'Audit the ação log',
+    'Restore the archive',
+    'Release notes',
+  ])
+})

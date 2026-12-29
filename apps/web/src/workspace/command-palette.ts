@@ -11,7 +11,7 @@ export const CommandPalette = Schema.Struct({
   query: Schema.String,
   active: Schema.NullOr(Schema.String),
   reveal: Schema.Natural,
-  recent: Schema.Array(ThreadId),
+  activity: Schema.Record(Schema.String, Schema.Number),
   opening: Schema.Natural,
   location: Schema.NullOr(Schema.Struct({ id: ThreadId, place: ThreadLocation })),
 })
