@@ -104,15 +104,22 @@ const currentStep = ({ checkout, progress }: Props) => {
 
 const stepRows = (h: H, props: Props, now: number | null) => {
   const { checkout, progress, failed } = props
-  const steps = startupSteps(checkout)
+  const planned = startupSteps(checkout)
   const current = currentStep(props)
-  const named = steps.includes('Fetch') ? 'Fetch' : 'Checkout'
+  const ran = new Set(progress?.steps.map(({ step }) => step))
   const branch = branchName(checkout)
 
-  return steps.slice(0, failed ? current + 1 : undefined).map((step, index) => {
-    const elapsed = progress === null ? undefined : stepTime(progress, step, now)
+  const shown = planned
+    .slice(0, failed ? current + 1 : undefined)
+    .filter((step, index) => index >= current || ran.has(step))
 
-    return stepRow(h, stepState(index, current, failed), stepLabel(step, checkout), {
+  const named = shown.includes('Fetch') ? 'Fetch' : 'Checkout'
+
+  return shown.map((step) => {
+    const elapsed = progress === null ? undefined : stepTime(progress, step, now)
+    const state = stepState(planned.indexOf(step), current, failed)
+
+    return stepRow(h, state, stepLabel(step, checkout), {
       ...(step === named && branch !== undefined && { detail: branch }),
       ...(elapsed !== undefined && { elapsed }),
     }).key(step)

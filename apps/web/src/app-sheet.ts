@@ -35,6 +35,7 @@ import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
+import { openedInput, sendingInput, startupBranch } from './workspace/starting-chat.ts'
 import { acceptsImages, blankDraft, pendingMessage } from './workspace/thread-draft.ts'
 import { isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { hasMultipleTurns, turnPreviews } from './workspace/turns.ts'
@@ -237,9 +238,11 @@ export const chatView = (
   }
 
   if (data.starting) {
+    const branch = startupBranch(data, state.starting)
+
     return [
       threadStartup(h, data, state.startupRetries, pending, isLive(workspace, thread)),
-      disabledComposer(h, data),
+      disabledComposer(h, { ...data, ...(branch !== undefined && { branch }) }),
     ]
   }
 
@@ -303,7 +306,10 @@ const homeSheet = (
 ) => {
   const { background } = state.preferences
   const image = state.backgroundImage
-  const home = h.main.class('sheet sheet-home')
+
+  const home = h.main
+    .class('sheet sheet-home')
+    .attr('data-sent', sendingInput(state.starting, state.creating))
 
   return (
     image === null ? home : home.attr('data-backdrop', '').onMount(paintBackdrop(background, image))
@@ -355,10 +361,13 @@ export const usesGlass = ({ preferences, systemDark }: AppModel) =>
 
 const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.backgroundImage)
 
-const parentSheet = (h: H, { workerPanel }: AppModel) =>
-  workerPanel.composer === 'Side'
-    ? h.main.class('sheet').on('focusin', parentFocused).on('pointerdown', parentFocused)
-    : h.main.class('sheet')
+const parentSheet = (h: H, { workerPanel, starting, selected }: AppModel) => {
+  const main = h.main.class('sheet').attr('data-sent', openedInput(starting, selected))
+
+  return workerPanel.composer === 'Side'
+    ? main.on('focusin', parentFocused).on('pointerdown', parentFocused)
+    : main
+}
 
 export const chatDrop = (
   { draggingFiles }: AppModel,

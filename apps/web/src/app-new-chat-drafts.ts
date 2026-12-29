@@ -104,7 +104,7 @@ const submittedGroupChat = AppDef.update('SubmittedChat', ($, { inputId, request
     starting: starting ?? null,
     groupDrafts: { ...groupDrafts, [key]: { draft: null, revision, save: 'Saving', error: null } },
   }).run(
-    ...(starting ? [GlideComposer.make({})] : []),
+    ...(starting ? [GlideComposer.make({ input: inputId })] : []),
     writeNewChat(draft, revision, key),
     CreateThread.make(request).pipe(
       Command.match({
@@ -135,7 +135,7 @@ const submittedChat = AppDef.update('SubmittedChat', ($, event) => {
       newChatRevision: revision,
       newChatSave: newChatDraft ? 'Saving' : 'Saved',
     }).run(
-      ...(starting ? [GlideComposer.make({})] : []),
+      ...(starting ? [GlideComposer.make({ input: inputId })] : []),
       ...(newChatDraft ? [writeNewChat(null, revision)] : []),
     )
   }

@@ -294,7 +294,13 @@ test('a group draft stays bound to its project and submits the group ID, not the
       NewChatEvents.Submitted({
         inputId,
         request,
-        starting: { request, projectName: 'atlas', provider: 'Codex', host: 'fixture' },
+        starting: {
+          request,
+          projectName: 'atlas',
+          provider: 'Codex',
+          host: 'fixture',
+          branch: 'feature/login',
+        },
       }),
     )
 })

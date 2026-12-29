@@ -3,8 +3,10 @@ import { expect, test } from 'bun:test'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Combobox, ComboboxEvents } from 'effect/ui/kit'
+import { Locator } from 'effect/ui/testing'
 
 import { emptyMessage } from '../message-draft.ts'
+import { blankNewChatDraft } from '../new-chat-draft.ts'
 import { ChipEditor } from './ChipEditor.ts'
 import { InsetTimeline } from './InsetTimeline.ts'
 import {
@@ -106,6 +108,33 @@ test('only an explicit branch chooser pick overrides automatic naming', () => {
     _tag: 'NewWorktree',
     base: 'main',
   })
+})
+
+test('a pending send keeps its message and branch when the project list fails to refresh', () => {
+  const branch = 'feature/login'
+
+  const view = HtmlScene.start(NewChatNoDeps, {
+    ...newChatProps,
+    draft: {
+      ...blankNewChatDraft,
+      project: '/fixture',
+      message: { text: 'Hello', mentions: [] },
+      newWorktree: false,
+    },
+  })
+    .loaded('newChat', fixtureChoices)
+    .loaded('checkout', { ...fixtureCheckout, current: branch, branches: [branch] })
+    .mounted(ChipEditor, { _tag: 'Moved', caret: null })
+    .keydown(draft, 'Enter')
+    .expectExact(CreateThread)
+
+  acknowledge(view, 'Submitted')
+    .mounted(InsetTimeline)
+    .loadFailed('newChat', new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(HtmlLocator.role('status', { name: 'Pending user message' }))
+    .toHaveText('Hello')
+    .expect(Locator.text(branch))
+    .toExist()
 })
 
 test('branch search offers no naming action outside new worktree mode', () => {

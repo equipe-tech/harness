@@ -1,3 +1,4 @@
+import { InputId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
 import { Command, Component } from 'effect/ui'
 
@@ -118,20 +119,31 @@ const fadeGreeting = (greeting: Element) => {
 
   document.body.append(ghost)
 
-  ghost
-    .animate([{}, { opacity: 0, transform: 'translateY(-8px)' }], {
-      duration: 100,
-      easing: 'ease-out',
-      fill: 'forwards',
-    })
-    .addEventListener('finish', () => ghost.remove())
+  const fade = ghost.animate([{}, { opacity: 0, transform: 'translateY(-8px)' }], {
+    duration: 100,
+    easing: 'ease-out',
+    fill: 'forwards',
+  })
+
+  const clear = () => {
+    fade.cancel()
+
+    ghost.remove()
+  }
+
+  fade.addEventListener('finish', clear)
+
+  return clear
 }
 
-const startGlide = (from: Departure) => {
+const startGlide = (from: Departure, input: InputId) => {
   const playing = new Map<Motion, { readonly element: Element; readonly animation: Animation }>()
 
-  const play = (motion: Motion) => {
-    const element = document.querySelector(motion.selector)
+  const clearGreeting = from.greeting === null ? undefined : fadeGreeting(from.greeting)
+  let shown = false
+
+  const play = (sheet: Element, motion: Motion) => {
+    const element = sheet.querySelector(motion.selector)
     const current = playing.get(motion)
 
     if (element === null || element === current?.element) {
@@ -147,48 +159,68 @@ const startGlide = (from: Departure) => {
 
     if (current !== undefined) {
       animation.currentTime = current.animation.currentTime
+
+      current.animation.cancel()
     }
 
     playing.set(motion, { element, animation })
   }
 
-  if (from.greeting !== null) {
-    fadeGreeting(from.greeting)
-  }
+  const swaps = new MutationObserver(() => {
+    const sheet = document.querySelector(`.sheet[data-sent="${CSS.escape(input)}"]`)
 
-  const swaps = new MutationObserver(() => motions.forEach(play))
-  const interrupted = new AbortController()
-  const { signal } = interrupted
+    if (sheet !== null) {
+      shown = true
+
+      motions.forEach((motion) => play(sheet, motion))
+    } else if (shown) {
+      stop()
+    }
+  })
 
   const stop = () => {
     swaps.disconnect()
 
-    interrupted.abort()
+    clearGreeting?.()
+
+    for (const { animation } of playing.values()) {
+      animation.cancel()
+    }
   }
 
-  swaps.observe(document.body, { childList: true, subtree: true })
+  swaps.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-sent'],
+  })
 
-  for (const event of ['pointerdown', 'keydown']) {
-    window.addEventListener(event, stop, { capture: true, signal })
+  return {
+    stop,
+    ended: () =>
+      Promise.allSettled(Array.from(playing.values(), ({ animation }) => animation.finished)),
   }
-
-  return stop
 }
 
-export const GlideComposer = Command.make('GlideComposer', {}, () =>
-  Effect.gen(function* () {
-    const still = typeof document === 'undefined' || reducedMotion(document.documentElement)
-    const from = still ? undefined : departure()
+export const GlideComposer = Command.make(
+  'GlideComposer',
+  { args: { input: InputId } },
+  ({ input }) =>
+    Effect.gen(function* () {
+      const still = typeof document === 'undefined' || reducedMotion(document.documentElement)
+      const from = still ? undefined : departure()
 
-    if (from !== undefined) {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => startGlide(from)),
-        (stop) => Effect.sync(stop),
-      )
+      if (from !== undefined) {
+        const { ended } = yield* Effect.acquireRelease(
+          Effect.sync(() => startGlide(from, input)),
+          ({ stop }) => Effect.sync(stop),
+        )
 
-      yield* Effect.sleep(glideTime)
-    }
+        yield* Effect.sleep(glideTime)
 
-    return Component.noop
-  }).pipe(Effect.scoped),
+        yield* Effect.promise(ended)
+      }
+
+      return Component.noop
+    }).pipe(Effect.scoped),
 )

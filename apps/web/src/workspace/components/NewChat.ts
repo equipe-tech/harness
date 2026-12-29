@@ -176,7 +176,8 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
-  const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
+  const available = currentCheckout(loaded, project)
+  const checkout = requestedCheckout(available, $.model)
 
   const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
 
@@ -193,9 +194,15 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 
   const { inputId } = input
-  const starting = startingChat(data.value, projectsOf(data.value, $.model), input)
+  const starting = startingChat(data.value, projectsOf(data.value, $.model), input, available)
 
-  const pending = $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
+  const pending = $.evolve({
+    submitted: input,
+    starting,
+    sending: true,
+    error: null,
+    uploadErrors: [],
+  })
 
   if (input.group !== undefined) {
     return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
@@ -400,17 +407,13 @@ export const NewChatNoDeps = NewChatDef.make({
   view: (h, model) => {
     const { newChat } = h.queries
 
-    if (model.sending && model.submitted && AsyncResult.isSuccess(newChat)) {
-      const { submitted, images } = model
-      const { text } = submittedMessage(submitted, images)
-      const projects = projectsOf(newChat.value, model)
+    if (model.sending && model.starting !== null) {
+      const { starting, images } = model
+      const { text } = submittedMessage(starting.request, images)
 
       return h.div
         .class('new-chat-sheet')
-        .children(
-          h.slots.header,
-          startingChatView(h, text, startingChat(newChat.value, projects, submitted)),
-        )
+        .children(h.slots.header, startingChatView(h, text, starting))
     }
 
     if (!AsyncResult.isSuccess(newChat)) {

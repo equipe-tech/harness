@@ -9,7 +9,9 @@ const openPage = serveBrowserFixture(
   },
 )
 
-const editable = `document.querySelector('.message-field:not([aria-disabled])')`
+const editable = `document.querySelector('.new-chat message-field')`
+const row = `[...document.querySelectorAll('.sidebar button')].find(({ textContent }) => textContent.includes('Import customers'))`
+const newChat = `[...document.querySelectorAll('button')].find(({ textContent }) => textContent.startsWith('New chat'))`
 
 const layout = `(() => {
   const box = (name) => document.querySelector('.sheet ' + name).getBoundingClientRect()
@@ -35,6 +37,10 @@ const written = async (width: number, reducedMotion: 'reduce' | 'no-preference')
 
     await until(condition)
   }
+
+  await until(`${newChat} !== undefined && ${row} !== undefined`)
+
+  await page.evaluate(`${newChat}.click()`)
 
   await until(`${editable} !== null`)
 
@@ -89,6 +95,40 @@ test('a send glides the composer from the center to its dock across the opening 
   expect(gliding).toBeGreaterThan(typed)
 
   expect(docked).toBeGreaterThan(gliding)
+})
+
+test('leaving the sent chat ends the glide without moving the thread that opens', async () => {
+  const { page } = await written(1200, 'no-preference')
+
+  const left = await page.evaluate(`(async () => {
+    const glides = () => document.getAnimations().filter((animation) => animation.constructor === Animation)
+
+    document.querySelector('.composer .send').click()
+    await new Promise(requestAnimationFrame)
+    const sent = glides()
+    sent.forEach((animation) => animation.pause())
+
+    const opened = new Promise((resolve) => {
+      new MutationObserver((_, observer) => {
+        if (document.querySelector('.sheet .message-user') === null) return
+        observer.disconnect()
+        resolve()
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    const other = ${row}
+    other.click()
+    await opened
+    await new Promise(requestAnimationFrame)
+
+    return [
+      sent.length > 0,
+      sent.every(({ playState }) => playState === 'idle'),
+      glides().length,
+      document.querySelectorAll('.new-chat-greeting').length,
+    ]
+  })()`)
+
+  expect(left).toEqual([true, true, 0, 0])
 })
 
 test.each([1200, 500])(

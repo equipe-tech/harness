@@ -24,16 +24,21 @@ const submittedEvent = (
   story: ReturnType<typeof startedChat>,
   inputId: InputId,
   projectName = 'fixture',
-) =>
-  NewChatEvents.Submitted({
+) => {
+  const request = Schema.decodeUnknownSync(Request)(story.pending.at(-1)?.command.args)
+  const { checkout } = request
+
+  return NewChatEvents.Submitted({
     inputId,
     starting: {
-      request: Schema.decodeUnknownSync(Request)(story.pending.at(-1)?.command.args),
+      request,
       projectName,
       provider: 'Codex',
       host: 'fixture',
+      ...(checkout._tag === 'Branch' && { branch: checkout.branch }),
     },
   })
+}
 
 test('opens the created chat after a model pick while the chat is created', () => {
   const id = ThreadId.make('created')

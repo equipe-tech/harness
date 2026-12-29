@@ -48,6 +48,22 @@ const starting = (request: CreateThread): ThreadDetail => ({
   startup: { request, revision: 0, progress: { steps: [{ step: 'Project', startedAt }] } },
 })
 
+const other: ThreadDetail = {
+  ...settings,
+  id: ThreadId.make('other'),
+  title: 'Import customers',
+  project,
+  projectName: 'harness',
+  provider: 'Codex',
+  status: 'Idle',
+  lastActivityAt: startedAt,
+  sequence: 1,
+  runStartedAt: null,
+  timeline: [
+    { _tag: 'Message', sequence: 1, role: 'User', text: 'Import them', sentAt: startedAt },
+  ],
+}
+
 const running = (request: CreateThread): ThreadDetail => {
   const { starting: _starting, startup: _startup, ...thread } = starting(request)
 
@@ -130,7 +146,9 @@ Effect.gen(function* () {
       Layer.mergeAll(
         client,
         workspaceWatches(
-          workspaceProtocol(live({ threads: [], preview: false }), () => Stream.fromQueue(details)),
+          workspaceProtocol(live({ threads: [other], preview: false }), (id) =>
+            id === other.id ? live(other) : Stream.fromQueue(details),
+          ),
           { token: () => undefined, lock: () => undefined },
         ),
         RememberThread.toLayer(() => Effect.void),

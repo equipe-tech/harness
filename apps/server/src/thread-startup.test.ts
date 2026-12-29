@@ -266,7 +266,9 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
       const impact = yield* deletion.impact(id)
 
       expect(impact.worktree).toBeNull()
+      expect(execution.changes.startup.read(id)).toBeDefined()
       expect(yield* deletion.remove(id, impact)).toEqual({ _tag: 'None' })
+      expect(execution.changes.startup.read(id)).toBeUndefined()
       expect((yield* reader.GetThread({ id }).pipe(Effect.flip)).reason).toBe('NotFound')
       expect(provider.requests).toEqual([])
     }),
