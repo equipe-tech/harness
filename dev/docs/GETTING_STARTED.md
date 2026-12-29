@@ -80,7 +80,7 @@ Rebuild after changing the CLI, server, workers or browser client. Use `bun run 
 
 ## Run the server in the background
 
-Click the connection indicator beside **Settings** or go to **Settings > Workspace > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
+Click the connection indicator beside **Settings** or go to **Settings > System > Server** to check the current server, startup at login, active runs, uptime, CPU and memory. Expand **Diagnostics** for the port, heap, event loop lag, disk space and child processes. The first vitals sample takes about 30 seconds. The page refreshes every five seconds while open.
 
 To keep runs active after quitting the desktop app, wait for active runs to finish, then choose **Install service** and confirm in the native dialog. Installing, restarting or uninstalling from the desktop interrupts active runs and reloads the workspace. Uninstalling returns to a desktop-owned server. Keep the installing app in place. The browser, AppImage and servers started in a terminal show CLI instructions instead.
 
@@ -139,7 +139,7 @@ Select New chat to start a thread. Choose the project, branch, and machine below
 
 The browser and the CLI show the same threads. Either one can cancel a run that the other started. The preview never runs an agent.
 
-Under **Settings > Default models**, **Naming** applies to every project:
+Under **Settings > Models**, **Naming** applies to every project:
 
 - **Automatic thread titles** is on by default. Harness shows the first accepted message immediately, then asks for a short title in the message's language. Turning this off keeps the first line as the title. Renaming a thread yourself always takes precedence and never renames its branch.
 - **Naming model** defaults to **Use conversation model**. Choose a model here for automatic thread titles and branch names without changing the model that runs the conversation. Choosing another provider sends naming requests to that provider using one of its connected accounts. If the chosen model is no longer available, select a replacement or return to **Use conversation model**.

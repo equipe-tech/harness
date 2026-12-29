@@ -15,7 +15,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
 import { GetStorage } from '../../queries/GetStorage.ts'
-import { CleanWorktree, SetStoragePolicy, StoragePageNoDeps } from './StoragePage.ts'
+import { CleanWorktree, SetStoragePolicy, WorktreesPageNoDeps } from './WorktreesPage.ts'
 
 const archived: StorageEntry = {
   project: '/work/atlas',
@@ -36,6 +36,8 @@ const initial: StorageReport = {
   events: [],
 }
 
+const defaults = { newWorktree: true, fromRemote: false }
+
 const review = button('Clean up /trees/one')
 const confirm = button('Remove worktree')
 const refresh = button('Refresh storage')
@@ -43,7 +45,7 @@ const retention = HtmlLocator.role('combobox', { name: 'Automatic cleanup' })
 const snapshots = HtmlLocator.role('switch', { name: 'Snapshot changes' })
 
 test('totals sizes per project without offering cleanup for active, orphaned or protected worktrees', () => {
-  HtmlScene.start(StoragePageNoDeps, { live: true })
+  HtmlScene.start(WorktreesPageNoDeps, { live: true, defaults })
     .loaded('report', {
       ...initial,
       entries: [
@@ -82,7 +84,7 @@ const pageFor = (
   save: (policy: StoragePolicy) => Effect.Effect<void, WorkspaceError>,
   cleanup: (target: CleanStorage) => Effect.Effect<void, WorkspaceError>,
 ) =>
-  StoragePageNoDeps.pipe(
+  WorktreesPageNoDeps.pipe(
     Component.provide(
       Layer.mergeAll(
         GetStorage.toLayer(Effect.succeed(() => read)),
@@ -109,13 +111,13 @@ test('reads only on live entry or request and drops a failed refresh instead of 
       () => Effect.die('unexpected cleanup'),
     )
 
-    const play = yield* HtmlPlay.make(page, { live: false })
+    const play = yield* HtmlPlay.make(page, { live: false, defaults })
 
     yield* play.expect(refresh).toBeAbsent()
 
     expect(reads).toBe(0)
 
-    play.root.setProps({ live: true })
+    play.root.setProps({ live: true, defaults })
 
     yield* play.expect(review).toExist()
 
@@ -174,7 +176,7 @@ test('preserves opt-in snapshots across Keep and immediate cleanup and rolls bac
       () => Effect.die('unexpected cleanup'),
     )
 
-    const play = yield* HtmlPlay.make(page, { live: true })
+    const play = yield* HtmlPlay.make(page, { live: true, defaults })
 
     yield* play.expect(snapshots).toHaveAttribute('aria-checked', 'false')
 
@@ -253,7 +255,7 @@ test('binds cleanup to the reviewed revision and reloads the report on both conf
         }),
     )
 
-    const play = yield* HtmlPlay.make(page, { live: true })
+    const play = yield* HtmlPlay.make(page, { live: true, defaults })
 
     yield* play.click(review)
 

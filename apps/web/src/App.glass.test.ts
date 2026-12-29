@@ -92,6 +92,13 @@ test('picking a composer style in Settings restyles the open thread without a re
 
   await page.evaluate(`document.querySelector('.sidebar-footer [aria-label="Settings"]').click()`)
 
+  const chat = `[...document.querySelectorAll('.settings-item')]
+    .find(({ textContent }) => textContent === 'Chat')`
+
+  expect(await waitFor(page, `${chat} !== undefined`)).toBe(true)
+
+  await page.evaluate(`${chat}.click()`)
+
   const option = `[...document.querySelectorAll('[aria-label="Composer style"] [role=radio]')]
     .find(({ textContent }) => textContent === 'Soft')`
 

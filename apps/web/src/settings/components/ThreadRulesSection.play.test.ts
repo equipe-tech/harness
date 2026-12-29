@@ -9,14 +9,16 @@ import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { TestHost } from 'effect/ui/testing'
 
 import { GetThreadRules } from '../../queries/GetThreadRules.ts'
+import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
 import { ThreadRulesSectionNoDeps, UpdateThreadRule } from './ThreadRulesSection.ts'
+import { SetWorkerLimit } from './WorkerLimitRow.ts'
 
 const on: ThreadRules = { inactivityDays: null, merged: false, coordination: true }
 const off: ThreadRules = { ...on, coordination: false }
 const collaboration = HtmlLocator.role('switch', { name: 'Let agents work with other threads' })
 
 const section = (
-  read: Effect.Effect<ThreadRules>,
+  read: Effect.Effect<ThreadRules, WorkspaceError>,
   save: Effect.Effect<ThreadRules, WorkspaceError>,
 ) =>
   ThreadRulesSectionNoDeps.pipe(
@@ -24,6 +26,8 @@ const section = (
       Layer.mergeAll(
         GetThreadRules.toLayer(Effect.succeed(() => read)),
         UpdateThreadRule.toLayer(Effect.succeed(() => save)),
+        GetWorkerLimit.toLayer(Effect.succeed(() => Effect.succeed(16))),
+        SetWorkerLimit.toLayer(Effect.succeed(() => Effect.die('unexpected limit'))),
       ),
     ),
   )
@@ -56,6 +60,20 @@ test('shows a pending change at once and takes it back when the save fails', () 
       yield* page.expect(collaboration).toHaveAttribute('aria-checked', 'true')
 
       yield* page.expect(collaboration).toBeDisabled(false)
+    }).pipe(Effect.scoped),
+  ))
+
+test('reports rules that failed to load once and keeps the worker limit', () =>
+  play(
+    Effect.gen(function* () {
+      const failed = Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+      const page = yield* HtmlPlay.make(section(failed, failed), { live: true })
+
+      yield* page.expect(HtmlLocator.role('alert')).toHaveCount(1)
+
+      yield* page
+        .expect(HtmlLocator.role('textbox', { name: 'Parallel workers' }))
+        .toHaveValue('16')
     }).pipe(Effect.scoped),
   ))
 

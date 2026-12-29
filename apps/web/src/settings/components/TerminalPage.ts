@@ -119,7 +119,7 @@ export const TerminalPage = Html.component({
         h.div
           .class('settings-row')
           .children(
-            h.span.class('settings-row-title').children('Cursor'),
+            h.span.class('settings-row-title').attr('id', 'terminal-cursor').children('Cursor'),
             cursors(h, terminal.cursor),
           ),
         switchRow(h, {

@@ -11,16 +11,19 @@ export const SettingSave = UiSchema.TaggedEnum({
 
 type SettingSave = typeof SettingSave.Type
 
-type SaveHeader = {
-  readonly id: string
-  readonly title: string
+type SaveFeedback = {
   readonly subject: string
   readonly save: SettingSave
   readonly live: boolean
   readonly refreshing: boolean
 }
 
-const feedback = ({ save, live, refreshing, subject }: SaveHeader) => {
+type SaveHeader = SaveFeedback & {
+  readonly id: string
+  readonly title: string
+}
+
+const feedback = ({ save, live, refreshing, subject }: SaveFeedback) => {
   if (refreshing && (save._tag === 'Idle' || save._tag === 'Saved')) {
     return `Refreshing ${subject}…`
   }
@@ -42,17 +45,22 @@ const feedback = ({ save, live, refreshing, subject }: SaveHeader) => {
 export const canEditSetting = (live: boolean, save: SettingSave, refreshing: boolean) =>
   live && save._tag !== 'Saving' && !refreshing
 
-export const savedSettingHeader = <M>(h: Html.H<M>, header: SaveHeader) => {
-  const failed = header.save._tag === 'Failed'
+export const settingFeedback = <M>(h: Html.H<M>, saving: SaveFeedback) => {
+  const failed = saving.save._tag === 'Failed'
 
-  return h.div.class('settings-section-header').children(
-    h.h2.class('settings-section-title').attr('id', header.id).children(header.title),
-    h.span
-      .class(failed ? 'settings-row-error' : 'settings-row-detail')
-      .attr('role', failed ? 'alert' : 'status')
-      .children(feedback(header)),
-  )
+  return h.span
+    .class(failed ? 'settings-row-error' : 'settings-row-detail')
+    .attr('role', failed ? 'alert' : 'status')
+    .children(feedback(saving))
 }
+
+export const savedSettingHeader = <M>(h: Html.H<M>, header: SaveHeader) =>
+  h.div
+    .class('settings-section-header')
+    .children(
+      h.h2.class('settings-section-title').attr('id', header.id).children(header.title),
+      settingFeedback(h, header),
+    )
 
 export const unloadedSettings = <M>(h: Html.H<M>, subject: string, failed: boolean) =>
   h.p

@@ -12,6 +12,7 @@ import { icon } from '#components/Icon'
 
 import { GetStorage } from '../../queries/GetStorage.ts'
 import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
+import { CheckoutDefaults } from '../checkout-defaults.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { canClean, sameTarget, storageUsage } from './StorageUsage.ts'
 import { switchRow } from './SwitchRow.ts'
@@ -47,9 +48,15 @@ const Activity = UiSchema.TaggedEnum({
   Failed: { reason: WorkspaceError.fields.reason, path: Schema.NullOr(Schema.String) },
 })
 
-const StoragePageModel = Schema.Struct({ open: Schema.Boolean, activity: Activity })
+const WorktreesPageModel = Schema.Struct({ open: Schema.Boolean, activity: Activity })
 
-const StoragePageMessage = UiSchema.TaggedEnum({
+const WorktreesPageEvents = UiSchema.TaggedEnum({
+  RequestedDefaults: { defaults: CheckoutDefaults },
+})
+
+const WorktreesPageMessage = UiSchema.TaggedEnum({
+  ToggledNewWorktree: { newWorktree: Schema.Boolean },
+  ToggledFromRemote: { fromRemote: Schema.Boolean },
   ClickedRefresh: {},
   ChangedReport: {},
   ChangedMenu: { open: Schema.Boolean },
@@ -66,11 +73,11 @@ const StoragePageMessage = UiSchema.TaggedEnum({
   FailedWrite: { reason: WorkspaceError.fields.reason },
 })
 
-type H = Html.H<typeof StoragePageMessage.Type>
+type H = Html.H<typeof WorktreesPageMessage.Type>
 
 type Report = AsyncResult.AsyncResult<StorageReport, WorkspaceError>
 
-type Model = typeof StoragePageModel.Type
+type Model = typeof WorktreesPageModel.Type
 
 const busy = ({ activity }: Model) => activity._tag === 'Saving' || activity._tag === 'Cleaning'
 
@@ -83,8 +90,8 @@ const eligibleTarget = (report: StorageReport | undefined, target: CleanStorage)
   report?.entries.some((entry) => sameTarget(entry, target) && canClean(entry))
 
 const receipt = Command.match({
-  onSuccess: () => StoragePageMessage.SucceededWrite(),
-  onFailure: ({ reason }: WorkspaceError) => StoragePageMessage.FailedWrite({ reason }),
+  onSuccess: () => WorktreesPageMessage.SucceededWrite(),
+  onFailure: ({ reason }: WorkspaceError) => WorktreesPageMessage.FailedWrite({ reason }),
 })
 
 const Retention = makeSelect({ value: Schema.String })
@@ -102,6 +109,31 @@ const periods = RetentionHours.literals.map((hours) => ({
   value: String(hours),
   label: labels[hours],
 }))
+
+const defaultsSection = (h: H, { newWorktree, fromRemote }: CheckoutDefaults) =>
+  h.section
+    .class('settings-section')
+    .attr('aria-labelledby', 'settings-new-chats')
+    .children(
+      h.h2.class('settings-section-title').attr('id', 'settings-new-chats').children('New chats'),
+      h.div.class('settings-rows').children(
+        switchRow(h, {
+          id: 'default-new-worktree',
+          title: 'New worktree',
+          detail: 'Start new chats in their own worktree and keep your checkout untouched.',
+          checked: newWorktree,
+          toggled: (checked) => WorktreesPageMessage.ToggledNewWorktree({ newWorktree: checked }),
+        }),
+        switchRow(h, {
+          id: 'default-from-remote',
+          title: 'Start from remote',
+          detail:
+            'Create worktrees from the latest remote commits when the base branch has a remote.',
+          checked: fromRemote,
+          toggled: (checked) => WorktreesPageMessage.ToggledFromRemote({ fromRemote: checked }),
+        }),
+      ),
+    )
 
 const policySection = (h: H, model: Model, report: StorageReport, disabled: boolean) => {
   const { hours, snapshotChanges } =
@@ -130,9 +162,9 @@ const policySection = (h: H, model: Model, report: StorageReport, disabled: bool
           disabled,
           value: String(hours),
           items: periods,
-          changedOpen: (open) => StoragePageMessage.ChangedMenu({ open }),
+          changedOpen: (open) => WorktreesPageMessage.ChangedMenu({ open }),
           picked: (value) =>
-            StoragePageMessage.EditedPolicy({
+            WorktreesPageMessage.EditedPolicy({
               change: {
                 hours: RetentionHours.literals.find((item) => String(item) === value) ?? hours,
               },
@@ -146,7 +178,7 @@ const policySection = (h: H, model: Model, report: StorageReport, disabled: bool
           checked: snapshotChanges,
           disabled,
           toggled: (checked) =>
-            StoragePageMessage.EditedPolicy({ change: { snapshotChanges: checked } }),
+            WorktreesPageMessage.EditedPolicy({ change: { snapshotChanges: checked } }),
         }),
       ),
     )
@@ -206,32 +238,41 @@ const content = (h: H, model: Model, report: Report) => {
       cleaning: activity._tag === 'Cleaning' ? activity.path : null,
       error:
         activity._tag === 'Failed' ? { path: activity.path, message: failure(activity) } : null,
-      requested: (target) => StoragePageMessage.RequestedCleanup({ target }),
-      cancelled: StoragePageMessage.CancelledCleanup(),
-      confirmed: (target) => StoragePageMessage.ConfirmedCleanup({ target }),
+      requested: (target) => WorktreesPageMessage.RequestedCleanup({ target }),
+      cancelled: WorktreesPageMessage.CancelledCleanup(),
+      confirmed: (target) => WorktreesPageMessage.ConfirmedCleanup({ target }),
     }),
   ]
 }
 
 const idle = () => ({ open: false, activity: Activity.Idle() })
 
-export const StoragePageNoDeps = Html.component({
-  name: 'StoragePage',
-  props: Schema.Struct({ live: Schema.Boolean }),
-  model: StoragePageModel,
-  message: StoragePageMessage,
+export const WorktreesPageNoDeps = Html.component({
+  name: 'WorktreesPage',
+  props: Schema.Struct({ live: Schema.Boolean, defaults: CheckoutDefaults }),
+  model: WorktreesPageModel,
+  message: WorktreesPageMessage,
+  events: WorktreesPageEvents,
   restore: false,
   queries: {
     report: {
       query: GetStorage,
       args: ({ props }) => (props.live ? {} : undefined),
       restore: false,
-      onChange: () => StoragePageMessage.ChangedReport(),
+      onChange: () => WorktreesPageMessage.ChangedReport(),
     },
   },
 }).make({
   init: idle,
   update: {
+    ToggledNewWorktree: ($, { newWorktree }) =>
+      $.emit(
+        WorktreesPageEvents.RequestedDefaults({ defaults: { ...$.props.defaults, newWorktree } }),
+      ),
+    ToggledFromRemote: ($, { fromRemote }) =>
+      $.emit(
+        WorktreesPageEvents.RequestedDefaults({ defaults: { ...$.props.defaults, fromRemote } }),
+      ),
     ClickedRefresh: ($) =>
       !$.props.live || busy($.model) || $.queries.report.waiting
         ? $.model
@@ -291,12 +332,12 @@ export const StoragePageNoDeps = Html.component({
       }),
   },
   view: (h, model) => {
-    const { live } = h.props
+    const { live, defaults } = h.props
     const { report } = h.queries
 
     return h.div.class('settings-page storage-page').children(
       h.div.class('settings-section-header').children(
-        h.h1.class('settings-title').children('Storage'),
+        h.h1.class('settings-title').children('Worktrees'),
         live &&
           h.button
             .class(buttonClass({ variant: 'ghost', size: 'xs' }))
@@ -306,18 +347,19 @@ export const StoragePageNoDeps = Html.component({
               'aria-busy': `${report.waiting}`,
             })
             .disabled(report.waiting || busy(model))
-            .on('click', StoragePageMessage.ClickedRefresh())
+            .on('click', WorktreesPageMessage.ClickedRefresh())
             .children(icon(h, 'retry'), report.waiting ? 'Refreshing…' : 'Refresh'),
       ),
+      defaultsSection(h, defaults),
       live && writeError(h, model, report),
       live
         ? content(h, model, report)
-        : h.p.class('settings-status').children('Storage requires a live workspace.'),
+        : h.p.class('settings-status').children('Cleanup and disk usage require a live workspace.'),
     )
   },
 })
 
-export const StoragePage = StoragePageNoDeps.pipe(
+export const WorktreesPage = WorktreesPageNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(GetStorage.layer, SetStoragePolicy.layer, CleanWorktree.layer).pipe(
       Layer.provide(WorkspaceClient.layer),
