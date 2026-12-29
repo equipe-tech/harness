@@ -294,6 +294,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
                   questionContext(h, h.props, question, false),
                   questionOptions(h, optionMessages, {
                     thread: h.props.id,
+                    index: model.active,
                     question,
                     draft,
                     sending: model.sending,
