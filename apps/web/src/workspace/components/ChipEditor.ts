@@ -1,3 +1,4 @@
+import { groupLook } from '@harness/contracts/coordination'
 import { Effect, Queue, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -15,12 +16,13 @@ import { Caret } from '../composer-trigger.ts'
 import { attachComposerWrap } from '../composer-wrap.ts'
 import { fileName } from '../file-mentions.ts'
 import { insertedImages, renewedChip, unchippedCount } from '../image-chips.ts'
-import { groupIcon } from '../mention-catalog.ts'
+import { savedGroup } from '../mention-catalog.ts'
 import type { MentionScope } from '../mention-catalog.ts'
 import { ChipTarget, MessageDraft, sameMessage } from '../message-draft.ts'
 import { attachReferenceDrag, droppedReference } from '../reference-drag.ts'
 import { copiedText, pastedEdit } from '../reference-text.ts'
 import type { FieldDrawer } from './ComposerDrawer.ts'
+import { groupMarkElement } from './GroupMark.ts'
 import { mentionChipClass, mentionThumbnailClass, referenceKinds } from './MentionChip.ts'
 
 const ShownMessage = Schema.declare(Schema.is(MessageDraft), {
@@ -61,7 +63,7 @@ const chipFace = (
     }),
     Thread: () => ({ mark: iconElement(document, 'thought'), name: label.slice(1) }),
     Group: ({ group }) => ({
-      mark: iconElement(document, groupIcon(scope, group) ?? 'folder'),
+      mark: groupMarkElement(document, groupLook(savedGroup(scope, group) ?? {})),
       name: label.slice(1),
     }),
     Skill: ({ name }) => ({ mark: iconElement(document, 'package'), name }),

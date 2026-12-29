@@ -1068,16 +1068,30 @@ textarea:focus-visible {
   }
 }
 .project:has(> .thread-group-heading) > ul {
-  position: relative;
   padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
-.project:has(> .thread-group-heading) > ul::before {
+.project:has(> .thread-group-heading) > ul > li {
+  position: relative;
+}
+.project:has(> .thread-group-heading) > ul > li:not(:last-child)::before,
+.project:has(> .thread-group-heading) > ul > .thread-item::after {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: calc(var(--space-2) + var(--control-icon) / 2);
+  inset-inline-start: calc(var(--control-icon) / -2);
   border-inline-start: 1px solid var(--ink-text-faint);
   opacity: 0.4;
   content: '';
+  pointer-events: none;
+}
+.project:has(> .thread-group-heading) > ul > .thread-item:not(:last-child)::before {
+  inset-block-start: calc(var(--space-4) - var(--rounded-sm));
+}
+.project:has(> .thread-group-heading) > ul > .thread-item::after {
+  inset-block-end: auto;
+  width: var(--space-3);
+  height: var(--space-4);
+  border-block-end: 1px solid var(--ink-text-faint);
+  border-end-start-radius: var(--rounded-sm);
 }
 .activity-heading > .thread-status,
 .worker-overview .worker-row > .thread-status {

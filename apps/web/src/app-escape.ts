@@ -8,6 +8,7 @@ import { coversThread } from './workspace/inbox.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
+import { describedGroup } from './workspace/sidebar-groups.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { closingTerminal } from './workspace/terminal-panel.ts'
 import { isRunning, isSideChat } from './workspace/thread-summary.ts'
@@ -50,6 +51,7 @@ const openLayers = (model: AppModel) => [
   editsPullRequest(model),
   model.projectMenu,
   model.groupMenu !== null,
+  describedGroup(model.groupEditor) !== null,
   model.projectSource !== null,
   model.projectOptions !== null,
   model.rail.resize !== null,
