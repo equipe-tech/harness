@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+import { emulateHover, serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./Sidebar.window.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'bulk-threads', 'group-looks', 'lifecycle-views'],
@@ -34,12 +34,7 @@ const slot = `(() => {
 const openGroup = async (hover: boolean) => {
   const page = await openPage({ width: 1000, height: 640, body: '<body data-grouped>' })
 
-  await page.evaluate(`(() => {
-    for (const rule of Array.from(document.styleSheets).flatMap((sheet) => Array.from(sheet.cssRules))) {
-      if (rule.media?.mediaText === '(hover: hover) and (pointer: fine)') rule.media.mediaText = '${hover ? 'all' : 'not all'}'
-      else if (rule.media?.mediaText === '(hover: none)') rule.media.mediaText = '${hover ? 'not all' : 'all'}'
-    }
-  })()`)
+  await emulateHover(page, hover)
 
   const sidebar = "document.getElementById('workspace-sidebar')"
 
