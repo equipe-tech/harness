@@ -49,10 +49,13 @@ const placeOf = (id: ThreadId, { target }: Event): RowPlace => {
   return target.closest('.thread-row') === null ? 'Controls' : 'Row'
 }
 
-const restingPlace = (id: ThreadId): RowPlace =>
-  typeof document !== 'undefined' && rowOf(id)?.querySelector(':scope > :hover:not(.thread-row)')
+const restingPlace = (id: ThreadId): RowPlace => {
+  const row = typeof document === 'undefined' ? null : rowOf(id)
+
+  return row?.matches(':hover') && row.querySelector('.thread-row:hover') === null
     ? 'Controls'
     : 'Row'
+}
 
 export const pointerPlaces = (id: ThreadId) =>
   Stream.sync(() => restingPlace(id)).pipe(
