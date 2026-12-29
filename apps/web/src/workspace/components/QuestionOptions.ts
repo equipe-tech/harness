@@ -8,7 +8,7 @@ import { icon } from '#components/Icon'
 
 import { blankDraft } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { visualPreview } from './VisualPreview.ts'
+import { optionPreview, optionPreviews } from './VisualPreview.ts'
 
 type OptionMessages<M> = {
   readonly picked: (label: string) => M
@@ -79,10 +79,7 @@ const caption = <M>(
     ),
 ]
 
-const optionPreview = <M>(h: Html.H<M>, { thread, question }: OptionList, option: Option) =>
-  option.preview === undefined
-    ? h.div.key('none').class('option-preview option-preview-none').children('No preview')
-    : visualPreview(h, thread, `option-${question.question}-${option.label}`, option.preview)
+const previewScope = ({ question }: Question) => `option-${question}`
 
 const optionButton = <M>(
   h: Html.H<M>,
@@ -128,7 +125,7 @@ const optionTile = <M>(
     .class('question-tile')
     .attr('data-chosen', `${list.draft.choices.includes(option.label)}`)
     .children(
-      optionPreview(h, list, option).attr('inert', ''),
+      optionPreview(h, list.thread, previewScope(list.question), option).attr('inert', ''),
       optionButton(h, messages, list, option, index),
     )
 
@@ -162,15 +159,21 @@ const otherField = <M>(
 }
 
 const splitView = <M>(h: Html.H<M>, messages: OptionMessages<M>, list: OptionList) => {
-  const { question, draft, pointed, docked } = list
-  const shown = shownOption(question, draft, pointed)
+  const { thread, question, draft, pointed, docked } = list
 
   return [
     h.div.class('question-list').children(
       question.options.map((option, index) => optionButton(h, messages, list, option, index)),
       otherField(h, messages, list),
     ),
-    !docked && shown !== undefined && optionPreview(h, list, shown),
+    !docked &&
+      optionPreviews(
+        h,
+        thread,
+        previewScope(question),
+        question,
+        shownOption(question, draft, pointed),
+      ),
   ]
 }
 

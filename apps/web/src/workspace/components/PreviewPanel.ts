@@ -2,7 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Html } from 'effect/ui/html'
 
 import type { DockedPreview, dockedPreview } from '../worker-panel.ts'
-import { visualPreview } from './VisualPreview.ts'
+import { optionPreviews } from './VisualPreview.ts'
 
 export type ShownPreview = NonNullable<ReturnType<typeof dockedPreview>>
 
@@ -26,7 +26,5 @@ export const previewPanel = <M>(
             .children(label),
         ),
       ),
-    option.preview === undefined
-      ? h.p.class('option-preview option-preview-none').children('No preview')
-      : visualPreview(h, thread, `docked-${option.label}`, option.preview),
+    optionPreviews(h, thread, `docked-${question.question}`, question, option),
   )

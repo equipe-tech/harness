@@ -177,3 +177,80 @@ test('draws a page and writes its answer into the question', () =>
 
     expect(answered).toEqual({ drawn: true, written: true })
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('keeps the options in place and the pages loaded while the pointer moves between options', () =>
+  Effect.gen(function* () {
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      workspace: previewWorkspace,
+      folders: previewProjectFolders,
+    })
+
+    const seen = yield* Effect.promise(async () => {
+      const page = await openPage(1280, 1000)
+
+      await page.navigate(new URL('/?thread=case-layouts', url).href)
+
+      const drawn = await waitFor(
+        page,
+        `(() => {
+          const frames = [...document.querySelectorAll('.visual-page-box > iframe')]
+          return frames.length > 0 && frames.every(({ style }) => parseInt(style.height) >= 460)
+        })()`,
+        20_000,
+      )
+
+      const places = () =>
+        page.evaluate<ReadonlyArray<{ x: number; y: number }>>(`new Promise((resolve) => {
+          let last = ''
+          let still = 0
+          const read = () => {
+            const options = [...document.querySelectorAll('.question-list > button')].map((option) => {
+              const { x, y, width, height } = option.getBoundingClientRect()
+              return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) }
+            })
+            const place = JSON.stringify(options)
+            still = place === last ? still + 1 : 0
+            last = place
+            if (still > 30) resolve(options)
+            else requestAnimationFrame(read)
+          }
+          read()
+        })`)
+
+      const before = await places()
+
+      await page.evaluate(`(() => {
+        window.reloads = 0
+        addEventListener('message', ({ data }) => {
+          if (data._tag === 'Opened') window.reloads += 1
+        })
+      })()`)
+
+      const moves = []
+
+      for (const { x, y } of [before[2], before[1], before[2]].filter(
+        (place) => place !== undefined,
+      )) {
+        await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+
+        moves.push(await places())
+      }
+
+      return {
+        drawn,
+        before,
+        moves,
+        shown: await page.evaluate<string>(
+          "document.querySelector('.question-option[data-shown] .question-option-label').textContent",
+        ),
+        reloads: await page.evaluate<number>('window.reloads'),
+      }
+    })
+
+    expect(seen.drawn).toBe(true)
+    expect(seen.before).toHaveLength(3)
+    expect(seen.moves).toEqual([seen.before, seen.before, seen.before])
+    expect(seen.shown).toBe('Single list')
+    expect(seen.reloads).toBe(0)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
