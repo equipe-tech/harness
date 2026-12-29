@@ -1,11 +1,11 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { CreateThread, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
+import { messageTime } from './components/MessageTime.ts'
 
 type Result = AsyncResult.AsyncResult<unknown, WorkspaceError>
 
@@ -16,49 +16,25 @@ export const pendingBubble = <M>(h: Html.H<M>, text: string) =>
     .attrs({ role: 'status', 'aria-label': 'Pending user message' })
     .children(text)
 
-export const preparation = (request: CreateThread | undefined) =>
-  request?.checkout._tag === 'NewWorktree' || request?.checkout._tag === 'BranchWorktree'
-    ? 'Preparing worktree…'
-    : 'Starting chat…'
-
 export const startingConversation = <M, R = never>(
   h: Html.H<M>,
   text: string | undefined,
-  status:
-    | string
-    | {
-        readonly failure: string
-        readonly recovery?: View.Content<M, R> | undefined
-        readonly retry: M | undefined
-        readonly remove: M | undefined
-      },
+  status: View.Content<M, R>,
+  startedAt: number | null = null,
 ) =>
   h.section
     .class('timeline')
     .attrs({ 'aria-label': 'Conversation timeline', tabindex: '0' })
     .children(
-      h.div.class('timeline-content').children(
-        text !== undefined && pendingBubble(h, text),
-        typeof status === 'string'
-          ? h.p.class('workspace-notice').attr('role', 'status').children(status)
-          : (status.recovery ??
-              h.p.class('workspace-notice').attr('role', 'alert').children(status.failure)),
-        typeof status !== 'string' &&
-          status.retry !== undefined &&
-          h.div.children(
-            h.button
-              .class(buttonClass({ variant: 'primary' }))
-              .attr('type', 'button')
-              .on('click', status.retry)
-              .children('Retry'),
-            status.remove !== undefined &&
-              h.button
-                .class(buttonClass({ variant: 'ghost' }))
-                .attr('type', 'button')
-                .on('click', status.remove)
-                .children('Delete thread'),
-          ),
-      ),
+      h.div
+        .class('timeline-content timeline-starting')
+        .children(
+          startedAt === null
+            ? h.div.class('timeline-time').attr('aria-hidden', 'true').children('\u00a0')
+            : messageTime(h, startedAt).class('timeline-time'),
+          text !== undefined && pendingBubble(h, text),
+          status,
+        ),
     )
 
 const threadFailure = (thread: Result) => {
@@ -106,7 +82,14 @@ export const workspaceNotice = <M>(
 
   if (text === undefined) {
     if (pending !== undefined) {
-      return startingConversation(h, pending, 'Opening conversation…')
+      return startingConversation(
+        h,
+        pending,
+        h.p
+          .class('working-line')
+          .attr('role', 'status')
+          .children(h.span.class('working-text').children('Opening conversation…')),
+      )
     }
 
     return loadingSkeleton(h, 'Loading thread')

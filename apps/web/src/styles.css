@@ -1068,16 +1068,30 @@ textarea:focus-visible {
   }
 }
 .project:has(> .thread-group-heading) > ul {
-  position: relative;
   padding-inline-start: calc(var(--control-icon) + var(--space-2));
 }
-.project:has(> .thread-group-heading) > ul::before {
+.project:has(> .thread-group-heading) > ul > li {
+  position: relative;
+}
+.project:has(> .thread-group-heading) > ul > li:not(:last-child)::before,
+.project:has(> .thread-group-heading) > ul > .thread-item::after {
   position: absolute;
   inset-block: 0;
-  inset-inline-start: calc(var(--space-2) + var(--control-icon) / 2);
+  inset-inline-start: calc(var(--control-icon) / -2);
   border-inline-start: 1px solid var(--ink-text-faint);
   opacity: 0.4;
   content: '';
+  pointer-events: none;
+}
+.project:has(> .thread-group-heading) > ul > .thread-item:not(:last-child)::before {
+  inset-block-start: calc(var(--space-4) - var(--rounded-sm));
+}
+.project:has(> .thread-group-heading) > ul > .thread-item::after {
+  inset-block-end: auto;
+  width: var(--space-3);
+  height: var(--space-4);
+  border-block-end: 1px solid var(--ink-text-faint);
+  border-end-start-radius: var(--rounded-sm);
 }
 .activity-heading > .thread-status,
 .worker-overview .worker-row > .thread-status {
@@ -2025,7 +2039,7 @@ textarea:focus-visible {
 .timeline::-webkit-scrollbar {
   display: none;
 }
-:is(.sheet, .side-chat) > .timeline {
+:is(.sheet, .side-chat, .new-chat-sheet) > .timeline {
   --timeline-fade: var(--space-6);
   --timeline-cover: max(0px, var(--composer-cover, 0px) - var(--timeline-fade));
   grid-area: 2 / 1 / 4;
@@ -2034,7 +2048,7 @@ textarea:focus-visible {
   --timeline-fade: var(--timeline-start);
   --timeline-cover: 0px;
 }
-:is(.sheet, .side-chat) > .timeline .timeline-content {
+:is(.sheet, .side-chat, .new-chat-sheet) > .timeline .timeline-content {
   --timeline-end: calc(var(--space-6) + var(--composer-block, 0px));
 }
 .timeline-content,
@@ -3216,16 +3230,85 @@ textarea:focus-visible {
 .timeline-content .workspace-notice {
   padding: 0;
 }
+.timeline-starting > .message-pending {
+  margin-block-end: calc(var(--control-height-xs) + var(--space-0-5));
+}
+:where(:root:not([data-reduced-motion])) .timeline-starting > time {
+  transition: opacity 240ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.thread-setup {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.startup-steps {
+  display: grid;
+  gap: var(--space-1-5);
+}
+.startup-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--ink-text-muted);
+}
+.startup-step > :is(.working-text, .startup-label) {
+  flex: none;
+}
+.startup-step[data-state='Idle'] {
+  color: var(--ink-text-faint);
+}
+.startup-step[data-state='Failed'] > .startup-label {
+  color: var(--status-failed);
+}
+.startup-step > .thread-status[data-status='Done'] {
+  color: var(--ink-text-faint);
+}
+.startup-detail,
+.startup-elapsed {
+  color: var(--ink-text-faint);
+  font-size: var(--type-mini-size);
+}
+.startup-elapsed {
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.startup-failure {
+  display: grid;
+  gap: var(--space-2);
+  padding-inline-start: calc(var(--thread-status-box) + var(--space-2));
+  color: var(--ink-text-muted);
+  overflow-wrap: anywhere;
+}
+.startup-failure > .checkout-recovery {
+  width: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+.startup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
 
 .composer-area {
   padding: 0 var(--space-4) var(--space-6);
 }
-:is(.sheet, .side-chat) > .composer-area {
+:is(.sheet, .side-chat, .new-chat-sheet) > .composer-area {
   z-index: 1;
   grid-area: 3 / 1;
   pointer-events: none;
 }
-:is(.sheet, .side-chat) > .composer-area > * {
+:is(.sheet, .side-chat, .new-chat-sheet) > .composer-area > * {
   pointer-events: auto;
 }
 .composer-pills {
@@ -3568,6 +3651,18 @@ textarea:focus-visible {
 }
 .composer > .composer-context {
   padding-block: var(--space-0-5);
+}
+.composer :is(.composer-row, .composer-context) {
+  transition: opacity 150ms var(--ease-out);
+}
+.composer[aria-disabled='true'] {
+  cursor: not-allowed;
+  :is(.composer-row, .composer-context) {
+    opacity: 0.5;
+  }
+  .message-field {
+    cursor: not-allowed;
+  }
 }
 :is([data-composer-style='squared'], [data-composer-style='soft']) .composer {
   gap: 0;
@@ -4797,10 +4892,7 @@ textarea:focus-visible {
 }
 .passage-action {
   position: absolute;
-  inset-block-start: max(
-    var(--passage-limit) + var(--space-1),
-    var(--passage-top) - var(--control-height-xs) - var(--space-1)
-  );
+  inset-block-start: var(--passage-top);
   inset-inline-start: var(--passage-left);
   z-index: 2;
   display: grid;
@@ -4814,6 +4906,9 @@ textarea:focus-visible {
 .passage-action > button {
   grid-column: 2;
   pointer-events: auto;
+}
+.timeline:active ~ .passage-action > button {
+  pointer-events: none;
 }
 .row-side-chat {
   display: inline-flex;

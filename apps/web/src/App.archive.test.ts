@@ -3,6 +3,7 @@ import { test } from 'bun:test'
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Component } from 'effect/ui'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
@@ -21,6 +22,7 @@ import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDe
 import { ChipTarget, emptyMessage } from './workspace/message-draft.ts'
 import { NewChatEvents } from './workspace/new-chat-definition.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { GlideComposer } from './workspace/send-glide.ts'
 
 const id = ThreadId.make('thread-active')
 const archivedId = ThreadId.make('thread-archived')
@@ -297,6 +299,22 @@ test('replaces a failed archive notice with the rejection of an image pasted int
 test('leaves a thread that another tab deleted and keeps a new thread until the list shows it', () => {
   const other = { ...summary, id: ThreadId.make('thread-other'), title: 'Draft release notes' }
   const fresh = { ...summary, id: ThreadId.make('thread-fresh'), title: 'Start the release' }
+  const inputId = InputId.make('first')
+
+  const starting = {
+    request: {
+      inputId,
+      text: fresh.title,
+      project: fresh.project,
+      checkout: { _tag: 'Current' },
+      model: 'gpt-6.2-sol',
+      thinking: 'medium',
+      speed: 'standard',
+    },
+    projectName: fresh.projectName,
+    provider: fresh.provider,
+    host: 'fixture',
+  } as const
 
   threadScene({ threads: [summary, other], preview: false })(threadDetail(summary))
     .expectMount(blankEditor)
@@ -305,25 +323,24 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(other))
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(heading('Draft release notes'))
     .toExist()
     .loaded('workspace', { threads: [summary], preview: false })
     .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()
     .click(HtmlLocator.role('button', { name: 'New chat' }))
-    .childEmit(NewChat, 'new-chat-0', NewChatEvents.Submitted({ inputId: InputId.make('first') }))
+    .childEmit(NewChat, 'new-chat-0', NewChatEvents.Submitted({ inputId, starting }))
+    .resolve(GlideComposer, Component.noop)
     .childEmit(
       NewChat,
       'new-chat-0',
       NewChatEvents.Created({
         id: fresh.id,
-        pending: { inputId: InputId.make('first'), text: 'Start the release' },
+        pending: { inputId, text: 'Start the release' },
       }),
     )
     .expectExact(RememberThread)
@@ -340,7 +357,6 @@ test('leaves a thread that another tab deleted and keeps a new thread until the 
     .loaded('workspace', { threads: [summary], preview: false })
     .loaded('thread', threadDetail(summary))
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(heading('Fix the composer'))
     .toExist()

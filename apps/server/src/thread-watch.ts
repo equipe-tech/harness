@@ -6,6 +6,7 @@ import type { ThreadDetail, ThreadFrame, WorkspaceError } from '@harness/contrac
 import { BigInt, Effect, Equal, RcMap, Semaphore, Stream } from 'effect'
 
 import type { IdleThreadView } from './idle-threads.ts'
+import { withStartupProgress } from './startup-progress.ts'
 import { pace, watchChanges } from './thread-changes.ts'
 import type { PendingChanges, ThreadChanges } from './thread-changes.ts'
 import { streamingText, unseenTextEvents } from './thread-outputs.ts'
@@ -176,7 +177,11 @@ export const watchThread = (
     const tick = register ? (wake: () => void) => register({ wake, view: () => idle }) : '2 seconds'
 
     return watchChanges(changes.subscribe(id), tick, (inbox, clock) => {
-      const readers = { Immediate: reader.immediate ?? reader, Paced: reader }
+      const readers = {
+        Immediate: withStartupProgress(reader.immediate ?? reader, changes.startup),
+        Paced: withStartupProgress(reader, changes.startup),
+      }
+
       const reads = pace(clock, 250_000_000n)
       const text = pace(clock, 50_000_000n)
       let sent: Sent | undefined

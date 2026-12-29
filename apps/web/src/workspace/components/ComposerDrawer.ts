@@ -1,3 +1,4 @@
+import type { GroupLook } from '@harness/contracts/coordination'
 import type { ProviderName } from '@harness/contracts/provider-account'
 import { Effect, Equal, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -8,6 +9,7 @@ import type { IconName } from '#components/Icon'
 
 import { Trigger } from '../composer-trigger.ts'
 import type { OpenTrigger, TriggerCharacter } from '../composer-trigger.ts'
+import { groupMark } from './GroupMark.ts'
 
 const visibleDrawerLines = 9
 
@@ -26,9 +28,14 @@ const RevealDrawerRow = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 )
 
+type DrawerIcon =
+  | IconName
+  | { readonly provider: ProviderName }
+  | { readonly look: GroupLook | null }
+
 export type DrawerRow<M> = {
   readonly key: string
-  readonly icon?: IconName | { readonly provider: ProviderName }
+  readonly icon?: DrawerIcon
   readonly label: string
   readonly description: string
   readonly aside?: string
@@ -192,6 +199,14 @@ export const fieldDrawer = <M>(h: Html.H<M>, drawer: Drawer<M> | undefined) =>
     pressed: pressedKey(drawer),
   }
 
+const drawerIcon = <M>(h: Html.H<M>, shown: DrawerIcon) => {
+  if (typeof shown === 'string') {
+    return icon(h, shown)
+  }
+
+  return 'look' in shown ? groupMark(h, shown.look) : providerIcon(h, shown.provider)
+}
+
 const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index: number) => {
   const active = index === drawer.active
 
@@ -209,9 +224,7 @@ const drawerRow = <M>(h: Html.H<M>, drawer: Drawer<M>, row: DrawerRow<M>, index:
     .on('pointermove', () => (active ? undefined : drawer.highlighted(index)))
     .on('click', () => drawer.clicked(row.picked))
     .children(
-      typeof row.icon === 'string'
-        ? icon(h, row.icon)
-        : row.icon && providerIcon(h, row.icon.provider),
+      row.icon && drawerIcon(h, row.icon),
       h.span.class('composer-drawer-name').children(row.label),
       h.span.class('truncate muted').children(row.description),
       row.aside !== undefined && h.span.class('composer-drawer-aside').children(row.aside),

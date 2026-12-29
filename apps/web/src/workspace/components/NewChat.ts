@@ -69,14 +69,15 @@ import {
   newChatMentionScope,
   newChatModel,
   pickedChatSettings,
+  projectsOf,
   sendBlocked,
 } from '../new-chat-state.ts'
 import type { NewChatModel } from '../new-chat-state.ts'
 import { newChatSubmission } from '../new-chat-submission.ts'
 import { ProjectsTag } from '../projects-tag.ts'
 import { requireServerSupport, WorkspaceClient } from '../services/WorkspaceClient.ts'
+import { startingChat } from '../starting-chat.ts'
 import { submittedMessage } from '../thread-draft.ts'
-import { preparation, startingConversation } from '../workspace-notice.ts'
 import { chipEditor } from './ChipEditor.ts'
 import {
   composerFrame,
@@ -87,6 +88,7 @@ import {
 } from './Composer.ts'
 import { composerContext } from './ComposerContext.ts'
 import { fieldDrawer, shownRow } from './ComposerDrawer.ts'
+import { startingChatView } from './DisabledComposer.ts'
 import { sidebarTime } from './Sidebar.ts'
 import { UploadImage } from './UploadImage.ts'
 
@@ -174,7 +176,8 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
 
   const project = chosenProject(data.value, $.model, $.props.project)
 
-  const checkout = requestedCheckout(currentCheckout(loaded, project), $.model)
+  const available = currentCheckout(loaded, project)
+  const checkout = requestedCheckout(available, $.model)
 
   const target = groupTarget($.model, project, $.queries.workspace, data.waiting)
 
@@ -191,14 +194,21 @@ const submittedDraft = NewChatDef.update('SubmittedDraft', ($, { newInputId }) =
   )
 
   const { inputId } = input
+  const starting = startingChat(data.value, projectsOf(data.value, $.model), input, available)
 
-  const pending = $.evolve({ submitted: input, sending: true, error: null, uploadErrors: [] })
+  const pending = $.evolve({
+    submitted: input,
+    starting,
+    sending: true,
+    error: null,
+    uploadErrors: [],
+  })
 
   if (input.group !== undefined) {
-    return pending.emit(NewChatEvents.Submitted({ inputId, request: input }))
+    return pending.emit(NewChatEvents.Submitted({ inputId, request: input, starting }))
   }
 
-  return pending.emit(NewChatEvents.Submitted({ inputId })).run(
+  return pending.emit(NewChatEvents.Submitted({ inputId, starting })).run(
     CreateThread.make(input).pipe(
       Command.match({
         onSuccess: (id) => NewChatMessage.SucceededCreate({ id, inputId }),
@@ -395,15 +405,16 @@ export const NewChatNoDeps = NewChatDef.make({
       return next.emit(NewChatEvents.ChangedDraft({ draft }))
     }),
   view: (h, model) => {
-    if (model.sending && model.submitted) {
-      const { text } = submittedMessage(model.submitted, model.images)
+    const { newChat } = h.queries
+
+    if (model.sending && model.starting !== null) {
+      const { starting, images } = model
+      const { text } = submittedMessage(starting.request, images)
 
       return h.div
         .class('new-chat-sheet')
-        .children(h.slots.header, startingConversation(h, text, preparation(model.submitted)))
+        .children(h.slots.header, startingChatView(h, text, starting))
     }
-
-    const { newChat } = h.queries
 
     if (!AsyncResult.isSuccess(newChat)) {
       return h.div.class('new-chat-sheet').children(

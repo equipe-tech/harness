@@ -1,3 +1,4 @@
+import { groupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Array as Arr } from 'effect'
 import type { Html } from 'effect/ui/html'
@@ -17,6 +18,7 @@ import { selectableThread } from '../sidebar-selection.ts'
 import { threadReadRequest } from '../thread-read.ts'
 import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
+import { groupMark } from './GroupMark.ts'
 
 type Section = ReturnType<typeof projectGroups>[number]
 
@@ -158,7 +160,8 @@ const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M
 
 const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
   const { name, project, groupId, members, count, collapsed } = section
-  const glyph = members[0]?.group?.icon
+  const group = members[0]?.group
+  const look = group ? groupLook(group) : null
   const pinned = Arr.countBy(members, (row) => row.pinnedAt !== undefined)
   const pins = pinned === 0 ? '' : `, ${pinned} pinned${collapsed ? '' : ' above'}`
   const label = `${name}, ${counted(count, 'thread')}${pins}`
@@ -176,7 +179,7 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
     .on('click', toggle)
     .children(
       icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
-      glyph && icon(h, glyph),
+      look && groupMark(h, look),
       h.span.class('truncate').children(name),
       groupCount(h, count, pinned),
     )

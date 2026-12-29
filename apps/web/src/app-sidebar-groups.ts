@@ -20,10 +20,13 @@ import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import {
   currentGroup,
+  describedGroup,
+  groupDescription,
   groupLifecycle,
   groupRequest,
   membershipRequest,
 } from './workspace/sidebar-groups.ts'
+import type { DescribedGroup } from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 import { CopyText } from './workspace/thread-organization.ts'
@@ -146,7 +149,7 @@ const chooseGroup = (
     groupEditor:
       action === 'Move'
         ? { mode: 'Move', selection }
-        : { mode: 'Create', selection, name: '', icon: null },
+        : { mode: 'Create', selection, ...groupDescription() },
   })
 }
 
@@ -239,8 +242,7 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
           mode: 'Edit',
           project,
           original,
-          name: original.name,
-          icon: original.icon ?? null,
+          ...groupDescription(original),
         },
       })
     case 'Ungroup':
@@ -310,6 +312,19 @@ const pickedSelection = AppDef.update('PickedSelection', ($, { id, mode }) => {
   return $.evolve({ ...startPanel, selection: pickSelection(threads, $.model.selection, id, mode) })
 })
 
+const describeGroup = (
+  $: Update,
+  change: (
+    editor: DescribedGroup,
+  ) => Partial<Pick<DescribedGroup, 'name' | 'look' | 'category' | 'query'>>,
+) => {
+  const editor = describedGroup($.model.groupEditor)
+
+  return editor && !$.model.groupPending
+    ? $.evolve({ groupEditor: { ...editor, ...change(editor) } })
+    : $.model
+}
+
 export const sidebarGroupUpdates = {
   ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open }) =>
     $.evolve({ groupMenu: (current) => (open ? key : current === key ? null : current) }),
@@ -354,20 +369,25 @@ export const sidebarGroupUpdates = {
       ? submitGroup($, { ...membershipRequest(edit.selection), action: 'add', group })
       : $.model
   }),
-  EditedGroupTitle: AppDef.update('EditedGroupTitle', ($, { name }) => {
-    const edit = $.model.groupEditor
+  EditedGroupTitle: AppDef.update('EditedGroupTitle', ($, { name }) =>
+    describeGroup($, () => ({ name })),
+  ),
+  PickedGroupGlyph: AppDef.update('PickedGroupGlyph', ($, { glyph }) =>
+    describeGroup($, ({ look }) => ({ look: glyph && { ...look, glyph } })),
+  ),
+  PickedGroupColor: AppDef.update('PickedGroupColor', ($, { color }) =>
+    describeGroup($, ({ look }) => {
+      const glyph = look?.glyph ?? 'folder'
 
-    return !$.model.groupPending && edit && 'name' in edit
-      ? $.evolve({ groupEditor: { ...edit, name } })
-      : $.model
-  }),
-  PickedGroupIcon: AppDef.update('PickedGroupIcon', ($, { icon }) => {
-    const edit = $.model.groupEditor
-
-    return !$.model.groupPending && edit && 'icon' in edit
-      ? $.evolve({ groupEditor: { ...edit, icon } })
-      : $.model
-  }),
+      return { look: color ? { glyph, color } : look && { glyph } }
+    }),
+  ),
+  PickedGlyphCategory: AppDef.update('PickedGlyphCategory', ($, { category }) =>
+    describeGroup($, () => ({ category, query: '' })),
+  ),
+  SearchedGlyphs: AppDef.update('SearchedGlyphs', ($, { query }) =>
+    describeGroup($, () => ({ query })),
+  ),
   SubmittedGroup: AppDef.update('SubmittedGroup', ($) => {
     const edit = $.model.groupEditor
     const request = edit && groupRequest(edit)

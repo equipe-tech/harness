@@ -64,8 +64,8 @@ export const newChat = (
     },
     onEmit: {
       ChangedDraft: ({ draft }) => AppMessage.ChangedNewChatDraft({ draft, start: chatStart }),
-      Submitted: ({ inputId, request }) =>
-        AppMessage.SubmittedChat({ inputId, ...(request && { request }), start: chatStart }),
+      Submitted: ({ _tag, ...submitted }) =>
+        AppMessage.SubmittedChat({ ...submitted, start: chatStart }),
       FailedSubmission: AppMessage.FailedChatSubmission,
       Created: AppMessage.CreatedThread,
     },

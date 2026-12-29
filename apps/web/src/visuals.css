@@ -284,14 +284,27 @@
 .option-preview .figure-head {
   margin-block-end: var(--space-2);
 }
-.option-preview[inert] .figure-head > .button {
-  display: none;
-}
 .option-preview-none {
   display: grid;
   place-items: center;
   color: var(--ink-text-faint);
   font-size: var(--type-small-size);
+}
+.option-previews {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.option-previews > .option-preview {
+  grid-area: 1 / 1;
+}
+.option-previews > .option-preview[inert] {
+  opacity: 0;
+}
+.option-previews > .option-preview .message-file-inline-image {
+  display: grid;
+  place-items: center;
+  height: min(40dvh, 280px);
 }
 .question-context {
   margin-block-end: var(--space-0-5);
@@ -321,10 +334,13 @@
   grid-template-columns: minmax(200px, 38%) minmax(0, 1fr);
   gap: var(--space-1);
 }
-.question-split > .option-preview {
+.question-split > .option-previews > .option-preview {
   display: grid;
   align-items: center;
   min-height: 228px;
+  max-height: min(480px, calc(70dvh - 160px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .question-list {
   display: flex;
@@ -365,6 +381,9 @@
   min-height: 88px;
   border-radius: var(--rounded-md);
 }
+.question-tile > .option-preview .figure-head > .button {
+  display: none;
+}
 .question-tile[data-chosen='true'] > .option-preview {
   background: var(--surface-sheet);
 }
@@ -400,9 +419,12 @@
   .question-split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .question-split > .option-preview {
+  .question-split > .option-previews {
     order: -1;
+  }
+  .question-split > .option-previews > .option-preview {
     min-height: 150px;
+    max-height: min(280px, 35dvh);
   }
 }
 
@@ -451,8 +473,16 @@
   background: var(--surface-raised);
   color: var(--ink-text);
 }
-.preview-panel > .option-preview {
+.preview-panel > .option-previews {
+  position: relative;
   flex: none;
+  overflow: hidden;
+}
+.preview-panel > .option-previews > .option-preview {
   padding: var(--space-4);
   border-radius: var(--rounded-xl);
+}
+.preview-panel > .option-previews > .option-preview[inert] {
+  position: absolute;
+  inset: 0 0 auto;
 }

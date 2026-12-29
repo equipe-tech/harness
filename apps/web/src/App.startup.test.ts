@@ -8,6 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { button } from './projects/components/project-dialog-play.test-utils.ts'
+import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 
@@ -45,6 +46,7 @@ test('hides acknowledged retry controls until a new attempt fails even with the 
     .mounted(RailWidth)
     .loaded('workspace', { threads: [thread], preview: false })
     .loaded('thread', { ...detail, startup: { request, failure, revision: 0 } })
+    .mounted(InsetTimeline)
     .expect(remove)
     .toExist()
     .click(retry)
@@ -110,13 +112,14 @@ test('recovers the submitted prompt from startup and retries only that request w
     .expect(HtmlLocator.role('alert'))
     .toExist()
     .expect(HtmlLocator.role('textbox', { name: 'Message draft' }))
-    .toBeAbsent()
+    .toHaveAttribute('aria-disabled', 'true')
     .expect(button('Thread options'))
     .toBeAbsent()
     .expect(button('Archive Release notes'))
     .toBeAbsent()
     .expect(button('Release notes options'))
     .toBeAbsent()
+    .mounted(InsetTimeline)
     .click(retry)
     .expectExact(CreateThread)
     .expect(retry)

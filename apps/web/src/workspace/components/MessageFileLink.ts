@@ -24,6 +24,7 @@ const MessageFileLinkProps = Schema.Struct({
   line: Schema.optional(Schema.Number),
   column: Schema.optional(Schema.Number),
   image: Schema.optional(Schema.Boolean),
+  deferred: Schema.optional(Schema.Boolean),
   alt: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
 })
@@ -34,6 +35,7 @@ const MessageFileDialogMessage = UiSchema.TaggedEnum({
   RequestedOpen: {},
   RequestedClose: {},
   ClickedRetry: {},
+  RevealedImage: {},
   Settled: {},
 })
 
@@ -127,7 +129,11 @@ const MessageFileDialog = Html.component({
     opened: Schema.optionalKey(Schema.Literal(true)),
   }),
   slots: ['label'],
-  model: Schema.Struct({ open: Schema.Boolean, attempt: Schema.Natural }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    attempt: Schema.Natural,
+    revealed: Schema.Boolean,
+  }),
   message: MessageFileDialogMessage,
   events: MessageFileDialogEvents,
   restore: false,
@@ -136,8 +142,10 @@ const MessageFileDialog = Html.component({
       query: GetMessageFile,
       restore: false,
       dropPrevious: true,
-      args: ({ props }) =>
-        props.image ? { id: props.thread, path: props.path, attempt: 0 } : undefined,
+      args: ({ props, model }) =>
+        props.image && model.revealed
+          ? { id: props.thread, path: props.path, attempt: 0 }
+          : undefined,
     },
     file: {
       query: GetMessageFile,
@@ -148,11 +156,18 @@ const MessageFileDialog = Html.component({
     },
   },
 }).make({
-  init: ({ props: { opened } }) => ({ open: opened === true, attempt: opened ? 1 : 0 }),
+  init: ({ props: { opened, deferred } }) => ({
+    open: opened === true,
+    attempt: opened ? 1 : 0,
+    revealed: deferred !== true,
+  }),
+  onPropsChange: ({ deferred }) =>
+    deferred ? undefined : MessageFileDialogMessage.RevealedImage(),
   update: {
     RequestedOpen: ($) => $.evolve({ open: true, attempt: $.model.attempt + 1 }),
     RequestedClose: ($) => $.evolve({ open: false }),
     ClickedRetry: ($) => $.evolve({ attempt: $.model.attempt + 1 }),
+    RevealedImage: ($) => ($.model.revealed ? $.model : $.evolve({ revealed: true })),
     Settled: ($) => ($.model.open ? $.model : $.emit(MessageFileDialogEvents.Closed())),
   },
   view: (h, { open, attempt }) => {
