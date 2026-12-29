@@ -66,7 +66,12 @@ export const projectBases = (project: string) =>
         }
       }
 
-      return { sources, defaultBranch: refs.defaults.get(defaultRemote(remotes)) }
+      const remote = defaultRemote(remotes)
+
+      return {
+        sources,
+        defaultBranch: remotes.has(remote) ? refs.defaults.get(remote) : undefined,
+      }
     }),
   )
 

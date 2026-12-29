@@ -114,6 +114,18 @@ test('reads the default branch of the remote while another branch is checked out
         current: 'feature',
         defaultBranch: 'trunk',
       })
+
+      yield* git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/backup/trunk'])
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/backup/trunk', 'HEAD'])
+
+      expect(yield* folders.checkout(cwd)).not.toHaveProperty('defaultBranch')
+
+      yield* git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk'])
+
+      yield* git(cwd, ['config', '--remove-section', 'remote.origin'])
+
+      expect(yield* folders.checkout(cwd)).not.toHaveProperty('defaultBranch')
     }),
   ))
 

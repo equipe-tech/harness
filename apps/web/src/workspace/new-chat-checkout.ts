@@ -189,7 +189,7 @@ export const checkoutPick = (
 }
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
-  base === null
+  base === null || !checkout.branches.includes(base)
     ? checkout.branches
     : [base, ...checkout.branches.filter((branch) => branch !== base)]
 

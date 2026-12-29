@@ -248,6 +248,20 @@ test('bases a new worktree on the default branch of the remote, not on the curre
   expect(sentCheckout(inCheckout)).toHaveProperty('checkout', { _tag: 'Current' })
 })
 
+test('does not offer the current branch before its first commit', () => {
+  const saved = { ...draft, base: null, branchName: null, newWorktree: false }
+
+  HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
+    .loaded('newChat', atlasChoices)
+    .loaded('checkout', { ...checkout, current: 'unborn' })
+    .expectMount(newChatEditor(saved.message, saved))
+    .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+    .expect(HtmlLocator.role('option', { name: 'main' }))
+    .toExist()
+    .expect(HtmlLocator.role('option', { name: 'unborn' }))
+    .toBeAbsent()
+})
+
 const detachedStory = () =>
   opensWith({ newWorktree: false, fromRemote: false })
     .loaded('checkout', { ...checkout, current: null })
