@@ -5,9 +5,11 @@ import { Clock, Effect, Equal, FileSystem, Option } from 'effect'
 
 import { releaseAutomaticBranch, reopenWorktree } from './automatic-branch.ts'
 import type { BranchOwnership } from './automatic-branch.ts'
+import { reservedBranches, sweepMergedBranches } from './branch-sweep.ts'
 import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
 import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
 import { branchExists, branchHolder, removeWorktree } from './git-checkout.ts'
+import { isDisplaced, restoreRetiredBranch, retireBranch } from './retired-branch.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
 import {
@@ -114,6 +116,15 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
 
   const createClean = Effect.fnUntraced(function* (saved: Saved) {
     const { project, path, head, branch } = saved
+
+    if (yield* isDisplaced(branches, saved)) {
+      return yield* reopenWorktree(branches, { ...saved, branch: null }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      )
+    }
+
+    yield* restoreRetiredBranch(branches, saved)
+
     const original = Option.getOrUndefined(yield* branches.find(path))
 
     if (branch !== null && !ownsRevision(original, saved) && (yield* freeBranch(project, branch))) {
@@ -158,7 +169,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
     const observation = { project, path, head, branch: current.branch }
 
     if (current.branch === null && branch !== null) {
-      if (yield* freeBranch(project, branch)) {
+      if ((yield* freeBranch(project, branch)) && !(yield* isDisplaced(branches, saved))) {
         return yield* conflict()
       }
 
@@ -282,6 +293,10 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
 
       yield* releaseAutomaticBranch(branches, project, path, inspection, 'archive')
 
+      if (!backup && (yield* storage.policy).hours !== 'Keep') {
+        yield* retireBranch(branches, saved, yield* reservedBranches(context, project))
+      }
+
       yield* log(path, 'Removed')
     }).pipe(
       Effect.scoped,
@@ -339,6 +354,8 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
         yield* reclaim(row)
       }
     }
+
+    yield* sweepMergedBranches(context, exclusive)
   }).pipe(Effect.catch(() => Effect.logWarning('Failed to read archived worktrees.')))
 
   const clean = ({ path, revision }: CleanStorage) =>

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-23
 
-**Status:** Accepted
+**Status:** Accepted. [ADR-0132](0132-retire-settled-branches.md) amends the cleanup of archived checkouts without a recorded identity.
 
 **Amends:** [ADR-0037](0037-archive-threads-and-reclaim-their-worktrees.md) on when to reclaim, and how to preserve local changes.
 

@@ -21,6 +21,7 @@ import { within } from './checkout-access.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
+import { releaseRetiredBranch } from './retired-branch.ts'
 import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
 import { checkRepository } from './worktree-storage-inspection.ts'
@@ -247,6 +248,8 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
                   ),
                 )
 
+              yield* releaseRetiredBranch(archives, saved)
+
               yield* management.logRestore(saved)
             }),
           ),
@@ -315,6 +318,16 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           }
         })
 
+      const forgetReclaimed = Effect.fnUntraced(function* (path: string) {
+        const saved = yield* archives.reclaimed(path)
+
+        yield* archives.forgetReclaim(path)
+
+        if (Option.isSome(saved)) {
+          yield* releaseRetiredBranch(archives, saved.value)
+        }
+      })
+
       const discard = ({ path, project, losses, revision }: PendingDiscard) =>
         Effect.gen(function* () {
           if ((yield* managedProject({ project, cwd: path })) === null) {
@@ -357,7 +370,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
                 ? Effect.void
                 : Effect.andThen(
                     forgetAutomaticBranch(branches, project, path),
-                    archives.forgetReclaim(path),
+                    forgetReclaimed(path),
                   ),
             ]).pipe(Effect.ignore),
           ),
