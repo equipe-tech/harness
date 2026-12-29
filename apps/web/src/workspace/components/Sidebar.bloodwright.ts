@@ -2,6 +2,7 @@ import { expect, test } from 'bloodwright-core/runner'
 import type { Page } from 'bloodwright-core/runner'
 
 import { fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { complete } from './thread-rows.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./Sidebar.window.fixture.ts'), {
   stylesheets: [
@@ -30,9 +31,6 @@ const search = "document.querySelector('input[type=search]')"
 
 const focusedItem = (label: string) =>
   `document.activeElement.role === 'menuitem' && document.activeElement.textContent === '${label}'`
-
-const complete = (index: number) =>
-  `document.querySelector('[aria-label="Complete Task ${index}"]')`
 
 const view = (page: Page, name: string) =>
   page.locator('.sidebar button').filter({ hasText: new RegExp(`^${name}`) })

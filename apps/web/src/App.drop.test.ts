@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { painted } from './App.selectors.test-utils.ts'
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.drop.fixture.ts'))
@@ -67,9 +68,6 @@ test('uploads a second heading drop while the first is pending and removes its t
 
   expect(await page.evaluate(chips)).toEqual(['first.png'])
 })
-
-const painted = (selector: string) =>
-  `document.querySelector('${selector}')?.style.getPropertyValue('--backdrop-image')`
 
 test('a live switch to dark glass releases the hidden thread wallpaper and restores it in light mode', async () => {
   const glass = await openPage({ width: 1200, body: '<body data-wallpaper>' })

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { glass } from './App.selectors.test-utils.ts'
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.drop.fixture.ts'), {
@@ -26,8 +27,6 @@ const alphas = `['.composer', '.composer-raised'].map((name) => {
 
   return context.getImageData(0, 0, 1, 1).data[3]
 })`
-
-const glass = (on: boolean) => `document.documentElement.toggleAttribute('data-glass', ${on})`
 
 test('glass keeps the composer solid and moves nothing in a thread or in Settings', async () => {
   const page = await openPage({ width: 1280, height: 800 })

@@ -1,6 +1,7 @@
 import { expect, test } from 'bloodwright-core/runner'
 
 import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { painted } from './App.selectors.test-utils.ts'
 import { emulateMedia, fixturePage, until } from './bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./App.drop.fixture.ts'))
@@ -67,9 +68,6 @@ test('uploads a second heading drop while the first is pending and removes its t
 
   expect(await chips.allTextContents()).toEqual(['first.png'])
 })
-
-const painted = (selector: string) =>
-  `document.querySelector('${selector}')?.style.getPropertyValue('--backdrop-image')`
 
 test('a live switch to dark glass releases the hidden thread wallpaper and restores it in light mode', async ({
   page,

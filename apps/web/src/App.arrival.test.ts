@@ -1,13 +1,11 @@
 import { beforeAll, expect, test } from 'bun:test'
 
+import { focused } from './App.selectors.test-utils.ts'
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.arrival.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'inbox'],
 })
-
-const focused = (tag: string, text: string) =>
-  `document.activeElement.localName === '${tag}' && document.activeElement.textContent === '${text}'`
 
 const opened = (title: string) =>
   `document.querySelector('.sheet:not([hidden]) h1')?.textContent === '${title}'`

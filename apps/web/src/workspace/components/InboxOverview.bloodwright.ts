@@ -1,6 +1,7 @@
 import { expect, test } from 'bloodwright-core/runner'
 
 import { fixturePage, until } from '../../bloodwright.test-utils.ts'
+import { row } from './thread-rows.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./InboxOverview.window.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'inbox'],
@@ -8,7 +9,6 @@ const open = fixturePage(import.meta.resolve('./InboxOverview.window.fixture.ts'
 })
 
 const list = "document.querySelector('.inbox-overview')"
-const row = (index: number) => `document.querySelector('[data-inbox-thread="entry-${index}"]')`
 const rows = "document.querySelectorAll('.inbox-row').length"
 
 const surfaces = [

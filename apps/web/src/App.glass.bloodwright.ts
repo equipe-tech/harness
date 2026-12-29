@@ -1,6 +1,7 @@
 import type { Page } from 'bloodwright-core/runner'
 import { expect, test } from 'bloodwright-core/runner'
 
+import { glass } from './App.selectors.test-utils.ts'
 import { fixturePage } from './bloodwright.test-utils.ts'
 
 const openFixture = fixturePage(import.meta.resolve('./App.drop.fixture.ts'), {
@@ -38,8 +39,6 @@ const settled = `(async () => {
     last = next
   }
 })()`
-
-const glass = (on: boolean) => `document.documentElement.toggleAttribute('data-glass', ${on})`
 
 const open = async (page: Page) => {
   await openFixture(page)

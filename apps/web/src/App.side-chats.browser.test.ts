@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { button, field } from './App.selectors.test-utils.ts'
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.browser.fixture.ts'), {
@@ -15,13 +16,8 @@ const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.brows
 
 const policy = '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">'
 
-const field = (label: string) => `document.querySelector('message-field[aria-label="${label}"]')`
-
 const parentField = field('Message draft')
 const sideField = field('Side chat message')
-
-const button = (label: string) =>
-  `[...document.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent).startsWith('${label}'))`
 
 const frame =
   'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'

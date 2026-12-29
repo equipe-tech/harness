@@ -1,6 +1,7 @@
 import type { Page } from 'bloodwright-core/runner'
 import { expect, test } from 'bloodwright-core/runner'
 
+import { button, field } from './App.selectors.test-utils.ts'
 import { fixturePage, until as untilTrue } from './bloodwright.test-utils.ts'
 
 const openFixture = fixturePage(import.meta.resolve('./App.side-chats.browser.fixture.ts'), {
@@ -16,13 +17,8 @@ const openFixture = fixturePage(import.meta.resolve('./App.side-chats.browser.fi
 
 const policy = '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">'
 
-const field = (label: string) => `document.querySelector('message-field[aria-label="${label}"]')`
-
 const parentField = field('Message draft')
 const sideField = field('Side chat message')
-
-const button = (label: string) =>
-  `[...document.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent).startsWith('${label}'))`
 
 const frame =
   'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'

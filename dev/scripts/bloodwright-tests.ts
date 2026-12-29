@@ -50,6 +50,13 @@ const bundled = (entry: string, format: 'esm' | 'iife') => {
   return code
 }
 
+const fixtures = new Set(new Bun.Glob('**/*.fixture.ts').scanSync(source))
+
+const bundledFixture = async (entry: string) =>
+  fixtures.has(entry)
+    ? content('text/javascript', await bundled(entry, 'iife'))
+    : new Response('Unknown fixture', { status: 404 })
+
 const stylesheets = async (names: string) => {
   const files = names.split(',').filter((name) => name !== '')
 
@@ -103,11 +110,8 @@ const server = Bun.serve({
         `${await stylesheets(parameters.get('names') ?? '')}\n${parameters.get('extra') ?? ''}`,
       )
     },
-    '/bundle/*': async (request) =>
-      content(
-        'text/javascript',
-        await bundled(new URL(request.url).pathname.slice('/bundle/'.length), 'iife'),
-      ),
+    '/bundle/*': (request) =>
+      bundledFixture(new URL(request.url).pathname.slice('/bundle/'.length)),
   },
 })
 
@@ -120,25 +124,36 @@ const files =
 
 const executable = values['executable-path']
 
-const child = Bun.spawn(
-  [
-    'node',
-    '--no-deprecation',
-    Bun.fileURLToPath(new URL('../../apps/web/scripts/bloodwright-run.ts', import.meta.url)),
-    ...files,
-  ],
-  {
-    env: {
-      ...process.env,
-      BLOODWRIGHT_ORIGIN: server.url.origin,
-      BLOODWRIGHT_TIMEOUT: values.timeout,
-      BLOODWRIGHT_WORKERS: values.workers,
-      ...(executable !== undefined && { BLOODWRIGHT_EXECUTABLE: executable }),
+const startRunner = () =>
+  Bun.spawn(
+    [
+      'node',
+      '--no-deprecation',
+      Bun.fileURLToPath(new URL('../../apps/web/scripts/bloodwright-run.ts', import.meta.url)),
+      ...files,
+    ],
+    {
+      env: {
+        ...process.env,
+        BLOODWRIGHT_ORIGIN: server.url.origin,
+        BLOODWRIGHT_TIMEOUT: values.timeout,
+        BLOODWRIGHT_WORKERS: values.workers,
+        ...(executable !== undefined && { BLOODWRIGHT_EXECUTABLE: executable }),
+      },
+      stdio: ['ignore', 'inherit', 'inherit'],
     },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  },
-)
+  )
 
-process.exitCode = await child.exited
+const stopServer = () => {
+  void server.stop(true)
+}
 
-await server.stop(true)
+process.on('SIGINT', stopServer)
+
+process.on('SIGTERM', stopServer)
+
+try {
+  process.exitCode = await startRunner().exited
+} finally {
+  await server.stop(true)
+}

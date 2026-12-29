@@ -1,13 +1,11 @@
 import { expect, test } from 'bloodwright-core/runner'
 
+import { focused } from './App.selectors.test-utils.ts'
 import { fixturePage, until } from './bloodwright.test-utils.ts'
 
 const open = fixturePage(import.meta.resolve('./App.arrival.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'inbox'],
 })
-
-const focused = (tag: string, text: string) =>
-  `document.activeElement.localName === '${tag}' && document.activeElement.textContent === '${text}'`
 
 const settle = "document.dispatchEvent(new Event('settle'))"
 

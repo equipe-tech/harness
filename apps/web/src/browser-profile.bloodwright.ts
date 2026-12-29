@@ -59,7 +59,13 @@ const runFailingSpec = async (root: string) => {
     child.once('close', resolve)
   })
 
-  const lines = (await readFile(marker, 'utf8')).split('\n')
+  const written = await readFile(marker, 'utf8').catch((error: unknown) => {
+    throw new Error(`The runner exited with ${exitCode} before the test ran: ${errors}`, {
+      cause: error,
+    })
+  })
+
+  const lines = written.split('\n')
 
   opened = lines[0] ?? ''
 

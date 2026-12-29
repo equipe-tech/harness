@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
+import { row } from './thread-rows.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./InboxOverview.window.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'inbox'],
@@ -8,7 +9,6 @@ const openPage = serveBrowserFixture(import.meta.resolve('./InboxOverview.window
 })
 
 const list = "document.querySelector('.inbox-overview')"
-const row = (index: number) => `document.querySelector('[data-inbox-thread="entry-${index}"]')`
 const rows = "document.querySelectorAll('.inbox-row').length"
 
 const surfaces = [
