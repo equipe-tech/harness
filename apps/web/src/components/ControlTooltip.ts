@@ -46,12 +46,12 @@ export const ControlTooltip = Html.component({
     waiting: Schema.NullOr(ControlHint),
     shown: Schema.NullOr(ControlHint),
     neighborly: Schema.Boolean,
-    anchorHidden: Schema.Boolean,
+    placement: Schema.NullOr(Positioning.Placement),
   }),
   message: ControlTooltipMessage,
   restore: false,
 }).make({
-  init: () => ({ waiting: null, shown: null, neighborly: false, anchorHidden: false }),
+  init: () => ({ waiting: null, shown: null, neighborly: false, placement: null }),
   update: {
     HoveredControl: ($, { hint }) =>
       $.model.shown !== null || $.model.neighborly
@@ -68,10 +68,10 @@ export const ControlTooltip = Html.component({
     ElapsedHoverDelay: ($) =>
       $.model.waiting === null ? $.model : $.evolve({ waiting: null, shown: $.model.waiting }),
     ElapsedNeighborWindow: ($) => $.evolve({ neighborly: false }),
-    PlacedTooltip: ($, { placement }) => $.evolve({ anchorHidden: placement.anchorHidden }),
+    PlacedTooltip: ($, { placement }) => $.evolve({ placement }),
   },
   subscriptions: () => [Subscription.make('hinted-controls', hintedControls)],
-  view: (h, { shown, anchorHidden }) => {
+  view: (h, { shown, placement }) => {
     const positioner = h.div
       .class('control-tooltip-positioner')
       .attr('aria-hidden', 'true')
@@ -83,7 +83,8 @@ export const ControlTooltip = Html.component({
 
     return positioner
       .attrs({
-        'data-anchor-hidden': anchorHidden ? '' : undefined,
+        'data-anchor-hidden': placement?.anchorHidden === true ? '' : undefined,
+        'data-side': placement?.side,
         'data-reachable': shown.disabled ? '' : undefined,
       })
       .onMount(trackControl(shown.anchor))

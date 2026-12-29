@@ -34,8 +34,11 @@
 }
 [data-reachable] > .control-tooltip::before {
   position: absolute;
-  inset: calc(-1 * var(--space-1-5)) 0;
+  inset: 0 0 calc(-1 * var(--space-1-5));
   content: '';
+}
+[data-reachable][data-side='bottom'] > .control-tooltip::before {
+  inset: calc(-1 * var(--space-1-5)) 0 0;
 }
 .control-tooltip > .keys {
   flex: none;

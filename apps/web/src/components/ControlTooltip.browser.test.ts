@@ -223,8 +223,10 @@ test('follows the text of the control it holds and stays closed once dismissed',
   expect(await page.evaluate(shows(''))).toBe(true)
 })
 
-test('lets the pointer reach only the hint of a disabled control', async () => {
+test.each(['200px', '0px'])('lets the pointer reach only a disabled hint, %s down', async (top) => {
   const { page, hover } = await openControls()
+
+  await page.evaluate(`document.querySelector('main').style.paddingTop = '${top}'`)
 
   await hover(held)
 
@@ -233,9 +235,11 @@ test('lets the pointer reach only the hint of a disabled control', async () => {
   await page.cdp('Input.dispatchMouseEvent', {
     type: 'mouseMoved',
     ...(await page.evaluate<Point>(`(() => {
-      const { x, width, top } = ${held}.getBoundingClientRect()
+      const control = ${held}.getBoundingClientRect()
+      const shown = ${tooltip}.getBoundingClientRect()
+      const [above, below] = shown.top < control.top ? [shown, control] : [control, shown]
 
-      return { x: x + width / 2, y: (top + ${tooltip}.getBoundingClientRect().bottom) / 2 }
+      return { x: control.x + control.width / 2, y: (above.bottom + below.top) / 2 }
     })()`)),
   })
 
