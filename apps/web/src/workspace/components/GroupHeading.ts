@@ -138,13 +138,20 @@ const groupIndicator = <M>(
     .children(threadStatus(h, target.status))
 }
 
-const groupCount = <M>(h: Html.H<M>, count: number, pinned: number) =>
-  h.span
+const pinnedCount = (members: Section['members']) =>
+  Arr.countBy(members, (row) => row.pinnedAt !== undefined)
+
+const groupCount = <M>(h: Html.H<M>, { count, members }: Section) => {
+  const pinned = pinnedCount(members)
+
+  return h.span
     .class('sidebar-count')
+    .attr('aria-hidden', 'true')
     .children(
       pinned > 0 && icon(h, 'pin'),
       pinned > 0 && pinned < count ? `${pinned}/${count}` : String(count),
     )
+}
 
 const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M) =>
   h.button
@@ -162,7 +169,7 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
   const { name, project, groupId, members, count, collapsed } = section
   const group = members[0]?.group
   const look = group ? groupLook(group) : null
-  const pinned = Arr.countBy(members, (row) => row.pinnedAt !== undefined)
+  const pinned = pinnedCount(members)
   const pins = pinned === 0 ? '' : `, ${pinned} pinned${collapsed ? '' : ' above'}`
   const label = `${name}, ${counted(count, 'thread')}${pins}`
 
@@ -181,7 +188,6 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
       icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
       look && groupMark(h, look),
       h.span.class('truncate').children(name),
-      groupCount(h, count, pinned),
     )
 }
 
@@ -203,14 +209,17 @@ export const groupHeading = <M>(
           actions.newChat &&
             groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
         ),
-      actions.menu !== false &&
-        choiceMenu(h, {
-          key: `group-options-${section.key}`,
-          open,
-          label: `Group options for ${section.name}`,
-          look: control,
-          content: icon(h, 'more'),
-          choices: groupChoices(section, actions),
-          changed: actions.menu,
-        }),
+      h.span.class('group-trailing').children(
+        groupCount(h, section),
+        actions.menu !== false &&
+          choiceMenu(h, {
+            key: `group-options-${section.key}`,
+            open,
+            label: `Group options for ${section.name}`,
+            look: `group-options ${control}`,
+            content: icon(h, 'more'),
+            choices: groupChoices(section, actions),
+            changed: actions.menu,
+          }),
+      ),
     )

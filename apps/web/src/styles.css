@@ -698,9 +698,28 @@ textarea:focus-visible {
 .group-status:has(+ .group-new-chat:focus-visible) {
   opacity: 0;
 }
+.group-trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
 @media (hover: hover) and (pointer: fine) {
   .thread-group-heading:hover {
     background: var(--state-hover);
+  }
+  .group-trailing {
+    display: grid;
+    justify-items: end;
+  }
+  .group-trailing > * {
+    grid-area: 1 / 1;
+  }
+  .thread-group-heading:not(:hover, [data-menu-open]) .group-options:not(:focus-visible) {
+    opacity: 0;
+  }
+  .thread-group-heading:is(:hover, [data-menu-open]) .sidebar-count:not(:only-child),
+  .group-trailing:has(.group-options:focus-visible) > .sidebar-count {
+    display: none;
   }
   .group-new-chat:not(:focus-visible) {
     opacity: 0;
@@ -732,6 +751,7 @@ textarea:focus-visible {
   flex: none;
   align-items: center;
   gap: var(--space-0-5);
+  padding-inline-end: var(--space-1-5);
 }
 .thread-group-heading .sidebar-count > .icon {
   width: var(--space-3);

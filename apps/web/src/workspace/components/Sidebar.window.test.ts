@@ -395,7 +395,7 @@ test('windows project headings too and preserves collapse, preview permissions a
   )
 })
 
-test('swaps the group status for New chat under the mouse unless the status is focused or New chat is disabled', async () => {
+test('swaps the group status and count for New chat and options under the mouse or keyboard focus', async () => {
   const page = await openPage({ width: 1000, height: 640, body: '<body data-grouped>' })
 
   await page.evaluate(`(() => {
@@ -407,6 +407,18 @@ test('swaps the group status for New chat under the mouse unless the status is f
 
   const status = 'document.querySelector(\'[aria-label^="Open Task 0 in Release"]\')'
   const newChat = 'document.querySelector(\'[aria-label="New chat in Release"]\')'
+  const options = 'document.querySelector(\'[aria-label="Group options for Release"]\')'
+
+  const trailing = `(() => {
+    const { x, y, width, height } = ${options}.getBoundingClientRect()
+    const count = ${options}.closest('.group-trailing').querySelector('.sidebar-count')
+
+    return [
+      count.checkVisibility(),
+      getComputedStyle(${options}).opacity,
+      document.elementFromPoint(x + width / 2, y + height / 2)?.closest('button') === ${options},
+    ]
+  })()`
 
   const slot = `(() => {
     const { x, y, width, height } = ${status}.getBoundingClientRect()
@@ -425,6 +437,8 @@ test('swaps the group status for New chat under the mouse unless the status is f
 
   expect(await page.evaluate(slot)).toEqual(['1', '0', 'New'])
 
+  expect((await page.evaluate<ReadonlyArray<unknown>>(trailing)).slice(0, 2)).toEqual([true, '0'])
+
   const point = await page.evaluate<{ x: number; y: number }>(`(() => {
     const { x, y, height } = ${status}.closest('.thread-group-heading').getBoundingClientRect()
 
@@ -436,6 +450,8 @@ test('swaps the group status for New chat under the mouse unless the status is f
   expect(await waitFor(page, `getComputedStyle(${newChat}).opacity === '1'`)).toBe(true)
 
   expect(await page.evaluate(slot)).toEqual(['0', '1', 'New'])
+
+  expect(await page.evaluate(trailing)).toEqual([false, '1', true])
 
   await page.evaluate(
     `${status}.closest('.thread-group-heading').querySelector('.project-row').focus()`,
