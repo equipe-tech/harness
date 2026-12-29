@@ -4797,10 +4797,7 @@ textarea:focus-visible {
 }
 .passage-action {
   position: absolute;
-  inset-block-start: min(
-    var(--passage-limit) - var(--control-height-xs) - var(--space-1),
-    var(--passage-top) + var(--space-1)
-  );
+  inset-block-start: var(--passage-top);
   inset-inline-start: var(--passage-left);
   z-index: 2;
   display: grid;

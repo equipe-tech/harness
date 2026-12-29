@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { Schema, Stream } from 'effect'
-import { Subscription, UiSchema } from 'effect/ui'
+import { Effect, Queue, Schema, Stream } from 'effect'
+import { Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -17,7 +17,6 @@ const Passage = Schema.Struct({
   width: Schema.Finite,
   inset: Schema.Finite,
   top: Schema.Finite,
-  limit: Schema.Finite,
 })
 
 const PassageActionMessage = UiSchema.TaggedEnum({
@@ -27,6 +26,21 @@ const PassageActionMessage = UiSchema.TaggedEnum({
 
 const messageOf = (node: Node | null) =>
   node?.parentElement?.closest('.sheet > .timeline .message-assistant') ?? null
+
+const passageTop = (selected: DOMRect, end: DOMRect, ceiling: number, floor: number) => {
+  const style = getComputedStyle(document.documentElement)
+  const gap = Number.parseFloat(style.getPropertyValue('--space-1'))
+  const height = Number.parseFloat(style.getPropertyValue('--control-height-xs'))
+  const below = end.bottom + gap
+  const above = selected.top - height - gap
+  const lowest = floor - height - gap
+
+  if (below <= lowest) {
+    return below
+  }
+
+  return above >= ceiling + gap ? above : lowest
+}
 
 const placedPassage = (message: Element, range: Range) => {
   const timeline = message.closest('.timeline')
@@ -41,17 +55,19 @@ const placedPassage = (message: Element, range: Range) => {
   const composer = sheet.querySelector(':scope > .composer-area')?.getBoundingClientRect()
   const floor = composer?.top ?? visible.bottom
   const selected = range.getBoundingClientRect()
+
+  if (selected.bottom <= visible.top || selected.top >= floor) {
+    return undefined
+  }
+
   const end = [...range.getClientRects()].findLast(({ width }) => width > 0) ?? selected
 
-  return selected.bottom <= visible.top || selected.top >= floor
-    ? undefined
-    : {
-        left: visible.left - origin.left,
-        width: visible.width,
-        inset: Math.max(0, end.right - visible.left),
-        top: end.bottom - origin.top,
-        limit: floor - origin.top,
-      }
+  return {
+    left: visible.left - origin.left,
+    width: visible.width,
+    inset: Math.max(0, end.right - visible.left),
+    top: passageTop(selected, end, visible.top, floor) - origin.top,
+  }
 }
 
 const selectedPassage = (): typeof Passage.Type | null => {
@@ -80,10 +96,34 @@ const selectedPassage = (): typeof Passage.Type | null => {
 const passageChanges = Stream.suspend(() =>
   typeof document === 'undefined'
     ? Stream.empty
-    : Stream.merge(
-        Stream.fromEventListener(document, 'selectionchange'),
-        Stream.fromEventListener(document, 'scroll', { capture: true, passive: true }),
+    : Stream.mergeAll(
+        [
+          Stream.fromEventListener(document, 'selectionchange'),
+          Stream.fromEventListener(document, 'scroll', { capture: true, passive: true }),
+          Stream.succeed('started'),
+        ],
+        { concurrency: 'unbounded' },
       ).pipe(Stream.map(selectedPassage)),
+)
+
+const FollowResizes = Mount.makeStream('FollowPassageResizes', {}, (button: HTMLElement) =>
+  Stream.callback<typeof Passage.Type | null>((queue) =>
+    Effect.gen(function* () {
+      const sheet = button.closest('.sheet')
+
+      if (sheet === null || typeof ResizeObserver === 'undefined') {
+        return
+      }
+
+      const observer = new ResizeObserver(() => Queue.offerUnsafe(queue, selectedPassage()))
+
+      for (const area of sheet.querySelectorAll(':scope > :is(.timeline, .composer-area)')) {
+        observer.observe(area)
+      }
+
+      yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()))
+    }),
+  ),
 )
 
 export const PassageAction = Html.component({
@@ -125,7 +165,6 @@ export const PassageAction = Html.component({
                 '--passage-width': `${passage.width}px`,
                 '--passage-inset': `${passage.inset}px`,
                 '--passage-top': `${passage.top}px`,
-                '--passage-limit': `${passage.limit}px`,
               },
             }),
           )
@@ -133,6 +172,11 @@ export const PassageAction = Html.component({
             h.button
               .class(buttonClass({ variant: 'secondary', size: 'xs' }))
               .attr('type', 'button')
+              .onMount(
+                FollowResizes().pipe(
+                  Mount.map((resized) => PassageActionMessage.ChangedPassage({ passage: resized })),
+                ),
+              )
               .on('mousedown', () => undefined, { preventDefault: true })
               .on('click', PassageActionMessage.ClickedAsk())
               .children(icon(h, 'thought'), 'Ask in side chat'),
