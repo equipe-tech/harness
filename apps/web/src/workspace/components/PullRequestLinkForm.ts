@@ -39,7 +39,6 @@ export const linkOpener = <M>(
       type: 'button',
       'aria-expanded': `${link !== null}`,
       'aria-label': 'Link another pull request',
-      title: 'Link another pull request',
     })
     .on('click', actions.openedLink)
     .children(icon(h, 'plus'))

@@ -6,6 +6,7 @@ import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -112,7 +113,7 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
 
   return (
     enabled === false
-      ? button.attr('title', 'This workspace is read-only')
+      ? button.attrs(describedHint('This workspace is read-only'))
       : button.on('click', enabled)
   ).children(
     icon(h, search ? 'search' : 'newChat'),
@@ -391,7 +392,7 @@ const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M) => [
       .attrs({
         type: 'button',
         'aria-label': 'Reconnecting - Open Server settings',
-        title: 'Reconnecting',
+        ...describedHint('Reconnecting'),
       })
       .on('click', opened)
       .children(icon(h, 'server')),
@@ -460,7 +461,7 @@ export const sidebar = <M, R, U>(
         ),
       h.button
         .class('close-sidebar')
-        .attrs({ type: 'button', 'aria-label': 'Close workspace sidebar' })
+        .attrs({ type: 'button', ...namedHint('Close workspace sidebar') })
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
       listControls(h, state, actions, controls),
@@ -479,7 +480,7 @@ export const sidebar = <M, R, U>(
                 update,
                 h.button
                   .class(iconButton)
-                  .attrs({ type: 'button', 'aria-label': 'Settings', title: 'Settings' })
+                  .attrs({ type: 'button', 'aria-label': 'Settings' })
                   .on('click', actions.openedSettings)
                   .children(icon(h, 'sliders')),
               ),

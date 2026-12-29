@@ -76,6 +76,7 @@ The Wonder file `Harness · Shell` is the source for the visual system. Its `Sys
 | `styles.css` | The component and shell rules, written with those tokens |
 | `components/Button.ts`, `Badge.ts`, `Input.ts` | The class lists of the System components and their variants |
 | `components/ThreadStatus.ts` | The dither glyph for the five thread statuses |
+| `components/ControlHint.ts`, `ControlTooltip.ts` | The hint of a control and the one tooltip that shows it |
 
 - A token keeps the Wonder name without the theme prefix. `dark/surface/sheet` and `light/surface/sheet` become `--surface-sheet`.
 - A color token defaults to its dark value. An `@supports` block at the end of `tokens.css` redefines it with `light-dark()` for both themes.
@@ -85,6 +86,7 @@ The Wonder file `Harness · Shell` is the source for the visual system. Its `Sys
 - Status colors mark the state of an agent or a pull request only. The icon of a thread group can have a color that the user chose, from the palette in `group-looks.css`. That color never fills a row, a heading or a background. Every other element is gray.
 - In a rule with `:has()`, name the element that the rule styles with a class, as in `.tabs:has(> .late)` or `.tabs:has(> .late) > .tab`. A bare `> *` or `> :first-child` can make the browser restyle the whole app when any element is added.
 - The server blocks inline styles. Express a state with a class or an attribute.
+- Never put `title` on a control. A `.button-icon` shows its `aria-label` in the tooltip. Any other control takes `namedHint`, and `describedHint` adds text that the name does not have. Keep `title` for truncated content.
 - Check each new or changed view at a width of 360 pixels. Long text must wrap or truncate, and every control must stay reachable.
 
 ## Layers

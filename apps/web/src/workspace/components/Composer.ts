@@ -12,6 +12,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
@@ -95,6 +96,7 @@ const pickerKey = <M>(controls: ImageControls<M> | undefined) =>
 const attachmentPicker = <M>(h: Html.H<M>, controls?: ImageControls<M>) =>
   h.label
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }), 'add-attachment')
+    .attr('data-hint', 'Add attachment')
     .children(
       icon(h, 'plus'),
       h.input
@@ -127,7 +129,7 @@ const imageThumbnail = <M>(h: Html.H<M>, image: DraftImage, controls: ImageContr
         ? h.span.class('composer-image-upload').children(threadStatus(h, 'Running'))
         : h.button
             .class('composer-image-remove')
-            .attrs({ type: 'button', 'aria-label': `Remove ${image.file.name}` })
+            .attrs({ type: 'button', ...namedHint(`Remove ${image.file.name}`) })
             .disabled(controls.sending)
             .on('click', () => controls.remove(image.key))
             .children(icon(h, 'close')),

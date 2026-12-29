@@ -76,7 +76,7 @@ const accountWindow = <M>(h: Html.H<M>, window: Reading, now: number | null) =>
 const emptyUsage = <M>(h: Html.H<M>, opened: M) =>
   h.button
     .class(buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': 'Usage', title: 'Usage' })
+    .attrs({ type: 'button', 'aria-label': 'Usage' })
     .on('click', opened)
     .children(icon(h, 'history'))
 

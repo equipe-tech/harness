@@ -35,7 +35,7 @@ export const GitHubCliAlert = Html.component({
             buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true }),
             'sidebar-update-trigger',
           )
-          .attrs({ type: 'button', 'aria-label': label, title: label, 'data-alert': '' })
+          .attrs({ type: 'button', 'aria-label': label, 'data-alert': '' })
           .on('click', GitHubCliAlertMessage.ClickedAlert())
           .children(icon(h, 'alert')),
     )

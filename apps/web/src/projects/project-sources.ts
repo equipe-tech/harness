@@ -59,7 +59,7 @@ export const sourcesMenu = <M>(h: Html.H<M>, options: SourcesMenu<M>) =>
             .trigger({
               element: h.button
                 .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-                .attrs({ 'aria-label': 'Add project', title: 'Add project' }),
+                .attrs({ 'aria-label': 'Add project' }),
             })
             .children(icon(h, 'folderPlus')),
         menu.positioner(h.div.class('menu-positioner')).children(

@@ -1,0 +1,148 @@
+import { expect, test } from 'bun:test'
+
+import { serveBrowserFixture, waitFor } from '../browser.test-utils.ts'
+
+const openPage = serveBrowserFixture(import.meta.resolve('./ControlTooltip.browser.fixture.ts'), {
+  stylesheets: ['tokens', 'styles', 'control-tooltip'],
+  extraCss: 'main{display:flex;justify-content:space-between;padding-top:200px}',
+})
+
+const tooltip = "document.querySelector('.control-tooltip-positioner')"
+const shows = (text: string) => `${tooltip}.textContent === '${text}'`
+const next = "document.getElementById('next')"
+const held = "document.getElementById('held')"
+const options = "document.querySelector('[aria-label=Options]')"
+const shortcut = 'Next in queueAltShift↓'
+
+const openControls = async () => {
+  const page = await openPage({ width: 360, height: 640 })
+
+  expect(await waitFor(page, `!!${options}`)).toBe(true)
+
+  const centre = (element: string) =>
+    page.evaluate<{ readonly x: number; readonly y: number }>(`(() => {
+      const { x, y, width, height } = ${element}.getBoundingClientRect()
+
+      return { x: x + width / 2, y: y + height / 2 }
+    })()`)
+
+  const hover = async (element: string) =>
+    page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(await centre(element)) })
+
+  const press = async (element: string) => {
+    const mouse = { ...(await centre(element)), button: 'left', clickCount: 1 }
+
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse })
+
+    await page.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...mouse })
+  }
+
+  return { page, hover, press }
+}
+
+test('names a hovered control beside it, inside a narrow screen, even when it is disabled', async () => {
+  const { page, hover } = await openControls()
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  expect(
+    await page.evaluate(`(() => {
+      const shown = ${tooltip}.getBoundingClientRect()
+      const control = ${next}.getBoundingClientRect()
+
+      return [shown.left >= 0, shown.right <= innerWidth, shown.bottom <= control.top]
+    })()`),
+  ).toEqual([true, true, true])
+
+  await hover(held)
+
+  expect(await waitFor(page, shows('Run is open'))).toBe(true)
+
+  await hover('document.body')
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+})
+
+const escapes = (count: number) =>
+  `document.querySelector('main').dataset.escapes === '${count}' && ${shows('')}`
+
+test('closes with the same Escape that reaches the app, after a hover or Tab', async () => {
+  const { page, hover } = await openControls()
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.press('Escape')
+
+  expect(await waitFor(page, escapes(1))).toBe(true)
+
+  await page.press('Tab')
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.press('Escape')
+
+  expect(await waitFor(page, escapes(2))).toBe(true)
+})
+
+test('leaves with its dialog, on one Escape or when the control goes away', async () => {
+  const { page, hover, press } = await openControls()
+
+  const close = "document.getElementById('close')"
+  const closed = `!${close}?.checkVisibility() && ${shows('')}`
+
+  await press("document.getElementById('open-dialog')")
+
+  expect(await waitFor(page, `${close}?.checkVisibility() === true`)).toBe(true)
+
+  await hover(close)
+
+  expect(await waitFor(page, shows('Close dialog'))).toBe(true)
+
+  await page.press('Escape')
+
+  expect(await waitFor(page, closed)).toBe(true)
+
+  await press("document.getElementById('open-dialog')")
+
+  expect(await waitFor(page, "document.activeElement.id === 'name'")).toBe(true)
+
+  await page.press('Tab')
+
+  expect(await waitFor(page, shows('Close dialog'))).toBe(true)
+
+  await page.evaluate(`${close}.click()`)
+
+  expect(await waitFor(page, closed)).toBe(true)
+})
+
+test('stays closed over an open popover and for a touch', async () => {
+  const { page, hover, press } = await openControls()
+
+  await hover(options)
+
+  expect(await waitFor(page, shows('Options'))).toBe(true)
+
+  await press(options)
+
+  expect(await waitFor(page, `${options}.ariaExpanded === 'true' && ${shows('')}`)).toBe(true)
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.evaluate(
+    `${held}.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }))`,
+  )
+
+  expect(await page.evaluate(shows(shortcut))).toBe(true)
+
+  await hover(options)
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+
+  expect(await page.evaluate(`${options}.ariaExpanded`)).toBe('true')
+})

@@ -5,6 +5,7 @@ import { Command, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { workspaceCall } from '../services/WorkspaceClient.ts'
@@ -112,7 +113,7 @@ export const MessageFileActions = Html.component({
             type: 'button',
             'aria-busy': `${pending}`,
             'aria-live': 'polite',
-            title: status === 'Failed' ? `Retry: ${labels[action].Idle}` : labels[action].Idle,
+            ...describedHint(status === 'Failed' ? `Retry: ${labels[action].Idle}` : undefined),
           })
           .disabled(pending || (action !== 'Copy' && h.props.file === null))
           .on('click', MessageFileActionsMessage.ClickedAction({ action }))

@@ -2,6 +2,7 @@ import type { LinkedPullRequest, ThreadEnvironment } from '@harness/contracts/pu
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { ReturnFocus } from '#components/ReturnFocus'
@@ -47,11 +48,16 @@ const agentButton = <M>(
   const request = { _tag: 'Agent' as const, action }
   const message = actionMessage(view, request, key, actions)
   const pending = view.asking(action, primary)
+  const hint = actionLabel(request)
 
   const button = h.button
     .key('primary')
     .class(`pull-request-primary ${buttonClass({ variant, size: 'xs' })}`)
-    .attrs({ type: 'button', title: actionLabel(request), 'aria-busy': `${pending}` })
+    .attrs({
+      type: 'button',
+      ...describedHint(hint === label ? undefined : hint),
+      'aria-busy': `${pending}`,
+    })
     .disabled(pending || message === undefined)
     .onMount(
       ReturnFocus({ container: '.pull-request-section', target: '.pull-request-menu-trigger' }),
