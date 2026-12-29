@@ -30,7 +30,7 @@ const restartDetail = (owned: boolean, activeRuns: number | null) => {
   }
 
   const stops =
-    'Restarting interrupts runs on the server started by this window. They continue after the update, but a command in progress does not run again.'
+    'Restarting interrupts runs on the server started by this window. Runs active in the last hour continue after the update, but a command in progress does not run again. Choose Later to let long runs finish.'
 
   return activeRuns !== null && activeRuns > 0
     ? `The workspace reports ${runs(activeRuns)}. ${stops}`
@@ -45,10 +45,9 @@ type UpdateWindow = {
   readonly smoke: boolean
   readonly workspace: () => UpdateWorkspace | undefined
   readonly trusted: (url: string) => boolean
-  readonly installing: () => void
 }
 
-export const startUpdates = ({ window, smoke, workspace, trusted, installing }: UpdateWindow) => {
+export const startUpdates = ({ window, smoke, workspace, trusted }: UpdateWindow) => {
   configure()
 
   const contents = window.webContents
@@ -93,8 +92,6 @@ export const startUpdates = ({ window, smoke, workspace, trusted, installing }: 
       },
       install: (version) => {
         installs.record(version)
-
-        installing()
 
         autoUpdater.quitAndInstall()
       },
@@ -192,4 +189,6 @@ export const startUpdates = ({ window, smoke, workspace, trusted, installing }: 
       ipcMain.removeHandler(channel)
     }
   })
+
+  return updates.installing
 }

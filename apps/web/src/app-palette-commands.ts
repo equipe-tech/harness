@@ -221,6 +221,7 @@ const commands: ReadonlyArray<PaletteCommand> = [
   {
     label: 'Toggle sidebar',
     icon: 'panel',
+    shortcut: ['Command', 'B'],
     run: ({ model }) =>
       model.overlaidSidebar ? AppMessage.ToggledSidebar() : AppMessage.ToggledRail(),
   },

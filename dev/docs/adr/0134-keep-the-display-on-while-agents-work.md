@@ -28,7 +28,7 @@ The server holds a second inhibitor that keeps the display on while an execution
 
 The display uses power, and an unattended session does not lock on idle while an execution runs. Locking the screen by hand still works.
 
-On Linux the lock stops the idle action of logind. A desktop environment that blanks the display with its own timer can ignore it.
+On Linux the lock stops the idle action of logind for every session of the machine, including `IdleAction=lock`. A desktop environment that blanks the display with its own timer can ignore it.
 
 ## References
 

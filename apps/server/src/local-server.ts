@@ -43,7 +43,7 @@ import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
 import { GitHubPullRequests } from './github-pull-requests.ts'
 import { GitHubRepositories } from './github-repositories.ts'
-import { makeInterruptedRuns } from './interrupted-runs.ts'
+import { makeInterruptedRuns, RunHolds } from './interrupted-runs.ts'
 import { displaySleep, keepAwake, systemSleep } from './keep-awake.ts'
 import { localDatabase } from './local-connection.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
@@ -196,6 +196,7 @@ const serve = Effect.fnUntraced(function* (
   trace: ServerTrace,
   mode: LaunchMode,
   key: Uint8Array,
+  quitting: () => boolean,
 ) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
@@ -225,6 +226,7 @@ const serve = Effect.fnUntraced(function* (
   const catalog = Layer.succeedContext(catalogContext)
 
   const threads = Context.get(catalogContext, ThreadCatalog)
+  const interrupted = yield* makeInterruptedRuns(database, quitting)
   const authority = yield* makeThreadAuthority
   const requests = yield* makeThreadRequests(database, authority, residentThread(threads))
 
@@ -282,8 +284,6 @@ const serve = Effect.fnUntraced(function* (
     Layer.provide([catalog, BunServices.layer]),
   )
 
-  const interrupted = yield* makeInterruptedRuns(database, authority)
-
   const execution = threadExecutionLayer(
     database,
     authority,
@@ -306,7 +306,7 @@ const serve = Effect.fnUntraced(function* (
         Effect.forkScoped(keepAwake(working, displaySleep)),
       )
     }),
-    Layer.provide(BunServices.layer),
+    Layer.provide([BunServices.layer, Layer.succeed(RunHolds, { held: interrupted.held })]),
   )
 
   const creation = threadCreationLayer(providers, undefined, homedir(), suggest).pipe(
@@ -322,8 +322,6 @@ const serve = Effect.fnUntraced(function* (
   )
 
   yield* requests.connect.pipe(Effect.provideContext(runtime))
-
-  yield* interrupted.resume(Context.get(runtime, ThreadExecution))
 
   const server = yield* serveWorkspace({
     port,
@@ -378,7 +376,9 @@ const serve = Effect.fnUntraced(function* (
 
   yield* publish(database, { url: server.url, socket }, token)
 
-  return { ...server, socket, holdRuns: interrupted.hold }
+  yield* Effect.forkScoped(interrupted.resume(Context.get(runtime, ThreadExecution)))
+
+  return { ...server, socket }
 })
 
 export const withLocalServer = Effect.fnUntraced(function* <A, R>(
@@ -386,10 +386,10 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
     url: URL,
     link: Redacted.Redacted<string>,
     socket: string,
-    holdRuns: Effect.Effect<void>,
   ) => Effect.Effect<A, PlatformError.PlatformError, R>,
   mode: LaunchMode = 'Foreground',
   reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
+  quitting: () => boolean = () => false,
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -408,7 +408,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const workers = yield* Layer.build(residentDatabaseWorkers(database))
 
-          const server = yield* serve(database, trace, mode, key).pipe(
+          const server = yield* serve(database, trace, mode, key, quitting).pipe(
             Effect.provideContext(workers),
             Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),
@@ -418,12 +418,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
             return yield* Effect.die('Local server started without browser authentication')
           }
 
-          return yield* use(
-            server.url,
-            Redacted.make(yield* server.pairingLink),
-            server.socket,
-            server.holdRuns,
-          )
+          return yield* use(server.url, Redacted.make(yield* server.pairingLink), server.socket)
         }),
       ),
     ),
@@ -440,14 +435,34 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
   )
 })
 
-export const runQuietServer = withLocalServer((_url, _link, socket) => awaitServiceStop(socket))
+const holdingRunsOn = (
+  signals: ReadonlyArray<NodeJS.Signals>,
+  use: Parameters<typeof withLocalServer<void, FileSystem.FileSystem>>[0],
+) =>
+  Effect.suspend(() => {
+    let quitting = false
 
-export const runLocalServer = withLocalServer((url, link, _socket, holdRuns) =>
+    const quit = () => {
+      quitting = true
+    }
+
+    return Effect.acquireUseRelease(
+      Effect.sync(() => signals.forEach((signal) => process.prependListener(signal, quit))),
+      () => withLocalServer(use, 'Foreground', undefined, () => quitting),
+      () => Effect.sync(() => signals.forEach((signal) => process.off(signal, quit))),
+    )
+  })
+
+export const runQuietServer = holdingRunsOn(['SIGINT'], (_url, _link, socket) =>
+  awaitServiceStop(socket),
+)
+
+export const runLocalServer = holdingRunsOn(['SIGINT', 'SIGTERM'], (url, link) =>
   Effect.gen(function* () {
     yield* Console.log(`Harness: ${url}`)
 
     yield* Console.log(`Pairing link: ${Redacted.value(link)}`)
 
     return yield* Effect.never
-  }).pipe(Effect.onInterrupt(() => holdRuns)),
+  }),
 )

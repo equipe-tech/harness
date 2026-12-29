@@ -44,6 +44,7 @@ import type { AgentDelivery, NoticeDelivery } from './agent-delivery.ts'
 import { makeBackgroundCompletions } from './background-completions.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
 import { makeExecutionCount } from './execution-count.ts'
+import { RunHolds } from './interrupted-runs.ts'
 import { makePausedRunHolds } from './paused-run-holds.ts'
 import { makeQuotaResumes } from './quota-resume.ts'
 import type { QuotaSources } from './quota-resume.ts'
@@ -145,6 +146,7 @@ export const threadExecutionLayer = <E>(
     ThreadExecution,
     Effect.gen(function* () {
       const scope = yield* Effect.scope
+      const { held } = yield* RunHolds
       const fs = yield* FileSystem.FileSystem
 
       const attempts = new Map<ThreadId, Attempt>()
@@ -424,8 +426,8 @@ export const threadExecutionLayer = <E>(
         agentBusy,
         ...makeAgentSubmissions(agentBusy, schedule),
         resumeAgent: (id, wake = 'Pending') =>
-          Effect.suspend(() =>
-            agentBusy(id) || pauses.inbox(id)
+          Effect.flatMap(held(id), (waits) =>
+            waits || agentBusy(id) || pauses.inbox(id)
               ? Effect.void
               : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
           ),

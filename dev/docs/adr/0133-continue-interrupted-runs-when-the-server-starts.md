@@ -14,13 +14,13 @@ The history cannot tell a crash from a quit. In both cases the run stays open wi
 
 ## Decision
 
-When the local server starts, it continues the runs that the last server left open. A run that was active when the user quit waits for the user.
+After the local server publishes its address, it continues the runs that the last server left open. A run that was active when the user quit waits for the user.
 
-1. The server looks at coordinators and side chats that are not archived, read-only, in setup or in a removed project. It continues a run whose status is `RunInterrupted`. A pause, a pending question, a cancellation and a run that waits for a worker or a thread keep their own rules.
+1. The server lists the threads before it accepts work, so a run that opens later is not a candidate. It looks at coordinators and side chats that are not archived, read-only, in setup or in a removed project. It continues a run whose status is `RunInterrupted`. A pause, a pending question, a cancellation and a run that waits for a worker or a thread keep their own rules. A run with an unread worker reply or thread result belongs to the scheduler that delivers it. A run that only thread requests or their outcomes started belongs to the request tracker, which checks its permission again.
 2. The last event of the thread must be at most one hour old.
 3. The run continues through the path of a scheduled quota resume. No input is added, and the run keeps its account and its authority. A tool call without a result receives an interrupted result, so the model knows that the call may have had an effect.
-4. `thread_run_resumes` counts the attempts for the last accepted input or answer of the thread. The server commits an attempt before it continues the run and stops after five. A new input or answer starts a new count. Retry in the browser sends such an input.
-5. When the user quits, the server spends all attempts of the runs that are active at that moment. Quitting the packaged desktop app sends `quit` over the private pipe before the pipe closes. A foreground server does the same on SIGINT and SIGTERM. A closed pipe without that line is a crash.
+4. `thread_run_resumes` counts the attempts for the last accepted input or answer of the thread. The server commits an attempt before it continues the run and stops after five. A launch that fails before it publishes its address uses none. A new input or answer starts a new count. Retry in the browser sends such an input.
+5. When the user quits, the server holds the interrupted runs of item 1 while it closes, after no execution can accept input or commit another event. A hold ends with the next input or answer. The schedulers for worker replies and thread results respect it too. The packaged desktop app sends `quit` over the private pipe before the pipe closes. A foreground server treats SIGINT and SIGTERM as a quit. With `--quiet` only SIGINT counts, because service managers start that command and stop it with SIGTERM. A closed pipe without `quit` is a crash.
 6. An update, a failed desktop, and a service that is installed, restarted, stopped or uninstalled do not count as a quit.
 
 ## Alternatives considered
@@ -36,7 +36,7 @@ Work continues after a crash or an update without the user. The model request th
 
 An update also uses an attempt, so the fifth restart within one input is the last that continues the run. A single tool call that ran for more than an hour before the crash leaves its run to the user.
 
-A coordinator that waits for workers still continues after a quit, as before this decision. The development launcher of the desktop app does not send `quit`, so its runs continue on the next start.
+A coordinator that waits for workers, and a run that a thread request started, still continue after a quit, as before this decision. A server that is killed before it finishes closing leaves no hold, so its runs continue. The development launcher of the desktop app does not send `quit`, so its runs continue on the next start.
 
 ## References
 

@@ -152,7 +152,7 @@ const serviceActions = (
 const serviceDetail = (mode: ServerStatus['mode'], native: boolean) => {
   switch (mode) {
     case 'Service':
-      return 'Runs continue after you quit the app. Restarting or uninstalling interrupts active runs, and they continue on the next server.'
+      return 'Runs continue after you quit the app. Restarting or uninstalling interrupts active runs. Those active in the last hour continue on the next server.'
     case 'Foreground':
       return 'Let active runs finish, then press Ctrl-C in the server terminal. Run this command to start Harness at login.'
     case 'Desktop':

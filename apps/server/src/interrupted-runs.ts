@@ -1,18 +1,21 @@
+import { runInputs } from '@harness/agent-loop/run-authority'
+import { taskContinuation } from '@harness/agent-loop/task-delegation'
 import {
   ReaderPriority,
   threadDatabaseReader,
   threadDatabaseWriter,
 } from '@harness/agent-loop/thread-database'
 import { projectThreadStatus } from '@harness/agent-loop/thread-status'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { readOpenTaskRuns, ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
-import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import type { RunId } from '@harness/contracts/ids'
+import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
+import { waitingForAgent } from './agent-delivery.ts'
+import { savedEvents } from './thread-attempt.ts'
 import type { ThreadExecution } from './thread-execution.ts'
-import { decodeLifecycle, toEvent } from './workspace-snapshot.ts'
-import { workspaceThreadRows } from './workspace-thread-rows.ts'
 
 const attemptLimit = 5
 const resumableAge = Duration.toMillis('1 hour')
@@ -42,35 +45,33 @@ const readRecent = Effect.fnUntraced(function* (since: number) {
   return (yield* recent(since)).map(({ id }) => id)
 })
 
-const readInterrupted = Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
-  const { listByIds } = yield* workspaceThreadRows(yield* SqlClient.SqlClient)
-  const { rows } = yield* listByIds(ids)
+const latestInput = (events: ReadonlyArray<ThreadEvent>) =>
+  events.findLast(({ _tag }) => _tag === 'InputAccepted' || _tag === 'QuestionAnswered')?.sequence
 
-  const inputs = yield* Effect.forEach(rows, ({ id, runEvents }) =>
-    decodeLifecycle(runEvents).pipe(
-      Effect.map((saved) => {
-        const events = saved.map(toEvent)
+const startedByThread = (events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+  runInputs(events, runId).every((input) => input?._tag === 'InputQueued' && input.origin)
 
-        const input = events.findLast(
-          ({ _tag }) => _tag === 'InputAccepted' || _tag === 'QuestionAnswered',
-        )
+const interruptedRun = (events: ReadonlyArray<ThreadEvent>) => {
+  const { failure, runId } = projectThreadStatus(events, 0, false)
+  const input = latestInput(events)
 
-        return projectThreadStatus(events, 0, false).failure?.reason === 'RunInterrupted' && input
-          ? [{ id, input: input.sequence }]
-          : []
-      }),
-      Effect.catch((error) =>
-        Effect.as(Effect.logWarning('Could not read an interrupted run.', { id, error }), []),
-      ),
-    ),
-  )
+  return failure?.reason !== 'RunInterrupted' ||
+    runId === undefined ||
+    input === undefined ||
+    startedByThread(events, runId)
+    ? undefined
+    : { runId, input }
+}
 
-  return inputs.flat()
-})
+export class RunHolds extends Context.Reference<{
+  readonly held: (id: ThreadId) => Effect.Effect<boolean>
+}>('@harness/server/RunHolds', {
+  defaultValue: () => ({ held: () => Effect.succeed(false) }),
+}) {}
 
 export const makeInterruptedRuns = Effect.fnUntraced(function* (
   database: string,
-  authority: Pick<ThreadAuthority, 'running'>,
+  quitting: () => boolean,
 ) {
   const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
 
@@ -78,66 +79,121 @@ export const makeInterruptedRuns = Effect.fnUntraced(function* (
     CREATE TABLE IF NOT EXISTS thread_run_resumes (
       thread_id TEXT PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
       input_sequence INTEGER NOT NULL,
-      attempts INTEGER NOT NULL
+      attempts INTEGER NOT NULL,
+      held INTEGER NOT NULL
     ) STRICT, WITHOUT ROWID
   `
+
+  const recentRuns = Effect.gen(function* () {
+    yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database))
+
+    const now = yield* Clock.currentTimeMillis
+
+    return yield* readRecent(now - resumableAge)
+  }).pipe(Effect.scoped, Effect.provide(threadDatabaseReader(database)))
+
+  const left = yield* recentRuns.pipe(
+    Effect.catch((error) =>
+      Effect.as(Effect.logWarning('Could not read the interrupted runs.', { error }), []),
+    ),
+  )
 
   const claim = (id: ThreadId, input: number) =>
     Effect.map(
       sql`
-        INSERT INTO thread_run_resumes (thread_id, input_sequence, attempts)
-        VALUES (${id}, ${input}, 1)
+        INSERT INTO thread_run_resumes (thread_id, input_sequence, attempts, held)
+        VALUES (${id}, ${input}, 1, 0)
         ON CONFLICT (thread_id) DO UPDATE SET
           attempts = CASE WHEN input_sequence = excluded.input_sequence THEN attempts + 1 ELSE 1 END,
-          input_sequence = excluded.input_sequence
-        WHERE input_sequence <> excluded.input_sequence OR attempts < ${attemptLimit}
+          input_sequence = excluded.input_sequence,
+          held = 0
+        WHERE input_sequence <> excluded.input_sequence
+          OR (held = 0 AND attempts < ${attemptLimit})
         RETURNING thread_id
       `,
       (rows) => rows.length > 0,
     )
 
-  const spend = (id: ThreadId, input: number) => sql`
-    INSERT INTO thread_run_resumes (thread_id, input_sequence, attempts)
-    VALUES (${id}, ${input}, ${attemptLimit})
-    ON CONFLICT (thread_id) DO UPDATE SET
-      attempts = excluded.attempts, input_sequence = excluded.input_sequence
-  `
+  const holdRun = Effect.fnUntraced(function* (id: ThreadId) {
+    const run = interruptedRun(yield* savedEvents(database, id))
 
-  const hold = Effect.suspend(() => readInterrupted([...authority.running])).pipe(
-    Effect.flatMap(Effect.forEach(({ id, input }) => spend(id, input), { discard: true })),
-    Effect.scoped,
-    Effect.provide(threadDatabaseReader(database)),
+    if (run) {
+      yield* sql`
+        INSERT INTO thread_run_resumes (thread_id, input_sequence, attempts, held)
+        VALUES (${id}, ${run.input}, 0, 1)
+        ON CONFLICT (thread_id) DO UPDATE SET
+          input_sequence = excluded.input_sequence, held = 1
+      `
+    }
+  })
+
+  const hold = Effect.flatMap(recentRuns, Effect.forEach(holdRun, { discard: true })).pipe(
     Effect.provideService(ReaderPriority, 'Command'),
-    Effect.timeout('2 seconds'),
+    Effect.timeout('5 seconds'),
     Effect.catch((error) =>
       Effect.logWarning('Could not hold the active runs before the server stops.', { error }),
     ),
   )
 
-  const resume = ({
-    agentBusy,
-    continueRun,
-  }: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>) =>
+  yield* Effect.addFinalizer(() => Effect.suspend(() => (quitting() ? hold : Effect.void)))
+
+  const held = (id: ThreadId) =>
     Effect.gen(function* () {
-      yield* Effect.provide(ThreadStore, ThreadStore.sqlite(database))
+      const [row] = yield* sql<{ readonly input: number }>`
+        SELECT input_sequence AS input FROM thread_run_resumes WHERE thread_id = ${id} AND held = 1
+      `
 
-      const now = yield* Clock.currentTimeMillis
-      const recent = yield* readRecent(now - resumableAge)
-
-      for (const { id, input } of yield* readInterrupted(recent)) {
-        if (!agentBusy(id) && (yield* claim(id, input))) {
-          yield* Effect.logInfo('Continuing a run that the last server left open.', { id })
-
-          yield* continueRun(id)
-        }
-      }
+      return row !== undefined && latestInput(yield* savedEvents(database, id)) === row.input
     }).pipe(
-      Effect.scoped,
-      Effect.provide(threadDatabaseReader(database)),
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning('Could not read the hold of a run.', { id, error }), false),
+      ),
+    )
+
+  const resumeRun = Effect.fnUntraced(function* (
+    { agentBusy, continueRun }: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>,
+    id: ThreadId,
+    delegates: boolean,
+  ) {
+    const events = yield* savedEvents(database, id)
+    const run = interruptedRun(events)
+
+    if (
+      run === undefined ||
+      agentBusy(id) ||
+      waitingForAgent(events, { readyRun: run.runId }) ||
+      (delegates && taskContinuation(events) === 'Ready') ||
+      !(yield* claim(id, run.input))
+    ) {
+      return
+    }
+
+    yield* Effect.logInfo('Continuing a run that the last server left open.', { id })
+
+    yield* continueRun(id)
+  })
+
+  const resume = (execution: Pick<ThreadExecution['Service'], 'agentBusy' | 'continueRun'>) =>
+    Effect.gen(function* () {
+      const delegating = new Set(
+        (yield* readOpenTaskRuns(database)).map(({ threadId }) => threadId),
+      )
+
+      yield* Effect.forEach(
+        left,
+        (id) =>
+          resumeRun(execution, id, delegating.has(id)).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning('Could not continue an interrupted run.', { id, error }),
+            ),
+          ),
+        { discard: true },
+      )
+    }).pipe(
       Effect.catch((error) =>
         Effect.logWarning('Could not continue the interrupted runs.', { error }),
       ),
     )
 
-  return { hold, resume }
+  return { held, resume }
 })

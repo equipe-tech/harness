@@ -34,10 +34,10 @@ const smoke =
 
 let runtime: ReturnType<typeof launchRuntime> | undefined
 let smokePassed = false
-let installing = false
+let installing = () => false
 
 const { deadline, shutdown, isClosing } = appShutdown({
-  stopServer: async (updating, failed) => runtime?.stop(updating, !failed && !installing),
+  stopServer: async (updating, failed) => runtime?.stop(updating, !failed && !installing()),
   incomplete: () => smoke && !smokePassed,
   showErrorBox: (title, content) => {
     if (!smoke) {
@@ -141,14 +141,11 @@ const openWindow = () => {
   const saveDrafts = windowDrafts(window, () => trusted(contents.getURL()))
 
   if (app.isPackaged) {
-    startUpdates({
+    installing = startUpdates({
       window,
       smoke,
       workspace: () => (pending ? undefined : active),
       trusted,
-      installing: () => {
-        installing = true
-      },
     })
   }
 

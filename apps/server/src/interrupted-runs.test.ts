@@ -1,18 +1,22 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadEventData, ThreadOrigin } from '@harness/contracts/thread-event'
 import { Deferred, Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { hold, scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { makeInterruptedRuns } from './interrupted-runs.ts'
+import { makeCanResume } from './parked-resumption.ts'
 import { run, serve, threadProject } from './scenario.test-utils.ts'
 
 const runId = RunId.make('open')
 
-const accepted = (name: string): ReadonlyArray<ThreadEventData> => {
+const toolCallId = ToolCallId.make('call')
+
+const accepted = (name: string, origin?: ThreadOrigin): ReadonlyArray<ThreadEventData> => {
   const inputId = InputId.make(name)
 
   return [
@@ -23,6 +27,7 @@ const accepted = (name: string): ReadonlyArray<ThreadEventData> => {
       delivery: 'Interrupt',
       attachments: [],
       mentions: [],
+      ...(origin && { origin }),
     },
     { _tag: 'InputAccepted', inputId, runId },
   ]
@@ -40,9 +45,9 @@ const fixture = Effect.gen(function* () {
     Effect.scoped(
       Effect.gen(function* () {
         const requested = yield* Deferred.make<void>()
+        const runs = yield* makeInterruptedRuns(database, () => end === 'Quit')
         const provider = scriptedProvider([() => hold(requested)])
         const execution = yield* serve(database, provider, directory)
-        const runs = yield* makeInterruptedRuns(database, execution.authority)
 
         yield* runs.resume(execution)
 
@@ -52,15 +57,39 @@ const fixture = Effect.gen(function* () {
 
         yield* Deferred.await(requested)
 
-        if (end === 'Quit') {
-          yield* runs.hold
-        }
-
         return provider.requestAt(0).runId
       }),
     )
 
-  return { append, start }
+  const observe = (quits = false, meanwhile: ReturnType<typeof append> | undefined = undefined) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runs = yield* makeInterruptedRuns(database, () => quits)
+        const continued: Array<string> = []
+
+        if (meanwhile) {
+          yield* meanwhile
+        }
+
+        yield* runs.resume({
+          agentBusy: () => false,
+          continueRun: (thread) => Effect.sync(() => continued.push(thread)),
+        })
+
+        using db = new Database(database, { readonly: true })
+
+        return {
+          continued: continued.length,
+          attempts: db.query('SELECT attempts FROM thread_run_resumes').values().flat(),
+          mayWake: yield* makeCanResume(database, runs.held)(id, {
+            resumable: true,
+            noticed: false,
+          }),
+        }
+      }),
+    )
+
+  return { append, start, observe }
 })
 
 const timed = <A, E>(program: Parameters<typeof run<A, E>>[0]) =>
@@ -120,7 +149,7 @@ test.each<[string, ThreadEventData]>([
     {
       _tag: 'QuestionAsked',
       runId,
-      toolCallId: ToolCallId.make('ask'),
+      toolCallId,
       questions: [{ question: 'Which one?', field: 'ShortText', options: [] }],
     },
   ],
@@ -135,3 +164,113 @@ test.each<[string, ThreadEventData]>([
     }),
   ),
 )
+
+test('leaves a run that another process opens after the server started', () =>
+  timed(
+    Effect.gen(function* () {
+      const { append, observe } = yield* fixture
+
+      const late = yield* observe(false, append(accepted('first')))
+
+      expect(late).toMatchObject({ continued: 0, attempts: [] })
+      expect(yield* observe()).toMatchObject({ continued: 1 })
+    }),
+  ))
+
+test('an answer gives a run new attempts', () =>
+  timed(
+    Effect.gen(function* () {
+      const { append, observe } = yield* fixture
+
+      yield* append(accepted('first'))
+
+      yield* Effect.forEach([1, 2, 3, 4, 5], () => observe())
+
+      expect(yield* observe()).toMatchObject({ continued: 0, attempts: [5] })
+
+      yield* append([
+        {
+          _tag: 'QuestionAsked',
+          runId,
+          toolCallId,
+          questions: [{ question: 'Which one?', field: 'ShortText', options: [] }],
+        },
+        {
+          _tag: 'QuestionAnswered',
+          runId,
+          toolCallId,
+          inputId: InputId.make('answer'),
+          text: 'This one',
+        },
+        {
+          _tag: 'ToolCallFinished',
+          runId,
+          toolCallId,
+          outcome: { _tag: 'Completed', content: 'This one' },
+        },
+      ])
+
+      expect(yield* observe()).toMatchObject({ continued: 1, attempts: [1] })
+    }),
+  ))
+
+const threadWait: ReadonlyArray<ThreadEventData> = [
+  ...accepted('first'),
+  {
+    _tag: 'ItemCompleted',
+    runId,
+    responseId: ResponseId.make('response'),
+    item: {
+      _tag: 'ToolCall',
+      toolCallId,
+      name: 'wait_thread',
+      arguments: { request: 'review' },
+    },
+  },
+  { _tag: 'ToolCallStarted', runId, toolCallId },
+]
+
+const workerReply: ReadonlyArray<ThreadEventData> = [
+  ...accepted('first'),
+  { _tag: 'TaskDelegated', runId, toolCallId, worker: ThreadId.make('worker'), task: 'Check.' },
+  { _tag: 'TaskFinished', runId, toolCallId },
+]
+
+const request: ThreadOrigin = {
+  thread: ThreadId.make('sender'),
+  request: InputId.make('first'),
+  kind: 'Request',
+}
+
+test.each<[string, ReadonlyArray<ThreadEventData>]>([
+  ['a parked thread wait', threadWait],
+  ['a saved worker reply', workerReply],
+  ['a run that a thread request started', accepted('first', request)],
+])('leaves %s to its own scheduler', (_, events) =>
+  timed(
+    Effect.gen(function* () {
+      const { append, observe } = yield* fixture
+
+      yield* append(events)
+
+      expect(yield* observe()).toEqual({ continued: 0, attempts: [], mayWake: true })
+    }),
+  ),
+)
+
+test('a quit also holds a coordinator that was reading a worker reply', () =>
+  timed(
+    Effect.gen(function* () {
+      const { append, observe } = yield* fixture
+
+      yield* append(workerReply)
+
+      yield* observe(true)
+
+      expect(yield* observe()).toMatchObject({ continued: 0, mayWake: false })
+
+      yield* append(accepted('second'))
+
+      expect(yield* observe()).toMatchObject({ mayWake: true })
+    }),
+  ))

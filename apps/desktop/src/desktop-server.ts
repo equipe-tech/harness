@@ -43,15 +43,13 @@ export const connectDesktop = <E>(
   Effect.gen(function* () {
     const requests = yield* Queue.unbounded<Request>()
 
-    let holdRuns = Effect.void
+    let quitting = false
 
     const listen = input.pipe(
       Stream.decodeText(),
       Stream.splitLines,
       Stream.runForEach((line) => {
-        if (line === 'quit') {
-          return holdRuns
-        }
+        quitting ||= line === 'quit'
 
         return isRequest(line) ? Queue.offer(requests, line) : Effect.void
       }),
@@ -110,19 +108,10 @@ export const connectDesktop = <E>(
       const pending = desktopServiceStartup(entry, send(JSON.stringify({ starting: true })))
 
       const connect = withLocalServer(
-        (url, link, socket, hold) => {
-          holdRuns = hold
-
-          return exchange(link, socket, url).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                holdRuns = Effect.void
-              }),
-            ),
-          )
-        },
+        (url, link, socket) => exchange(link, socket, url),
         'Desktop',
         (updating) => send(JSON.stringify({ updating })),
+        () => quitting,
       ).pipe(
         Effect.catchIf(
           (failure) => failure._tag === 'ServerOwnershipError' && failure.reason === 'Owned',

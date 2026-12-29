@@ -35,7 +35,7 @@ export const confirmServiceUpgrade = async (action: 'connect' | 'restart') => {
       : 'Restart the background service to use the updated Harness?',
     detail: retry
       ? 'Try again to check the service without interrupting active runs.'
-      : 'Restarting interrupts active runs for all clients, and they continue on the new server. Quit Harness to leave the service running and reopen it when your runs finish.',
+      : 'Restarting interrupts active runs for all clients, and runs active in the last hour continue on the new server. Quit Harness to leave the service running and reopen it when your runs finish.',
     buttons: ['Quit Harness', retry ? 'Try again' : 'Restart service'],
     defaultId: 0,
     cancelId: 0,
@@ -50,7 +50,7 @@ export const confirmService = async (window: BrowserWindow, action: Action) => {
   const { response } = await dialog.showMessageBox(window, {
     type: 'warning',
     message,
-    detail: `${detail}\n\nThis interrupts active runs for all clients and reloads the workspace. The runs continue on the next server.`,
+    detail: `${detail}\n\nThis interrupts active runs for all clients and reloads the workspace. Runs active in the last hour continue on the next server. Others wait for Retry.`,
     buttons: ['Cancel', button],
     defaultId: 0,
     cancelId: 0,

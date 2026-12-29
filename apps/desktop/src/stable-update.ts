@@ -213,6 +213,7 @@ export const stableUpdates = (
       }
     },
     failed,
+    installing: () => installing,
     close: () => {
       closed = true
     },
