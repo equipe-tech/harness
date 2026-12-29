@@ -5427,7 +5427,7 @@ textarea:focus-visible {
   background: var(--ink-text-muted);
 }
 .thinking-rest {
-  background: var(--surface-raised);
+  background: var(--control-badge);
 }
 .thinking-slider > :first-child {
   border-start-start-radius: var(--rounded-xs);
@@ -5470,6 +5470,9 @@ textarea:focus-visible {
 }
 .model-speed-option {
   cursor: pointer;
+}
+.model-speed-option > .switch:not([data-checked]) {
+  background: var(--control-badge);
 }
 .model-speed-text {
   display: grid;
