@@ -385,12 +385,21 @@ test('a message to a running thread that was not confirmed can be retried or can
     .send(retry)
     .expectExact(SendThreadInput)
 
-  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions, steers: true })
 
   story
     .fail(SendThreadInput, unavailable)
     .send(AppMessage.CancelledDraftRetry({ id, inputId }))
+    .resolve(SaveDraft, Component.noop)
+    .loaded('thread', detail)
+    .send(AppMessage.SubmittedDraft({ id, newInputId: InputId.make('newer') }))
     .expectExact(SaveDraft)
+
+  expect(story.pending[0]?.command.args).toMatchObject({
+    submitted: { id, inputId, text, mentions },
+  })
+
+  expect(story.pending[0]?.command.args).not.toHaveProperty('submitted.steers')
 })
 
 test('Enter and a saved send wait for a pending Stop and keep the message', () => {

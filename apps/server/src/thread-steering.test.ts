@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { InputId } from '@harness/contracts/ids'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -81,6 +82,14 @@ const retriesWaiting = (count: number) =>
         Effect.sync(() => clock.stateUnsafe().sleeps.length),
         (sleeps) => sleeps === count,
       ),
+    ),
+  )
+
+const advancedUntilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Effect.raceFirst(
+    Fiber.join(fiber),
+    Effect.forever(
+      Effect.andThen(TestClock.adjust('25 millis'), TestClock.withLive(Effect.sleep('5 millis'))),
     ),
   )
 
@@ -165,17 +174,7 @@ test.each(['ends', 'is stopped'])(
 
           yield* TestClock.withLive(pollUntil(execution.activeRuns, (active) => active === 0))
 
-          const receipt = yield* Effect.raceFirst(
-            Fiber.join(sent),
-            Effect.forever(
-              Effect.andThen(
-                TestClock.adjust('25 millis'),
-                TestClock.withLive(Effect.sleep('5 millis')),
-              ),
-            ),
-          )
-
-          expect(receipt).toBe(InputId.make('Add a test.'))
+          expect(yield* advancedUntilDone(sent)).toBe(InputId.make('Add a test.'))
         }).pipe(Effect.provide(TestClock.layer()))
 
         return yield* ended(2)
@@ -223,10 +222,8 @@ test('sends that wait for one thread to settle do not hold back another thread',
   expect(prompts(provider, 1)).toEqual(['Review the API.'])
 })
 
-test('a message for a run that stops to ask a question does not answer that question', async () => {
-  const { closing, release, afterRun } = settling()
-
-  const provider = scriptedProvider([
+const asks = () =>
+  scriptedProvider([
     () =>
       Stream.make(
         toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
@@ -234,28 +231,106 @@ test('a message for a run that stops to ask a question does not answer that ques
       ),
   ])
 
+const expectUnanswered = (database: string, id: ThreadId) =>
+  Effect.map(savedEvents(database, id), (events) => {
+    const tags = events.map(({ _tag }) => _tag)
+
+    expect(tags).toContain('QuestionAsked')
+    expect(tags).not.toContain('QuestionAnswered')
+  })
+
+test('a message for a run that stops to ask a question does not answer that question', async () => {
+  const { closing, release, afterRun } = settling()
+
   await run(
     Effect.gen(function* () {
-      const { id, database, send } = yield* fixture(provider, afterRun)
+      const { id, database, execution, send } = yield* fixture(asks(), afterRun)
 
       yield* send('Fix the rounding.')
 
       yield* closing
 
-      const sent = yield* Effect.forkChild(Effect.flip(send('Skip paid invoices.')), {
-        startImmediately: true,
-      })
+      yield* Effect.gen(function* () {
+        const sent = yield* Effect.forkChild(Effect.flip(send('Skip paid invoices.')))
 
-      yield* Effect.sleep('100 millis')
+        yield* retriesWaiting(1)
 
-      yield* release
+        yield* release
 
-      expect(yield* Fiber.join(sent)).toMatchObject({ reason: 'Busy' })
+        yield* TestClock.withLive(pollUntil(execution.activeRuns, (active) => active === 0))
 
-      const tags = (yield* savedEvents(database, id)).map(({ _tag }) => _tag)
+        expect(yield* advancedUntilDone(sent)).toMatchObject({ reason: 'Busy' })
+      }).pipe(Effect.provide(TestClock.layer()))
 
-      expect(tags).toContain('QuestionAsked')
-      expect(tags).not.toContain('QuestionAnswered')
+      yield* expectUnanswered(database, id)
     }),
   )
+})
+
+test('a message written during a run does not answer a question that the run already parked on', () =>
+  run(
+    Effect.gen(function* () {
+      const { id, database, execution, send } = yield* fixture(asks())
+
+      yield* send('Fix the rounding.')
+
+      yield* pollUntil(savedEvents(database, id), (events) =>
+        events.some(({ _tag }) => _tag === 'QuestionAsked'),
+      )
+
+      yield* pollUntil(execution.activeRuns, (active) => active === 0)
+
+      const refused = yield* Effect.flip(
+        execution.submit({
+          id,
+          inputId: InputId.make('steering'),
+          text: 'Skip paid invoices.',
+          steers: true,
+        }),
+      )
+
+      expect(refused).toMatchObject({ reason: 'Busy' })
+
+      yield* expectUnanswered(database, id)
+    }),
+  ))
+
+const queued = (inputId: string) => ({
+  _tag: 'InputQueued' as const,
+  inputId: InputId.make(inputId),
+  text: inputId,
+  delivery: 'Interrupt' as const,
+  attachments: [],
+  mentions: [],
+})
+
+test('Continue delivers a message that a stopped run never read', async () => {
+  const provider = scriptedProvider([answer('Skipped paid invoices.')])
+  const runId = RunId.make('stopped')
+
+  await run(
+    Effect.gen(function* () {
+      const { id, database, execution, ended } = yield* fixture(provider)
+
+      yield* ThreadStore.use((store) =>
+        store.appendBatch(id, [
+          queued('Fix the rounding.'),
+          { _tag: 'InputAccepted', inputId: InputId.make('Fix the rounding.'), runId },
+          queued('Skip paid invoices.'),
+          { _tag: 'RunCancelled', runId },
+        ]),
+      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+
+      yield* execution.submit({
+        id,
+        inputId: InputId.make('continue'),
+        text: '',
+        continuation: true,
+      })
+
+      yield* ended(2)
+    }),
+  )
+
+  expect(prompts(provider, 0)).toContain('Skip paid invoices.')
 })

@@ -59,6 +59,7 @@ export const SubmitThreadInput = Schema.Struct({
   mentions: Schema.optionalKey(Schema.Array(SubmittedMention)),
   answer: Schema.optionalKey(Schema.Struct({ toolCallId: ToolCallId, reply: QuestionReply })),
   continuation: Schema.optionalKey(Schema.Literal(true)),
+  steers: Schema.optionalKey(Schema.Literal(true)),
 }).check(continuationContent)
 
 export type SubmitThreadInput = typeof SubmitThreadInput.Type

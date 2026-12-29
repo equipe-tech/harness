@@ -304,7 +304,7 @@ export const userMessage = <M>(
 
   return PromptFold(h, {
     key: `prompt-${thread}-${sequence}`,
-    props: { fold: String(sequence), open: false },
+    props: { fold: entry.inputId ?? String(sequence), open: false },
     view: ({ expanded, id, toggle }) =>
       render({
         id,

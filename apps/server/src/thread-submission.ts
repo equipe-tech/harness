@@ -45,7 +45,7 @@ export const clientSubmission =
   (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
     Effect.suspend(() => {
       const immediate = request.continuation === true || request.answer !== undefined
-      let steered = false
+      let steered = request.steers === true
 
       const steerRun = Effect.fnUntraced(function* (thread: SavedThread) {
         const inputId = yield* steer(thread, request, mentions)
