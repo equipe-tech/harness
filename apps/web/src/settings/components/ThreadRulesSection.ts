@@ -7,10 +7,12 @@ import { Html } from 'effect/ui/html'
 import { makeSelect } from 'effect/ui/kit'
 
 import { GetThreadRules } from '../../queries/GetThreadRules.ts'
+import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
 import { WorkspaceClient, workspaceCall } from '../../workspace/services/WorkspaceClient.ts'
 import { canEditSetting, savedSettingHeader, SettingSave, unloadedSettings } from './SettingSave.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { switchRow } from './SwitchRow.ts'
+import { SetWorkerLimit, WorkerLimitRow } from './WorkerLimitRow.ts'
 
 export class UpdateThreadRule extends Command.Service<UpdateThreadRule>()(
   'settings/UpdateThreadRule',
@@ -48,14 +50,23 @@ const inactivityChoices = (saved: number | null) =>
 
 const subject = 'thread rules'
 
+const RulesSection = Schema.Literals(['Completion', 'Collaboration'])
+
+const sectionOf = ({ field }: ThreadRuleChange): typeof RulesSection.Type =>
+  field === 'coordination' ? 'Collaboration' : 'Completion'
+
 export const ThreadRulesSectionNoDeps = Html.component({
   name: 'ThreadRulesSection',
   props: Schema.Struct({ live: Schema.Boolean }),
-  model: Schema.Struct({ open: Schema.Boolean, save: SettingSave }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    edited: Schema.NullOr(RulesSection),
+    save: SettingSave,
+  }),
   message: ThreadRulesMessage,
   queries: { rules: { query: GetThreadRules, args: () => ({}) } },
 }).make({
-  init: () => ({ open: false, save: SettingSave.Idle() }),
+  init: () => ({ open: false, edited: null, save: SettingSave.Idle() }),
   update: {
     ChangedMenu: ($, { open }) => $.evolve({ open }),
     EditedRule: ($, { change }) => {
@@ -69,7 +80,11 @@ export const ThreadRulesSectionNoDeps = Html.component({
         return $.evolve({ open: false })
       }
 
-      return $.evolve({ open: false, save: SettingSave.Saving() }).run(
+      return $.evolve({
+        open: false,
+        edited: sectionOf(change),
+        save: SettingSave.Saving(),
+      }).run(
         UpdateThreadRule.make({ change }).pipe(
           Command.match({
             onSuccess: () => ThreadRulesMessage.SavedRule(),
@@ -81,24 +96,27 @@ export const ThreadRulesSectionNoDeps = Html.component({
     SavedRule: ($) => $.evolve({ save: SettingSave.Saved() }),
     FailedSave: ($, { reason }) => $.evolve({ save: SettingSave.Failed({ reason }) }),
   },
-  view: (h, { open, save }) => {
+  view: (h, { open, edited, save }) => {
     const { rules } = h.queries
     const { live } = h.props
     const loaded = AsyncResult.isSuccess(rules)
     const disabled = !canEditSetting(live, save, false)
 
-    return h.section
+    const header = (section: typeof RulesSection.Type, id: string, title: string) =>
+      savedSettingHeader(h, {
+        id,
+        title,
+        subject,
+        save: edited === section ? save : SettingSave.Idle(),
+        live,
+        refreshing: false,
+      })
+
+    const completion = h.section
       .class('settings-section')
-      .attr('aria-labelledby', 'thread-rules')
+      .attr('aria-labelledby', 'thread-completion')
       .children(
-        savedSettingHeader(h, {
-          id: 'thread-rules',
-          title: 'Automation',
-          subject,
-          save,
-          live,
-          refreshing: false,
-        }),
+        header('Completion', 'thread-completion', 'Automatic completion'),
         loaded
           ? h.div.class('settings-rows').children(
               settingsSelectRow(h, 'Complete inactive threads', InactivitySelect, {
@@ -127,26 +145,42 @@ export const ThreadRulesSectionNoDeps = Html.component({
                 toggled: (value) =>
                   ThreadRulesMessage.EditedRule({ change: { field: 'merged', value } }),
               }),
-              switchRow(h, {
-                id: 'thread-collaboration',
-                title: 'Let agents work with other threads',
-                detail:
-                  'Agents can start, message and organize threads in the same project and read their final answers.',
-                checked: rules.value.coordination,
-                disabled,
-                toggled: (value) =>
-                  ThreadRulesMessage.EditedRule({ change: { field: 'coordination', value } }),
-              }),
             )
           : unloadedSettings(h, subject, AsyncResult.isFailure(rules)),
       )
+
+    const collaboration = h.section
+      .class('settings-section')
+      .attr('aria-labelledby', 'agent-collaboration')
+      .children(
+        header('Collaboration', 'agent-collaboration', 'Agents working together'),
+        h.div.class('settings-rows').children(
+          loaded &&
+            switchRow(h, {
+              id: 'thread-collaboration',
+              title: 'Let agents work with other threads',
+              detail:
+                'Agents can start, message and organize threads in the same project and read their final answers.',
+              checked: rules.value.coordination,
+              disabled,
+              toggled: (value) =>
+                ThreadRulesMessage.EditedRule({ change: { field: 'coordination', value } }),
+            }),
+          WorkerLimitRow(h, { key: 'worker-limit', props: { live } }),
+        ),
+      )
+
+    return h.div.class('settings-sections').children(completion, collaboration)
   },
 })
 
 export const ThreadRulesSection = ThreadRulesSectionNoDeps.pipe(
   Component.provide(
-    Layer.merge(GetThreadRules.layer, UpdateThreadRule.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
+    Layer.mergeAll(
+      GetThreadRules.layer,
+      UpdateThreadRule.layer,
+      GetWorkerLimit.layer,
+      SetWorkerLimit.layer,
+    ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

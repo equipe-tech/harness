@@ -22,21 +22,19 @@ import {
   ditherLevels,
 } from '../background.ts'
 import type { Background } from '../background.ts'
-import { ChatWidth, ComposerStyle, Preferences, WorkDisplay } from '../preferences.ts'
+import { Preferences } from '../preferences.ts'
+import { ReduceMotion } from '../window-appearance.ts'
 import { backdrop, paintBackdrop } from './Backdrop.ts'
+import { backgroundImageRow } from './BackgroundImageRow.ts'
 import { rangeRow } from './RangeRow.ts'
+import { rowText } from './RowText.ts'
 import { segments } from './Segments.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
 import { switchRow } from './SwitchRow.ts'
 import { ThemeGallery } from './ThemeGallery.ts'
-import { workDisplaySection } from './WorkDisplaySection.ts'
 
 const EffectSelect = makeSelect({ value: BackgroundEffect })
-
-const ChatWidthSelect = makeSelect({ value: ChatWidth })
-
-const widths = ChatWidth.literals.map((value) => ({ value, label: value }))
 
 const CropRatio = styleVariables('CropRatio')
 
@@ -69,10 +67,7 @@ export const AppearancePageEvents = UiSchema.TaggedEnum({
 
 export const AppearancePageMessage = UiSchema.TaggedEnum({
   ChangedAppearance: { preferences: Preferences },
-  ChangedWidthMenu: { open: Schema.Boolean },
-  PickedChatWidth: { chatWidth: ChatWidth },
-  PickedComposerStyle: { composerStyle: ComposerStyle },
-  PickedWorkDisplay: { workDisplay: WorkDisplay },
+  PickedMotion: { reduceMotion: ReduceMotion },
   ToggledDithering: { dithering: Schema.Boolean },
   ChoseImage: { files: Files },
   SavedImage: { image: Schema.instanceOf(Blob) },
@@ -91,7 +86,6 @@ export const AppearancePageMessage = UiSchema.TaggedEnum({
 })
 
 const AppearancePageModel = Schema.Struct({
-  widthMenu: Schema.Boolean,
   effectMenu: Schema.Boolean,
   operation: WallpaperOperation,
   failure: Schema.NullOr(BackgroundImageFailure),
@@ -101,11 +95,10 @@ const AppearancePageModel = Schema.Struct({
 
 type AppearancePageMessage = typeof AppearancePageMessage.Type
 
-const composerStyles = segments(
-  ComposerStyle,
-  'Composer style',
-  (composerStyle): AppearancePageMessage =>
-    AppearancePageMessage.PickedComposerStyle({ composerStyle }),
+const motionChoices = segments(
+  ReduceMotion,
+  'Reduce motion',
+  (reduceMotion): AppearancePageMessage => AppearancePageMessage.PickedMotion({ reduceMotion }),
 )
 
 type H = Html.H<AppearancePageMessage>
@@ -209,7 +202,6 @@ export const AppearancePageNoDeps = Html.component({
   events: AppearancePageEvents,
 }).make({
   init: () => ({
-    widthMenu: false,
     effectMenu: false,
     operation: 'Idle',
     failure: null,
@@ -217,23 +209,10 @@ export const AppearancePageNoDeps = Html.component({
     sheetRatio: 16 / 9,
   }),
   update: {
-    ChangedWidthMenu: ($, { open }) => $.evolve({ widthMenu: open }),
-    PickedChatWidth: ($, { chatWidth }) =>
-      $.evolve({ widthMenu: false }).emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, chatWidth },
-        }),
-      ),
-    PickedComposerStyle: ($, { composerStyle }) =>
+    PickedMotion: ($, { reduceMotion }) =>
       $.emit(
         AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, composerStyle },
-        }),
-      ),
-    PickedWorkDisplay: ($, { workDisplay }) =>
-      $.emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, workDisplay },
+          preferences: { ...$.props.preferences, reduceMotion },
         }),
       ),
     ChangedAppearance: ($, { preferences }) =>
@@ -305,45 +284,12 @@ export const AppearancePageNoDeps = Html.component({
       .children(
         h.h1.class('settings-title').children('Appearance'),
         ThemeGallery(h, {
-          props: {
-            preferences,
-            image,
-            operation: model.operation,
-            failure: model.failure === null ? null : failureText[model.failure],
-          },
+          props: { preferences },
           onEmit: {
             RequestedPreferences: ({ preferences }) =>
               AppearancePageMessage.ChangedAppearance({ preferences }),
-            ChoseImage: ({ files }) => AppearancePageMessage.ChoseImage({ files }),
-            RequestedRemoval: () => AppearancePageMessage.ClickedRemoveImage(),
           },
         }),
-        h.div.class('settings-rows').children(
-          settingsSelectRow(h, 'Chat width', ChatWidthSelect, {
-            key: 'chat-width',
-            open: model.widthMenu,
-            value: preferences.chatWidth,
-            items: widths,
-            picked: (chatWidth) => AppearancePageMessage.PickedChatWidth({ chatWidth }),
-            changedOpen: (open) => AppearancePageMessage.ChangedWidthMenu({ open }),
-          }),
-          h.div
-            .class('settings-row')
-            .children(
-              h.span.class('settings-row-title').children('Composer style'),
-              composerStyles(h, preferences.composerStyle),
-            ),
-          switchRow(h, {
-            id: 'settings-dithering',
-            title: 'Dithering',
-            detail: 'Draws usage bars and loading images with a dot pattern.',
-            checked: preferences.dithering,
-            toggled: (dithering) => AppearancePageMessage.ToggledDithering({ dithering }),
-          }),
-        ),
-        workDisplaySection(h, preferences.workDisplay, (workDisplay) =>
-          AppearancePageMessage.PickedWorkDisplay({ workDisplay }),
-        ),
         h.section
           .class('settings-section')
           .attr('aria-labelledby', 'settings-background')
@@ -353,6 +299,17 @@ export const AppearancePageNoDeps = Html.component({
               .attr('id', 'settings-background')
               .children('Background'),
             h.div.class('settings-rows').children(
+              backgroundImageRow(h, {
+                image,
+                operation: model.operation,
+                chosen: (files) => AppearancePageMessage.ChoseImage({ files }),
+                removed: AppearancePageMessage.ClickedRemoveImage(),
+              }),
+              model.failure !== null &&
+                h.p
+                  .class('settings-row settings-row-error')
+                  .attr('role', 'alert')
+                  .children(failureText[model.failure]),
               image !== null &&
                 h.div.class('settings-row').children(
                   h.span.class('settings-row-title').children('Framing'),
@@ -399,6 +356,32 @@ export const AppearancePageNoDeps = Html.component({
                   .on('click', AppearancePageMessage.ClickedReset())
                   .children('Reset to defaults'),
               ),
+            ),
+          ),
+        h.section
+          .class('settings-section')
+          .attr('aria-labelledby', 'settings-motion')
+          .children(
+            h.h2
+              .class('settings-section-title')
+              .attr('id', 'settings-motion')
+              .children('Motion and effects'),
+            h.div.class('settings-rows').children(
+              h.div.class('settings-row').children(
+                rowText(h, {
+                  id: 'reduce-motion',
+                  title: 'Reduce motion',
+                  detail: 'System follows your accessibility settings',
+                }),
+                motionChoices(h, preferences.reduceMotion),
+              ),
+              switchRow(h, {
+                id: 'settings-dithering',
+                title: 'Dithering',
+                detail: 'Draws usage bars and loading images with a dot pattern.',
+                checked: preferences.dithering,
+                toggled: (dithering) => AppearancePageMessage.ToggledDithering({ dithering }),
+              }),
             ),
           ),
         cropDialog(h, image, model.crop, model.sheetRatio),

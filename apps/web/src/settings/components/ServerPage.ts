@@ -168,7 +168,10 @@ const service = (h: H, status: ServerStatus, nativeControls: boolean, waiting: b
   return h.section
     .class('settings-section')
     .children(
-      h.h2.class('settings-section-title').children('Background service'),
+      h.h2
+        .class('settings-section-title')
+        .attr('id', 'server-service')
+        .children('Background service'),
       status.startup === 'Unknown'
         ? h.p
             .class('settings-status')

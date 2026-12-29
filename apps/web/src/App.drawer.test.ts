@@ -10,7 +10,8 @@ import type { Steps } from 'effect/ui/testing'
 import { blankEditor, threadDetail, threadScene, workspaceOf } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { SavePreferences } from './settings/preferences.ts'
+import { ChatPage, ChatPageEvents } from './settings/components/ChatPage.ts'
+import { defaultPreferences, SavePreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
@@ -499,12 +500,17 @@ test('lists the skills of the thread after Commands, filters both, and picks the
     .toBeAbsent()
 })
 
-test('lists only Commands on / once the Composer switch takes skills off the slash menu', () => {
+test('lists only Commands on / once the Chat switch takes skills off the slash menu', () => {
   const view = scene({ ...thread, status: 'Running', runId })
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Settings' }))
-    .click(HtmlLocator.role('button', { name: 'Composer' }))
-    .click(HtmlLocator.role('switch', { name: 'Show skills in slash menu' }))
+    .click(HtmlLocator.role('button', { name: 'Chat' }))
+    .childEmit(
+      ChatPage,
+      ChatPageEvents.RequestedPreferences({
+        preferences: { ...defaultPreferences, skillsInSlashMenu: false },
+      }),
+    )
     .expectExact(SavePreferences)
 
   expect(view.pending.at(-1)?.command.args).toMatchObject({ skillsInSlashMenu: false })

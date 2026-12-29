@@ -59,6 +59,7 @@ import {
   pickedSettingsArea,
   preferenceUpdates,
   settingsLayer,
+  settingsSearchUpdates,
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, windowWallpaper, workerDock } from './app-shell.ts'
 import { sideChatChangeUpdates } from './app-side-chat-changes.ts'
@@ -321,6 +322,7 @@ export const AppNoDeps = AppDef.make({
     OpenedSettings: ($) => $.evolve(openedSettings($.model)),
     OpenedServerSettings: ($) => $.evolve({ ...openedSettings($.model), settings: 'Server' }),
     PickedSettingsArea: ($, { area }) => $.evolve(pickedSettingsArea($.model, area)),
+    ...settingsSearchUpdates,
     ChangedUsageDialog: ($, { open }) => $.evolve({ usageDialogOpen: open }),
     PickedUsageView: ($, { view }) => $.evolve({ usageView: view }),
     ClosedSettings: ($) => $.evolve({ settings: null, panelOpen: false }),

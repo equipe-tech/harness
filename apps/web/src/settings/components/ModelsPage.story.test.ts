@@ -4,11 +4,7 @@ import { Story } from 'effect/ui/testing'
 
 import { defaultPreferences } from '../preferences.ts'
 import type { Preferences } from '../preferences.ts'
-import {
-  DefaultModelsPageEvents,
-  DefaultModelsPageMessage,
-  DefaultModelsPageNoDeps,
-} from './DefaultModelsPage.ts'
+import { ModelsPageEvents, ModelsPageMessage, ModelsPageNoDeps } from './ModelsPage.ts'
 
 const preferences: Preferences = {
   ...defaultPreferences,
@@ -19,11 +15,11 @@ const preferences: Preferences = {
 }
 
 test('clears the saved default when its model leaves the picker', () => {
-  Story.start(DefaultModelsPageNoDeps, { live: true, preferences })
+  Story.start(ModelsPageNoDeps, { live: true, preferences })
     .keepPending('newChat')
-    .send(DefaultModelsPageMessage.Removed({ ids: ['sol', 'astra'], id: 'sol' }))
+    .send(ModelsPageMessage.Removed({ ids: ['sol', 'astra'], id: 'sol' }))
     .emitted(
-      DefaultModelsPageEvents.RequestedPreferences({
+      ModelsPageEvents.RequestedPreferences({
         preferences: { ...preferences, models: { picker: ['astra'], default: null } },
       }),
     )

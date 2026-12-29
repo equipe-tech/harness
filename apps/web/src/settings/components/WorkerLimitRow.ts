@@ -1,8 +1,8 @@
 import { maxWorkerLimit, WorkerLimit } from '@harness/contracts/worker-limit'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Option, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -10,7 +10,7 @@ import { fieldKeys, inputClass } from '#components/Input'
 
 import { GetWorkerLimit } from '../../queries/GetWorkerLimit.ts'
 import { requireServerSupport, WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
-import { canEditSetting, savedSettingHeader, SettingSave, unloadedSettings } from './SettingSave.ts'
+import { canEditSetting, settingFeedback, SettingSave, unloadedSettings } from './SettingSave.ts'
 
 export class SetWorkerLimit extends Command.Service<SetWorkerLimit>()('settings/SetWorkerLimit', {
   args: { limit: WorkerLimit },
@@ -27,7 +27,7 @@ export class SetWorkerLimit extends Command.Service<SetWorkerLimit>()('settings/
   )
 }
 
-const WorkerLimitSectionMessage = UiSchema.TaggedEnum({
+const WorkerLimitRowMessage = UiSchema.TaggedEnum({
   EditedLimit: { text: Schema.String },
   ResetLimit: {},
   RequestedSave: {},
@@ -43,7 +43,7 @@ const parsedLimit = (text: string) => {
   return validLimit(limit) ? limit : undefined
 }
 
-type H = Html.H<typeof WorkerLimitSectionMessage.Type>
+type H = Html.H<typeof WorkerLimitRowMessage.Type>
 
 const subject = 'worker limit'
 
@@ -59,13 +59,13 @@ type LimitRow = {
   readonly draft: string | null
   readonly current: number
   readonly live: boolean
-  readonly saving: boolean
+  readonly save: typeof SettingSave.Type
 }
 
-const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
+const limitRow = (h: H, { draft, current, live, save }: LimitRow) => {
   const invalid = draft !== null && parsedLimit(draft) === undefined
 
-  return h.div.class('settings-row').children(
+  return [
     h.div.class('settings-row-text').children(
       h.label.class('settings-row-title').attr('for', 'worker-limit').children('Parallel workers'),
       h.span
@@ -76,6 +76,7 @@ const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
             ? `Enter a whole number from 1 to ${maxWorkerLimit}.`
             : `The most workers one thread can wait for at once, from 1 to ${maxWorkerLimit}. Lowering it stops no running worker.`,
         ),
+      settingFeedback(h, { subject, save, live: true, refreshing: false }),
     ),
     h.div.class('settings-row-control').children(
       h.input
@@ -89,12 +90,12 @@ const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
         })
         .value(draft ?? String(current))
         .disabled(!live)
-        .on('input', ({ value }) => WorkerLimitSectionMessage.EditedLimit({ text: value }))
+        .on('input', ({ value }) => WorkerLimitRowMessage.EditedLimit({ text: value }))
         .on(
           'keydown',
           fieldKeys(
-            WorkerLimitSectionMessage.RequestedSave(),
-            draft === null ? undefined : WorkerLimitSectionMessage.ResetLimit(),
+            WorkerLimitRowMessage.RequestedSave(),
+            draft === null ? undefined : WorkerLimitRowMessage.ResetLimit(),
           ),
           { preventDefault: true },
         ),
@@ -102,18 +103,18 @@ const limitRow = (h: H, { draft, current, live, saving }: LimitRow) => {
         h.button
           .class(buttonClass({ variant: 'secondary', size: 'xs' }))
           .attrs({ type: 'button', 'aria-label': 'Save parallel workers' })
-          .disabled(!live || invalid || saving)
-          .on('click', WorkerLimitSectionMessage.RequestedSave())
+          .disabled(!live || invalid || save._tag === 'Saving')
+          .on('click', WorkerLimitRowMessage.RequestedSave())
           .children('Save'),
     ),
-  )
+  ]
 }
 
-export const WorkerLimitSectionNoDeps = Html.component({
-  name: 'WorkerLimitSection',
+export const WorkerLimitRow = Html.component({
+  name: 'WorkerLimitRow',
   props: Schema.Struct({ live: Schema.Boolean }),
   model: Schema.Struct({ draft: Schema.NullOr(Schema.String), save: SettingSave }),
-  message: WorkerLimitSectionMessage,
+  message: WorkerLimitRowMessage,
   queries: { limit: { query: GetWorkerLimit, args: () => ({}) } },
 }).make({
   init: () => ({ draft: null, save: SettingSave.Idle() }),
@@ -139,8 +140,8 @@ export const WorkerLimitSectionNoDeps = Html.component({
       return $.evolve({ save: SettingSave.Saving() }).run(
         SetWorkerLimit.make({ limit }).pipe(
           Command.match({
-            onSuccess: (saved) => WorkerLimitSectionMessage.SavedLimit({ limit: saved }),
-            onFailure: ({ reason }) => WorkerLimitSectionMessage.FailedSave({ reason }),
+            onSuccess: (saved) => WorkerLimitRowMessage.SavedLimit({ limit: saved }),
+            onFailure: ({ reason }) => WorkerLimitRowMessage.FailedSave({ reason }),
           }),
         ),
       )
@@ -161,31 +162,10 @@ export const WorkerLimitSectionNoDeps = Html.component({
     const { live } = h.props
     const current = Option.getOrUndefined(AsyncResult.value(limit))
 
-    return h.section
-      .class('settings-section')
-      .attr('aria-labelledby', 'settings-workers')
+    return h.div
+      .class('settings-row')
       .children(
-        savedSettingHeader(h, {
-          id: 'settings-workers',
-          title: 'Workers',
-          subject,
-          save,
-          live,
-          refreshing: false,
-        }),
-        current === undefined
-          ? unloaded(h, limit)
-          : h.div
-              .class('settings-rows')
-              .children(limitRow(h, { draft, current, live, saving: save._tag === 'Saving' })),
+        current === undefined ? unloaded(h, limit) : limitRow(h, { draft, current, live, save }),
       )
   },
 })
-
-export const WorkerLimitSection = WorkerLimitSectionNoDeps.pipe(
-  Component.provide(
-    Layer.mergeAll(GetWorkerLimit.layer, SetWorkerLimit.layer).pipe(
-      Layer.provide(WorkspaceClient.layer),
-    ),
-  ),
-)

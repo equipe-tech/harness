@@ -1982,6 +1982,31 @@ test('warns when a New chat autosave fails and saves the next edit after recover
   )
 })
 
+test('saves a preference that a switch of the Chat settings changed', async () => {
+  const saved = await Effect.gen(function* () {
+    const store = yield* KeyValueStore.KeyValueStore
+
+    const play = yield* HtmlPlay.make(
+      app(() => Effect.void, { store: Layer.succeed(KeyValueStore.KeyValueStore, store) }),
+      { selected: id },
+    )
+
+    const skills = HtmlLocator.role('switch', { name: 'Show skills in slash menu' })
+
+    yield* play.click(button('Settings'))
+
+    yield* play.click(button('Chat'))
+
+    yield* play.click(skills)
+
+    yield* play.expect(skills).toHaveAttribute('aria-checked', 'false')
+
+    return yield* loadPreferences
+  }).pipe(Effect.scoped, Effect.provide([alertHost, KeyValueStore.layerMemory]), Effect.runPromise)
+
+  expect(saved.skillsInSlashMenu).toBe(false)
+})
+
 test('warns in Settings when the browser cannot store a changed preference', async () => {
   await Effect.gen(function* () {
     const play = yield* HtmlPlay.make(

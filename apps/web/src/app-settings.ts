@@ -18,22 +18,23 @@ import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { AnnounceThread } from './settings/announce-thread.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
-import { composerPage } from './settings/components/ComposerPage.ts'
-import { DefaultModelsPage } from './settings/components/DefaultModelsPage.ts'
+import { ChatPage } from './settings/components/ChatPage.ts'
 import { GitHubPage } from './settings/components/GitHubPage.ts'
 import { MemoryPage } from './settings/components/MemoryPage.ts'
+import { ModelsPage } from './settings/components/ModelsPage.ts'
 import { NotificationsPage } from './settings/components/NotificationsPage.ts'
 import { ProjectsPage } from './settings/components/ProjectsPage.ts'
 import { ProvidersPage } from './settings/components/ProvidersPage.ts'
 import { ServerPage } from './settings/components/ServerPage.ts'
 import { settingsMenu } from './settings/components/SettingsMenu.ts'
-import { StoragePage } from './settings/components/StoragePage.ts'
 import { TerminalPage } from './settings/components/TerminalPage.ts'
 import { threadsPage } from './settings/components/ThreadsPage.ts'
 import { updatesPage } from './settings/components/UpdatesPage.ts'
 import { UsagePage } from './settings/components/UsagePage.ts'
+import { WorktreesPage } from './settings/components/WorktreesPage.ts'
 import {
   ApplyTheme,
+  checkoutDefaults,
   notificationPreferences,
   SavePreferences,
   savePreferences,
@@ -47,6 +48,7 @@ import {
   QuotaPolling,
   watchQuotaAccess,
 } from './settings/quota-alerts.ts'
+import { RevealSetting } from './settings/reveal-setting.ts'
 import type { SettingsArea } from './settings/settings-area.ts'
 import { accessChanges } from './settings/system-notifications.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
@@ -79,6 +81,8 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     settings: 'Appearance',
     usageDialogOpen: false,
     settingsProject: null,
+    settingsSearch: '',
+    settingsTarget: null,
     search: null,
     panelOpen: false,
     threadOptions: false,
@@ -90,8 +94,22 @@ export const pickedSettingsArea = (model: AppModel, area: SettingsArea) => ({
   ...(model.settings === null && openedSettings(model)),
   settings: area,
   settingsProject: null,
+  settingsSearch: '',
+  settingsTarget: null,
   panelOpen: false,
 })
+
+export const settingsSearchUpdates = {
+  EditedSettingsSearch: AppDef.update('EditedSettingsSearch', ($, { text }) =>
+    $.evolve({ settingsSearch: text }),
+  ),
+  PickedSetting: AppDef.update('PickedSetting', ($, { area, target }) =>
+    $.evolve({
+      ...pickedSettingsArea($.model, area),
+      settingsTarget: { id: target, request: ($.model.settingsTarget?.request ?? 0) + 1 },
+    }),
+  ),
+}
 
 export const preferenceUpdates = {
   ChangedPreferences: AppDef.update('ChangedPreferences', ($, { preferences }) => {
@@ -170,12 +188,29 @@ export const quotaAlertSubscription = (
   )
 }
 
-export const appSettingsMenu = (h: H, area: SettingsArea, state: AppModel) =>
-  settingsMenu(h, area, state.panelOpen, state.desktopUpdate === null ? ['Updates'] : [], {
-    closed: AppMessage.ClosedSettings(),
-    picked: (picked) => AppMessage.PickedSettingsArea({ area: picked }),
-    closedSidebar: AppMessage.ClosedSidebar(),
-  })
+export const appSettingsMenu = (
+  h: H,
+  area: SettingsArea,
+  workspace: WorkspaceResult,
+  state: AppModel,
+) =>
+  settingsMenu(
+    h,
+    {
+      area,
+      search: state.settingsSearch,
+      panelOpen: state.panelOpen,
+      hidden: state.desktopUpdate === null ? ['Updates'] : [],
+      preview: AsyncResult.isSuccess(workspace) && workspace.value.preview,
+    },
+    {
+      closed: AppMessage.ClosedSettings(),
+      picked: (picked) => AppMessage.PickedSettingsArea({ area: picked }),
+      searched: (text) => AppMessage.EditedSettingsSearch({ text }),
+      found: ({ area, target }) => AppMessage.PickedSetting({ area, target }),
+      closedSidebar: AppMessage.ClosedSidebar(),
+    },
+  )
 
 export const appUsage = (h: H, state: AppModel, surface: typeof UsagePage.props.Type.surface) =>
   UsagePage(h, {
@@ -219,7 +254,7 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
 
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Storage' | 'Usage' | 'Server' | 'Updates',
+  area: 'Projects' | 'Threads' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
@@ -233,8 +268,21 @@ const workspacePage = (
         },
         onEmit: { OpenedProject: ({ project }) => AppMessage.PickedSettingsProject({ project }) },
       })
-    case 'Storage':
-      return StoragePage(h, { props: { live: currentWorkspace(workspace) !== undefined } })
+    case 'Worktrees':
+      return WorktreesPage(h, {
+        props: {
+          live: currentWorkspace(workspace) !== undefined,
+          defaults: checkoutDefaults(state.preferences),
+        },
+        onEmit: {
+          RequestedDefaults: ({ defaults }) =>
+            changedPreferences({
+              ...state.preferences,
+              startInNewWorktree: defaults.newWorktree,
+              startFromRemote: defaults.fromRemote,
+            }),
+        },
+      })
     case 'Usage':
       return appUsage(h, state, 'Settings')
     case 'Server':
@@ -282,10 +330,11 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
         props: { preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
-    case 'Composer':
-      return composerPage(h, state.preferences, (composer) =>
-        changedPreferences({ ...state.preferences, ...composer }),
-      )
+    case 'Chat':
+      return ChatPage(h, {
+        props: { preferences: state.preferences },
+        onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
+      })
     case 'Terminal':
       return TerminalPage(h, {
         props: { terminal: state.preferences.terminal },
@@ -301,8 +350,8 @@ const settingsPage = (h: H, area: SettingsArea, workspace: WorkspaceResult, stat
           live,
         },
       })
-    case 'Default models':
-      return DefaultModelsPage(h, {
+    case 'Models':
+      return ModelsPage(h, {
         props: { live, preferences: state.preferences },
         onEmit: { RequestedPreferences: ({ preferences }) => changedPreferences(preferences) },
       })
@@ -347,4 +396,9 @@ export const settingsSheet = (
             ),
         ),
     settingsPage(h, area, workspace, state),
+    state.settingsTarget !== null &&
+      h.span
+        .key(`setting-${state.settingsTarget.request}`)
+        .attr('hidden', '')
+        .onMount(RevealSetting({ target: state.settingsTarget.id })),
   )
