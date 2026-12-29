@@ -11,6 +11,7 @@ import { GetGitHubCli } from '../../queries/GetGitHubCli.ts'
 import { defaultPreferences } from '../../settings/preferences.ts'
 import { startedRename } from '../inline-rename.ts'
 import { keepRowFocus } from '../row-focus.ts'
+import { keepTouchDrag } from '../touch-drag.ts'
 
 const projects = document.body.hasAttribute('data-projects')
 const inbox = document.body.hasAttribute('data-inbox')
@@ -134,6 +135,8 @@ const Fixture = Html.component({
 })
 
 keepRowFocus(document.body)
+
+keepTouchDrag(document.body)
 
 BrowserHost.mount(Fixture, {}, document.body).pipe(
   Layer.provide([FetchHttpClient.layer, GetGitHubCli.toLayer(() => Effect.never)]),

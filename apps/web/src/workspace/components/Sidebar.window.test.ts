@@ -47,6 +47,30 @@ const pickView = async (page: Awaited<ReturnType<typeof openPage>>, label: strin
   await page.evaluate(`${item}.click()`)
 }
 
+test('leaves a held touch on a draggable row to the drag and opens the menu of a held heading', async () => {
+  const page = await mount(360, 640)
+
+  expect(await waitFor(page, `!!${row(1)}`)).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.opened = []
+    new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        if (target.hasAttribute('data-menu-open')) window.opened.push(target.className)
+      }
+    }).observe(document.body, { subtree: true, attributeFilter: ['data-menu-open'] })
+    for (const target of [${row(1)}, document.querySelector('.project-head > .project-row')]) {
+      const { x, y } = target.getBoundingClientRect()
+      const touch = new Touch({ identifier: 1, target, clientX: x + 9, clientY: y + 9 })
+      target.dispatchEvent(new TouchEvent('touchstart', { touches: [touch], bubbles: true }))
+    }
+  })()`)
+
+  expect(await waitFor(page, 'window.opened.length > 0')).toBe(true)
+
+  expect(await page.evaluate('window.opened')).toEqual(['project-head'])
+})
+
 test('keeps set-aside threads in bounded shelves at the end of a narrow sidebar', async () => {
   const page = await openPage({ width: 360, height: 640, body: '<body data-lifecycle>' })
 

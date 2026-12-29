@@ -39,7 +39,10 @@ export const choiceSections = <M>(
 const menuItems = <M>(choices: ReadonlyArray<Choice<M>>) =>
   choices.map(({ value, label, disabled = false }) => ({ value, label, disabled }))
 
+const areaId = (key: string) => `${encodeURIComponent(key)}-area`
+
 const choiceEvents = <M>(
+  key: string,
   choices: ReadonlyArray<Choice<M>>,
   changed: (open: boolean, context: boolean) => M,
 ) => {
@@ -47,7 +50,7 @@ const choiceEvents = <M>(
 
   return {
     RequestedOpen: ({ triggerId }: { readonly triggerId: string | null }) =>
-      changed(true, triggerId !== null),
+      changed(true, triggerId === areaId(key)),
     RequestedClose: () => changed(false, false),
     Picked: ({ value }: { readonly value: string }) => byValue.get(value),
     Highlighted: () => undefined,
@@ -69,8 +72,6 @@ export type MenuOwner<M> = {
   readonly area: Html.Element<M, never, Html.Events, HTMLDivElement, 'div'>
   readonly content: (options: View.Content<M, never>) => View.Children<M, never>
 }
-
-const areaId = (key: string) => `${encodeURIComponent(key)}-area`
 
 type ChoiceMenu<M> = {
   readonly key: string
@@ -121,7 +122,7 @@ export const choiceMenu = <M>(
       items: menuItems(choices),
       ...(!context && { side, align: 'end', sideOffset }),
     },
-    onEmit: choiceEvents(choices, changed),
+    onEmit: choiceEvents(key, choices, changed),
     view: (menu) => {
       const item = (choice: Choice<M>) => {
         const { value, href } = choice
@@ -140,16 +141,18 @@ export const choiceMenu = <M>(
         return part.children(itemContent(h, choice))
       }
 
-      const submenuItem = (choice: Choice<M>, nested: Submenu<M>) =>
-        Menu(h, {
-          key: `${key}-${choice.value}`,
+      const submenuItem = (choice: Choice<M>, nested: Submenu<M>) => {
+        const submenuKey = `${key}-${choice.value}`
+
+        return Menu(h, {
+          key: submenuKey,
           props: {
             parentItem: choice.value,
             open: nested.open,
             items: menuItems(nested.choices),
             sideOffset,
           },
-          onEmit: choiceEvents(nested.choices, nested.changed),
+          onEmit: choiceEvents(submenuKey, nested.choices, nested.changed),
           view: (submenu) =>
             h.div.class('menu-submenu').children(
               menu
@@ -176,6 +179,7 @@ export const choiceMenu = <M>(
                 ),
             ),
         })
+      }
 
       const trigger = menu
         .trigger({ element: h.button.class(look).attrs({ 'aria-label': label, title }) })
