@@ -28,6 +28,8 @@ const keyGlyphs = new Map([
   ['ArrowDown', '↓'],
   ['ArrowLeft', '←'],
   ['ArrowRight', '→'],
+  ['Meta', '⌘'],
+  ['Control', 'Ctrl'],
 ])
 
 const stopWaiting = [Command.interrupt(WaitForHover), Command.interrupt(WaitForNeighbor)] as const

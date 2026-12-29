@@ -77,6 +77,14 @@ const escapeShortcut = ({ model, props, queries }: AppScope) => {
       ]
 }
 
+const sidebarShortcut = ({ overlaidSidebar }: AppScope['model']) => ({
+  key: 'b',
+  mod: true,
+  shift: false,
+  whileTyping: true,
+  message: overlaidSidebar ? AppMessage.ToggledSidebar() : AppMessage.ToggledRail(),
+})
+
 const stepsThreads = ({ model, props, queries }: AppScope) =>
   model.deletion === null &&
   model.projectSource === null &&
@@ -150,6 +158,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   HtmlSubscription.shortcuts([
     { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
     { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
+    sidebarShortcut(model),
     ...escapeShortcut({ model, props, queries }),
     ...(remembersSideChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
