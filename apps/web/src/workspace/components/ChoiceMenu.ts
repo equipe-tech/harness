@@ -2,6 +2,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 import { Menu } from 'effect/ui/kit'
 
+import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 
@@ -85,7 +86,7 @@ export const choiceMenu = <M>(
     disabled = false,
     open,
     label,
-    title = label,
+    title,
     look,
     wrapperClass = 'pull-request-menu',
     menuClass = 'thread-row-menu',
@@ -96,6 +97,9 @@ export const choiceMenu = <M>(
     changed,
   }: ChoiceMenu<M>,
 ) => {
+  const hint =
+    title === undefined ? namedHint(label) : { 'aria-label': label, ...describedHint(title) }
+
   return Menu(h, {
     key,
     props: { id, disabled, open, items: menuItems(choices), side, align: 'end', sideOffset },
@@ -158,9 +162,7 @@ export const choiceMenu = <M>(
       return h.span
         .class(wrapperClass)
         .children(
-          menu
-            .trigger({ element: h.button.class(look).attrs({ 'aria-label': label, title }) })
-            .children(content),
+          menu.trigger({ element: h.button.class(look).attrs(hint) }).children(content),
           menu.mounted &&
             menu
               .positioner(h.div.class('menu-positioner'))

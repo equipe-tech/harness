@@ -6,6 +6,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { providerIcon } from '#components/Icon'
 import { icon } from '#components/Icon'
 import { projectAvatar } from '#components/ProjectAvatar'
@@ -177,7 +178,7 @@ const pickButton = <M>(
       'aria-label': `Select ${thread.title}`,
       'aria-pressed': pressed ? 'true' : 'false',
       'data-selecting': pick === 'Available' ? undefined : '',
-      title: pressed ? 'Deselect thread' : 'Select thread',
+      ...describedHint(pressed ? 'Deselect thread' : 'Select thread'),
     })
     .disabled(groupingDisabled)
     .on('click', ({ shift }) => select(thread.id, shift ? 'Range' : 'Toggle'))
@@ -204,7 +205,7 @@ const lifecycleButton = <M>(
     .attrs({
       type: 'button',
       'aria-label': `${action} ${thread.title}`,
-      title: block ?? `${action} thread`,
+      ...describedHint(block ?? `${action} thread`),
     })
     .disabled(block !== null)
     .on('click', requestedLifecycle(thread.id, action))
@@ -224,7 +225,7 @@ const archiveButton = <M>(h: Html.H<M>, thread: ThreadSummary, actions: ThreadRo
     .attrs({
       type: 'button',
       'aria-label': `${archived ? 'Unarchive' : 'Archive'} ${thread.title}`,
-      title: archived ? 'Unarchive thread' : 'Archive thread',
+      ...describedHint(archived ? 'Unarchive thread' : 'Archive thread'),
     })
     .on('click', change(thread.id))
     .children(icon(h, archived ? 'unarchive' : 'archive'))

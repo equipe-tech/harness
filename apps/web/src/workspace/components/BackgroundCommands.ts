@@ -54,7 +54,7 @@ const deleteButton = <M>(
 
   return h.button
     .class(compactIcon)
-    .attrs({ type: 'button', 'aria-label': label, title: label, 'aria-busy': `${pending}` })
+    .attrs({ type: 'button', 'aria-label': label, 'aria-busy': `${pending}` })
     .disabled(!live || pending)
     .onMount(ReturnFocus({ container: '.command-list', target: '.worker-row' }))
     .on('click', actions.deletedCommand(list.id, targetOf(command)))

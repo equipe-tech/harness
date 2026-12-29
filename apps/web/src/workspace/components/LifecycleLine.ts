@@ -1,4 +1,5 @@
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import type { H, WorkspaceResult } from '../../app-sheet.ts'
@@ -47,7 +48,7 @@ const settledLine = (
       item.receipt !== null &&
       h.button
         .class(buttonClass({ variant: 'link', size: 'xs' }))
-        .attrs({ type: 'button', title: hold ?? undefined })
+        .attrs({ type: 'button', ...describedHint(hold ?? undefined) })
         .disabled(hold !== null)
         .on('click', AppMessage.RequestedLifecycleUndo({ request }))
         .children('Undo'),

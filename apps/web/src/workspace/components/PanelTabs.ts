@@ -15,7 +15,7 @@ type Status = ThreadSummary['status']
 export const closeTab = <M>(h: Html.H<M>, label: string, close: M) =>
   h.button
     .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .attrs({ type: 'button', 'aria-label': label })
     .onMount(ReturnFocus({ container: '.worker-tab-list', target: '[data-worker-overview]' }))
     .on('click', close)
     .children(icon(h, 'close'))

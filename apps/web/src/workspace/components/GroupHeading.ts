@@ -4,6 +4,7 @@ import { Array as Arr } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
@@ -133,7 +134,7 @@ const groupIndicator = <M>(
 
   return h.button
     .class(`group-status ${control}`)
-    .attrs({ type: 'button', 'aria-label': label, title: label })
+    .attrs({ type: 'button', 'aria-label': label })
     .on('click', pick(target.id))
     .children(threadStatus(h, target.status))
 }
@@ -159,7 +160,7 @@ const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M
     .attrs({
       type: 'button',
       'aria-label': `New chat in ${name}`,
-      title: disabled ? 'Waiting for the connection' : 'New chat in group',
+      ...describedHint(disabled ? 'Waiting for the connection' : 'New chat in group'),
     })
     .disabled(disabled)
     .on('click', start)

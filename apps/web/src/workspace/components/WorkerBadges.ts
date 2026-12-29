@@ -2,6 +2,7 @@ import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import { threadStatus } from '#components/ThreadStatus'
 
@@ -66,7 +67,7 @@ export const workersOpener = <M>(h: Html.H<M>, actions: WorkerActions<M>) =>
     .attrs({
       type: 'button',
       'aria-label': 'Open the environment panel',
-      title: 'Environment',
+      ...describedHint('Environment'),
     })
     .ref(PanelOpener)
     .on('click', actions.openedOverview)

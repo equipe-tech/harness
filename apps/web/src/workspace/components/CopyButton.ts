@@ -37,7 +37,7 @@ const labelledButton = <M>(h: Html.H<M>, label: string, notice: CopyNotice, clic
     .children(
       h.button
         .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-        .attrs({ type: 'button', 'aria-label': label, title: label })
+        .attrs({ type: 'button', 'aria-label': label })
         .on('click', clicked)
         .children(icon(h, noticeIcons[notice])),
       h.span

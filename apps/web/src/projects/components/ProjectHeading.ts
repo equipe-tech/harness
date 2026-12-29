@@ -2,6 +2,7 @@ import { projectNameLimit } from '@harness/contracts/workspace-rpc'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 import { projectAvatar } from '#components/ProjectAvatar'
 
@@ -115,7 +116,7 @@ export const projectHeading = <M>(
             .attrs({
               type: 'button',
               'aria-label': `New chat in ${heading.name}`,
-              title: 'New chat',
+              ...describedHint('New chat'),
             })
             .on('click', actions.startedChat)
             .children(icon(h, 'plus')),

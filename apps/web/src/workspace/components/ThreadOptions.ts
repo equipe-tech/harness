@@ -82,7 +82,7 @@ export const threadOptions = <M>(h: Html.H<M>, options: ThreadOptions<M>) => {
           .trigger({
             element: h.button
               .class(buttonClass({ variant: 'ghost', iconOnly: true }))
-              .attrs({ 'aria-label': 'Thread options', title: 'Thread options' }),
+              .attr('aria-label', 'Thread options'),
           })
           .children(icon(h, 'more')),
         menu.positioner(h.div.class('menu-positioner')).children(

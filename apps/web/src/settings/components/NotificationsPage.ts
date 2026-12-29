@@ -212,7 +212,6 @@ const NotificationsPageNoDeps = Html.component({
               .attrs({
                 type: 'button',
                 'aria-label': 'Play completion sound',
-                title: 'Play completion sound',
               })
               .disabled(preferences.completionSound === 'None')
               .on('click', NotificationsPageMessage.ClickedPlaySound())
