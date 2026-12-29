@@ -3510,13 +3510,14 @@ textarea:focus-visible {
 }
 :is([data-composer-style='squared'], [data-composer-style='soft']) :is(.composer, .question-card) {
   --composer-line: var(--space-12);
-  --composer-button: var(--control-height-sm);
   --composer-tray-inset: var(--space-2);
   --composer-tray-radius: calc(var(--rounded-md) + var(--composer-tray-inset));
   --composer-tuck: var(--composer-radius);
   --composer-fact-inset: var(--space-2);
 }
 [data-composer-style='squared'] :is(.composer, .question-card) {
+  --composer-line: calc(var(--space-10) + var(--space-1));
+  --composer-fact-inset: var(--space-1-5);
   --composer-send-radius: var(--rounded-md);
   --composer-radius: var(--space-4);
   --composer-field-color: color-mix(in oklab, var(--surface-raised) 55%, var(--surface-sheet));
@@ -3591,6 +3592,9 @@ textarea:focus-visible {
     border-end-start-radius: var(--composer-tray-radius);
     border-end-end-radius: var(--composer-tray-radius);
   }
+}
+:is([data-composer-style='squared'], [data-composer-style='soft']) .composer > .composer-context {
+  padding-block: var(--space-1-5);
 }
 .composer-raised {
   position: relative;
