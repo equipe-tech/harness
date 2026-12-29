@@ -76,7 +76,7 @@ const Sent = Html.component({
             },
             shut: { title: 'Shut down', status: 'Idle', archived: true, reachable: false },
           },
-          groups: { ship: 'bolt' },
+          groups: { ship: { glyph: 'bolt', color: 'blue' } },
           pick,
         },
       }),
@@ -104,6 +104,8 @@ test('opens a reachable mentioned thread, follows its status, and keeps the labe
       .toBeAbsent()
 
     yield* play.expect(Locator.attr('d', bolt)).toExist()
+
+    yield* play.expect(Locator.attr('data-group-color', 'blue')).toExist()
 
     yield* play.click(HtmlLocator.role('button', { name: 'Start thread' }))
 

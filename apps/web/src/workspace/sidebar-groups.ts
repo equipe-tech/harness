@@ -201,7 +201,12 @@ export const groupRequest = (edit: GroupEditor): typeof GroupThreads.Type | unde
       }
 
       if (edit.mode === 'Create') {
-        return { ...membershipRequest(edit.selection), action: 'create', name, look: edit.look }
+        return {
+          ...membershipRequest(edit.selection),
+          action: 'create',
+          name,
+          ...(edit.look && { look: edit.look }),
+        }
       }
 
       const { project, original, look } = edit

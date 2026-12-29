@@ -135,8 +135,7 @@ const footer = (h: H, dialog: DialogParts, editor: DescribedGroup, model: AppMod
   return h.div.class('dialog-footer').children(
     h.div.class('group-dialog-status').children(
       error && h.p.class('dialog-status').attr('role', 'alert').children(groupErrorText(error)),
-      !error &&
-        editor.look &&
+      editor.look &&
         h.button
           .class(buttonClass({ variant: 'ghost', size: 'xs' }))
           .attr('type', 'button')
@@ -203,6 +202,7 @@ export const groupDialog = (h: H, model: AppModel) => {
     open: editor !== null,
     closed: model.groupPending ? undefined : AppMessage.ClosedGroupEditor(),
     pinned: model.groupPending,
+    viewportClass: 'group-viewport',
     popup: (dialog) =>
       dialog
         .popup(h.div.class('dialog group-dialog'))

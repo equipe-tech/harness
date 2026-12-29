@@ -127,6 +127,16 @@ test('saves an icon that an older build does not know outside the field that it 
 
       expect(yield* stored).toEqual([colored, colored, null])
 
+      expect(
+        yield* Effect.flip(
+          coordination.group({ ...rename, icon: 'package', expectedIcon: 'bolt' }),
+        ),
+      ).toMatchObject({ reason: 'InvalidSettings' })
+
+      yield* coordination.group({ ...rename, name: 'API' })
+
+      expect(yield* stored).toEqual([colored, colored, null])
+
       yield* coordination.group({ ...rename, look: { glyph: 'bolt' } })
 
       expect(yield* stored).toEqual([newer, newer, null])

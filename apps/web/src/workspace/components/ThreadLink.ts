@@ -1,3 +1,4 @@
+import { GroupLook } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
@@ -6,7 +7,6 @@ import { Html } from 'effect/ui/html'
 
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
-import { GroupGlyph } from '../group-looks.ts'
 import { threadHref } from '../thread-reference-links.ts'
 
 const ThreadTargetsProps = Schema.Struct({
@@ -20,14 +20,14 @@ const ThreadTargetsProps = Schema.Struct({
       reachable: Schema.Boolean,
     }),
   ),
-  groups: Schema.Record(Schema.String, GroupGlyph),
+  groups: Schema.Record(Schema.String, GroupLook),
 })
 
 export type PickThread<M> = (link: { readonly id: ThreadId; readonly from: ThreadId }) => M
 
 export type ThreadLinks<M> = Omit<typeof ThreadTargetsProps.Type, 'groups'> & {
   readonly pick: PickThread<M>
-  readonly groups?: Readonly<Record<string, GroupGlyph>>
+  readonly groups?: Readonly<Record<string, GroupLook>>
 }
 
 export const linkTarget = (

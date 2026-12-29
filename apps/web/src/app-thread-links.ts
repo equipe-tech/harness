@@ -1,4 +1,5 @@
 import { groupLook } from '@harness/contracts/coordination'
+import type { GroupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -8,8 +9,6 @@ import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import type { ThreadLinks } from './workspace/components/ThreadLink.ts'
-import { shownLook } from './workspace/group-looks.ts'
-import type { GroupGlyph } from './workspace/group-looks.ts'
 import { deletingThread } from './workspace/thread-changes.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
 
@@ -82,11 +81,13 @@ const projectTargets = (
       !deletingThread(state.threadChanges, thread.id),
   )
 
-  const groups: Record<string, GroupGlyph> = {}
+  const groups: Record<string, GroupLook> = {}
 
   for (const { group } of linked) {
-    if (group) {
-      groups[group.id] = shownLook(groupLook(group)).glyph
+    const look = group && groupLook(group)
+
+    if (look) {
+      groups[group.id] = look
     }
   }
 

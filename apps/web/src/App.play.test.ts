@@ -38,6 +38,7 @@ import {
   workspaceHttp,
   workspaceProtocol,
   workspaceRequests,
+  unavailable,
 } from './workspace-rpc.test-utils.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { newChatEditor } from './workspace/components/NewChat.test-utils.ts'
@@ -85,7 +86,6 @@ const requests = workspaceRequests(
 
 const inboxShortcut = HtmlLocator.role('button', { name: /^Inbox/ })
 const transcript = HtmlLocator.role('region', { name: 'Conversation timeline' })
-const unavailable = () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
 
 const liveValue = <A>(value: A) => Stream.succeed(value).pipe(Stream.concat(Stream.never))
 

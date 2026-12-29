@@ -66,13 +66,18 @@ const requestedLook = ({ icon, look }: typeof GroupThreads.Type) => {
   return icon && { glyph: icon }
 }
 
+const observesIcon = (
+  current: typeof ThreadGroup.Type,
+  icon: typeof ThreadGroup.Type.icon | null,
+) => current.look === undefined && icon === (current.icon ?? null)
+
 const renamedGroup = (current: typeof ThreadGroup.Type, input: typeof GroupThreads.Type) => {
   const { name, expectedIcon, expectedLook } = input
   const saved = groupLook(current)
   const look = requestedLook(input)
 
   if (
-    (expectedIcon !== undefined && expectedIcon !== (current.icon ?? null)) ||
+    (expectedIcon !== undefined && !observesIcon(current, expectedIcon)) ||
     (expectedLook !== undefined && !Equal.equals(expectedLook, saved))
   ) {
     return Effect.fail(invalid())
