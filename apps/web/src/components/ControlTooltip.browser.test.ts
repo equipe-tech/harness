@@ -8,29 +8,38 @@ const openPage = serveBrowserFixture(import.meta.resolve('./ControlTooltip.brows
 })
 
 const tooltip = "document.querySelector('.control-tooltip-positioner')"
-const shows = (text: string) => `${tooltip}.textContent === '${text}'`
+
+const shows = (text: string) =>
+  `${tooltip}.textContent === '${text}' && ${tooltip}.matches(':popover-open') === ${text !== ''}`
+
 const next = "document.getElementById('next')"
 const held = "document.getElementById('held')"
 const options = "document.querySelector('[aria-label=Options]')"
 const shortcut = 'Next in queueAltShift↓'
+
+type Point = { readonly x: number; readonly y: number }
+
+const centre = (page: Bun.WebView, element: string) =>
+  page.evaluate<Point>(`(() => {
+    const { x, y, width, height } = ${element}.getBoundingClientRect()
+
+    return { x: x + width / 2, y: y + height / 2 }
+  })()`)
 
 const openControls = async () => {
   const page = await openPage({ width: 360, height: 640 })
 
   expect(await waitFor(page, `!!${options}`)).toBe(true)
 
-  const centre = (element: string) =>
-    page.evaluate<{ readonly x: number; readonly y: number }>(`(() => {
-      const { x, y, width, height } = ${element}.getBoundingClientRect()
-
-      return { x: x + width / 2, y: y + height / 2 }
-    })()`)
-
-  const hover = async (element: string) =>
-    page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(await centre(element)) })
+  const hover = async (element: string, drag = {}) =>
+    page.cdp('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      ...(await centre(page, element)),
+      ...drag,
+    })
 
   const press = async (element: string) => {
-    const mouse = { ...(await centre(element)), button: 'left', clickCount: 1 }
+    const mouse = { ...(await centre(page, element)), button: 'left', clickCount: 1 }
 
     await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...mouse })
 
@@ -52,9 +61,14 @@ test('names a hovered control beside it, inside a narrow screen, even when it is
       const shown = ${tooltip}.getBoundingClientRect()
       const control = ${next}.getBoundingClientRect()
 
-      return [shown.left >= 0, shown.right <= innerWidth, shown.bottom <= control.top]
+      return [
+        shown.width > 0 && shown.height > 0,
+        shown.left >= 0,
+        shown.right <= innerWidth,
+        shown.bottom <= control.top,
+      ]
     })()`),
-  ).toEqual([true, true, true])
+  ).toEqual([true, true, true, true])
 
   await hover(held)
 
@@ -145,4 +159,20 @@ test('stays closed over an open popover and for a touch', async () => {
   expect(await waitFor(page, shows(''))).toBe(true)
 
   expect(await page.evaluate(`${options}.ariaExpanded`)).toBe('true')
+})
+
+test('opens on a hover after the hint of the focused control was dismissed', async () => {
+  const { page, hover } = await openControls()
+
+  await page.press('Tab')
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.press('Escape')
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
 })

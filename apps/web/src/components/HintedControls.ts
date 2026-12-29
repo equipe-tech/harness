@@ -104,8 +104,9 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     'pointerover',
     ({ target, pointerType, buttons }) => {
       const control = controlAt(target)
+      const hovering = held?.source === 'Pointer' && held.control === control
 
-      if (pointerType === 'touch' || buttons !== 0 || control === held?.control) {
+      if (pointerType === 'touch' || buttons !== 0 || hovering) {
         return
       }
 
