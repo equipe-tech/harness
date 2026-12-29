@@ -108,3 +108,22 @@ test('picking a composer style in Settings restyles the open thread without a re
 
   expect(await page.evaluate(inset)).toEqual([16, 16])
 })
+
+test.each(['default', 'wide'])(
+  'the conversation scrolls under the composer to the bottom of the window in %s width',
+  async (width) => {
+    const page = await openPage({ width: 1280, height: 800 })
+
+    expect(
+      await waitFor(page, "document.querySelector('.sheet > .timeline') !== null", 30_000),
+    ).toBe(true)
+
+    const mask = await page.evaluate<string>(`(() => {
+      document.querySelector('.shell').dataset.chatWidth = '${width}'
+
+      return getComputedStyle(document.querySelector('.sheet > .timeline')).maskImage
+    })()`)
+
+    expect(mask).toEndWith('rgba(0, 0, 0, 0) 100%)')
+  },
+)
