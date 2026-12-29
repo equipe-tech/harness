@@ -173,6 +173,10 @@ export const AppNoDeps = AppDef.make({
             ...navigated,
             selected: id,
             created: id,
+            starting: (starting) =>
+              starting?.request.inputId === pending.inputId
+                ? { ...starting, thread: id }
+                : starting,
             composing: false,
             workerPanel: closedPanel,
             drafts: (drafts) =>

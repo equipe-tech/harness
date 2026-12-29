@@ -4,7 +4,7 @@ import { imageBase64 } from '../../../packages/agent-loop/src/attachment.fixture
 import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./App.drop.fixture.ts'))
-const composer = "document.querySelector('[data-image-drop] [role=textbox]')"
+const composer = "document.querySelector('[data-image-drop] message-field')"
 
 test('uploads a second heading drop while the first is pending and removes its thumbnail and chip', async () => {
   const page = await openPage({ width: 1200 })

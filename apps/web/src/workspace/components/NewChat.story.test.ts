@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ThreadId } from '@harness/contracts/ids'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { CreateThread as Request, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ProjectCheckout } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
 import { Story } from 'effect/ui/testing'
 
 import { imageAttachment } from '../../../../../packages/agent-loop/src/attachment.fixture.ts'
@@ -19,6 +20,26 @@ const startedChat = (loaded: ProjectCheckout = fixtureCheckout) =>
     .loaded('newChat', fixtureChoices)
     .loaded('checkout', loaded)
 
+const submittedEvent = (
+  story: ReturnType<typeof startedChat>,
+  inputId: InputId,
+  projectName = 'fixture',
+) => {
+  const request = Schema.decodeUnknownSync(Request)(story.pending.at(-1)?.command.args)
+  const { checkout } = request
+
+  return NewChatEvents.Submitted({
+    inputId,
+    starting: {
+      request,
+      projectName,
+      provider: 'Codex',
+      host: 'fixture',
+      ...(checkout._tag === 'Branch' && { branch: checkout.branch }),
+    },
+  })
+}
+
 test('opens the created chat after a model pick while the chat is created', () => {
   const id = ThreadId.make('created')
 
@@ -29,7 +50,7 @@ test('opens the created chat after a model pick while the chat is created', () =
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make('input') }))
 
   story
-    .emitted(NewChatEvents.Submitted({ inputId: InputId.make('input') }))
+    .emitted(submittedEvent(story, InputId.make('input')))
     .expectExact(CreateThread)
     .keepPending(CreateThread)
 
@@ -128,6 +149,7 @@ const failedCreate = (
   story: ReturnType<typeof startedChat>,
   newInputId: string,
   expectedInputId = newInputId,
+  projectName?: string,
 ) => {
   story.send(NewChatMessage.SubmittedDraft({ newInputId: InputId.make(newInputId) }))
 
@@ -138,7 +160,7 @@ const failedCreate = (
   const inputId = InputId.make(expectedInputId)
 
   story
-    .emitted(NewChatEvents.Submitted({ inputId }))
+    .emitted(submittedEvent(story, inputId, projectName))
     .fail(CreateThread, new WorkspaceError({ reason: 'Unavailable' }))
     .emitted(NewChatEvents.FailedSubmission({ inputId }))
 
@@ -285,10 +307,10 @@ test('creates the chat with a fresh input ID after the project changes', () => {
   const retried = failedCreate(story, 'second', 'first')
 
   story
-    .send(NewChatMessage.AddedProject({ project: { name: 'other', path: '/other' } }))
+    .send(NewChatMessage.AddedProject({ project: { name: 'Other app', path: '/other' } }))
     .loaded('checkout', { ...fixtureCheckout, project: '/other' })
 
-  const moved = failedCreate(story, 'third')
+  const moved = failedCreate(story, 'third', 'third', 'Other app')
 
   expect([sent, retried, moved]).toMatchObject([
     { inputId: 'first', project: '/fixture' },

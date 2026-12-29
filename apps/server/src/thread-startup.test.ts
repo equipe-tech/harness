@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { retiredModel } from '@harness/agent-loop/model-provider'
+import type { ThreadFrame } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
@@ -18,6 +19,11 @@ import { watchThread } from './thread-watch.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { placement, restart } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
+
+const startedSteps = (frame: ThreadFrame | undefined) =>
+  frame?._tag === 'Detail'
+    ? frame.thread.startup?.progress?.steps.map(({ step }) => step)
+    : undefined
 
 test('current checkout starts can overlap but a waiting worktree change takes priority', async () => {
   await run(
@@ -161,6 +167,8 @@ test('opens a saved chat before checkout and submits once after the caller scope
         { _tag: 'Detail', thread: { id, branch: 'harness/f7a313785dd5' } },
       ])
 
+      expect(startedSteps(frames[0])).toEqual(['Project', 'Checkout', 'Agent'])
+
       yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
 
       expect(yield* create).toBe(id)
@@ -191,7 +199,14 @@ test('keeps a failed checkout visible and retries the original input on the same
       )
 
       expect(Option.getOrThrow(failed)).toMatchObject({
-        thread: { id, startup: { failure: 'InvalidSettings', request: { text: 'Fix login' } } },
+        thread: {
+          id,
+          startup: {
+            failure: 'InvalidSettings',
+            request: { text: 'Fix login' },
+            progress: { steps: [{ step: 'Project' }], endedAt: expect.any(Number) },
+          },
+        },
       })
 
       expect(provider.requests).toEqual([])
@@ -251,7 +266,9 @@ test('recovers a saved creation on startup and permits confirmed deletion after 
       const impact = yield* deletion.impact(id)
 
       expect(impact.worktree).toBeNull()
+      expect(execution.changes.startup.read(id)).toBeDefined()
       expect(yield* deletion.remove(id, impact)).toEqual({ _tag: 'None' })
+      expect(execution.changes.startup.read(id)).toBeUndefined()
       expect((yield* reader.GetThread({ id }).pipe(Effect.flip)).reason).toBe('NotFound')
       expect(provider.requests).toEqual([])
     }),

@@ -14,7 +14,6 @@ import { archiveAdvance } from './app-thread-navigation.ts'
 import { AppNoDeps } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -509,7 +508,6 @@ const archiveOpenSecond = () =>
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(third))
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .expect(archivedNotice(second.title))
     .toExist()
@@ -527,7 +525,6 @@ test('undoes the archive with mod+z outside an editable field only', () => {
     .resolve(RememberThread, undefined)
     .loaded('thread', threadDetail(second))
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
     .expectMount(blankEditor)
     .fireDocument('keydown', { key: 'z', meta: true })
     .expectIgnored()

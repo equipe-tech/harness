@@ -1288,6 +1288,7 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
     const pushed = yield* Deferred.make<Workspace>()
     const request = yield* Deferred.make<CreateThread>()
     const accepted = yield* Deferred.make<ThreadId>()
+    const watched = yield* Deferred.make<ThreadId>()
     const detail = yield* Deferred.make<ThreadDetail>()
 
     const workspace = liveThen({ threads: [snapshot], preview: false }, Deferred.await(pushed))
@@ -1297,7 +1298,9 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
         workspace,
         watchThread: (thread) =>
           thread === newId
-            ? Stream.fromEffect(Deferred.await(detail)).pipe(Stream.concat(Stream.never))
+            ? Stream.fromEffect(
+                Deferred.succeed(watched, thread).pipe(Effect.andThen(Deferred.await(detail))),
+              ).pipe(Stream.concat(Stream.never))
             : liveValue(snapshot),
         create: (input) =>
           Deferred.succeed(request, input).pipe(Effect.andThen(Deferred.await(accepted))),
@@ -1317,11 +1320,19 @@ test('opens the created thread before its pushed sidebar row arrives', async () 
 
     yield* play.expect(Locator.text('Starting chat…')).toExist()
 
+    yield* play.expect(Locator.className('sheet-home')).toHaveCount(1)
+
     const { inputId } = yield* Deferred.await(request)
 
     yield* Deferred.succeed(accepted, newId)
 
-    yield* play.expect(Locator.text('Opening conversation…')).toExist()
+    yield* play.expect(Locator.className('sheet-home')).toHaveCount(0)
+
+    expect(yield* Deferred.await(watched)).toBe(newId)
+
+    yield* play
+      .expect(HtmlLocator.role('textbox', { name: 'Message draft' }))
+      .toHaveAttribute('aria-disabled', 'true')
 
     yield* play.expect(pending).toHaveText(title)
 
