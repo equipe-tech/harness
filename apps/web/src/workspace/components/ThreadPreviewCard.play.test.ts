@@ -142,6 +142,14 @@ test('moves to the next row at once and never shows the late reply of the previo
 
     yield* TestClock.adjust('1 millis')
 
+    expect(play.root.model()?.shown?.thread.title).toBe('Title of next')
+
+    yield* play.expect(placeholder).toExist()
+
+    yield* TestClock.adjust('120 millis')
+
+    yield* play.expect(card).toHaveText(/Ask next.*Answer next/su)
+
     yield* Deferred.succeed(late, answered('slow'))
 
     play.root.send({
@@ -151,12 +159,6 @@ test('moves to the next row at once and never shows the late reply of the previo
     })
 
     yield* TestHost.settle
-
-    expect(play.root.model()?.shown?.thread.title).toBe('Title of next')
-
-    yield* play.expect(placeholder).toExist()
-
-    yield* TestClock.adjust('120 millis')
 
     yield* play.expect(card).toHaveText(/Ask next.*Answer next/su)
   }).pipe(Effect.scoped, Effect.provide(platform), Effect.runPromise)
