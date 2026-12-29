@@ -21,7 +21,6 @@ const openedInbox = ({ listView }: AppModel) => ({
   lifecycleBatch: (batch: AppModel['lifecycleBatch']) => batch && { ...batch, advance: null },
   archiveRecovery: null,
   view: listView,
-  search: null,
   selection: null,
   hoveredThread: null,
   panelOpen: false,

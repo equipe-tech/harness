@@ -63,10 +63,10 @@ test('saves the dragged panel width when maximizing ends the drag', () => {
   expect(saves(maximized)).toEqual([{ panelWidth: 520 }])
 })
 
-test('does not save a sidebar revealed by search with a later panel width change', () => {
+test('does not save a sidebar revealed by Settings with a later panel width change', () => {
   const changed = story()
     .send(AppMessage.ToggledRail())
-    .send(AppMessage.ToggledSearch())
+    .send(AppMessage.OpenedSettings())
     .send(AppMessage.NudgedPanelWidth({ steps: 1 }))
 
   expect(saves(changed)).toEqual([

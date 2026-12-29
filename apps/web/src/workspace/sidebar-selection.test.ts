@@ -27,7 +27,7 @@ test('anchors a reverse range by ID in the current sidebar order and shrinks fro
 
   const rows = sidebarOrder(
     { preview: false, threads: [member, loose, pin] },
-    { view: 'Threads', search: null, collapsed: [] },
+    { view: 'Threads', collapsed: [] },
   )
 
   const range = pickSelection(rows, first, pin.id, 'Range')

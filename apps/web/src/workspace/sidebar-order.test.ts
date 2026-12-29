@@ -43,9 +43,9 @@ const workspace: Workspace = {
 
 const ids = (threads: ReadonlyArray<ThreadSummary>) => threads.map(({ id }): string => id)
 
-const threads = { view: 'Threads' as const, collapsed: ['/work/beta'], search: null }
+const threads = { view: 'Threads' as const, collapsed: ['/work/beta'] }
 
-test('keeps set-aside threads searchable and lists only open shelves and the open thread after the live rows', () => {
+test('lists only open shelves and the open thread after the live rows', () => {
   const group = { id: 'build', name: 'Release' }
   const completed = { state: 'Completed', revision: 'a', at: 1 } as const
   const snoozed = { state: 'Snoozed', revision: 'b', at: 2 } as const
@@ -96,15 +96,6 @@ test('keeps set-aside threads searchable and lists only open shelves and the ope
   }
 
   expect(ids(sidebarOrder(listed, { ...threads, view: 'Archived' }))).toEqual(['stored'])
-
-  expect(ids(sidebarOrder(listed, { ...threads, search: 'release' }))).toEqual([
-    'active',
-    'old',
-    'new',
-    'later',
-    'never',
-    'soon',
-  ])
 
   expect(attentionQueue(listed.threads)).toEqual([])
   expect(inboxCount(listed.threads, null)).toBe(0)
@@ -219,8 +210,11 @@ test('orders the shown coordinators like the sidebar in each view', () => {
     ids(sidebarOrder(workspace, threads)),
     ids(sidebarOrder(workspace, { ...threads, view: 'Activity' })),
     ids(sidebarOrder(workspace, { ...threads, view: 'Archived' })),
-    ids(sidebarOrder(workspace, { ...threads, view: 'Archived', search: 'beta' })),
-  ]).toEqual([['a2', 'a1', 'c1'], ['b1', 'a2', 'c1', 'a1'], ['z2', 'z1'], ['b1']])
+  ]).toEqual([
+    ['a2', 'a1', 'c1'],
+    ['b1', 'a2', 'c1', 'a1'],
+    ['z2', 'z1'],
+  ])
 })
 
 test('keeps projects in path order when their threads arrive by position', () => {
@@ -290,7 +284,6 @@ test('keeps groups together and scopes collapse to the project and group ID, not
   expect(ids(sidebarOrder(grouped, threads))).toEqual(['c', 'a', 'b', 'd'])
   expect(ids(sidebarOrder(grouped, folded))).toEqual(['b', 'd'])
   expect(ids(sidebarOrder(grouped, { ...threads, collapsed: ['/work/one'] }))).toEqual(['d'])
-  expect(ids(sidebarOrder(grouped, { ...folded, search: 'release' }))).toEqual(['a', 'b', 'c', 'd'])
 })
 
 test('interleaves pins across groups and loose threads before any unpinned row in each project', () => {

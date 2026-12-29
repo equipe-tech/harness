@@ -1,57 +1,71 @@
 import type { Html } from 'effect/ui/html'
 
-const titleOffsets = (title: string) => {
-  const offsets: Array<{ start: number; end: number }> = []
+import { foldText } from '../palette-ranking.ts'
+
+type Range = { start: number; end: number }
+
+const foldedOffsets = (title: string) => {
+  const offsets: Array<Range> = []
   let start = 0
+  let folded = ''
 
   for (const letter of title) {
-    for (let i = 0; i < letter.toLowerCase().length; i += 1) {
-      offsets.push({ start, end: start + letter.length })
+    const end = start + letter.length
+    const base = foldText(letter)
+    const last = offsets.at(-1)
+
+    if (base === '' && last !== undefined) {
+      last.end = end
     }
 
-    start += letter.length
+    for (let i = 0; i < base.length; i += 1) {
+      offsets.push({ start, end })
+    }
+
+    folded += base
+
+    start = end
   }
 
-  return offsets
+  return { folded, offsets }
 }
 
-const matchRanges = (title: string, query: string) => {
-  const folded = title.toLowerCase()
-  const offsets = folded.length === title.length ? [] : titleOffsets(title)
-  const ranges: Array<{ start: number; end: number }> = []
+const matchRanges = (title: string, words: ReadonlyArray<string>) => {
+  const { folded, offsets } = foldedOffsets(title)
+  const found: Array<Range> = []
 
-  for (
-    let index = folded.indexOf(query);
-    index !== -1;
-    index = folded.indexOf(query, index + query.length)
-  ) {
-    const start = offsets[index]?.start ?? index
-    const end = offsets[index + query.length - 1]?.end ?? index + query.length
+  for (const word of words) {
+    for (let at = folded.indexOf(word); at !== -1; at = folded.indexOf(word, at + word.length)) {
+      const first = offsets[at]
+      const last = offsets[at + word.length - 1]
 
+      if (first && last) {
+        found.push({ start: first.start, end: last.end })
+      }
+    }
+  }
+
+  const ranges: Array<Range> = []
+
+  for (const range of found.sort((left, right) => left.start - right.start)) {
     const previous = ranges.at(-1)
 
-    if (previous && previous.end > start) {
-      previous.end = end
+    if (previous && previous.end >= range.start) {
+      previous.end = Math.max(previous.end, range.end)
     } else {
-      ranges.push({ start, end })
+      ranges.push(range)
     }
   }
 
   return ranges
 }
 
-export const highlightedTitle = <M>(
-  h: Html.H<M>,
-  title: string,
-  search: string | null | undefined,
-) => {
-  const query = search?.trim().toLowerCase()
-
-  if (!query) {
+export const highlightedTitle = <M>(h: Html.H<M>, title: string, words: ReadonlyArray<string>) => {
+  if (words.length === 0) {
     return title
   }
 
-  const ranges = matchRanges(title, query)
+  const ranges = matchRanges(title, words)
 
   const pieces = ranges.flatMap(({ start, end }, i) => [
     title.slice(ranges[i - 1]?.end ?? 0, start),

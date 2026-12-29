@@ -5,18 +5,17 @@ import { HtmlSubscription } from 'effect/ui/html'
 
 import { attentionSubscription } from './app-attention.ts'
 import { commandSubscription } from './app-background.ts'
-import { chatThread, sideParent } from './app-chat-thread.ts'
+import { sideParent } from './app-chat-thread.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
-import { escapeMessage } from './app-escape.ts'
+import { escapeMessage, focusedChat } from './app-escape.ts'
 import { answeredSubscription, expiredPreview } from './app-inbox.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
-import { composerThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { sideChatSubscriptions } from './app-side-chat-subscriptions.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
@@ -35,7 +34,7 @@ import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { repeatedClicks } from './workspace/repeated-click.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
-import { focusedSideChat, overlaidPanelQuery } from './workspace/worker-panel.ts'
+import { overlaidPanelQuery } from './workspace/worker-panel.ts'
 
 const storageKeys = ({ preferencesSaved }: AppModel) =>
   Stream.suspend(() =>
@@ -59,12 +58,9 @@ const commandThread = ({ model, props, queries }: AppScope) => {
   return id === undefined || startingThread(queries, id) ? undefined : id
 }
 
-const escapeShortcut = ({ model, props, queries }: AppScope) => {
-  const side = focusedSideChat(model.workerPanel)
-  const selected = side?.id ?? selectedId(queries.workspace, model, props.selected) ?? null
-  const state = { ...model, selected }
-  const thread = side ? chatThread({ model, queries }, side.id) : queries.thread
-  const message = escapeMessage(state, composerThread(queries.workspace, thread, state))
+const escapeShortcut = (scope: AppScope) => {
+  const { state, thread } = focusedChat(scope)
+  const message = escapeMessage(state, thread)
 
   return message === undefined
     ? []
@@ -156,8 +152,20 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ),
   ),
   HtmlSubscription.shortcuts([
-    { key: 'k', mod: true, whileTyping: true, message: AppMessage.ToggledSearch() },
-    { key: 'n', mod: true, whileTyping: true, message: AppMessage.StartedChat({}) },
+    {
+      key: 'k',
+      mod: true,
+      whileTyping: true,
+      whileModal: model.palette !== null,
+      message: AppMessage.ToggledPalette(),
+    },
+    {
+      key: 'n',
+      mod: true,
+      whileTyping: true,
+      whileModal: model.palette !== null,
+      message: AppMessage.StartedChat({}),
+    },
     sidebarShortcut(model),
     ...escapeShortcut({ model, props, queries }),
     ...(remembersSideChat({ model, queries })

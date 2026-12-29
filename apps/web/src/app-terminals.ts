@@ -59,7 +59,7 @@ const hostsTerminals = (workspace: WorkspaceResult, thread: ThreadDetail | undef
   thread.coordinator === undefined &&
   thread.archivedAt === undefined
 
-const terminalHost = ({ model, props, queries }: AppScope) => {
+export const terminalHost = ({ model, props, queries }: AppScope) => {
   const id = selectedId(queries.workspace, model, props.selected)
   const thread = AsyncResult.isSuccess(queries.thread) ? queries.thread.value : undefined
 
@@ -184,8 +184,8 @@ export const terminalUpdates = {
   ),
   ToggledTerminals: AppDef.update('ToggledTerminals', ($, { id }) =>
     showsTerminals($.model.workerPanel)
-      ? $.evolve({ workerPanel: closedPanel })
-      : $.evolve(openedPanel($.model, id)),
+      ? $.evolve({ workerPanel: closedPanel, palette: null })
+      : $.evolve({ ...openedPanel($.model, id), palette: null }),
   ),
   ReceivedTerminals: received,
   RetriedTerminals: AppDef.update('RetriedTerminals', ($) =>

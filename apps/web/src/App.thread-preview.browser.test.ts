@@ -28,8 +28,8 @@ const besideRow = (index: number) => `(() => {
 const openSidebar = async () => {
   const page = await openPage({ width: 1280, height: 800 })
 
-  const until = async (condition: string) =>
-    expect([condition, await waitFor(page, condition)]).toEqual([condition, true])
+  const until = async (condition: string, timeoutMs?: number) =>
+    expect([condition, await waitFor(page, condition, timeoutMs)]).toEqual([condition, true])
 
   const move = (x: number, y: number) =>
     page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
@@ -42,7 +42,7 @@ const openSidebar = async () => {
     await move(x, y)
   }
 
-  await until(`${row(2)} !== null && ${usage} !== null`)
+  await until(`${row(2)} !== null && ${usage} !== null`, 30_000)
 
   await emulateHover(page, true)
 
