@@ -46,6 +46,7 @@ export const ProjectCheckout = Schema.Struct({
   project: Schema.NonEmptyString,
   current: Schema.NullOr(Schema.String),
   branches: Schema.Array(Schema.NonEmptyString),
+  defaultBranch: Schema.optionalKey(Schema.NonEmptyString),
   remoteBases: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   worktrees: Schema.Array(PreviousWorktree),
 })

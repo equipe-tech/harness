@@ -14,11 +14,27 @@ export const ThreadGroupIcon = Schema.Literals([
 
 export type ThreadGroupIcon = typeof ThreadGroupIcon.Type
 
+const LookName = Schema.String.check(Schema.isPattern(/^[a-zA-Z]{1,40}$/u))
+
+export const GroupLook = Schema.Struct({
+  glyph: LookName,
+  color: Schema.optionalKey(LookName),
+})
+
+export type GroupLook = typeof GroupLook.Type
+
 export const ThreadGroup = Schema.Struct({
   id: Schema.NonEmptyString,
   name: ThreadTitle,
   icon: Schema.optionalKey(ThreadGroupIcon),
+  look: Schema.optionalKey(GroupLook),
 })
+
+export const groupLook = ({
+  icon,
+  look,
+}: Pick<typeof ThreadGroup.Type, 'icon' | 'look'>): GroupLook | null =>
+  look ?? (icon ? { glyph: icon } : null)
 
 export const ProjectGroups = Schema.Struct({
   project: Schema.NonEmptyString,
@@ -58,6 +74,13 @@ export const GroupThreads = Schema.Struct({
   icon: Schema.optionalKey(
     Schema.NullOr(ThreadGroupIcon).annotate({
       description: 'For create or rename. Omit to keep the existing icon or use null to clear it.',
+    }),
+  ),
+  expectedLook: Schema.optionalKey(Schema.NullOr(GroupLook)),
+  look: Schema.optionalKey(
+    Schema.NullOr(GroupLook).annotate({
+      description:
+        'For create or rename. Replaces icon. Omit to keep the existing look or use null to clear it.',
     }),
   ),
 })

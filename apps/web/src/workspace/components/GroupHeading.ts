@@ -1,3 +1,4 @@
+import { groupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import { Array as Arr } from 'effect'
 import type { Html } from 'effect/ui/html'
@@ -17,6 +18,7 @@ import { selectableThread } from '../sidebar-selection.ts'
 import { threadReadRequest } from '../thread-read.ts'
 import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
+import { groupMark } from './GroupMark.ts'
 
 type Section = ReturnType<typeof projectGroups>[number]
 
@@ -136,13 +138,20 @@ const groupIndicator = <M>(
     .children(threadStatus(h, target.status))
 }
 
-const groupCount = <M>(h: Html.H<M>, count: number, pinned: number) =>
-  h.span
+const pinnedCount = (members: Section['members']) =>
+  Arr.countBy(members, (row) => row.pinnedAt !== undefined)
+
+const groupCount = <M>(h: Html.H<M>, { count, members }: Section) => {
+  const pinned = pinnedCount(members)
+
+  return h.span
     .class('sidebar-count')
+    .attr('aria-hidden', 'true')
     .children(
       pinned > 0 && icon(h, 'pin'),
       pinned > 0 && pinned < count ? `${pinned}/${count}` : String(count),
     )
+}
 
 const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M) =>
   h.button
@@ -158,8 +167,9 @@ const groupNewChat = <M>(h: Html.H<M>, name: string, disabled: boolean, start: M
 
 const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
   const { name, project, groupId, members, count, collapsed } = section
-  const glyph = members[0]?.group?.icon
-  const pinned = Arr.countBy(members, (row) => row.pinnedAt !== undefined)
+  const group = members[0]?.group
+  const look = group ? groupLook(group) : null
+  const pinned = pinnedCount(members)
   const pins = pinned === 0 ? '' : `, ${pinned} pinned${collapsed ? '' : ' above'}`
   const label = `${name}, ${counted(count, 'thread')}${pins}`
 
@@ -176,9 +186,8 @@ const groupToggle = <M>(h: Html.H<M>, section: Section, toggle: M) => {
     .on('click', toggle)
     .children(
       icon(h, collapsed ? 'chevronRight' : 'chevronDown'),
-      glyph && icon(h, glyph),
+      look && groupMark(h, look),
       h.span.class('truncate').children(name),
-      groupCount(h, count, pinned),
     )
 }
 
@@ -200,14 +209,17 @@ export const groupHeading = <M>(
           actions.newChat &&
             groupNewChat(h, section.name, actions.disabled === true, actions.action('New', [])),
         ),
-      actions.menu !== false &&
-        choiceMenu(h, {
-          key: `group-options-${section.key}`,
-          open,
-          label: `Group options for ${section.name}`,
-          look: control,
-          content: icon(h, 'more'),
-          choices: groupChoices(section, actions),
-          changed: actions.menu,
-        }),
+      h.span.class('group-trailing').children(
+        groupCount(h, section),
+        actions.menu !== false &&
+          choiceMenu(h, {
+            key: `group-options-${section.key}`,
+            open,
+            label: `Group options for ${section.name}`,
+            look: `group-options ${control}`,
+            content: icon(h, 'more'),
+            choices: groupChoices(section, actions),
+            changed: actions.menu,
+          }),
+      ),
     )

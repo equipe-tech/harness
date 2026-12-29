@@ -14,9 +14,13 @@ export const baseBranch = (checkout: ProjectCheckout, model: Pick<NewChatModel, 
     return checkout.branches.find((branch) => branch === model.base) ?? null
   }
 
-  return checkout.current !== null && checkout.branches.includes(checkout.current)
-    ? checkout.current
-    : (checkout.branches[0] ?? null)
+  return (
+    [checkout.defaultBranch, checkout.current].find(
+      (branch) => branch && checkout.branches.includes(branch),
+    ) ??
+    checkout.branches[0] ??
+    null
+  )
 }
 
 type CheckoutTarget = Pick<
@@ -185,7 +189,7 @@ export const checkoutPick = (
 }
 
 export const orderedBranches = (checkout: ProjectCheckout, base: string | null) =>
-  base === null
+  base === null || !checkout.branches.includes(base)
     ? checkout.branches
     : [base, ...checkout.branches.filter((branch) => branch !== base)]
 

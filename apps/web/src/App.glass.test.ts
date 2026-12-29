@@ -32,9 +32,7 @@ const glass = (on: boolean) => `document.documentElement.toggleAttribute('data-g
 test('glass keeps the composer solid and moves nothing in a thread or in Settings', async () => {
   const page = await openPage({ width: 1280, height: 800 })
 
-  expect(await waitFor(page, "document.querySelector('.message-field') !== null", 30_000)).toBe(
-    true,
-  )
+  expect(await waitFor(page, "document.querySelector('message-field') !== null", 30_000)).toBe(true)
 
   await page.evaluate(glass(false))
 
@@ -64,9 +62,7 @@ test('glass keeps the composer solid and moves nothing in a thread or in Setting
 test('focusing the message field draws no border around it', async () => {
   const page = await openPage({ width: 1280, height: 800 })
 
-  expect(await waitFor(page, "document.querySelector('.message-field') !== null", 30_000)).toBe(
-    true,
-  )
+  expect(await waitFor(page, "document.querySelector('message-field') !== null", 30_000)).toBe(true)
 
   await page.evaluate('document.activeElement.blur()')
 
@@ -82,9 +78,7 @@ test('focusing the message field draws no border around it', async () => {
 test('picking a composer style in Settings restyles the open thread without a reload', async () => {
   const page = await openPage({ width: 1280, height: 800 })
 
-  expect(await waitFor(page, "document.querySelector('.message-field') !== null", 30_000)).toBe(
-    true,
-  )
+  expect(await waitFor(page, "document.querySelector('message-field') !== null", 30_000)).toBe(true)
 
   const inset = `(() => {
     const [field, context] = ['.composer-raised', '.composer-context'].map((name) =>
@@ -110,7 +104,34 @@ test('picking a composer style in Settings restyles the open thread without a re
   await page.evaluate(`[...document.querySelectorAll('button')]
     .find(({ textContent }) => textContent === 'Settings').click()`)
 
-  expect(await waitFor(page, "document.querySelector('.message-field') !== null")).toBe(true)
+  expect(await waitFor(page, "document.querySelector('message-field') !== null")).toBe(true)
 
   expect(await page.evaluate(inset)).toEqual([16, 16])
 })
+
+test.each(['default', 'wide'])(
+  'the conversation scrolls under the composer to the bottom of the window in %s width',
+  async (width) => {
+    const page = await openPage({ width: 1280, height: 800 })
+
+    expect(
+      await waitFor(page, "document.querySelector('.sheet > .timeline') !== null", 30_000),
+    ).toBe(true)
+
+    expect(
+      await waitFor(
+        page,
+        "parseFloat(document.querySelector('.sheet').style.getPropertyValue('--composer-cover')) > 24",
+        30_000,
+      ),
+    ).toBe(true)
+
+    const mask = await page.evaluate<string>(`(() => {
+      document.querySelector('.shell').dataset.chatWidth = '${width}'
+
+      return getComputedStyle(document.querySelector('.sheet > .timeline')).maskImage
+    })()`)
+
+    expect(mask).toEndWith('rgba(0, 0, 0, 0) 100%)')
+  },
+)

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, ToolCallId } from '@harness/contracts/ids'
-import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 
 import {
   assistantText,
@@ -333,6 +333,72 @@ test('ends a billing-restricted run and waits for new input before calling the m
   )
 
   expect(events.some((event) => event._tag === 'RunPaused')).toBe(false)
+})
+
+test('a message that waits while the run saves its end is refused instead of left unread', async () => {
+  const ending = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  const gatedStore = Layer.effect(
+    ThreadStore,
+    ThreadStore.use((store) =>
+      Effect.succeed(
+        ThreadStore.of({
+          ...store,
+          appendBatch: (id, events, ...rest) =>
+            Effect.andThen(
+              events.some(({ _tag }) => _tag === 'RunEnded')
+                ? Effect.andThen(signal(ending), Deferred.await(release))
+                : Effect.void,
+              store.appendBatch(id, events, ...rest),
+            ),
+          append: (id, event, ...rest) =>
+            Effect.andThen(
+              event._tag === 'RunEnded'
+                ? Effect.andThen(signal(ending), Deferred.await(release))
+                : Effect.void,
+              store.append(id, event, ...rest),
+            ),
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
+
+  const { receipt, events } = await Effect.gen(function* () {
+    const loop = yield* AgentLoop
+    const store = yield* ThreadStore
+
+    yield* loop.submit(thread, 'start a run', 'Interrupt')
+
+    const running = yield* Effect.forkScoped(loop.run(thread))
+
+    yield* Deferred.await(ending)
+
+    const steering = yield* loop
+      .steer(thread, {
+        text: 'too late',
+        delivery: 'Interrupt',
+        inputId: InputId.make('late'),
+        attachmentIds: [],
+        mentions: [],
+        account: undefined,
+      })
+      .pipe(Effect.forkScoped({ startImmediately: true }))
+
+    yield* signal(release)
+
+    yield* Fiber.join(running)
+
+    return { receipt: yield* Fiber.join(steering), events: yield* store.read(thread) }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(loopLayer(scriptedProvider([stop]).layer, [], gatedStore)),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )
+
+  expect(Option.isNone(receipt)).toBe(true)
+  expect(events.at(-1)?._tag).toBe('RunEnded')
 })
 
 test('a late cancellation leaves the saved terminal failure intact', async () => {

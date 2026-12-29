@@ -61,6 +61,7 @@ import {
   sidebarViewFields,
   sidebarViewMessages,
 } from './workspace/sidebar-views.ts'
+import { StartingChat } from './workspace/starting-chat.ts'
 import { emptyTerminalPanel, terminalMessages, TerminalPanel } from './workspace/terminal-panel.ts'
 import { HeldUnread, ThreadChange } from './workspace/thread-changes.ts'
 import { PendingMessage, ThreadDraft } from './workspace/thread-draft.ts'
@@ -126,6 +127,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     inputId: InputId,
     start: Schema.optionalKey(Schema.Natural),
     request: Schema.optionalKey(CreateThread),
+    starting: Schema.optionalKey(StartingChat),
   },
   RejectedGroupChat: {
     draft: NewChatDraft,
@@ -289,6 +291,7 @@ export const AppModel = Schema.Struct({
   chatGroup: Schema.NullOr(Schema.String),
   chatStart: Schema.Int,
   creating: Schema.NullOr(InputId),
+  starting: Schema.NullOr(StartingChat),
   startupRetries: Schema.Record(
     Schema.String,
     Schema.Struct({
@@ -407,6 +410,7 @@ export const initialModel = (
   chatGroup: null,
   chatStart: 0,
   creating: null,
+  starting: null,
   startupRetries: {},
   newChatDraft: newChatDraft?.group === undefined ? newChatDraft : null,
   groupDrafts: restoredGroupDrafts(groupDrafts),

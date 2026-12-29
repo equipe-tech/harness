@@ -15,7 +15,7 @@ const openPage = serveBrowserFixture(import.meta.resolve('./App.side-chats.brows
 
 const policy = '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">'
 
-const field = (label: string) => `document.querySelector('[role="textbox"][aria-label="${label}"]')`
+const field = (label: string) => `document.querySelector('message-field[aria-label="${label}"]')`
 
 const parentField = field('Message draft')
 const sideField = field('Side chat message')
@@ -258,6 +258,43 @@ test('stray typing, focus and Escape follow the chat used last and never cross o
   await until(`${parentField}.textContent === 'bc'`)
 })
 
+test.each([
+  ['wide', 1600],
+  ['default', 1600],
+  ['default', 560],
+] as const)(
+  'the conversation fades out behind a question before the context row in %s width at %i pixels',
+  async (chatWidth, width) => {
+    const { page, until, announce } = await openParent(width)
+
+    await page.evaluate(`document.querySelector('.shell').dataset.chatWidth = '${chatWidth}'`)
+
+    await announce('ask-parent')
+
+    await until("document.querySelector('.sheet > .composer-area > .composer-context') !== null")
+
+    const { fadeEnd, card, context } = await page.evaluate<{
+      readonly fadeEnd: number
+      readonly card: number
+      readonly context: number
+    }>(`(() => {
+      const timeline = document.querySelector('.sheet > .timeline')
+      const top = (name) => document.querySelector(name).getBoundingClientRect().top
+      const [, cover = 0] = getComputedStyle(timeline).maskImage.match(/100%(?: - ([0-9.]+)px[)])?[)]$/)
+
+      return {
+        fadeEnd: timeline.getBoundingClientRect().bottom - Number(cover),
+        card: top('.sheet > .composer-area .question-card'),
+        context: top('.sheet > .composer-area > .composer-context'),
+      }
+    })()`)
+
+    expect(fadeEnd).toBeGreaterThan(card)
+
+    expect(fadeEnd).toBeLessThanOrEqual(context)
+  },
+)
+
 test('a question that arrives in the parent leaves the side chat and its focus in place', async () => {
   const { page, until, click, strayKey } = await openSideChat(1280)
 
@@ -294,24 +331,28 @@ test('a passage selected in a reply opens a side chat that quotes it and sends n
   const { page, until, click } = await openSideChat(1280)
 
   await page.evaluate(`(() => {
-    const words = [...document.querySelectorAll('main .message-assistant p')].at(-1).firstChild
+    const lines = [...document.querySelectorAll('main .message-assistant p')].slice(-6)
     const range = document.createRange()
-    range.setStart(words, 0)
-    range.setEnd(words, 'Paragraph 59'.length)
+    range.setStart(lines[0].firstChild, 0)
+    range.setEnd(lines[2].firstChild, 'Paragraph 56'.length)
     getSelection().removeAllRanges()
     getSelection().addRange(range)
   })()`)
 
   await until(`(() => {
-    const passage = getSelection().rangeCount && getSelection().getRangeAt(0).getBoundingClientRect()
+    const words = [...document.querySelectorAll('main .message-assistant p')].at(-4).firstChild
+    const last = document.createRange()
+    last.setStart(words, 'Paragraph '.length)
+    last.setEnd(words, 'Paragraph 56'.length)
+    const word = last.getBoundingClientRect()
     const ask = document.querySelector('.passage-action button')?.getBoundingClientRect()
-    return ask && ask.bottom <= passage.top && passage.top - ask.bottom < 16 && Math.abs(ask.left - passage.left) < 16
+    return ask && ask.top >= word.bottom && ask.top - word.bottom < 16 && Math.abs(ask.left - word.right) < 2
   })()`)
 
   await click('Ask in side chat')
 
   await until(
-    `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 59')`,
+    `document.activeElement === ${sideField} && ${sideField}.textContent.includes('> Paragraph 56')`,
   )
 
   expect(
@@ -321,22 +362,119 @@ test('a passage selected in a reply opens a side chat that quotes it and sends n
   ).toBe('')
 })
 
-test('the button for a long passage stays inside the visible conversation', async () => {
+const placement = `(() => {
+  const box = (node) => node?.getBoundingClientRect()
+  return {
+    ask: box(document.querySelector('.passage-action button')),
+    passage: getSelection().rangeCount ? box(getSelection().getRangeAt(0)) : undefined,
+    composer: box(document.querySelector('main > .composer-area')),
+    timeline: box(document.querySelector('main > .timeline')),
+  }
+})()`
+
+const selectLines = (from: number, to: number, belowComposer: number) => `(() => {
+  const lines = [...document.querySelectorAll('main .message-assistant')].at(-1).querySelectorAll('p')
+  const range = document.createRange()
+  range.setStart(lines[${from}].firstChild, 0)
+  range.setEnd(lines[${to}].firstChild, 12)
+  const composer = document.querySelector('main > .composer-area').getBoundingClientRect()
+  document.querySelector('main > .timeline').scrollTop += range.getBoundingClientRect().bottom - composer.top - ${belowComposer}
+  getSelection().removeAllRanges()
+  getSelection().addRange(range)
+})()`
+
+test('the button for a passage larger than the view stays whole above the composer', async () => {
   const { page, until } = await openParent(1280)
 
-  await page.evaluate(`(() => {
-    const lines = [...document.querySelectorAll('main .message-assistant')].at(-1).querySelectorAll('p')
-    const range = document.createRange()
-    range.setStart(lines[5].firstChild, 0)
-    range.setEnd(lines[58].firstChild, 5)
-    getSelection().removeAllRanges()
-    getSelection().addRange(range)
-  })()`)
+  await page.evaluate(selectLines(5, 50, 24))
 
-  await until(`(() => {
-    const ask = document.querySelector('.passage-action button')?.getBoundingClientRect()
-    return ask && Boolean(document.elementFromPoint(ask.left + ask.width / 2, ask.top + ask.height / 2)?.closest('.passage-action'))
-  })()`)
+  await until(`(({ ask, passage, composer, timeline }) =>
+    ask && passage.top < timeline.top && passage.bottom > composer.top && ask.bottom <= composer.top &&
+    Boolean(document.elementFromPoint(ask.left + ask.width / 2, ask.top + ask.height / 2)?.closest('.passage-action'))
+  )(${placement})`)
+})
+
+test('the button moves above a passage that has no room below it', async () => {
+  const { page, until } = await openParent(1280)
+
+  await page.evaluate(selectLines(48, 50, -10))
+
+  await until(`(({ ask, passage, composer }) =>
+    ask && passage.bottom < composer.top && ask.bottom <= passage.top && passage.top - ask.bottom < 16
+  )(${placement})`)
+})
+
+test('the button leaves the composer when a shorter window takes the room below the passage', async () => {
+  const { page, until } = await openParent(1280)
+
+  await page.evaluate(selectLines(38, 40, -200))
+
+  await until(`(({ ask, passage }) => ask && ask.top >= passage.bottom)(${placement})`)
+
+  const height = Number(await page.evaluate('innerHeight'))
+
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: height - 190,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+
+  await until(`innerHeight === ${height - 190} && (({ ask, passage, composer }) =>
+    ask && passage.bottom < composer.top && ask.bottom <= passage.top
+  )(${placement})`)
+})
+
+test('a drag passes through the button, which takes a click after the release', async () => {
+  const { page, until, mouse, centre } = await openParent(1280)
+
+  const word = async (line: number, edge: 'left' | 'right') => {
+    const [x = 0, y = 0] = String(
+      await page.evaluate(`(() => {
+        const words = [...document.querySelectorAll('main .message-assistant p')].at(${line}).firstChild
+        const range = document.createRange()
+        range.setStart(words, 0)
+        range.setEnd(words, 'Paragraph 50'.length)
+        const place = range.getBoundingClientRect()
+        return place.${edge} + ' ' + (place.top + place.height / 2)
+      })()`),
+    )
+      .split(' ')
+      .map(Number)
+
+    return { x, y }
+  }
+
+  const drag = (type: string, at: { readonly x: number; readonly y: number }, buttons: number) =>
+    page.cdp('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons, clickCount: 1 })
+
+  await drag('mousePressed', await word(-8, 'left'), 1)
+
+  await drag('mouseMoved', await word(-6, 'right'), 1)
+
+  await until("document.querySelector('.passage-action button') !== null")
+
+  const crossed = await centre('Ask in side chat')
+
+  expect(
+    await page.evaluate(
+      `document.elementFromPoint(${crossed.x}, ${crossed.y}).closest('main > .timeline') !== null`,
+    ),
+  ).toBe(true)
+
+  await drag('mouseMoved', crossed, 1)
+
+  await until("getSelection().toString().includes('Paragraph 55')")
+
+  await drag('mouseReleased', crossed, 0)
+
+  await until(
+    `(({ ask, passage }) => ask && ask.top >= passage.bottom && ask.top - passage.bottom < 16)(${placement})`,
+  )
+
+  await mouse(await centre('Ask in side chat'), 1)
+
+  await until(`${sideField}?.textContent.includes('> Paragraph 55')`)
 })
 
 test('a narrow window shows the question of the parent on return, and one key moves both ways', async () => {

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
-import { Menu, MenuEvents } from 'effect/ui/kit'
+import { Menu, MenuEvents, RadioGroup, RadioGroupEvents } from 'effect/ui/kit'
 import { Locator, Story } from 'effect/ui/testing'
 
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
@@ -60,14 +61,18 @@ const groupStory = () =>
     .loaded('workspace', workspace)
     .loaded('thread', threadDetail(grouped))
 
-test('creates a group from the selected threads with the last name and icon, not the open thread', () => {
+test('creates a group from the selected threads with the last name, icon and color, not the open thread', () => {
   const name = HtmlLocator.label('Group name')
 
   threadScene({ preview: false, threads: [api, docs] })(threadDetail(api))
     .expectMount(blankEditor)
     .click(HtmlLocator.role('button', { name: 'Select Docs' }))
     .childEmit(Menu, 'selection-options', MenuEvents.Picked({ value: 'Create' }))
-    .click(HtmlLocator.role('button', { name: 'Group icon: bolt' }))
+    .childEmit(RadioGroup, 'group-color', RadioGroupEvents.Picked({ value: 'blue' }))
+    .type(HtmlLocator.label('Search icons'), 'LAUNCH')
+    .expect(HtmlLocator.role('radio', { name: 'Bolt' }))
+    .toBeAbsent()
+    .childEmit(RadioGroup, 'group-glyph', RadioGroupEvents.Picked({ value: 'rocket' }))
     .type(name, 'Release ')
     .keydown(name, 'Enter')
     .expectExact(
@@ -77,7 +82,7 @@ test('creates a group from the selected threads with the last name and icon, not
             project,
             action: 'create',
             name: 'Release',
-            icon: 'bolt',
+            look: { glyph: 'rocket', color: 'blue' },
             threads: [docs.id],
             expectedMemberships: [{ thread: docs.id, group: null }],
           },
@@ -87,6 +92,45 @@ test('creates a group from the selected threads with the last name and icon, not
 })
 
 const item = (name: string) => HtmlLocator.role('menuitem', { name })
+
+test('changes only the color of a saved icon, clears both, and keeps the draft after a refusal', () => {
+  const original = { ...group, icon: 'package' as const }
+  const rename = { project, group: group.id, action: 'rename', expectedName: 'Release' } as const
+
+  const edit = () =>
+    groupStory()
+      .loaded('workspace', { ...workspace, threads: [{ ...api, group: original }] })
+      .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'Edit' }))
+
+  const colored = ChangeThreadGroup.make({
+    request: {
+      ...rename,
+      name: 'Release',
+      look: { glyph: 'package', color: 'teal' },
+      expectedLook: { glyph: 'package' },
+    },
+  })
+
+  const refused = edit()
+    .send(AppMessage.PickedGroupColor({ color: 'teal' }))
+    .send(AppMessage.SubmittedGroup())
+    .fail(issued(colored), new WorkspaceError({ reason: 'InvalidSettings' }))
+
+  expect(refused.model.groupError).toBe('InvalidSettings')
+  expect(refused.model.groupEditor).toMatchObject({ look: { glyph: 'package', color: 'teal' } })
+
+  edit()
+    .send(AppMessage.PickedGroupColor({ color: 'teal' }))
+    .send(AppMessage.PickedGroupGlyph({ glyph: null }))
+    .send(AppMessage.SubmittedGroup())
+    .expectExact(
+      issued(
+        ChangeThreadGroup.make({
+          request: { ...rename, name: 'Release', look: null, expectedLook: { glyph: 'package' } },
+        }),
+      ),
+    )
+})
 
 test('disables grouping controls while the workspace reconnects and restores them afterwards', () => {
   const pick = HtmlLocator.role('button', { name: 'Select Docs' })

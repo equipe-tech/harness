@@ -1,3 +1,4 @@
+import { groupLook } from '@harness/contracts/coordination'
 import { namedMentionLabel } from '@harness/contracts/mention'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -127,7 +128,7 @@ const threadSections = <M>(
       leads: (groups[0]?.rank ?? Infinity) <= leadingRank,
       rows: groups.map(({ entry: { group, count } }) => ({
         key: `group:${group.id}`,
-        icon: group.icon ?? 'folder',
+        icon: { look: groupLook(group) },
         label: group.name,
         description: counted(count, 'thread'),
         picked: picked(groupMention(group)),

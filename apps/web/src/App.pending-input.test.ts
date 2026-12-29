@@ -18,9 +18,7 @@ import { AppNoDeps } from './App.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import type { FieldChange } from './workspace/components/ChipEditor.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
-import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { PreviewImage } from './workspace/components/PreviewImage.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -233,8 +231,6 @@ test('acknowledgement off screen belongs only to the originating thread', () => 
     .resolve(RememberThread, undefined)
     .loaded('thread', { ...echoed(inputId), ...other })
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .mounted(FitComposerContext)
     .mounted(ChipEditor, typed('Sales tax.'))
     .resolve(SendThreadInput, inputId)
     .resolve(SaveDraft, Component.noop)
@@ -246,8 +242,6 @@ test('acknowledgement off screen belongs only to the originating thread', () => 
     .resolve(RememberThread, undefined)
     .loaded('thread', thread)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .mounted(FitComposerContext)
     .expect(pending)
     .toHaveText(text)
     .loaded('thread', echoed(inputId))

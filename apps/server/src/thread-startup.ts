@@ -45,15 +45,30 @@ export const threadStartup = Effect.fnUntraced(function* (
   const scope = yield* Effect.scope
   const { starts } = catalog
 
+  const settle = Effect.fnUntraced(function* (
+    id: ThreadId,
+    exit: Exit.Exit<ThreadId, WorkspaceError>,
+  ) {
+    if (Exit.isFailure(exit)) {
+      yield* changes.startup.fail(id)
+    }
+
+    yield* starts
+      .settle(id, Exit.isSuccess(exit) ? null : rejection(exit.cause).reason)
+      .pipe(Effect.retry({ schedule: Schedule.spaced('1 second') }))
+
+    if (Exit.isSuccess(exit)) {
+      changes.startup.forget(id)
+    }
+
+    changes.publish(id, 'Interactive')
+  })
+
   const launch = (id: ThreadId, request: CreateThread, recovering = false) =>
-    submit(request, id, recovering).pipe(
+    changes.startup.begin(id, request).pipe(
+      Effect.andThen(submit(request, id, recovering)),
       Effect.exit,
-      Effect.flatMap((exit) =>
-        starts
-          .settle(id, Exit.isSuccess(exit) ? null : rejection(exit.cause).reason)
-          .pipe(Effect.retry({ schedule: Schedule.spaced('1 second') })),
-      ),
-      Effect.tap(() => Effect.sync(() => changes.publish(id, 'Interactive'))),
+      Effect.flatMap((exit) => settle(id, exit)),
       Effect.forkIn(scope),
     )
 

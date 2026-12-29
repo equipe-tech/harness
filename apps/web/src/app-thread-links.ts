@@ -1,4 +1,5 @@
-import type { ThreadGroupIcon } from '@harness/contracts/coordination'
+import { groupLook } from '@harness/contracts/coordination'
+import type { GroupLook } from '@harness/contracts/coordination'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -80,11 +81,13 @@ const projectTargets = (
       !deletingThread(state.threadChanges, thread.id),
   )
 
-  const groups: Record<string, ThreadGroupIcon> = {}
+  const groups: Record<string, GroupLook> = {}
 
   for (const { group } of linked) {
-    if (group?.icon) {
-      groups[group.id] = group.icon
+    const look = group && groupLook(group)
+
+    if (look) {
+      groups[group.id] = look
     }
   }
 

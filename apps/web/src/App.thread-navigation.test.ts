@@ -12,9 +12,7 @@ import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test
 import { AppMessage, commandListFor } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
-import { FitComposerContext } from './workspace/components/ComposerContext.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
-import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { PromptFolds } from './workspace/components/UserMessage.ts'
@@ -73,6 +71,26 @@ test('shows running and waiting on the same outbound request without changing th
     .toHaveAttribute('href', '?thread=thread-second')
 })
 
+test('keeps a long steering prompt expanded when the agent reads it', () => {
+  const prompt = {
+    _tag: 'Message',
+    role: 'User',
+    inputId: InputId.make('steering'),
+    text: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight',
+    sentAt: null,
+  } as const
+
+  const showLess = HtmlLocator.role('button', { name: 'Show less' })
+
+  scene({ ...firstDetail, timeline: [{ ...prompt, sequence: 3, queued: true }] })
+    .givenChild(PromptFolds, first.id, { expanded: { steering: true } })
+    .expect(showLess)
+    .toExist()
+    .loaded('thread', { ...firstDetail, timeline: [{ ...prompt, sequence: 5, joined: true }] })
+    .expect(showLess)
+    .toExist()
+})
+
 test('opens the linked recipient in the app and keeps request status independent of thread activity', () => {
   const closed = {
     ...request,
@@ -107,8 +125,6 @@ test('opens the linked recipient in the app and keeps request status independent
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .mounted(FitComposerContext)
     .expect(secondHeading)
     .toExist()
 })
@@ -176,8 +192,6 @@ test('opens a thread that a reply links and leaves an unlisted one as plain text
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .mounted(FitComposerContext)
     .expect(secondHeading)
     .toExist()
 })
@@ -288,8 +302,6 @@ test('steps to the next and previous sidebar thread with Alt and the arrow keys 
     .resolve(RememberThread, undefined)
     .loaded('thread', secondDetail)
     .mounted(FollowLatestTurn)
-    .mounted(InsetTimeline)
-    .mounted(FitComposerContext)
     .expectMount(blankEditor)
     .expect(secondHeading)
     .toExist()

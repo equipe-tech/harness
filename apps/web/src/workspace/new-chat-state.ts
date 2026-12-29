@@ -43,6 +43,7 @@ import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { currentGroup } from './sidebar-groups.ts'
 import { listsSkills, skillDrawer, slashDrawer } from './skill-mentions.ts'
 import type { SkillList } from './skill-mentions.ts'
+import { StartingChat } from './starting-chat.ts'
 import { mentionDrawer } from './worker-mentions.ts'
 import { currentWorkspace } from './workspace-connection.ts'
 
@@ -94,6 +95,7 @@ export const NewChatModel = Schema.Struct({
   ...NewChatDraft.fields,
   trigger: Trigger,
   sending: Schema.Boolean,
+  starting: Schema.NullOr(StartingChat),
   uploadErrors: attachmentDraftFields.uploadErrors,
   error: Schema.NullOr(Reason),
   draggingFiles: Schema.Boolean,
@@ -115,6 +117,7 @@ export const initialNewChat = (draft: NewChatDraft, project: string | null): New
   ...draft,
   trigger: closedTrigger,
   sending: false,
+  starting: null,
   uploadErrors: [],
   error: null,
   draggingFiles: false,

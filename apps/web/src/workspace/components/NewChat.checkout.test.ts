@@ -223,6 +223,49 @@ test('a draft keeps the checkout it started with after the defaults change', () 
   expect(sentCheckout(fresh)).toHaveProperty('checkout', { _tag: 'Current' })
 })
 
+const onFeature = (checkoutDefaults: typeof remoteDefaults, branches = ['feature', 'main']) =>
+  opensWith(checkoutDefaults)
+    .loaded('checkout', {
+      ...checkout,
+      current: 'feature',
+      branches,
+      defaultBranch: 'main',
+      remoteBases: ['main'],
+    })
+    .send(typed)
+
+test('bases a new worktree on the default branch of the remote, not on the current branch', () => {
+  const picked = onFeature(remoteDefaults).send(pick('branch:feature'))
+  const withoutLocal = onFeature(remoteDefaults, ['feature'])
+  const inCheckout = onFeature({ newWorktree: false, fromRemote: false })
+  const fromFeature = { _tag: 'NewWorktree', base: 'feature' }
+
+  expect(sentCheckout(onFeature(remoteDefaults))).toHaveProperty('checkout', {
+    _tag: 'NewWorktree',
+    base: 'main',
+    fromRemote: true,
+  })
+
+  expect(sentCheckout(picked)).toHaveProperty('checkout', fromFeature)
+  expect(sentCheckout(withoutLocal)).toHaveProperty('checkout', fromFeature)
+  expect(sentCheckout(inCheckout)).toHaveProperty('checkout', { _tag: 'Current' })
+})
+
+test('does not offer the current branch before its first commit', () => {
+  const saved = { ...draft, base: null, branchName: null, newWorktree: false }
+
+  HtmlScene.start(NewChatNoDeps, { ...props, draft: saved })
+    .loaded('newChat', atlasChoices)
+    .loaded('checkout', { ...checkout, current: 'unborn' })
+    .mounted(FitComposerContext)
+    .expectMount(newChatEditor(saved.message, saved))
+    .childEmit(Combobox, 'branch', ComboboxEvents.RequestedOpen({ reason: 'trigger-press' }))
+    .expect(HtmlLocator.role('option', { name: 'main' }))
+    .toExist()
+    .expect(HtmlLocator.role('option', { name: 'unborn' }))
+    .toBeAbsent()
+})
+
 const detachedStory = () =>
   opensWith({ newWorktree: false, fromRemote: false })
     .loaded('checkout', { ...checkout, current: null })
@@ -276,6 +319,17 @@ const grouped = { ...props, project: '/atlas', draft: groupDraft }
 test('a group draft stays bound to its project and submits the group ID, not the name', () => {
   const inputId = InputId.make('group-input')
 
+  const request = {
+    inputId,
+    project: '/atlas',
+    group: 'reviews',
+    text: 'Review changes',
+    checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
+    model: 'sol',
+    thinking: 'medium',
+    speed: 'standard',
+  } as const
+
   Story.start(NewChatNoDeps, grouped)
     .loaded('newChat', atlasChoices)
     .loaded('workspace', { preview: false, threads: [member] })
@@ -285,15 +339,13 @@ test('a group draft stays bound to its project and submits the group ID, not the
     .emitted(
       NewChatEvents.Submitted({
         inputId,
-        request: {
-          inputId,
-          project: '/atlas',
-          group: 'reviews',
-          text: 'Review changes',
-          checkout: { _tag: 'NewWorktree', base: 'release', name: 'feature/login' },
-          model: 'sol',
-          thinking: 'medium',
-          speed: 'standard',
+        request,
+        starting: {
+          request,
+          projectName: 'atlas',
+          provider: 'Codex',
+          host: 'fixture',
+          branch: 'feature/login',
         },
       }),
     )

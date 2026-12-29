@@ -28,16 +28,14 @@ type Context<M, R> = {
   readonly run: View.Children<M, R>
 }
 
-const contextStrip = <M, R = never>(h: Html.H<M>, { place, run }: Context<M, R>) =>
+export const composerContext = <M, R = never>(h: Html.H<M>, { place, run }: Context<M, R>) =>
   h.div
     .class('composer-context')
+    .onMount(FitComposerContext())
     .children(
       h.div.class('composer-place').children(...place),
       h.div.class('composer-run').children(...run),
     )
-
-export const composerContext = <M, R = never>(h: Html.H<M>, context: Context<M, R>) =>
-  contextStrip(h, context).onMount(FitComposerContext())
 
 const fact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
   h.span
@@ -45,25 +43,21 @@ const fact = <M>(h: Html.H<M>, name: IconName, label: string, title = label) =>
     .attr('title', title)
     .children(...contextLabel(h, name, label))
 
-const projectFact = <M>(
-  h: Html.H<M>,
-  { projectName, project }: Pick<ThreadSummary, 'projectName' | 'project'>,
-) => fact(h, 'folder', projectName, project).class('project-context')
+export type ChatPlace = Pick<ThreadSummary, 'project' | 'projectName'> &
+  Pick<ThreadDetail, 'branch' | 'host'>
 
-export const pendingContext = <M>(h: Html.H<M>, thread: ThreadSummary | ThreadDetail | undefined) =>
-  thread !== undefined &&
-  h.div
-    .key('pending-context')
-    .class('composer-area')
-    .children(
-      contextStrip(h, {
-        place: [
-          projectFact(h, thread),
-          'branch' in thread && thread.branch !== undefined && fact(h, 'branch', thread.branch),
-        ],
-        run: [],
-      }),
-    )
+export const placeContext = <M, R = never>(
+  h: Html.H<M>,
+  { project, projectName, branch, host }: ChatPlace,
+  model: View.Content<M, R> | undefined,
+) =>
+  composerContext(h, {
+    place: [
+      fact(h, 'folder', projectName, project).class('project-context'),
+      branch !== undefined && fact(h, 'branch', branch),
+    ],
+    run: [model, host !== undefined && fact(h, 'screen', host).class('host-context')],
+  })
 
 export const threadContext = <M, R = never>(
   h: Html.H<M>,
@@ -72,13 +66,4 @@ export const threadContext = <M, R = never>(
 ) =>
   isSideChat(thread)
     ? composerContext(h, { place: [], run: [model] })
-    : composerContext(h, {
-        place: [
-          projectFact(h, thread),
-          thread.branch !== undefined && fact(h, 'branch', thread.branch),
-        ],
-        run: [
-          model,
-          thread.host !== undefined && fact(h, 'screen', thread.host).class('host-context'),
-        ],
-      })
+    : placeContext(h, thread, model)

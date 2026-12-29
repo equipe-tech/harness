@@ -21,7 +21,11 @@ const path = 'work/notes.md'
 
 const Link = Html.component({
   name: 'FileMessage',
-  props: Schema.Struct({ thread: ThreadId, imagePath: Schema.optionalKey(Schema.String) }),
+  props: Schema.Struct({
+    thread: ThreadId,
+    imagePath: Schema.optionalKey(Schema.String),
+    deferred: Schema.optionalKey(Schema.Boolean),
+  }),
   model: Schema.Struct({}),
   message: Schema.Never,
 }).make({
@@ -31,7 +35,12 @@ const Link = Html.component({
     MessageFileLinkNoDeps(h, {
       key: 'file',
       props: h.props.imagePath
-        ? { thread: h.props.thread, path: h.props.imagePath, image: true }
+        ? {
+            thread: h.props.thread,
+            path: h.props.imagePath,
+            image: true,
+            deferred: h.props.deferred,
+          }
         : { thread: h.props.thread, path, line: 2, column: 3 },
       slots: { label: h.strong.children(h.props.imagePath ?? 'Meeting notes') },
     }),
@@ -140,6 +149,42 @@ test('keeps the loaded thumbnail during refresh but downloads only the fresh dia
     Effect.provide(Layer.merge(TestFiles.layer, TestHost.layer())),
     Effect.runPromise,
   )
+})
+
+test('reads a deferred image once, when it is first revealed', async () => {
+  const requests: Array<string> = []
+
+  await Effect.gen(function* () {
+    const link = Link.pipe(
+      Component.provide(
+        Layer.mergeAll(
+          CopyText.layer,
+          RevealMessageFile.toLayer(() => Effect.void),
+          GetMessageFile.toLayer(
+            Effect.succeed(({ path: requested }) => {
+              requests.push(requested)
+
+              return Effect.never
+            }),
+          ),
+        ),
+      ),
+    )
+
+    const play = yield* HtmlPlay.make(link, { ...chart, deferred: true })
+
+    yield* play.expect(HtmlLocator.role('status')).toHaveText('Loading image…')
+
+    expect(requests).toEqual([])
+
+    for (const deferred of [false, true, false]) {
+      play.root.setProps({ ...chart, deferred })
+
+      yield* play.expect(HtmlLocator.role('status')).toHaveText('Loading image…')
+
+      expect(requests).toEqual([chart.imagePath])
+    }
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
 test('downloads the dialog bytes after a pending thumbnail finishes late', async () => {

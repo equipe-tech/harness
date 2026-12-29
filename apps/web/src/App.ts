@@ -88,6 +88,7 @@ import { addedImages, failedImage, removedImage } from './workspace/attachment-d
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { CancelThreadRun, SendThreadInput } from './workspace/components/Composer.ts'
 import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
+import { groupDialog } from './workspace/components/GroupDialog.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
 import {
   ArchiveThread,
@@ -172,6 +173,10 @@ export const AppNoDeps = AppDef.make({
             ...navigated,
             selected: id,
             created: id,
+            starting: (starting) =>
+              starting?.request.inputId === pending.inputId
+                ? { ...starting, thread: id }
+                : starting,
             composing: false,
             workerPanel: closedPanel,
             drafts: (drafts) =>
@@ -381,6 +386,7 @@ export const AppNoDeps = AppDef.make({
           confirmed: AppMessage.ConfirmedDelete(),
         }),
         pullRequestMergeDialog(h, state, workspace),
+        groupDialog(h, model),
         appProjectDialog(h, model),
         model.preferences.inAppNotifications &&
           notificationToasts(

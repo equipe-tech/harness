@@ -31,16 +31,18 @@ const hasDraggableThreads = ({ preview, threads }: Workspace) => {
 
 export const threadScene =
   (workspace: Workspace, preferences?: Preferences) => (detail: ThreadDetail) => {
-    const view = HtmlScene.start(AppNoDeps, {
+    const loaded = HtmlScene.start(AppNoDeps, {
       selected: detail.id,
       ...(preferences !== undefined && { initialPreferences: preferences }),
     })
       .mounted(RailWidth)
       .loaded('workspace', workspace)
+      .mounted(FitComposerContext)
       .loaded('thread', detail)
       .mounted(FollowLatestTurn)
       .mounted(InsetTimeline)
-      .mounted(FitComposerContext)
+
+    const view = detail.pendingQuestion === undefined ? loaded : loaded.mounted(FitComposerContext)
 
     return hasDraggableThreads(workspace)
       ? view.expectMount(

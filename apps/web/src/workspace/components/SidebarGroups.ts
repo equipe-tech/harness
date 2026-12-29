@@ -1,10 +1,8 @@
-import { ThreadGroupIcon } from '@harness/contracts/coordination'
-import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
+import { groupLook } from '@harness/contracts/coordination'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
-import { inputClass } from '#components/Input'
 
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
@@ -16,78 +14,14 @@ import {
   selectionPlans,
   showsLifecyclePanel,
 } from '../selection-actions.ts'
-import { validGroupName } from '../sidebar-groups.ts'
+import { describedGroup, groupErrorText } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
 import { bulkThreadReport } from './BulkThreads.ts'
+import { groupMark } from './GroupMark.ts'
 import { lifecyclePanel } from './LifecyclePanel.ts'
 import { selectionBar } from './SelectionBar.ts'
 import { panelButton } from './SidebarPanel.ts'
-
-const confirmActions = (h: H, label: string, disabled: boolean, cancelDisabled: boolean) =>
-  h.div
-    .class('panel-actions')
-    .children(
-      panelButton(h, 'Cancel', AppMessage.ClosedGroupEditor(), { disabled: cancelDisabled }),
-      panelButton(h, label, AppMessage.SubmittedGroup(), { variant: 'primary', disabled }),
-    )
-
-const editName = (
-  h: H,
-  editor: Extract<GroupEditor, { mode: 'Create' | 'Edit' }>,
-  disabled: boolean,
-) => {
-  const submit = AppMessage.SubmittedGroup()
-
-  return h.div.class('group-name-editor').children(
-    h.input
-      .class(inputClass({ size: 'sm' }))
-      .attrs({
-        'aria-label': 'Group name',
-        placeholder: 'Group name',
-        maxlength: String(threadTitleLimit),
-        autocomplete: 'off',
-        autofocus: '',
-      })
-      .value(editor.name)
-      .disabled(disabled)
-      .on('input', ({ value }) => AppMessage.EditedGroupTitle({ name: value }))
-      .on('keydown', ({ key, composing }) => (key === 'Enter' && !composing ? submit : undefined), {
-        preventDefault: true,
-      }),
-    h.div
-      .class('group-icon-choices')
-      .attrs({ role: 'group', 'aria-label': 'Group icon' })
-      .children(
-        ThreadGroupIcon.literals.map((glyph) =>
-          h.button
-            .key(glyph)
-            .class(
-              buttonClass({
-                variant: glyph === editor.icon ? 'secondary' : 'ghost',
-                size: 'xs',
-                iconOnly: true,
-              }),
-            )
-            .attrs({
-              type: 'button',
-              'aria-label': 'Group icon: ' + glyph,
-              'aria-pressed': editor.icon === glyph ? 'true' : 'false',
-              title: editor.icon === glyph ? 'Remove icon' : glyph,
-            })
-            .disabled(disabled)
-            .on('click', AppMessage.PickedGroupIcon({ icon: editor.icon === glyph ? null : glyph }))
-            .children(icon(h, glyph)),
-        ),
-      ),
-    confirmActions(
-      h,
-      editor.mode === 'Create' ? 'Create group' : 'Save group',
-      disabled || !validGroupName(editor.name.trim()),
-      disabled,
-    ),
-  )
-}
 
 const destinations = (
   h: H,
@@ -111,7 +45,7 @@ const destinations = (
         .attrs({ type: 'button', title: group.name })
         .disabled(disabled || expectedMemberships.every((row) => row.group === group.id))
         .on('click', AppMessage.ChoseDestination({ group: group.id }))
-        .children(icon(h, group.icon ?? 'folder'), h.span.class('truncate').children(group.name)),
+        .children(groupMark(h, groupLook(group)), h.span.class('truncate').children(group.name)),
     ),
     h.button
       .key('new-group')
@@ -139,31 +73,24 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
         destinations(h, workspace, editor.selection, disabled),
       ]
     case 'Ungroup':
-      return h.div
-        .class('group-name-editor')
-        .children(
-          h.p.children(
-            'Ungroup ',
-            h.strong(editor.original.name),
-            '? All ',
-            String(editor.threads.length),
-            ' members, including archived threads, will keep their conversations.',
-          ),
-          confirmActions(h, 'Confirm ungroup', disabled, disabled),
-        )
+      return h.div.class('group-ungroup').children(
+        h.p.children(
+          'Ungroup ',
+          h.strong(editor.original.name),
+          '? All ',
+          String(editor.threads.length),
+          ' members, including archived threads, will keep their conversations.',
+        ),
+        h.div.class('panel-actions').children(
+          panelButton(h, 'Cancel', AppMessage.ClosedGroupEditor(), { disabled }),
+          panelButton(h, 'Confirm ungroup', AppMessage.SubmittedGroup(), {
+            variant: 'primary',
+            disabled,
+          }),
+        ),
+      )
     default:
-      return editName(h, editor, disabled)
-  }
-}
-
-const errorText = (error: AppModel['groupError']) => {
-  switch (error) {
-    case 'InvalidSettings':
-      return 'Group membership or name changed. Review the threads and try again.'
-    case 'CopyDenied':
-      return 'Could not copy to the clipboard.'
-    default:
-      return 'Could not update this group. Try again.'
+      return undefined
   }
 }
 
@@ -190,6 +117,11 @@ const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: 
 
 const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
   const { bulkThreads, groupEditor: editor, groupError } = model
+
+  if (describedGroup(editor)) {
+    return undefined
+  }
+
   const saving = showsGroupSaving(model, workspace.threads)
 
   if (!unavailable && !bulkThreads && !editor && !groupError && !saving) {
@@ -199,7 +131,7 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
   return h.div
     .class('sidebar-groups')
     .children(
-      groupError && h.p.attr('role', 'alert').children(errorText(groupError)),
+      groupError && h.p.attr('role', 'alert').children(groupErrorText(groupError)),
       saving && h.p.attr('role', 'status').children('Saving group…'),
       panelContent(h, model, workspace, unavailable),
     )

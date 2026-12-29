@@ -111,6 +111,15 @@ const localBranch = (fields: ReadonlyArray<string>): LocalBranch => {
   }
 }
 
+const addRemoteDefault = (defaults: Map<string, string>, ref: string, symref: string) => {
+  const remote = ref.slice(trackingPrefix.length, -'/HEAD'.length)
+  const prefix = `${trackingPrefix}${remote}/`
+
+  if (symref.startsWith(prefix)) {
+    defaults.set(remote, symref.slice(prefix.length))
+  }
+}
+
 const parseRefs = (output: string): GitRefs => {
   const branches = new Map<string, LocalBranch>()
   const tracking = new Map<string, string>()
@@ -126,9 +135,7 @@ const parseRefs = (output: string): GitRefs => {
     } else if (ref.startsWith(trackingPrefix) && symref === '') {
       tracking.set(ref.slice(trackingPrefix.length), head)
     } else if (ref.startsWith(trackingPrefix) && ref.endsWith('/HEAD')) {
-      const remote = ref.slice(trackingPrefix.length, -'/HEAD'.length)
-
-      defaults.set(remote, symref.slice(`${trackingPrefix}${remote}/`.length))
+      addRemoteDefault(defaults, ref, symref)
     }
   }
 

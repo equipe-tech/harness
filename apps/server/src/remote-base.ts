@@ -53,7 +53,7 @@ const baseSource = (project: string, { base, source }: NewWorktree) =>
     return remotes.has(source.remote) ? source : undefined
   })
 
-export const baseSources = (project: string) =>
+export const projectBases = (project: string) =>
   repositoryRefs(project).pipe(
     Effect.map(([refs, remotes]) => {
       const sources = new Map<string, BaseSource>()
@@ -66,7 +66,12 @@ export const baseSources = (project: string) =>
         }
       }
 
-      return sources
+      const remote = defaultRemote(remotes)
+
+      return {
+        sources,
+        defaultBranch: remotes.has(remote) ? refs.defaults.get(remote) : undefined,
+      }
     }),
   )
 

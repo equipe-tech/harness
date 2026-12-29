@@ -4,9 +4,10 @@ import type { H } from './app-sheet.ts'
 import { AppMessage, startupRetry } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { checkoutRecovery } from './workspace/components/CheckoutRecovery.ts'
+import { threadSetup } from './workspace/components/ThreadSetup.ts'
 import { failureCopy } from './workspace/new-chat-state.ts'
 import type { PendingMessage } from './workspace/thread-draft.ts'
-import { preparation, startingConversation } from './workspace/workspace-notice.ts'
+import { startingConversation } from './workspace/workspace-notice.ts'
 
 const startupFailureCopy = {
   ...failureCopy,
@@ -63,9 +64,33 @@ const promptText = (
   return pending?.inputId === request.inputId ? pending.text : 'Image attachment'
 }
 
+type Startup = NonNullable<ThreadDetail['startup']>
+
+const failedSetup = (
+  h: H,
+  id: ThreadDetail['id'],
+  { request, progress, revision }: Startup,
+  reason: keyof typeof startupFailureCopy,
+  live: boolean,
+) => {
+  const copy = h.p.attr('role', 'alert').children(startupFailure(request, reason))
+
+  if (!live) {
+    return threadSetup(h, request.checkout, progress, { reason: copy })
+  }
+
+  return threadSetup(h, request.checkout, progress, {
+    reason: startupRecovery(h, id, request, reason) ?? copy,
+    actions: {
+      retry: AppMessage.RetriedStartup({ id, inputId: request.inputId, revision }),
+      remove: AppMessage.RequestedDelete({ id }),
+    },
+  })
+}
+
 export const threadStartup = (
   h: H,
-  { id, startup }: ThreadDetail,
+  { id, startup, lastActivityAt }: ThreadDetail,
   retries: AppModel['startupRetries'],
   pending: typeof PendingMessage.Type | undefined,
   live: boolean,
@@ -73,28 +98,22 @@ export const threadStartup = (
   const text = promptText(startup?.request, pending)
   const retry = startupRetry(retries, id, startup?.revision)
 
-  if (startup?.failure === undefined || retry === 'Pending') {
-    return startingConversation(h, text, preparation(startup?.request))
+  const conversation = (setup: ReturnType<typeof failedSetup>) =>
+    startingConversation(h, text, setup, lastActivityAt)
+
+  if (startup === undefined) {
+    return conversation(threadSetup(h, { _tag: 'Current' }, undefined))
   }
 
-  const reason = retry ?? startup.failure
+  const { request, failure, progress } = startup
 
-  if (!live) {
-    return startingConversation(h, text, {
-      failure: startupFailure(startup.request, reason),
-      retry: undefined,
-      remove: undefined,
-    })
+  if (retry === 'Pending') {
+    return conversation(threadSetup(h, request.checkout, undefined))
   }
 
-  return startingConversation(h, text, {
-    failure: startupFailure(startup.request, reason),
-    recovery: startupRecovery(h, id, startup.request, reason),
-    retry: AppMessage.RetriedStartup({
-      id,
-      inputId: startup.request.inputId,
-      revision: startup.revision,
-    }),
-    remove: AppMessage.RequestedDelete({ id }),
-  })
+  if (failure === undefined) {
+    return conversation(threadSetup(h, request.checkout, progress))
+  }
+
+  return conversation(failedSetup(h, id, startup, retry ?? failure, live))
 }

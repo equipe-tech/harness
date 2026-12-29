@@ -192,7 +192,7 @@ const paginate = (
     first,
     history: groupPages(history.flatMap((section) => section(choices))),
     latest: groupPages(tail.flatMap((section) => section(choices))),
-    sequence: latest?.[0]?.sequence,
+    start: latest?.[0],
   })
 }
 
