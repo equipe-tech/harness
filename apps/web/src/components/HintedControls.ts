@@ -5,6 +5,7 @@ export const ControlHint = Schema.Struct({
   anchor: Schema.String,
   text: Schema.String,
   keys: Schema.Array(Schema.String),
+  disabled: Schema.Boolean,
 })
 
 type ControlHint = typeof ControlHint.Type
@@ -26,7 +27,14 @@ type HeldControl = {
   readonly hint: ControlHint | null
 }
 
-const hintAttributes = ['data-hint', 'aria-label', 'aria-keyshortcuts', 'data-popup-open']
+const hintAttributes = [
+  'data-hint',
+  'aria-label',
+  'aria-keyshortcuts',
+  'aria-disabled',
+  'disabled',
+  'data-popup-open',
+]
 
 const hinted = '[data-hint], .button-icon[aria-label]'
 
@@ -51,7 +59,12 @@ const hintOf = (control: HTMLElement): ControlHint | null => {
 
   return text === '' || repeatsLabel || 'popupOpen' in control.dataset
     ? null
-    : { anchor: namedAnchor(control), text, keys }
+    : {
+        anchor: namedAnchor(control),
+        text,
+        keys,
+        disabled: control.matches(':disabled, [aria-disabled="true"]'),
+      }
 }
 
 const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSignal) => {
@@ -60,6 +73,9 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
 
   const controlAt = (target: EventTarget | null) =>
     isMarkup(target) ? target.closest<HTMLElement>(hinted) : null
+
+  const inTooltip = (target: EventTarget | null) =>
+    isMarkup(target) && target.closest('.control-tooltip') !== null
 
   let held: HeldControl | null = null
   let movingFocus = false
@@ -133,7 +149,7 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     const control = controlAt(target)
     const hovering = held?.source === 'Pointer' && held.control === control
 
-    if (pointerType === 'touch' || buttons !== 0 || hovering) {
+    if (pointerType === 'touch' || buttons !== 0 || hovering || inTooltip(target)) {
       return
     }
 

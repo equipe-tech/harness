@@ -10,7 +10,7 @@ import {
 } from './ControlTooltip.ts'
 
 const hovered = (text: string) =>
-  ControlTooltipMessage.HoveredControl({ hint: { anchor: text, text, keys: [] } })
+  ControlTooltipMessage.HoveredControl({ hint: { anchor: text, text, keys: [], disabled: false } })
 
 test('waits on the first control, opens its neighbor at once and waits again after a click', () => {
   const story = Story.start(ControlTooltip, {}).send(hovered('Copy'))

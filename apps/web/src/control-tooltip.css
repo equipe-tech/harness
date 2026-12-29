@@ -28,6 +28,15 @@
   font: var(--type-weight-regular) var(--type-mini-size) / var(--type-mini-leading) var(--type-sans);
   overflow-wrap: anywhere;
 }
+[data-reachable] > .control-tooltip {
+  position: relative;
+  pointer-events: auto;
+}
+[data-reachable] > .control-tooltip::before {
+  position: absolute;
+  inset: calc(-1 * var(--space-1-5)) 0;
+  content: '';
+}
 .control-tooltip > .keys {
   flex: none;
 }

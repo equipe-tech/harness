@@ -82,7 +82,10 @@ export const ControlTooltip = Html.component({
     }
 
     return positioner
-      .attr('data-anchor-hidden', anchorHidden ? '' : undefined)
+      .attrs({
+        'data-anchor-hidden': anchorHidden ? '' : undefined,
+        'data-reachable': shown.disabled ? '' : undefined,
+      })
       .onMount(trackControl(shown.anchor))
       .children(
         h.div.class('control-tooltip').children(

@@ -222,3 +222,32 @@ test('follows the text of the control it holds and stays closed once dismissed',
 
   expect(await page.evaluate(shows(''))).toBe(true)
 })
+
+test('lets the pointer reach only the hint of a disabled control', async () => {
+  const { page, hover } = await openControls()
+
+  await hover(held)
+
+  expect(await waitFor(page, shows('Run is open'))).toBe(true)
+
+  await page.cdp('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    ...(await page.evaluate<Point>(`(() => {
+      const { x, width, top } = ${held}.getBoundingClientRect()
+
+      return { x: x + width / 2, y: (top + ${tooltip}.getBoundingClientRect().bottom) / 2 }
+    })()`)),
+  })
+
+  await hover(tooltip)
+
+  expect(await waitFor(page, `${tooltip}.matches(':hover') && ${shows('Run is open')}`)).toBe(true)
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await hover(tooltip)
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+})
