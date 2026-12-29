@@ -166,13 +166,18 @@ test('puts a worker title with line breaks on one line in its chip', () => {
   ])
 })
 
-test('tells equal threads apart by their last activity', () => {
+test('tells equal threads apart by their last activity and their tooltip', () => {
   const hour = 3_600_000
   const { coordinator: _, ...thread } = worker('one', 'Release plan', 'Codex', 'Idle')
 
   const threads = [
     { ...thread, lastActivityAt: 9 * hour },
-    { ...thread, id: ThreadId.make('two'), lastActivityAt: 7 * hour },
+    {
+      ...thread,
+      id: ThreadId.make('two'),
+      lastActivityAt: 7 * hour,
+      group: { id: 'payments', name: 'Payments' },
+    },
   ]
 
   const drawer = mentionDrawer(
@@ -187,9 +192,11 @@ test('tells equal threads apart by their last activity', () => {
   )
 
   expect(
-    drawer?.groups.flatMap(({ rows }) => rows.map((row) => [row.description, row.aside])),
+    drawer?.groups.flatMap(({ rows }) =>
+      rows.map((row) => [row.description, row.aside, row.title]),
+    ),
   ).toEqual([
-    ['Idle', '1h ago'],
-    ['Idle', '3h ago'],
+    ['Idle', '1h ago', 'Release plan · Idle'],
+    ['Idle · Payments', '3h ago', 'Release plan · Idle · Payments'],
   ])
 })

@@ -3808,7 +3808,7 @@ textarea:focus-visible {
   max-height: calc(var(--control-height-sm) * 9 + var(--space-2) + var(--composer-tuck));
 }
 .composer-drawer .composer-drawer-row > .truncate {
-  flex: 1 1 auto;
+  min-width: min(var(--space-20), 30%);
 }
 .composer-drawer .composer-drawer-row > .icon {
   margin-inline-end: calc(-1 * var(--space-1));
@@ -3823,8 +3823,7 @@ textarea:focus-visible {
   color: var(--provider-claude);
 }
 .composer-drawer-name {
-  flex: none;
-  max-width: 50%;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

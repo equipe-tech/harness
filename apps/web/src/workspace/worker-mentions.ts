@@ -41,6 +41,12 @@ export const workerChip = (
 const workerStatus = ({ status }: ThreadSummary) =>
   status === 'Waiting' ? 'waiting for the coordinator' : threadStatusLabel[status].toLowerCase()
 
+const describedName = (label: string, description: string) => ({
+  label,
+  description,
+  title: `${label} · ${description}`,
+})
+
 const foundRows = (rows: ReadonlyArray<ThreadSummary>, query: string) =>
   rows
     .flatMap((row) => {
@@ -63,8 +69,7 @@ const workerSection = <M>(
     rows: found.map(({ row: worker }) => ({
       key: `worker:${worker.id}`,
       icon: { provider: worker.provider },
-      label: worker.title,
-      description: `Worker of this thread, ${workerStatus(worker)}`,
+      ...describedName(worker.title, `Worker of this thread, ${workerStatus(worker)}`),
       picked: picked(workerChip(worker)),
     })),
   }
@@ -84,8 +89,7 @@ const sideChatSection = <M>(
     rows: found.map(({ row }) => ({
       key: `thread:${row.id}`,
       icon: 'thought',
-      label: row.title,
-      description: threadStatusLabel[row.status],
+      ...describedName(row.title, threadStatusLabel[row.status]),
       ...lastActive(row, now),
       picked: picked(threadMention(row)),
     })),
@@ -117,8 +121,10 @@ const threadSections = <M>(
       rows: threads.map(({ entry: { thread } }) => ({
         key: `thread:${thread.id}`,
         icon: 'thought',
-        label: thread.title,
-        description: [threadState(thread), thread.group?.name].filter(Boolean).join(' · '),
+        ...describedName(
+          thread.title,
+          [threadState(thread), thread.group?.name].filter(Boolean).join(' · '),
+        ),
         ...lastActive(thread, now),
         picked: picked(threadMention(thread)),
       })),
@@ -129,8 +135,7 @@ const threadSections = <M>(
       rows: groups.map(({ entry: { group, count } }) => ({
         key: `group:${group.id}`,
         icon: { look: groupLook(group) },
-        label: group.name,
-        description: counted(count, 'thread'),
+        ...describedName(group.name, counted(count, 'thread')),
         picked: picked(groupMention(group)),
       })),
     },
