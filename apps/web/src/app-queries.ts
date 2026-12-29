@@ -19,6 +19,7 @@ import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetRecentThread } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
@@ -30,6 +31,7 @@ import { changedWorkspace, deletingThread } from './workspace/thread-changes.ts'
 import { failureSeen, newerActivity } from './workspace/thread-read.ts'
 import { activeCoordinator, isSideChat, isWorker } from './workspace/thread-summary.ts'
 import { focusedSideChat, shownSideChat, shownWorker } from './workspace/worker-panel.ts'
+import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 export const listedThread = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
@@ -156,6 +158,11 @@ export const workspaceQueries = {
   projects: {
     query: GetNewChat,
     args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),
+  },
+  savedProjects: {
+    query: ListProjects,
+    args: ({ model, queries }: Selection) =>
+      model.palette !== null && connectedWorkspace(queries.workspace) ? {} : undefined,
   },
   thread: {
     query: GetThread,

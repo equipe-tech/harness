@@ -1108,10 +1108,19 @@ test.each([
   ['another thread', { selected: other }],
 ])('leaves Escape and thread steps free of a sending merge behind %s', (_name, away) => {
   const view = mergeReady().send(AppMessage.ConfirmedMerge()).keepPending(SendPullRequestMerge)
-  const searching = { ...view.model, selected: id, search: '' }
 
-  expect(escapeMessage(searching, undefined)).toBeUndefined()
-  expect(escapeMessage({ ...searching, ...away }, undefined)).toEqual(AppMessage.PressedEscape())
+  const selecting = {
+    ...view.model,
+    selected: id,
+    selection: {
+      project: '/work/harness',
+      expectedMemberships: [{ thread: other, group: null }],
+      anchor: other,
+    },
+  }
+
+  expect(escapeMessage(selecting, undefined)).toBeUndefined()
+  expect(escapeMessage({ ...selecting, ...away }, undefined)).toEqual(AppMessage.PressedEscape())
 })
 
 test('names a required review while the checks still run', () => {

@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
 import {
@@ -46,6 +47,8 @@ export const navigated = {
   archiveRecovery: null,
 }
 
+export const dropsDelayedAction = Command.interrupt(HtmlCommand.WaitForPaint)
+
 export const openedChat = (queries: Queries, project: string | undefined, restart = false) => ({
   arrival: null,
   composing: true,
@@ -59,7 +62,7 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
   chatGroup: null,
   chatStart: (start: number) => (project === undefined && !restart ? start : start + 1),
   panelOpen: false,
-  search: null,
+  palette: null,
   workerPanel: closedPanel,
   settings: null,
   modelMenu: null,
@@ -324,7 +327,7 @@ const restoredThreadFromHistory = AppDef.update('RestoredThreadFromHistory', ($,
   $.evolve({
     ...openedThread($, restoredThread($.queries.workspace, $.model, id)),
     ...navigated,
-  }),
+  }).run(dropsDelayedAction),
 )
 
 const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
@@ -346,6 +349,7 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
   return id === undefined
     ? $.model
     : $.evolve({ ...openedThread($, id), ...navigated }).run(
+        dropsDelayedAction,
         RememberThread.make({ id }).pipe(Command.asNoop),
       )
 })
@@ -353,7 +357,7 @@ const steppedThread = AppDef.update('SteppedThread', ($, { step }) => {
 export const pickedInboxThread = AppDef.update('PickedInboxThread', ($, { id }) =>
   $.combine(
     ($) => pickedThread($, AppMessage.PickedThread({ id })),
-    ($) => $.evolve({ view: 'Inbox', search: null, selection: null }),
+    ($) => $.evolve({ view: 'Inbox', selection: null }),
   ),
 )
 

@@ -26,6 +26,7 @@ import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
+import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
   ArchiveChange,
   ArchiveNotice,
@@ -119,7 +120,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedThreadSubmenu: { id: ThreadId, submenu: ThreadSubmenu, open: Schema.Boolean },
   LoadedThreadLocation: { id: ThreadId, opening: Schema.Natural, location: ThreadLocation },
   FailedThreadAction: { failure: ThreadActionFailure },
-  PickedThreadAction: { id: ThreadId, action: ThreadAction },
+  PickedThreadAction: {
+    id: ThreadId,
+    action: ThreadAction,
+    location: Schema.optionalKey(ThreadLocation),
+  },
   EditedThreadTitle: { title: Schema.String },
   SubmittedThreadTitle: {},
   SettledThreadChange: {
@@ -170,8 +175,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ListedCreatedThread: { id: ThreadId },
   UpdatedSidebarTime: { now: Schema.Number },
   ToggledProject: { project: Schema.String },
-  ToggledSearch: {},
-  ChangedSearch: { text: Schema.String },
+  ...paletteMessages,
   ToggledSidebar: {},
   ClosedSidebar: {},
   PressedEscape: {},
@@ -292,7 +296,7 @@ export const AppModel = Schema.Struct({
   threadGeneration: Schema.Natural,
   created: Schema.NullOr(ThreadId),
   collapsed: Schema.Array(Schema.String),
-  search: Schema.NullOr(Schema.String),
+  palette: Schema.NullOr(CommandPalette),
   panelOpen: Schema.Boolean,
   composing: Schema.Boolean,
   chatProject: Schema.NullOr(Schema.String),
@@ -415,7 +419,7 @@ export const initialModel = (
   threadGeneration: 0,
   created: null,
   collapsed: [],
-  search: null,
+  palette: null,
   panelOpen: false,
   composing: false,
   chatProject: null,

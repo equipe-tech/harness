@@ -48,7 +48,7 @@ const placed = (index: number): Partial<ThreadSummary> | undefined =>
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
-  title: index === 172 ? 'A\u0307İizmir' : `Task ${index}`,
+  title: `Task ${index}`,
   project: projects ? `/project/${index}` : '/work',
   projectName: projects ? `Project ${index}` : 'Work',
   provider: 'Codex',
@@ -66,7 +66,6 @@ const queries = {
 }
 
 const menus = (message: typeof AppMessage.Type) => ({
-  ...(message._tag === 'ChangedSearch' && { search: message.text }),
   ...(message._tag === 'ChangedGroupMenu' && {
     groupMenu: message.open ? { key: message.key, context: message.context } : null,
   }),
@@ -92,12 +91,10 @@ const Fixture = Html.component({
   }),
   update: ($, message) => {
     switch (message._tag) {
-      case 'ToggledSearch':
-        return $.evolve({ search: (search) => (search === null ? '' : null) })
       case 'OpenedInbox':
-        return $.evolve({ view: 'Inbox', search: null })
+        return $.evolve({ view: 'Inbox' })
       case 'SwitchedView':
-        return $.evolve({ view: message.view, viewMenu: false, search: null })
+        return $.evolve({ view: message.view, viewMenu: false })
       case 'ToggledProject':
         return $.evolve({ collapsed: (current) => (current.length === 0 ? [message.project] : []) })
       case 'PickedThread':

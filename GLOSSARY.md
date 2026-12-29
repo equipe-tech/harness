@@ -220,6 +220,10 @@ _Avoid_: Background command, monitor
 **Inbox**:
 The queue of unarchived active coordinators with a pending question, an unseen failure, or an unread result.
 
+**Command palette**:
+The dialog that finds threads, projects, commands and settings pages, and opens or runs the chosen one.
+_Avoid_: Sidebar search, quick switcher
+
 **Thread alert**:
 A notice that a coordinator finished a run, needs an answer, paused, or stopped with a failure. Dismissing the alert does not mark the thread as read.
 

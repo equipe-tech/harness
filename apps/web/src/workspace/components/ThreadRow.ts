@@ -42,11 +42,9 @@ import { rowPullRequest } from './PullRequestMark.ts'
 import { sideChatMark } from './SideChatMark.ts'
 import type { ArchiveChange } from './ThreadArchive.ts'
 import { threadRowMenu } from './ThreadRowMenu.ts'
-import { highlightedTitle } from './TitleHighlight.ts'
 
 export type ThreadRowState = {
   readonly sideStatuses?: ReadonlyMap<ThreadId, SideStatus>
-  readonly search?: string | null
   readonly inboxTexts?: Readonly<Record<string, string>>
   readonly completed?: ReadonlyArray<ThreadSummary>
   readonly lifecycleHold?: (id: ThreadId) => string | null
@@ -304,10 +302,9 @@ const rowContent = <M>(
   detail: string | null,
   badge: PullRequestBadge | undefined,
   triaged: boolean,
-  search: ThreadRowState['search'],
 ) => [
   triaged ? threadStatus(h, thread.status) : providerIcon(h, thread.provider),
-  h.span.class('thread-title').children(highlightedTitle(h, rowTitle(thread, tree), search)),
+  h.span.class('thread-title').children(rowTitle(thread, tree)),
   detail === null && badge && rowPullRequest(h, badge),
   age !== null && h.span.class('row-age').children(age),
   !tree && !triaged && projectAvatar(h, thread.projectName),
@@ -332,7 +329,6 @@ const listedRow = <M>(
   badge: PullRequestBadge | undefined,
   archiveCompleted: M | undefined,
   triaged: boolean,
-  search: ThreadRowState['search'],
   hold: string | null | undefined,
   neighbors: NeighborSides | undefined,
   side: SideStatus | undefined,
@@ -371,10 +367,7 @@ const listedRow = <M>(
         title: tooltip,
       })
       .on('click', activateRow(thread, actions, pick))
-      .children(
-        rowContent(h, thread, tree, age, detail, badge, triaged, search),
-        sideChatMark(h, side),
-      ),
+      .children(rowContent(h, thread, tree, age, detail, badge, triaged), sideChatMark(h, side)),
     pickButton(h, thread, pick, actions),
     !thread.starting && rowActions(h, thread, actions, archiveDisabled, hold, options),
     actionFailure(h, failure),
@@ -452,7 +445,6 @@ export const threadRow = <M>(
         state.pullRequestBadges[thread.id],
         archiveCompletedGroup(thread, state, actions),
         state.inboxTexts !== undefined,
-        state.search,
         state.lifecycleHold?.(thread.id),
         rowMenu(thread, state) ? state.neighbors?.(thread) : undefined,
         state.sideStatuses?.get(thread.id),

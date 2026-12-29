@@ -23,7 +23,6 @@ type SidebarOrderState = ShelfState & {
   readonly view: SidebarView
   readonly keptResult?: KeptResult | null
   readonly collapsed: ReadonlyArray<string>
-  readonly search: string | null
   readonly archives?: Readonly<Record<string, ArchiveChange>>
 }
 
@@ -194,7 +193,7 @@ type Section = {
   readonly threads: ReadonlyArray<ThreadSummary>
 }
 
-const groupKey = (project: string, id: string) => JSON.stringify([project, id])
+export const groupKey = (project: string, id: string) => JSON.stringify([project, id])
 
 export const startableGroups = ({ live, completed, snoozed }: Lists): ReadonlySet<string> => {
   const keys = new Set<string>()
@@ -298,21 +297,6 @@ export const statusGroups = (threads: ReadonlyArray<ThreadSummary>) => {
   })
 }
 
-export const searchGroups = ({ live, completed, snoozed }: Lists, value: string) => {
-  const query = value.trim().toLowerCase()
-
-  const matches = (thread: ThreadSummary) =>
-    `${thread.title} ${thread.projectName} ${thread.group?.name ?? ''}`
-      .toLowerCase()
-      .includes(query)
-
-  return [
-    { key: 'Threads', threads: live.filter(matches) },
-    { key: 'Completed', threads: completed.filter(matches) },
-    { key: 'Snoozed', threads: snoozed.filter(matches) },
-  ].filter((group) => group.threads.length > 0)
-}
-
 export const sidebarSelected = (
   {
     inboxOpen,
@@ -329,10 +313,6 @@ export const sidebarSelected = (
 export const sidebarOrder = (workspace: Workspace, state: SidebarOrderState) => {
   const lists = sidebarLists(workspace, state.archives)
   const { live, archived } = lists
-
-  if (state.search !== null) {
-    return searchGroups(lists, state.search).flatMap((group) => group.threads)
-  }
 
   const shelved = () => sidebarShelves(lists, state).flatMap((shelf) => shelf.threads)
 

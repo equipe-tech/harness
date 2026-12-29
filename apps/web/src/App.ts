@@ -33,6 +33,7 @@ import { ChangeThreadLifecycle, lifecycleUpdates } from './app-lifecycle.ts'
 import { content, navigation } from './app-navigation.ts'
 import { acceptedGroupChat } from './app-new-chat-drafts.ts'
 import { notificationUpdates } from './app-notifications.ts'
+import { appPalette, paletteUpdates } from './app-palette.ts'
 import {
   addedProject,
   appProjectDialog,
@@ -72,7 +73,7 @@ import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from '.
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadDeletionUpdates } from './app-thread-deletion.ts'
-import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
+import { dropsDelayedAction, navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
 import { threadPreviewCard } from './app-thread-preview.ts'
@@ -83,6 +84,7 @@ import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
@@ -113,7 +115,7 @@ import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
 import { restoredShell, SaveShellLayout } from './workspace/shell-layout.ts'
 import { sideChatLayers } from './workspace/side-chat-commands.ts'
-import { shownRail, showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import { threadOrganizationLayers } from './workspace/thread-organization.ts'
 import { PlaceThreads } from './workspace/thread-placement.ts'
@@ -143,7 +145,11 @@ export const AppNoDeps = AppDef.make({
     ...threadNavigationUpdates,
     ...inboxUpdates,
     ...startupUpdates,
-    StartedChat: startedChat,
+    StartedChat: ($, message) =>
+      $.combine(
+        ($) => startedChat($, message),
+        ($) => $.run(dropsDelayedAction),
+      ),
     OpenedBranchChat: openedBranchChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,
@@ -198,11 +204,7 @@ export const AppNoDeps = AppDef.make({
             ? current.filter((item) => item !== project)
             : [...current, project],
       }),
-    ToggledSearch: ($) =>
-      $.model.search === null
-        ? $.evolve({ search: '', panelOpen: true, rail: shownRail, settings: null })
-        : $.evolve({ search: null, panelOpen: true }),
-    ChangedSearch: ($, { text }) => $.evolve({ search: text }),
+    ...paletteUpdates,
     ToggledSidebar: ($) => $.evolve({ panelOpen: (value) => !value }),
     ClosedSidebar: ($) => $.evolve({ panelOpen: false }),
     PressedEscape: ($) =>
@@ -210,7 +212,7 @@ export const AppNoDeps = AppDef.make({
         ? $.evolve({ groupEditor: null, groupError: null })
         : $.model.selection
           ? $.evolve({ selection: null })
-          : $.evolve({ search: null, panelOpen: false }),
+          : $.evolve({ panelOpen: false }),
     ...savedDraftUpdates,
     ...enteredDraftUpdates,
     ...sideChatUpdates,
@@ -393,6 +395,7 @@ export const AppNoDeps = AppDef.make({
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
         appProjectDialog(h, model),
+        appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
           notificationToasts(
             h,
@@ -424,6 +427,7 @@ export const App = AppNoDeps.pipe(
       RestartTerminal.layer,
       GetInboxPreviews.layer,
       GetNewChat.layer,
+      ListProjects.layer,
       GetPullRequestDetail.layer,
       GetCheckoutFiles.layer,
       GetDiffFiles.layer,

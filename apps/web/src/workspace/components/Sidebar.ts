@@ -1,6 +1,5 @@
 import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
-import { Array as Arr, Clock, Effect, Schedule, Stream } from 'effect'
-import { Component, Mount } from 'effect/ui'
+import { Array as Arr, Clock, Schedule, Stream } from 'effect'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
@@ -8,7 +7,6 @@ import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
 import { describedHint, namedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
-import { inputClass } from '#components/Input'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
@@ -21,7 +19,6 @@ import {
   attentionQueue,
   inboxCount,
   projectGroups,
-  searchGroups,
   sidebarLists,
   sidebarShelves,
   startableGroups,
@@ -60,7 +57,6 @@ type SidebarState = ThreadRowState & {
   readonly previews: ReadonlyArray<ThreadAlertPreview>
   readonly reconnecting: boolean
   readonly collapsed: ReadonlyArray<string>
-  readonly search: string | null
   readonly panelOpen: boolean
   readonly projectMenu: boolean
   readonly noProjects: boolean
@@ -79,8 +75,7 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly openedInbox: M
   readonly closedInbox: M
   readonly toggledProject: (project: string) => M
-  readonly changedSearch: (search: string) => M
-  readonly toggledSearch: M
+  readonly toggledPalette: M
   readonly closedSidebar: M
   readonly startedChat: M | false
   readonly openedSettings: M
@@ -132,11 +127,11 @@ const shortcut = <M>(h: Html.H<M>, name: 'New chat' | 'Search', enabled: false |
 const inboxShortcut = <M>(
   h: Html.H<M>,
   live: ReadonlyArray<ThreadSummary>,
-  { view, inboxOpen, search }: SidebarState,
+  { view, inboxOpen }: SidebarState,
   { openedInbox, closedInbox }: Actions<M>,
 ) => {
   const count = inboxCount(live, null)
-  const shown = (inboxOpen || view === 'Inbox') && search === null
+  const shown = inboxOpen || view === 'Inbox'
 
   return h.button
     .class('shortcut')
@@ -167,9 +162,7 @@ type Sections = ReturnType<typeof projectGroups>
 type Lists = ReturnType<typeof sidebarLists>
 
 const projectSections = (live: Lists['live'], preview: boolean, state: SidebarState) =>
-  state.view === 'Threads' && state.search === null
-    ? projectGroups(live, preview, state.collapsed, state.selected)
-    : []
+  state.view === 'Threads' ? projectGroups(live, preview, state.collapsed, state.selected) : []
 
 const noDragProjects: ReadonlySet<string> = new Set()
 
@@ -332,47 +325,6 @@ const archivedList = <M>(
         : h.p.class('search-empty').children('No archived threads.'),
     )
 
-const FocusThreadSearch = Mount.make('FocusThreadSearch', {}, (input: HTMLInputElement) =>
-  Effect.sync(() => {
-    input.focus()
-
-    return Component.noop
-  }),
-)
-
-const search = <M>(
-  h: Html.H<M>,
-  lists: Lists,
-  state: SidebarState,
-  actions: Actions<M>,
-  value: string,
-) => {
-  const groups = searchGroups(lists, value).map(({ key, threads }) => ({
-    key,
-    threads,
-    heading: () =>
-      h.h2
-        .class('activity-heading')
-        .children(key, h.span.class('sidebar-count').children(String(threads.length))),
-  }))
-
-  return h.div.class('sidebar-search').children(
-    h.input
-      .class(inputClass({ size: 'sm' }))
-      .attrs({
-        type: 'search',
-        'aria-label': 'Search threads',
-        placeholder: 'Search threads',
-      })
-      .onMount(FocusThreadSearch({}))
-      .value(value)
-      .on('input', ({ value: searchText }) => actions.changedSearch(searchText)),
-    groups.length > 0
-      ? sidebarList(h, { kind: 'activity', groups }, state, actions)
-      : h.p.class('search-empty').children('No matching threads.'),
-  )
-}
-
 const listControls = <M>(
   h: Html.H<M>,
   state: SidebarState,
@@ -381,7 +333,7 @@ const listControls = <M>(
 ) => {
   const replaced = selection !== undefined && isListView(state.view)
 
-  return [state.search === null && !replaced && sidebarHeading(h, state, actions), selection, panel]
+  return [!replaced && sidebarHeading(h, state, actions), selection, panel]
 }
 
 const reconnection = <M>(h: Html.H<M>, reconnecting: boolean, opened: M) => [
@@ -459,7 +411,7 @@ export const sidebar = <M, R, U>(
         .class('shortcuts')
         .children(
           shortcut(h, 'New chat', actions.startedChat),
-          shortcut(h, 'Search', actions.toggledSearch),
+          shortcut(h, 'Search', actions.toggledPalette),
           inboxShortcut(h, live, state, actions),
         ),
       h.button
@@ -468,7 +420,7 @@ export const sidebar = <M, R, U>(
         .on('click', actions.closedSidebar)
         .children(icon(h, 'close')),
       listControls(h, state, actions, controls),
-      state.search === null ? views[state.view]() : search(h, lists, state, actions, state.search),
+      views[state.view](),
       h.div.class('sidebar-footer').children(
         archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
         h.div

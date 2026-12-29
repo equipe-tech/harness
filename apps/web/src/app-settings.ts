@@ -83,7 +83,6 @@ export const openedSettings = ({ chatStart, creating }: AppModel) =>
     settingsProject: null,
     settingsSearch: '',
     settingsTarget: null,
-    search: null,
     panelOpen: false,
     threadOptions: false,
     rail: shownRail,
@@ -188,6 +187,9 @@ export const quotaAlertSubscription = (
   )
 }
 
+export const hiddenSettings = ({ desktopUpdate }: AppModel): ReadonlyArray<SettingsArea> =>
+  desktopUpdate === null ? ['Updates'] : []
+
 export const appSettingsMenu = (
   h: H,
   area: SettingsArea,
@@ -200,7 +202,7 @@ export const appSettingsMenu = (
       area,
       search: state.settingsSearch,
       panelOpen: state.panelOpen,
-      hidden: state.desktopUpdate === null ? ['Updates'] : [],
+      hidden: hiddenSettings(state),
       preview: AsyncResult.isSuccess(workspace) && workspace.value.preview,
     },
     {

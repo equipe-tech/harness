@@ -8,6 +8,7 @@ import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
 import { listedThread, selectedId } from './app-queries.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
 import { openThread } from './app-sheet.ts'
+import type { AppScope } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage } from './app-state.ts'
 import { openedSideThread } from './app-thread-navigation.ts'
@@ -33,7 +34,7 @@ import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof requestedSideChat>[0]
 
-const sideHost = ({ model, props, queries }: Update, parent: ThreadId) => {
+export const sideHost = ({ model, props, queries }: AppScope, parent: ThreadId) => {
   const { workspace, thread } = queries
   const detail = openThread(thread, parent)
 

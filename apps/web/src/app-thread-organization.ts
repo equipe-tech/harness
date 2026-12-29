@@ -1,6 +1,10 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { threadReference } from '@harness/contracts/mention'
-import type { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type {
+  ThreadLocation,
+  ThreadSummary,
+  WorkspaceError,
+} from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
@@ -21,6 +25,14 @@ import {
 import type { ThreadAction } from './workspace/thread-organization.ts'
 import { canMarkUnread } from './workspace/thread-summary.ts'
 
+export const loadThreadLocation = (id: ThreadId, opening: number) =>
+  GetThreadLocation.make({ id }).pipe(
+    Command.match({
+      onSuccess: (location) => AppMessage.LoadedThreadLocation({ id, opening, location }),
+      onFailure: () => Component.noop,
+    }),
+  )
+
 const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open, context }) => {
   if (!open || startingThread($.queries, id)) {
     return $.evolve({ threadMenu: (menu) => (menu?.id === id ? null : menu) })
@@ -32,14 +44,7 @@ const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open, con
     threadMenu: { id, context, opening, location: null },
     threadMenuOpenings: opening,
     threadActionFailure: null,
-  }).run(
-    GetThreadLocation.make({ id }).pipe(
-      Command.match({
-        onSuccess: (location) => AppMessage.LoadedThreadLocation({ id, opening, location }),
-        onFailure: () => Component.noop,
-      }),
-    ),
-  )
+  }).run(loadThreadLocation(id, opening))
 })
 
 const changedThreadSubmenu = AppDef.update('ChangedThreadSubmenu', ($, { id, submenu, open }) =>
@@ -60,6 +65,8 @@ const loadedThreadLocation = AppDef.update('LoadedThreadLocation', ($, { id, ope
   $.evolve({
     threadMenu: (menu) =>
       menu?.id === id && menu.opening === opening ? { ...menu, location } : menu,
+    palette: (palette) =>
+      palette?.opening === opening ? { ...palette, location: { id, place: location } } : palette,
   }),
 )
 
@@ -89,8 +96,14 @@ const reported = (id: ThreadId, action: ThreadAction) => ({
 
 const closed = { threadMenu: null, threadActionFailure: null }
 
-const copyLocation = ($: Update, id: ThreadId, action: 'CopyPath' | 'CopyBranch') => {
-  const location = $.model.threadMenu?.id === id ? $.model.threadMenu.location : null
+const copyLocation = (
+  $: Update,
+  id: ThreadId,
+  action: 'CopyPath' | 'CopyBranch',
+  known: typeof ThreadLocation.Type | undefined,
+) => {
+  const menu = $.model.threadMenu
+  const location = known ?? (menu?.id === id ? menu.location : null)
 
   if (location === null) {
     return $.evolve({ threadMenu: null, threadActionFailure: { id, action, reason: null } })
@@ -150,7 +163,7 @@ const savedPin = ({ queries: { workspace } }: Update, id: ThreadId) =>
     ? (workspace.value.threads.find((entry) => entry.id === id)?.pinnedAt ?? null)
     : null
 
-const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action }) => {
+const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action, location }) => {
   const row = sidebarThread($, id)
 
   if (!row) {
@@ -166,7 +179,7 @@ const pickedThreadAction = AppDef.update('PickedThreadAction', ($, { id, action 
       )
     case 'CopyBranch':
     case 'CopyPath':
-      return copyLocation($, id, action)
+      return copyLocation($, id, action, location)
     case 'Reveal':
       return $.evolve(closed).run(
         RevealThreadFolder.make({ id }).pipe(Command.match(reported(id, action))),
