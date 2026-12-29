@@ -2069,13 +2069,14 @@ textarea:focus-visible {
   display: none;
 }
 :is(.sheet, .side-chat, .new-chat-sheet) > .timeline {
-  --timeline-fade: var(--space-6);
-  --timeline-cover: max(0px, var(--composer-cover, 0px) - var(--timeline-fade));
   grid-area: 2 / 1 / 4;
 }
-.shell[data-chat-width='wide'] .sheet > .timeline {
-  --timeline-fade: var(--timeline-start);
-  --timeline-cover: 0px;
+.new-chat-sheet > .timeline {
+  --timeline-fade: var(--space-6);
+  --timeline-cover: max(0px, var(--composer-cover, 0px) - var(--timeline-fade));
+}
+:is(.sheet, .side-chat):has(> .composer-area > .composer-context) > .timeline {
+  --timeline-cover: calc(var(--space-12) + var(--space-2));
 }
 :is(.sheet, .side-chat, .new-chat-sheet) > .timeline .timeline-content {
   --timeline-end: calc(var(--space-6) + var(--composer-block, 0px));
@@ -5086,6 +5087,9 @@ textarea:focus-visible {
   .composer-context {
     flex-wrap: wrap;
     gap: 0;
+  }
+  :is(.sheet, .side-chat):has(> .composer-area > .composer-context) > .timeline {
+    --timeline-cover: var(--space-20);
   }
   .composer-place {
     max-width: 100%;
