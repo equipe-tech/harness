@@ -253,6 +253,14 @@ export const commandEntries = (scope: AppScope): ReadonlyArray<PaletteEntry<Mess
 
     return message === undefined
       ? []
-      : [{ ...look, key: `command:${label}`, title: label, text: foldedText(label), message }]
+      : [
+          {
+            ...look,
+            key: `command:${label}:${context.model.selected}`,
+            title: label,
+            text: foldedText(label),
+            message,
+          },
+        ]
   })
 }

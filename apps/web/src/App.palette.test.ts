@@ -36,8 +36,10 @@ const row = (id: string, title: string, extra: Partial<ThreadSummary>): ThreadSu
 
 const release = { id: 'release', name: 'Release' }
 
+const notes = row('notes', 'Release notes', { lastActivityAt: 10 })
+
 const others = [
-  row('notes', 'Release notes', { lastActivityAt: 10 }),
+  notes,
   row('audit', 'Audit the ação log', { lastActivityAt: 30 }),
   row('done', 'Ship the binary', {
     group: release,
@@ -117,7 +119,7 @@ test('Enter ignores a command that stopped applying after it was shown', () => {
   const view = story({ status: 'Running', runId: RunId.make('run') })
     .send(AppMessage.EditedPaletteQuery({ query: 'stop run' }))
     .loaded('thread', threadDetail(open))
-    .send(AppMessage.EnteredPalette({ shown: { query: 'stop run', key: 'command:Stop run' } }))
+    .send(AppMessage.EnteredPalette({ shown: { query: 'stop run', key: 'command:Stop run:open' } }))
 
   expect(view.model.palette?.query).toBe('stop run')
 })
@@ -213,7 +215,7 @@ test('rename reveals the row of a thread that the sidebar hides', () => {
     .keepPending(SaveShellLayout)
     .send(AppMessage.SwitchedView({ view: 'Archived' }))
     .send(AppMessage.ToggledProject({ project: open.project }))
-    .send(AppMessage.PickedPaletteEntry({ key: 'command:Rename thread' }))
+    .send(AppMessage.PickedPaletteEntry({ key: 'command:Rename thread:open' }))
     .resolve(HtmlCommand.WaitForPaint, undefined)
 
   expect([model.threadRename?.target, model.view, model.collapsed, model.rail.collapsed]).toEqual([
@@ -222,4 +224,19 @@ test('rename reveals the row of a thread that the sidebar hides', () => {
     [],
     false,
   ])
+})
+
+test('Enter on a command of the previous thread runs nothing after Back opens another one', () => {
+  const highlightedDelete = story()
+    .send(AppMessage.EditedPaletteQuery({ query: 'delete' }))
+    .send(AppMessage.SteppedPaletteEntry({ step: 1 }))
+
+  const key = highlightedDelete.model.palette?.active ?? null
+
+  const { model } = highlightedDelete
+    .send(AppMessage.RestoredThreadFromHistory({ id: ThreadId.make('notes') }))
+    .loaded('thread', threadDetail(notes))
+    .send(AppMessage.EnteredPalette({ shown: { query: 'delete', key } }))
+
+  expect([key === null, model.selected, model.palette?.query]).toEqual([false, notes.id, 'delete'])
 })
