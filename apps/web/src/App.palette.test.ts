@@ -292,3 +292,21 @@ test('offers no archive once the list shows a run that the open conversation has
 
   expect(model.palette).not.toBeNull()
 })
+
+test('ignores the branch lookup of an earlier opening on the same thread', () => {
+  const reopened = Story.start(AppNoDeps, { selected: open.id })
+    .loaded('workspace', { threads: [open], preview: false })
+    .loaded('thread', threadDetail(open))
+    .send(AppMessage.ToggledPalette())
+    .keepPending(GetThreadLocation)
+    .keepPending('projects')
+    .send(AppMessage.ToggledPalette())
+    .send(AppMessage.ToggledPalette())
+    .resolve(GetThreadLocation, { path: '/work/harness', branch: 'old' })
+
+  expect(reopened.model.palette?.location).toBeNull()
+
+  reopened.resolve(GetThreadLocation, { path: '/work/harness', branch: 'new' })
+
+  expect(reopened.model.palette?.location?.place.branch).toBe('new')
+})
