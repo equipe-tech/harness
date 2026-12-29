@@ -38,6 +38,7 @@ import { FetchHttpClient } from 'effect/http'
 
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
+import { foregroundQuit } from './foreground-quit.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -435,29 +436,16 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
   )
 })
 
-const holdingRunsOn = (
-  signals: ReadonlyArray<NodeJS.Signals>,
-  use: Parameters<typeof withLocalServer<void, FileSystem.FileSystem>>[0],
-) =>
-  Effect.suspend(() => {
-    let quitting = false
+const foreground = (use: Parameters<typeof withLocalServer<void, FileSystem.FileSystem>>[0]) =>
+  Effect.gen(function* () {
+    const quit = yield* foregroundQuit(serviceStatus(yield* localDatabase))
 
-    const quit = () => {
-      quitting = true
-    }
+    return yield* withLocalServer(use, 'Foreground', undefined, quit)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer))
 
-    return Effect.acquireUseRelease(
-      Effect.sync(() => signals.forEach((signal) => process.prependListener(signal, quit))),
-      () => withLocalServer(use, 'Foreground', undefined, () => quitting),
-      () => Effect.sync(() => signals.forEach((signal) => process.off(signal, quit))),
-    )
-  })
+export const runQuietServer = foreground((_url, _link, socket) => awaitServiceStop(socket))
 
-export const runQuietServer = holdingRunsOn(['SIGINT'], (_url, _link, socket) =>
-  awaitServiceStop(socket),
-)
-
-export const runLocalServer = holdingRunsOn(['SIGINT', 'SIGTERM'], (url, link) =>
+export const runLocalServer = foreground((url, link) =>
   Effect.gen(function* () {
     yield* Console.log(`Harness: ${url}`)
 
