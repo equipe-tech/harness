@@ -21,6 +21,7 @@ import { foldedText, queryWords, rankedGroups } from './workspace/palette-rankin
 import { groupKey, sidebarLists } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
 import { isArchived } from './workspace/thread-summary.ts'
+import { closedPanel } from './workspace/worker-panel.ts'
 
 type Message = typeof AppMessage.Type
 
@@ -172,7 +173,8 @@ const openPalette = ($: Update) => {
 const shownEntries = ($: Update) =>
   $.model.palette === null ? [] : paletteEntries(paletteGroups($, $.model.palette))
 
-const shownSidebar = ({ overlaidSidebar }: AppModel) => ({
+const shownSidebar = ({ overlaidSidebar, overlaidPanel, workerPanel }: AppModel) => ({
+  workerPanel: overlaidPanel && workerPanel.open ? closedPanel(workerPanel) : workerPanel,
   panelOpen: overlaidSidebar,
   rail: shownRail,
   settings: null,

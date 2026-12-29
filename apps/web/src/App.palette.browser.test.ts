@@ -105,3 +105,23 @@ test('finds a project without threads', async () => {
 
   await until(`${highlighted}?.title === 'empty-project'`)
 })
+
+test('rename reaches its field on a narrow window that the environment panel covers', async () => {
+  const { until, page, type, toggle } = await openPalette(360)
+
+  await type('environment')
+
+  await page.press('Enter')
+
+  await until("document.querySelector('.worker-dock') !== null")
+
+  await toggle()
+
+  await until(`document.activeElement === ${field}`)
+
+  await type('rename')
+
+  await page.press('Enter')
+
+  await until(`document.activeElement.ariaLabel === 'Rename Task 0'`)
+})
