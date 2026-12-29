@@ -3,6 +3,7 @@ import type { PullRequestBadge } from '@harness/contracts/pull-request'
 import type { PlacementSide } from '@harness/contracts/thread-placement'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -32,7 +33,8 @@ import type {
 } from '../thread-organization.ts'
 import type { NeighborSides } from '../thread-placement.ts'
 import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
-import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
+import { lifecycleLabel, rowAge } from '../thread-row-time.ts'
+import { archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
 import { sideChatMark } from './SideChatMark.ts'
@@ -53,6 +55,7 @@ export type ThreadRowState = {
   readonly selected: ThreadId | null
   readonly selection?: SidebarSelection | null
   readonly threadMenu: ThreadMenu | null
+  readonly contextMenu?: boolean
   readonly threadRename: InlineRename | null
   readonly threadActionFailure: ThreadActionFailure | null
   readonly pullRequestBadges: Readonly<Record<string, PullRequestBadge>>
@@ -75,54 +78,12 @@ export type ThreadRowActions<M> = {
   readonly archivedThread: ((id: ThreadId) => M) | false
   readonly unarchivedThread: ((id: ThreadId) => M) | false
   readonly deletedThread: ((id: ThreadId) => M) | false
-  readonly changedThreadMenu: ((id: ThreadId, open: boolean) => M) | false
+  readonly changedThreadMenu: ((id: ThreadId, open: boolean, context: boolean) => M) | false
   readonly changedThreadSubmenu: (id: ThreadId, submenu: ThreadSubmenu, open: boolean) => M
   readonly pickedThreadAction: (id: ThreadId, action: ThreadAction) => M
   readonly editedThreadTitle: (title: string) => M
   readonly submittedThreadTitle: M
   readonly cancelledThreadRename: M
-}
-
-const wakeClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
-const wakeDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
-
-const lifecycleTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-
-const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null) => {
-  if (now === null) {
-    return null
-  }
-
-  if (lifecycle?.state === 'Snoozed') {
-    const { until } = lifecycle
-
-    return until === undefined
-      ? null
-      : (until - now < 86_400_000 ? wakeClock : wakeDay).format(until)
-  }
-
-  const at = lifecycle?.state === 'Completed' ? lifecycle.at : lastActivityAt
-
-  return at === null ? null : activityAge(at, now)
-}
-
-const lifecycleLabel = ({ lifecycle }: ThreadSummary) => {
-  if (lifecycle?.state === 'Completed') {
-    const reason = lifecycle.reason ? `, ${lifecycle.reason.toLowerCase()}` : ''
-
-    return `Completed ${lifecycleTime.format(lifecycle.at)}${reason}`
-  }
-
-  if (lifecycle?.state === 'Snoozed') {
-    return lifecycle.until === undefined
-      ? 'Snoozed indefinitely'
-      : `Snoozed until ${lifecycleTime.format(lifecycle.until)}`
-  }
-
-  return undefined
 }
 
 const rowTitle = (thread: ThreadSummary, tree: boolean) =>
@@ -247,58 +208,31 @@ const archiveCompletedGroup = <M>(
 const rowActions = <M>(
   h: Html.H<M>,
   thread: ThreadSummary,
-  menu: ThreadMenu | null,
   actions: ThreadRowActions<M>,
   archiveDisabled: boolean,
-  pick: PickState,
-  archiveCompleted: M | undefined,
   hold: string | null | undefined,
-  neighbors: NeighborSides | undefined,
+  options: View.Content<M, never> | null,
 ) => {
   const archive = archiveDisabled ? null : archiveButton(h, thread, actions)
-  const changedMenu = actions.changedThreadMenu
-
-  const options =
-    changedMenu !== false &&
-    threadRowMenu(
-      h,
-      { thread, menu, picked: pick === 'Picked', neighbors },
-      {
-        changedOpen: (open) => changedMenu(thread.id, open),
-        changedSubmenu: (submenu, open) => actions.changedThreadSubmenu(thread.id, submenu, open),
-        picked: (action) => actions.pickedThreadAction(thread.id, action),
-        toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
-        groupAction: actions.groupAction,
-        archiveCompleted,
-        movedThread: actions.movedThread,
-        requestedLifecycle: actions.requestedLifecycle,
-        groupingDisabled: actions.groupingDisabled,
-        deleted: actions.deletedThread,
-      },
-    )
-
   const complete = lifecycleButton(h, thread, actions, hold)
 
-  return archive === null && complete === null && options === false
+  return archive === null && complete === null && options === null
     ? null
     : h.span.class('row-actions').children(archive, complete, options)
 }
 
-const item = <M>(
-  h: Html.H<M>,
-  thread: ThreadSummary,
-  tree: boolean,
-  position: number,
-  count: number,
-) =>
+const item = <M>(h: Html.H<M>, thread: ThreadSummary, position: number, count: number) =>
   h.li
     .key(`thread:${thread.id}`)
-    .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
+    .class('thread-entry')
     .attrs({
       'data-window-key': `thread:${thread.id}`,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
     })
+
+const itemBody = <M>(h: Html.H<M>, tree: boolean) =>
+  h.div.class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
 
 const renameRow = <M>(
   h: Html.H<M>,
@@ -309,20 +243,22 @@ const renameRow = <M>(
   position: number,
   count: number,
 ) =>
-  item(h, thread, tree, position, count).children(
-    inlineRenameField(
-      h,
-      {
-        label: `Rename ${thread.title}`,
-        limit: threadTitleLimit,
-        leading: [providerIcon(h, thread.provider)],
-        rename,
-      },
-      {
-        edited: actions.editedThreadTitle,
-        submitted: actions.submittedThreadTitle,
-        cancelled: actions.cancelledThreadRename,
-      },
+  item(h, thread, position, count).children(
+    itemBody(h, tree).children(
+      inlineRenameField(
+        h,
+        {
+          label: `Rename ${thread.title}`,
+          limit: threadTitleLimit,
+          leading: [providerIcon(h, thread.provider)],
+          rename,
+        },
+        {
+          edited: actions.editedThreadTitle,
+          submitted: actions.submittedThreadTitle,
+          cancelled: actions.cancelledThreadRename,
+        },
+      ),
     ),
   )
 
@@ -386,6 +322,7 @@ const listedRow = <M>(
   age: string | null,
   detail: string | null,
   menu: ThreadMenu | null,
+  context: boolean,
   failure: ThreadActionFailure | null,
   position: number,
   count: number,
@@ -409,44 +346,61 @@ const listedRow = <M>(
     .filter(Boolean)
     .join(', ')
 
-  return item(h, thread, tree, position, count)
-    .attr('data-menu-open', menu !== null ? '' : undefined)
-    .on('pointerenter', ({ pointerType }) =>
-      pointerType === 'mouse' ? actions.hoveredThread(thread.id) : undefined,
-    )
-    .on('pointerleave', actions.hoveredThread(null))
-    .children(
-      h.button
-        .class('thread-row')
-        .attrs({
-          type: 'button',
-          ...dragAttributes(thread, draggable),
-          'aria-current': selected ? 'true' : 'false',
-          'data-status': thread.status,
-          'data-detail': detail === null ? undefined : '',
-          'data-triaged': triaged ? '' : undefined,
-          title: `${title} (${described})`,
-        })
-        .on('click', activateRow(thread, actions, pick))
-        .children(
-          rowContent(h, thread, tree, age, detail, badge, triaged, search),
-          sideChatMark(h, side),
-        ),
-      pickButton(h, thread, pick, actions),
-      !thread.starting &&
-        rowActions(
-          h,
-          thread,
-          menu,
-          actions,
-          archiveDisabled,
-          pick,
-          archiveCompleted,
-          hold,
-          neighbors,
-        ),
-      actionFailure(h, failure),
-    )
+  const wrap = (children: View.Children<M, never>) =>
+    item(h, thread, position, count)
+      .on('pointerenter', ({ pointerType }) =>
+        pointerType === 'mouse' ? actions.hoveredThread(thread.id) : undefined,
+      )
+      .on('pointerleave', actions.hoveredThread(null))
+      .children(children)
+
+  const area = itemBody(h, tree).attr('data-menu-open', menu !== null ? '' : undefined)
+
+  const content = (options: View.Content<M, never> | null) => [
+    h.button
+      .class('thread-row')
+      .attrs({
+        type: 'button',
+        ...dragAttributes(thread, draggable),
+        'aria-current': selected ? 'true' : 'false',
+        'data-status': thread.status,
+        'data-detail': detail === null ? undefined : '',
+        'data-triaged': triaged ? '' : undefined,
+        title: `${title} (${described})`,
+      })
+      .on('click', activateRow(thread, actions, pick))
+      .children(
+        rowContent(h, thread, tree, age, detail, badge, triaged, search),
+        sideChatMark(h, side),
+      ),
+    pickButton(h, thread, pick, actions),
+    !thread.starting && rowActions(h, thread, actions, archiveDisabled, hold, options),
+    actionFailure(h, failure),
+  ]
+
+  const changedMenu = actions.changedThreadMenu
+
+  if (changedMenu === false) {
+    return wrap([area.children(content(null))])
+  }
+
+  return threadRowMenu(
+    h,
+    { thread, menu, context, picked: pick === 'Picked', neighbors },
+    {
+      changedOpen: (open, fromRow) => changedMenu(thread.id, open, fromRow),
+      changedSubmenu: (submenu, open) => actions.changedThreadSubmenu(thread.id, submenu, open),
+      picked: (action) => actions.pickedThreadAction(thread.id, action),
+      toggle: pick === null ? undefined : actions.pickSelection?.(thread.id, 'Toggle'),
+      groupAction: actions.groupAction,
+      archiveCompleted,
+      movedThread: actions.movedThread,
+      requestedLifecycle: actions.requestedLifecycle,
+      groupingDisabled: actions.groupingDisabled,
+      deleted: actions.deletedThread,
+    },
+    { wrap, area, content },
+  )
 }
 
 const secondLine = (
@@ -483,6 +437,7 @@ export const threadRow = <M>(
         tree ? null : rowAge(thread, state.sidebarNow),
         secondLine(thread, state, tree),
         rowMenu(thread, state),
+        rowMenu(thread, state) !== null && state.contextMenu === true,
         rowFailure(thread, state),
         position,
         count,

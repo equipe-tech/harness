@@ -1,4 +1,5 @@
 import { projectNameLimit } from '@harness/contracts/workspace-rpc'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -6,7 +7,7 @@ import { icon } from '#components/Icon'
 import { projectAvatar } from '#components/ProjectAvatar'
 
 import { choiceMenu } from '../../workspace/components/ChoiceMenu.ts'
-import type { Choice } from '../../workspace/components/ChoiceMenu.ts'
+import type { Choice, MenuOwner } from '../../workspace/components/ChoiceMenu.ts'
 import { inlineRenameField } from '../../workspace/components/InlineRenameField.ts'
 import type { InlineRename } from '../../workspace/inline-rename.ts'
 
@@ -16,13 +17,14 @@ type ProjectHeading = {
   readonly collapsed: boolean
   readonly count: number
   readonly menuOpen: boolean
+  readonly contextMenu: boolean
   readonly rename: InlineRename | null
 }
 
 type ProjectHeadingActions<M> = {
   readonly toggled: M
   readonly startedChat: M | false
-  readonly changedMenu: (open: boolean) => M
+  readonly changedMenu: (open: boolean, context: boolean) => M
   readonly startedRename: M | false
   readonly openedSettings: M
   readonly editedName: (name: string) => M
@@ -34,6 +36,7 @@ const optionsMenu = <M>(
   h: Html.H<M>,
   heading: ProjectHeading,
   actions: ProjectHeadingActions<M>,
+  owner: MenuOwner<M>,
 ) => {
   const choices: ReadonlyArray<Choice<M>> = [
     ...(actions.startedRename === false
@@ -65,6 +68,8 @@ const optionsMenu = <M>(
     content: icon(h, 'more'),
     choices,
     changed: actions.changedMenu,
+    context: heading.contextMenu,
+    owner,
   })
 }
 
@@ -90,36 +95,39 @@ export const projectHeading = <M>(
     )
   }
 
-  return h.div
-    .class('project-head')
-    .attr('data-menu-open', heading.menuOpen ? '' : undefined)
-    .children(
-      h.button
-        .class('project-row')
-        .attr('data-drop-project', heading.project)
-        .attrs({ type: 'button', 'aria-expanded': `${!heading.collapsed}`, title: heading.name })
-        .on('click', actions.toggled)
-        .children(
-          h.span
-            .class('project-glyph')
-            .children(projectAvatar(h, heading.name), icon(h, 'chevronDown')),
-          h.span.class('thread-title').children(heading.name),
-          heading.collapsed && h.span.class('sidebar-count').children(String(heading.count)),
-        ),
-      h.span.class('project-actions').children(
-        actions.startedChat !== false &&
-          h.button
-            .class(
-              `project-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`,
-            )
-            .attrs({
-              type: 'button',
-              'aria-label': `New chat in ${heading.name}`,
-              title: 'New chat',
-            })
-            .on('click', actions.startedChat)
-            .children(icon(h, 'plus')),
-        optionsMenu(h, heading, actions),
+  const area = h.div.class('project-head').attr('data-menu-open', heading.menuOpen ? '' : undefined)
+
+  const content = (options: View.Content<M, never>) => [
+    h.button
+      .class('project-row')
+      .attr('data-drop-project', heading.project)
+      .attrs({ type: 'button', 'aria-expanded': `${!heading.collapsed}`, title: heading.name })
+      .on('click', actions.toggled)
+      .children(
+        h.span
+          .class('project-glyph')
+          .children(projectAvatar(h, heading.name), icon(h, 'chevronDown')),
+        h.span.class('thread-title').children(heading.name),
+        heading.collapsed && h.span.class('sidebar-count').children(String(heading.count)),
       ),
-    )
+    h.span.class('project-actions').children(
+      actions.startedChat !== false &&
+        h.button
+          .class(`project-action ${buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true })}`)
+          .attrs({
+            type: 'button',
+            'aria-label': `New chat in ${heading.name}`,
+            title: 'New chat',
+          })
+          .on('click', actions.startedChat)
+          .children(icon(h, 'plus')),
+      options,
+    ),
+  ]
+
+  return optionsMenu(h, heading, actions, {
+    wrap: (children) => h.div.children(children),
+    area,
+    content,
+  })
 }

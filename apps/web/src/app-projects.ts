@@ -38,9 +38,10 @@ export const addedProject = AppDef.update('AddedProject', ($, { project }) =>
 
 export const changedProjectOptions = AppDef.update(
   'ChangedProjectOptions',
-  ($, { project, open }) =>
+  ($, { project, open, context }) =>
     $.evolve({
       projectOptions: (current) => (open ? project : current === project ? null : current),
+      ...(open && { contextMenu: context }),
     }),
 )
 

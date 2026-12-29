@@ -111,7 +111,7 @@ const membershipFields = {
 }
 
 export const sidebarGroupMessages = {
-  ChangedGroupMenu: { key: Schema.String, open: Schema.Boolean },
+  ChangedGroupMenu: { key: Schema.String, open: Schema.Boolean, context: Schema.Boolean },
   PickedGroupAction: {
     project: Schema.String,
     group: Schema.String,

@@ -75,7 +75,9 @@ export const staleSelectionMenu = (scope: AppScope) =>
   !offersSelectionMenu(scope) &&
   Subscription.make(
     'stale-selection-menu',
-    Stream.make(AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open: false })),
+    Stream.make(
+      AppMessage.ChangedGroupMenu({ key: selectionMenuKey, open: false, context: false }),
+    ),
   )
 
 const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, groupError: null }
@@ -326,8 +328,11 @@ const describeGroup = (
 }
 
 export const sidebarGroupUpdates = {
-  ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open }) =>
-    $.evolve({ groupMenu: (current) => (open ? key : current === key ? null : current) }),
+  ChangedGroupMenu: AppDef.update('ChangedGroupMenu', ($, { key, open, context }) =>
+    $.evolve({
+      groupMenu: (current) => (open ? key : current === key ? null : current),
+      ...(open && { contextMenu: context }),
+    }),
   ),
   PickedGroupAction: pickedGroupAction,
   PickedSelection: pickedSelection,

@@ -21,7 +21,7 @@ import {
 import type { ThreadAction } from './workspace/thread-organization.ts'
 import { canMarkUnread } from './workspace/thread-summary.ts'
 
-const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) => {
+const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open, context }) => {
   if (!open || startingThread($.queries, id)) {
     return $.evolve({ threadMenu: (menu) => (menu?.id === id ? null : menu) })
   }
@@ -31,6 +31,7 @@ const changedThreadMenu = AppDef.update('ChangedThreadMenu', ($, { id, open }) =
   return $.evolve({
     threadMenu: { id, opening, location: null },
     threadMenuOpenings: opening,
+    contextMenu: context,
     threadActionFailure: null,
   }).run(
     GetThreadLocation.make({ id }).pipe(

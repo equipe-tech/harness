@@ -69,7 +69,7 @@ type SidebarState = ThreadRowState & {
 
 type Actions<M> = ThreadRowActions<M> & {
   readonly droppedThreads?: (payload: SidebarDrop) => M
-  readonly changedGroupMenu?: (key: string, open: boolean) => M
+  readonly changedGroupMenu?: (key: string, open: boolean, context: boolean) => M
   readonly switchedView: (view: SidebarView) => M
   readonly changedViewMenu: (open: boolean) => M
   readonly toggledShelf: (shelf: SidebarShelf) => M
@@ -86,7 +86,7 @@ type Actions<M> = ThreadRowActions<M> & {
   readonly changedProjectMenu: (open: boolean) => M
   readonly pickedProjectSource: ((source: ProjectSource) => M) | false
   readonly startedProjectChat: ((project: string) => M) | false
-  readonly changedProjectOptions: (project: string, open: boolean) => M
+  readonly changedProjectOptions: (project: string, open: boolean, context: boolean) => M
   readonly startedProjectRename: ((project: string, name: string) => M) | false
   readonly openedProjectSettings: (project: string) => M
   readonly editedProjectName: (name: string) => M
@@ -150,7 +150,8 @@ const inboxShortcut = <M>(
 const projectHeadingActions = <M>(actions: Actions<M>, project: string, name: string) => ({
   toggled: actions.toggledProject(project),
   startedChat: actions.startedProjectChat !== false && actions.startedProjectChat(project),
-  changedMenu: (open: boolean) => actions.changedProjectOptions(project, open),
+  changedMenu: (open: boolean, context: boolean) =>
+    actions.changedProjectOptions(project, open, context),
   startedRename:
     actions.startedProjectRename !== false && actions.startedProjectRename(project, name),
   openedSettings: actions.openedProjectSettings(project),
@@ -256,7 +257,8 @@ const projects = <M>(
                 ? groupHeading(h, section, state.groupMenu === key, {
                     toggle,
                     pick: actions.pickedThread,
-                    menu: menu && picked ? (open) => menu(key, open) : false,
+                    menu: menu && picked ? (open, context) => menu(key, open, context) : false,
+                    context: state.contextMenu === true,
                     action: (action, ids) =>
                       picked ? picked(project, groupId, action, ids) : toggle,
                     completed: state.groupMenu === key ? lists.completed : [],
@@ -271,6 +273,7 @@ const projects = <M>(
                       collapsed,
                       count,
                       menuOpen: state.projectOptions === key,
+                      contextMenu: state.contextMenu === true,
                       rename: state.projectRename?.target === key ? state.projectRename : null,
                     },
                     projectHeadingActions(actions, key, name),
