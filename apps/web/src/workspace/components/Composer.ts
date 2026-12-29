@@ -43,6 +43,7 @@ import { cancellationAction, pendingActions } from './PendingMessageActions.ts'
 import { PreviewImage } from './PreviewImage.ts'
 import { quotaResume } from './QuotaResume.ts'
 import type { QuotaControls } from './QuotaResume.ts'
+import { stopButton } from './StopButton.ts'
 import { ThreadModelMenu } from './ThreadModelMenu.ts'
 import type { SettingsFailure } from './ThreadModelMenu.ts'
 
@@ -225,28 +226,6 @@ export const sendButton = <M>(h: Html.H<M>, send: Send) =>
     name: 'send',
   })
 
-type Stop<M> = {
-  readonly stopping: boolean
-  readonly primary: boolean
-  readonly stop: (() => M) | undefined
-}
-
-const stopButton = <M>(h: Html.H<M>, stop: Stop<M>) =>
-  h.button
-    .class(
-      buttonClass({ variant: stop.primary ? 'primary' : 'secondary', iconOnly: true }),
-      'send stop',
-    )
-    .attrs({
-      type: 'button',
-      'aria-label': stop.stopping ? 'Stopping run' : 'Stop run',
-      'aria-busy': `${stop.stopping}`,
-      ...singleClick,
-    })
-    .disabled(stop.stopping || stop.stop === undefined)
-    .on('click', () => stop.stop?.())
-    .children(icon(h, 'stop'))
-
 const continueButton = <M>(h: Html.H<M>, send: Send) =>
   submitButton(h, send, {
     look: 'send continue',
@@ -367,6 +346,13 @@ const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolea
 
     const drafting =
       sending || hasInputContent(controls.message.text, attachmentIds(controls.images).length)
+
+    if (controls.retry !== undefined) {
+      return [
+        ...pendingActions(h, controls.retry, controls.cancelRetry),
+        stopButton(h, { stopping, primary: true, stop }),
+      ]
+    }
 
     return [
       drafting

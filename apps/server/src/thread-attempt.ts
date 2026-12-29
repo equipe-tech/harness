@@ -4,6 +4,7 @@ import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
@@ -41,6 +42,7 @@ export type Attempt =
       readonly mentions: ReadonlyArray<Mention> | undefined
       readonly priority?: 'Command'
       readonly model?: string | undefined
+      readonly steered?: boolean
       readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
@@ -352,7 +354,7 @@ export const submitReply = (
 
     yield* reopen(saved?.resume === 'Queued')
 
-    return yield* submissions.withPermit(submit)
+    return yield* submit
   })
 
 const resumeQueuedInput = Effect.fnUntraced(function* (
@@ -395,6 +397,15 @@ const continueRun = Effect.fnUntraced(function* (
   }
 })
 
+const refuseUnseenQuestion = Effect.fnUntraced(function* (
+  database: string,
+  { request, steered }: Extract<Attempt, { readonly _tag: 'Input' }>,
+) {
+  if (steered && projectPendingQuestion(yield* savedEvents(database, request.id)) !== undefined) {
+    return yield* new WorkspaceError({ reason: 'Busy' })
+  }
+})
+
 export const runAttempt =
   (
     database: string,
@@ -432,6 +443,8 @@ export const runAttempt =
 
         return
       }
+
+      yield* refuseUnseenQuestion(database, current)
 
       const id = yield* submitInput(loop, request, {
         account: yield* workerAccount(stored, thread, account),

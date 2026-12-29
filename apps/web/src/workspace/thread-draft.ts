@@ -14,7 +14,7 @@ import { closedTrigger, Trigger } from './composer-trigger.ts'
 import { emptyMessage, MessageDraft } from './message-draft.ts'
 import { PromptRecall } from './prompt-history.ts'
 import { SideStart } from './side-start.ts'
-import { isRunning, isWorker } from './thread-summary.ts'
+import { isWorker } from './thread-summary.ts'
 import { isUserMessage } from './turns.ts'
 
 export const PendingMessage = Schema.Struct({ inputId: InputId, text: Schema.String })
@@ -133,13 +133,12 @@ const retryInput = ({ outbox, sending, submission, awaitingEcho }: ThreadDraft) 
   return awaitingEcho?.retry?.status === 'Ready' ? awaitingEcho.retry.input : undefined
 }
 
-export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, saving: boolean) => {
+export const queuedRetry = (draft: ThreadDraft, thread: ThreadDetail, blocked: boolean) => {
   const input = retryInput(draft)
 
   return input?.id === thread.id &&
-    !isRunning(thread) &&
     !isWorker(thread) &&
-    !saving &&
+    !blocked &&
     echoedInput(thread, draft) === undefined
     ? input
     : undefined

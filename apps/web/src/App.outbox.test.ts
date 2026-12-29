@@ -375,6 +375,56 @@ test('stopping the run disarms reconnect even when the run closes before the wor
   expect(story.model.drafts[id]?.message).toEqual(message)
 })
 
+test('a message to a running thread that was not confirmed can be retried or cancelled during the run', () => {
+  const story = start()
+    .loaded('thread', { ...detail, status: 'Running', runId: RunId.make('run') })
+    .send(submit)
+    .resolve(SaveDraft, Component.noop)
+    .fail(SendThreadInput, unavailable)
+    .expectNone()
+    .send(retry)
+    .expectExact(SendThreadInput)
+
+  expect(story.pending[0]?.command.args).toEqual({ id, inputId, text, mentions })
+
+  story
+    .fail(SendThreadInput, unavailable)
+    .send(AppMessage.CancelledDraftRetry({ id, inputId }))
+    .expectExact(SaveDraft)
+})
+
+test('Enter and a saved send wait for a pending Stop and keep the message', () => {
+  const runId = RunId.make('run')
+  const running = { ...detail, status: 'Running' as const, runId }
+  const stop = AppMessage.RequestedStop({ id, runId })
+
+  const entered = start()
+    .loaded('thread', running)
+    .send(stop)
+    .keepPending(CancelThreadRun)
+    .send(submit)
+    .expectExact(CancelThreadRun)
+
+  expect(entered.model.drafts[id]).toMatchObject({ message, sending: false })
+
+  entered
+    .resolve(CancelThreadRun, Component.noop)
+    .loaded('thread', detail)
+    .send(submit)
+    .expectExact(SaveDraft)
+
+  const saved = start()
+    .loaded('thread', running)
+    .send(submit)
+    .keepPending(SaveDraft)
+    .send(stop)
+    .keepPending(CancelThreadRun)
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(CancelThreadRun)
+
+  expect(saved.model.drafts[id]).toMatchObject({ message, outbox: 'Manual', sending: false })
+})
+
 test('reconnect does not answer a question that appeared during the outage', () => {
   paused()
     .loaded('thread', fresh)

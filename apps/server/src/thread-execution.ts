@@ -320,8 +320,7 @@ export const threadExecutionLayer = <E>(
 
       const { continuation, resume, wake } = makeContinuations(schedule, attempts)
 
-      const steer = makeSteering(owners, fs, home)
-      const submit = makeSubmission(database, stored, attempts, schedule, steer)
+      const submit = makeSubmission(database, stored, attempts, schedule)
 
       const { cancelRun, cancelInput, withdrawInput, cancelAgent, queueNotice } =
         makeThreadCancellation({
@@ -403,8 +402,15 @@ export const threadExecutionLayer = <E>(
         submit: (request, model) => submit(request, undefined, undefined, { model }),
       })
 
-      const submitFromClient = clientSubmission(stored, quotaResumes.holds, submit)
       const submissions = yield* Semaphore.make(64)
+
+      const submitFromClient = clientSubmission(
+        stored,
+        quotaResumes.holds,
+        submit,
+        makeSteering(owners, fs, home),
+        submissions,
+      )
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
@@ -462,7 +468,6 @@ export const threadExecutionLayer = <E>(
         submit: (request, mentions) =>
           submitFromClient(request, mentions).pipe(
             command,
-            Semaphore.withPermit(submissions),
             Effect.map(({ inputId }) => inputId),
           ),
         submitReply: (request, reopen) =>

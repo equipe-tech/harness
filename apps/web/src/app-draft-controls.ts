@@ -39,17 +39,27 @@ const historyKey = (
     ? undefined
     : AppMessage.SteppedPromptHistory({ id: thread.id, step })
 
-const retryActions = (id: ThreadId, draft: ThreadDraft, retry: ReturnType<typeof queuedRetry>) => ({
-  retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
-  retryCancellation:
-    draft.submission?.cancellation === 'Failed'
-      ? AppMessage.CancelledDraftRetry({ id, inputId: draft.submission.input.inputId })
-      : undefined,
-  cancelRetry:
-    retry && draft.outbox !== null
-      ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
-      : undefined,
-})
+const retryActions = (
+  thread: ThreadDetail,
+  draft: ThreadDraft,
+  saving: boolean,
+  stopping: boolean,
+) => {
+  const { id } = thread
+  const retry = queuedRetry(draft, thread, saving || stopping)
+
+  return {
+    retry: retry && AppMessage.RetryQueuedDraft({ id, inputId: retry.inputId }),
+    retryCancellation:
+      draft.submission?.cancellation === 'Failed'
+        ? AppMessage.CancelledDraftRetry({ id, inputId: draft.submission.input.inputId })
+        : undefined,
+    cancelRetry:
+      retry && draft.outbox !== null
+        ? AppMessage.CancelledDraftRetry({ id, inputId: retry.inputId })
+        : undefined,
+  }
+}
 
 const askControls = (
   thread: ThreadDetail,
@@ -85,7 +95,6 @@ export const renderDraft = (
   const draft = state.drafts[id] ?? blankDraft
   const save = state.settingsSaves[id] ?? idleSettingsSave
   const busy = save.saving || pending
-  const retry = queuedRetry(draft, thread, save.saving)
   const context = threadCommandContext(thread, state, summary, mentionable.connected)
   const { stop, archive } = context
   const stopping = stopBlocksRun(stop, runId)
@@ -104,7 +113,7 @@ export const renderDraft = (
     },
     sending: draft.sending,
     running: isRunning(thread),
-    ...retryActions(id, draft, retry),
+    ...retryActions(thread, draft, save.saving, stopping),
     recovery,
     stopping,
     picker: state.preferences.models.picker,

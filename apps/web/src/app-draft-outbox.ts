@@ -277,6 +277,7 @@ export const deliveryTarget = ($: Update, draft: ThreadDraft, id: ThreadId) => {
     detail !== undefined &&
     !thread.waiting &&
     !isWorker(detail) &&
+    !stopBlocksRun($.model.stops[id] ?? idleStop, detail.runId) &&
     echoedInput(detail, draft) === undefined
   )
 }

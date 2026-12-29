@@ -1,9 +1,8 @@
-import { activeRun } from '@harness/agent-loop/thread-projections'
-import type { InputId, NoticeId } from '@harness/contracts/ids'
+import type { NoticeId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
-import { Option } from 'effect'
 
+import type { QueuedInputs } from './queued-inputs.ts'
 import { heldPause } from './quota-pause.ts'
 
 type Tagged<Tag extends ThreadEvent['_tag']> = Extract<ThreadEvent, { _tag: Tag }>
@@ -56,22 +55,18 @@ export const noticeEntry = (
     : { ...entry, sentAt: event.recordedAt, queued: true }
 }
 
-const sentDuringRun = (history: ReadonlyArray<ThreadEvent>, { sequence }: Tagged<'InputQueued'>) =>
-  Option.isSome(activeRun(history.filter((event) => event.sequence < sequence)))
-
 export const queuedEntries = (
   history: ReadonlyArray<ThreadEvent>,
-  queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>,
+  { inputs }: QueuedInputs,
   notices: ReadonlyMap<NoticeId, Tagged<'ThreadNoticeQueued'>>,
 ): ReadonlyArray<TimelineEntry> => {
   const held = new Set(heldPause(history)?.held.map(({ inputId }) => inputId))
 
-  const messages = Array.from(queued.values()).flatMap((input): ReadonlyArray<TimelineEntry> =>
-    input.origin ||
-    held.has(input.inputId) ||
-    (!input.continuation && sentDuringRun(history, input))
-      ? [{ ...inputMessage(input, input), queued: true }]
-      : [],
+  const messages = Array.from(inputs.values()).flatMap(
+    ({ event, sentDuringRun }): ReadonlyArray<TimelineEntry> =>
+      event.origin || held.has(event.inputId) || (sentDuringRun && !event.continuation)
+        ? [{ ...inputMessage(event, event), queued: true }]
+        : [],
   )
 
   return [...messages, ...Array.from(notices.values(), noticeEntry)].toSorted(

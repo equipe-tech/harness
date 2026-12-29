@@ -41,7 +41,12 @@ import { commitNotice } from './thread-notices.ts'
 import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
-import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
+import {
+  projectPendingQuestion,
+  projectPendingCalls,
+  projectThreadRun,
+  waitsForRun,
+} from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
@@ -398,7 +403,7 @@ export class AgentLoop extends Context.Service<
       ) =>
         Effect.scoped(
           Effect.flatMap(RcMap.get(threads, threadId), (control) =>
-            control.gate.withPermit(Effect.uninterruptible(use(control))),
+            control.gate.withPermit(Effect.uninterruptible(Effect.suspend(() => use(control)))),
           ),
         )
 
@@ -426,9 +431,16 @@ export class AgentLoop extends Context.Service<
         submit: makeSubmit(commit),
         steer: (threadId, submission) =>
           guarded(threadId, (control) =>
-            takesInput(control)
-              ? Effect.asSome(commitAt(control, threadId, submission))
-              : Effect.succeedNone,
+            Effect.gen(function* () {
+              if (
+                !takesInput(control) ||
+                projectPendingQuestion(yield* store.read(threadId)) !== undefined
+              ) {
+                return Option.none<InputId>()
+              }
+
+              return Option.some(yield* commitAt(control, threadId, submission))
+            }),
           ),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),

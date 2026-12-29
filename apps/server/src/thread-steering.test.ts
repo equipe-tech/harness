@@ -3,17 +3,21 @@ import { expect, test } from 'bun:test'
 import { BunServices } from '@effect/platform-bun'
 import { activeRun } from '@harness/agent-loop/thread-projections'
 import { InputId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   answer,
   assistantText,
   hold,
+  responseEnded,
   scriptedProvider,
+  toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, run, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
@@ -22,14 +26,17 @@ const fixture = (
   afterRun: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.gen(function* () {
-    const { database, id } = yield* threadProject
+    const { database, cwd, id } = yield* threadProject
     const authority = yield* makeThreadAuthority
 
     const held: ThreadAuthority = {
       ...authority,
       withOwnership: (thread, use) =>
         authority.withOwnership(thread, (owner) =>
-          use({ trackRun: (tracked) => Effect.tap(owner.trackRun(tracked), () => afterRun) }),
+          use({
+            trackRun: (tracked) =>
+              Effect.tap(owner.trackRun(tracked), () => (thread === id ? afterRun : Effect.void)),
+          }),
         ),
     }
 
@@ -41,7 +48,8 @@ const fixture = (
 
     const execution = Context.get(services, ThreadExecution)
 
-    const send = (key: string) => execution.submit({ id, inputId: InputId.make(key), text: key })
+    const send = (key: string, thread: ThreadId = id) =>
+      execution.submit({ id: thread, inputId: InputId.make(key), text: key })
 
     const ended = (runs: number) =>
       pollUntil(
@@ -52,8 +60,29 @@ const fixture = (
             runs,
       )
 
-    return { id, database, execution, send, ended }
+    return { id, cwd, database, execution, send, ended }
   })
+
+const settling = () => {
+  const closing = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  return {
+    closing: Deferred.await(closing),
+    release: Deferred.succeed(release, undefined),
+    afterRun: Effect.andThen(Deferred.succeed(closing, undefined), Deferred.await(release)),
+  }
+}
+
+const retriesWaiting = (count: number) =>
+  TestClock.testClockWith((clock) =>
+    TestClock.withLive(
+      pollUntil(
+        Effect.sync(() => clock.stateUnsafe().sleeps.length),
+        (sleeps) => sleeps === count,
+      ),
+    ),
+  )
 
 const prompts = (provider: ReturnType<typeof scriptedProvider>, index: number) =>
   provider
@@ -98,20 +127,16 @@ test.each(['ends', 'is stopped'])(
   'a message sent just after a run %s starts the next run',
   async (cause) => {
     const streaming = Deferred.makeUnsafe<void>()
-    const closing = Deferred.makeUnsafe<void>()
-    const release = Deferred.makeUnsafe<void>()
+    const { closing, release, afterRun } = settling()
 
     const provider = scriptedProvider([
       cause === 'ends' ? answer('Fixed.') : () => hold(streaming),
       answer('Tested.'),
     ])
 
-    await run(
+    const events = await run(
       Effect.gen(function* () {
-        const { id, database, execution, send, ended } = yield* fixture(
-          provider,
-          Effect.andThen(Deferred.succeed(closing, undefined), Deferred.await(release)),
-        )
+        const { id, database, execution, send, ended } = yield* fixture(provider, afterRun)
 
         yield* send('Fix the rounding.')
 
@@ -123,23 +148,114 @@ test.each(['ends', 'is stopped'])(
           yield* execution.cancel(id, runId)
         }
 
-        yield* Deferred.await(closing)
+        yield* closing
 
-        const sent = yield* Effect.forkChild(send('Add a test.'), { startImmediately: true })
+        yield* Effect.gen(function* () {
+          const sent = yield* Effect.forkChild(send('Add a test.'))
 
-        yield* Effect.sleep('60 millis')
+          yield* retriesWaiting(1)
 
-        expect((yield* savedEvents(database, id)).at(-1)?._tag).not.toBe('InputQueued')
+          expect(sent.pollUnsafe()).toBeUndefined()
 
-        yield* Deferred.succeed(release, undefined)
+          expect(
+            (yield* savedEvents(database, id)).filter(({ _tag }) => _tag === 'InputQueued'),
+          ).toHaveLength(1)
 
-        expect(yield* Fiber.join(sent)).toBe(InputId.make('Add a test.'))
+          yield* release
 
-        yield* ended(2)
+          yield* TestClock.withLive(pollUntil(execution.activeRuns, (active) => active === 0))
+
+          const receipt = yield* Effect.raceFirst(
+            Fiber.join(sent),
+            Effect.forever(
+              Effect.andThen(
+                TestClock.adjust('25 millis'),
+                TestClock.withLive(Effect.sleep('5 millis')),
+              ),
+            ),
+          )
+
+          expect(receipt).toBe(InputId.make('Add a test.'))
+        }).pipe(Effect.provide(TestClock.layer()))
+
+        return yield* ended(2)
       }),
     )
 
+    expect(events.filter(({ _tag }) => _tag === 'InputQueued')).toHaveLength(2)
     expect(prompts(provider, 1).at(-1)).toBe('Add a test.')
     expect(provider.requestAt(1).runId).not.toBe(provider.requestAt(0).runId)
   },
 )
+
+test('sends that wait for one thread to settle do not hold back another thread', async () => {
+  const { closing, afterRun } = settling()
+  const reviewing = Deferred.makeUnsafe<void>()
+  const provider = scriptedProvider([answer('Fixed.'), () => hold(reviewing)])
+
+  await run(
+    Effect.gen(function* () {
+      const { cwd, database, send } = yield* fixture(provider, afterRun)
+      const other = yield* createThread(database, cwd)
+
+      yield* send('Fix the rounding.')
+
+      yield* closing
+
+      const waiting = yield* Effect.gen(function* () {
+        const sends = yield* Effect.forEach(Array.from({ length: 64 }), (_, index) =>
+          Effect.forkScoped(send(`Wait ${index}`)),
+        )
+
+        yield* retriesWaiting(64)
+
+        return sends
+      }).pipe(Effect.provide(TestClock.layer()))
+
+      expect(yield* send('Review the API.', other)).toBe(InputId.make('Review the API.'))
+
+      yield* Deferred.await(reviewing)
+
+      yield* Fiber.interruptAll(waiting)
+    }),
+  )
+
+  expect(prompts(provider, 1)).toEqual(['Review the API.'])
+})
+
+test('a message for a run that stops to ask a question does not answer that question', async () => {
+  const { closing, release, afterRun } = settling()
+
+  const provider = scriptedProvider([
+    () =>
+      Stream.make(
+        toolCall('ask', 'question', { questions: [{ question: 'Which folder?' }] }),
+        responseEnded('ToolUse'),
+      ),
+  ])
+
+  await run(
+    Effect.gen(function* () {
+      const { id, database, send } = yield* fixture(provider, afterRun)
+
+      yield* send('Fix the rounding.')
+
+      yield* closing
+
+      const sent = yield* Effect.forkChild(Effect.flip(send('Skip paid invoices.')), {
+        startImmediately: true,
+      })
+
+      yield* Effect.sleep('100 millis')
+
+      yield* release
+
+      expect(yield* Fiber.join(sent)).toMatchObject({ reason: 'Busy' })
+
+      const tags = (yield* savedEvents(database, id)).map(({ _tag }) => _tag)
+
+      expect(tags).toContain('QuestionAsked')
+      expect(tags).not.toContain('QuestionAnswered')
+    }),
+  )
+})

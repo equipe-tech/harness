@@ -76,7 +76,7 @@ export const turnsOf = (timeline: Timeline) => {
   }
 }
 
-export const latestTurnEntry = (timeline: Timeline) => {
+const latestTurnEntry = (timeline: Timeline) => {
   const start = turnStarts(timeline).at(-1)
 
   return start === undefined ? undefined : timeline[start]

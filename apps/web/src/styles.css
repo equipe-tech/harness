@@ -2268,19 +2268,22 @@ textarea:focus-visible {
   margin-block-start: calc(var(--space-1) - var(--space-6));
 }
 @media (hover: hover) and (pointer: fine) {
+  .user-message:has(+ .user-message) {
+    position: relative;
+  }
   .user-message:has(+ .user-message) > .user-message-actions:not(:has([aria-expanded])) {
-    display: none;
+    position: absolute;
+    z-index: 1;
+    inset-block-end: calc(var(--space-1) / -2);
+    inset-inline-end: var(--space-2);
+    transform: translateY(50%);
+    white-space: nowrap;
   }
   @container (min-width: 700px) {
-    .user-message:has(+ .user-message) {
-      position: relative;
-    }
     .user-message:has(+ .user-message) > .user-message-actions:not(:has([aria-expanded])) {
-      position: absolute;
       inset-block-end: var(--space-2);
       inset-inline-end: calc(100% + var(--space-2));
-      display: flex;
-      white-space: nowrap;
+      transform: none;
     }
   }
 }

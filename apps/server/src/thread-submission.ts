@@ -2,7 +2,8 @@ import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
-import { Data, Deferred, Effect, Option } from 'effect'
+import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
+import { Data, Deferred, Effect, Option, Semaphore } from 'effect'
 
 import {
   clientInputRejection,
@@ -16,48 +17,71 @@ import type { makeSteering } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { released } from './thread-stop.ts'
 
-type InputOptions = Pick<
+type JoinRun<E> = (
+  current: Attempt,
+  thread: SavedThread,
+) => Effect.Effect<InputId, WorkspaceError | E>
+
+type InputOptions<E> = Pick<
   Extract<Attempt, { readonly _tag: 'Input' }>,
-  'model' | 'hold' | 'priority'
-> & { readonly steers?: boolean }
+  'model' | 'hold' | 'priority' | 'steered'
+> & { readonly join?: JoinRun<E> }
 
 class RunSettling extends Data.TaggedError('RunSettling') {}
-
-const steerRun = (delivery: ReturnType<ReturnType<typeof makeSteering>>) =>
-  Effect.flatMap(
-    delivery,
-    Option.match({ onNone: () => Effect.fail(new RunSettling()), onSome: Effect.succeed }),
-  )
 
 export const clientSubmission =
   <A>(
     stored: ThreadLookup,
     holds: (id: ThreadId) => Effect.Effect<boolean, WorkspaceError>,
-    submit: (
+    submit: <E>(
       request: SubmitThreadInput,
       account: undefined,
       mentions: ReadonlyArray<Mention> | undefined,
-      options: InputOptions,
-    ) => Effect.Effect<A, WorkspaceError>,
+      options: InputOptions<E>,
+    ) => Effect.Effect<A, WorkspaceError | E>,
+    steer: ReturnType<typeof makeSteering>,
+    submissions: Semaphore.Semaphore,
   ) =>
   (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
-    stored(request.id).pipe(
-      Effect.flatMap((found) => {
-        const rejected = clientInputRejection(found)
+    Effect.suspend(() => {
+      const immediate = request.continuation === true || request.answer !== undefined
+      let steered = false
 
-        if (rejected !== undefined) {
-          return Effect.fail(rejected)
+      const steerRun = Effect.fnUntraced(function* (thread: SavedThread) {
+        const inputId = yield* steer(thread, request, mentions)
+
+        if (Option.isNone(inputId)) {
+          steered = true
+
+          return yield* new RunSettling()
         }
 
-        const immediate = request.continuation === true || request.answer !== undefined
+        return inputId.value
+      })
 
-        return submit(request, undefined, mentions, {
-          priority: 'Command',
-          steers: !immediate,
-          hold: immediate ? undefined : holds(request.id),
-        })
-      }),
-    )
+      const join: JoinRun<RunSettling> = (current, thread) =>
+        !immediate && takesSteering(current, request)
+          ? steerRun(thread)
+          : joinAttempt(current, request)
+
+      return stored(request.id).pipe(
+        Effect.flatMap((found) => {
+          const rejected = clientInputRejection(found)
+
+          return rejected === undefined
+            ? submit(request, undefined, mentions, {
+                priority: 'Command',
+                steered,
+                join,
+                hold: immediate ? undefined : holds(request.id),
+              })
+            : Effect.fail(rejected)
+        }),
+        Semaphore.withPermit(submissions),
+        Effect.retry({ ...released, while: ({ _tag }) => _tag === 'RunSettling' }),
+        Effect.catchTag('RunSettling', () => Effect.fail(new WorkspaceError({ reason: 'Busy' }))),
+      )
+    })
 
 export const makeSubmission =
   (
@@ -65,13 +89,12 @@ export const makeSubmission =
     stored: ThreadLookup,
     attempts: ReadonlyMap<ThreadId, Attempt>,
     schedule: (attempt: Attempt) => Effect.Effect<void>,
-    steer: ReturnType<typeof makeSteering>,
   ) =>
-  (
+  <E = never>(
     request: SubmitThreadInput,
     account?: string,
     mentions?: ReadonlyArray<Mention>,
-    { steers = false, ...options }: InputOptions = {},
+    { join, ...options }: InputOptions<E> = {},
   ) =>
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
@@ -91,9 +114,7 @@ export const makeSubmission =
 
         if (current) {
           const inputId = yield* restore(
-            steers && takesSteering(current, request)
-              ? steerRun(steer(thread.value, request, mentions))
-              : joinAttempt(current, request),
+            join ? join(current, thread.value) : joinAttempt(current, request),
           )
 
           return { inputId, started: false }
@@ -109,7 +130,4 @@ export const makeSubmission =
 
         return { inputId: yield* restore(Deferred.await(accepted)), started: true }
       }),
-    ).pipe(
-      Effect.retry({ ...released, while: ({ _tag }) => _tag === 'RunSettling' }),
-      Effect.catchTag('RunSettling', () => Effect.fail(new WorkspaceError({ reason: 'Busy' }))),
     )

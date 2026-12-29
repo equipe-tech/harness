@@ -117,6 +117,20 @@ test('offers Stop while the thread runs until the draft has text, then sends it'
     .expectExact(SendThreadInput)
 })
 
+test('keeps Stop beside the retry of a message that the running thread did not confirm', () => {
+  scene({ ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, typed('Keep the old rounding.'))
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .fail(SendThreadInput, new WorkspaceError({ reason: 'Unavailable' }))
+    .expect(HtmlLocator.role('button', { name: 'Retry pending message' }))
+    .toExist()
+    .expect(send)
+    .toBeAbsent()
+    .click(stop)
+    .expectExact(CancelThreadRun)
+})
+
 test('replaces the running composer with the pending question', () => {
   const view = scene({
     ...thread,
