@@ -61,27 +61,31 @@ export const mergedBranches = Effect.fnUntraced(function* (project: string, patt
     return []
   }
 
-  const merged = lines(
-    yield* git(project, [
-      'for-each-ref',
-      `--merged=${target}`,
-      '--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)%(worktreepath)',
-      pattern,
-    ]),
-  )
+  const listed = yield* git(project, [
+    'for-each-ref',
+    `--merged=${target}`,
+    '--format=%(refname:lstrip=2)%00%(objectname)%00%(symref)%(worktreepath)',
+    pattern,
+  ])
 
-  if (merged.length === 0) {
+  const remote = new Set(yield* remoteNames(project))
+
+  const merged = lines(listed).flatMap((line): ReadonlyArray<Tip> => {
+    const [branch = '', head = '', held] = line.split('\0')
+
+    return held === '' && !remote.has(branch) ? [{ branch, head }] : []
+  })
+
+  const [first, ...rest] = merged
+
+  if (first === undefined) {
     return []
   }
 
-  const mainline = new Set(lines(yield* git(project, ['rev-list', '--first-parent', target])))
-  const remote = new Set(yield* remoteNames(project))
+  const range = rest.length === 0 ? [target, '--not', `${first.head}^@`] : [target]
+  const mainline = new Set(lines(yield* git(project, ['rev-list', '--first-parent', ...range])))
 
-  return merged.flatMap((line): ReadonlyArray<Tip> => {
-    const [branch = '', head = '', held] = line.split('\0')
-
-    return held === '' && !mainline.has(head) && !remote.has(branch) ? [{ branch, head }] : []
-  })
+  return merged.filter(({ head }) => !mainline.has(head))
 })
 
 const settled = Effect.fnUntraced(function* (

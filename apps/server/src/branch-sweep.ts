@@ -1,11 +1,21 @@
+import { join } from 'node:path'
+
 import { Effect, Option } from 'effect'
 
-import { directoryIdentity, repository } from './checkout-repair-path.ts'
+import { directoryIdentity, isOid, linkedDirectory, repository } from './checkout-repair-path.ts'
+import { git } from './git-checkout.ts'
 import { mergedBranches, retireMergedBranches } from './retired-branch.ts'
 import { backupRef } from './worktree-backup.ts'
 import type { StorageContext } from './worktree-storage-inspection.ts'
 
 type Exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+
+const hasSavedCommit = (project: string, heads: ReadonlyArray<string>) =>
+  git(
+    project,
+    ['--no-lazy-fetch', 'cat-file', '--batch-check=%(objecttype)'],
+    heads.join('\n'),
+  ).pipe(Effect.map((types) => types.split('\n').includes('commit')))
 
 export const reservedBranches = Effect.fnUntraced(function* (
   { catalog }: StorageContext,
@@ -37,11 +47,25 @@ export const sweepMergedBranches = (context: StorageContext, exclusive: Exclusiv
 
   const registered = (project: string) =>
     Effect.gen(function* () {
-      yield* repository(fs, project)
-
+      const common = yield* repository(fs, project)
       const identity = yield* directoryIdentity(fs, project)
 
-      return Option.contains(yield* storage.directory(project), identity)
+      if (!Option.contains(yield* storage.directory(project), identity)) {
+        return false
+      }
+
+      const rows = (yield* storage.entries).filter((row) => row.project === project)
+
+      for (const { path } of rows) {
+        if (yield* fs.exists(join(path, '.git'))) {
+          yield* linkedDirectory(fs, common, yield* fs.realPath(path))
+        }
+      }
+
+      return yield* hasSavedCommit(
+        project,
+        rows.flatMap(({ head }) => (isOid(head) ? [head] : [])),
+      )
     }).pipe(Effect.orElseSucceed(() => false))
 
   const sweep = (project: string) =>

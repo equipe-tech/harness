@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 
 import { git, readCheckout } from './git-checkout.ts'
-import { commit } from './pull-request.fixture.ts'
+import { commit, push, repository } from './pull-request.fixture.ts'
 import { branch, branchScenario } from './retired-branch.fixture.ts'
 import { mergedBranches, retireMergedBranches } from './retired-branch.ts'
 import { run } from './scenario.test-utils.ts'
@@ -12,7 +12,8 @@ import { run } from './scenario.test-utils.ts'
 test('the sweep retires only merged branches that nothing else holds, without running hooks', async () => {
   await run(
     Effect.gen(function* () {
-      const { fs, project, path, merge, work, reclaim, branches, retired } = yield* branchScenario()
+      const { fs, project, path, merge, work, reclaim, catalog, branches, retired } =
+        yield* branchScenario()
 
       const merged = yield* work('refactor/merged')
 
@@ -44,6 +45,19 @@ test('the sweep retires only merged branches that nothing else holds, without ru
       yield* fs.writeFileString(hook, `#!/bin/sh\ntouch '${marker}'\n`)
 
       yield* fs.chmod(hook, 0o755)
+
+      const nested = join(path, 'nested')
+
+      yield* fs.makeDirectory(nested)
+
+      yield* catalog.create({
+        cwd: nested,
+        project,
+        systemPrompt: '',
+        model: 'fixture',
+        thinking: 'low',
+        speed: 'standard',
+      })
 
       yield* reclaim.configure({ hours: 'Keep', snapshotChanges: false })
 
@@ -141,6 +155,81 @@ test('the sweep skips another repository at the project path', async () => {
       yield* reclaim.scheduled
 
       expect(yield* branches).toContain('refactor/merged')
+    }),
+  )
+})
+
+test('the sweep skips a project whose Git directory lost a live worktree', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, project, merge, work, reclaim, branches } = yield* branchScenario()
+
+      yield* work('refactor/merged')
+
+      yield* merge('refactor/merged')
+
+      yield* fs.remove(join(project, '.git', 'worktrees'), { recursive: true })
+
+      yield* reclaim.scheduled
+
+      expect(yield* branches).toContain('refactor/merged')
+    }),
+  )
+})
+
+test('the sweep skips a Git directory without any commit that the catalog saved', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { fs, project, archive, merge, work, reclaim, branches } = yield* branchScenario()
+
+      yield* archive()
+
+      const other = yield* repository(join(project, '..', 'other'))
+
+      yield* git(other, ['commit', '--quiet', '--amend', '--allow-empty', '-m', 'unrelated'])
+
+      yield* push(other, 'main')
+
+      yield* git(other, ['reflog', 'expire', '--expire=now', '--all'])
+
+      yield* git(other, ['prune', '--expire=now'])
+
+      yield* fs.remove(join(project, '.git'), { recursive: true })
+
+      yield* fs.rename(join(other, '.git'), join(project, '.git'))
+
+      yield* work('refactor/merged')
+
+      yield* merge('refactor/merged')
+
+      yield* reclaim.scheduled
+
+      expect(yield* branches).toContain('refactor/merged')
+    }),
+  )
+})
+
+test('a single branch counts as merged only with commits of its own', async () => {
+  await run(
+    Effect.gen(function* () {
+      const { project, merge, work } = yield* branchScenario()
+
+      yield* git(project, ['branch', 'chore/first', 'main'])
+
+      yield* commit(project, 'on main')
+
+      yield* git(project, ['branch', 'chore/later', 'main'])
+
+      const head = yield* work('refactor/merged')
+
+      yield* merge('refactor/merged')
+
+      expect(yield* mergedBranches(project, 'refs/heads/chore/first')).toEqual([])
+      expect(yield* mergedBranches(project, 'refs/heads/chore/later')).toEqual([])
+
+      expect(yield* mergedBranches(project, 'refs/heads/refactor/merged')).toEqual([
+        { branch: 'refactor/merged', head },
+      ])
     }),
   )
 })
