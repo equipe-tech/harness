@@ -31,6 +31,9 @@ export const pendingInterrupt = ({ phase }: ThreadControl, run: Run) =>
     ? phase.stop
     : run.cancel
 
+export const takesInput = ({ phase }: ThreadControl) =>
+  'stop' in phase && !Deferred.isDoneUnsafe(phase.run.cancel)
+
 export const interruptResponse = (control: ThreadControl) =>
   'stop' in control.phase ? Deferred.succeed(control.phase.stop, undefined) : Effect.void
 

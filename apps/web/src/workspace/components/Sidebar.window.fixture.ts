@@ -33,8 +33,14 @@ const filed = (index: number): Partial<ThreadSummary> => {
   }
 }
 
-const member = (index: number): Partial<ThreadSummary> =>
-  grouped && index === 0 ? { status: 'Running', group: { id: 'release', name: 'Release' } } : {}
+const release = { id: 'release', name: 'Release' }
+
+const members: ReadonlyArray<Partial<ThreadSummary>> = grouped
+  ? [
+      { status: 'Running', group: release },
+      { pinnedAt: 1, group: release },
+    ]
+  : []
 
 const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   id: ThreadId.make(`entry-${index}`),
@@ -45,7 +51,7 @@ const threads = Array.from({ length: 360 }, (_, index): ThreadSummary => ({
   status: inbox || (active && index % 3 === 0) ? 'Done' : 'Idle',
   lastActivityAt: inbox ? index : null,
   ...(lifecycle && filed(index)),
-  ...member(index),
+  ...members[index],
   ...(index >= 240 && { archivedAt: index }),
 }))
 
@@ -57,6 +63,7 @@ const queries = {
 
 const menus = (message: typeof AppMessage.Type) => ({
   ...(message._tag === 'ChangedSearch' && { search: message.text }),
+  ...(message._tag === 'ChangedGroupMenu' && { groupMenu: message.open ? message.key : null }),
   ...(message._tag === 'ChangedViewMenu' && { viewMenu: message.open }),
   ...(message._tag === 'ShowedMoreCompleted' && { completedShown: 20 }),
 })

@@ -4,6 +4,7 @@ import { ThreadReadPolicy } from '@harness/agent-loop/thread-database'
 import { matchInput, sameAnswer, sameAttachmentIds } from '@harness/agent-loop/thread-input'
 import type { Submission } from '@harness/agent-loop/thread-input'
 import { pendingInput, submittedInput } from '@harness/agent-loop/thread-projections'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { sameMentions } from '@harness/contracts/mention'
@@ -23,8 +24,7 @@ import {
   wakesOnSavedOutcome,
 } from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
-import { resolveSkillMentions } from './skills.ts'
-import { attachmentRejection } from './thread-attachments.ts'
+import { inputMentions, invalidInput, submitInput } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { workerAccount } from './worker-account.ts'
 
@@ -42,6 +42,7 @@ export type Attempt =
       readonly mentions: ReadonlyArray<Mention> | undefined
       readonly priority?: 'Command'
       readonly model?: string | undefined
+      readonly steered?: boolean
       readonly hold?: Effect.Effect<boolean, WorkspaceError> | undefined
       readonly accepted: Deferred.Deferred<InputId, WorkspaceError>
     }
@@ -107,8 +108,6 @@ export const reject = (attempt: Attempt, error: WorkspaceError) =>
     ? Deferred.fail(attempt.accepted, error)
     : Deferred.fail(attempt.started, error)
 
-const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-
 const continued = (event: ThreadEvent, claim: ContinuationClaim) =>
   'runId' in event &&
   event.runId === claim.runId &&
@@ -154,6 +153,10 @@ export const rejection = (cause: Cause.Cause<unknown>) => {
     reason: error instanceof ThreadLockError ? error.reason : 'Unavailable',
   })
 }
+
+export const takesSteering = (current: Attempt, { inputId }: SubmitThreadInput) =>
+  current._tag !== 'Input' ||
+  (current.request.inputId !== inputId && Deferred.isDoneUnsafe(current.accepted))
 
 export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
   if (current._tag !== 'Input' || current.request.inputId !== request.inputId) {
@@ -351,53 +354,8 @@ export const submitReply = (
 
     yield* reopen(saved?.resume === 'Queued')
 
-    return yield* submissions.withPermit(submit)
+    return yield* submit
   })
-
-const attemptMentions = (
-  fs: FileSystem.FileSystem,
-  home: string,
-  thread: SavedThread,
-  { request, mentions }: Extract<Attempt, { readonly _tag: 'Input' }>,
-) =>
-  mentions === undefined
-    ? resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? [])
-    : Effect.succeed(mentions)
-
-const submitInput = (
-  loop: AgentLoop['Service'],
-  request: SubmitThreadInput,
-  {
-    account,
-    mentions,
-    model,
-  }: {
-    readonly account: string | undefined
-    readonly mentions: ReadonlyArray<Mention>
-    readonly model: string | undefined
-  },
-) =>
-  (request.continuation === true
-    ? loop.requestContinuation(request.id, request.inputId, model)
-    : loop.submit(
-        request.id,
-        request.text,
-        'Interrupt',
-        request.inputId,
-        request.attachmentIds,
-        account,
-        request.answer,
-        mentions,
-      )
-  ).pipe(
-    Effect.catchTags({
-      InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
-      InvalidMentions: invalidInput,
-      ContinuationRejected: invalidInput,
-      AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-    }),
-  )
 
 const resumeQueuedInput = Effect.fnUntraced(function* (
   database: string,
@@ -439,6 +397,15 @@ const continueRun = Effect.fnUntraced(function* (
   }
 })
 
+const refuseUnseenQuestion = Effect.fnUntraced(function* (
+  database: string,
+  { request, steered }: Extract<Attempt, { readonly _tag: 'Input' }>,
+) {
+  if (steered && projectPendingQuestion(yield* savedEvents(database, request.id)) !== undefined) {
+    return yield* new WorkspaceError({ reason: 'Busy' })
+  }
+})
+
 export const runAttempt =
   (
     database: string,
@@ -477,9 +444,11 @@ export const runAttempt =
         return
       }
 
+      yield* refuseUnseenQuestion(database, current)
+
       const id = yield* submitInput(loop, request, {
         account: yield* workerAccount(stored, thread, account),
-        mentions: yield* attemptMentions(fs, home, thread, current),
+        mentions: yield* inputMentions(fs, home, thread, request, current.mentions),
         model,
       })
 

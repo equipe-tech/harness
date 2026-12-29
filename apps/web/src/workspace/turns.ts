@@ -53,11 +53,22 @@ export const startsTurn = (entry: TimelineEntry) =>
   entry._tag === 'RunContinued' ||
   (isMessage(entry) && (entry.role === 'User' || (entry.role === 'Agent' && !entry.queued)))
 
-export const hasMultipleTurns = (timeline: Timeline) =>
-  timeline.findIndex(startsTurn) !== timeline.findLastIndex(startsTurn)
+const stacksOnPrompt = (entry: TimelineEntry, previous: TimelineEntry | undefined) =>
+  isUserMessage(entry) &&
+  (entry.queued === true || entry.joined === true) &&
+  previous !== undefined &&
+  isUserMessage(previous)
+
+const turnStarts = Function.memoize((timeline: Timeline) =>
+  timeline.flatMap((entry, index) =>
+    startsTurn(entry) && !stacksOnPrompt(entry, timeline[index - 1]) ? [index] : [],
+  ),
+)
+
+export const hasMultipleTurns = (timeline: Timeline) => turnStarts(timeline).length > 1
 
 export const turnsOf = (timeline: Timeline) => {
-  const starts = timeline.flatMap((entry, index) => (startsTurn(entry) ? [index] : []))
+  const starts = turnStarts(timeline)
 
   return {
     lead: timeline.slice(0, starts[0] ?? timeline.length),
@@ -65,7 +76,11 @@ export const turnsOf = (timeline: Timeline) => {
   }
 }
 
-export const latestTurnEntry = (timeline: Timeline) => timeline.findLast(startsTurn)
+const latestTurnEntry = (timeline: Timeline) => {
+  const start = turnStarts(timeline).at(-1)
+
+  return start === undefined ? undefined : timeline[start]
+}
 
 export const latestTurn = (timeline: Timeline) => latestTurnEntry(timeline)?.sequence ?? 0
 

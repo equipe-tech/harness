@@ -41,6 +41,24 @@ test('starts a turn at a continuation so the timeline follows it', () => {
   ])
 })
 
+test('keeps consecutive messages to a running agent in the turn of the first one', () => {
+  const work = [message(1, 'User', 'Fix the rounding.'), message(2, 'Assistant', 'Reading.')]
+  const paid = message(3, 'User', 'Skip paid invoices.')
+  const tests = message(4, 'User', 'Add a test.')
+
+  expect(latestTurn([...work, { ...paid, queued: true }, { ...tests, queued: true }])).toBe(3)
+  expect(latestTurn([...work, { ...paid, joined: true }, { ...tests, joined: true }])).toBe(3)
+
+  expect(
+    latestTurn([
+      ...work,
+      { ...paid, joined: true },
+      message(4, 'Assistant', 'Skipped.'),
+      { ...tests, sequence: 5, queued: true },
+    ]),
+  ).toBe(5)
+})
+
 test('follows an agent turn only on acceptance and names its sender in the preview', () => {
   const user = message(1, 'User', 'Keep going.')
 

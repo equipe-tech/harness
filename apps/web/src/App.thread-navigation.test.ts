@@ -71,6 +71,26 @@ test('shows running and waiting on the same outbound request without changing th
     .toHaveAttribute('href', '?thread=thread-second')
 })
 
+test('keeps a long steering prompt expanded when the agent reads it', () => {
+  const prompt = {
+    _tag: 'Message',
+    role: 'User',
+    inputId: InputId.make('steering'),
+    text: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight',
+    sentAt: null,
+  } as const
+
+  const showLess = HtmlLocator.role('button', { name: 'Show less' })
+
+  scene({ ...firstDetail, timeline: [{ ...prompt, sequence: 3, queued: true }] })
+    .givenChild(PromptFolds, first.id, { expanded: { steering: true } })
+    .expect(showLess)
+    .toExist()
+    .loaded('thread', { ...firstDetail, timeline: [{ ...prompt, sequence: 5, joined: true }] })
+    .expect(showLess)
+    .toExist()
+})
+
 test('opens the linked recipient in the app and keeps request status independent of thread activity', () => {
   const closed = {
     ...request,

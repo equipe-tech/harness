@@ -322,7 +322,7 @@ test('refuses another host before it confirms a stored file', async () => {
   expect(response.headers.get('cache-control')).toBe('no-store')
 })
 
-test('reads saved thread history without pending input or tool outputs', async () => {
+test('reads saved thread history with its unread message and without tool outputs', async () => {
   const result = await Effect.gen(function* () {
     const client = yield* workspaceClient(url)
 
@@ -437,6 +437,15 @@ test('reads saved thread history without pending input or tool outputs', async (
           finishedAt: null,
         },
       ],
+    },
+    {
+      _tag: 'Message',
+      sequence: 3,
+      role: 'User',
+      inputId: InputId.make('pending'),
+      text: 'This input is still pending.',
+      sentAt: null,
+      queued: true,
     },
   ])
 })

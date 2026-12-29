@@ -32,6 +32,7 @@ import {
   makeControl,
   makeRun,
   signalNotice,
+  takesInput,
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
@@ -40,13 +41,20 @@ import { commitNotice } from './thread-notices.ts'
 import type { NoticeReceipt, ThreadNotice } from './thread-notices.ts'
 import { initialRunInput, pendingInput } from './thread-projections.ts'
 import type { PendingInput, RunAdmission } from './thread-projections.ts'
-import { projectPendingCalls, projectThreadRun, waitsForRun } from './thread-status.ts'
+import {
+  projectPendingQuestion,
+  projectPendingCalls,
+  projectThreadRun,
+  waitsForRun,
+} from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
 import { ToolOutputSpill } from './tool-output.ts'
 import { workerDelegation } from './worker-delegation.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
+
+type LoopInput = Parameters<typeof commitThreadInput>[2]
 
 export { CellWorkerPool } from './cell-worker-pool.ts'
 
@@ -56,6 +64,10 @@ export class AgentLoop extends Context.Service<
   AgentLoop,
   {
     readonly submit: ReturnType<typeof makeSubmit>
+    readonly steer: (
+      threadId: ThreadId,
+      submission: LoopInput,
+    ) => Effect.Effect<Option.Option<InputId>, ThreadStoreError | InputRejection>
     readonly requestContinuation: (
       threadId: ThreadId,
       inputId: InputId,
@@ -391,7 +403,7 @@ export class AgentLoop extends Context.Service<
       ) =>
         Effect.scoped(
           Effect.flatMap(RcMap.get(threads, threadId), (control) =>
-            control.gate.withPermit(Effect.uninterruptible(use(control))),
+            control.gate.withPermit(Effect.uninterruptible(Effect.suspend(() => use(control)))),
           ),
         )
 
@@ -406,16 +418,30 @@ export class AgentLoop extends Context.Service<
 
       const cancel = (threadId: ThreadId, runId?: RunId) => Effect.asVoid(stop(threadId, runId))
 
-      const commit = (threadId: ThreadId, submission: Parameters<typeof commitThreadInput>[2]) =>
-        guarded(threadId, (control) =>
-          commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
-            Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
-            Effect.map(({ inputId }) => inputId),
-          ),
+      const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
+        commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
+          Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
+          Effect.map(({ inputId }) => inputId),
         )
+
+      const commit = (threadId: ThreadId, submission: LoopInput) =>
+        guarded(threadId, (control) => commitAt(control, threadId, submission))
 
       return AgentLoop.of({
         submit: makeSubmit(commit),
+        steer: (threadId, submission) =>
+          guarded(threadId, (control) =>
+            Effect.gen(function* () {
+              if (
+                !takesInput(control) ||
+                projectPendingQuestion(yield* store.read(threadId)) !== undefined
+              ) {
+                return Option.none<InputId>()
+              }
+
+              return Option.some(yield* commitAt(control, threadId, submission))
+            }),
+          ),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),
         cancel,

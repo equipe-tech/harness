@@ -9,7 +9,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { threadScene } from '../../app-scene.test-utils.ts'
 import { defaultPreferences, WorkDisplay } from '../../settings/preferences.ts'
-import { conversation } from './Conversation.ts'
+import { conversation, FollowLatestTurn } from './Conversation.ts'
 
 const Timeline = Html.component({
   name: 'ConversationScene',
@@ -86,6 +86,32 @@ test('links a queued request to its sending thread even in Zen without a user bu
     .toExist()
     .expect(Locator.className('message-user'))
     .toBeAbsent()
+})
+
+test('follows the turn that Zen renders when it hides the reply between two messages', () => {
+  const message = { _tag: 'Message', sentAt: null } as const
+
+  HtmlScene.start(Timeline, {
+    thread: {
+      ...worker,
+      timeline: [
+        { ...message, role: 'User', sequence: 1, text: 'Fix it.', inputId: InputId.make('fix') },
+        { ...message, role: 'Assistant', sequence: 2, text: 'Reading.' },
+        {
+          ...message,
+          role: 'User',
+          sequence: 3,
+          text: 'Add a test.',
+          inputId: InputId.make('test'),
+          joined: true,
+        },
+      ],
+    },
+    display: 'Zen',
+  })
+    .expect(Locator.className('turn-latest'))
+    .toHaveAttribute('data-turn', '1')
+    .expectMount(FollowLatestTurn({ id: worker.id, turn: 1, input: InputId.make('fix') }))
 })
 
 test('bounds worker notices inside a single long Zen turn and includes both ends', () => {

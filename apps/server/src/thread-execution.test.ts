@@ -242,10 +242,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       fs.exists(join(root, 'thread-locks')),
     )
 
-    const busy = yield* rpc
-      .SubmitThreadInput({ ...request, inputId: InputId.make('different-input') })
-      .pipe(Effect.result)
-
     yield* rpc.SubmitThreadInput(request)
 
     yield* Deferred.succeed(release, undefined)
@@ -388,7 +384,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
       frameTags,
       changedAfterRun,
       commandOutput,
-      busy,
       receipts,
       saved,
       read,
@@ -411,7 +406,6 @@ afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
 test('rejects a send through a database alias while the thread is owned', () => {
   expect(failure(observed.blocked)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
-  expect(failure(observed.busy)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
 
   expect(failure(observed.blockedThroughAlias.submit)).toMatchObject({
     _tag: 'WorkspaceError',

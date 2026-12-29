@@ -70,6 +70,7 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
+import { makeSteering } from './thread-input-delivery.ts'
 import { residentThread } from './thread-lookup.ts'
 import { makeTitleObserver } from './thread-naming.ts'
 import type { automaticThreadTitle } from './thread-naming.ts'
@@ -401,8 +402,15 @@ export const threadExecutionLayer = <E>(
         submit: (request, model) => submit(request, undefined, undefined, { model }),
       })
 
-      const submitFromClient = clientSubmission(stored, quotaResumes.holds, submit)
       const submissions = yield* Semaphore.make(64)
+
+      const submitFromClient = clientSubmission(
+        stored,
+        quotaResumes.holds,
+        submit,
+        makeSteering(owners, fs, home),
+        submissions,
+      )
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
@@ -460,7 +468,6 @@ export const threadExecutionLayer = <E>(
         submit: (request, mentions) =>
           submitFromClient(request, mentions).pipe(
             command,
-            Semaphore.withPermit(submissions),
             Effect.map(({ inputId }) => inputId),
           ),
         submitReply: (request, reopen) =>
