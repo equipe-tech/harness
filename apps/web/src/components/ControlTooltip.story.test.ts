@@ -43,3 +43,16 @@ test('waits on the first control, opens its neighbor at once and waits again aft
 
   story.keepPending(WaitForHover)
 })
+
+test('shows a focused control at once while a hover still waits', () => {
+  const story = Story.start(ControlTooltip, {})
+    .send(hovered('Copy'))
+    .keepPending(WaitForHover)
+    .send(
+      ControlTooltipMessage.FocusedControl({
+        hint: { anchor: 'Archive', text: 'Archive', keys: [], disabled: false },
+      }),
+    )
+
+  expect(story.model.shown?.text).toBe('Archive')
+})

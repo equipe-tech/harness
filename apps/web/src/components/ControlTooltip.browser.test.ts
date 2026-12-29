@@ -251,3 +251,17 @@ test('lets the pointer reach only the hint of a disabled control', async () => {
 
   expect(await waitFor(page, shows(''))).toBe(true)
 })
+
+test('closes when the pointer leaves the document', async () => {
+  const { page, hover } = await openControls()
+
+  await hover(next)
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+
+  await page.evaluate(
+    `${next}.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }))`,
+  )
+
+  expect(await waitFor(page, shows(''))).toBe(true)
+})
