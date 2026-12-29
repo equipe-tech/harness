@@ -32,6 +32,7 @@ import {
   makeControl,
   makeRun,
   signalNotice,
+  takesInput,
 } from './thread-control.ts'
 import type { ThreadControl } from './thread-control.ts'
 import { commitThreadInput, continuationInput, makeSubmit } from './thread-input.ts'
@@ -48,6 +49,8 @@ import { workerDelegation } from './worker-delegation.ts'
 
 type AgentLoopError = ProviderError | ThreadStoreError
 
+type LoopInput = Parameters<typeof commitThreadInput>[2]
+
 export { CellWorkerPool } from './cell-worker-pool.ts'
 
 export { CommandSessionRecovery } from './run-recovery.ts'
@@ -56,6 +59,10 @@ export class AgentLoop extends Context.Service<
   AgentLoop,
   {
     readonly submit: ReturnType<typeof makeSubmit>
+    readonly steer: (
+      threadId: ThreadId,
+      submission: LoopInput,
+    ) => Effect.Effect<Option.Option<InputId>, ThreadStoreError | InputRejection>
     readonly requestContinuation: (
       threadId: ThreadId,
       inputId: InputId,
@@ -406,16 +413,23 @@ export class AgentLoop extends Context.Service<
 
       const cancel = (threadId: ThreadId, runId?: RunId) => Effect.asVoid(stop(threadId, runId))
 
-      const commit = (threadId: ThreadId, submission: Parameters<typeof commitThreadInput>[2]) =>
-        guarded(threadId, (control) =>
-          commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
-            Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
-            Effect.map(({ inputId }) => inputId),
-          ),
+      const commitAt = (control: ThreadControl, threadId: ThreadId, submission: LoopInput) =>
+        commitThreadInput(store, threadId, submission, imageInput, attachments).pipe(
+          Effect.tap(({ interrupt }) => (interrupt ? interruptResponse(control) : Effect.void)),
+          Effect.map(({ inputId }) => inputId),
         )
+
+      const commit = (threadId: ThreadId, submission: LoopInput) =>
+        guarded(threadId, (control) => commitAt(control, threadId, submission))
 
       return AgentLoop.of({
         submit: makeSubmit(commit),
+        steer: (threadId, submission) =>
+          guarded(threadId, (control) =>
+            takesInput(control)
+              ? Effect.asSome(commitAt(control, threadId, submission))
+              : Effect.succeedNone,
+          ),
         requestContinuation: (threadId, inputId, model) =>
           commit(threadId, continuationInput(inputId, model)),
         cancel,

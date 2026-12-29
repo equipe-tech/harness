@@ -94,7 +94,7 @@ export const renderDraft = (
 
   return {
     message: draft.message,
-    blocked: draftBlocked(draft, busy || isRunning(thread)),
+    blocked: draftBlocked(draft, busy || stopping),
     continuation: runContinuation(thread, draft, { saving: busy, stopping }),
     now: state.sidebarNow,
     quota: {

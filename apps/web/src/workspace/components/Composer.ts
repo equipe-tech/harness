@@ -363,7 +363,16 @@ const draftActions = <M>(h: Html.H<M>, controls: Controls<M>) => {
 
 const composerActions = <M>(h: Html.H<M>, controls: Controls<M>, limited: boolean) => {
   if (controls.running) {
-    return [stopButton(h, { stopping: controls.stopping, primary: true, stop: controls.stop })]
+    const { sending, blocked, stopping, stop } = controls
+
+    const drafting =
+      sending || hasInputContent(controls.message.text, attachmentIds(controls.images).length)
+
+    return [
+      drafting
+        ? sendButton(h, { sending, disabled: blocked })
+        : stopButton(h, { stopping, primary: true, stop }),
+    ]
   }
 
   if (controls.retry !== undefined) {

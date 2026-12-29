@@ -2262,6 +2262,28 @@ textarea:focus-visible {
 .user-message[data-queued] .message-user {
   color: var(--theme-message-foreground, var(--ink-text-muted));
 }
+.user-message + .user-message,
+.turn:has(> .user-message:last-child) + .turn > .user-message:first-child,
+.turn:has(> .user-message:last-child) + .message-pending {
+  margin-block-start: calc(var(--space-1) - var(--space-6));
+}
+@media (hover: hover) and (pointer: fine) {
+  .user-message:has(+ .user-message) > .user-message-actions:not(:has([aria-expanded])) {
+    display: none;
+  }
+  @container (min-width: 700px) {
+    .user-message:has(+ .user-message) {
+      position: relative;
+    }
+    .user-message:has(+ .user-message) > .user-message-actions:not(:has([aria-expanded])) {
+      position: absolute;
+      inset-block-end: var(--space-2);
+      inset-inline-end: calc(100% + var(--space-2));
+      display: flex;
+      white-space: nowrap;
+    }
+  }
+}
 .message-queued {
   color: var(--ink-text-muted);
   font-size: var(--type-mini-size);

@@ -23,8 +23,7 @@ import {
   wakesOnSavedOutcome,
 } from './agent-delivery.ts'
 import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
-import { resolveSkillMentions } from './skills.ts'
-import { attachmentRejection } from './thread-attachments.ts'
+import { inputMentions, invalidInput, submitInput } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { workerAccount } from './worker-account.ts'
 
@@ -107,8 +106,6 @@ export const reject = (attempt: Attempt, error: WorkspaceError) =>
     ? Deferred.fail(attempt.accepted, error)
     : Deferred.fail(attempt.started, error)
 
-const invalidInput = () => Effect.fail(new WorkspaceError({ reason: 'InvalidInput' }))
-
 const continued = (event: ThreadEvent, claim: ContinuationClaim) =>
   'runId' in event &&
   event.runId === claim.runId &&
@@ -154,6 +151,10 @@ export const rejection = (cause: Cause.Cause<unknown>) => {
     reason: error instanceof ThreadLockError ? error.reason : 'Unavailable',
   })
 }
+
+export const takesSteering = (current: Attempt, { inputId }: SubmitThreadInput) =>
+  current._tag !== 'Input' ||
+  (current.request.inputId !== inputId && Deferred.isDoneUnsafe(current.accepted))
 
 export const joinAttempt = (current: Attempt, request: SubmitThreadInput) => {
   if (current._tag !== 'Input' || current.request.inputId !== request.inputId) {
@@ -354,51 +355,6 @@ export const submitReply = (
     return yield* submissions.withPermit(submit)
   })
 
-const attemptMentions = (
-  fs: FileSystem.FileSystem,
-  home: string,
-  thread: SavedThread,
-  { request, mentions }: Extract<Attempt, { readonly _tag: 'Input' }>,
-) =>
-  mentions === undefined
-    ? resolveSkillMentions(fs, thread.cwd, home, request.mentions ?? [])
-    : Effect.succeed(mentions)
-
-const submitInput = (
-  loop: AgentLoop['Service'],
-  request: SubmitThreadInput,
-  {
-    account,
-    mentions,
-    model,
-  }: {
-    readonly account: string | undefined
-    readonly mentions: ReadonlyArray<Mention>
-    readonly model: string | undefined
-  },
-) =>
-  (request.continuation === true
-    ? loop.requestContinuation(request.id, request.inputId, model)
-    : loop.submit(
-        request.id,
-        request.text,
-        'Interrupt',
-        request.inputId,
-        request.attachmentIds,
-        account,
-        request.answer,
-        mentions,
-      )
-  ).pipe(
-    Effect.catchTags({
-      InputIdConflict: invalidInput,
-      AnswerRejected: invalidInput,
-      InvalidMentions: invalidInput,
-      ContinuationRejected: invalidInput,
-      AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
-    }),
-  )
-
 const resumeQueuedInput = Effect.fnUntraced(function* (
   database: string,
   loop: AgentLoop['Service'],
@@ -479,7 +435,7 @@ export const runAttempt =
 
       const id = yield* submitInput(loop, request, {
         account: yield* workerAccount(stored, thread, account),
-        mentions: yield* attemptMentions(fs, home, thread, current),
+        mentions: yield* inputMentions(fs, home, thread, request, current.mentions),
         model,
       })
 

@@ -92,25 +92,29 @@ test('keeps Enter for the input method while it composes', () => {
   view.expectIgnored()
 })
 
-test('replaces Send with Stop while the thread runs', () => {
+test('offers Stop while the thread runs until the draft has text, then sends it', () => {
   const view = scene({ ...thread, status: 'Running', runId })
 
   view
-    .expect(HtmlLocator.role('button', { name: 'Send message' }))
-    .toHaveCount(0)
-    .mounted(ChipEditor, typed('Queue this.'))
-    .keydown(draft, 'Enter')
-
-  expect(view.defaultPrevented).toBe(true)
-
-  view
-    .expectNone()
-    .click(HtmlLocator.role('button', { name: 'Stop run' }))
+    .expectMount(editor(emptyMessage, false))
+    .expect(send)
+    .toBeAbsent()
+    .click(stop)
     .expectExact(CancelThreadRun)
 
   expect(view.pending.at(-1)?.command.args).toEqual({ id, runId })
 
   view.expect(HtmlLocator.role('button', { name: 'Stopping run' })).toBeDisabled()
+
+  scene({ ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, typed('Keep the old rounding.'))
+    .expect(stop)
+    .toBeAbsent()
+    .expect(send)
+    .toBeDisabled(false)
+    .keydown(draft, 'Enter')
+    .resolve(SaveDraft, Component.noop)
+    .expectExact(SendThreadInput)
 })
 
 test('replaces the running composer with the pending question', () => {
@@ -291,6 +295,7 @@ test('shows the latest Stop failure only while its run is open', () => {
     .expect(HtmlLocator.role('alert'))
     .toHaveText('Could not confirm the send. Try again to check the same message.')
     .loaded('thread', { ...thread, status: 'Running', runId })
+    .mounted(ChipEditor, typed(''))
     .click(HtmlLocator.role('button', { name: 'Stop run' }))
     .expectExact(CancelThreadRun)
     .fail(CancelThreadRun, new WorkspaceError({ reason: 'Busy' }))

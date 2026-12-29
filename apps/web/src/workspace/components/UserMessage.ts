@@ -229,17 +229,27 @@ type Disclosure<M> = {
   readonly toggle: View.Input<M>
 }
 
+export type QueuedDelivery = number | 'Unread' | 'Stacked' | null
+
+const queuedText = <M>(h: Html.H<M>, delivery: Exclude<QueuedDelivery, 'Stacked'>) => {
+  if (delivery === 'Unread') {
+    return ['Waiting for the agent to read']
+  }
+
+  return delivery === null ? ['Queued'] : ['Sends at ', messageTime(h, delivery)]
+}
+
 export const userMessage = <M>(
   h: Html.H<M>,
   entry: Message,
   thread: ThreadId,
   workers: Workers,
   sentAt: number | null,
-  sendsAt?: number | null,
+  delivery?: QueuedDelivery,
   pick?: PickThread<M>,
 ) => {
   const { text, sequence, attachments = [] } = entry
-  const queued = sendsAt !== undefined
+  const queued = delivery !== undefined
   const hasText = text.trim().length > 0
   const hasBubble = attachments.length === 0 || hasText || Boolean(entry.mentions?.length)
   const limit = hasText ? previewEnd(text) : undefined
@@ -249,9 +259,8 @@ export const userMessage = <M>(
     h.div.class('message-actions user-message-actions').children(
       toggle,
       queued
-        ? h.span
-            .class('message-queued')
-            .children(...(sendsAt === null ? ['Queued'] : ['Sends at ', messageTime(h, sendsAt)]))
+        ? delivery !== 'Stacked' &&
+            h.span.class('message-queued').children(...queuedText(h, delivery))
         : sentAt !== null && messageTime(h, sentAt),
       hasText &&
         CopyButton(h, {

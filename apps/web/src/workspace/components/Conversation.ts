@@ -18,7 +18,7 @@ import { recordedStop, runStopText, unrecordedStopText } from '../run-stop.ts'
 import { markThreadRead, viewedThreadRead } from '../thread-read.ts'
 import { hasOpenRun, isRunning, isWorker, waitText } from '../thread-summary.ts'
 import { TimelineSelection, trackTimelinePosition } from '../timeline-position.ts'
-import { continuationText, latestTurnEntry, replySlots } from '../turns.ts'
+import { continuationText, isUserMessage, latestTurnEntry, replySlots } from '../turns.ts'
 import { pendingBubble } from '../workspace-notice.ts'
 import { zenTailNotice } from '../zen-timeline.ts'
 import { agentMessage } from './AgentMessage.ts'
@@ -35,6 +35,7 @@ import { streamingReply } from './StreamingReply.ts'
 import { threadTargets } from './ThreadLink.ts'
 import type { ThreadLinks } from './ThreadLink.ts'
 import { PromptFolds, userMessage } from './UserMessage.ts'
+import type { QueuedDelivery } from './UserMessage.ts'
 import { WorkBlock, WorkViews } from './WorkBlock.ts'
 import { WorkingLine } from './WorkingLine.ts'
 
@@ -90,8 +91,17 @@ type Participants<M> = {
 
 const noWorkers: Workers = []
 
-const queuedTime = (entry: Message, thread: ThreadDetail) =>
-  entry.queued ? (thread.quotaResume?.schedule?.resetsAt ?? null) : undefined
+const queuedDelivery = (entry: Message, thread: ThreadDetail): QueuedDelivery | undefined => {
+  if (!entry.queued) {
+    return undefined
+  }
+
+  if (entry !== thread.timeline.findLast((other) => isUserMessage(other) && other.queued)) {
+    return 'Stacked'
+  }
+
+  return isRunning(thread) ? 'Unread' : (thread.quotaResume?.schedule?.resetsAt ?? null)
+}
 
 const messageView = <M>(
   h: Html.H<M>,
@@ -128,7 +138,7 @@ const messageView = <M>(
     thread.id,
     mentionsWorker ? participants.workers : noWorkers,
     sentAt,
-    queuedTime(entry, thread),
+    queuedDelivery(entry, thread),
     participants.links?.pick,
   )
 }
@@ -363,10 +373,9 @@ const contentView = <M>(
     return content.children(h.p.class('workspace-notice').children(empty))
   }
 
-  const tail = [
-    ...tailView(h, thread, display, notice, stopped, retry, reply),
-    pending !== undefined && pendingBubble(h, pending.text),
-  ]
+  const activity = tailView(h, thread, display, notice, stopped, retry, reply)
+  const sending = pending !== undefined && pendingBubble(h, pending.text)
+  const tail = isRunning(thread) ? [sending, ...activity] : [...activity, sending]
 
   return content.children(
     h.span

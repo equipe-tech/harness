@@ -32,6 +32,9 @@ export type RunOwner = {
   readonly cancel: (runId: RunId) => OwnerOperation
   readonly cancelInput: (inputId: InputId) => OwnerOperation
   readonly withdrawInput: (inputId: InputId) => OwnerOperation
+  readonly steer?: (
+    submission: Parameters<AgentLoop['Service']['steer']>[1],
+  ) => ReturnType<AgentLoop['Service']['steer']>
   readonly queueNotice?: (
     notice: ThreadNotice,
     guard: CoordinationGuard,
@@ -70,6 +73,12 @@ export const registerRunOwner = Effect.fnUntraced(function* (
     cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),
     cancelAgent: (target) => whileOwned(loop.cancelAgent(id, target)),
+    steer: (submission) =>
+      cancellations.withPermit(
+        Effect.suspend(() =>
+          owners.get(id) === owner ? loop.steer(id, submission) : Effect.succeedNone,
+        ),
+      ),
     queueNotice: (notice, guard) =>
       ifAvailable(
         cancellations,
@@ -100,7 +109,7 @@ type Target = (events: ReadonlyArray<ThreadEvent>) => RunId | undefined
 
 const untouched = new Set<unknown>(['denied', 'unchanged', 'refused', 'repeated', 'full'])
 
-const cancellationError = (error: unknown) =>
+export const ownerError = (error: unknown) =>
   error instanceof WorkspaceError
     ? error
     : new WorkspaceError({ reason: isReaderAdmissionFailure(error) ? 'Busy' : 'Unavailable' })
@@ -119,10 +128,7 @@ export const makeThreadCancellation = <A>(options: {
   const cancelSaved = <R>(id: ThreadId, cancel: Effect.Effect<R, ThreadStoreError, ThreadStore>) =>
     authority
       .withOwnership(id, () =>
-        cancel.pipe(
-          Effect.provide(ThreadStore.sqlite(database)),
-          Effect.mapError(cancellationError),
-        ),
+        cancel.pipe(Effect.provide(ThreadStore.sqlite(database)), Effect.mapError(ownerError)),
       )
       .pipe(
         Effect.catchTag('ThreadLockError', ({ reason }) =>
@@ -140,7 +146,7 @@ export const makeThreadCancellation = <A>(options: {
   ) =>
     Effect.uninterruptible(
       Effect.gen(function* () {
-        const found = yield* options.read(id).pipe(Effect.mapError(cancellationError))
+        const found = yield* options.read(id).pipe(Effect.mapError(ownerError))
 
         if (Option.isNone(found)) {
           return yield* new WorkspaceError({ reason: 'NotFound' })
@@ -162,7 +168,7 @@ export const makeThreadCancellation = <A>(options: {
           return result
         }
 
-        return yield* owned(owner).pipe(Effect.mapError(cancellationError))
+        return yield* owned(owner).pipe(Effect.mapError(ownerError))
       }),
     )
 

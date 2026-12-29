@@ -1,6 +1,8 @@
+import { activeRun } from '@harness/agent-loop/thread-projections'
 import type { InputId, NoticeId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { TimelineEntry } from '@harness/contracts/workspace-rpc'
+import { Option } from 'effect'
 
 import { heldPause } from './quota-pause.ts'
 
@@ -54,6 +56,9 @@ export const noticeEntry = (
     : { ...entry, sentAt: event.recordedAt, queued: true }
 }
 
+const sentDuringRun = (history: ReadonlyArray<ThreadEvent>, { sequence }: Tagged<'InputQueued'>) =>
+  Option.isSome(activeRun(history.filter((event) => event.sequence < sequence)))
+
 export const queuedEntries = (
   history: ReadonlyArray<ThreadEvent>,
   queued: ReadonlyMap<InputId, Tagged<'InputQueued'>>,
@@ -62,7 +67,9 @@ export const queuedEntries = (
   const held = new Set(heldPause(history)?.held.map(({ inputId }) => inputId))
 
   const messages = Array.from(queued.values()).flatMap((input): ReadonlyArray<TimelineEntry> =>
-    input.origin || held.has(input.inputId)
+    input.origin ||
+    held.has(input.inputId) ||
+    (!input.continuation && sentDuringRun(history, input))
       ? [{ ...inputMessage(input, input), queued: true }]
       : [],
   )

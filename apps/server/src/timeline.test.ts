@@ -589,6 +589,23 @@ test('marks only an input that joins a run which already accepted one', () => {
   ])
 })
 
+test('shows a message sent during a run as queued until the run accepts it, even after a stop', () => {
+  const steering = InputId.make('timeline-steering')
+  const sent = { _tag: 'Message', role: 'User', inputId: steering }
+
+  const last = (...events: ReadonlyArray<ThreadEventData>) =>
+    projectWork(history([...input, interrupt(steering), ...events])).timeline.at(-1)
+
+  expect(last()).toMatchObject({ ...sent, queued: true })
+  expect(last({ _tag: 'RunCancelled', runId })).toMatchObject({ ...sent, queued: true })
+
+  const accepted = last({ _tag: 'InputAccepted', runId, inputId: steering })
+
+  expect(accepted).toMatchObject({ ...sent, joined: true })
+  expect(accepted).not.toHaveProperty('queued')
+  expect(projectWork(history([interrupt(steering)])).timeline).toEqual([])
+})
+
 test('shows a continuation as a marker instead of an empty user message', () => {
   const continuation = InputId.make('timeline-continuation')
   const nextRun = RunId.make('timeline-next-run')
