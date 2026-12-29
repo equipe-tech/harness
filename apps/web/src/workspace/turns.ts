@@ -105,6 +105,18 @@ const promptPreview = (prompt: TimelineEntry) => {
     : undefined
 }
 
+export const latestExchange = (timeline: Timeline) => {
+  const asked = timeline.findLastIndex(isUserMessage)
+  const prompt = timeline[asked]
+  const since = timeline.slice(asked + 1)
+  const reply = since.findLast(isFinalAnswer) ?? since.findLast(isAssistantMessage)
+
+  return {
+    prompt: (prompt && promptPreview(prompt)) || null,
+    reply: reply?.text ?? null,
+  }
+}
+
 export const turnPreviews = (timeline: Timeline): ReadonlyArray<TurnPreview> =>
   turnsOf(timeline).turns.flatMap(([prompt, ...rest]) => {
     const text = prompt === undefined ? undefined : promptPreview(prompt)

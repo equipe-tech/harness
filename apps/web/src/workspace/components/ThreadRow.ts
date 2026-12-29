@@ -31,7 +31,8 @@ import type {
   ThreadSubmenu,
 } from '../thread-organization.ts'
 import type { NeighborSides } from '../thread-placement.ts'
-import { projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
+import { lifecycleLabel, projectRowDetail, threadRowDetail } from '../thread-row-detail.ts'
+import { threadRowId } from '../thread-row-gestures.ts'
 import { activityAge, archiveState, isArchived, isLifecycleHidden } from '../thread-summary.ts'
 import { inlineRenameField } from './InlineRenameField.ts'
 import { rowPullRequest } from './PullRequestMark.ts'
@@ -86,11 +87,6 @@ export type ThreadRowActions<M> = {
 const wakeClock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const wakeDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
-const lifecycleTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-
 const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null) => {
   if (now === null) {
     return null
@@ -107,22 +103,6 @@ const rowAge = ({ lifecycle, lastActivityAt }: ThreadSummary, now: number | null
   const at = lifecycle?.state === 'Completed' ? lifecycle.at : lastActivityAt
 
   return at === null ? null : activityAge(at, now)
-}
-
-const lifecycleLabel = ({ lifecycle }: ThreadSummary) => {
-  if (lifecycle?.state === 'Completed') {
-    const reason = lifecycle.reason ? `, ${lifecycle.reason.toLowerCase()}` : ''
-
-    return `Completed ${lifecycleTime.format(lifecycle.at)}${reason}`
-  }
-
-  if (lifecycle?.state === 'Snoozed') {
-    return lifecycle.until === undefined
-      ? 'Snoozed indefinitely'
-      : `Snoozed until ${lifecycleTime.format(lifecycle.until)}`
-  }
-
-  return undefined
 }
 
 const rowTitle = (thread: ThreadSummary, tree: boolean) =>
@@ -295,6 +275,7 @@ const item = <M>(
     .key(`thread:${thread.id}`)
     .class(tree ? 'thread-item tree-row' : 'thread-item activity-row')
     .attrs({
+      id: threadRowId(thread.id),
       'data-window-key': `thread:${thread.id}`,
       'aria-posinset': String(position),
       'aria-setsize': String(count),
@@ -398,8 +379,6 @@ const listedRow = <M>(
   neighbors: NeighborSides | undefined,
   side: SideStatus | undefined,
 ) => {
-  const title = rowTitle(thread, tree)
-
   const described = [
     thread.projectName,
     (tree ? detail : threadRowDetail(thread, null)) ?? threadStatusLabel.Idle,
@@ -425,7 +404,7 @@ const listedRow = <M>(
           'data-status': thread.status,
           'data-detail': detail === null ? undefined : '',
           'data-triaged': triaged ? '' : undefined,
-          title: `${title} (${described})`,
+          'aria-description': described,
         })
         .on('click', activateRow(thread, actions, pick))
         .children(

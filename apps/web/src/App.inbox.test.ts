@@ -150,7 +150,7 @@ test('lists the live queue by what it needs and drops results seen elsewhere', (
 const sidebarRow = (name: RegExp) =>
   Locator.inside(Locator.className('thread-item'), HtmlLocator.role('button', { name }))
 
-test('names a triaged row by its excerpt but never repeats the status its title already announces', () => {
+test('names a triaged row by its excerpt but never repeats the status its description announces', () => {
   const view = scene()
     .click(inbox)
     .loaded('inboxPreviews', [
@@ -163,9 +163,9 @@ test('names a triaged row by its excerpt but never repeats the status its title 
 
   view
     .expect(sidebarRow(/^Pick a version.*Which version\?$/))
-    .toHaveAttribute('title', 'Pick a version (Two, Waiting for you · 1 question)')
+    .toHaveAttribute('aria-description', 'Two, Waiting for you · 1 question')
     .expect(sidebarRow(/^Release notes$/))
-    .toHaveAttribute('title', 'Release notes (One, Finished)')
+    .toHaveAttribute('aria-description', 'One, Finished')
 })
 
 test('seeing a question does not clear attention until the live conversation leaves Waiting', () => {
