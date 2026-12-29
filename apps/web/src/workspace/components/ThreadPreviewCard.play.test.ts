@@ -92,6 +92,22 @@ test('opens after the pointer rests on a row and closes when it leaves or presse
 
     expect(play.root.model()?.open).toBe(true)
 
+    play.root.send({ _tag: 'MovedOnRow', id: ThreadId.make('first'), place: 'Controls' })
+
+    yield* TestHost.settle
+
+    yield* TestClock.adjust('5 seconds')
+
+    expect(play.root.model()?.open).toBe(false)
+
+    play.root.send({ _tag: 'MovedOnRow', id: ThreadId.make('first'), place: 'Row' })
+
+    yield* TestHost.settle
+
+    yield* TestClock.adjust('1 second')
+
+    expect(play.root.model()?.open).toBe(true)
+
     play.root.send({ _tag: 'PressedPointer' })
 
     play.root.send({ _tag: 'PressedKey' })

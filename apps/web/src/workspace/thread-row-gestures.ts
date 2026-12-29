@@ -5,6 +5,8 @@ import { isElement } from './reference-drag.ts'
 
 type SidebarGesture = 'Pressed' | 'Typed' | 'Scrolled'
 
+type RowPlace = 'Row' | 'Controls' | 'Outside'
+
 const modifiers = new Set(['Shift', 'Control', 'Alt', 'Meta'])
 
 export const threadRowId = (id: ThreadId) => `thread-row-${id}`
@@ -39,7 +41,23 @@ export const sidebarGestures: Stream.Stream<SidebarGesture> = Stream.mergeAll(
   { concurrency: 'unbounded' },
 )
 
-export const leavesOf = (id: ThreadId) =>
-  heard('pointerover', ({ target }) => isElement(target) && !rowOf(id)?.contains(target))
+const placeOf = (id: ThreadId, { target }: Event): RowPlace => {
+  if (!isElement(target) || !rowOf(id)?.contains(target)) {
+    return 'Outside'
+  }
+
+  return target.closest('.thread-row') === null ? 'Controls' : 'Row'
+}
+
+const restingPlace = (id: ThreadId): RowPlace =>
+  typeof document !== 'undefined' && rowOf(id)?.querySelector(':scope > :hover:not(.thread-row)')
+    ? 'Controls'
+    : 'Row'
+
+export const pointerPlaces = (id: ThreadId) =>
+  Stream.sync(() => restingPlace(id)).pipe(
+    Stream.concat(Stream.map(heard('pointerover'), (event) => placeOf(id, event))),
+    Stream.changes,
+  )
 
 export const pointerMoves = heard('pointermove')

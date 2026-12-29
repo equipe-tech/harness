@@ -1,17 +1,17 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Subscription, UiSchema } from 'effect/ui'
+import { Component, Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { PreviewCard } from 'effect/ui/kit'
+import { Positioning } from 'effect/ui/kit'
 
 import { GetThread } from '../../queries/GetThread.ts'
 import { hoveredThread } from '../hovered-thread.ts'
 import { ThreadExcerpt, threadExcerpt } from '../thread-excerpt.ts'
 import {
   clipsTitle,
-  leavesOf,
   pointerMoves,
+  pointerPlaces,
   sidebarGestures,
   threadRowId,
 } from '../thread-row-gestures.ts'
@@ -26,6 +26,7 @@ const ThreadPreviewCardModel = Schema.Struct({
   shown: Schema.NullOr(Schema.Struct({ ...PreviewedThread.fields, clipped: Schema.Boolean })),
   received: Schema.NullOr(Schema.Struct({ id: ThreadId, excerpt: Schema.NullOr(ThreadExcerpt) })),
   reserved: Schema.Boolean,
+  onRow: Schema.Boolean,
   quietUntil: Schema.NullOr(Schema.Literals(['NextRow', 'PointerMoves'])),
   scrolls: Schema.Natural,
 })
@@ -40,7 +41,7 @@ const Message = UiSchema.TaggedEnum({
   PressedKey: {},
   MovedPointer: {},
   ScrolledSidebar: {},
-  LeftRow: { id: ThreadId },
+  MovedOnRow: { id: ThreadId, place: Schema.Literals(['Row', 'Controls', 'Outside']) },
   LeftRows: {},
 })
 
@@ -60,7 +61,7 @@ const watchGestures = Subscription.make(
 
 const watchRow = (id: ThreadId) =>
   Subscription.make('thread-preview-row', [id], () =>
-    Stream.map(leavesOf(id), () => Message.LeftRow({ id })),
+    Stream.map(pointerPlaces(id), (place) => Message.MovedOnRow({ id, place })),
   )
 
 const restOnRow = (id: ThreadId, { open, scrolls }: Model) =>
@@ -97,8 +98,19 @@ const resume = Subscription.make(
   Stream.map(pointerMoves, () => Message.MovedPointer()),
 )
 
-const listenedTarget = ({ quietUntil }: Model, target: ThreadPreviewTarget | null) =>
-  quietUntil === null ? target : null
+const besideRow = (id: ThreadId) =>
+  Positioning.trackArgs(
+    {
+      align: 'start',
+      sideOffset: 14,
+      collisionPadding: 8,
+      collisionAvoidance: { side: 'none', align: 'shift', fallbackAxisSide: 'none' },
+    },
+    { side: 'right', anchorSelector: `[id="${threadRowId(id)}"]` },
+  )
+
+const listenedTarget = ({ quietUntil, onRow }: Model, target: ThreadPreviewTarget | null) =>
+  quietUntil === null && onRow ? target : null
 
 const shows = ({ open, shown }: Model, { thread }: ThreadPreviewTarget) =>
   open && shown?.thread.id === thread.id
@@ -118,6 +130,7 @@ export const ThreadPreviewCard = Html.component({
     shown: null,
     received: null,
     reserved: false,
+    onRow: false,
     quietUntil: null,
     scrolls: 0,
   }),
@@ -132,13 +145,14 @@ export const ThreadPreviewCard = Html.component({
           shown !== null && target?.thread.id === shown.thread.id
             ? { thread: target.thread, badge: target.badge, clipped: shown.clipped }
             : shown,
+        onRow: (onRow) => onRow && !moved,
         quietUntil: (quiet) => (moved && quiet === 'NextRow' ? null : quiet),
       })
     },
     RestedOnRow: ($, { id, clipped }) => {
       const { target } = $.props
 
-      if (target?.thread.id !== id || $.model.quietUntil !== null) {
+      if (target?.thread.id !== id || listenedTarget($.model, target) === null) {
         return $.model
       }
 
@@ -161,7 +175,15 @@ export const ThreadPreviewCard = Html.component({
     MovedPointer: ($) =>
       $.evolve({ quietUntil: (quiet) => (quiet === 'PointerMoves' ? null : quiet) }),
     ScrolledSidebar: ($) => $.evolve({ open: false, scrolls: (scrolls) => scrolls + 1 }),
-    LeftRow: ($, { id }) => (targetId($.props) === id ? $.emit({ _tag: 'LeftRow', id }) : $.model),
+    MovedOnRow: ($, { id, place }) => {
+      if (targetId($.props) !== id) {
+        return $.model
+      }
+
+      return place === 'Outside'
+        ? $.emit({ _tag: 'LeftRow', id })
+        : $.evolve({ onRow: place === 'Row', open: (open) => open && place === 'Row' })
+    },
     LeftRows: ($) => $.evolve({ open: false }),
   },
   subscriptions: ({ model, props: { target } }) => {
@@ -177,40 +199,30 @@ export const ThreadPreviewCard = Html.component({
     ]
   },
   view: (h, { open, shown, received, reserved }) =>
-    PreviewCard(h, {
-      key: 'thread-preview',
-      props: {
-        open,
-        side: 'right',
-        align: 'start',
-        sideOffset: 14,
-        collisionPadding: 8,
-        collisionAvoidance: { side: 'none', align: 'shift', fallbackAxisSide: 'none' },
-        ...(shown !== null && { anchor: threadRowId(shown.thread.id) }),
-      },
-      onEmit: {
-        RequestedOpen: () => undefined,
-        RequestedClose: () => Message.PressedKey(),
-        Settled: () => undefined,
-      },
-      view: (card) =>
-        h.div.class('thread-preview-host').children(
-          shown !== null &&
-            card.portal(h.div.class('thread-preview-portal').attr('aria-hidden', 'true'))?.children(
-              card.positioner(h.div.class('thread-preview-positioner')).children(
-                card
-                  .popup(h.div.class('thread-preview'))
-                  .attr('data-reserved', reserved ? '' : undefined)
-                  .children(
-                    threadPreview(
-                      h,
-                      shown,
-                      received?.id === shown.thread.id ? received.excerpt : 'Pending',
-                      h.props.now,
-                    ),
-                  ),
-              ),
+    h.div.class('thread-preview-host').children(
+      open &&
+        shown !== null &&
+        h.div
+          .class('thread-preview-positioner')
+          .attr('aria-hidden', 'true')
+          .popover('manual', true)
+          .onMount(
+            Positioning.TrackPosition(besideRow(shown.thread.id)).pipe(
+              Mount.map(() => Component.noop),
             ),
-        ),
-    }),
+          )
+          .children(
+            h.div
+              .class('thread-preview')
+              .attr('data-reserved', reserved ? '' : undefined)
+              .children(
+                threadPreview(
+                  h,
+                  shown,
+                  received?.id === shown.thread.id ? received.excerpt : 'Pending',
+                  h.props.now,
+                ),
+              ),
+          ),
+    ),
 })

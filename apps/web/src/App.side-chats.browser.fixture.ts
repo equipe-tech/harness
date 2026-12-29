@@ -19,6 +19,7 @@ const audit = Array.from({ length: 60 }, (_, line) => `Paragraph ${line} about r
 const parent: ThreadDetail = {
   ...parentThread,
   sequence: 4,
+  runUsage: { inputTokens: 400, outputTokens: 70, cacheReadTokens: 300, cacheWriteTokens: 20 },
   timeline: [
     ...parentThread.timeline,
     { _tag: 'Message', sequence: 3, role: 'User', text: 'List every case.', sentAt: null },

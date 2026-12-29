@@ -1,8 +1,6 @@
-.thread-preview-portal {
+.thread-preview-positioner {
   position: absolute;
-  inset: 0 auto auto 0;
-  width: 0;
-  height: 0;
+  inset: auto;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -12,12 +10,6 @@
   background: transparent;
   color: inherit;
   pointer-events: none;
-}
-
-.thread-preview-positioner {
-  position: absolute;
-  inset: auto;
-  margin: 0;
 }
 
 .thread-preview {
@@ -159,13 +151,7 @@
 
 :where(:root:not([data-reduced-motion])) .thread-preview {
   transition: opacity 120ms var(--ease-out);
-}
-
-:where(:root:not([data-reduced-motion])) .thread-preview[data-starting-style] {
-  opacity: 0;
-}
-
-.thread-preview[data-ending-style] {
-  transition: none;
-  opacity: 0;
+  @starting-style {
+    opacity: 0;
+  }
 }
