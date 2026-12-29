@@ -15,7 +15,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
-import { baseSources } from './remote-base.ts'
+import { projectBases } from './remote-base.ts'
 import { run } from './scenario.test-utils.ts'
 import { breakFileMonitor, commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
@@ -338,7 +338,7 @@ test('starts from the upstream of the base, and offers no source when the remote
 
       yield* git(project, ['remote', 'rename', 'origin', 'upstream'])
 
-      const sources = yield* baseSources(project)
+      const { sources } = yield* projectBases(project)
 
       expect(sources.get('release')).toEqual({ remote: 'fork', branch: 'stable' })
       expect(sources.has('untracked')).toBe(false)

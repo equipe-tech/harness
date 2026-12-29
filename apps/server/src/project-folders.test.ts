@@ -7,8 +7,10 @@ import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/threa
 import { Context, Effect, FileSystem, Layer } from 'effect'
 
 import { withOtherProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { git } from './git-checkout.ts'
 import { localProjectFolders, ProjectFolders } from './project-folders.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
+import { commit } from './worktree-placement.fixture.ts'
 
 test('model options only load connected accounts on request and keep the browser choices current', () =>
   run(
@@ -80,6 +82,50 @@ test('the project check respects implicit folders, linked checkouts and explicit
       yield* catalog.addProject(project)
 
       expect(yield* catalog.hasProject(project)).toBe(true)
+    }),
+  ))
+
+test('reads the default branch of the remote while another branch is checked out', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd } = yield* threadProject
+      const catalog = threadCatalogLayer(database)
+
+      const folders = Context.get(
+        yield* Layer.build(localProjectFolders([]).pipe(Layer.provide(catalog))),
+        ProjectFolders,
+      )
+
+      yield* git(cwd, ['init', '--quiet', '--initial-branch=trunk'])
+
+      yield* git(cwd, [...commit, '--quiet', '--allow-empty', '-m', 'Start'])
+
+      yield* git(cwd, ['switch', '--quiet', '-c', 'feature'])
+
+      yield* git(cwd, ['remote', 'add', 'origin', cwd])
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/origin/trunk', 'HEAD'])
+
+      expect(yield* folders.checkout(cwd)).not.toHaveProperty('defaultBranch')
+
+      yield* git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk'])
+
+      expect(yield* folders.checkout(cwd)).toMatchObject({
+        current: 'feature',
+        defaultBranch: 'trunk',
+      })
+
+      yield* git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/backup/trunk'])
+
+      yield* git(cwd, ['update-ref', 'refs/remotes/backup/trunk', 'HEAD'])
+
+      expect(yield* folders.checkout(cwd)).not.toHaveProperty('defaultBranch')
+
+      yield* git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk'])
+
+      yield* git(cwd, ['config', '--remove-section', 'remote.origin'])
+
+      expect(yield* folders.checkout(cwd)).not.toHaveProperty('defaultBranch')
     }),
   ))
 
