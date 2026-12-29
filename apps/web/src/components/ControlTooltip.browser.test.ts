@@ -176,3 +176,21 @@ test('opens on a hover after the hint of the focused control was dismissed', asy
 
   expect(await waitFor(page, shows(shortcut))).toBe(true)
 })
+
+test('names the control under a released drag', async () => {
+  const { page, hover } = await openControls()
+
+  const blank = { x: 180, y: 500, button: 'left', clickCount: 1 }
+
+  await page.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...blank })
+
+  await hover(next, { button: 'left', buttons: 1 })
+
+  await page.cdp('Input.dispatchMouseEvent', {
+    ...blank,
+    type: 'mouseReleased',
+    ...(await centre(page, next)),
+  })
+
+  expect(await waitFor(page, shows(shortcut))).toBe(true)
+})

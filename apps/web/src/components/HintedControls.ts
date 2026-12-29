@@ -100,24 +100,24 @@ const watchControls = (emit: (signal: ControlSignal) => void, signal: AbortSigna
     }
   }
 
-  document.addEventListener(
-    'pointerover',
-    ({ target, pointerType, buttons }) => {
-      const control = controlAt(target)
-      const hovering = held?.source === 'Pointer' && held.control === control
+  const hover = ({ target, pointerType, buttons }: PointerEvent) => {
+    const control = controlAt(target)
+    const hovering = held?.source === 'Pointer' && held.control === control
 
-      if (pointerType === 'touch' || buttons !== 0 || hovering) {
-        return
-      }
+    if (pointerType === 'touch' || buttons !== 0 || hovering) {
+      return
+    }
 
-      if (control) {
-        hold({ control, source: 'Pointer' })
-      } else {
-        release('Pointer')
-      }
-    },
-    options,
-  )
+    if (control) {
+      hold({ control, source: 'Pointer' })
+    } else {
+      release('Pointer')
+    }
+  }
+
+  document.addEventListener('pointerover', hover, options)
+
+  document.addEventListener('pointerup', hover, options)
 
   document.addEventListener(
     'pointerout',
