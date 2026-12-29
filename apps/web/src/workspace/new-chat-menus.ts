@@ -254,7 +254,7 @@ export const branchMenu = (
       : null
 
   const items = [
-    ...orderedBranches(checkout, base).map((branch) => ({
+    ...orderedBranches(checkout, checkedBranch(checkout, choice, base)).map((branch) => ({
       value: `branch:${branch}`,
       label: branch,
       group: 'branches',
