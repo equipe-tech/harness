@@ -12,6 +12,7 @@ import { archiveAdvance } from './app-thread-navigation.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { RecentThreads } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
+import { hoveredThread } from './workspace/hovered-thread.ts'
 import { isArchived } from './workspace/thread-summary.ts'
 
 const retain = (id: ThreadId, destination: 'retain' | 'prepare') =>
@@ -37,9 +38,7 @@ const keepThread = (id: ThreadId, generation: number) =>
 
 const prefetch = (id: ThreadId, generation: number) =>
   Subscription.make('intended-thread', [id, generation], () =>
-    Stream.unwrap(
-      Effect.as(Effect.sleep('120 millis'), GetThread.changes(threadArgs(id, generation))),
-    ).pipe(retain(id, 'prepare'), Stream.interruptWhen(Effect.sleep('15 seconds')), Stream.drain),
+    hoveredThread(threadArgs(id, generation)).pipe(retain(id, 'prepare'), Stream.drain),
   )
 
 const expirePrevious = (id: ThreadId | null) =>
@@ -66,7 +65,7 @@ const listedCoordinator = (workspace: Workspace, id: ThreadId | null): id is Thr
 
 type Queries = { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 
-const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
+export const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
   const { thread } = queries
 
   if (!AsyncResult.isSuccess(thread) || !archiveIntent(model, thread.value)) {

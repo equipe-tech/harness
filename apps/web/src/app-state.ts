@@ -84,6 +84,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...sideChatMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
+  LeftThreadRow: { id: ThreadId },
   ExpiredPreviousThread: { id: ThreadId },
   RestoredThreadFromHistory: { id: Schema.NullOr(ThreadId) },
   SteppedThread: { step: ThreadStep },

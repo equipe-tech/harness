@@ -797,7 +797,7 @@ test('skips a passing hover and releases the next speculative watch while still 
     yield* play.expect(HtmlLocator.role('button', { name: 'Send message' })).toBeDisabled()
 
     expect(watches).toEqual([id, held.id, held.id])
-  }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
+  }).pipe(Effect.scoped, Effect.provide(alertHost), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
 test('opens the prepared successor before archive completes without reading it ahead of the user', async () => {
