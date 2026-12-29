@@ -253,7 +253,6 @@ export const composerDrawer = <M>(h: Html.H<M>, drawer: Drawer<M>) => {
     .attrs({
       role: 'listbox',
       'aria-label': groups.map(({ label }) => label).join(', '),
-      'data-trigger': drawer.trigger.character,
     })
 
   const scrolls =

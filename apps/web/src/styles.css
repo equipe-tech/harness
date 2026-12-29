@@ -3807,11 +3807,8 @@ textarea:focus-visible {
 :is([data-composer-style='squared'], [data-composer-style='soft']) .composer-drawer {
   max-height: calc(var(--control-height-sm) * 9 + var(--space-2) + var(--composer-tuck));
 }
-.composer-drawer .composer-drawer-row {
-  gap: var(--space-3);
-}
 .composer-drawer .composer-drawer-row > .truncate {
-  flex: 1 1 auto;
+  min-width: min(var(--space-20), 30%);
 }
 .composer-drawer .composer-drawer-row > .icon {
   margin-inline-end: calc(-1 * var(--space-1));
@@ -3825,25 +3822,9 @@ textarea:focus-visible {
 .mention-chip > .icon.provider-claude {
   color: var(--provider-claude);
 }
-.composer-drawer[data-trigger='@'] .composer-drawer-name {
-  flex-shrink: 1;
-  min-width: min(calc(var(--space-20) * 2 + var(--space-2)), 50%);
-}
-.composer-drawer[data-trigger='@'] .composer-drawer-row > .truncate {
-  min-width: min(var(--space-20), 30%);
-}
-.composer-drawer[data-trigger='/'] .composer-drawer-row,
-.composer-drawer[data-trigger='$'] .composer-drawer-row {
-  gap: var(--space-2);
-}
-.composer-drawer[data-trigger='/'] .composer-drawer-name,
-.composer-drawer[data-trigger='$'] .composer-drawer-name {
-  max-width: 50%;
-}
 .composer-drawer-name {
-  flex: none;
+  flex: 0 1 auto;
   overflow: hidden;
-  font-family: var(--type-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
