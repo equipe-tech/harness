@@ -128,7 +128,7 @@ const previewComposer = (h: H) =>
           h.span.class('backdrop-preview-placeholder').children('Ask anything'),
           h.span.class('backdrop-preview-send').children(icon(h, 'send')),
         ),
-      h.div.class('backdrop-preview-tray'),
+      h.div.class('backdrop-preview-tray composer-context'),
     )
 
 const previewRow = (h: H, background: Background, image: Blob) =>
