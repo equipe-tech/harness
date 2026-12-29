@@ -103,39 +103,44 @@ test('the card stands beside the row under the pointer and follows it to another
   await until(besideRow(2))
 })
 
-test('a scroll closes the card, which opens again only after the mouse moves', async () => {
-  const { page, until, point } = await openSidebar()
+const scrollFromFirstRow = async (distance: string) => {
+  const opened = await openSidebar()
 
-  const scroll = (distance: number) =>
-    page.evaluate<number>(`(document.getElementById('workspace-sidebar').scrollTop += ${distance})`)
-
-  const staysClosed = async (index: number) => {
-    await until(`${card} === null`)
-
-    expect(await waitFor(page, `${card} !== null`, 1200)).toBe(false)
-
-    expect(await page.evaluate(`${row(index)}.matches(':hover')`)).toBe(true)
-  }
+  const { page, until, point } = opened
 
   await point(0)
 
   await until(besideRow(0))
 
-  expect(await scroll(1)).toBe(1)
+  const scrolled = await page.evaluate<number>(
+    `(document.getElementById('workspace-sidebar').scrollTop += ${distance})`,
+  )
 
-  await staysClosed(0)
+  await until(`${card} === null`)
+
+  expect(await waitFor(page, `${card} !== null`, 1200)).toBe(false)
+
+  return { ...opened, scrolled }
+}
+
+test('a scroll inside a row closes the card, which opens again after the mouse moves', async () => {
+  const { page, until, point, scrolled } = await scrollFromFirstRow('1')
+
+  expect(scrolled).toBe(1)
+
+  expect(await page.evaluate(`${row(0)}.matches(':hover')`)).toBe(true)
 
   await point(0, '.icon')
 
   await until(besideRow(0))
+})
 
-  await scroll(
-    await page.evaluate<number>(
-      `${row(2)}.getBoundingClientRect().top - ${row(0)}.getBoundingClientRect().top`,
-    ),
+test('a row that a scroll brings under a resting mouse opens no card until the mouse moves', async () => {
+  const { page, until, point } = await scrollFromFirstRow(
+    `${row(2)}.getBoundingClientRect().top - ${row(0)}.getBoundingClientRect().top`,
   )
 
-  await staysClosed(2)
+  expect(await page.evaluate(`${row(2)}.matches(':hover')`)).toBe(true)
 
   await point(2)
 
