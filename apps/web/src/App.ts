@@ -71,7 +71,7 @@ import { CloseTerminal, OpenTerminal, RestartTerminal, terminalUpdates } from '.
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadDeletionUpdates } from './app-thread-deletion.ts'
-import { navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
+import { dropsDelayedAction, navigated, threadNavigationUpdates } from './app-thread-navigation.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
 import { RenameProject } from './projects/project-commands.ts'
@@ -141,7 +141,11 @@ export const AppNoDeps = AppDef.make({
     ...threadNavigationUpdates,
     ...inboxUpdates,
     ...startupUpdates,
-    StartedChat: startedChat,
+    StartedChat: ($, message) =>
+      $.combine(
+        ($) => startedChat($, message),
+        ($) => $.run(dropsDelayedAction),
+      ),
     OpenedBranchChat: openedBranchChat,
     ChangedProjectMenu: changedProjectMenu,
     PickedProjectSource: pickedProjectSource,

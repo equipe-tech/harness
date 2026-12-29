@@ -240,3 +240,16 @@ test('Enter on a command of the previous thread runs nothing after Back opens an
 
   expect([key === null, model.selected, model.palette?.query]).toEqual([false, notes.id, 'delete'])
 })
+
+test.each([
+  ['Back', AppMessage.RestoredThreadFromHistory({ id: notes.id })],
+  ['a thread step', AppMessage.SteppedThread({ step: 'Next' })],
+  ['New chat', AppMessage.StartedChat({})],
+])('%s wins over a picked entry that waits for the dialog to close', (_name, navigation) => {
+  const view = story()
+    .send(AppMessage.PickedPaletteEntry({ key: 'thread:audit' }))
+    .keepPending(HtmlCommand.WaitForPaint)
+    .send(navigation)
+
+  expect(view.pending.map(({ command }) => command.name)).not.toContain('HtmlCommand.waitForPaint')
+})
