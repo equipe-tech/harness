@@ -50,3 +50,11 @@ test('matches every word in any order across the title, project and group withou
   expect(ranked('release search')).toEqual([['Threads', ['Search the archive']]])
   expect(ranked('release missing')).toEqual([])
 })
+
+test('a match after a letter outside the basic plane is not the start of a word', () => {
+  const entries = [entry('𐐀fix'), entry('The fix')]
+
+  const [threads] = rankedGroups([{ name: 'Threads', entries }], 'fix')
+
+  expect(threads?.entries.map(({ title }) => title)).toEqual(['The fix', '𐐀fix'])
+})

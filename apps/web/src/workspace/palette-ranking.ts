@@ -5,6 +5,7 @@ type Ranked = { readonly text: FoldedText }
 export const foldText = (text: string) =>
   text
     .toLowerCase()
+    .replaceAll('ς', 'σ')
     .normalize('NFD')
     .replaceAll(/\p{M}+/gu, '')
 
@@ -18,11 +19,11 @@ export const queryWords = (query: string) =>
     .split(/\s+/u)
     .filter((word) => word !== '')
 
-const wordCharacter = /[\p{L}\p{N}]/u
+const endsInWord = /[\p{L}\p{N}]$/u
 
 const startsWord = (text: string, word: string) => {
   for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
-    if (at === 0 || !wordCharacter.test(text.charAt(at - 1))) {
+    if (!endsInWord.test(text.slice(0, at))) {
       return true
     }
   }

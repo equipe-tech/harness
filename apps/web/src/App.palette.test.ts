@@ -321,3 +321,9 @@ test('a thread that joins the list while the palette is open takes its place by 
     'Release notes',
   ])
 })
+
+test('marks a Greek title that ends in a final sigma', () => {
+  const view = opened({ title: 'ΟΣ' }).type(field, 'ος')
+
+  expect(view.all(Locator.tag('mark')).map((mark) => Locator.textOf(mark))).toEqual(['ΟΣ'])
+})
