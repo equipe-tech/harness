@@ -301,6 +301,11 @@
 .option-previews > .option-preview[inert] {
   opacity: 0;
 }
+.option-previews > .option-preview .message-file-inline-image {
+  display: grid;
+  place-items: center;
+  height: min(40dvh, 280px);
+}
 .question-context {
   margin-block-end: var(--space-0-5);
 }
@@ -333,6 +338,9 @@
   display: grid;
   align-items: center;
   min-height: 228px;
+  max-height: min(480px, calc(70dvh - 160px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .question-list {
   display: flex;
@@ -416,6 +424,7 @@
   }
   .question-split > .option-previews > .option-preview {
     min-height: 150px;
+    max-height: min(280px, 35dvh);
   }
 }
 
@@ -465,9 +474,15 @@
   color: var(--ink-text);
 }
 .preview-panel > .option-previews {
+  position: relative;
   flex: none;
+  overflow: hidden;
 }
 .preview-panel > .option-previews > .option-preview {
   padding: var(--space-4);
   border-radius: var(--rounded-xl);
+}
+.preview-panel > .option-previews > .option-preview[inert] {
+  position: absolute;
+  inset: 0 0 auto;
 }

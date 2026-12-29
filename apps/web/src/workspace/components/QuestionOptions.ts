@@ -18,6 +18,7 @@ type OptionMessages<M> = {
 
 type OptionList = {
   readonly thread: ThreadId
+  readonly index: number
   readonly question: Question
   readonly draft: QuestionDraft
   readonly sending: boolean
@@ -79,7 +80,7 @@ const caption = <M>(
     ),
 ]
 
-const previewScope = ({ question }: Question) => `option-${question}`
+const previewScope = ({ index, question }: OptionList) => `option-${index}-${question.question}`
 
 const optionButton = <M>(
   h: Html.H<M>,
@@ -125,7 +126,7 @@ const optionTile = <M>(
     .class('question-tile')
     .attr('data-chosen', `${list.draft.choices.includes(option.label)}`)
     .children(
-      optionPreview(h, list.thread, previewScope(list.question), option).attr('inert', ''),
+      optionPreview(h, list.thread, previewScope(list), option).attr('inert', ''),
       optionButton(h, messages, list, option, index),
     )
 
@@ -170,7 +171,7 @@ const splitView = <M>(h: Html.H<M>, messages: OptionMessages<M>, list: OptionLis
       optionPreviews(
         h,
         thread,
-        previewScope(question),
+        previewScope(list),
         question,
         shownOption(question, draft, pointed),
       ),
@@ -187,7 +188,7 @@ export const questionOptions = <M>(h: Html.H<M>, messages: OptionMessages<M>, li
   const { question, docked } = list
 
   const options = h.div
-    .key(question.question)
+    .key(previewScope(list))
     .class(...layoutClass(question, docked))
     .attrs({
       role: question.field === 'MultipleChoice' ? 'group' : 'radiogroup',

@@ -178,6 +178,42 @@ test('draws a page and writes its answer into the question', () =>
     expect(answered).toEqual({ drawn: true, written: true })
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
 
+const shownPreviews = `JSON.stringify(
+  [...document.querySelectorAll('.option-previews > .option-preview')].flatMap((preview, index) =>
+    !preview.inert && getComputedStyle(preview).opacity === '1' ? [index] : [],
+  ),
+)`
+
+const drawnLayouts = (page: Bun.WebView) =>
+  waitFor(
+    page,
+    `(() => {
+      const frames = [...document.querySelectorAll('.option-previews .visual-page-box > iframe')]
+      return frames.length === 3 && frames.every(({ style }) => parseInt(style.height) >= 460)
+    })()`,
+    20_000,
+  )
+
+const pointAt = async (page: Bun.WebView, option: number) => {
+  const [x, y] = await page.evaluate<[number, number]>(`(() => {
+    const { x, y, width, height } = document
+      .querySelectorAll('.question-list > button')
+      [${option}].getBoundingClientRect()
+    return [x + width / 2, y + height / 2]
+  })()`)
+
+  await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+
+  return waitFor(page, `${shownPreviews} === '[${option}]'`)
+}
+
+const growPreview = (page: Bun.WebView, option: number) =>
+  page.evaluate(`(() => {
+    const filler = document.createElement('div')
+    filler.style.height = '1600px'
+    document.querySelectorAll('.option-previews > .option-preview')[${option}].append(filler)
+  })()`)
+
 test('keeps the options in place and the pages loaded while the pointer moves between options', () =>
   Effect.gen(function* () {
     const { url } = yield* serveWorkspace({
@@ -191,66 +227,101 @@ test('keeps the options in place and the pages loaded while the pointer moves be
 
       await page.navigate(new URL('/?thread=case-layouts', url).href)
 
-      const drawn = await waitFor(
-        page,
-        `(() => {
-          const frames = [...document.querySelectorAll('.visual-page-box > iframe')]
-          return frames.length > 0 && frames.every(({ style }) => parseInt(style.height) >= 460)
-        })()`,
-        20_000,
-      )
+      const drawn = await drawnLayouts(page)
 
-      const places = () =>
-        page.evaluate<ReadonlyArray<{ x: number; y: number }>>(`new Promise((resolve) => {
-          let last = ''
-          let still = 0
-          const read = () => {
-            const options = [...document.querySelectorAll('.question-list > button')].map((option) => {
-              const { x, y, width, height } = option.getBoundingClientRect()
-              return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) }
-            })
-            const place = JSON.stringify(options)
-            still = place === last ? still + 1 : 0
-            last = place
-            if (still > 30) resolve(options)
-            else requestAnimationFrame(read)
-          }
-          read()
-        })`)
-
-      const before = await places()
-
-      await page.evaluate(`(() => {
+      await page.evaluate(`new Promise((resolve) => {
+        window.places = new Set()
         window.reloads = 0
         addEventListener('message', ({ data }) => {
           if (data._tag === 'Opened') window.reloads += 1
         })
-      })()`)
+        const read = () => {
+          const options = [...document.querySelectorAll('.question-list > button')]
+          window.places.add(options.map((option) => option.getBoundingClientRect().y).join())
+          requestAnimationFrame(read)
+          resolve()
+        }
+        requestAnimationFrame(() => requestAnimationFrame(read))
+      })`)
 
-      const moves = []
+      const shown = [await pointAt(page, 2), await pointAt(page, 1), await pointAt(page, 2)]
 
-      for (const { x, y } of [before[2], before[1], before[2]].filter(
-        (place) => place !== undefined,
-      )) {
-        await page.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
-
-        moves.push(await places())
-      }
+      await page.evaluate(`new Promise((resolve) => {
+        let frames = 0
+        const wait = () => ((frames += 1) > 20 ? resolve() : requestAnimationFrame(wait))
+        wait()
+      })`)
 
       return {
         drawn,
-        before,
-        moves,
-        shown: await page.evaluate<string>(
-          "document.querySelector('.question-option[data-shown] .question-option-label').textContent",
-        ),
+        shown,
+        places: await page.evaluate<number>('window.places.size'),
         reloads: await page.evaluate<number>('window.reloads'),
       }
     })
 
-    expect(seen.drawn).toBe(true)
-    expect(seen.before).toHaveLength(3)
-    expect(seen.moves).toEqual([seen.before, seen.before, seen.before])
-    expect(seen.shown).toBe('Single list')
-    expect(seen.reloads).toBe(0)
+    expect(seen).toEqual({ drawn: true, shown: [true, true, true], places: 1, reloads: 0 })
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('keeps the options and a short preview in view beside a much taller one', () =>
+  Effect.gen(function* () {
+    const { url } = yield* serveWorkspace({
+      port: 0,
+      workspace: previewWorkspace,
+      folders: previewProjectFolders,
+    })
+
+    const seen = yield* Effect.promise(async () => {
+      const narrow = await openPage(360, 780)
+
+      await narrow.navigate(new URL('/?thread=case-layouts', url).href)
+
+      await drawnLayouts(narrow)
+
+      await growPreview(narrow, 2)
+
+      const options = await narrow.evaluate<boolean>(`(() => {
+        const body = document.querySelector('.question-body').getBoundingClientRect()
+        const option = document.querySelector('.question-list > button').getBoundingClientRect()
+        return option.top >= body.top && option.bottom <= body.bottom
+      })()`)
+
+      const wide = await openPage(1280, 800)
+
+      await wide.navigate(new URL('/?thread=case-layouts', url).href)
+
+      await drawnLayouts(wide)
+
+      await wide.evaluate(
+        'document.querySelector(\'[aria-label="Open the preview in the side panel"]\').click()',
+      )
+
+      await waitFor(wide, "document.querySelector('.preview-panel') !== null")
+
+      await drawnLayouts(wide)
+
+      await growPreview(wide, 2)
+
+      await pointAt(wide, 2)
+
+      const scrolled = await wide.evaluate<number>(`(() => {
+        const panel = document.querySelector('.preview-panel')
+        panel.scrollTop = panel.scrollHeight
+        return panel.scrollTop
+      })()`)
+
+      await pointAt(wide, 0)
+
+      const preview = await wide.evaluate<boolean>(`(() => {
+        const panel = document.querySelector('.preview-panel').getBoundingClientRect()
+        const shown = document
+          .querySelector('.preview-panel .option-preview:not([inert])')
+          .getBoundingClientRect()
+        return shown.top >= panel.top && shown.bottom <= panel.bottom
+      })()`)
+
+      return { options, scrolled: scrolled > 500, preview }
+    })
+
+    expect(seen).toEqual({ options: true, scrolled: true, preview: true })
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))

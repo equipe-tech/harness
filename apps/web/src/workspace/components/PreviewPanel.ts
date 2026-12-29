@@ -26,5 +26,5 @@ export const previewPanel = <M>(
             .children(label),
         ),
       ),
-    optionPreviews(h, thread, `docked-${question.question}`, question, option),
+    optionPreviews(h, thread, `docked-${preview.toolCallId}-${preview.question}`, question, option),
   )
