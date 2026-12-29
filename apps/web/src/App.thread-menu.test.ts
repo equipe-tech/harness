@@ -159,22 +159,19 @@ test('a refused deletion names the open thread that blocks it and can be confirm
 })
 
 test.each([
-  [{ workers: 0 }, 'messages and runs', ''],
-  [{ workers: 1 }, 'messages, runs, and worker', 'Workers1'],
-  [{ workers: 0, sideChats: 1 }, 'messages, runs, and side chat with its history', 'Side chats1'],
+  [{ workers: 0 }, '“Release notes” will be deleted for good.'],
+  [{ workers: 1 }, '“Release notes” and its worker will be deleted for good.'],
+  [{ workers: 0, sideChats: 1 }, '“Release notes” and its side chat will be deleted for good.'],
   [
     { workers: 1, sideChats: 2 },
-    'messages, runs, worker, and 2 side chats with their history',
-    'Workers1Side chats2',
+    '“Release notes” and its worker and 2 side chats will be deleted for good.',
   ],
-])('the deletion of %o names what goes away', (counts, lost, facts) => {
+])('the deletion of %o names what goes away', (counts, consequence) => {
   scene()
     .childEmit(Menu, menu, picked('Delete'))
     .resolve(GetThreadDeletion, { ...impact, ...counts })
-    .expect(Locator.text(`Its ${lost} go with it. This can't be undone.`))
+    .expect(Locator.inside(HtmlLocator.role('alertdialog'), Locator.text(consequence)))
     .toExist()
-    .expect(Locator.inside(HtmlLocator.role('alertdialog'), Locator.tag('dl')))
-    .toHaveText(`${other.title}${facts}`)
 })
 
 test('deletes the thread of the sidebar row and keeps the open conversation', () => {
@@ -190,6 +187,8 @@ test('deletes the thread of the sidebar row and keeps the open conversation', ()
     .expectExact(issued(DeleteThread.make({ id: other.id, confirmed: impact })))
     .expect(otherRow)
     .toBeAbsent()
+    .expect(dialog)
+    .toBeAbsent()
     .resolve(DeleteThread, { _tag: 'None' })
     .loaded('workspace', { threads: [active, other], preview: false })
     .expect(otherRow)
@@ -197,6 +196,31 @@ test('deletes the thread of the sidebar row and keeps the open conversation', ()
     .fireDocument('keydown', { key: 'ArrowDown', alt: true })
     .expect(HtmlLocator.role('heading', { name: 'Fix the composer' }))
     .toExist()
+})
+
+test('leaves the open conversation once its deletion is confirmed and returns to it on a refusal', () => {
+  const dialog = HtmlLocator.role('alertdialog', { name: 'Delete this thread?' })
+  const openHeading = HtmlLocator.role('heading', { name: active.title })
+
+  scene()
+    .childEmit(Menu, `thread-menu-${active.id}`, picked('Delete'))
+    .resolve(GetThreadDeletion, impact)
+    .click(Locator.inside(dialog, confirmed))
+    .expect(dialog)
+    .toBeAbsent()
+    .expect(openHeading)
+    .toBeAbsent()
+    .loaded('thread', { ...detail, ...other })
+    .mounted(FollowLatestTurn)
+    .expectMount(blankEditor)
+    .expect(HtmlLocator.role('heading', { name: other.title }))
+    .toExist()
+    .fail(DeleteThread, new WorkspaceError({ reason: 'OpenRun' }))
+    .loaded('thread', detail)
+    .expect(openHeading)
+    .toExist()
+    .expect(Locator.inside(dialog, HtmlLocator.role('alert')))
+    .toHaveText('Stop the run before you delete this thread.')
 })
 
 test('ignores a location from an earlier menu opening and reports a refused copy', () => {

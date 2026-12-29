@@ -6,6 +6,6 @@ import { deletingThread } from './workspace/thread-changes.ts'
 export const changingThread = (model: AppModel, id: ThreadId) =>
   model.archives[id]?.sending ||
   model.archives[id]?.target === 'Archived' ||
-  model.deletion?.id === id ||
+  model.deletions.some((prompt) => prompt.id === id) ||
   deletingThread(model.threadChanges, id) ||
   model.settingsSaves[id]?.saving === true

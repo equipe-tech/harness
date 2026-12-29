@@ -455,7 +455,7 @@ test('a start whose reply was lost settles on the chat that the server lists', (
     }),
   ))
 
-test('a refused finish and a pending deletion both say what happens to the chat on screen', () =>
+test('a refused finish keeps the side chat on screen, and a confirmed deletion closes it at once', () =>
   run(
     Effect.gen(function* () {
       const chat = listed({ status: 'Idle' })
@@ -483,9 +483,11 @@ test('a refused finish and a pending deletion both say what happens to the chat 
 
       yield* play.click(Locator.inside(dialog, namedButton('Delete side chat')))
 
-      yield* play.expect(dialog).toHaveText(/"Why half to even\?" and its messages go away/u)
+      yield* play.expect(dialog).toBeAbsent()
 
-      yield* play.expect(sideField).toExist()
+      yield* play.expect(sideField).toBeAbsent()
+
+      yield* play.expect(HtmlLocator.role('alert')).toBeAbsent()
     }),
   ))
 
@@ -537,6 +539,8 @@ test('a refused access change or deletion says why, and the next click works', (
       yield* play
         .expect(Locator.inside(dialog, alert))
         .toHaveText('This side chat is busy. Try again in a moment.')
+
+      yield* play.expect(sideField).toExist()
     }),
   ))
 

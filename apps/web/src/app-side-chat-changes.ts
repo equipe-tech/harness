@@ -9,11 +9,12 @@ import { AppDef } from './app-definition.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import { AppMessage } from './app-state.ts'
 import { pickedThread } from './app-thread-navigation.ts'
+import { answeredPrompt, shownPrompt, withoutPrompt } from './workspace/deletion-prompts.ts'
 import { RemoveSideChat, UpdateSideChat } from './workspace/side-chat-commands.ts'
 import { SideChatsTab, waitsForRun } from './workspace/side-chats.ts'
 import { discardableSide, editableSide, unsentSide } from './workspace/side-start.ts'
 import type { SideStart } from './workspace/side-start.ts'
-import { startedThreadChange } from './workspace/thread-changes.ts'
+import { deletingThread, startedThreadChange } from './workspace/thread-changes.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import {
   focusedSideChat,
@@ -126,46 +127,57 @@ const listedPromoted = AppDef.update('ListedPromotedThread', ($, { id }) => {
   )
 })
 
-const forgotten = ($: Update, id: ThreadId) => {
-  const focused = shownSideChat($.model.workerPanel)?.id === id
-
-  return $.combine(
+const forgotten = ($: Update, id: ThreadId) =>
+  $.combine(
     ($) =>
       $.evolve({
         workerPanel: (panel) => leftSideChat(panel, id),
         sideChats: (state) => ({
           ...state,
-          deletion: state.deletion?.id === id ? null : state.deletion,
+          deletions: withoutPrompt(state.deletions, id),
           changes: Record.remove(state.changes, id),
         }),
-      }).run(...(focused ? [focusTab()] : [])),
+      }),
     ($) =>
       savedDraftUpdates.DeletedThread(
         $,
         AppMessage.DeletedThread({ id, worktree: { _tag: 'None' } }),
       ),
   )
-}
+
+const leftChat = ($: Update, id: ThreadId) =>
+  shownSideChat($.model.workerPanel)?.id === id
+    ? $.evolve({ workerPanel: parentOwned }).run(focusTab())
+    : $.model
 
 const confirmedDeletion = AppDef.update('ConfirmedSideDeletion', ($) => {
-  const { deletion } = $.model.sideChats
+  const prompt = shownPrompt($.model.sideChats.deletions)
 
-  if (deletion === null || deletion.sending) {
+  if (prompt === null) {
     return $.model
   }
 
-  const { id } = deletion
+  const { id } = prompt
 
-  return $.evolve({
-    ...startedThreadChange($.model, id, { _tag: 'Delete' }),
-    sideChats: (state) => ({ ...state, deletion: { id, sending: true, error: null } }),
-  }).run(
-    RemoveSideChat.make({ id }).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.SettledSideDeletion({ id, error: null }),
-        onFailure: ({ reason }) => AppMessage.SettledSideDeletion({ id, error: reason }),
-      }),
-    ),
+  return $.combine(
+    ($) => leftChat($, id),
+    ($) =>
+      $.evolve({
+        ...startedThreadChange($.model, id, { _tag: 'Delete' }),
+        sideChats: (state) => ({
+          ...state,
+          deletions: state.deletions.map((entry) =>
+            entry === prompt ? { id, sending: true, error: null } : entry,
+          ),
+        }),
+      }).run(
+        RemoveSideChat.make({ id }).pipe(
+          Command.match({
+            onSuccess: () => AppMessage.SettledSideDeletion({ id, error: null }),
+            onFailure: ({ reason }) => AppMessage.SettledSideDeletion({ id, error: reason }),
+          }),
+        ),
+      ),
   )
 })
 
@@ -175,8 +187,10 @@ const settledDeletion = AppDef.update('SettledSideDeletion', ($, { id, error }) 
     : $.evolve({
         threadChanges: (changes) =>
           changes.filter((change) => change.id !== id || change.edit._tag !== 'Delete'),
-        sideChats: (state) =>
-          state.deletion?.id === id ? { ...state, deletion: { id, sending: false, error } } : state,
+        sideChats: (state) => ({
+          ...state,
+          deletions: answeredPrompt(state.deletions, { id, sending: false, error }),
+        }),
       }),
 )
 
@@ -196,24 +210,39 @@ export const sideChatChangeUpdates = {
   SettledSideChange: settledChange,
   ListedPromotedThread: listedPromoted,
   RequestedSideDeletion: AppDef.update('RequestedSideDeletion', ($, { id }) =>
-    $.evolve({
-      sideChats: (state) => ({ ...state, deletion: { id, sending: false, error: null } }),
-    }),
-  ),
-  ClosedSideDeletion: AppDef.update('ClosedSideDeletion', ($) =>
-    $.model.sideChats.deletion?.sending === true
+    shownPrompt($.model.sideChats.deletions) !== null || deletingThread($.model.threadChanges, id)
       ? $.model
-      : $.evolve({ sideChats: (state) => ({ ...state, deletion: null }) }),
+      : $.evolve({
+          sideChats: (state) => ({
+            ...state,
+            deletions: [...state.deletions, { id, sending: false, error: null }],
+          }),
+        }),
   ),
+  ClosedSideDeletion: AppDef.update('ClosedSideDeletion', ($) => {
+    const prompt = shownPrompt($.model.sideChats.deletions)
+
+    return prompt === null
+      ? $.model
+      : $.evolve({
+          sideChats: (state) => ({
+            ...state,
+            deletions: withoutPrompt(state.deletions, prompt.id),
+          }),
+        })
+  }),
   ConfirmedSideDeletion: confirmedDeletion,
   SettledSideDeletion: settledDeletion,
   DiscardedSideChat: AppDef.update('DiscardedSideChat', ($, { id }) =>
-    discardableSide($.model.drafts[id] ?? blankDraft) ? forgotten($, id) : $.model,
+    discardableSide($.model.drafts[id] ?? blankDraft)
+      ? $.combine(
+          ($) => leftChat($, id),
+          ($) => forgotten($, id),
+        )
+      : $.model,
   ),
   LostSideChat: AppDef.update('LostSideChat', ($, { id }) =>
-    focusedSideChat($.model.workerPanel)?.id === id
-      ? $.evolve({ workerPanel: parentOwned }).run(focusTab())
-      : $.model,
+    focusedSideChat($.model.workerPanel)?.id === id ? leftChat($, id) : $.model,
   ),
   MissedSideChat: AppDef.update('MissedSideChat', ($, { id }) =>
     editedSide($, id, (side) => ({ ...side, gone: true })),

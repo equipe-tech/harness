@@ -170,25 +170,25 @@ test('warns about every loss, asks again when the impact changes, and leaves the
     .resolve(GetThreadDeletion, both)
     .expect(Locator.inside(deletionDialog, Locator.text('src/editor.ts')))
     .toExist()
-    .expect(Locator.text('Ignored files in this worktree are also deleted.'))
-    .toExist()
     .expect(
       Locator.text(
-        "Its messages, runs, 2 workers, and 3 side chats with their history go with it. This can't be undone.",
+        '“Fix the composer” and its 2 workers and 3 side chats will be deleted for good.',
       ),
     )
     .toExist()
-    .expect(Locator.inside(deletionDialog, Locator.tag('dl')))
-    .toHaveText(/Workers2Side chats3/u)
     .expect(
       Locator.text(
-        'Harness removes the worktree with its uncommitted changes and commits that no branch holds.',
+        'Its worktree goes too, with 2 uncommitted files, commits that no branch holds, and any ignored files.',
       ),
     )
     .toExist()
     .click(confirmDelete)
     .expectExact(issued(DeleteThread.make({ id, confirmed: both })))
     .fail(DeleteThread, new WorkspaceError({ reason: 'DeletionChanged' }))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
+    .expectMount(blankEditor)
     .expectExact(issued(GetThreadDeletion.make({ id })))
     .expect(Locator.inside(deletionDialog, HtmlLocator.role('alert')))
     .toHaveText('This thread changed. Review it and confirm again.')
@@ -199,15 +199,15 @@ test('warns about every loss, asks again when the impact changes, and leaves the
     .toBeAbsent()
     .expect(Locator.inside(deletionDialog, Locator.text('draft.patch')))
     .toExist()
-    .expect(
-      Locator.text(
-        'Harness removes the worktree with its uncommitted changes and keeps its branch.',
-      ),
-    )
+    .expect(Locator.text('Its worktree goes too, with 1 uncommitted file and any ignored files.'))
     .toExist()
     .click(confirmDelete)
     .expectExact(issued(DeleteThread.make({ id, confirmed: dirty })))
     .fail(DeleteThread, new WorkspaceError({ reason: 'OpenRun' }))
+    .mounted(FollowLatestTurn)
+    .mounted(InsetTimeline)
+    .mounted(FitComposerContext)
+    .expectMount(blankEditor)
     .expect(Locator.inside(deletionDialog, HtmlLocator.role('alert')))
     .toHaveText('Stop the run before you delete this thread.')
     .click(confirmDelete)
@@ -228,9 +228,7 @@ test('tells the user when deletion keeps a worktree that the dialog said it woul
 
   openDeletion()
     .resolve(GetThreadDeletion, clean)
-    .expect(
-      Locator.text('Harness removes the worktree and may remove its unused automatic branch.'),
-    )
+    .expect(Locator.text('Its worktree goes too, with any ignored files.'))
     .toExist()
     .click(confirmDelete)
     .expectExact(issued(DeleteThread.make({ id, confirmed: clean })))
