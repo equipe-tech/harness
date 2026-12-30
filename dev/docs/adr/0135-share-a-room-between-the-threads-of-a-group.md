@@ -84,7 +84,7 @@ A thread group can have a room: an append-only log of short posts that its membe
 
 ## Rollout
 
-1. The log, `post_room`, `tools.room`, reading and the panel. No post of an agent wakes a thread, a post of the user starts the members that it mentions, and no scope changes except the two tools.
+1. The log, `post_room`, `tools.room`, reading and the panel. A post of an agent starts no new run but can resume an open run parked on workers. A post of the user starts the members that it mentions, and no scope changes except the two tools.
 2. The room watch and the budget.
 3. The captain, the room note and the status line.
 
