@@ -1,6 +1,6 @@
 import type { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { Effect, Option } from 'effect'
+import { Effect, Function, Option } from 'effect'
 
 import type { CodeModeCells } from './code-mode-cells.ts'
 import { codeModeCatalog, codeModeTools, loopCatalog } from './code-mode-tools.ts'
@@ -41,7 +41,6 @@ export const responseTools = Effect.fnUntraced(function* (
     : undefined
 
   const base = loopCatalog(registry, settings, models, provided)
-  const work = base.workTools(registry)
 
   const bind = (catalog: typeof base, tools: ToolRegistry['Service']) => {
     const nested = makeToolPipeline(store, tools, directories, undefined, !models, refusal)
@@ -66,18 +65,25 @@ export const responseTools = Effect.fnUntraced(function* (
     return { tools: models ? catalog.coordinator : catalog.worker, pipeline }
   }
 
-  const standard = bind(base, work)
+  const bindings = Function.memoize((current: typeof base) => {
+    const work = current.workTools(registry)
 
-  const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
-    const catalog = codeModeCatalog(work.definitions, models, service, scope)
+    const extend = (service: ThreadCoordination['Service'], scope: CoordinationScope) => {
+      const catalog = codeModeCatalog(work.definitions, models, service, scope)
 
-    return bind(catalog, catalog.workTools(registry))
-  }
+      return bind(catalog, catalog.workTools(registry))
+    }
 
-  const scoped = coordination && {
-    Full: extend(coordination, 'Full'),
-    Notices: extend(coordination, 'Notices'),
-  }
+    return {
+      standard: bind(current, work),
+      scoped: coordination && {
+        Full: extend(coordination, 'Full'),
+        Notices: extend(coordination, 'Notices'),
+      },
+    }
+  })
+
+  bindings(base)
 
   const select = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -87,6 +93,12 @@ export const responseTools = Effect.fnUntraced(function* (
   ) {
     const owner: RequestOwner = { threadId, runId, events, ...parent }
     const scope = coordinationScope(owner.events, owner.runId)
+
+    const { standard, scoped } = bindings(
+      provided && !settings.readOnlyTools
+        ? loopCatalog(registry, settings, models, provided)
+        : base,
+    )
 
     return scoped &&
       coordination &&
@@ -99,7 +111,7 @@ export const responseTools = Effect.fnUntraced(function* (
   return {
     select,
     coordination,
-    fileOperations: registryFileOperations(work),
+    fileOperations: registryFileOperations(base.workTools(registry)),
     hasRecall: base.hasRecall,
     directories,
   }
