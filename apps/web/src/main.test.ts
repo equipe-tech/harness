@@ -62,7 +62,7 @@ const sessionTab = async (action: string, paired = true) => {
       window.addEventListener('opened', event => resolve(event.detail), { once: true }))
     const script = tab.contentDocument.createElement('script')
     script.type = 'module'
-    script.textContent = "import {openTab} from '/access.js'; parent.dispatchEvent(new CustomEvent('opened', {detail: openTab()}))"
+    script.textContent = "import {openTab} from '/access.js'; window.openTab = openTab; parent.dispatchEvent(new CustomEvent('opened', {detail: openTab()}))"
     tab.contentDocument.body.append(script)
     const access = await ready
     const failureOf = operation => {
@@ -344,6 +344,26 @@ test('direct pairing isolates pending drafts even when two databases share threa
   })()`)
 
   expect(result).toEqual(['Private', true, [], [], ['Other']])
+})
+
+test('pairing isolates the same room in two workspaces and locking clears only the current draft', async () => {
+  const result = await sessionTab(`
+    const { openTab } = tab.contentWindow
+    const key = 'harness/room-drafts/["/work","release"]'
+    openTab('first', 'workspace-a').storage.setItem(key, 'Private')
+    const other = openTab('second', 'workspace-b')
+    const before = other.storage.getItem(key)
+    other.storage.setItem(key, 'Other')
+    const current = openTab('renewed', 'workspace-a')
+    const restored = current.storage.getItem(key)
+    current.lock()
+    await locked
+    const reopen = (await import('/access.js')).openTab
+    return [before, restored, reopen('third', 'workspace-a').storage.getItem(key),
+      reopen('fourth', 'workspace-b').storage.getItem(key)]
+  `)
+
+  expect(result).toEqual([null, 'Private', null, 'Other'])
 })
 
 test('an explicit Off restores wallpaper transitions when the OS reduces motion', async () => {

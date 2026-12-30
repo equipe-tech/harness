@@ -59,6 +59,8 @@ const StoredDraft = Schema.Struct({ ...draftFields, savedAt: Schema.Int })
 
 const savedDraftPrefix = 'harness/drafts/'
 
+export const roomDraftPrefix = 'harness/room-drafts/'
+
 export const newChatDraftKey = 'harness/new-chat-draft'
 
 const groupDraftPrefix = `${newChatDraftKey}/`
@@ -69,7 +71,10 @@ export const isNewChatDraftKey = (key: string) =>
 const legacyDraftsKey = 'harness/drafts'
 
 export const isSavedDraftKey = (key: string) =>
-  isNewChatDraftKey(key) || key === legacyDraftsKey || key.startsWith(savedDraftPrefix)
+  isNewChatDraftKey(key) ||
+  key === legacyDraftsKey ||
+  key.startsWith(savedDraftPrefix) ||
+  key.startsWith(roomDraftPrefix)
 
 const savedDraftLimit = 50
 

@@ -9,6 +9,7 @@ import { Equal, Order } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import { checkoutArgs, detailArgs, filesArgs } from './app-pull-request-queries.ts'
+import { roomQueries } from './app-room-queries.ts'
 import type { AppScope, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { isComposing } from './app-sheet.ts'
 import type { AppModel } from './app-state.ts'
@@ -155,6 +156,7 @@ const selectedThread = ({ model, props, queries: { workspace } }: Selection) => 
 
 export const workspaceQueries = {
   workspace: { query: WatchWorkspace, args: () => ({}) },
+  ...roomQueries,
   projects: {
     query: GetNewChat,
     args: ({ queries }: Selection) => (hasNoThreads(queries.workspace) ? {} : undefined),

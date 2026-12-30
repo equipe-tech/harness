@@ -1,0 +1,73 @@
+import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import {
+  RoomAction,
+  RoomFailure,
+  RoomPage,
+  RoomPost,
+  RoomPostId,
+  RoomSummary,
+} from '@harness/contracts/room'
+import { Schema } from 'effect'
+
+import { FileRejections } from './attachment-draft.ts'
+import { ShownRow } from './components/ComposerDrawer.ts'
+import { Caret, Trigger } from './composer-trigger.ts'
+import { ChipTarget, MessageDraft } from './message-draft.ts'
+import { RoomReason } from './room-failure.ts'
+import { RoomKey, RoomLoss, RoomOrigin, RoomPanel, RoomQuestion } from './room-panel.ts'
+
+const key = RoomKey
+const post = { key, post: RoomPostId }
+const older = { key, before: Schema.Natural }
+const answer = { thread: ThreadId, toolCallId: ToolCallId }
+
+export const roomMessages = {
+  OpenedRoom: { ...RoomSummary.fields, from: RoomOrigin },
+  RequestedRoomOn: { key },
+  RequestedRoomOff: { key },
+  ClosedRoomOff: {},
+  ConfirmedRoomOff: { key, sequence: Schema.Natural },
+  SettledRoomChange: { key, action: RoomAction, error: Schema.NullOr(RoomReason) },
+  EditedRoomDraft: { key, message: MessageDraft, caret: Caret, rejected: FileRejections },
+  MovedRoomCaret: { key, caret: Caret },
+  HighlightedRoomRow: { key, row: Schema.NullOr(Schema.String), trigger: Trigger.cases.Open },
+  ClosedRoomDrawer: { key, trigger: Trigger.cases.Open },
+  PickedRoomMention: {
+    key,
+    label: Schema.NonEmptyString,
+    target: ChipTarget.cases.Thread,
+    clicked: Schema.optionalKey(Schema.Literal(true)),
+  },
+  EnteredRoomDraft: { ...post, shown: Schema.NullOr(ShownRow) },
+  SubmittedRoomPost: post,
+  SavedRoomPost: post,
+  AcceptedRoomPost: { key, post: RoomPost },
+  RejectedRoomPost: { ...post, reason: RoomFailure },
+  CheckedRoomPost: { ...post, page: Schema.NullOr(RoomPage) },
+  EchoedRoomPost: post,
+  CaughtUpRoom: { key, total: Schema.NullOr(Schema.Natural) },
+  MissedRoomPost: post,
+  RetriedRoomPost: post,
+  ReopenedRoomPost: post,
+  DiscardedRoomPost: post,
+  ResentRoomPost: post,
+  SettledRoomResend: { ...post, error: Schema.NullOr(RoomFailure) },
+  SettledRoomDraftSave: { key, saved: Schema.Boolean },
+  RequestedOlderPosts: older,
+  LoadedOlderPosts: { ...older, posts: RoomPage.fields.posts, hasOlder: Schema.Boolean },
+  FailedOlderPosts: older,
+  OpenedRoomQuestion: RoomQuestion.fields,
+  ToggledRoomQuestion: RoomQuestion.fields,
+  ToggledRoomMembers: {},
+  ToggledRoomFinished: {},
+  ChangedRoomMenu: { menu: RoomPanel.fields.menu },
+  SubmittedRoomAnswer: { key, ...answer, inputId: InputId },
+  SettledRoomAnswer: { key, ...answer, accepted: Schema.Boolean },
+  LostRoomAnswer: answer,
+  LostRoomQuestion: RoomQuestion.fields,
+  CountedLostPosts: { rooms: RoomLoss.fields.rooms },
+  FailedLostPosts: {},
+  ConfirmedRoomLoss: {},
+  ClosedRoomLoss: {},
+  RefusedRoomLoss: {},
+}

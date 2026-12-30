@@ -24,6 +24,7 @@ import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { pullRequestWatch } from './PullRequestWatch.ts'
+import { roomWatch } from './RoomWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
@@ -260,12 +261,13 @@ export const workspaceCall = <Request, A, E extends { readonly _tag: string }, R
 const unknownRequest = (defect: unknown) =>
   typeof defect === 'string' && defect.startsWith('Unknown request tag: ')
 
-export const requireServerSupport = <A, E extends { readonly _tag: string }, R>(
+export const requireServerSupport = <A, E extends { readonly _tag: string }, R, F = never>(
   request: Effect.Effect<A, E, R>,
   outdated: (defect: unknown) => boolean = () => false,
+  preserve?: (error: E) => F | undefined,
 ) =>
   request.pipe(
-    Effect.mapError(workspaceFailure),
+    Effect.mapError((error) => preserve?.(error) ?? workspaceFailure(error)),
     Effect.catchDefect((defect) => {
       const reason = unknownRequest(defect) || outdated(defect) ? 'ServerOutdated' : 'Unavailable'
 
@@ -431,6 +433,7 @@ export const workspaceWatches = (
     }),
     conversationWatches(open),
     pullRequestWatch(open, watchRetry, unknownRequest),
+    roomWatch(open, watchRetry, unknownRequest),
     Layer.succeed(TerminalWatch, {
       list: (id) =>
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(

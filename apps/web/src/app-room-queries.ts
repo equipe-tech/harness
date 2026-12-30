@@ -1,0 +1,62 @@
+import { Order } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import type { Query } from 'effect/ui'
+
+import type { AppScope } from './app-sheet.ts'
+import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
+import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
+import { WatchRoom } from './queries/WatchRoom.ts'
+import { roomMembers } from './workspace/room-members.ts'
+import { onScreenRoom, openRoomQuestion } from './workspace/room-panel.ts'
+
+const visible = ({ model, queries: { workspace } }: AppScope) =>
+  AsyncResult.isSuccess(workspace) && workspace.value.rooms !== undefined
+    ? (onScreenRoom(model) ?? undefined)
+    : undefined
+
+const previews = (scope: AppScope) => {
+  const room = visible(scope)
+  const { workspace } = scope.queries
+
+  if (!room || !AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  const keys = roomMembers(workspace.value.threads, room, scope.model.archives)
+    .flatMap(({ id, status, alert }) =>
+      status === 'Waiting' && alert?.kind === 'Waiting'
+        ? [{ id, kind: alert.kind, sequence: alert.sequence }]
+        : [],
+    )
+    .sort((left, right) => Order.String(left.id, right.id))
+
+  return keys.length > 0 ? { keys } : undefined
+}
+
+const memberQuestion = (scope: AppScope) => {
+  const { question } = scope.model.rooms
+  const { workspace } = scope.queries
+
+  if (typeof question === 'string' || !visible(scope) || !AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  const member = workspace.value.threads.find(({ id }) => id === question.thread)
+
+  return member && openRoomQuestion(scope.model, member) ? question : undefined
+}
+
+const live = {
+  dropPrevious: true,
+  restore: false,
+} satisfies { dropPrevious: true; restore: false }
+
+export const roomQueries = {
+  room: { query: WatchRoom, ...live, args: visible },
+  roomPreviews: { query: GetInboxPreviews, ...live, args: previews },
+  memberQuestion: { query: GetMemberQuestion, ...live, args: memberQuestion },
+}
+
+export type RoomQueries = AppScope['queries'] & {
+  readonly [K in keyof typeof roomQueries]: Query.Result<(typeof roomQueries)[K]['query']>
+}

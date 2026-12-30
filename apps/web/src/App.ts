@@ -54,6 +54,8 @@ import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
 import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
+import { roomUpdates } from './app-room-updates.ts'
+import { roomDock, roomOffDialog } from './app-room-view.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
   openedSettings,
@@ -81,12 +83,14 @@ import { RenameProject } from './projects/project-commands.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
+import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { SearchFiles } from './queries/SearchFiles.ts'
+import { WatchRoom } from './queries/WatchRoom.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { addedImages, failedImage, removedImage } from './workspace/attachment-draft.ts'
@@ -95,6 +99,7 @@ import { CancelThreadRun, SendThreadInput } from './workspace/components/Compose
 import { FollowedPullRequests } from './workspace/components/FollowedPullRequests.ts'
 import { groupDialog } from './workspace/components/GroupDialog.ts'
 import { CreateThread } from './workspace/components/NewChat.ts'
+import { roomLossDialog } from './workspace/components/RoomLossDialog.ts'
 import {
   ArchiveThread,
   UnarchiveThread,
@@ -109,8 +114,10 @@ import { UploadImage } from './workspace/components/UploadImage.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { roomCommandLayer } from './workspace/room-commands.ts'
 import { idleStop } from './workspace/run-stop-state.ts'
 import { restoredDrafts, SaveDraft, SaveNewChatDraft } from './workspace/saved-drafts.ts'
+import { restoredRoomDrafts, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 import { TerminalInput } from './workspace/services/TerminalInput.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -138,6 +145,7 @@ export const AppNoDeps = AppDef.make({
       restoredDrafts($.props.initialDrafts ?? []),
       $.props.initialNewChatDraft,
       $.props.initialGroupDrafts,
+      restoredRoomDrafts($.props.initialRoomDrafts ?? []),
     ),
     ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
@@ -218,6 +226,7 @@ export const AppNoDeps = AppDef.make({
     ...enteredDraftUpdates,
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
+    ...roomUpdates,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
@@ -345,20 +354,22 @@ export const AppNoDeps = AppDef.make({
 
     const sources = { files: h.queries.files, skills: h.queries.skills }
 
-    const dock = workerDock(
-      h,
-      titled,
-      thread,
-      h.queries.worker,
-      h.queries.sideChat,
-      state,
-      {
-        detail: h.queries.pullRequestDetail,
-        checkoutFiles: h.queries.checkoutFiles,
-        diffFiles: h.queries.diffFiles,
-      },
-      sources,
-    )
+    const dock =
+      roomDock(h, state, h.queries) ??
+      workerDock(
+        h,
+        titled,
+        thread,
+        h.queries.worker,
+        h.queries.sideChat,
+        state,
+        {
+          detail: h.queries.pullRequestDetail,
+          checkoutFiles: h.queries.checkoutFiles,
+          diffFiles: h.queries.diffFiles,
+        },
+        sources,
+      )
 
     const maximized = dock !== undefined && model.workerPanel.maximized
 
@@ -395,6 +406,8 @@ export const AppNoDeps = AppDef.make({
         }),
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
+        roomOffDialog(h, state, h.queries),
+        roomLossDialog(h, state),
         appProjectDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&
@@ -427,6 +440,8 @@ export const App = AppNoDeps.pipe(
       CloseTerminal.layer,
       RestartTerminal.layer,
       GetInboxPreviews.layer,
+      GetMemberQuestion.layer,
+      WatchRoom.layer,
       GetNewChat.layer,
       ListProjects.layer,
       GetPullRequestDetail.layer,
@@ -447,6 +462,8 @@ export const App = AppNoDeps.pipe(
       DeleteThread.layer,
       RenameProject.layer,
       SaveDraft.layer,
+      SaveRoomDraft.layer,
+      roomCommandLayer,
       SaveShellLayout.layer,
       SaveNewChatDraft.layer,
       ...threadOrganizationLayers,

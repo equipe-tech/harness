@@ -1,0 +1,56 @@
+import type { ThreadId } from '@harness/contracts/ids'
+import { RoomError } from '@harness/contracts/room'
+import type { RoomFailure } from '@harness/contracts/room'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+
+export const RoomReason = Schema.Union([RoomError.fields.reason, WorkspaceError.fields.reason])
+
+type Reason = typeof RoomReason.Type
+
+const unconfirmed = 'Could not confirm the post. Retry checks the same one.'
+
+const shared: Partial<Record<Reason, string>> = {
+  CollaborationOff: '"Let agents work with other threads" is off, so nobody can post here.',
+  ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
+}
+
+const change: Partial<Record<Reason, string>> = {
+  ...shared,
+  Split:
+    'Some threads of this group are in another project. Bring them into one project, then turn on the room.',
+  Changed: 'New posts arrived. Check them before you turn the room off.',
+  NotMember: 'This group no longer exists.',
+}
+
+const post: Partial<Record<Reason, string>> = {
+  ...shared,
+  TooLong: 'Shorten the post to 2,000 characters.',
+  TooManyMentions: 'Mention up to 8 members.',
+  Unavailable: unconfirmed,
+  Busy: unconfirmed,
+}
+
+export const roomChangeFailureText = (reason: Reason) =>
+  reason === 'Off' ? undefined : (change[reason] ?? 'Could not change the room. Try again.')
+
+export const roomPostFailureText = (
+  failure: RoomFailure | null,
+  title: (id: ThreadId) => string,
+) => {
+  if (failure === null) {
+    return 'This post may not have been sent.'
+  }
+
+  if (failure._tag === 'RoomError' && failure.reason === 'NotMember' && failure.threads?.length) {
+    const names = failure.threads.map(title)
+
+    return names.length === 1
+      ? `${names[0]} left the group. Remove the mention to post.`
+      : `${names.join(', ')} left the group. Remove their mentions to post.`
+  }
+
+  return failure.reason === 'Off'
+    ? undefined
+    : (post[failure.reason] ?? 'This post could not be accepted.')
+}
