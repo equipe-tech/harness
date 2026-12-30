@@ -74,7 +74,9 @@ const makeRooms = Effect.fnUntraced(function* (database: string, authority: Thre
       ? turnOnRoom(writer, target)
       : turnOffRoom(writer, target, action.sequence)
     ).pipe(
-      Effect.flatMap(({ changed }) => (changed ? refresh : Effect.void)),
+      Effect.flatMap(({ changed }) =>
+        changed || action._tag === 'TurnOn' ? refresh : Effect.void,
+      ),
       Effect.uninterruptible,
       Effect.mapError(translate),
     )

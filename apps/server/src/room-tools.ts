@@ -114,7 +114,15 @@ export const makeRoomTools = (
     if (name === 'room') {
       const input = yield* lookup(args).pipe(Effect.mapError(unavailable))
 
-      return yield* reader.withTransaction(read(threadId, input)).pipe(Effect.mapError(unavailable))
+      return yield* reader
+        .withTransaction(read(threadId, input))
+        .pipe(
+          Effect.mapError(({ _tag }) =>
+            _tag === 'RoomError' || _tag === 'RoomPostRefused'
+              ? unavailable()
+              : new ToolFailure({ message: 'Could not read the room. Try again.' }),
+          ),
+        )
     }
 
     if (name !== 'post_room') {

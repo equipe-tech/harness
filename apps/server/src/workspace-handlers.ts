@@ -131,11 +131,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           }
         }
 
+        const restoreThreadProject = (id: ThreadId) =>
+          folders.restoreThreadProject(id).pipe(Effect.ensuring(rooms.refresh))
+
         const createThread = (request: CreateThread) =>
-          creation.create(request).pipe(
-            Effect.tap((id) => folders.restoreThreadProject(id)),
-            Effect.tap(changed),
-          )
+          creation.create(request).pipe(Effect.tap(restoreThreadProject), Effect.tap(changed))
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
@@ -240,7 +240,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
               )
 
               if (started) {
-                yield* folders.restoreThreadProject(request.id)
+                yield* restoreThreadProject(request.id)
 
                 yield* changed(request.id)
               }
@@ -427,10 +427,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GrantGitHubAccess: ({ login }) => github.grant(login),
           UpdateGitHubCli: () => Stream.fromEffect(gitHubCli.update),
           CloneRepository: live
-            ? repositories.clone
+            ? (request) => repositories.clone(request).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           CreateProject: live
-            ? projects.create
+            ? (request) => projects.create(request).pipe(Stream.ensuring(rooms.refresh))
             : () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
         }
       }),

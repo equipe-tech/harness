@@ -8,6 +8,7 @@ import type { Mention } from '@harness/contracts/mention'
 import { RoomPostId } from '@harness/contracts/room'
 import type { RoomId } from '@harness/contracts/room'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Clock, Context, Deferred, Effect, Layer, Queue } from 'effect'
 import type { Scope } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
@@ -100,7 +101,7 @@ export const placeStartingThread = Effect.fnUntraced(function* (
   const selection = { model: 'stub', thinking: 'low', speed: 'standard' }
   const text = 'First task'
 
-  const { id } = yield* catalog.starts
+  const reserve = catalog.starts
     .reserve({
       ...selection,
       project,
@@ -112,6 +113,8 @@ export const placeStartingThread = Effect.fnUntraced(function* (
     })
     .pipe(Effect.filterOrFail((entry) => entry._tag === 'Start'))
 
+  const { id } = yield* reserve
+
   yield* catalog.create({
     ...selection,
     startId: id,
@@ -121,7 +124,7 @@ export const placeStartingThread = Effect.fnUntraced(function* (
     systemPrompt: 'Fixture',
   })
 
-  return { id, inputId, text }
+  return { first: { id, inputId, text }, retry: reserve }
 })
 
 export const released = Effect.fnUntraced(function* ({ execution }: Server, thread: ThreadId) {
@@ -169,6 +172,20 @@ export const openDelivery = Effect.fnUntraced(function* (
   return { ...delivery, settled, delayed: Queue.take(delayed), changed: Queue.take(changes) }
 })
 
+export const failedStartQueue = Effect.fnUntraced(function* (failure: WorkspaceError['reason']) {
+  const room = yield* deliveryRoom
+  const server = yield* room.server()
+  const { first } = yield* placeStartingThread(room, server)
+
+  yield* server.catalog.starts.settle(first.id, failure)
+
+  yield* room.save('First', { thread: first.id })
+
+  yield* room.save('Later', { thread: first.id })
+
+  return { room, id: first.id, delivery: yield* openDelivery(room, server) }
+})
+
 export const pauseEmptyRead = Effect.fnUntraced(function* (room: Room, server: Server) {
   const reading = yield* Deferred.make<void>()
   const finish = yield* Deferred.make<void>()
@@ -199,6 +216,39 @@ export const pauseEmptyRead = Effect.fnUntraced(function* (room: Room, server: S
   yield* Deferred.await(reading)
 
   return { ...delivery, finish: Deferred.succeed(finish, undefined) }
+})
+
+export const rejectedDeliveries = Effect.gen(function* () {
+  const room = yield* deliveryRoom
+  const { source, project, policy } = room
+
+  yield* room.save('Checkout', { both: true })
+
+  yield* room.save('Account')
+
+  yield* room.save('Refused')
+
+  yield* room.save('Recovered')
+
+  yield* policy.group({ action: 'remove', project, threads: [source] })
+
+  const failures: Array<WorkspaceError['reason']> = [
+    'WorktreeMissing',
+    'InvalidAccount',
+    'InvalidInput',
+    'InvalidInput',
+    'InvalidInput',
+  ]
+
+  const server = yield* room.server()
+
+  const delivery = yield* openDelivery(room, server, (...args) => {
+    const reason = failures.shift()
+
+    return reason ? Effect.fail(new WorkspaceError({ reason })) : server.execution.submit(...args)
+  })
+
+  return { room, delivery }
 })
 
 export const holdRoomSubmit = Effect.fnUntraced(function* (room: Room, server: Server) {

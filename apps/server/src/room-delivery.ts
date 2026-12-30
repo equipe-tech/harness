@@ -34,17 +34,18 @@ const failed = (reason: Extract<State, { state: 'Failed' }>['reason']): State =>
   reason,
 })
 
-const rejected = ({ reason }: WorkspaceError): State => {
-  if (reason === 'NotFound' || reason === 'Archived' || reason === 'WorkerThread') {
-    return left
-  }
-
+const failureState = (reason: WorkspaceError['reason']): State => {
   if (reason === 'InvalidSettings' || reason === 'InvalidAccount') {
     return failed('Settings')
   }
 
   return failed(Schema.is(CheckoutFailure)(reason) ? 'Checkout' : 'Unavailable')
 }
+
+const rejected = ({ reason }: WorkspaceError): State =>
+  reason === 'NotFound' || reason === 'Archived' || reason === 'WorkerThread'
+    ? left
+    : failureState(reason)
 
 const maxAge = Duration.toMillis('1 hour')
 const retryWindow = Duration.toMillis('10 minutes')
@@ -89,6 +90,12 @@ const beforeSubmission = Effect.fnUntraced(function* (
   if (!queued && projectPendingQuestion(yield* store.read(thread))) {
     return question
   }
+
+  const [start] = yield* reader<{ readonly failure: WorkspaceError['reason'] }>`
+    SELECT failure FROM thread_starts WHERE id = ${thread} AND failure IS NOT NULL
+  `
+
+  return start ? failureState(start.failure) : undefined
 })
 
 const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {

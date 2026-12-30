@@ -157,7 +157,13 @@ const stop = async (child: Child) => {
     child.kill('SIGCONT')
   }
 
-  await child.exited
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 10_000)
+
+  try {
+    await child.exited
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 const launch = async (

@@ -3,17 +3,20 @@ import { expect, test } from 'bun:test'
 import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
+import type { RoomDelivery } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import {
   deliveryRoom,
+  failedStartQueue,
   holdRoomSubmit,
   openDelivery,
   pauseEmptyRead,
   placeStartingThread,
   queued,
+  rejectedDeliveries,
   released,
   timed,
 } from './room-delivery.fixture.ts'
@@ -320,15 +323,41 @@ test('old posts do not start work but an already queued message enters the next 
     }),
   ))
 
-test('a placed start takes its own first task before the room message', () =>
+test.each([
+  { failure: 'WorktreeMissing', reason: 'Checkout' },
+  { failure: 'InvalidSettings', reason: 'Settings' },
+  { failure: 'InvalidAccount', reason: 'Settings' },
+  { failure: 'NotFound', reason: 'Unavailable' },
+] satisfies Array<{ failure: WorkspaceError['reason']; reason: RoomDelivery['reason'] }>)(
+  'a placed start with $failure fails both queued posts without waiting',
+  ({ failure, reason }) =>
+    timed(
+      Effect.gen(function* () {
+        const { room, id, delivery } = yield* failedStartQueue(failure)
+        const expected: RoomDelivery = { thread: id, state: 'Failed', reason }
+
+        yield* Effect.raceFirst(delivery.delayed, delivery.changed)
+
+        expect(yield* room.state('First', id)).toEqual(expected)
+        expect(yield* delivery.settled('Later', id)).toEqual(expected)
+        expect(yield* room.store.read(id)).toEqual([])
+      }),
+    ),
+)
+
+test('a retried placed start takes its own first task before the room message', () =>
   timed(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
       const { store } = room
       const server = yield* room.server()
       const delivery = yield* openDelivery(room, server)
-      const first = yield* placeStartingThread(room, server)
+      const { first, retry } = yield* placeStartingThread(room, server)
       const { id } = first
+
+      yield* server.catalog.starts.settle(id, 'InvalidSettings')
+
+      yield* retry
 
       yield* delivery.deliver((yield* room.save('More', { thread: id })).recipients)
 
@@ -435,36 +464,8 @@ test('startup acknowledges but does not run an input queued before a Stop', () =
 test('delivery skips a member who left and distinguishes checkout, settings and repeated refusal', () =>
   timed(
     Effect.gen(function* () {
-      const room = yield* deliveryRoom
-      const { target, source, project, policy } = room
-
-      yield* room.save('Checkout', { both: true })
-
-      yield* room.save('Account')
-
-      yield* room.save('Refused')
-
-      yield* room.save('Recovered')
-
-      yield* policy.group({ action: 'remove', project, threads: [source] })
-
-      const failures: Array<WorkspaceError['reason']> = [
-        'WorktreeMissing',
-        'InvalidAccount',
-        'InvalidInput',
-        'InvalidInput',
-        'InvalidInput',
-      ]
-
-      const server = yield* room.server()
-
-      const delivery = yield* openDelivery(room, server, (...args) => {
-        const reason = failures.shift()
-
-        return reason
-          ? Effect.fail(new WorkspaceError({ reason }))
-          : server.execution.submit(...args)
-      })
+      const { room, delivery } = yield* rejectedDeliveries
+      const { target, source } = room
 
       expect(yield* delivery.settled('Checkout', source)).toEqual({ thread: source, state: 'Left' })
 

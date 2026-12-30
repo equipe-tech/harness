@@ -19,7 +19,7 @@ const broadcast = ({ project, group }: RoomSummary, text: string) => ({
 
 const nextRead = TestClock.adjust('100 millis')
 
-test('removing the project hides the saved log until the same project returns', () =>
+test('turning on an existing room restores the hidden log when a removed project returns', () =>
   timed(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
@@ -46,7 +46,7 @@ test('removing the project hides the saved log until the same project returns', 
 
       yield* catalog.addProject(project)
 
-      yield* rooms.refresh
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOn' } })
 
       yield* nextRead
 

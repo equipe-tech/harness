@@ -1,14 +1,24 @@
+import { BunServices } from '@effect/platform-bun'
 import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
 import type { PostToRoom } from '@harness/contracts/room'
+import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
+import { access, workspaceClient } from './attachments.fixture.ts'
+import { localProjectFolders } from './project-folders.ts'
 import { deliveryRoom, holdRoomSubmit } from './room-delivery.fixture.ts'
+import { Rooms } from './rooms.ts'
 import { reply, startedInput } from './scenario.test-utils.ts'
+import { serveWorkspace } from './server.ts'
+import { ThreadArchive } from './thread-archive.ts'
+import { ThreadCreation } from './thread-creation.ts'
+import { ThreadExecution } from './thread-execution.ts'
 import { requestServer, scripted } from './thread-requests.fixture.ts'
+import { localWorkspace } from './workspace.ts'
 
 type Room = Effect.Success<typeof deliveryRoom>
 
@@ -34,6 +44,27 @@ export const liveRooms = (
   provider = scripted(reply('Done.')),
   beforeSignal?: (id: ThreadId) => Effect.Effect<void>,
 ) => requestServer(database, directory, provider, undefined, undefined, { beforeSignal })
+
+export const roomClient = Effect.fnUntraced(function* (
+  { database, directory }: Room,
+  { rooms, execution, creation, catalog, authority }: Effect.Success<ReturnType<typeof liveRooms>>,
+  archive: Layer.Layer<ThreadArchive> = ThreadArchive.readOnly,
+) {
+  const { url } = yield* serveWorkspace({
+    port: 0,
+    token: access,
+    workspace: localWorkspace(database, authority),
+    folders: localProjectFolders([], undefined, directory).pipe(
+      Layer.provide([Layer.succeed(ThreadCatalog, catalog), BunServices.layer]),
+    ),
+    execution: Layer.succeed(ThreadExecution, execution),
+    creation: Layer.succeed(ThreadCreation, creation),
+    rooms: Layer.succeed(Rooms, rooms),
+    archive,
+  })
+
+  return yield* workspaceClient(url)
+})
 
 export const task = (id: ThreadId, text = 'Work') => ({ id, text, inputId: InputId.make(text) })
 

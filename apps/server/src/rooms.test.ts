@@ -14,20 +14,17 @@ import {
   signal,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { access, workspaceClient } from './attachments.fixture.ts'
+import { workspaceClient } from './attachments.fixture.ts'
 import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { deliveryRoom, placeStartingThread, released, timed } from './room-delivery.fixture.ts'
 import { roomHandlers } from './room-handlers.ts'
-import { addressed, holdPost, liveRooms, task } from './rooms.fixture.ts'
+import { addressed, holdPost, liveRooms, roomClient, task } from './rooms.fixture.ts'
 import { Rooms } from './rooms.ts'
 import { pollUntil, reply, run, startedInput, tagged } from './scenario.test-utils.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadArchive } from './thread-archive.ts'
-import { ThreadCreation } from './thread-creation.ts'
-import { ThreadExecution } from './thread-execution.ts'
 import { names, scripted } from './thread-requests.fixture.ts'
 import { makeWorkspaceFeed } from './workspace-watch.ts'
-import { localWorkspace } from './workspace.ts'
 
 const identity = (threadId: ThreadId, id = 'post') => ({
   threadId,
@@ -36,6 +33,11 @@ const identity = (threadId: ThreadId, id = 'post') => ({
 })
 
 const result = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json))
+
+const noRoom = {
+  _tag: 'ToolFailure',
+  message: 'This thread is in no group with a room that it can use now.',
+}
 
 test('a slow gate cannot hold up a broadcast or the signal to another receiver', () =>
   timed(
@@ -110,10 +112,7 @@ test('turning collaboration off refuses both posts and agent reads but preserves
 
       expect(
         yield* Effect.flip(coordination.execute(author, 'room', { action: 'read' })),
-      ).toMatchObject({
-        _tag: 'ToolFailure',
-        message: 'This thread is in no group with a room that it can use now.',
-      })
+      ).toMatchObject(noRoom)
 
       expect(yield* Effect.flip(rooms.post(addressed(room, 'Post')))).toMatchObject({
         _tag: 'RoomError',
@@ -157,7 +156,7 @@ test('a placed start has both tools and a member can look up addressed posts wit
       const provider = scripted(reply('Ready.'))
       const server = yield* liveRooms(room, provider)
       const { execution, coordination, rooms, catalog } = server
-      const first = yield* placeStartingThread(room, server)
+      const { first } = yield* placeStartingThread(room, server)
 
       yield* execution.submit(first)
 
@@ -227,8 +226,8 @@ test('a placed start has both tools and a member can look up addressed posts wit
       yield* room.policy.group({ action: 'remove', project, threads: [target] })
 
       expect(yield* coordination.allowed(target, call.runId)).toBe('Requests')
-      expect(yield* Effect.flip(read)).toMatchObject({ _tag: 'ToolFailure' })
-      expect(yield* Effect.flip(members)).toMatchObject({ _tag: 'ToolFailure' })
+      expect(yield* Effect.flip(read)).toMatchObject(noRoom)
+      expect(yield* Effect.flip(members)).toMatchObject(noRoom)
 
       expect(
         yield* Effect.flip(coordination.execute(call, 'post_room', { text: 'Left' })),
@@ -423,34 +422,58 @@ test('a disconnected poster leaves a committed message with its recipient and a 
     }),
   ))
 
+test('resuming a queued reply reopens the room feed of a removed project', () =>
+  run(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const server = yield* liveRooms(room)
+      const client = yield* roomClient(room, server)
+      const pull = yield* Stream.toPull(server.rooms.watch(room))
+      const { id, ...input } = task(room.target)
+
+      yield* room.store.append(id, {
+        _tag: 'InputQueued',
+        ...input,
+        delivery: 'Interrupt',
+        attachments: [],
+        mentions: [],
+      })
+
+      expect(yield* pull).toMatchObject([{ _tag: 'Opened' }])
+
+      yield* client.RemoveProject({ path: room.project })
+
+      expect(yield* pull).toEqual([{ _tag: 'Off' }])
+
+      yield* client.SubmitThreadInput({ id, ...input })
+
+      expect(yield* pull).toMatchObject([{ _tag: 'Opened' }])
+    }),
+  ))
+
 test('an interrupted last archive removes the room from the workspace and a reply brings it back', () =>
   run(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
-      const { database, project, group, target } = room
-      const { rooms, execution, creation, catalog, authority } = yield* liveRooms(room)
+      const { project, group, target } = room
+      const server = yield* liveRooms(room)
+      const { rooms, execution, catalog } = server
 
       yield* catalog.archives.archive(room.source, 1)
 
       const reopen = (id: typeof target) => catalog.archives.unarchive(id).pipe(Effect.orDie)
 
-      const { url } = yield* serveWorkspace({
-        port: 0,
-        token: access,
-        workspace: localWorkspace(database, authority),
-        folders: previewProjectFolders,
-        execution: Layer.succeed(ThreadExecution, execution),
-        creation: Layer.succeed(ThreadCreation, creation),
-        rooms: Layer.succeed(Rooms, rooms),
-        archive: Layer.succeed(ThreadArchive, {
+      const client = yield* roomClient(
+        room,
+        server,
+        Layer.succeed(ThreadArchive, {
           archive: (id) =>
             catalog.archives.archive(id, 2).pipe(Effect.orDie, Effect.andThen(Effect.interrupt)),
           unarchive: reopen,
           reopen,
         }),
-      })
+      )
 
-      const client = yield* workspaceClient(url)
       const snapshot = { threads: [], preview: false }
 
       const feed = yield* makeWorkspaceFeed(

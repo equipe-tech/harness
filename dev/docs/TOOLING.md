@@ -90,6 +90,8 @@ On macOS, run `bun dev/scripts/qa-server.ts` and open the pairing link it prints
 The server uses a temporary project, database and home. The group starts with four active members.
 Use `--members 8` to change that count. Press `r` and Enter to restart with the same data and port.
 Ctrl+C stops the server and removes its files. Do not use your regular CLI to access this server.
+If the QA script receives `SIGKILL` or its server crashes, commands and terminals the server
+started can keep running because they have their own process groups.
 
 The Claude stub echoes ordinary messages. To run real tools in the sandbox, send a message like this:
 
