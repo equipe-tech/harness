@@ -1,5 +1,6 @@
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Effect, Layer } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
 
@@ -30,4 +31,4 @@ BrowserHost.mount(
     live: true,
   },
   document.body,
-).pipe(Layer.launch, Effect.runFork)
+).pipe(Layer.provide(FetchHttpClient.layer), Layer.launch, Effect.runFork)
