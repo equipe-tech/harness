@@ -1,12 +1,17 @@
 import type { InputAttachment } from '@harness/contracts/input-attachment'
 import type { Mention } from '@harness/contracts/mention'
-import type { CellDelivery, SummaryExcerpt, ThreadOrigin } from '@harness/contracts/thread-event'
+import { quotedText } from '@harness/contracts/quoted-text'
+import type {
+  CellDelivery,
+  SummaryExcerpt,
+  ThreadEvent,
+  ThreadOrigin,
+} from '@harness/contracts/thread-event'
 import type { ToolOutcome } from '@harness/contracts/turn-item'
 import { Match } from 'effect'
 import type { Schema } from 'effect'
 
 import { appendNotes, mentionNotes } from './mention-notes.ts'
-import { continuationNote } from './run-notes.ts'
 import type { PendingInput } from './thread-projections.ts'
 
 const omission = '\n[excerpt omitted]\n'
@@ -77,17 +82,12 @@ export const jsonText = (value: Schema.Json) =>
 export const agentInputLabel = ({ kind, thread, request }: ThreadOrigin) =>
   `Agent ${kind.toLowerCase()} from thread ${JSON.stringify(thread)} (request ${JSON.stringify(request)}), not user input`
 
-export const inputExcerpt = (input: PendingInput, limit: number): SummaryExcerpt => {
-  const { sequence: source, origin } = input
+type ReadPost = Extract<ThreadEvent, { _tag: 'RoomPostsRead' }>['posts'][number]
 
-  if (origin) {
-    return { category: 'RunNote', source, origin, text: input.text }
-  }
+export const roomPostLabel = ({ sequence, author }: ReadPost) =>
+  `#${sequence} from ${author === null ? 'the user' : `thread ${quotedText(author)}`}`
 
-  return input.continuation
-    ? { category: 'RunNote', source, text: continuationNote(input).slice(0, limit) }
-    : { category: 'Request', source, text: inputText(input, limit) }
-}
+export const roomPostLine = (post: ReadPost) => `${roomPostLabel(post)}: ${quotedText(post.text)}`
 
 export const cellImageNames = (delivery: CellDelivery | undefined) =>
   delivery?.images?.map(({ name }) => `Image: ${JSON.stringify(name)}`) ?? []

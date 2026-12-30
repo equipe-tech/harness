@@ -8,7 +8,11 @@ import { submittedInput } from './thread-projections.ts'
 
 const settlementWindow = 256
 
-const notices = new Set<ThreadEvent['_tag']>(['ThreadNoticeQueued', 'ThreadNoticeRead'])
+const notices = new Set<ThreadEvent['_tag']>([
+  'ThreadNoticeQueued',
+  'ThreadNoticeRead',
+  'RoomPostsRead',
+])
 
 export const besideNotices = (sql: SqlClient.SqlClient) =>
   sql`COALESCE(json_extract(payload, '$._tag'), '') NOT IN ${sql.in(Array.from(notices))}`

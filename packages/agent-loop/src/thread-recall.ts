@@ -2,7 +2,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Result } from 'effect'
 
 import { clipExcerpt } from './event-text.ts'
-import { noticePart, noticeSnippet, noticeUnits } from './notice-text.ts'
+import { recordPart, recordSnippet, recordUnits } from './quoted-record.ts'
 import { rangeText, recallSources, withText } from './recall-records.ts'
 import type { RecallableEvent } from './recall-records.ts'
 import { ToolFailure } from './tool-registry.ts'
@@ -50,10 +50,10 @@ const searchPatterns = (query: string) => {
   return Array.from(terms, (term) => new RegExp(term.replaceAll('.', String.raw`\.`), 'iu'))
 }
 
-const charactersOf = ({ text, notice }: RecallableEvent) => (notice ? noticeUnits(notice) : text)
+const charactersOf = ({ text, quoted }: RecallableEvent) => (quoted ? recordUnits(quoted) : text)
 
-const partOf = ({ notice }: RecallableEvent, start: number, characters: ReadonlyArray<string>) =>
-  notice ? noticePart(notice, start, start + characters.length) : characters.join('')
+const partOf = ({ quoted }: RecallableEvent, start: number, characters: ReadonlyArray<string>) =>
+  quoted ? recordPart(quoted, start, start + characters.length) : characters.join('')
 
 const fitting = (characters: ReadonlyArray<string>, room: number, first: boolean) => {
   let used = 0
@@ -107,7 +107,7 @@ const rangePage = (entries: Iterable<RecallableEvent>, range: RecallRange) => {
       return more(event.sequence, 0)
     }
 
-    const { notice: _notice, ...shown } = event
+    const { quoted: _quoted, ...shown } = event
 
     parts.push({ ...shown, text: partOf(event, start, slice.slice(0, count)) })
 
@@ -250,8 +250,8 @@ export const searchEvents = (stored: ReadonlyArray<ThreadEvent>, query: string, 
       return []
     }
 
-    const snippet = event.notice
-      ? noticeSnippet(event.notice, start, snippetLimit)
+    const snippet = event.quoted
+      ? recordSnippet(event.quoted, start, snippetLimit)
       : clipExcerpt(event.text.slice(start, start + snippetWindow), snippetLimit)
 
     return [`[${event.sequence}] ${event.label}\n${snippet}`]

@@ -1,9 +1,13 @@
-import { agentInputLabel } from '@harness/agent-loop/event-text'
+import { agentInputLabel, roomPostLine } from '@harness/agent-loop/event-text'
 import { quotedText } from '@harness/contracts/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-import { threadNoticesHeader, threadRequestsHeader } from '@harness/contracts/workspace-rpc'
+import {
+  roomPostsHeader,
+  threadNoticesHeader,
+  threadRequestsHeader,
+} from '@harness/contracts/workspace-rpc'
 import type {
   ThreadDetail,
   ThreadFrame,
@@ -35,6 +39,31 @@ const withoutNotice = (entry: TimelineEntry): TimelineEntry => {
     role: 'Assistant',
     text: `Notice from thread ${JSON.stringify(source)}, not user input${queued ? ', queued' : ''}:\n\n\`\`\`text\n${quotedText(text)}\n\`\`\``,
     sentAt,
+  }
+}
+
+const withoutRoomPosts = (entry: TimelineEntry): TimelineEntry => {
+  if (entry._tag !== 'RoomPosts') {
+    return entry
+  }
+
+  const { sequence, posts, older } = entry
+  const count = posts.length === 1 ? '1 post' : `${posts.length} posts`
+  const skipped = older === 1 ? '1 older post is' : `${older} older posts are`
+
+  return {
+    _tag: 'Message',
+    sequence,
+    role: 'Assistant',
+    text: [
+      `Read ${count} in the room`,
+      ...(older > 0 ? [`${skipped} not shown here.`] : []),
+      '',
+      '```text',
+      ...posts.map(roomPostLine),
+      '```',
+    ].join('\n'),
+    sentAt: posts.at(-1)?.postedAt ?? null,
   }
 }
 
@@ -120,6 +149,8 @@ const beforeRequests = translation(
 
 const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
 
+const beforeRoomPosts = translation(withoutRoomPosts, ({ _tag }) => _tag === 'RoomPostsRead')
+
 const beforeSideChats: Translation = {
   detail: (thread) => thread,
   frame: (frame) => frame,
@@ -136,6 +167,7 @@ const translations = [
   [threadNoticesHeader, beforeNotices],
   [threadRequestsHeader, beforeRequests],
   [sideChatsHeader, beforeSideChats],
+  [roomPostsHeader, beforeRoomPosts],
 ] as const
 
 export const olderClient = (

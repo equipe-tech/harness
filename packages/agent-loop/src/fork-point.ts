@@ -8,6 +8,7 @@ const closing = new Set<ThreadEvent['_tag']>([
   'InstructionsLoaded',
   'AttachmentsWithheld',
   'ThreadNoticeRead',
+  'RoomPostsRead',
   'RunPaused',
   'RunCancelled',
   'RunEnded',

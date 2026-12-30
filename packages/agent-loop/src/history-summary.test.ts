@@ -9,6 +9,7 @@ import {
   ThreadId,
   ToolCallId,
 } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 
 import { compileSummary } from './history-summary.ts'
@@ -126,6 +127,84 @@ test('a read notice survives compaction with its sender and rules, and a queued 
       '- [2] Notice from thread "lead"',
     ].join('\n'),
   )
+})
+
+test('a newer room post gives up space to a tool result and assistant text', () => {
+  const read: ThreadEventData = {
+    _tag: 'RoomPostsRead',
+    runId,
+    room: RoomId.make('group'),
+    through: 1,
+    older: 0,
+    posts: [{ sequence: 1, author: ThreadId.make('abc'), text: 'x'.repeat(300), postedAt: 0 }],
+  }
+
+  const source = sequenced([
+    {
+      _tag: 'ToolCallFinished',
+      runId,
+      toolCallId: check,
+      outcome: { _tag: 'Completed', content: 'OK' },
+    },
+    {
+      _tag: 'ItemCompleted',
+      runId,
+      responseId: ResponseId.make('response'),
+      item: { _tag: 'AssistantText', text: 'Checks passed.' },
+    },
+    read,
+  ])
+
+  const compile = (from: number) =>
+    compileSummary({ ...summarized, events: source, from, until: 4 })
+
+  expect(compile(3).summary).toContain('## Posts in the room of the group')
+  expect(compile(2).summary).toContain('- [2] Checks passed.')
+
+  const { summary } = compile(1)
+
+  expect(summary).toContain('- [1] tool: completed')
+  expect(summary).toContain('- [2] Checks passed.')
+  expect(summary).not.toContain('## Posts in the room of the group')
+  expect(summary).toEndWith('Recorded excerpts not shown: 1.')
+})
+
+test('room reads keep their own newest excerpts without spending the share of a hold notice', () => {
+  const source = ThreadId.make('lead')
+
+  const reads = Array.from({ length: 10 }, (_, index): ThreadEventData => ({
+    _tag: 'RoomPostsRead',
+    runId,
+    room: RoomId.make('group'),
+    through: index + 1,
+    older: 0,
+    posts: [{ sequence: index + 1, author: source, text: 'Progress.', postedAt: index }],
+  }))
+
+  const { summary, excerpts, dropped } = compileSummary({
+    ...summarized,
+    events: sequenced([
+      {
+        _tag: 'ThreadNoticeRead',
+        runId,
+        notice: NoticeId.make('hold'),
+        source,
+        text: 'Hold release.',
+        sentAt: null,
+      },
+      ...reads,
+    ]),
+    from: 1,
+    until: 12,
+  })
+
+  expect(excerpts.filter(({ room }) => room).map(({ source }) => source)).toEqual([
+    4, 5, 6, 7, 8, 9, 10, 11,
+  ])
+
+  expect(dropped).toBe(2)
+  expect(summary).toContain('Notice from thread "lead", sent: "Hold release."')
+  expect(summary).not.toContain('Progress.')
 })
 
 test('retains the handle when the cell ends while its yield is being delivered', () => {

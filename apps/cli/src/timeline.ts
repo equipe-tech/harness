@@ -1,3 +1,4 @@
+import { roomPostLine } from '@harness/agent-loop/event-text'
 import type { ResponseId, RunId } from '@harness/contracts/ids'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
 import type { ToolOutcome, TurnItem } from '@harness/contracts/turn-item'
@@ -69,7 +70,8 @@ const eventLine = (now: () => number) =>
       ThreadNoticeQueued: () => undefined,
       ThreadNoticeRead: ({ source, text }) =>
         `Notice from thread ${source.slice(0, 8)}: ${preview(text)}`,
-      RoomPostsRead: () => undefined,
+      RoomPostsRead: ({ posts }) =>
+        posts.map((post) => terminalInline(`Room post ${roomPostLine(post)}`)),
       ThreadRequestProgress: () => undefined,
       ThreadNotificationSkipped: () => undefined,
       ThreadRequestClosed: () => undefined,
@@ -197,8 +199,10 @@ export const makeTimeline = (
 
     const line = describe(event)
 
-    if (line) {
+    if (typeof line === 'string') {
       writer.line(line)
+    } else {
+      line?.forEach(writer.line)
     }
   }
 
