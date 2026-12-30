@@ -1,31 +1,37 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   PendingQuestion,
   SubmitThreadInput,
   ThreadSummary,
-  WorkspaceError,
 } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Deferred, Effect, Layer, Schema, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { AsyncResult } from 'effect/reactivity'
+import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { Html } from 'effect/ui/html'
-import { Story } from 'effect/ui/testing'
+import { HtmlPlay } from 'effect/ui/html/testing'
+import { Story, TestHost } from 'effect/ui/testing'
 
 import { listedThread } from './app-queries.ts'
 import { roomQueries } from './app-room-queries.ts'
+import { roomSubscriptions } from './app-room-subscriptions.ts'
 import { chatView } from './app-sheet.ts'
 import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
+import { roomAnnouncements } from './workspace/components/RoomAnnouncements.ts'
 import { roomGlance, roomMemberList } from './workspace/components/RoomMembers.ts'
 import { RoomHeading } from './workspace/components/RoomPanel.ts'
 import { roomQuestions } from './workspace/components/RoomQuestions.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { roomCommandLayer } from './workspace/room-commands.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
+import { SaveRoomDraft } from './workspace/saved-room-drafts.ts'
+import { WatchedRoom } from './workspace/services/RoomWatch.ts'
 import { TimelinePositions } from './workspace/services/TimelinePositions.ts'
 import { WorkspaceClient, workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
@@ -73,11 +79,13 @@ const Props = Schema.Struct({
   workspace: Workspace,
   thread: ThreadDetail,
   details: Schema.Array(ThreadDetail),
+  manual: Schema.optionalKey(Schema.Boolean),
+  watched: Schema.optionalKey(WatchedRoom),
   reconnecting: Schema.optionalKey(Schema.Boolean),
 })
 
 const givenPanel = (
-  { workspace, thread, details, reconnecting }: typeof Props.Type,
+  { workspace, thread, details, reconnecting, watched }: typeof Props.Type,
   model: AppModel,
 ) => {
   const props = { selected: thread.id }
@@ -103,7 +111,7 @@ const givenPanel = (
     thread,
     ...(pending && { memberQuestion: pending }),
     ...(onScreenRoom(model) && {
-      room: {
+      room: watched ?? {
         _tag: 'Opened',
         ...page,
         firstPage: page,
@@ -131,16 +139,20 @@ const panel = Html.component({
 
     return $.set(next.model).run(...next.commands)
   },
+  subscriptions: ({ model, props }) =>
+    props.manual ? [] : roomSubscriptions(model, givenPanel(props, model).queries),
   view: (h, model) => {
     const { workspace, thread } = h.props
     const { queries } = givenPanel(h.props, model)
     const state = { ...model, selected: model.selected ?? thread.id }
 
+    const current = model.workerPanel.room ?? target
+
     const view = {
-      key: roomKey(target),
-      target,
+      key: roomKey(current),
+      target: current,
       workspace,
-      members: roomMembers(workspace.threads, target, state.archives),
+      members: roomMembers(workspace.threads, current, state.archives),
       state,
       queries,
     }
@@ -163,6 +175,7 @@ const panel = Html.component({
       onScreenRoom(state) &&
         h.aside.children(
           h.h2.ref(RoomHeading).attr('tabindex', '-1').children('Checkout'),
+          roomAnnouncements(h, view),
           roomGlance(h, view),
           roomQuestions(h, view),
           roomMemberList(h, view),
@@ -171,19 +184,27 @@ const panel = Html.component({
   },
 })
 
-const requests = workspaceRequests('SubmitThreadInput')
+const requests = workspaceRequests('SubmitThreadInput', 'ReadRoomPosts', 'PostToRoom')
 
-export const questionPanel = (
+const questionPanel = (
   submit: (
     request: SubmitThreadInput,
   ) => Effect.Effect<SubmitThreadInput['inputId'], WorkspaceError>,
+  unavailable: Effect.Effect<never, WorkspaceError>,
 ) =>
   panel.pipe(
+    Component.provide(Layer.merge(SaveRoomDraft.layer, roomCommandLayer)),
     Component.provide(WorkspaceClient.layer),
     Component.provide(
       Layer.mergeAll(
         workspaceHttp(requests).pipe(
-          Layer.provide(requests.toLayer({ SubmitThreadInput: submit })),
+          Layer.provide(
+            requests.toLayer({
+              SubmitThreadInput: submit,
+              ReadRoomPosts: () => unavailable,
+              PostToRoom: () => unavailable,
+            }),
+          ),
         ),
         workspaceWatches(
           workspaceProtocol(Stream.never, () => Stream.never),
@@ -216,3 +237,35 @@ export const roomProps = (
     thread,
   }
 }
+
+export const mountRoom = (
+  props: typeof Props.Type,
+  reason: 'Busy' | 'Unavailable' = 'Unavailable',
+) =>
+  Effect.gen(function* () {
+    const requests: Array<SubmitThreadInput> = []
+    const gate = yield* Deferred.make<void, WorkspaceError>()
+
+    const panel = questionPanel(
+      (request) => {
+        requests.push(request)
+
+        return Effect.as(Deferred.await(gate), request.inputId)
+      },
+      Effect.fail(new WorkspaceError({ reason })),
+    )
+
+    const play = yield* HtmlPlay.make(panel, props)
+
+    return { play, gate, requests }
+  })
+
+export const runRoom = <A, E>(
+  effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof mountRoom>>>,
+) =>
+  effect.pipe(
+    Effect.scoped,
+    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
+    Effect.timeout('30 seconds'),
+    Effect.runPromise,
+  )

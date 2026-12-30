@@ -59,6 +59,7 @@ export const roomMessages = {
   ResentRoomPost: post,
   SettledRoomResend: { ...post, error: Schema.NullOr(RoomFailure) },
   SettledRoomDraftSave: { key, saved: Schema.Boolean },
+  DroppedOlderPosts: { key },
   RequestedOlderPosts: older,
   LoadedOlderPosts: { ...older, posts: RoomPage.fields.posts, hasOlder: Schema.Boolean },
   FailedOlderPosts: older,

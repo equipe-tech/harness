@@ -367,6 +367,18 @@ _Avoid_: Grant, permission
 **Thread group**:
 A collection of independent threads in one project. Group membership does not change access to a thread or its lifecycle.
 
+**Room**:
+The shared log of one thread group, which the user turns on and off. Its members are the unarchived coordinators of the group.
+
+**Room post**:
+One text in a room, written by a member or the user. A post of a member is never input.
+
+**Addressed post**:
+A post that mentions members. Only they receive it, and every member can look it up.
+
+**Broadcast**:
+A post that mentions nobody. Every other member receives it.
+
 **Worker**:
 An agent that works on the tasks of one coordinator in its own thread. Its final message is the result of a task.
 _Avoid_: Subagent, child

@@ -18,12 +18,14 @@ import { closedTrigger } from './workspace/composer-trigger.ts'
 import { emptyMessage } from './workspace/message-draft.ts'
 import { quotedPassage } from './workspace/quoted-passage.ts'
 import { threadMention } from './workspace/reference-text.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import { hostsSideChats } from './workspace/side-chats.ts'
 import { asksBeside, sideQuestion } from './workspace/side-command.ts'
 import { editableSide, newSideStart } from './workspace/side-start.ts'
 import type { SideStart } from './workspace/side-start.ts'
 import { blankDraft, updateDraft } from './workspace/thread-draft.ts'
 import {
+  composerOwner,
   coversCoordinator,
   focusedSideChat,
   openedSideChat,
@@ -146,23 +148,36 @@ const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
     : $.evolve({ workerPanel: (panel) => openedSideChat(panel, { id, parent }) })
 })
 
+const switchToParent = ($: Update, id: ThreadId) => {
+  const { workerPanel, overlaidPanel } = $.model
+  const open = !coversCoordinator(workerPanel, overlaidPanel)
+
+  return $.evolve({ workerPanel: { ...parentOwned(workerPanel), open } }).run(
+    HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id })),
+  )
+}
+
 const switchedChat = AppDef.update('SwitchedChat', ($) => {
-  const { workerPanel: panel, overlaidPanel } = $.model
+  const { workerPanel: panel } = $.model
   const { sideChat } = panel
+
+  if (onScreenRoom($.model)) {
+    if (composerOwner(panel) !== 'Room') {
+      return $.evolve({ workerPanel: { ...panel, composer: 'Room', claimsFocus: true } })
+    }
+
+    const id = selectedId($.queries.workspace, $.model, $.props.selected)
+
+    return id === undefined ? $.model : switchToParent($, id)
+  }
 
   if (sideChat === null) {
     return $.model
   }
 
-  if (focusedSideChat(panel) === null) {
-    return $.evolve({ workerPanel: openedSideChat(panel, sideChat) })
-  }
-
-  const open = !coversCoordinator(panel, overlaidPanel)
-
-  return $.evolve({ workerPanel: { ...parentOwned(panel), open } }).run(
-    HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id: sideChat.parent })),
-  )
+  return focusedSideChat(panel) === null
+    ? $.evolve({ workerPanel: openedSideChat(panel, sideChat) })
+    : switchToParent($, sideChat.parent)
 })
 
 const focusedChat = AppDef.update('FocusedChat', ($, { composer }) => {

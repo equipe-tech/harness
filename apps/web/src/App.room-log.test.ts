@@ -1,13 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import { RoomPostId } from '@harness/contracts/room'
-import type { RoomPost } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
+import { post } from './room-post.fixture.ts'
 import { ReadRoomPosts } from './workspace/room-commands.ts'
 import { roomKey } from './workspace/room-panel.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
@@ -16,15 +15,6 @@ import { openedRoom } from './workspace/worker-panel.ts'
 const target = { project: '/checkout', group: 'billing' }
 const key = roomKey(target)
 const cursor = { key, before: 51 }
-
-const post = (sequence: number): RoomPost => ({
-  id: RoomPostId.make(String(sequence)),
-  sequence,
-  at: sequence,
-  author: { _tag: 'User' },
-  text: 'Ready',
-  mentions: [],
-})
 
 const stream = (sequence: number): WatchedRoom => {
   const firstPage = { posts: [post(sequence)], hasOlder: true, total: sequence }

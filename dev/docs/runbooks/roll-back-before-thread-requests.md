@@ -1,14 +1,16 @@
-# Roll back before thread requests
+# Roll back before thread requests, notices or room posts
 
-Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md) or [thread notices](../adr/0130-send-one-way-notices-between-threads.md) after a newer build used the thread database.
-The first event that the older build cannot read is a one-way boundary: the first request, or the first notice if the older build supports requests. The only supported rollback after it restores a backup taken before it.
+Return to a Harness build older than [thread requests](../adr/0107-coordinate-independent-threads-through-requests.md), [thread notices](../adr/0130-send-one-way-notices-between-threads.md) or [room posts](../adr/0135-share-a-room-between-the-threads-of-a-group.md) after a newer build used the thread database.
+The first event that the older build cannot read is a one-way boundary: the first request, the first notice or the first `RoomPostsRead` event, depending on what the older build supports. The only supported rollback after it restores a backup taken before it.
 The local user owns the database.
 
-A build that supports requests but not notices reads a database with requests. It cannot open a thread that holds `ThreadNoticeQueued` or `ThreadNoticeRead`.
+A build that supports notices but not rooms can use a database that has rooms until a thread records `RoomPostsRead`. After that it cannot open that thread. Turning off the room does not remove the event. The room triggers still run on writes by an older build.
 
-A build older than requests must not open a database that holds thread requests or notices:
+A build that supports requests but not notices reads a database with requests. It cannot open a thread that holds `ThreadNoticeQueued`, `ThreadNoticeRead` or `RoomPostsRead`.
 
-- It does not know `ThreadRequested`, `ThreadRequestProgress`, `ThreadNotificationSkipped` and `ThreadRequestClosed`. It cannot decode a sender history that holds one, so that thread does not open. The same applies to the two notice events.
+A build older than requests must not open a database that holds requests, notices or reads of room posts:
+
+- It does not know `ThreadRequested`, `ThreadRequestProgress`, `ThreadNotificationSkipped` and `ThreadRequestClosed`. It cannot decode a sender history that holds one, so that thread does not open. The same applies to the two notice events and `RoomPostsRead`.
 - It opens a recipient history but ignores the `origin` of `InputQueued`. It shows agent input as if the user typed it and can run queued agent input with user authority.
 
 ## Before you start
@@ -16,7 +18,7 @@ A build older than requests must not open a database that holds thread requests 
 - Authorization from the database owner to replace the thread database.
 - The `sqlite3` command and write access to the database directory.
 - The database path: `HARNESS_DATABASE`, or `~/.harness/threads.sqlite` by default.
-- Whether the older build supports thread requests. This decides which compatibility check to run.
+- Whether the older build supports thread requests and notices. This decides which compatibility check to run.
 - Enough free space for a copy of the database and its `threads.sqlite.attachments` directory.
 
 ## Steps
@@ -47,16 +49,22 @@ Do this before you start the newer build for the first time. Collaboration betwe
 
 Set `DATABASE` to the file to check, and run only the check of the build that you return to. The build can open the database if the check prints `0`.
 
+- The older build supports notices but not rooms:
+
+  ```sh
+  sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND json_extract(payload, '$._tag') = 'RoomPostsRead'"
+  ```
+
 - The older build supports requests but not notices:
 
   ```sh
-  sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND json_extract(payload, '$._tag') IN ('ThreadNoticeQueued', 'ThreadNoticeRead')"
+  sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND json_extract(payload, '$._tag') IN ('ThreadNoticeQueued', 'ThreadNoticeRead', 'RoomPostsRead')"
   ```
 
 - The older build supports neither:
 
   ```sh
-  sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND (json_extract(payload, '$._tag') IN ('ThreadRequested', 'ThreadRequestProgress', 'ThreadNotificationSkipped', 'ThreadRequestClosed', 'ThreadNoticeQueued', 'ThreadNoticeRead') OR json_extract(payload, '$.origin') IS NOT NULL)"
+  sqlite3 "$DATABASE" "SELECT COUNT(*) FROM thread_events WHERE json_valid(payload) AND (json_extract(payload, '$._tag') IN ('ThreadRequested', 'ThreadRequestProgress', 'ThreadNotificationSkipped', 'ThreadRequestClosed', 'ThreadNoticeQueued', 'ThreadNoticeRead', 'RoomPostsRead') OR json_extract(payload, '$.origin') IS NOT NULL)"
   ```
 
 ### Drain requests
@@ -102,3 +110,16 @@ Stop the older build, move its database aside, and restore the files from step 3
 | The older build lists a thread but cannot open it | The database holds events that the build does not know | Stop the older build at once and restore the backup |
 | A request stays open after collaboration is off | Its sender history cannot be read or its thread is busy | Check the server log for the sender, stop its run, and repeat the check |
 | Worktrees exist that no restored thread uses | Threads started after the backup created them | Review each with `git worktree list` and keep any uncommitted work |
+| The dialog keeps saying "This thread changed. Review it and confirm again." | An old client omits the room from the confirmation for the last thread of a group whose room has posts. The server returns `DeletionChanged` each time and deletes nothing | Reload the page or update the app, review the room loss and confirm again. To keep the room, archive the thread instead |
+| Ungrouping, moving or removing the last thread fails with `InvalidSettings` | The client cannot confirm loss of the room log | Reload the page or update the app and confirm again |
+| A room has no group | An older build ended the group without deleting the room | Leave it in place. Newer builds ignore it. For optional cleanup, follow the steps below |
+
+### Rooms without a group
+
+List the room ID, project, group ID and post count:
+
+```sh
+sqlite3 "$DATABASE" "SELECT r.id, r.project, r.group_id, (SELECT COUNT(*) FROM room_posts p WHERE p.room = r.id) FROM rooms r WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.coordinator IS NULL AND json_valid(t.thread_group) AND json_extract(t.thread_group, '$.id') = r.group_id)"
+```
+
+If the owner authorizes deleting a room and its posts, stop the server, make a fresh backup and repeat the query. If the room is still listed, replace `...` with its ID and run `DELETE FROM rooms WHERE id = '...';` in that database. The triggers delete its log. Repeat the query to verify the room is gone before restarting the server.

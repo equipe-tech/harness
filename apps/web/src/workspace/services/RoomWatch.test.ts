@@ -1,26 +1,17 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
-import type { RoomFrame, RoomPost } from '@harness/contracts/room'
+import type { RoomFrame } from '@harness/contracts/room'
 import { Array as Arr, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import { post } from '../../room-post.fixture.ts'
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
 import { RoomWatch } from './RoomWatch.ts'
 import type { WatchedRoom } from './RoomWatch.ts'
 import { workspaceWatches } from './WorkspaceClient.ts'
 
 const target = { project: '/work', group: 'release' }
-
-const post = (sequence: number): RoomPost => ({
-  id: RoomPostId.make(String(sequence)),
-  sequence,
-  at: sequence,
-  author: { _tag: 'User' },
-  text: 'Ready',
-  mentions: [],
-})
 
 const opened = (start: number, total: number): RoomFrame => ({
   _tag: 'Opened',

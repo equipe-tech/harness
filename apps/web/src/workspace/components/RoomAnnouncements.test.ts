@@ -1,0 +1,183 @@
+import { expect, test } from 'bun:test'
+
+import type { RoomPost } from '@harness/contracts/room'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Effect } from 'effect'
+import { TestClock } from 'effect/testing'
+import { HtmlLocator } from 'effect/ui/html/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
+
+import { asking, mountRoom, roomProps, runRoom, target } from '../../App.room-questions.fixture.ts'
+import { post } from '../../room-post.fixture.ts'
+import { openPage } from '../../room-posts.fixture.ts'
+import { roomKey } from '../room-panel.ts'
+import type { WatchedRoom } from '../services/RoomWatch.ts'
+
+const api = asking('API', 2)
+const idle: ThreadDetail = { ...api, status: 'Idle', alert: null }
+const parent = { ...asking('Parent', 0), status: idle.status, alert: null }
+const props = roomProps(parent, [idle, parent])
+const status = Locator.inside(HtmlLocator.role('complementary'), HtmlLocator.role('status'))
+
+const update = (watched: WatchedRoom) => ({ ...props, watched })
+
+const agent = (sequence: number): RoomPost => ({
+  ...post(sequence),
+  author: { _tag: 'Thread', thread: api.id },
+})
+
+const page = (...posts: Array<RoomPost>) =>
+  openPage({
+    posts,
+    hasOlder: true,
+    total: posts.at(-1)?.sequence ?? 0,
+  })
+
+const nextBatch = TestClock.adjust('3 seconds').pipe(Effect.andThen(TestHost.settle))
+
+test('announces a new question before the batch of new member posts, excluding replays, old rows and user posts', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const initial = page(agent(2))
+      const { play } = yield* mountRoom(update(initial))
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('')
+
+      const arrived = page(agent(2), post(3), agent(4))
+
+      play.root.setProps(update(arrived))
+
+      yield* TestHost.settle
+
+      play.root.setProps(update({ ...arrived, reconnecting: true }))
+
+      yield* TestHost.settle
+
+      const rejoined = page(agent(1), agent(2), post(3), agent(4), agent(5))
+
+      play.root.setProps({ ...roomProps(parent, [api, parent]), watched: rejoined })
+
+      yield* play.expect(status).toHaveText('API has a question.')
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('2 new posts')
+
+      const spoken = play.root.get(status)
+      const content = spoken._tag === 'Element' && spoken.children[0]
+
+      play.root.setProps({ ...roomProps(parent, [api, parent]), watched: page(agent(5), post(6)) })
+
+      yield* TestHost.settle
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('2 new posts')
+
+      expect(spoken._tag === 'Element' && spoken.children[0]).toBe(content)
+    }),
+  ))
+
+test('a later post from the same member changes the live region even when the words repeat', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(update(page()))
+
+      play.root.setProps(update(page(agent(1))))
+
+      yield* TestHost.settle
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('New post from API')
+
+      const spoken = play.root.get(status)
+      const content = spoken._tag === 'Element' && spoken.children[0]
+
+      play.root.setProps(update(page(agent(1), agent(2))))
+
+      yield* TestHost.settle
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('New post from API')
+
+      expect(play.root.get(status)).toBe(spoken)
+      expect(spoken._tag === 'Element' && spoken.children[0]).not.toBe(content)
+    }),
+  ))
+
+test('turning off elsewhere cancels speech for pending posts and does not repeat on reconnect', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(update(page()))
+
+      play.root.setProps(update(page(agent(1))))
+
+      yield* TestHost.settle
+
+      play.root.setProps(update({ _tag: 'Off' }))
+
+      yield* play.expect(status).toHaveText('The room was turned off.')
+
+      const spoken = play.root.get(status)
+      const content = spoken._tag === 'Element' && spoken.children[0]
+
+      play.root.setProps(update({ _tag: 'Off', reconnecting: true }))
+
+      yield* TestHost.settle
+
+      play.root.setProps(update({ _tag: 'Off' }))
+
+      yield* nextBatch
+
+      yield* play.expect(status).toHaveText('The room was turned off.')
+
+      expect(spoken._tag === 'Element' && spoken.children[0]).toBe(content)
+    }),
+  ))
+
+test('a local turn off stays silent', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { initial } = props
+
+      const { play } = yield* mountRoom({
+        ...update(page()),
+        initial: {
+          ...initial,
+          rooms: {
+            ...initial.rooms,
+            change: { key: roomKey(target), action: { _tag: 'TurnOff', sequence: 0 }, error: null },
+          },
+        },
+      })
+
+      play.root.setProps(update({ _tag: 'Off' }))
+
+      yield* play.expect(status).toHaveText('')
+    }),
+  ))
+
+test('only a member whose form was open announces a closure on another surface', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const billing = asking('Billing', 1)
+
+      const { play } = yield* mountRoom(roomProps(parent, [api, billing, parent]))
+
+      yield* play.expect(status).toHaveText('')
+
+      play.root.setProps(
+        roomProps(parent, [api, { ...billing, status: 'Running', alert: null }, parent]),
+      )
+
+      yield* play.expect(status).toHaveText('')
+
+      play.root.setProps(props)
+
+      yield* play.expect(status).toHaveText('The question from API is closed.')
+    }),
+  ))

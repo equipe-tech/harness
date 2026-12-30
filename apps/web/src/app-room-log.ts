@@ -45,6 +45,11 @@ const olderCursor = ({ older, page }: NonNullable<ReturnType<typeof currentLog>>
 }
 
 export const roomLogUpdates = {
+  DroppedOlderPosts: AppDef.update('DroppedOlderPosts', ($, { key }) =>
+    $.model.rooms.older?.key === key
+      ? $.evolve({ rooms: (rooms) => ({ ...rooms, older: null }) })
+      : $.model,
+  ),
   RequestedOlderPosts: AppDef.update('RequestedOlderPosts', ($, { key, before }) => {
     const log = currentLog($, key)
 

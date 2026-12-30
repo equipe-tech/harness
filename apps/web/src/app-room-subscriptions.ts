@@ -1,0 +1,120 @@
+import type { RoomSummary } from '@harness/contracts/room'
+import { Stream } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
+import { Subscription } from 'effect/ui'
+
+import { listedThread } from './app-queries.ts'
+import type { RoomQueries } from './app-room-queries.ts'
+import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
+import { provesMissing } from './workspace/room-draft.ts'
+import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
+import { onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
+import type { RoomPanel } from './workspace/room-panel.ts'
+import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
+
+const lostQuestion = (model: AppModel, { workspace }: RoomQueries) => {
+  const { question, answering } = model.rooms
+
+  if (typeof question === 'string' || !AsyncResult.isSuccess(workspace)) {
+    return undefined
+  }
+
+  const { thread, sequence } = question
+  const member = listedThread(workspace, thread)
+
+  if (member && openRoomQuestion(model, member)) {
+    return undefined
+  }
+
+  if (answering !== null && member?.status === 'Waiting' && member.alert?.sequence === sequence) {
+    return Subscription.make('room-lost-answer', [thread, answering.toolCallId], () =>
+      Stream.make(AppMessage.LostRoomAnswer(answering)),
+    )
+  }
+
+  return Subscription.make('room-lost-question', [thread, sequence], () =>
+    Stream.make(AppMessage.LostRoomQuestion({ thread, sequence })),
+  )
+}
+
+const firstQuestion = (model: AppModel, { workspace, room }: RoomQueries, target: RoomSummary) => {
+  if (
+    model.rooms.question !== 'First' ||
+    model.rooms.answering ||
+    !AsyncResult.isSuccess(workspace) ||
+    !workspace.value.rooms ||
+    (AsyncResult.isSuccess(room) && room.value._tag === 'Off')
+  ) {
+    return undefined
+  }
+
+  const members = roomMembers(workspace.value.threads, target, model.archives)
+  const { first } = roomMemberRows(members)
+
+  return (
+    first !== undefined &&
+    Subscription.make('room-question', [first.thread, first.sequence], () =>
+      Stream.make(AppMessage.OpenedRoomQuestion(first)),
+    )
+  )
+}
+
+const caughtUp = (key: string, total: number | null) =>
+  Subscription.make('room-caught-up', [key, total], () =>
+    Stream.make(AppMessage.CaughtUpRoom({ key, total })),
+  )
+
+type Facts = ReadonlyArray<Subscription.Subscription<typeof AppMessage.Type> | false | undefined>
+
+const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Facts => {
+  if (page._tag === 'Off') {
+    return [caughtUp(key, null)]
+  }
+
+  const { posts, total, firstPage } = page
+  const outgoing = rooms.drafts[key]?.outgoing
+  const post = outgoing?.request.post
+  const echoed = post !== undefined && posts.some(({ id }) => id === post)
+
+  return [
+    echoed &&
+      Subscription.make('room-echo', [key, post], () =>
+        Stream.make(AppMessage.EchoedRoomPost({ key, post })),
+      ),
+    !page.reconnecting &&
+      Subscription.make('room-connected', key, () =>
+        !echoed &&
+        outgoing?.status === 'Failed' &&
+        outgoing.unconfirmed &&
+        provesMissing(firstPage, outgoing.since)
+          ? Stream.make(AppMessage.MissedRoomPost({ key, post: outgoing.request.post }))
+          : Stream.empty,
+      ),
+    rooms.accepted[key]?.some(({ sequence }) => sequence <= total) === true && caughtUp(key, total),
+  ]
+}
+
+export const roomSubscriptions = (model: AppModel, queries: RoomQueries): Facts => {
+  const target = onScreenRoom(model)
+  const key = target && roomKey(target)
+  const { rooms } = model
+  const { older } = rooms
+  const { room } = queries
+
+  return [
+    lostQuestion(model, queries),
+    target !== null && firstQuestion(model, queries, target),
+    older !== null &&
+      older.key !== key &&
+      Subscription.make('room-dropped-older', older.key, (key) =>
+        Stream.make(AppMessage.DroppedOlderPosts({ key })),
+      ),
+    ...Object.keys(rooms.accepted)
+      .filter((saved) => saved !== key)
+      .map((saved) => caughtUp(saved, null)),
+    ...(key !== null && AsyncResult.isSuccess(room)
+      ? postSubscriptions(rooms, key, room.value)
+      : []),
+  ]
+}

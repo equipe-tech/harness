@@ -9,7 +9,9 @@ import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
+import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
+import { mountRoom, roomProps, runRoom } from './App.room-questions.fixture.ts'
 import { AppNoDeps } from './App.ts'
 import { apiMember, openPage, releaseRoom, roomStory, roomWorkspace } from './room-posts.fixture.ts'
 import { shownRow } from './workspace/components/ComposerDrawer.ts'
@@ -270,6 +272,24 @@ test('after reload, each room keeps its own chips, and an echo clears only the o
   })
 
   expect(restored.model.rooms.drafts[other.key]?.message).toEqual(other.message)
+
+  await runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom({
+        ...roomProps(threadDetail(apiMember), []),
+        workspace: roomWorkspace,
+        initial: restored.model,
+        watched: openPage({ posts: [echoed], total: 6, hasOlder: true }),
+      })
+
+      expect(play.root.model()?.rooms.drafts[key]).toMatchObject({
+        message: { ...message, text: '@API next' },
+        outgoing: null,
+      })
+
+      expect(play.root.model()?.rooms.drafts[other.key]?.message).toEqual(other.message)
+    }),
+  )
 
   restored
     .loaded('room', openPage({ posts: [echoed], total: 6, hasOlder: true }))

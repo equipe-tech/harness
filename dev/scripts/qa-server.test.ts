@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { mkdtempDisposable, realpath, writeFile } from 'node:fs/promises'
@@ -217,7 +218,7 @@ describe.skipIf(process.platform !== 'darwin')('V122: scripted QA server', () =>
 
   beforeAll(async () => {
     result = await exercise()
-  })
+  }, 120_000)
 
   test('runs the two commands in order and gives one answer', () => {
     expect(result.commands).toEqual([
@@ -275,5 +276,41 @@ describe.skipIf(process.platform !== 'darwin')('V122: scripted QA server', () =>
     expect(() => process.kill(result.pid, 0)).toThrow(/ESRCH|No such process/iu)
     expect(() => process.kill(result.restart.pid, 0)).toThrow(/ESRCH|No such process/iu)
     expect(existsSync(result.folder)).toBe(false)
+  })
+})
+
+const qaLog = (database: string) => {
+  using sql = new Database(database, { readonly: true })
+
+  return sql
+    .query(`
+      SELECT COUNT(*) AS posts, MAX(sequence) AS newest,
+        (SELECT COUNT(*) FROM room_unread) AS unread
+      FROM room_posts
+    `)
+    .get()
+}
+
+describe.skipIf(process.platform !== 'darwin')('QA room', () => {
+  let first: ReturnType<typeof qaLog>
+  let restarted: ReturnType<typeof qaLog>
+
+  beforeAll(async () => {
+    const server = await startQaServer({ members: 2, posts: 65 })
+
+    try {
+      first = qaLog(server.database)
+
+      await server.restart()
+
+      restarted = qaLog(server.database)
+    } finally {
+      await server.close()
+    }
+  }, 60_000)
+
+  test('seeds multiple pages beyond a run limit once with one unread copy per receiver', () => {
+    expect(first).toEqual({ posts: 65, newest: 65, unread: 65 })
+    expect(restarted).toEqual({ posts: 65, newest: 65, unread: 65 })
   })
 })

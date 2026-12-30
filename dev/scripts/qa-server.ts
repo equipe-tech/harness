@@ -160,7 +160,13 @@ const stop = async (child: Child) => {
   await child.exited
 }
 
-const launch = async (workspace: Workspace, guard: Guard, port: number, members: number) => {
+const launch = async (
+  workspace: Workspace,
+  guard: Guard,
+  port: number,
+  members: number,
+  posts: number,
+) => {
   const env = { ...workspace.env, HARNESS_PORT: String(port) }
   const sandbox = sandboxCommand(workspace, env)
 
@@ -175,6 +181,7 @@ const launch = async (workspace: Workspace, guard: Guard, port: number, members:
       '--no-env-file',
       join(directory, 'qa-server-process.ts'),
       String(members),
+      String(posts),
     ],
     env,
     stdout: 'pipe',
@@ -218,13 +225,20 @@ const launch = async (workspace: Workspace, guard: Guard, port: number, members:
   }
 }
 
-export const startQaServer = async ({ members = 4 }: { readonly members?: number } = {}) => {
+export const startQaServer = async ({
+  members = 4,
+  posts = 0,
+}: { readonly members?: number; readonly posts?: number } = {}) => {
   if (process.platform !== 'darwin') {
     throw new Error('QA requires the macOS sandbox.')
   }
 
   if (!Number.isSafeInteger(members) || members < 1) {
     throw new Error('--members must be a positive integer.')
+  }
+
+  if (!Number.isSafeInteger(posts) || posts < 0) {
+    throw new Error('--posts must be a nonnegative integer.')
   }
 
   const root = realpathSync(mkdtempSync('/tmp/harness-qa-'))
@@ -234,7 +248,7 @@ export const startQaServer = async ({ members = 4 }: { readonly members?: number
     const workspace = makeFolder(root)
     const port = availablePort()
 
-    let current = await launch(workspace, guard, port, members)
+    let current = await launch(workspace, guard, port, members, posts)
 
     return {
       folder: workspace.folder,
@@ -257,7 +271,7 @@ export const startQaServer = async ({ members = 4 }: { readonly members?: number
       restart: async () => {
         await stop(current.child)
 
-        current = await launch(workspace, guard, port, 0)
+        current = await launch(workspace, guard, port, 0, 0)
       },
       close: async () => {
         try {
@@ -275,9 +289,17 @@ export const startQaServer = async ({ members = 4 }: { readonly members?: number
 }
 
 const main = async () => {
-  const { values } = parseArgs({ options: { members: { type: 'string', default: '4' } } })
+  const { values } = parseArgs({
+    options: {
+      members: { type: 'string', default: '4' },
+      posts: { type: 'string', default: '0' },
+    },
+  })
 
-  const server = await startQaServer({ members: Number(values.members) })
+  const server = await startQaServer({
+    members: Number(values.members),
+    posts: Number(values.posts),
+  })
 
   const lines = createInterface({ input: process.stdin })
   const quit = Promise.withResolvers<void>()

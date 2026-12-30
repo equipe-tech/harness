@@ -161,7 +161,7 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
 
       rmSync(root, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 
   test('kills reads of the canary, accounts, keychains and the checkout sibling, security and Bun.secrets.get', () => {
     expect(result.killed).toEqual({

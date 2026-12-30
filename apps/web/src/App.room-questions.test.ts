@@ -2,14 +2,21 @@ import { expect, test } from 'bun:test'
 
 import { ToolCallId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { SubmitThreadInput, ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Deferred, Effect, Layer } from 'effect'
-import { TestClock } from 'effect/testing'
-import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Deferred, Effect, Schema } from 'effect'
+import { HtmlLocator } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
-import { asking, listing, questionPanel, roomProps, target } from './App.room-questions.fixture.ts'
+import {
+  asking,
+  listing,
+  mountRoom,
+  roomProps,
+  runRoom as run,
+  target,
+} from './App.room-questions.fixture.ts'
+import { button } from './button-locator.fixture.ts'
 import { DraftImage, ImageKey } from './workspace/attachment-draft.ts'
 import { roomKey } from './workspace/room-panel.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -20,12 +27,9 @@ const higher = asking('Checkout', 3)
 const outside: ThreadDetail = { ...asking('Outside', 5), group: { id: 'elsewhere', name: 'Other' } }
 const { pendingQuestion: _pending, ...idle } = outside
 const other: ThreadDetail = { ...idle, status: 'Idle', alert: null }
-const openA = AppMessage.OpenedRoomQuestion({ thread: a.id, sequence: 4 })
-const openB = AppMessage.OpenedRoomQuestion({ thread: b.id, sequence: 4 })
 const lostA = AppMessage.LostRoomQuestion({ thread: a.id, sequence: 4 })
 const answerA = { thread: a.id, toolCallId: ToolCallId.make('ask-API-4') }
 
-const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 const api = button(/^API, Waiting/u)
 const billing = button(/^Billing, Waiting/u)
 const submit = button('Submit')
@@ -33,34 +37,9 @@ const field = HtmlLocator.role('textbox', { name: 'Your own answer' })
 const postgres = HtmlLocator.role('checkbox', { name: /Postgres/u })
 const room = HtmlLocator.role('complementary')
 const thread = HtmlLocator.role('main')
+const status = Locator.inside(room, HtmlLocator.role('status'))
 
-const mounted = (props = roomProps(other, [a, b, other])) =>
-  Effect.gen(function* () {
-    const requests: Array<SubmitThreadInput> = []
-    const gate = yield* Deferred.make<void, WorkspaceError>()
-
-    const panel = questionPanel((request) => {
-      requests.push(request)
-
-      return Effect.as(Deferred.await(gate), request.inputId)
-    })
-
-    const play = yield* HtmlPlay.make(panel, props)
-
-    play.root.send(openA)
-
-    yield* TestHost.settle
-
-    return { play, gate, requests }
-  })
-
-const run = <A, E>(effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof mounted>>>) =>
-  effect.pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+const mounted = (props = roomProps(other, [a, b, other])) => mountRoom(props)
 
 test('moves a choice and free text from the panel to the thread without touching its image', () =>
   run(
@@ -124,6 +103,7 @@ test('pins the sending card across earlier questions, row clicks and opening its
   run(
     Effect.gen(function* () {
       const { play, requests } = yield* mounted()
+
       const added = roomProps(other, [higher, a, b, other])
 
       yield* play.type(field, 'Keep me')
@@ -174,7 +154,7 @@ test('pins the sending card across earlier questions, row clicks and opening its
         title: 'API',
       }
 
-      play.root.setProps(roomProps(ended, [ended, b, higher, newest]))
+      play.root.setProps({ ...roomProps(ended, [ended, b, higher, newest]), manual: true })
 
       yield* TestHost.settle
 
@@ -212,11 +192,17 @@ test.each([AppMessage.ClosedWorkerPanel(), AppMessage.OpenedWorkerOverview()])(
 
         yield* play.click(submit)
 
-        play.root.send(lostAnswer)
-
         yield* TestHost.settle
 
         expect(play.root.model()?.rooms.answering).toBeNull()
+
+        const lost = play.root
+          .log()
+          .flatMap((entry) =>
+            entry._tag === 'Update' && entry.source._tag === 'Subscription' ? [entry.message] : [],
+          )
+
+        expect(lost.filter(Schema.is(AppMessage.cases.LostRoomAnswer))).toEqual([lostAnswer])
         expect(requests).toHaveLength(2)
         expect(requests[1]?.inputId).toBe(requests[0]?.inputId)
       }),
@@ -237,8 +223,6 @@ test('keeps the answer for retry when the user moves outside the group and back'
       play.root.setProps(roomProps(other, [a, b, other]))
 
       yield* play.expect(room).toBeAbsent()
-
-      play.root.send(lostAnswer)
 
       play.root.send(AppMessage.PickedThread({ id: a.id }))
 
@@ -271,13 +255,9 @@ test.each(['typing', 'submitting'])(
 
         play.root.setProps({ ...props, workspace: listing([left, b, other]) })
 
+        yield* play.expect(status).toHaveText('')
+
         yield* play.expect(Locator.inside(thread, field)).toHaveValue('Still here')
-
-        play.root.send(lostA)
-
-        play.root.send(openB)
-
-        play.root.send(lostAnswer)
 
         play.root.send(settled)
 
@@ -377,11 +357,9 @@ test('a replacement question only takes focus from the retired form and never in
 
       yield* TestHost.settle
 
-      play.root.send(lostA)
-
       yield* play.expect(api).toBeFocused()
 
-      play.root.send(AppMessage.OpenedRoomQuestion({ thread: a.id, sequence: 5 }))
+      yield* play.expect(status).toHaveText('API has a question. The question from API is closed.')
 
       yield* play.expect(field).toHaveValue('')
 
@@ -391,7 +369,7 @@ test('a replacement question only takes focus from the retired form and never in
 
       yield* TestHost.settle
 
-      play.root.send(AppMessage.LostRoomQuestion({ thread: a.id, sequence: 5 }))
+      yield* play.expect(status).toHaveText('API has a question. The question from API is closed.')
 
       yield* play.expect(billing).toBeFocused()
     }),
@@ -466,3 +444,46 @@ test('folds only the member list when large, keeps active rows and opens more fi
       yield* play.expect(last).toBeAbsent()
     }),
   ))
+
+test.each(['list', 'reply'])(
+  'a new question after our own answer is empty and announces only the new question, %s first',
+  (first) =>
+    run(
+      Effect.gen(function* () {
+        const { play, gate } = yield* mounted()
+        const next = asking('API', 2, 6)
+        const ended: ThreadDetail = { ...a, status: 'Running', alert: null }
+
+        yield* play.type(field, 'Previous answer')
+
+        yield* play.click(submit)
+
+        if (first === 'reply') {
+          yield* Deferred.succeed(gate, undefined)
+
+          yield* TestHost.settle
+        }
+
+        play.root.setProps(roomProps(other, [ended, b, other]))
+
+        yield* TestHost.settle
+
+        yield* Deferred.succeed(gate, undefined)
+
+        yield* play.expect(status).toHaveText('')
+
+        expect(play.root.model()?.rooms.answering).toBeNull()
+        expect(play.root.model()?.answerDrafts).toEqual({})
+
+        play.root.setProps(roomProps(other, [next, b, other]))
+
+        yield* play.expect(status).toHaveText('API has a question.')
+
+        yield* play.click(api)
+
+        yield* play.expect(field).toHaveCount(1)
+
+        yield* play.expect(field).toHaveValue('')
+      }),
+    ),
+)

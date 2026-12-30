@@ -207,21 +207,20 @@ const confirmed = ($: Update, event: Post, receipt?: RoomPost) => {
 }
 
 const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, total }) => {
-  const posts = $.model.rooms.accepted[key]
-  const kept = posts?.filter(({ sequence }) => total !== null && sequence > total)
+  const { rooms } = $.model
+  const posts = rooms.accepted[key] ?? []
+  const kept = posts.filter(({ sequence }) => total !== null && sequence > total)
+  const older = total === null && rooms.older?.key === key ? null : rooms.older
 
-  if (!kept || kept.length === posts?.length) {
+  if (kept.length === posts.length && older === rooms.older) {
     return $.model
   }
 
-  return $.evolve({
-    rooms: (rooms) => ({
-      ...rooms,
-      accepted: kept.length
-        ? { ...rooms.accepted, [key]: kept }
-        : Record.remove(rooms.accepted, key),
-    }),
-  })
+  const accepted = kept.length
+    ? { ...rooms.accepted, [key]: kept }
+    : Record.remove(rooms.accepted, key)
+
+  return $.evolve({ rooms: { ...rooms, older, accepted } })
 })
 
 const uncertain = (reason: RoomFailure) =>

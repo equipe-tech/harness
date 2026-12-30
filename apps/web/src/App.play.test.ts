@@ -32,6 +32,7 @@ import {
   imageUpload,
 } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { App } from './App.ts'
+import { button } from './button-locator.fixture.ts'
 import { mountingHost as host } from './mounting-host.test-utils.ts'
 import { defaultPreferences, loadPreferences } from './settings/preferences.ts'
 import {
@@ -1712,8 +1713,6 @@ test('restores a rejected New chat draft after reload and clears only its draft 
     Effect.runPromise,
   )
 })
-
-const button = (name: string | RegExp) => HtmlLocator.role('button', { name })
 
 const usageReading = (usedPercent: number): ProviderUsage => ({
   accounts: [

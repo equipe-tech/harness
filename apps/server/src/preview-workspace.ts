@@ -3,7 +3,7 @@ import { GitHubStatus } from '@harness/contracts/github-connection'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { legacyQuestion } from '@harness/contracts/question'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ProjectFolder, ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
+import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
 import { GitHubCliUpdates } from './github-cli-updates.ts'
@@ -15,14 +15,17 @@ import { previewCases } from './preview-cases.ts'
 import { previewDelegation } from './preview-delegation.ts'
 import { previewDossier, previewDossierHistory, previewDossierWorker } from './preview-dossier.ts'
 import { previewImageBytes } from './preview-images.ts'
+import { previewAccounts } from './preview-project-folders.ts'
 import { pullRequestCases } from './preview-pull-request-cases.ts'
 import { withPreviewUsage } from './preview-recorder.ts'
+import { previewRoomMember, previewRoomSummaries } from './preview-rooms.ts'
 import { previewSideChats } from './preview-side-chats.ts'
-import { ProjectFolders, projectChoice } from './project-folders.ts'
 import { projectWorkers } from './thread-workers.ts'
 import { projectWork } from './timeline.ts'
 import { emptyRevision } from './workspace-thread-revision.ts'
 import { WorkspaceReader } from './workspace.ts'
+
+export { previewProjectFolders } from './preview-project-folders.ts'
 
 const thread = (
   id: string,
@@ -138,13 +141,7 @@ const threads = [
       ...(waitingFor && { waitingFor }),
     }
   }),
-]
-
-const previewAccounts = [
-  { provider: 'Claude' as const, id: 'preview-studio', label: 'studio@equipe.tech' },
-  { provider: 'Codex' as const, id: 'preview-work', label: 'nothing@serra.com.br' },
-  { provider: 'Codex' as const, id: 'preview-personal', label: 'nothing@gmail.com' },
-]
+].map(previewRoomMember)
 
 const previewWindow = (window: number | string, usedPercent: number, resetsIn: number) => ({
   usedPercent,
@@ -171,6 +168,8 @@ const previewQuota = {
 
 const dossierBranch = 'fix/dossier-progress'
 
+const previewSequence = ({ alert }: ThreadSummary) => alert?.sequence ?? 0
+
 const detail = (summary: ThreadSummary): ThreadDetail => {
   const threadDetail: ThreadDetail = {
     ...summary,
@@ -179,7 +178,7 @@ const detail = (summary: ThreadSummary): ThreadDetail => {
     speed: 'standard',
     host: 'nothing',
     timeline: [],
-    sequence: 0,
+    sequence: previewSequence(summary),
     runStartedAt: summary.runStartedAt ?? null,
   }
 
@@ -269,11 +268,26 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
     Effect.succeed({ ...emptyRevision, branch: id === dossier.id ? dossierBranch : null }),
   MarkThreadRead: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   GetUsage: previewAccountUsage,
-  readWorkspace: () => Effect.succeed({ threads, preview: true }),
+  readWorkspace: () => Effect.succeed({ threads, preview: true, rooms: previewRoomSummaries }),
   readThread,
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadSession: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
-  GetThreadAlertPreviews: () => Effect.succeed([]),
+  GetThreadAlertPreviews: ({ keys }) =>
+    Effect.succeed(
+      keys.flatMap((key) => {
+        const row = threads.find(({ id }) => id === key.id)
+
+        if (
+          key.kind !== 'Waiting' ||
+          row?.alert?.kind !== key.kind ||
+          row.alert.sequence !== key.sequence
+        ) {
+          return []
+        }
+
+        return [{ ...key, text: detail(row).pendingQuestion?.questions[0]?.question ?? null }]
+      }),
+    ),
   GetThreadAttachment: ({ id, attachmentId }) => {
     const attachment = previewEvents(id)
       .flatMap((event) => (event._tag === 'InputQueued' ? event.attachments : []))
@@ -283,137 +297,6 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
       ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
       : Effect.succeed({ attachment, bytes: previewImageBytes })
   },
-})
-
-const previewProjects = ['serra-corretora', 'vetor-jurimetria', 'atlas-api'].map((path) =>
-  projectChoice(path),
-)
-
-const previewFolders: ReadonlyArray<ProjectFolder> = [
-  { name: 'billing-svc', path: '~/repos/billing-svc', git: true, branch: 'main', added: false },
-  { name: 'landing-2027', path: '~/repos/landing-2027', git: true, branch: 'next', added: false },
-  {
-    name: 'serra-corretora',
-    path: '~/repos/serra-corretora',
-    git: true,
-    branch: 'next',
-    added: true,
-  },
-  { name: 'scratch', path: '~/repos/scratch', git: false, branch: null, added: false },
-]
-
-const previewBranches = [
-  'next',
-  'audit',
-  'feat/sulamerica-master-credential',
-  'fix/address-review-followups',
-  'fix/admins-are-not-brokers',
-  'fix/catalog-replay-followups',
-]
-
-const previewWorktrees = [
-  {
-    path: '~/.harness/worktrees/serra-corretora/fix-dossier-progress',
-    name: 'fix/dossier-progress',
-  },
-  { path: '~/.harness/worktrees/serra-corretora/plan-selection', name: 'plan-selection-by-city' },
-  { path: '~/.harness/worktrees/serra-corretora/audit-emission', name: 'audit-emission-copy' },
-].map((worktree) => ({ ...worktree, branch: worktree.name }))
-
-const previewOptions = {
-  models: [
-    {
-      id: 'claude-opus-5-6',
-      name: 'Claude Opus 5.6',
-      provider: 'Claude' as const,
-      thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      speeds: ['standard'],
-      imageInput: true,
-      contextWindow: 1_000_000,
-    },
-    {
-      id: 'claude-sonnet-5-6',
-      name: 'Claude Sonnet 5.6',
-      provider: 'Claude' as const,
-      thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      speeds: ['standard'],
-      imageInput: true,
-      contextWindow: 1_000_000,
-    },
-    {
-      id: 'claude-haiku-5-5',
-      name: 'Claude Haiku 5.5',
-      provider: 'Claude' as const,
-      thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      speeds: ['standard'],
-      imageInput: true,
-      contextWindow: 200_000,
-    },
-    {
-      id: 'gpt-6.2-sol',
-      name: 'GPT-6.2 Sol',
-      provider: 'Codex' as const,
-      thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      speeds: ['standard', 'fast', 'ultrafast'],
-      imageInput: true,
-      contextWindow: 500_000,
-    },
-    {
-      id: 'gpt-6.3-astra',
-      name: 'GPT-6.3 Astra',
-      provider: 'Codex' as const,
-      thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-      speeds: ['standard', 'fast'],
-      imageInput: true,
-      contextWindow: 272_000,
-    },
-  ],
-  model: 'gpt-6.2-sol',
-  thinking: 'high',
-  speed: 'standard',
-}
-
-export const previewProjectFolders = Layer.succeed(ProjectFolders, {
-  threadOptions: (includeAccounts) =>
-    Effect.succeed({ ...previewOptions, accounts: includeAccounts ? previewAccounts : [] }),
-  ensureListed: (path) =>
-    previewProjects.some((project) => project.path === path)
-      ? Effect.void
-      : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
-  newChat: Effect.succeed({
-    ...previewOptions,
-    host: 'nothing',
-    projects: previewProjects,
-    accounts: previewAccounts,
-  }),
-  browse: (path) => {
-    const prefix = path.slice(path.lastIndexOf('/') + 1).toLowerCase()
-
-    return Effect.succeed(
-      previewFolders.filter(({ name }) => name.toLowerCase().startsWith(prefix)),
-    )
-  },
-  add: (path) => Effect.succeed(projectChoice(path.replace(/\/+$/u, ''))),
-  list: Effect.succeed(
-    previewProjects.map((project) => ({ ...project, shown: `~/Workspaces/${project.name}` })),
-  ),
-  rename: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-  remove: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-  restoreThreadProject: () => Effect.void,
-  defaults: Effect.succeed({ host: 'nothing', folder: '~/Workspaces' }),
-  setDefaultFolder: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-  inspect: (path) =>
-    Effect.succeed({
-      shown: path,
-      exists: previewFolders.some(({ name }) => path.replace(/\/+$/u, '').endsWith(`/${name}`)),
-    }),
-  checkout: (project) =>
-    Effect.succeed({
-      project,
-      current: 'next',
-      branches: previewBranches,
-      worktrees: project === 'serra-corretora' ? previewWorktrees : [],
-    }),
 })
 
 export const previewGitHub = (now: number) =>
