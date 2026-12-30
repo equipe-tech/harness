@@ -26,6 +26,7 @@ import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { QuestionCard } from './workspace/components/QuestionCard.ts'
 import { RoomHeading, TurnOnRoom } from './workspace/components/RoomPanel.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
+import { FocusComposer } from './workspace/composer-field.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { ChangeRoom } from './workspace/room-commands.ts'
 import { openedRoom, parentOwned, shownRoom } from './workspace/worker-panel.ts'
@@ -228,6 +229,23 @@ test('a missing room opener returns focus to the question in the open thread', (
     .resolve(HtmlCommand.Focus, { found: false })
 
   expect(story.pending.at(-1)?.command.args).toEqual({ ref: QuestionForm })
+})
+
+test('returning from a room focuses the composer of a worker waiting for its coordinator', () => {
+  const parent = asking('API', 1)
+  const { group: _group, ...detail } = asking('Audit', 2)
+  const worker = { ...detail, coordinator: parent.id }
+
+  Story.start(AppNoDeps, { selected: worker.id })
+    .loaded('workspace', listing([parent, worker]))
+    .loaded('thread', worker)
+    .send(AppMessage.OpenedRoom({ ...target, from: 'Group' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .keepPending('room')
+    .keepPending('roomPreviews')
+    .send(AppMessage.SwitchedChat())
+    .resolve(HtmlCommand.WaitForPaint, undefined)
+    .expectExact(FocusComposer)
 })
 
 test('Escape follows the visible owner in a running thread and during triage', () => {

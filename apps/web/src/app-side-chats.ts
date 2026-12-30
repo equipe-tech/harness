@@ -9,7 +9,7 @@ import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
 import { listedThread, selectedId } from './app-queries.ts'
 import { QuestionForm } from './app-question.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
-import { openThread } from './app-sheet.ts'
+import { openThread, pendingQuestion } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
 import { AppMessage } from './app-state.ts'
@@ -153,10 +153,13 @@ const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
 const focusComposer = (id: ThreadId) =>
   HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
 
-export const focusThreadInput = ({ queries }: AppScope, id: ThreadId) =>
-  openThread(queries.thread, id)?.pendingQuestion
+export const focusThreadInput = ({ queries }: AppScope, id: ThreadId) => {
+  const thread = openThread(queries.thread, id)
+
+  return thread && pendingQuestion(thread)
     ? HtmlCommand.focus(QuestionForm, () => Component.noop)
     : focusComposer(id)
+}
 
 const switchToParent = ($: Update, id: ThreadId) => {
   const { workerPanel, overlaidPanel } = $.model

@@ -30,6 +30,7 @@ import {
   roomMarks,
   roomTrigger,
 } from './workspace/room-draft.ts'
+import { uncertain } from './workspace/room-failure.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { roomDrawer } from './workspace/room-mentions.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
@@ -229,9 +230,6 @@ const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, total }) => {
 
   return $.evolve({ rooms: { ...rooms, older, accepted } })
 })
-
-const uncertain = (reason: RoomFailure) =>
-  reason.reason === 'Unavailable' || reason.reason === 'Busy'
 
 const unconfirmed = (outgoing: Outgoing, reason: RoomFailure) =>
   uncertain(reason) ||

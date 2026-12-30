@@ -8,6 +8,8 @@ export const RoomReason = Schema.Union([RoomError.fields.reason, WorkspaceError.
 
 type Reason = typeof RoomReason.Type
 
+export const uncertain = ({ reason }: RoomFailure) => reason === 'Unavailable' || reason === 'Busy'
+
 const unconfirmed = 'Could not confirm the post. Retry checks the same one.'
 
 export const collaborationOff =

@@ -98,13 +98,59 @@ test.each(heldPosts)(
 )
 
 test.each(heldPosts)(
-  'a late Sending reply does not strand the $source after a reconnect',
+  'an uncertain resend failure before reconnect reloads the $source',
   ({ initial, restored }) =>
+    runRoom(
+      Effect.gen(function* () {
+        const { play } = yield* mountRoom(initial, 'Unavailable', undefined, {
+          posts: [sent],
+          total: 2,
+          hasOlder: false,
+        })
+
+        yield* play.click(resend)
+
+        yield* play.expect(Locator.inside(first, alert)).toExist()
+
+        play.root.setProps({ ...initial, watched: restored })
+
+        yield* play.expect(first).toBeAbsent()
+
+        play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
+
+        yield* play.expect(Locator.inside(first, Locator.text('Sent to API.'))).toExist()
+
+        expect(play.root.model()?.rooms.resends).toEqual([])
+      }),
+    ),
+)
+
+test('a definite resend refusal keeps the older row and its error after reconnect', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(history, new RoomError({ reason: 'CollaborationOff' }))
+
+      yield* play.click(resend)
+
+      play.root.setProps({ ...history, watched: reconnected })
+
+      yield* play.expect(Locator.inside(first, alert)).toHaveText(disabled)
+    }),
+  ))
+
+const lateReplies = [
+  { label: 'Sending', result: sending },
+  { label: 'Busy', result: new WorkspaceError({ reason: 'Busy' }) },
+]
+
+test.each(heldPosts.flatMap((held) => lateReplies.map((reply) => ({ ...held, ...reply }))))(
+  'a late $label reply does not strand the $source after a reconnect',
+  ({ initial, restored, result }) =>
     runRoom(
       Effect.gen(function* () {
         const release = yield* Deferred.make<void>()
 
-        const { play } = yield* mountRoom(initial, sending, release, {
+        const { play } = yield* mountRoom(initial, result, release, {
           posts: [sent],
           total: 2,
           hasOlder: false,
@@ -123,6 +169,8 @@ test.each(heldPosts)(
         play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
 
         yield* play.expect(Locator.inside(first, Locator.text('Sent to API.'))).toExist()
+
+        expect(play.root.model()?.rooms.resends).toEqual([])
 
         play.root.setProps({
           ...initial,
@@ -145,6 +193,71 @@ const askedAgain = {
     ],
   },
 } satisfies typeof props
+
+const refreshed = {
+  ...props,
+  watched: {
+    ...openPage({
+      posts: [{ ...saved, deliveries: [{ thread: api.id, state: 'Question' }] }, other],
+      total: 2,
+      hasOlder: false,
+    }),
+    generation: 1,
+  },
+}
+
+test('a fresh page keeps a running resend and its late failure until delivery changes', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+      const { play } = yield* mountRoom(props, 'Unavailable', release)
+
+      yield* play.click(resend)
+
+      play.root.setProps(refreshed)
+
+      yield* play.expect(resend).toBeDisabled()
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* play
+        .expect(Locator.inside(first, alert))
+        .toHaveText('Could not send it again. Try again.')
+
+      yield* play.expect(resend).toBeDisabled(false)
+
+      play.root.setProps({ ...props, watched: { ...refreshed.watched, posts: [sent, other] } })
+
+      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+
+      expect(play.root.model()?.rooms.resends).toEqual([])
+    }),
+  ))
+
+test('a fresh page preserves a failed resend only while its deliveries are unchanged', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(props, 'Busy')
+
+      yield* play.click(resend)
+
+      play.root.setProps(refreshed)
+
+      yield* play.expect(Locator.inside(first, alert)).toExist()
+
+      play.root.setProps({
+        ...props,
+        watched: {
+          ...openPage({ posts: [sent, other], total: 2, hasOlder: false }),
+          generation: 2,
+        },
+      })
+
+      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+
+      expect(play.root.model()?.rooms.resends).toEqual([])
+    }),
+  ))
 
 const question = Locator.inside(first, Locator.text(/API has an open question/u))
 

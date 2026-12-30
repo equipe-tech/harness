@@ -126,7 +126,7 @@ const questionPill = (
 const isLive = (workspace: WorkspaceResult, thread?: ThreadResult) =>
   AsyncResult.isSuccess(workspace) && !workspace.value.preview && !thread?.waiting
 
-const pendingQuestion = (thread: ThreadDetail) =>
+export const pendingQuestion = (thread: ThreadDetail) =>
   isWorker(thread) ? undefined : thread.pendingQuestion
 
 const editableThread = (workspace: WorkspaceResult, thread: ThreadDetail | undefined) =>

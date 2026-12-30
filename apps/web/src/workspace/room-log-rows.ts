@@ -1,9 +1,10 @@
 import type { RoomPage, RoomPost, RoomPostId } from '@harness/contracts/room'
-import { Function } from 'effect'
+import { Equal, Function } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { RoomQueries } from '../app-room-queries.ts'
 import type { AppModel } from '../app-state.ts'
+import { uncertain } from './room-failure.ts'
 import { onScreenRoom, roomKey } from './room-panel.ts'
 import type { RoomPanel } from './room-panel.ts'
 import { awaitingDelivery } from './services/RoomWatch.ts'
@@ -75,21 +76,36 @@ const trimmed = Function.memoize((page: Page) =>
   }),
 )
 
+const resendSource = (page: Page, { generation, post }: Resends[number]) => {
+  if (generation === (page.generation ?? 0)) {
+    return 'Current'
+  }
+
+  return findPost(page.firstPage.posts, post) ? 'Refreshed' : 'Held'
+}
+
 const retained = (key: string, page: Page, rooms: RoomPanel) => {
-  const { older, resends } = rooms
+  const { older, resends, resending } = rooms
   const stream = older?.key === key && older.streamStart ? trimmed(page)(older) : page
   const history = joinedOlderPosts(key, stream, older)
   const recent = withAcceptedPosts(stream, rooms.accepted[key])
 
-  const active = resends.filter((attempt) => {
-    const { post, generation, receipt, deliveries } = attempt
-    const held = findPost(recent, post) ?? (history && findPost(history.posts, post))
+  const heldDeliveries = (post: RoomPostId) =>
+    (findPost(recent, post) ?? (history && findPost(history.posts, post)))?.deliveries
 
-    return (
-      attempt.key === key &&
-      (generation === (page.generation ?? 0) || !findPost(page.firstPage.posts, post)) &&
-      held?.deliveries === (receipt?.before ?? deliveries)
-    )
+  const active = resends.filter((attempt) => {
+    if (attempt.key !== key) {
+      return false
+    }
+
+    const { post, receipt, deliveries, error } = attempt
+    const held = heldDeliveries(post)
+
+    if (resendSource(page, attempt) === 'Refreshed') {
+      return (error !== null || resending === post) && Equal.equals(held, deliveries)
+    }
+
+    return held === (receipt?.before ?? deliveries)
   })
 
   return { stream, history, active: active.length === resends.length ? resends : active }
@@ -108,10 +124,15 @@ const resetHistory = (key: string, page: Page, start: number): Older => ({
 export const roomLogSource = (key: string, page: Page, rooms: RoomPanel) => {
   const { stream, history, active } = retained(key, page, rooms)
 
-  const missed = active.filter(
-    ({ generation, receipt }) =>
-      receipt && generation !== (page.generation ?? 0) && awaitingDelivery(receipt),
-  )
+  const missed = active.filter((attempt) => {
+    if (resendSource(page, attempt) !== 'Held') {
+      return false
+    }
+
+    const { error, receipt } = attempt
+
+    return error ? uncertain(error) : receipt && awaitingDelivery(receipt)
+  })
 
   const start = page.firstPage.posts[0]?.sequence
 
