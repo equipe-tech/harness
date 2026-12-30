@@ -66,3 +66,58 @@ export const mounted = async (width: number, body = '<body>', height = 800) => {
 
   return { page, until, click }
 }
+
+export const failedAction = (label: 'Edit' | 'Discard') =>
+  `[...document.querySelectorAll('.room-sent button')].find(button => button.textContent === '${label}')`
+
+export const failedPost = async (width: number) => {
+  const opened = await mounted(width)
+
+  const { page, click, until } = opened
+
+  await click('[aria-label="Open room"]')
+
+  await until(`!!${element(post)}`)
+
+  await page.evaluate(`${element(post)}.focus()`)
+
+  await page.cdp('Input.insertText', { text: 'First' })
+
+  await page.press('Enter')
+
+  await until(`!!${failedAction('Discard')}`)
+
+  const resolve = async (label: 'Edit' | 'Discard') => {
+    await page.evaluate(`${failedAction(label)}.focus()`)
+
+    await page.press('Enter')
+
+    await until(`!${element('.room-sent')}`)
+  }
+
+  return { ...opened, resolve }
+}
+
+export const options = '[aria-label="Room options for Checkout"]'
+
+export const confirming = async (refusal = '') => {
+  const { page, click, until } = await mounted(1440, `<body data-refusal="${refusal}">`)
+
+  if (refusal === 'Remove') {
+    await page.evaluate("document.dispatchEvent(new Event('remove-billing'))")
+  } else {
+    await click(opener)
+
+    await click(options)
+
+    await until(`!!${element('[role="menuitem"]')}`)
+
+    await page.press('ArrowDown')
+
+    await page.press('Enter')
+  }
+
+  await until(`document.activeElement.textContent === 'Cancel'`)
+
+  return { page, until }
+}

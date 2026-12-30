@@ -96,14 +96,18 @@
   color: var(--ink-text-muted);
 }
 
-.room-by strong {
+.room-by > span {
   min-width: 0;
+}
+
+.room-by strong {
+  white-space: nowrap;
   font-weight: var(--type-weight-medium);
   color: var(--ink-text);
 }
 
-.room-by .room-to {
-  min-width: 0;
+.room-by strong a {
+  white-space: normal;
 }
 
 .room-by time,

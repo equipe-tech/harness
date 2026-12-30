@@ -12,6 +12,7 @@ import { RoomLog } from './RoomLog.ts'
 const paging = document.body.hasAttribute('data-paging')
 const consecutive = document.body.hasAttribute('data-consecutive')
 const deliveries = document.body.hasAttribute('data-deliveries')
+const addressed = document.body.hasAttribute('data-addressed')
 const tall = document.body.hasAttribute('data-tall')
 const count = Number(document.body.dataset['count'])
 const author = ThreadId.make('payments')
@@ -25,6 +26,14 @@ const thread = {
   status: 'Running',
   lastActivityAt: null,
 } satisfies ThreadSummary
+
+const recipients = Array.from({ length: 5 }, (_, i) => ({
+  ...thread,
+  id: ThreadId.make(`member-${i}`),
+  title: `Member ${i + 1}`,
+}))
+
+const former = { ...thread, title: 'Payments'.repeat(15) }
 
 const draft = { text: 'Wait for the deployment. '.repeat(25), mentions: [] }
 
@@ -74,6 +83,12 @@ const post = (sequence: number): RoomPost => ({
       }),
 })
 
+const addressedPost = (sequence: number): RoomPost => ({
+  ...post(sequence),
+  author: sequence === 1 ? { _tag: 'User' } : { _tag: 'Thread', thread: author },
+  mentions: recipients.slice(0, sequence === 1 ? 5 : 3).map(({ id }) => id),
+})
+
 const FixtureMessage = UiSchema.TaggedEnum({
   Submitted: {},
   Confirmed: {},
@@ -114,15 +129,15 @@ const Fixture = Html.component({
         props: {
           key: 'checkout',
           posts: Array.from({ length: total - start + 1 }, (_, i): RoomPost => {
-            const saved = post(start + i)
+            const saved = addressed ? addressedPost(start + i) : post(start + i)
 
             return confirmed && saved.sequence === 51
               ? { ...saved, ...draft, author: { _tag: 'User' } }
               : saved
           }),
           total,
-          threads: [thread],
-          members: [thread],
+          threads: addressed ? [former, ...recipients] : [thread],
+          members: addressed ? recipients : [thread],
           hasOlder: start !== 1,
           olderStatus: before ? 'Loading' : 'Idle',
           outgoing: pending ? outgoing : null,
@@ -259,6 +274,20 @@ const drag = async (log: HTMLElement) => {
   return { jumped }
 }
 
+const pagingFling = async (log: HTMLElement) => {
+  await move(log, 80)
+
+  await new Promise<void>((resolve) => {
+    document.addEventListener('continue-fling', () => resolve(), { once: true })
+
+    document.querySelector<HTMLButtonElement>('#prepend')?.click()
+  })
+
+  await move(log, 0)
+
+  return {}
+}
+
 const hold = (event: Event) => event.stopImmediatePropagation()
 
 const gesture = async (motion: (log: HTMLElement) => Promise<object>) => {
@@ -279,7 +308,7 @@ const gesture = async (motion: (log: HTMLElement) => Promise<object>) => {
   document.dispatchEvent(new CustomEvent('released', { detail }))
 }
 
-for (const [name, motion] of Object.entries({ fling, reverse, interrupt, drag })) {
+for (const [name, motion] of Object.entries({ fling, reverse, interrupt, drag, pagingFling })) {
   document.addEventListener(name, () => void gesture(motion))
 }
 

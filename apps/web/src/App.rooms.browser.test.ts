@@ -1,12 +1,16 @@
 import { expect, test } from 'bun:test'
 
 import {
+  confirming,
   element,
+  failedAction,
+  failedPost,
   focused,
   heading,
   mounted,
   mouseClick,
   opener,
+  options,
   post,
   question,
   reply,
@@ -125,37 +129,6 @@ test('a short room keeps question actions visible while tabbing through the opti
   }
 })
 
-const failedAction = (label: 'Edit' | 'Discard') =>
-  `[...document.querySelectorAll('.room-sent button')].find(button => button.textContent === '${label}')`
-
-const failedPost = async (width: number) => {
-  const opened = await mounted(width)
-
-  const { page, click, until } = opened
-
-  await click('[aria-label="Open room"]')
-
-  await until(`!!${element(post)}`)
-
-  await page.evaluate(`${element(post)}.focus()`)
-
-  await page.cdp('Input.insertText', { text: 'First' })
-
-  await page.press('Enter')
-
-  await until(`!!${failedAction('Discard')}`)
-
-  const resolve = async (label: 'Edit' | 'Discard') => {
-    await page.evaluate(`${failedAction(label)}.focus()`)
-
-    await page.press('Enter')
-
-    await until(`!${element('.room-sent')}`)
-  }
-
-  return { ...opened, resolve }
-}
-
 test('editing a failed post returns the caret to the end of the combined draft', async () => {
   const { page, until, resolve } = await failedPost(360)
 
@@ -222,26 +195,6 @@ test('failed post actions wrap together within the room', async () => {
   ).toBe(true)
 })
 
-const options = '[aria-label="Room options for Checkout"]'
-
-const confirming = async () => {
-  const { page, click, until } = await mounted(1440)
-
-  await click(opener)
-
-  await click(options)
-
-  await until(`!!${element('[role="menuitem"]')}`)
-
-  await page.press('ArrowDown')
-
-  await page.press('Enter')
-
-  await until(`document.activeElement.textContent === 'Cancel'`)
-
-  return { page, until }
-}
-
 test.each(['Escape', 'Enter'])(
   '%s on Cancel returns focus to room options and keeps the live log',
   async (key) => {
@@ -258,6 +211,54 @@ test.each(['Escape', 'Enter'])(
     ).toEqual([true, 'solid'])
 
     expect(await page.evaluate(`!!${element('.room-scroll')}`)).toBe(true)
+  },
+)
+
+test.each([
+  ['Changed', 51],
+  ['Unavailable', 50],
+  ['Remove', 51],
+])(
+  '%s keeps the room confirmation focused and lets Enter retry only after refusal',
+  async (failure, next) => {
+    const { page, until } = await confirming(failure)
+
+    const dialog = '[role="alertdialog"]'
+    const confirm = `${dialog} [aria-busy]`
+
+    await page.press('Tab')
+
+    await until(focused(confirm))
+
+    await page.evaluate(`(() => {
+      window.confirmations = []
+      document.addEventListener('confirmed', event => window.confirmations.push(event.detail))
+      document.activeElement.addEventListener('blur', () => { window.blurred = true }, { once: true })
+    })()`)
+
+    await page.press('Enter')
+
+    await until(`${element(confirm)}?.ariaBusy === 'true'`)
+
+    expect(await page.evaluate(`${focused(confirm)} && !window.blurred`)).toBe(true)
+
+    await page.press('Enter')
+
+    await mouseClick(page, confirm)
+
+    await page.evaluate("document.dispatchEvent(new Event('refuse'))")
+
+    await until(
+      `!!${element(dialog + ' [role="alert"]')} && ${element(dialog)}.textContent.includes('${next} posts')`,
+    )
+
+    expect(await page.evaluate(`${focused(confirm)} && !window.blurred`)).toBe(true)
+
+    await page.press('Enter')
+
+    await until(`!${element(dialog)}`)
+
+    expect(await page.evaluate('window.confirmations')).toEqual([50, next])
   },
 )
 

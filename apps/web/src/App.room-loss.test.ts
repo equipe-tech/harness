@@ -19,7 +19,6 @@ import { button } from './button-locator.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
-import { FocusRoomReview } from './workspace/components/RoomLossDialog.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
 import { CountLostPosts } from './workspace/room-commands.ts'
 import { WorkspaceClient } from './workspace/services/WorkspaceClient.ts'
@@ -105,24 +104,21 @@ test('a row drop waits for the displayed count, rolls back Changed and asks agai
     .expect(button('API, 1 thread'))
     .toExist()
     .click(confirm)
-    .expectMount(FocusRoomReview())
     .expectExact(place(3))
     .expect(button('Web, 2 threads'))
     .toExist()
     .expect(confirm)
-    .toBeDisabled()
+    .toHaveAttribute('aria-disabled', 'true')
     .fail(PlaceThreads, changed)
     .expectExact(count)
     .expect(button('API, 1 thread'))
     .toExist()
     .expect(confirm)
-    .toBeDisabled()
+    .toHaveAttribute('aria-disabled', 'true')
     .resolve(CountLostPosts, counts(4))
-    .expectMount(FocusRoomReview())
     .expect(dialog)
     .toHaveText(/all 4 posts.*New posts arrived/u)
     .click(confirm)
-    .expectMount(FocusRoomReview())
     .expectExact(place(4))
     .resolve(PlaceThreads, [{ thread: api.id, position: 5 }])
     .expect(dialog)
@@ -155,12 +151,10 @@ test('a heading drop sends zero for an empty room and restores the row on the fi
     .expect(button('API, 1 thread'))
     .toExist()
     .resolve(count, counts(1))
-    .expectMount(FocusRoomReview())
     .expectMount(drag)
     .expect(dialog)
     .toHaveText(/only post.*New posts arrived/u)
     .click(button('Move and delete room'))
-    .expectMount(FocusRoomReview())
     .fail(ChangeThreadGroup, unavailable)
     .expect(dialog)
     .toBeAbsent()

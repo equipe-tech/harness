@@ -20,6 +20,8 @@ type Row = { readonly index: number; readonly node: HTMLElement }
 
 type Reading = ReturnType<typeof anchorAt>
 
+type MeasureCause = 'Resize' | 'Jump' | 'Prepend' | 'Start'
+
 const threshold = 24
 
 const nearOriginalEnd = (top: number, end: number) => top > 0 && Math.abs(end - top) < threshold
@@ -170,12 +172,14 @@ export const RoomLogWindow = Mount.makeStream(
           }
         }
 
-        const readingAt = (scrollTop: number, prepended: boolean) => {
-          if (scrollTop <= 0 && inset >= 0 && !prepended) {
+        const readingAt = (scrollTop: number, cause: MeasureCause) => {
+          if (cause === 'Start' || (scrollTop <= 0 && inset >= 0 && cause !== 'Prepend')) {
             return undefined
           }
 
-          return scrollTop === top ? anchor : anchorAt(rows, viewport, textTop)
+          return scrollTop === top || (cause === 'Prepend' && anchor?.node.isConnected)
+            ? anchor
+            : anchorAt(rows, viewport, textTop)
         }
 
         const place = (height: number, width: number, reading: Reading) => {
@@ -206,7 +210,7 @@ export const RoomLogWindow = Mount.makeStream(
           }
         }
 
-        const measure = (cause: 'Resize' | 'Jump' | 'Prepend' | 'Start') => {
+        const measure = (cause: MeasureCause) => {
           const { clientHeight: height, scrollTop } = viewport
           const width = list.clientWidth
 
@@ -215,9 +219,9 @@ export const RoomLogWindow = Mount.makeStream(
           }
 
           const follow = cause === 'Jump' || model.height === 0 || trackScroll()
-          const reading = cause === 'Start' ? undefined : readingAt(scrollTop, cause === 'Prepend')
+          const reading = readingAt(scrollTop, cause)
 
-          if (cause !== 'Resize') {
+          if (cause === 'Jump' || cause === 'Start') {
             scrolling = undefined
           }
 

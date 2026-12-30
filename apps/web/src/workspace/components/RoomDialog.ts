@@ -20,10 +20,13 @@ const description = (name: string, total: number) => {
   return `This deletes ${count} in "${name}". This can’t be undone.`
 }
 
-const turningOff = ({ state, key }: RoomView) => {
+const turningOff = ({ state, key, queries }: RoomView) => {
   const { change } = state.rooms
+  const current = change?.key === key && change.action._tag === 'TurnOff' ? change : null
+  const sending = current?.error === null
+  const offline = roomReconnecting(queries)
 
-  return change?.key === key && change.action._tag === 'TurnOff' ? change : null
+  return { error: current?.error, sending, offline, disabled: sending || offline }
 }
 
 export const roomDialog = (h: H, view: RoomView) => {
@@ -36,9 +39,7 @@ export const roomDialog = (h: H, view: RoomView) => {
   }
 
   const total = room.value._tag === 'Opened' ? room.value.total : 0
-  const current = turningOff(view)
-  const sending = current?.error === null
-  const offline = roomReconnecting(queries)
+  const { error, sending, offline, disabled } = turningOff(view)
 
   return dialogFrame(h, {
     key: 'turn-off-room',
@@ -58,10 +59,7 @@ export const roomDialog = (h: H, view: RoomView) => {
         h.div.class('dialog-footer').children(
           h.div
             .class('dialog-status')
-            .children(
-              current?.error &&
-                h.p.attr('role', 'alert').children(roomChangeFailureText(current.error)),
-            ),
+            .children(error && h.p.attr('role', 'alert').children(roomChangeFailureText(error))),
           h.div.class('dialog-actions').children(
             dialog
               .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
@@ -72,10 +70,12 @@ export const roomDialog = (h: H, view: RoomView) => {
               .attrs({
                 type: 'button',
                 'aria-busy': `${sending}`,
+                'aria-disabled': `${disabled}`,
                 ...describedHint(offline ? 'Waiting for the connection' : undefined),
               })
-              .disabled(sending || offline)
-              .on('click', AppMessage.ConfirmedRoomOff({ key, sequence: total }))
+              .on('click', () =>
+                disabled ? undefined : AppMessage.ConfirmedRoomOff({ key, sequence: total }),
+              )
               .children(sending ? 'Turning off…' : 'Turn off room'),
           ),
         ),

@@ -1,6 +1,3 @@
-import { Effect } from 'effect'
-import { Component, Mount } from 'effect/ui'
-
 import { buttonClass } from '#components/Button'
 import { dialogFrame } from '#components/DialogFrame'
 import type { DialogParts } from '#components/DialogFrame'
@@ -12,14 +9,6 @@ import type { AppModel } from '../../app-state.ts'
 import { counted } from '../count-label.ts'
 import { showsRoomLoss } from '../ended-rooms.ts'
 import type { RoomLoss } from '../room-panel.ts'
-
-export const FocusRoomReview = Mount.make('FocusRoomReview', {}, (element: HTMLElement) =>
-  Effect.sync(() => {
-    element.focus({ preventScroll: true })
-
-    return Component.noop
-  }),
-)
 
 const move = (edit: RoomLoss['edit']) => {
   if (edit._tag === 'Place') {
@@ -71,7 +60,7 @@ const consequence = (h: H, { edit, rooms }: RoomLoss) => {
 const content = (h: H, dialog: DialogParts, loss: RoomLoss, sequence: number) => {
   const { edit, rooms, sending } = loss
   const cancel = h.button.class(buttonClass({ variant: 'ghost' }))
-  const initial = loss.error === 'Changed' && !sending ? cancel.onMount(FocusRoomReview()) : cancel
+  const disabled = sending || rooms.some(({ posts }) => posts === null)
   const amount = rooms.length
   const title = amount === 1 ? `Delete the room of "${rooms[0]?.name}"?` : `Delete ${amount} rooms?`
   const action = `${move(edit)} and delete ${amount === 1 ? 'room' : counted(amount, 'room')}`
@@ -94,12 +83,11 @@ const content = (h: H, dialog: DialogParts, loss: RoomLoss, sequence: number) =>
     h.div.class('dialog-footer').children(
       h.div.class('dialog-status'),
       h.div.class('dialog-actions').children(
-        dialog.initialFocus(dialog.close(initial)).disabled(sending).children('Cancel'),
+        dialog.initialFocus(dialog.close(cancel)).disabled(sending).children('Cancel'),
         h.button
           .class(buttonClass({ variant: 'destructive' }))
-          .attrs({ type: 'button', 'aria-busy': `${sending}` })
-          .disabled(sending || rooms.some(({ posts }) => posts === null))
-          .on('click', AppMessage.ConfirmedRoomLoss({ sequence }))
+          .attrs({ type: 'button', 'aria-busy': `${sending}`, 'aria-disabled': `${disabled}` })
+          .on('click', () => (disabled ? undefined : AppMessage.ConfirmedRoomLoss({ sequence })))
           .children(action),
       ),
     ),
@@ -116,10 +104,6 @@ export const roomLossDialog = (
     open: showsRoomLoss(loss),
     closed: loss?.sending ? undefined : AppMessage.ClosedRoomLoss({ sequence }),
     viewportClass: 'checkout-viewport',
-    popup: (dialog) => {
-      const popup = h.div.class('dialog')
-      const target = loss?.sending ? popup.onMount(FocusRoomReview()) : popup
-
-      return dialog.popup(target).children(loss && content(h, dialog, loss, sequence))
-    },
+    popup: (dialog) =>
+      dialog.popup(h.div.class('dialog')).children(loss && content(h, dialog, loss, sequence)),
   })

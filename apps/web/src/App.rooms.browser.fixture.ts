@@ -1,8 +1,8 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomPostId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Stream, SubscriptionRef } from 'effect'
+import { Deferred, Effect, Layer, Stream, SubscriptionRef } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { BrowserHost } from 'effect/ui/html'
@@ -65,7 +65,7 @@ const threads = [member, waiting, ...members, other]
 const rooms = [target, { project: target.project, group: 'other' }]
 const total = Number(options['posts'] ?? 50)
 
-const posts = Array.from({ length: total }, (_, index): RoomPost => ({
+const postAt = (index: number): RoomPost => ({
   id: RoomPostId.make(String(index + 1)),
   sequence: index + 1,
   at: Date.UTC(2026, 11, 30, 14, index),
@@ -75,7 +75,9 @@ const posts = Array.from({ length: total }, (_, index): RoomPost => ({
     index % 2
       ? 'The retry lives in payment-queue.ts, not in the worker. It runs twice when the lease expires.'
       : 'I will take the lease. Leave the retry to me.',
-}))
+})
+
+const posts = Array.from({ length: total }, (_, index) => postAt(index))
 
 const requests = workspaceRequests(
   'GetNewChat',
@@ -86,6 +88,7 @@ const requests = workspaceRequests(
   'MarkThreadRead',
   'GetThreadSession',
   'ChangeRoom',
+  'EditThreadGroup',
   'PostToRoom',
   'ReadRoomPosts',
 )
@@ -108,6 +111,34 @@ document.body.append(container)
 Effect.gen(function* () {
   const page = openPage({ posts, total, hasOlder: false })
   const room = yield* SubscriptionRef.make<WatchedRoom>(page)
+  const reply = yield* Deferred.make<void>()
+  let current = page
+  let refusal = options['refusal']
+
+  const confirm = (sequence: number | undefined) =>
+    Effect.gen(function* () {
+      document.dispatchEvent(new CustomEvent('confirmed', { detail: sequence }))
+
+      if (!refusal) {
+        return
+      }
+
+      const failure = refusal
+
+      refusal = undefined
+
+      yield* Deferred.await(reply)
+
+      if (failure === 'Unavailable') {
+        return yield* unavailable()
+      }
+
+      current = openPage({ posts: [...posts, postAt(total)], total: total + 1, hasOlder: false })
+
+      yield* SubscriptionRef.set(room, current)
+
+      return yield* Effect.fail(new RoomError({ reason: 'Changed' }))
+    })
 
   const http = workspaceHttp(requests).pipe(
     Layer.provide(
@@ -122,9 +153,15 @@ Effect.gen(function* () {
         MarkThreadRead: () => Effect.void,
         GetThreadSession: () => Effect.succeed(waiting),
         PostToRoom: unavailable,
-        ReadRoomPosts: () => Effect.succeed(page),
+        ReadRoomPosts: () => Effect.succeed(current),
+        EditThreadGroup: ({ project, deletesRooms }) =>
+          confirm(deletesRooms?.[0].sequence).pipe(Effect.as({ project, groups: [] })),
         ChangeRoom: ({ action }) =>
-          SubscriptionRef.set(room, action._tag === 'TurnOn' ? page : { _tag: 'Off' }),
+          action._tag === 'TurnOn'
+            ? SubscriptionRef.set(room, page)
+            : confirm(action.sequence).pipe(
+                Effect.andThen(SubscriptionRef.set(room, { _tag: 'Off' })),
+              ),
       }),
     ),
   )
@@ -161,6 +198,12 @@ Effect.gen(function* () {
   document.addEventListener('show-question', () =>
     root.send(AppMessage.OpenedRoomQuestion({ thread: waiting.id, sequence: 4 })),
   )
+
+  document.addEventListener('remove-billing', () =>
+    root.send(AppMessage.PickedRowGroup({ id: other.id, action: 'Remove' })),
+  )
+
+  document.addEventListener('refuse', () => Effect.runSync(Deferred.succeed(reply, undefined)))
 
   document.addEventListener('stop-collaboration', () => {
     Effect.runSync(SubscriptionRef.set(room, { ...page, settings: { collaboration: false } }))

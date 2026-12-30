@@ -155,7 +155,7 @@ const addressed = <M>(
 ) =>
   mentions.length > 0 &&
   h.span.class('room-to').children(
-    'to ',
+    ' to ',
     mentions.slice(0, 3).flatMap((id, i) => [i > 0 && ', ', link(h, threads, picked, id)]),
     mentions.length > 3 && ` and ${mentions.length - 3} more`,
   )
@@ -172,12 +172,14 @@ const heading = <M>(
   return h.div
     .class('room-by')
     .children(
-      h.strong.children(author._tag === 'User' ? 'You' : link(h, threads, picked, author.thread)),
-      author._tag === 'Thread' &&
-        titles(threads).has(author.thread) &&
-        !titles(members).has(author.thread) &&
-        h.span.children('left the group'),
-      addressed(h, mentions, threads, picked),
+      h.span.children(
+        h.strong.children(author._tag === 'User' ? 'You' : link(h, threads, picked, author.thread)),
+        author._tag === 'Thread' &&
+          titles(threads).has(author.thread) &&
+          !titles(members).has(author.thread) &&
+          ' left the group',
+        addressed(h, mentions, threads, picked),
+      ),
       messageTime(h, at),
     )
 }
@@ -306,8 +308,10 @@ export const outgoingRoomPost = <M>(
     h.div
       .class('room-by')
       .children(
-        h.strong.children('You'),
-        addressed(h, addressedThreads(outgoing), threads, picked),
+        h.span.children(
+          h.strong.children('You'),
+          addressed(h, addressedThreads(outgoing), threads, picked),
+        ),
       ),
     roomPostBody(h, request.post, request.text, { marks: request.mentions, threads, picked }),
     h.div.class('room-sent').children(

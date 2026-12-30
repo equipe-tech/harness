@@ -1,47 +1,22 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
-
-const openPage = serveBrowserFixture(import.meta.resolve('./RoomLog.fixture.ts'), {
-  stylesheets: ['tokens', 'styles', 'room-log'],
-  extraCss: 'main { height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; }',
-})
-
-const viewport = "document.querySelector('.room-scroll')"
-const row = (index: number) => `document.querySelector('li[aria-posinset="${index}"]')`
-const mounted = "document.querySelectorAll('li').length"
-const jump = "document.querySelector('.jump-latest-button')"
-const rect = (node: string) => `${node}?.getBoundingClientRect()`
-
-const endVisible = (index: number) =>
-  `${rect(row(index))}?.bottom <= ${rect(viewport)}?.bottom + 1 &&
-   ${rect(row(index))}?.bottom > ${rect(viewport)}?.top &&
-   ${viewport}.scrollHeight - ${viewport}.scrollTop - ${viewport}.clientHeight <= 1`
-
-const opened = async (count: number, attributes = '') => {
-  const page = await openPage({
-    width: 360,
-    height: 800,
-    head: '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\'">',
-    body: `<body data-count="${count}" ${attributes}>`,
-  })
-
-  expect(await waitFor(page, endVisible(count))).toBe(true)
-
-  return page
-}
-
-const frame = (page: Bun.WebView, change: string) =>
-  page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
-    const main = document.querySelector('main')
-    const height = main.clientHeight
-    const log = ${viewport}
-    ${change}
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-      gap: log.scrollHeight - log.scrollTop - log.clientHeight,
-      jump: !!${jump}
-    })))
-  }))`)
+import { waitFor } from '../../browser.test-utils.ts'
+import {
+  atEnd,
+  deliveryGaps,
+  endVisible,
+  frame,
+  headings,
+  held,
+  jump,
+  mounted,
+  opened,
+  pendingPage,
+  rect,
+  row,
+  startKey,
+  viewport,
+} from './RoomLog.browser.fixture.ts'
 
 const swapCards = `
   main.style.height = height + 160 + 'px'
@@ -203,28 +178,15 @@ test.each([50, 5000])('windows %i posts and follows additions only at the end', 
   expect(await page.evaluate<number>(mounted)).toBeLessThanOrEqual(60)
 })
 
+test.each([320, 360])(
+  'addressed posts keep You whole and a former member’s long byline inside %i px',
+  async (width) => {
+    expect(await headings(width)).toEqual({ lines: 1, fits: true, links: 4, timeInView: true })
+  },
+)
+
 test('a delivery stays closer to its post than the next, including wrapped failures and resend', async () => {
-  const page = await opened(6, 'data-deliveries data-consecutive')
-
-  await page.cdp('Emulation.setDeviceMetricsOverride', {
-    width: 360,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  })
-
-  await frame(page, '')
-
-  const gaps = await page.evaluate<
-    Array<{ above: number; below: number }>
-  >(`[1, 3, 4, 5].map(index => {
-    const row = document.querySelector('li[aria-posinset="' + index + '"]')
-    const text = row.querySelector('.room-text').getBoundingClientRect()
-    const next = row.nextElementSibling.querySelector('.room-text').getBoundingClientRect()
-    const line = row.querySelector('.room-sent')
-    const status = (line.querySelector('span') ?? line).getBoundingClientRect()
-    return { above: status.top - text.bottom, below: next.top - line.getBoundingClientRect().bottom }
-  })`)
+  const { page, gaps } = await deliveryGaps()
 
   expect(await page.evaluate(`!!${row(4)}.querySelector('.room-sent button')`)).toBe(true)
 
@@ -250,23 +212,6 @@ test('a delivery stays closer to its post than the next, including wrapped failu
     expect(above).toBeLessThan(below)
   }
 })
-
-const held = async (motion: string) => {
-  const page = await opened(50, 'data-tall')
-
-  await page.evaluate(`(() => {
-    window.released = new Promise(done => {
-      document.addEventListener('released', event => done(event.detail), { once: true })
-    })
-    window.climbed = new Promise(done => document.addEventListener('climbed', () => done(true), { once: true }))
-    document.dispatchEvent(new Event('${motion}'))
-  })()`)
-
-  return page
-}
-
-const atEnd = (index: number) =>
-  `${endVisible(index)} && ${viewport}.scrollHeight === ${viewport}.scrollTop + ${viewport}.clientHeight`
 
 test('a continuous upward scroll through tall posts keeps the reader on the same post at release', async () => {
   const page = await held('fling')
@@ -306,13 +251,7 @@ test.each(['Home', 'Cmd+Up'])(
 
     await page.evaluate('window.climbed')
 
-    if (key === 'Home') {
-      await page.press('Home')
-    } else {
-      for (const type of ['keyDown', 'keyUp']) {
-        await page.cdp('Input.dispatchKeyEvent', { type, key: 'ArrowUp', modifiers: 4 })
-      }
-    }
+    await startKey(page, key)
 
     expect(await page.evaluate('window.released')).toMatchObject({ during: 17 })
 
@@ -406,13 +345,69 @@ test.each([
     await waitFor(page, `${viewport}.scrollTop === 0 && !!document.querySelector('#prepend')`),
   ).toBe(true)
 
+  await frame(page, '')
+
   const before = await page.evaluate<number>(top)
 
   await page.evaluate("document.querySelector('#prepend').click()")
 
-  expect(await waitFor(page, `!!${row(95)} && !${row(96)}?.querySelector('.room-day')`)).toBe(true)
+  expect(
+    await waitFor(
+      page,
+      `${rect(row(95))}?.bottom <= ${top} && !${row(96)}?.querySelector('.room-day')`,
+    ),
+  ).toBe(true)
 
   expect(Math.abs((await page.evaluate<number>(top)) - before)).toBeLessThan(1)
+})
+
+test.each(['Home', 'Cmd+Up'])(
+  '%s anchors the first text even when the page arrives on keydown',
+  async (key) => {
+    const { page, above, anchored } = await pendingPage()
+
+    await page.evaluate(`${viewport}.addEventListener('keydown', () => {
+      document.querySelector('#prepend').click()
+    }, { once: true })`)
+
+    await startKey(page, key)
+
+    expect(await waitFor(page, above)).toBe(true)
+
+    await frame(page, '')
+
+    expect(await page.evaluate(anchored)).toBe(true)
+  },
+)
+
+test('the text stays at the top when a prepend beats the scroll event and removes its heading', async () => {
+  const { page, above, anchored } = await pendingPage()
+
+  await frame(
+    page,
+    `
+    log.scrollTop = 0
+    document.querySelector('#prepend').click()
+  `,
+  )
+
+  expect(await waitFor(page, above)).toBe(true)
+
+  expect(await page.evaluate(anchored)).toBe(true)
+})
+
+test('prepending mid-fling preserves the native target and the text when the gesture settles', async () => {
+  const { page, above, anchored } = await pendingPage()
+
+  await page.evaluate("document.dispatchEvent(new Event('pagingFling'))")
+
+  expect(await waitFor(page, above)).toBe(true)
+
+  expect(await page.evaluate(`${viewport}.scrollTop`)).toBe(80)
+
+  await page.evaluate("document.dispatchEvent(new Event('continue-fling'))")
+
+  expect(await waitFor(page, `${viewport}.scrollTop > 160 && ${anchored}`)).toBe(true)
 })
 
 test('keeps post 100 in place across an older page, new posts and a growing row above it', async () => {
