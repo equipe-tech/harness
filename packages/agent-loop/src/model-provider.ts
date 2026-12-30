@@ -113,6 +113,7 @@ export type ModelRequest = ModelConfiguration & {
   readonly runId: RunId
   readonly responseId: ResponseId
   readonly account: Option.Option<string>
+  readonly authorize?: Effect.Effect<void, ProviderError>
   readonly firstAcceptedSequence?: number | undefined
   readonly memory?: {
     readonly characters: number

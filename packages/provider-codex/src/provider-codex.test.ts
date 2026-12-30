@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ModelProvider, modelRouterLayer } from '@harness/agent-loop/model-provider'
+import { ModelProvider, modelRouterLayer, ProviderError } from '@harness/agent-loop/model-provider'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ResponseId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Duration, Effect, Fiber, Option, Queue, Redacted, Result, Stream } from 'effect'
@@ -664,6 +664,27 @@ test('refreshes a still-valid credential on HTTP 401 and replays the same reques
 
   expect(requests[1]?.body).toEqual(requests[0]?.body)
   expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, true])
+})
+
+test.each([
+  ['the first request', 0],
+  ['the retry after a 401 refresh', 1],
+])('sends nothing more when authorization ends before %s', async (_name, permitted) => {
+  const { respond, requests } = refreshScenario(sse(terminal))
+  let checks = 0
+
+  const authorize = Effect.suspend(() =>
+    checks++ < permitted
+      ? Effect.void
+      : Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message: 'Withdrawn' })),
+  )
+
+  expect(await invoke(respond, { ...request, authorize })).toMatchObject({
+    _tag: 'Failure',
+    failure: { message: 'Withdrawn' },
+  })
+
+  expect(requests).toHaveLength(permitted)
 })
 
 test('interrupts a stream waiting for a 401 refresh and still saves the rotation', async () => {

@@ -1,3 +1,4 @@
+import { ProviderError } from '@harness/agent-loop/model-provider'
 import type {
   ModelCapability,
   ModelProvider,
@@ -145,6 +146,12 @@ const accountFor = Effect.fnUntraced(function* (
   return limited.has(account.id) || limited.has('') ? undefined : account
 })
 
+const withdrawn = () =>
+  new ProviderError({
+    reason: 'ProviderUnavailable',
+    message: 'The observer no longer has consent to read this project.',
+  })
+
 export const makeDecisionObserver = (
   provider: ModelProvider['Service'],
   ledger: QuotaLedger['Service'] | undefined,
@@ -181,6 +188,14 @@ export const makeDecisionObserver = (
       return without('Unavailable')
     }
 
+    let refused = false
+
+    const authorize = Effect.flatMap(current, (permitted) => {
+      refused = !permitted
+
+      return permitted ? Effect.void : Effect.fail(withdrawn())
+    })
+
     const request: ModelRequest = {
       threadId: ThreadId.make(crypto.randomUUID()),
       runId: RunId.make(crypto.randomUUID()),
@@ -189,6 +204,7 @@ export const makeDecisionObserver = (
       thinking,
       speed: 'standard',
       account: Option.some(account.id),
+      authorize,
       tools: [],
       systemPrompt: instruction,
       messages: [{ _tag: 'UserMessage', text, attachments: [], mentions: [] }],
@@ -215,9 +231,13 @@ export const makeDecisionObserver = (
 
     const answer = yield* singleResponseText(events, 4096).pipe(
       Effect.ensuring(provider.releaseSession?.(request).pipe(Effect.ignore) ?? Effect.void),
+      Effect.catchIf(
+        () => refused,
+        () => Effect.succeed(null),
+      ),
     )
 
-    return verdict(input, answer)
+    return refused ? without('Unavailable') : verdict(input, answer)
   })
 
   return Effect.fnUntraced(function* (

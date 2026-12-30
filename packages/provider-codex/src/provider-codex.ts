@@ -148,6 +148,8 @@ const makeProvider = Effect.gen(function* () {
       HttpClientRequest.bodyJsonUnsafe(body),
     )
 
+    yield* request.authorize ?? Effect.void
+
     const startedAt = yield* Clock.monotonicTimeNanos
 
     const response = yield* client.execute(post).pipe(

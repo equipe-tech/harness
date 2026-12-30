@@ -3,8 +3,8 @@ import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { ModelProvider } from '@harness/agent-loop/model-provider'
-import type { ProviderError, ProviderEvent } from '@harness/agent-loop/model-provider'
+import { ModelProvider, ProviderError } from '@harness/agent-loop/model-provider'
+import type { ProviderEvent } from '@harness/agent-loop/model-provider'
 import type { ModelMessage } from '@harness/agent-loop/thread-projections'
 import { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { Deferred, Effect, Option, Result, Stream } from 'effect'
@@ -511,6 +511,35 @@ test('sends an image without text as image blocks alone in a fresh, warm, and im
     ),
   )
 })
+
+test.each([
+  ['before', 0, 0],
+  ['after', 1, 1],
+])(
+  'writes no message when authorization ends %s Claude Code starts',
+  async (_name, permitted, launches) => {
+    const { output, log } = await withStubLog(async (path) => {
+      await Bun.write(path, '')
+
+      let checks = 0
+
+      const authorize = Effect.suspend(() =>
+        checks++ < permitted
+          ? Effect.void
+          : Effect.fail(new ProviderError({ reason: 'ProviderUnavailable', message: 'Withdrawn' })),
+      )
+
+      return run(
+        readEvents({ ...withImages([imageOnly]), authorize }).pipe(Effect.result),
+        stubLayer({ env: { STUB_LOG: path } }),
+      )
+    })
+
+    expect(output).toMatchObject({ _tag: 'Failure', failure: { message: 'Withdrawn' } })
+    expect(log.match(/"launch":/gu) ?? []).toHaveLength(launches)
+    expect(log).not.toContain('"images":')
+  },
+)
 
 describe('usage credits', () => {
   let denied: ProviderError

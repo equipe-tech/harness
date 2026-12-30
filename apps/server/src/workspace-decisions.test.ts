@@ -363,6 +363,7 @@ test('structured questions give context but cannot supply a quote; no invalid ta
         reply({ ...proposal, quote: 'Which order?' }),
         reply({ ...proposal, operation: 'Replace', target: 12 }),
         reply(proposal),
+        ({ authorize }) => Stream.unwrap(Effect.as(authorize ?? Effect.void, reply(proposal)())),
       ])
 
       const selected = {
@@ -399,6 +400,19 @@ test('structured questions give context but cannot supply a quote; no invalid ta
       })
 
       expect(candidate.requests).toHaveLength(3)
+
+      let checks = 0
+
+      expect(
+        yield* observe(
+          input,
+          Effect.sync(() => checks++ === 0),
+        ),
+      ).toMatchObject({
+        outcome: 'Unavailable',
+        proposal: null,
+        usage: null,
+      })
     }),
   ))
 
