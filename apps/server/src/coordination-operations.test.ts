@@ -16,6 +16,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import { SqlClient, Statement } from 'effect/sql'
 
 import { recordPlans, threadScans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
+import { seedRoom } from '../../../packages/thread-runtime/src/room-logs.fixture.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
 import { run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
@@ -890,6 +891,48 @@ test('edits only groups of its own project and publishes every affected thread',
       })
 
       expect((yield* coordination.get(project)).groups).toEqual([])
+    }),
+  ))
+
+test('an agent cannot end a room with posts even with the correct confirmation', () =>
+  run(
+    Effect.gen(function* () {
+      const { call, source, database, coordination, project } = yield* fixture
+      using db = new Database(database)
+
+      seedRoom(db, project, [target], 1)
+
+      seedRoom(db, project, [source], 0, { id: 'web', name: 'Web' })
+
+      const edit = { group: 'api', threads: [target] }
+      const forged = { ...edit, deletesRooms: [{ group: 'api', sequence: 1 }] }
+
+      expect(
+        yield* Effect.flip(call('group_threads', { action: 'ungroup', ...edit })),
+      ).toMatchObject({
+        _tag: 'ToolFailure',
+        message:
+          'This would delete the log of the room of the group. Only the user can do that. Nothing was changed.',
+      })
+
+      expect(
+        yield* Effect.flip(call('group_threads', { action: 'ungroup', ...forged })),
+      ).toMatchObject(denied)
+
+      expect(
+        yield* Effect.flip(coordination.manageGroup(source, { action: 'ungroup', ...forged })),
+      ).toMatchObject({
+        _tag: 'RoomLogKept',
+      })
+
+      yield* call('group_threads', { action: 'remove', threads: [source] })
+
+      expect((yield* coordination.get(project)).groups).toEqual([
+        { id: 'api', name: 'API', threads: [target] },
+      ])
+
+      expect(db.query('SELECT group_id FROM rooms').all()).toEqual([{ group_id: 'api' }])
+      expect(db.query('SELECT room FROM room_posts').all()).toEqual([{ room: 'room-api' }])
     }),
   ))
 

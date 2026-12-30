@@ -312,8 +312,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     },
     deletions: {
       ...deletions,
-      remove: (id, confirmed, discard, summaries) =>
-        change(deletions.remove(id, confirmed, discard, summaries), id),
+      remove: (id, ...rest) => change(deletions.remove(id, ...rest), id),
     },
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),

@@ -76,16 +76,21 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             isChat(member.id) ? { id: member.id } : member,
           )
 
-          const revision = jsonDigest([id, confirmed, pending])
+          const room = yield* catalog.deletions.endedRoom(id).pipe(Effect.mapError(unavailable))
+
+          const revision = jsonDigest(
+            room ? [id, confirmed, pending, room] : [id, confirmed, pending],
+          )
 
           const impact: ThreadDeletionImpact = {
             revision,
             workers: Math.max(0, members.length - chats.length - 1),
             ...(chats.length > 0 && { sideChats: chats.length }),
+            ...(room && { room: { name: room.name, posts: room.posts } }),
             worktree,
           }
 
-          return { members, chats, impact, pending, unplaced }
+          return { members, chats, impact, pending, unplaced, room }
         })
 
       const impact = (id: ThreadId) => impactOf(id).pipe(Effect.map(({ impact }) => impact))
@@ -154,7 +159,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
         summaries: ReadonlyArray<InheritanceSummary>,
       ) =>
         Effect.gen(function* () {
-          const { members, impact, pending } = yield* confirmedImpact(id, confirmed)
+          const { members, impact, pending, room } = yield* confirmedImpact(id, confirmed)
 
           const removed = yield* lockedCatalogWrite(
             authority,
@@ -164,7 +169,13 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
               id,
               members.map((member) => member.id),
               catalog.deletions
-                .remove(id, members, pending, summaries)
+                .remove(
+                  id,
+                  members,
+                  pending,
+                  summaries,
+                  room && { group: room.group, sequence: room.posts },
+                )
                 .pipe(Effect.catchTag('ThreadInheritorChanged', () => Effect.succeed(undefined))),
             ),
           ).pipe(Effect.provideService(ThreadCatalog, catalog))

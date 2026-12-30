@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { dirname, join } from 'node:path'
 
@@ -23,6 +24,7 @@ import {
   scriptedProvider,
   stop,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { seedRoom } from '../../../packages/thread-runtime/src/room-logs.fixture.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -168,6 +170,71 @@ test('refuses a redirected spill directory and retains the deletion for retry af
       expect(yield* reopened.remove(id, impact)).toEqual({ _tag: 'None' })
       expect(yield* fs.exists(second)).toBe(false)
       expect(yield* catalog.find(worker)).toEqual(Option.none())
+    }),
+  ))
+
+test('deleting the last thread names the room and rejects older clients and stale counts', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, id } = yield* threadProject
+
+      yield* Layer.build(ThreadStore.sqlite(database))
+
+      const deletion = yield* deletionFor(database, yield* makeThreadAuthority)
+      using db = new Database(database)
+      const post = seedRoom(db, cwd, [id], 2)
+      const impact = yield* deletion.impact(id)
+      const { room, ...legacy } = impact
+      const changed = { _tag: 'WorkspaceError', reason: 'DeletionChanged' }
+
+      expect(room).toEqual({ name: 'API', posts: 2 })
+      expect(yield* Effect.flip(deletion.remove(id, legacy))).toMatchObject(changed)
+      expect(yield* deletion.impact(id)).toEqual(impact)
+
+      post(3)
+
+      expect(yield* Effect.flip(deletion.remove(id, impact))).toMatchObject(changed)
+
+      const current = yield* deletion.impact(id)
+
+      expect(current.revision).not.toBe(impact.revision)
+      expect(current.room).toEqual({ name: 'API', posts: 3 })
+      expect(db.query('SELECT thread_id FROM room_members').all()).toEqual([{ thread_id: id }])
+      expect(yield* deletion.remove(id, current)).toEqual({ _tag: 'None' })
+      expect(db.query('SELECT id FROM threads').all()).toEqual([])
+      expect(db.query('SELECT id FROM rooms').all()).toEqual([])
+      expect(db.query('SELECT id FROM room_posts').all()).toEqual([])
+    }),
+  ))
+
+test('an empty room or a remaining archived coordinator does not change the deletion impact', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, cwd, id } = yield* threadProject
+      const catalog = Context.get(yield* Layer.build(threadCatalogLayer(database)), ThreadCatalog)
+
+      yield* Layer.build(ThreadStore.sqlite(database))
+
+      const deletion = yield* deletionFor(database, yield* makeThreadAuthority)
+      const impact = yield* deletion.impact(id)
+      using db = new Database(database)
+      const post = seedRoom(db, cwd, [id], 0)
+
+      expect(yield* deletion.impact(id)).toEqual(impact)
+
+      const sibling = yield* catalog.create({ cwd, ...settings, group: 'api' })
+
+      yield* catalog.archives.archive(sibling, 1)
+
+      post(1)
+
+      expect(yield* deletion.impact(id)).toEqual(impact)
+
+      yield* deletion.remove(id, impact)
+
+      const last = yield* deletion.impact(sibling)
+
+      expect(last.room).toEqual({ name: 'API', posts: 1 })
     }),
   ))
 

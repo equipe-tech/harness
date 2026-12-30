@@ -4,6 +4,7 @@ import { Effect, Schema } from 'effect'
 import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
+import { lastRoomOf } from './room-logs.ts'
 import { onUpdateError } from './thread-catalog-error.ts'
 
 const Reconnect = Schema.Struct({
@@ -77,6 +78,14 @@ export const reconnectCheckout = (sql: SqlClient.SqlClient) => {
       const { id, path, project, nextPath, nextProject } = request
       const source = project ?? path
       const destination = nextProject ?? nextPath
+
+      if (source !== destination) {
+        const room = yield* lastRoomOf(sql, id)
+
+        if (room) {
+          yield* sql`UPDATE rooms SET project = ${destination} WHERE id = ${room.id} AND project = ${source}`
+        }
+      }
 
       yield* moveCoordinator(request)
 

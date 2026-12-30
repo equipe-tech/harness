@@ -3,8 +3,9 @@ import { expect, test } from 'bun:test'
 
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import { Effect, Option } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 
+import { seedRoom } from './room-logs.fixture.ts'
 import { startProject } from './thread-starts.fixture.ts'
 
 const observed = { path: '/old', project: '/project', branch: 'topic', head: 'later' }
@@ -62,6 +63,55 @@ test('moves only the coordinator and workers with both revisions, even with an o
     )
 
     expect(yield* storage.reconnect(request).pipe(Effect.flip)).toMatchObject(rejected)
+  }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
+})
+
+test('moves the room before its last coordinator so that unread posts survive reconnect', async () => {
+  await Effect.gen(function* () {
+    const { catalog, filename, thread } = yield* startProject
+
+    yield* Layer.build(ThreadStore.sqlite(filename))
+
+    const a = yield* catalog.create({ ...thread, startId: ThreadId.make('a'), cwd: '/first' })
+
+    const b = yield* catalog.create({
+      ...thread,
+      origin: undefined,
+      startId: ThreadId.make('b'),
+      cwd: '/old',
+    })
+
+    using db = new Database(filename)
+
+    seedRoom(db, '/project', [a, b], 1)
+
+    db.run(`INSERT INTO room_unread (thread_id, room, sequence, mentioned)
+      VALUES ('b', 'room-api', 1, 0)`)
+
+    const room = db.query('SELECT project FROM rooms')
+
+    yield* catalog.storage.reconnect({
+      id: a,
+      path: '/first',
+      project: '/project',
+      nextPath: '/second',
+      nextProject: '/moved',
+    })
+
+    expect(room.get()).toEqual({ project: '/project' })
+
+    yield* catalog.storage.reconnect({ id: b, path: '/old', project: '/project', ...target })
+
+    expect(room.get()).toEqual({ project: '/moved' })
+
+    expect(db.query('SELECT thread_id, sequence FROM room_unread').all()).toEqual([
+      { thread_id: 'b', sequence: 1 },
+    ])
+
+    expect(db.query('SELECT thread_id FROM room_members ORDER BY thread_id').all()).toEqual([
+      { thread_id: 'a' },
+      { thread_id: 'b' },
+    ])
   }).pipe(Effect.scoped, Effect.timeout('30 seconds'), Effect.runPromise)
 })
 

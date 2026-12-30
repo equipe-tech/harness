@@ -8,7 +8,7 @@ import type { GroupThreads, ProjectGroups } from '@harness/contracts/coordinatio
 import type { ThreadId } from '@harness/contracts/ids'
 import type { PlaceThreads } from '@harness/contracts/thread-placement'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Effect, Equal, Schema } from 'effect'
+import { Data, Effect, Equal, Predicate, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -20,11 +20,16 @@ import {
   placementGroup,
   requireMembers,
 } from './group-members.ts'
+import { endRooms, groupsOf } from './room-logs.ts'
 import { storedProjects } from './saved-projects.ts'
 import { assignGroup, groupMetadata, healGroups, readGroups } from './thread-groups.ts'
 import { placeThreads } from './thread-placements.ts'
 
 const denied = () => new WorkspaceError({ reason: 'Unauthorized' })
+
+class RoomLogKept extends Data.TaggedError('RoomLogKept') {}
+
+type AgentGroupEdit = Omit<typeof GroupThreads.Type, 'project' | 'deletesRooms'>
 
 const transaction =
   (layer: ReturnType<typeof threadDatabaseWriter>) =>
@@ -32,7 +37,11 @@ const transaction =
     Effect.flatMap(SqlClient.SqlClient, (sql) => sql.withTransaction(operation(sql))).pipe(
       Effect.provide(layer),
       Effect.mapError((error) =>
-        error instanceof WorkspaceError ? error : new WorkspaceError({ reason: 'Unavailable' }),
+        Predicate.isTagged(error, 'WorkspaceError') ||
+        Predicate.isTagged(error, 'RoomError') ||
+        Predicate.isTagged(error, 'RoomLogKept')
+          ? error
+          : new WorkspaceError({ reason: 'Unavailable' }),
       ),
     )
 
@@ -147,7 +156,7 @@ const existingGroup = Effect.fnUntraced(function* (
   return found
 })
 
-const editGroup = Effect.fnUntraced(function* (
+const groupChange = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   input: typeof GroupThreads.Type,
 ) {
@@ -159,22 +168,22 @@ const editGroup = Effect.fnUntraced(function* (
     const threads = yield* selectedThreads(sql, input)
     const title = yield* groupName(name ?? 'New group')
 
-    return yield* assignGroup(sql, threads, groupMetadata(title, requestedLook(input)))
+    return { threads, next: groupMetadata(title, requestedLook(input)) }
   }
 
   if (action === 'remove' && input.group === undefined) {
-    return yield* assignGroup(sql, yield* selectedThreads(sql, input), null)
+    return { threads: yield* selectedThreads(sql, input), next: null }
   }
 
   const { metadata, threads: current } = yield* existingGroup(sql, input)
 
   switch (action) {
     case 'rename':
-      return yield* assignGroup(sql, current, yield* renamedGroup(metadata, input))
+      return { threads: current, next: yield* renamedGroup(metadata, input) }
     case 'ungroup':
-      return yield* assignGroup(sql, current, null)
+      return { threads: current, next: null }
     case 'add':
-      return yield* assignGroup(sql, yield* selectedThreads(sql, input), metadata)
+      return { threads: yield* selectedThreads(sql, input), next: metadata }
     case 'remove': {
       const threads = yield* selectedThreads(sql, input)
       const members = new Set(current)
@@ -183,9 +192,20 @@ const editGroup = Effect.fnUntraced(function* (
         return yield* invalid()
       }
 
-      return yield* assignGroup(sql, threads, null)
+      return { threads, next: null }
     }
   }
+})
+
+const editGroup = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  input: typeof GroupThreads.Type,
+) {
+  const { threads, next } = yield* groupChange(sql, input)
+  const previous = input.action === 'rename' ? [] : yield* groupsOf(sql, threads)
+  const affected = yield* assignGroup(sql, threads, next)
+
+  return { previous, affected }
 })
 
 const access = Effect.fnUntraced(function* (
@@ -323,7 +343,7 @@ const recipientState = Effect.fnUntraced(function* (
 const manageGroup = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   source: ThreadId,
-  input: Omit<typeof GroupThreads.Type, 'project'>,
+  input: AgentGroupEdit,
 ) {
   const { project } = yield* access(sql, source)
 
@@ -333,7 +353,13 @@ const manageGroup = Effect.fnUntraced(function* (
     }
   }
 
-  return yield* editGroup(sql, { ...input, project })
+  const { previous, affected } = yield* editGroup(sql, { ...input, project })
+
+  yield* endRooms(sql, project, previous).pipe(
+    Effect.catchTag(['WorkspaceError', 'RoomError'], () => Effect.fail(new RoomLogKept())),
+  )
+
+  return affected
 })
 
 export const makeCoordination = (database: string) => {
@@ -344,7 +370,7 @@ export const makeCoordination = (database: string) => {
     directory: (source: ThreadId) => read((sql) => directory(sql, source)),
     authorizeOrganization: (source: ThreadId, target: ThreadId) =>
       read((sql) => authorizeOrganization(sql, source, target)),
-    manageGroup: (source: ThreadId, input: Omit<typeof GroupThreads.Type, 'project'>) =>
+    manageGroup: (source: ThreadId, input: AgentGroupEdit) =>
       write((sql) => manageGroup(sql, source, input)),
     get: (project: string) =>
       read((sql) => Effect.andThen(requireProject(sql, project), projectGroups(sql, project))),
@@ -359,7 +385,9 @@ export const makeCoordination = (database: string) => {
             return yield* invalid()
           }
 
-          yield* editGroup(sql, input)
+          const { previous } = yield* editGroup(sql, input)
+
+          yield* endRooms(sql, project, previous, input.deletesRooms)
 
           return yield* projectGroups(sql, project)
         }),

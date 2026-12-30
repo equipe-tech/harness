@@ -1,6 +1,7 @@
 import { releaseThreadWaits } from '@harness/agent-loop/background-waits'
 import { eventWriter } from '@harness/agent-loop/event-writer'
 import type { ToolOutputSpill } from '@harness/agent-loop/tool-output'
+import type { RoomLog } from '@harness/contracts/coordination'
 import { ThreadId } from '@harness/contracts/ids'
 import { WorktreeLoss } from '@harness/contracts/workspace-rpc'
 import { Data, Effect, Schema } from 'effect'
@@ -8,6 +9,7 @@ import { SqlSchema } from 'effect/sql'
 import type { SqlClient } from 'effect/sql'
 
 import type { InheritanceSummary } from './inheritance-summary.ts'
+import { endRooms, groupsOf, lastRoomOf } from './room-logs.ts'
 import { directInheritors, unsummarizedInheritors } from './side-chats.ts'
 import { onFindError, onUpdateError } from './thread-catalog-error.ts'
 import { storedThreadSettings } from './thread-settings.ts'
@@ -102,6 +104,13 @@ export const storedThreadDeletions = (
         ),
       ),
     snapshot: (id: ThreadId) => snapshot(id).pipe(Effect.mapError(onFindError)),
+    endedRoom: (id: ThreadId) =>
+      lastRoomOf(sql, id).pipe(
+        Effect.map((room) =>
+          room?.sequence ? { group: room.group, name: room.name, posts: room.sequence } : undefined,
+        ),
+        Effect.mapError(onFindError),
+      ),
     failedStart: (id: ThreadId) =>
       sql`SELECT 1 FROM thread_starts WHERE id = ${id} AND failure IS NOT NULL`.pipe(
         Effect.map((rows) => rows.length > 0),
@@ -112,6 +121,7 @@ export const storedThreadDeletions = (
       confirmed: ReadonlyArray<typeof Member.Type>,
       discard: PendingDiscard | null,
       summaries: ReadonlyArray<InheritanceSummary> = [],
+      room?: RoomLog,
     ) =>
       sql
         .withTransaction(
@@ -155,7 +165,18 @@ export const storedThreadDeletions = (
               `
             }
 
+            const groups = yield* groupsOf(sql, [id])
+            const [group] = groups
+
             yield* sql`DELETE FROM threads WHERE id = ${id} OR coordinator = ${id}`
+
+            if (group) {
+              yield* endRooms(sql, group.project, groups, room && [room]).pipe(
+                Effect.catchTag(['RoomError', 'WorkspaceError'], () =>
+                  Effect.fail(new ThreadDeletionChanged()),
+                ),
+              )
+            }
 
             yield* releaseThreadWaits(sql, removed)
 
