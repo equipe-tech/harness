@@ -76,7 +76,7 @@ export const isSavedDraftKey = (key: string) =>
   key.startsWith(savedDraftPrefix) ||
   key.startsWith(roomDraftPrefix)
 
-const savedDraftLimit = 50
+export const savedDraftLimit = 50
 
 export const draftSaveDelay = '500 millis'
 

@@ -1,0 +1,58 @@
+.room-compose {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.room-compose:has(.composer-notice) {
+  border-block-start: 1px solid var(--edge-default);
+}
+
+.room-compose .composer-area {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+}
+
+.room-compose .room-picker {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--space-1));
+  width: auto;
+  max-height: 40dvh;
+  padding: 0;
+}
+
+.room-picker .composer-drawer {
+  padding: var(--space-1);
+}
+
+.room-compose .composer-notice {
+  overflow-wrap: anywhere;
+}
+
+.room-compose .message-field {
+  max-height: 16dvh;
+}
+
+.room-reach {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+
+.room-reach .truncate {
+  flex: 1;
+  min-width: 0;
+}
+
+.room-over-limit {
+  color: var(--ink-text);
+}
