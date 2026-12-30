@@ -518,6 +518,16 @@ test.each([
 ])(
   'writes no message when authorization ends %s Claude Code starts',
   async (_name, permitted, launches) => {
+    let launched = 0
+
+    const platform = streamPlatform((child) =>
+      Effect.sync(() => {
+        launched++
+
+        return child.stdout
+      }),
+    )
+
     const { output, log } = await withStubLog(async (path) => {
       await Bun.write(path, '')
 
@@ -531,12 +541,12 @@ test.each([
 
       return run(
         readEvents({ ...withImages([imageOnly]), authorize }).pipe(Effect.result),
-        stubLayer({ env: { STUB_LOG: path } }),
+        stubLayer({ env: { STUB_LOG: path } }, platform),
       )
     })
 
     expect(output).toMatchObject({ _tag: 'Failure', failure: { message: 'Withdrawn' } })
-    expect(log.match(/"launch":/gu) ?? []).toHaveLength(launches)
+    expect(launched).toBe(launches)
     expect(log).not.toContain('"images":')
   },
 )
