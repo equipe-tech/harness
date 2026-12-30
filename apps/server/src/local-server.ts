@@ -56,6 +56,7 @@ import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { makeRenameBranch } from './rename-branch.ts'
+import { RoomDelivery } from './room-delivery.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
@@ -324,6 +325,8 @@ const serve = Effect.fnUntraced(function* (
   )
 
   yield* requests.connect.pipe(Effect.provideContext(runtime))
+
+  yield* Layer.build(RoomDelivery.layer(database)).pipe(Effect.provideContext(runtime))
 
   const server = yield* serveWorkspace({
     port,

@@ -1,0 +1,247 @@
+import {
+  finishRoomDelivery,
+  nextRoomDelivery,
+  pendingRoomDeliveries,
+  roomDeliveryMember,
+} from '@harness/agent-loop/room-deliveries'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { projectPendingQuestion } from '@harness/agent-loop/thread-status'
+import { readInputReceiptEvents, ThreadStore } from '@harness/agent-loop/thread-store'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { RoomId, RoomPostId } from '@harness/contracts/room'
+import { CheckoutFailure } from '@harness/contracts/workspace-repair'
+import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import { Clock, Context, Duration, Effect, FiberMap, Layer, Schedule, Schema } from 'effect'
+import type { Scope } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { ThreadCreation } from './thread-creation.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { unavailable } from './workspace-unavailable.ts'
+
+type Pending = Parameters<typeof finishRoomDelivery>[1]
+
+type State = Parameters<typeof finishRoomDelivery>[2]
+
+type Listener = (room: RoomId, post: RoomPostId) => void
+
+const sent = { state: 'Sent' } satisfies State
+const left = { state: 'Left' } satisfies State
+const question = { state: 'Question' } satisfies State
+
+const failed = (reason: Extract<State, { state: 'Failed' }>['reason']): State => ({
+  state: 'Failed',
+  reason,
+})
+
+const rejected = ({ reason }: WorkspaceError): State => {
+  if (reason === 'NotFound' || reason === 'Archived' || reason === 'WorkerThread') {
+    return left
+  }
+
+  if (reason === 'InvalidSettings' || reason === 'InvalidAccount') {
+    return failed('Settings')
+  }
+
+  return failed(Schema.is(CheckoutFailure)(reason) ? 'Checkout' : 'Unavailable')
+}
+
+const maxAge = Duration.toMillis('1 hour')
+const retryWindow = Duration.toMillis('10 minutes')
+const backoff = Schedule.min([Schedule.exponential('100 millis'), Schedule.spaced('30 seconds')])
+
+const retryStorage = <A, E extends { readonly _tag: string }>(query: Effect.Effect<A, E>) =>
+  query.pipe(
+    Effect.tapError(({ _tag }) =>
+      Effect.logWarning('Could not access room deliveries.', { reason: _tag }),
+    ),
+    Effect.retry(backoff),
+  )
+
+const retryBefore = (deadline: number) =>
+  backoff.pipe(
+    Schedule.while(({ now }) => now < deadline),
+    Schedule.modifyDelay(({ now, duration }) =>
+      Effect.succeed(Math.min(deadline - now, Duration.toMillis(duration))),
+    ),
+  )
+
+const beforeSubmission = Effect.fnUntraced(function* (
+  reader: SqlClient.SqlClient,
+  store: ThreadStore['Service'],
+  row: Pending,
+  queued: boolean,
+) {
+  const { thread, requestedAt } = row
+
+  if (!queued && !(yield* roomDeliveryMember(reader, row))) {
+    return left
+  }
+
+  if (yield* store.stoppedSince(thread, requestedAt)) {
+    return queued ? sent : failed('Stopped')
+  }
+
+  if ((yield* Clock.currentTimeMillis) - requestedAt > maxAge) {
+    return queued ? sent : failed('Unavailable')
+  }
+
+  if (!queued && projectPendingQuestion(yield* store.read(thread))) {
+    return question
+  }
+})
+
+const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
+  const execution = yield* ThreadExecution
+  const creation = yield* ThreadCreation
+  const store = yield* ThreadStore
+  const reader = yield* SqlClient.SqlClient
+
+  const writer = Context.get(
+    yield* Layer.build(threadDatabaseWriter(database)),
+    SqlClient.SqlClient,
+  )
+
+  const listeners = new Set<Listener>()
+  const workers = yield* FiberMap.make<ThreadId>()
+  const launch = yield* FiberMap.runtime(workers)()
+  const rescan = new Set<ThreadId>()
+
+  const disposition = Effect.fnUntraced(function* (row: Pending) {
+    const events = yield* readInputReceiptEvents(database, row.thread, row.inputId)
+    const receipt = events.at(-1)?._tag
+
+    if (receipt === 'InputAccepted') {
+      return sent
+    }
+
+    if (receipt === 'InputWithdrawn') {
+      return failed('Withdrawn')
+    }
+
+    return yield* beforeSubmission(reader, store, row, receipt === 'InputQueued')
+  })
+
+  const submit = Effect.fnUntraced(function* (row: Pending) {
+    const state = yield* disposition(row).pipe(Effect.mapError(unavailable))
+
+    if (state) {
+      return state
+    }
+
+    const { thread, inputId, text, marks, requestedAt } = row
+
+    yield* creation.ensureReady(thread)
+
+    yield* execution.submit({ id: thread, inputId, text, mentions: marks }, undefined, {
+      deferred: { requestedAt },
+    })
+
+    execution.changes.publish(thread, 'Interactive')
+
+    return sent
+  })
+
+  const deliverRow = Effect.fnUntraced(function* (row: Pending) {
+    let retrying = false
+
+    const attempt = Effect.gen(function* () {
+      if (retrying) {
+        const current = yield* nextRoomDelivery(reader, row.thread).pipe(
+          Effect.mapError(unavailable),
+        )
+
+        if (
+          current?.room !== row.room ||
+          current.inputId !== row.inputId ||
+          current.requestedAt !== row.requestedAt
+        ) {
+          return
+        }
+      }
+
+      retrying = true
+
+      return yield* submit(row)
+    })
+
+    const state = yield* attempt.pipe(
+      Effect.retry({ times: 1, while: ({ reason }) => reason === 'InvalidInput' }),
+      Effect.retry({
+        while: ({ reason }) => reason === 'Busy' || reason === 'Unavailable',
+        schedule: retryBefore(row.requestedAt + retryWindow),
+      }),
+      Effect.catch((error) => Effect.succeed(rejected(error))),
+    )
+
+    if (state && (yield* retryStorage(finishRoomDelivery(writer, row, state)))) {
+      for (const listener of listeners) {
+        listener(row.room, row.post)
+      }
+    }
+  })
+
+  const drain = Effect.fnUntraced(function* (thread: ThreadId) {
+    yield* Effect.yieldNow
+
+    while (true) {
+      rescan.delete(thread)
+
+      const row = yield* retryStorage(nextRoomDelivery(reader, thread))
+
+      if (!row) {
+        return
+      }
+
+      yield* deliverRow(row)
+    }
+  })
+
+  const wake = (thread: ThreadId) => {
+    if (FiberMap.hasUnsafe(workers, thread)) {
+      rescan.add(thread)
+
+      return
+    }
+
+    launch(thread, drain(thread)).addObserver(() => {
+      if (rescan.delete(thread)) {
+        wake(thread)
+      }
+    })
+  }
+
+  const deliver = (threads: ReadonlyArray<ThreadId>) =>
+    Effect.sync(() => {
+      for (const thread of threads) {
+        wake(thread)
+      }
+    })
+
+  yield* retryStorage(pendingRoomDeliveries(reader)).pipe(
+    Effect.flatMap(deliver),
+    Effect.forkScoped,
+  )
+
+  return {
+    deliver,
+    subscribe: (listener: Listener) =>
+      Effect.acquireRelease(
+        Effect.sync(() => listeners.add(listener)),
+        () => Effect.sync(() => listeners.delete(listener)),
+      ).pipe(Effect.asVoid),
+  }
+})
+
+export class RoomDelivery extends Context.Service<
+  RoomDelivery,
+  {
+    readonly deliver: (threads: ReadonlyArray<ThreadId>) => Effect.Effect<void>
+    readonly subscribe: (listener: Listener) => Effect.Effect<void, never, Scope.Scope>
+  }
+>()('@harness/server/RoomDelivery') {
+  static readonly layer = (database: string) =>
+    Layer.effect(RoomDelivery, makeRoomDelivery(database)).pipe(
+      Layer.provide([ThreadStore.sqlite(database), threadDatabaseReader(database)]),
+    )
+}
