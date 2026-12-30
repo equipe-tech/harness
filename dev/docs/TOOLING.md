@@ -103,7 +103,8 @@ say Done.
 
 Put one tool name and its JSON arguments on each line. Omit `say` to see the results instead.
 Run notes appear in the reply. The sandbox blocks real accounts, access to the rest of your home
-and outbound connections except to the QA port and its private sockets.
+and outbound connections except to the QA port and its private sockets. It also refuses `ps`, so
+Settings shows no child processes, and closing a terminal stops its shell without listing its session.
 
 ## Agent evals
 
