@@ -54,7 +54,10 @@ export const roomDialog = (h: H, view: RoomView) => {
         h.div
           .class('dialog-body')
           .children(
-            dialog.description(h.p.class('dialog-description')).children(description(name, total)),
+            dialog
+              .description(h.p.class('dialog-description'))
+              .attr('aria-live', 'polite')
+              .children(description(name, total)),
           ),
         h.div.class('dialog-footer').children(
           h.div

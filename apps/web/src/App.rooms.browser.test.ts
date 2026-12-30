@@ -251,7 +251,7 @@ test.each([
     await page.evaluate("document.dispatchEvent(new Event('refuse'))")
 
     await until(
-      `!!${element(dialog + ' [role="alert"]')} && ${element(dialog)}.textContent.includes('${next} posts')`,
+      `!!${element(dialog + ' [role="alert"]')} && ${element(dialog + ' [aria-live="polite"]')}?.textContent.includes('${next} posts')`,
     )
 
     expect(await page.evaluate(`${focused(confirm)} && !window.blurred`)).toBe(true)
