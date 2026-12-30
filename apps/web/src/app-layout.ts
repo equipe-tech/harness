@@ -4,6 +4,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
+import type { AppModel } from './app-state.ts'
 import { RoomOpener } from './workspace/components/RoomOpener.ts'
 import { PanelOpener } from './workspace/components/WorkerBadges.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
@@ -53,11 +54,26 @@ const toggledPanelSize = AppDef.update('ToggledWorkerPanelSize', ($) => {
     : $.evolve({ workerPanel: next }).run(savedPanelWidth(next))
 })
 
+export const hiddenSidebar = (model: AppModel) =>
+  model.overlaidSidebar ? !model.panelOpen : model.rail.collapsed
+
+const focusRoomOpener = ($: Parameters<typeof toggledPanelSize>[0]) => {
+  const { model, queries, props } = $
+  const id = selectedId(queries.workspace, model, props.selected)
+
+  if (id && model.rooms.origin?.from === 'Group' && hiddenSidebar(model)) {
+    return HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+  }
+
+  return HtmlCommand.focus(RoomOpener, ({ found }) =>
+    !found && id ? AppMessage.RequestedComposerFocus({ id }) : Component.noop,
+  )
+}
+
 const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
   const next = dismissedPanel(leftRoom(panel))
   const room = shownRoom(panel)
-  const id = selectedId($.queries.workspace, $.model, $.props.selected)
 
   const closed = $.evolve({
     workerPanel: next,
@@ -67,13 +83,7 @@ const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
 
   return closed.run(
     ...(panel.resize === null ? [] : [savedPanelWidth(next)]),
-    ...(room
-      ? [
-          HtmlCommand.focus(RoomOpener, ({ found }) =>
-            !found && id ? AppMessage.RequestedComposerFocus({ id }) : Component.noop,
-          ),
-        ]
-      : []),
+    ...(room ? [focusRoomOpener($)] : []),
     ...(focusedSideChat(panel) === null
       ? []
       : [HtmlCommand.focus(PanelOpener, () => Component.noop)]),

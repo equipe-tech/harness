@@ -7,6 +7,8 @@ import { TestClock } from 'effect/testing'
 
 import { post } from '../../room-post.fixture.ts'
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
+import { joinedOlderPosts } from '../room-log-rows.ts'
+import type { RoomPanel } from '../room-panel.ts'
 import { RoomWatch } from './RoomWatch.ts'
 import type { WatchedRoom } from './RoomWatch.ts'
 import { workspaceWatches } from './WorkspaceClient.ts'
@@ -119,4 +121,61 @@ test('a dropped connection marks the held room until the new first page joins it
     Effect.timeout('30 seconds'),
     Effect.runPromise,
   )
+})
+
+const thread = ThreadId.make('billing')
+
+test('older pages use only the latest delivery even when loaded after both frames', async () => {
+  const saved = post(50)
+
+  const older = {
+    key: 'release',
+    before: 51,
+    status: 'Idle',
+    hasMore: true,
+    posts: [{ ...saved, deliveries: [{ thread, state: 'Failed' }] }],
+  } satisfies RoomPanel['older']
+
+  const [, sending, delivered] = await snapshots(
+    opened(51, 100),
+    { _tag: 'Delivered', post: saved.id, deliveries: [{ thread, state: 'Sending' }] },
+    { _tag: 'Delivered', post: saved.id, deliveries: [{ thread, state: 'Sent' }] },
+  )
+
+  const states = [sending, delivered].map((page) =>
+    page?._tag === 'Opened'
+      ? joinedOlderPosts('release', page, older)?.posts[0]?.deliveries?.[0]?.state
+      : undefined,
+  )
+
+  expect(states).toEqual(['Sending', 'Sent'])
+})
+
+test('a new first page discards a stream prefix with an outstanding delivery', async () => {
+  const [, , restored] = await snapshots(
+    opened(1, 50),
+    { _tag: 'Delivered', post: post(1).id, deliveries: [{ thread, state: 'Sending' }] },
+    opened(2, 51),
+  )
+
+  expect(sequences(restored)[0]).toBe(2)
+  expect(restored).toMatchObject({ hasOlder: true })
+})
+
+test('a reconnected page does not keep an older row whose delivery may have settled offline', async () => {
+  const [first, restored] = await snapshots(opened(51, 100), opened(51, 100))
+
+  const older = {
+    key: 'release',
+    before: 51,
+    status: 'Idle',
+    hasMore: true,
+    posts: [{ ...post(50), deliveries: [{ thread, state: 'Sending' }] }],
+  } satisfies RoomPanel['older']
+
+  const previous = (page: WatchedRoom | undefined) =>
+    page?._tag === 'Opened' ? joinedOlderPosts('release', page, older) : undefined
+
+  expect(previous(first)?.posts[0]?.sequence).toBe(50)
+  expect(previous(restored)).toBeNull()
 })

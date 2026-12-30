@@ -77,7 +77,10 @@ const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId
     ...(thread?.status === 'Waiting' &&
       alert?.kind === 'Waiting' &&
       !hasParent(thread) && {
-        rooms: { ...$.model.rooms, threadAnswer: { thread: id, sequence: alert.sequence } },
+        rooms: {
+          ...$.model.rooms,
+          threadAnswer: { thread: id, sequence: alert.sequence, toolCallId },
+        },
       }),
     ...(triagedThread($) === id && {
       pendingAnswer: {
@@ -112,12 +115,12 @@ const settled = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted })
 })
 
 const releasedAnswer = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) => {
-  const { rooms, answerDrafts } = $.model
+  const { rooms } = $.model
 
   if (
     accepted ||
     rooms.threadAnswer?.thread !== id ||
-    (answerDrafts[id] && answerDrafts[id].toolCallId !== toolCallId)
+    rooms.threadAnswer.toolCallId !== toolCallId
   ) {
     return $.model
   }

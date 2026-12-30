@@ -96,7 +96,9 @@ const Fixture = Html.component({
           olderStatus: before ? 'Loading' : 'Idle',
           outgoing: pending ? outgoing : null,
           resending: null,
-          live: true,
+          resends: [],
+          readOnly: false,
+          offline: false,
         },
         onEmit: {
           RequestedOlder: ({ before }) => FixtureMessage.RequestedPage({ before }),

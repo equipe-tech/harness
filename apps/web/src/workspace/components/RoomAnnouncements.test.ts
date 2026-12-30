@@ -17,7 +17,13 @@ const api = asking('API', 2)
 const idle: ThreadDetail = { ...api, status: 'Idle', alert: null }
 const parent = { ...asking('Parent', 0), status: idle.status, alert: null }
 const props = roomProps(parent, [idle, parent])
-const status = Locator.inside(HtmlLocator.role('complementary'), HtmlLocator.role('status'))
+const speech = HtmlLocator.role('status')
+const posts = HtmlLocator.role('list', { name: 'Posts' })
+
+const status = Locator.inside(
+  HtmlLocator.role('complementary'),
+  Locator.and(speech, Locator.not(Locator.inside(posts, speech))),
+)
 
 const update = (watched: WatchedRoom) => ({ ...props, watched })
 

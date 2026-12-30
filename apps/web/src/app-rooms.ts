@@ -173,7 +173,7 @@ export const roomTurnedOff = AppDef.update('CaughtUpRoom', ($, { key, total }) =
       ...rooms,
       ...(dialog && { turningOff: null }),
       ...(clear && { change: null }),
-      ...(visible && { menu: null }),
+      ...(visible && { menu: null, question: 'First', answering: null }),
     },
   })
 

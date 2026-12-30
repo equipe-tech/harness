@@ -45,7 +45,9 @@ const props: Component.Props<typeof RoomLog> = {
   olderStatus: 'Idle',
   outgoing: null,
   resending: null,
-  live: true,
+  resends: [],
+  readOnly: false,
+  offline: false,
 }
 
 test('keeps untrusted posts literal with only external links and no links to deleted threads', () => {

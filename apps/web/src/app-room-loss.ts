@@ -4,6 +4,7 @@ import { Command, Component, Renderer } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import { hiddenSidebar } from './app-layout.ts'
 import { selectedId } from './app-queries.ts'
 import { submitGroup, visibleWorkspace } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
@@ -174,9 +175,8 @@ const FocusMovedRow = Command.make(
 const focusAfterLoss = ($: Update, { edit }: RoomLoss, fallback: boolean) => {
   const { model, queries, props } = $
   const id = selectedId(queries.workspace, model, props.selected)
-  const hidden = model.overlaidSidebar ? !model.panelOpen : model.rail.collapsed
 
-  if (hidden && id) {
+  if (hiddenSidebar(model) && id) {
     return HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
   }
 

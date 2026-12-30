@@ -7,6 +7,8 @@ import { icon } from '#components/Icon'
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
+import { lengthNotice } from '../attachment-draft.ts'
+import { withLengthNotice } from '../message-draft.ts'
 import { blankRoomDraft, roomAccess, roomDraftCheck } from '../room-draft.ts'
 import { roomChangeFailureText } from '../room-failure.ts'
 import { roomDrawer } from '../room-mentions.ts'
@@ -74,7 +76,12 @@ export const roomComposer = (h: H, view: RoomView): RoomPart => {
   const draft = state.rooms.drafts[key] ?? blankRoomDraft
   const drawer = readOnly ? undefined : roomDrawer(key, draft, members)
   const check = roomDraftCheck(draft.message, members)
-  const notice = readOnly ? roomChangeFailureText('CollaborationOff') : check.alert
+
+  const warning = draft.cut
+    ? [check.alert, lengthNotice].filter(Boolean).join(' ')
+    : withLengthNotice(check.alert, draft.message)
+
+  const notice = readOnly ? roomChangeFailureText('CollaborationOff') : warning
   const reason = description(draft.outgoing, reconnecting)
   const disabled = !live || !check.valid || draft.outgoing !== null
 

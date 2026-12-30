@@ -38,6 +38,7 @@ export const OutgoingPost = Schema.Struct({
 export const RoomDraft = Schema.Struct({
   message: MessageDraft,
   trigger: Trigger,
+  cut: Schema.Boolean,
   outgoing: Schema.NullOr(OutgoingPost),
 })
 
@@ -68,6 +69,7 @@ export const RoomQuestion = Schema.Struct({ thread: ThreadId, sequence: ThreadSe
 const OlderPosts = Schema.Struct({
   key: RoomKey,
   before: Schema.Natural,
+  generation: Schema.optionalKey(Schema.Natural),
   posts: Schema.Array(RoomPost),
   hasMore: Schema.Boolean,
   status: Schema.Literals(['Idle', 'Loading', 'Failed']),
@@ -90,10 +92,18 @@ export const RoomPanel = Schema.Struct({
   older: Schema.NullOr(OlderPosts),
   question: Schema.Union([RoomQuestion, Schema.Literals(['First', 'None'])]),
   answering: Schema.NullOr(Schema.Struct({ thread: ThreadId, toolCallId: ToolCallId })),
-  threadAnswer: Schema.NullOr(RoomQuestion),
+  threadAnswer: Schema.NullOr(Schema.Struct({ ...RoomQuestion.fields, toolCallId: ToolCallId })),
   change: Schema.NullOr(RoomChange),
   turningOff: Schema.NullOr(RoomKey),
   resending: Schema.NullOr(RoomPostId),
+  resends: Schema.Array(
+    Schema.Struct({
+      key: RoomKey,
+      post: RoomPostId,
+      error: Schema.NullOr(RoomFailure),
+      deliveries: Schema.requiredKey(RoomPost.fields.deliveries),
+    }),
+  ),
   loss: Schema.NullOr(RoomLoss),
   unfolded: Schema.NullOr(Schema.Boolean),
   finished: Schema.Boolean,
@@ -116,6 +126,7 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   change: null,
   turningOff: null,
   resending: null,
+  resends: [],
   loss: null,
   unfolded: null,
   finished: false,

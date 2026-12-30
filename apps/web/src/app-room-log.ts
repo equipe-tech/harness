@@ -45,8 +45,13 @@ const olderCursor = ({ older, page }: NonNullable<ReturnType<typeof currentLog>>
 }
 
 export const roomLogUpdates = {
+  UpdatedOlderDeliveries: AppDef.update('UpdatedOlderDeliveries', ($, { key }) => {
+    const older = currentLog($, key)?.older
+
+    return older ? $.evolve({ rooms: (rooms) => ({ ...rooms, older }) }) : $.model
+  }),
   DroppedOlderPosts: AppDef.update('DroppedOlderPosts', ($, { key }) =>
-    $.model.rooms.older?.key === key
+    $.model.rooms.older?.key === key && !currentLog($, key)?.older
       ? $.evolve({ rooms: (rooms) => ({ ...rooms, older: null }) })
       : $.model,
   ),
@@ -57,13 +62,25 @@ export const roomLogUpdates = {
       return $.model
     }
 
-    const { target, older } = log
+    const {
+      target,
+      older,
+      page: { generation },
+    } = log
+
     const posts = older?.posts ?? []
 
     return $.evolve({
       rooms: (rooms) => ({
         ...rooms,
-        older: { key, before, posts, hasMore: true, status: 'Loading' },
+        older: {
+          key,
+          before,
+          posts,
+          hasMore: true,
+          status: 'Loading',
+          ...(generation !== undefined && { generation }),
+        },
       }),
     }).run(
       ReadRoomPosts.make({ ...target, before, limit: roomLimits.page }).pipe(

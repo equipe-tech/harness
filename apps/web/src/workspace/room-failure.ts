@@ -10,8 +10,11 @@ type Reason = typeof RoomReason.Type
 
 const unconfirmed = 'Could not confirm the post. Retry checks the same one.'
 
+export const collaborationOff =
+  '"Let agents work with other threads" is off, so nobody can post here.'
+
 const shared: Partial<Record<Reason, string>> = {
-  CollaborationOff: '"Let agents work with other threads" is off, so nobody can post here.',
+  CollaborationOff: collaborationOff,
   ServerOutdated: 'The Harness server is older than this page. Update it, then try again.',
 }
 
@@ -53,4 +56,12 @@ export const roomPostFailureText = (
   return failure.reason === 'Off'
     ? undefined
     : (post[failure.reason] ?? 'This post could not be accepted.')
+}
+
+export const roomResendFailureText = (failure: RoomFailure, title: (id: ThreadId) => string) => {
+  if (failure.reason === 'NotMember') {
+    return roomPostFailureText(failure, title)
+  }
+
+  return shared[failure.reason] ?? 'Could not send it again. Try again.'
 }

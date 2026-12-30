@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
-import type { RoomPost, RoomDelivery } from '@harness/contracts/room'
+import type { RoomFailure, RoomPost, RoomDelivery } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 import type { View } from 'effect/ui'
@@ -12,7 +12,7 @@ import { describedHint } from '#components/ControlHint'
 import { icon } from '#components/Icon'
 
 import { messageLinkParts } from '../message-links.ts'
-import { roomPostFailureText } from '../room-failure.ts'
+import { roomPostFailureText, roomResendFailureText } from '../room-failure.ts'
 import type { RoomRow } from '../room-log-rows.ts'
 import type { OutgoingPost } from '../room-panel.ts'
 import { CopyButton } from './CopyButton.ts'
@@ -212,8 +212,9 @@ const retryable = ({ thread, state, reason }: RoomDelivery, members: Threads) =>
 
 type Actions<M> = {
   readonly picked: Pick<M>
-  readonly resend: M | undefined
-  readonly resending: boolean
+  readonly resend: M
+  readonly hint: string | undefined
+  readonly error: RoomFailure | null
 }
 
 const delivered = <M>(
@@ -221,18 +222,12 @@ const delivered = <M>(
   deliveries: ReadonlyArray<RoomDelivery>,
   threads: Threads,
   members: Threads,
-  { resend, resending }: Actions<M>,
+  { resend, hint, error }: Actions<M>,
 ) => {
   const byState = Map.groupBy(deliveries, ({ state }) => state)
 
   const listed = (state: RoomDelivery['state']) =>
     names.format(byState.get(state)?.map(({ thread }) => title(threads, thread)) ?? [])
-
-  const hint = resending
-    ? 'Sending the last post'
-    : resend === undefined
-      ? 'Waiting for the connection'
-      : undefined
 
   return h.div.class('room-sent').children(
     deliveries.length === 0 && 'No message sent. Members read it when they next work.',
@@ -243,12 +238,16 @@ const delivered = <M>(
 
       return line && h.span.key(delivery.thread).children(line)
     }),
+    error &&
+      h.span
+        .attr('role', 'alert')
+        .children(roomResendFailureText(error, (id) => title(threads, id))),
     !byState.has('Sending') &&
       deliveries.some((delivery) => retryable(delivery, members)) &&
       h.button
         .class(small)
         .attrs({ type: 'button', disabled: hint && '', ...describedHint(hint) })
-        .on('click', () => resend)
+        .on('click', () => (hint ? undefined : resend))
         .children('Send again'),
   )
 }
@@ -289,10 +288,16 @@ export const outgoingRoomPost = <M>(
   outgoing: Outgoing,
   threads: Threads,
   picked: Pick<M>,
-  actions: { readonly retry: M | undefined; readonly edit: M; readonly discard: M },
+  actions: {
+    readonly retry: M
+    readonly edit: M
+    readonly discard: M
+    readonly hint: string | undefined
+    readonly editHint: string | undefined
+  },
 ) => {
   const { request, reason, status, unconfirmed } = outgoing
-  const offline = actions.retry === undefined
+  const { hint, editHint } = actions
 
   return [
     h.div
@@ -313,16 +318,16 @@ export const outgoingRoomPost = <M>(
               .class(small)
               .attrs({
                 type: 'button',
-                disabled: offline ? '' : undefined,
-                ...describedHint(offline ? 'Waiting for the connection' : undefined),
+                disabled: hint && '',
+                ...describedHint(hint),
               })
-              .on('click', () => actions.retry)
+              .on('click', () => (hint ? undefined : actions.retry))
               .children('Retry'),
             !unconfirmed &&
               h.button
                 .class(small)
-                .attr('type', 'button')
-                .on('click', actions.edit)
+                .attrs({ type: 'button', disabled: editHint && '', ...describedHint(editHint) })
+                .on('click', () => (editHint ? undefined : actions.edit))
                 .children('Edit'),
             !unconfirmed &&
               h.button

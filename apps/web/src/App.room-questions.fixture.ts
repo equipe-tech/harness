@@ -1,4 +1,5 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import type { RoomFailure } from '@harness/contracts/room'
 import { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   PendingQuestion,
@@ -22,10 +23,7 @@ import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
-import { roomAnnouncements } from './workspace/components/RoomAnnouncements.ts'
-import { roomGlance, roomMemberList } from './workspace/components/RoomMembers.ts'
-import { RoomHeading } from './workspace/components/RoomPanel.ts'
-import { roomQuestions } from './workspace/components/RoomQuestions.ts'
+import { roomPanel } from './workspace/components/RoomPanel.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { roomCommandLayer } from './workspace/room-commands.ts'
 import { roomMembers } from './workspace/room-members.ts'
@@ -108,7 +106,7 @@ const givenPanel = (
 
   return Story.start(App, props).given(model, {
     workspace,
-    thread,
+    ...(!model.composing && (model.selected ?? thread.id) === thread.id && { thread }),
     ...(pending && { memberQuestion: pending }),
     ...(onScreenRoom(model) && {
       room: watched ?? {
@@ -172,14 +170,7 @@ const panel = Html.component({
             undefined,
           ),
         ),
-      onScreenRoom(state) &&
-        h.aside.children(
-          h.h2.ref(RoomHeading).attr('tabindex', '-1').children('Checkout'),
-          roomAnnouncements(h, view),
-          roomGlance(h, view),
-          roomQuestions(h, view),
-          roomMemberList(h, view),
-        ),
+      onScreenRoom(state) && roomPanel(h, view, undefined),
     )
   },
 })
@@ -190,7 +181,7 @@ const questionPanel = (
   submit: (
     request: SubmitThreadInput,
   ) => Effect.Effect<SubmitThreadInput['inputId'], WorkspaceError>,
-  unavailable: Effect.Effect<never, WorkspaceError>,
+  postFailure: Effect.Effect<never, RoomFailure>,
 ) =>
   panel.pipe(
     Component.provide(Layer.merge(SaveRoomDraft.layer, roomCommandLayer)),
@@ -201,8 +192,8 @@ const questionPanel = (
           Layer.provide(
             requests.toLayer({
               SubmitThreadInput: submit,
-              ReadRoomPosts: () => unavailable,
-              PostToRoom: () => unavailable,
+              ReadRoomPosts: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+              PostToRoom: () => postFailure,
             }),
           ),
         ),
@@ -240,11 +231,16 @@ export const roomProps = (
 
 export const mountRoom = (
   props: typeof Props.Type,
-  reason: 'Busy' | 'Unavailable' = 'Unavailable',
+  reason: 'Busy' | 'Unavailable' | RoomFailure = 'Unavailable',
+  holdResend?: Deferred.Deferred<void>,
 ) =>
   Effect.gen(function* () {
     const requests: Array<SubmitThreadInput> = []
     const gate = yield* Deferred.make<void, WorkspaceError>()
+
+    const failure = Effect.fail(
+      typeof reason === 'string' ? new WorkspaceError({ reason }) : reason,
+    )
 
     const panel = questionPanel(
       (request) => {
@@ -252,7 +248,7 @@ export const mountRoom = (
 
         return Effect.as(Deferred.await(gate), request.inputId)
       },
-      Effect.fail(new WorkspaceError({ reason })),
+      holdResend ? Effect.andThen(Deferred.await(holdResend), failure) : failure,
     )
 
     const play = yield* HtmlPlay.make(panel, props)

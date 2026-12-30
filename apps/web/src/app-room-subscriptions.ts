@@ -5,13 +5,31 @@ import { Subscription } from 'effect/ui'
 
 import { listedThread } from './app-queries.ts'
 import type { RoomQueries } from './app-room-queries.ts'
+import { openThread } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { provesMissing } from './workspace/room-draft.ts'
+import { activeRoomResends, joinedOlderPosts } from './workspace/room-log-rows.ts'
 import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
 import type { RoomPanel } from './workspace/room-panel.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
+
+export const lostThreadAnswer = (model: AppModel, { thread }: RoomQueries) => {
+  const answer = model.rooms.threadAnswer
+
+  if (!answer) {
+    return undefined
+  }
+
+  const detail = openThread(thread, answer.thread)
+
+  return model.composing ||
+    detail?.starting ||
+    detail?.pendingQuestion?.toolCallId !== answer.toolCallId
+    ? answer
+    : undefined
+}
 
 const lostQuestion = (model: AppModel, { workspace }: RoomQueries) => {
   const { question, answering } = model.rooms
@@ -67,6 +85,29 @@ const caughtUp = (key: string, total: number | null) =>
 
 type Facts = ReadonlyArray<Subscription.Subscription<typeof AppMessage.Type> | false | undefined>
 
+const olderSubscription = (
+  rooms: RoomPanel,
+  key: string,
+  page: Extract<WatchedRoom, { _tag: 'Opened' }>,
+) => {
+  const { older } = rooms
+
+  if (older?.key !== key) {
+    return undefined
+  }
+
+  const joined = joinedOlderPosts(key, page, older)
+
+  return (
+    joined !== older &&
+    Subscription.make('room-older-deliveries', key, () =>
+      Stream.make(
+        joined ? AppMessage.UpdatedOlderDeliveries({ key }) : AppMessage.DroppedOlderPosts({ key }),
+      ),
+    )
+  )
+}
+
 const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Facts => {
   if (page._tag === 'Off') {
     return [caughtUp(key, null)]
@@ -78,6 +119,7 @@ const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Fa
   const echoed = post !== undefined && posts.some(({ id }) => id === post)
 
   return [
+    olderSubscription(rooms, key, page),
     echoed &&
       Subscription.make('room-echo', [key, post], () =>
         Stream.make(AppMessage.EchoedRoomPost({ key, post })),
@@ -101,8 +143,17 @@ export const roomSubscriptions = (model: AppModel, queries: RoomQueries): Facts 
   const { rooms } = model
   const { older } = rooms
   const { room } = queries
+  const lost = lostThreadAnswer(model, queries)
 
   return [
+    lost &&
+      Subscription.make('lost-thread-answer', [lost.thread, lost.toolCallId], () =>
+        Stream.make(
+          AppMessage.LostThreadAnswer({ thread: lost.thread, toolCallId: lost.toolCallId }),
+        ),
+      ),
+    activeRoomResends(model, queries) !== rooms.resends &&
+      Subscription.make('expired-room-resends', Stream.make(AppMessage.ExpiredRoomResends())),
     lostQuestion(model, queries),
     target !== null && firstQuestion(model, queries, target),
     older !== null &&

@@ -110,3 +110,35 @@ test('the member picker keeps the send button and recipient line reachable above
   })()`),
   ).toEqual({ targets: ['APIIdle', 'WebIdle'], visible: true, fits: true })
 })
+
+test.each([
+  { text: 'x'.repeat(10_001), kept: 10_000, after: 9999 },
+  { text: 'x'.repeat(9999) + '😀', kept: 9999, after: 9998 },
+])(
+  'a paste cut at $kept warns until the next uncut edit without replacing the room limit',
+  async ({ text, kept, after }) => {
+    const page = await openPage({ width: 360, height: 740 })
+
+    expect(await waitFor(page, field)).toBe(true)
+
+    const notice = "document.querySelector('[role=alert]')?.textContent"
+
+    await page.evaluate(`(() => {
+      const editor = ${field}
+      editor.focus()
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', ${JSON.stringify(text)})
+      editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    })()`)
+
+    expect(await waitFor(page, `${field}.textContent.length === ${kept} && !!${notice}`)).toBe(true)
+
+    expect(await page.evaluate(notice)).toContain('Text beyond that is not added.')
+
+    await page.press('Backspace')
+
+    expect(await waitFor(page, `${field}.textContent.length === ${after}`)).toBe(true)
+
+    expect(await page.evaluate(notice)).toBe('Shorten the post to 2,000 characters.')
+  },
+)

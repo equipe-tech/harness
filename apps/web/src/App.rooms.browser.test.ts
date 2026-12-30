@@ -230,3 +230,27 @@ test('typing after a free click follows the last surface in both directions', as
 
   expect(await page.evaluate(`${element(reply)}.textContent`)).toBe('a')
 })
+
+test('closing a room opened from the narrow sidebar focuses the thread editor instead', async () => {
+  const { click, until } = await mounted(360)
+
+  await click('[aria-label="Toggle workspace sidebar"]')
+
+  await until(`${element(opener)}.getBoundingClientRect().left >= 0`)
+
+  await click(opener)
+
+  await until(focused(heading))
+
+  await click('[aria-label="Close the room panel"]')
+
+  await until(focused(reply))
+
+  await click('[aria-label="Open room"]')
+
+  await until(focused(heading))
+
+  await click('[aria-label="Close the room panel"]')
+
+  await until(focused('[aria-label="Open room"]'))
+})

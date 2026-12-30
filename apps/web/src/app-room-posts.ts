@@ -26,6 +26,7 @@ import {
   roomMarks,
   roomTrigger,
 } from './workspace/room-draft.ts'
+import { activeRoomResends, savedRoomPost } from './workspace/room-log-rows.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { roomDrawer } from './workspace/room-mentions.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
@@ -38,7 +39,7 @@ type Outgoing = NonNullable<RoomDraft['outgoing']>
 
 type Post = { readonly key: string; readonly post: RoomPostId }
 
-const current = ({ model, queries }: Update, key: string) => {
+const current = ({ model, queries }: Update, key: string, allowReadOnly = false) => {
   const target = onScreenRoom(model)
   const { workspace } = queries
   const access = roomAccess(queries)
@@ -48,7 +49,7 @@ const current = ({ model, queries }: Update, key: string) => {
     roomKey(target) !== key ||
     !AsyncResult.isSuccess(workspace) ||
     !access.visible ||
-    access.readOnly
+    (access.readOnly && !allowReadOnly)
   ) {
     return undefined
   }
@@ -71,16 +72,19 @@ const edited = (
   { key, draft }: Editor,
   message: RoomDraft['message'],
   trigger: Trigger,
+  cut = false,
 ) =>
   $.evolve({
     rooms: (rooms) => ({
-      ...updateDraft(rooms, key, { ...draft, message, trigger }),
+      ...updateDraft(rooms, key, { ...draft, message, trigger, cut }),
       unsaved: message === draft.message ? rooms.unsaved : Arr.union(rooms.unsaved, [key]),
     }),
   })
 
 const moved = ($: Update, editor: Editor, trigger: Trigger) =>
-  trigger === editor.draft.trigger ? $.model : edited($, editor, editor.draft.message, trigger)
+  trigger === editor.draft.trigger
+    ? $.model
+    : edited($, editor, editor.draft.message, trigger, editor.draft.cut)
 
 const drawer = ({ key, draft, members }: Editor) => roomDrawer(key, draft, members)
 
@@ -294,7 +298,11 @@ const checked = AppDef.update('CheckedRoomPost', ($, event) => {
 const resolved = ($: Update, event: Post, edit: boolean) => {
   const draft = outgoingDraft($, event)
 
-  if (draft?.outgoing.status !== 'Failed' || draft.outgoing.unconfirmed || !current($, event.key)) {
+  if (
+    draft?.outgoing.status !== 'Failed' ||
+    draft.outgoing.unconfirmed ||
+    !current($, event.key, !edit)
+  ) {
     return $.model
   }
 
@@ -323,20 +331,6 @@ const repeatable = (post: RoomPost, { members }: Editor) => {
   )
 }
 
-const savedPost = (
-  { older, accepted }: RoomPanel,
-  { key, post }: Post,
-  { posts, total }: NonNullable<Editor['live']>,
-) => {
-  const match = ({ id }: RoomPost) => id === post
-
-  return (
-    posts.find(match) ??
-    (older?.key === key ? older.posts.find(match) : undefined) ??
-    accepted[key]?.find((item) => item.sequence > total && item.id === post)
-  )
-}
-
 const resent = AppDef.update('ResentRoomPost', ($, { key, post }) => {
   const editor = current($, key)
 
@@ -344,13 +338,24 @@ const resent = AppDef.update('ResentRoomPost', ($, { key, post }) => {
     return $.model
   }
 
-  const saved = savedPost($.model.rooms, { key, post }, editor.live)
+  const saved = savedRoomPost($.model.rooms, { key, post }, editor.live)
 
   if (!saved || !repeatable(saved, editor)) {
     return $.model
   }
 
-  return $.evolve({ rooms: (rooms) => ({ ...rooms, resending: post }) }).run(
+  const { deliveries = [] } = saved
+
+  return $.evolve({
+    rooms: (rooms) => ({
+      ...rooms,
+      resending: post,
+      resends: [
+        ...rooms.resends.filter((attempt) => attempt.post !== post),
+        { key, post, error: null, deliveries },
+      ],
+    }),
+  }).run(
     PostToRoom.make({
       ...editor.target,
       post,
@@ -377,7 +382,13 @@ export const roomPostUpdates = {
 
     const next = roomEdit(editor.draft, edit.message, editor.members)
 
-    return edited($, editor, next, roomTrigger(editor.draft, edit.caret, next))
+    return edited(
+      $,
+      editor,
+      next,
+      roomTrigger(editor.draft, edit.caret, next),
+      event.rejected?.includes('TextTooLong'),
+    )
   }),
   MovedRoomCaret: AppDef.update('MovedRoomCaret', ($, { key, caret, base }) => {
     const editor = current($, key)
@@ -436,10 +447,27 @@ export const roomPostUpdates = {
   ReopenedRoomPost: AppDef.update('ReopenedRoomPost', ($, event) => resolved($, event, true)),
   DiscardedRoomPost: AppDef.update('DiscardedRoomPost', ($, event) => resolved($, event, false)),
   ResentRoomPost: resent,
-  SettledRoomResend: AppDef.update('SettledRoomResend', ($, { post }) =>
-    $.model.rooms.resending === post
-      ? $.evolve({ rooms: (rooms) => ({ ...rooms, resending: null }) })
-      : $.model,
+  SettledRoomResend: AppDef.update('SettledRoomResend', ($, { key, post, error }) => {
+    const { rooms } = $.model
+
+    if (rooms.resending !== post) {
+      return $.model
+    }
+
+    const resends = rooms.resends.flatMap((attempt) => {
+      if (attempt.key !== key || attempt.post !== post) {
+        return [attempt]
+      }
+
+      return error ? [{ ...attempt, error }] : []
+    })
+
+    return $.evolve({ rooms: { ...rooms, resending: null, resends } })
+  }),
+  ExpiredRoomResends: AppDef.update('ExpiredRoomResends', ($) =>
+    $.evolve({
+      rooms: { ...$.model.rooms, resends: activeRoomResends($.model, $.queries) },
+    }),
   ),
   SettledRoomDraftSave: AppDef.update('SettledRoomDraftSave', ($, { key, saved }) =>
     $.combine(settledRoomSave(key, saved)),

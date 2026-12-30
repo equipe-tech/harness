@@ -13,10 +13,16 @@ import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { WatchRoom } from '../../queries/WatchRoom.ts'
-import { joinedOlderPosts, roomRows, withAcceptedPosts } from '../room-log-rows.ts'
-import { OutgoingPost, RoomKey } from '../room-panel.ts'
+import { roomAccess } from '../room-draft.ts'
+import { collaborationOff } from '../room-failure.ts'
+import {
+  activeRoomResends,
+  joinedOlderPosts,
+  roomRows,
+  withAcceptedPosts,
+} from '../room-log-rows.ts'
+import { OutgoingPost, RoomKey, RoomPanel } from '../room-panel.ts'
 import type { WatchedRoom } from '../services/RoomWatch.ts'
-import { isReconnecting } from '../workspace-connection.ts'
 import { RoomLogWindow } from './RoomLogWindow.ts'
 import { outgoingLabel, outgoingRoomPost, roomPostLabel, roomPostRow } from './RoomPostRow.ts'
 import { PromptFolds } from './UserMessage.ts'
@@ -35,7 +41,9 @@ const RoomLogProps = Schema.Struct({
   olderStatus: Schema.Literals(['Idle', 'Loading', 'Failed']),
   outgoing: Schema.NullOr(OutgoingPost),
   resending: Schema.NullOr(RoomPostId),
-  live: Schema.Boolean,
+  resends: RoomPanel.fields.resends,
+  readOnly: Schema.Boolean,
+  offline: Schema.Boolean,
 })
 
 type Props = typeof RoomLogProps.Type
@@ -82,13 +90,14 @@ const saved = (
   newDay: boolean,
   threads: Props['threads'],
   members: Props['members'],
-  live: boolean,
-  resending: boolean,
+  hint: string | undefined,
+  error: Props['resends'][number]['error'],
 ) =>
   roomPostRow(h, { post, consecutive, newDay }, threads, members, {
     picked,
-    resend: live ? RoomLogMessage.RequestedResend({ post: post.id }) : undefined,
-    resending,
+    resend: RoomLogMessage.RequestedResend({ post: post.id }),
+    hint,
+    error,
   })
 
 const postKeys = Function.memoize((posts: Props['posts']) => posts.map(({ id }) => id))
@@ -129,8 +138,18 @@ const shownIndices = (keys: ReadonlyArray<string>, visible: ReadonlyArray<string
     : keys.slice(-14).map((_, slot, page) => keys.length - page.length + slot)
 }
 
+const postingHint = ({ offline, readOnly }: Props) => {
+  if (offline) {
+    return 'Waiting for the connection'
+  }
+
+  return readOnly ? collaborationOff : undefined
+}
+
 const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
-  const { posts, outgoing, threads, members, total, live, resending, hasOlder } = props
+  const { posts, outgoing, threads, members, total, resending, hasOlder } = props
+  const hint = postingHint(props)
+  const resendHint = hint ?? (resending ? 'Sending the last post' : undefined)
   const rows = roomRows(posts)
   const keys = outgoing ? keysWithOutgoing(posts)(outgoing) : postKeys(posts)
   const indices = shownIndices(keys, model.visible)
@@ -151,7 +170,16 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
           'data-follows': consecutive ? '' : undefined,
         })
         .children(
-          h.lazy(saved, post, consecutive, newDay, threads, members, live, resending !== null),
+          h.lazy(
+            saved,
+            post,
+            consecutive,
+            newDay,
+            threads,
+            members,
+            resendHint,
+            props.resends.find((item) => item.post === post.id)?.error ?? null,
+          ),
         )
     }
 
@@ -166,7 +194,9 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
       .attrs({ 'aria-posinset': setSize, 'aria-label': outgoingLabel(outgoing, threads) })
       .children(
         outgoingRoomPost(h, outgoing, threads, picked, {
-          retry: live ? RoomLogMessage.RequestedRetry({ post }) : undefined,
+          hint,
+          editHint: props.readOnly ? hint : undefined,
+          retry: RoomLogMessage.RequestedRetry({ post }),
           edit: RoomLogMessage.RequestedEdit({ post }),
           discard: RoomLogMessage.RequestedDiscard({ post }),
         }),
@@ -299,6 +329,7 @@ const logPage = ({ key, state: { rooms } }: RoomView, page: Page) => {
 const logProps = (view: RoomView, page: Page): Props => {
   const { key, queries, workspace, members, state } = view
   const { rooms } = state
+  const { readOnly, reconnecting } = roomAccess(queries)
   const log = logPage(view, page)
   const outgoing = rooms.drafts[key]?.outgoing
   const echoed = outgoing && positions(postKeys(log.posts)).has(outgoing.request.post)
@@ -310,11 +341,9 @@ const logProps = (view: RoomView, page: Page): Props => {
     members,
     outgoing: echoed ? null : (outgoing ?? null),
     resending: rooms.resending,
-    live:
-      !workspace.preview &&
-      !isReconnecting(queries.workspace) &&
-      !page.reconnecting &&
-      page.settings.collaboration,
+    resends: activeRoomResends(state, queries),
+    readOnly,
+    offline: workspace.preview || reconnecting,
   }
 }
 

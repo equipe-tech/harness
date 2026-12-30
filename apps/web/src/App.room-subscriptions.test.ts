@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { RoomPost } from '@harness/contracts/room'
 import { Effect, Schema } from 'effect'
-import { TestHost } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -239,5 +239,41 @@ test('returning to the thread closes a room that covers it', () =>
       play.root.send(AppMessage.SwitchedChat())
 
       expect(play.root.model()?.workerPanel).toMatchObject({ open: false, composer: 'Parent' })
+    }),
+  ))
+
+test('a delivered older row survives a new page but the next unconfirmed delivery does not', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const saved: RoomPost = { ...post(4), deliveries: [{ thread: member.id, state: 'Question' }] }
+      const history = { ...older, posts: [saved] }
+      const { play } = yield* mountRoom(given(first, { ...initial.rooms, older: history }))
+
+      const delivered = (state: 'Sent' | 'Sending', generation?: number) =>
+        given({
+          ...first,
+          ...(generation !== undefined && { generation }),
+          olderDeliveries: [
+            { _tag: 'Delivered', post: saved.id, deliveries: [{ thread: member.id, state }] },
+          ],
+        })
+
+      play.root.setProps(delivered('Sent'))
+
+      yield* play.expect(Locator.text('Sent to API.')).toExist()
+
+      play.root.setProps(given({ ...first, generation: 1 }))
+
+      yield* play.expect(Locator.text('Sent to API.')).toExist()
+
+      play.root.setProps(delivered('Sending', 1))
+
+      yield* play.expect(Locator.text('Waiting to reach API…')).toExist()
+
+      play.root.setProps(given({ ...first, generation: 2 }))
+
+      yield* play.expect(Locator.attr('aria-posinset', '4')).toBeAbsent()
+
+      expect(play.root.model()?.rooms.older).toBeNull()
     }),
   ))

@@ -6,6 +6,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { listedThread } from './app-queries.ts'
 import { QuestionForm } from './app-question.ts'
+import { lostThreadAnswer } from './app-room-subscriptions.ts'
 import type { AppModel } from './app-state.ts'
 import type { pickedThread } from './app-thread-navigation.ts'
 import { GetMemberQuestion } from './queries/GetMemberQuestion.ts'
@@ -195,5 +196,12 @@ export const roomQuestionUpdates = {
   SubmittedRoomAnswer: submitted,
   SettledRoomAnswer: settled,
   LostRoomAnswer: lostAnswer,
+  LostThreadAnswer: AppDef.update('LostThreadAnswer', ($, { thread, toolCallId }) => {
+    const lost = lostThreadAnswer($.model, $.queries)
+
+    return lost?.thread === thread && lost.toolCallId === toolCallId
+      ? $.evolve({ rooms: { ...$.model.rooms, threadAnswer: null } })
+      : $.model
+  }),
   LostRoomQuestion: lostQuestion,
 }

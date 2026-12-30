@@ -1,7 +1,7 @@
-import { RoomPage, RoomSettings } from '@harness/contracts/room'
-import type { RoomFrame, RoomPost, RoomSummary } from '@harness/contracts/room'
+import { RoomFrame, roomLimits, RoomPage, RoomSettings } from '@harness/contracts/room'
+import type { RoomPost, RoomSummary } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Schema, Stream } from 'effect'
+import { Array as Arr, Context, Effect, Layer, Schema, Stream } from 'effect'
 import type { Schedule } from 'effect'
 
 import type { OpenWatch } from './WorkspaceClient.ts'
@@ -14,6 +14,8 @@ export const WatchedRoom = Schema.TaggedUnion({
     ...RoomPage.fields,
     settings: RoomSettings,
     firstPage: RoomPage,
+    generation: Schema.optionalKey(Schema.Natural),
+    olderDeliveries: Schema.optionalKey(Schema.Array(RoomFrame.cases.Delivered)),
     reconnecting,
   },
 })
@@ -26,6 +28,9 @@ export class RoomWatch extends Context.Service<
   RoomWatch,
   (target: RoomSummary) => Stream.Stream<WatchedRoom, WorkspaceError>
 >()('web/RoomWatch') {}
+
+export const awaitingDelivery = (post: RoomPost) =>
+  post.deliveries?.some(({ state }) => state === 'Sending') === true
 
 const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
   const first = page.posts[0]
@@ -41,8 +46,14 @@ const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
     return page
   }
 
+  const kept = held.posts.slice(0, prefix)
+
+  if (kept.some(awaitingDelivery)) {
+    return page
+  }
+
   return {
-    posts: [...held.posts.slice(0, prefix), ...page.posts],
+    posts: [...kept, ...page.posts],
     hasOlder: held.hasOlder,
     total: page.total,
   }
@@ -50,12 +61,19 @@ const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
 
 const updatedDeliveries = (
   held: Opened,
-  { post, deliveries }: Extract<RoomFrame, { _tag: 'Delivered' }>,
+  frame: Extract<RoomFrame, { _tag: 'Delivered' }>,
 ): Opened => {
+  const { post, deliveries } = frame
   const index = held.posts.findIndex(({ id }) => id === post)
   const previous = held.posts[index]
 
-  return previous ? { ...held, posts: held.posts.with(index, { ...previous, deliveries }) } : held
+  if (previous) {
+    return { ...held, posts: held.posts.with(index, { ...previous, deliveries }) }
+  }
+
+  const other = held.olderDeliveries?.filter((entry) => entry.post !== post) ?? []
+
+  return { ...held, olderDeliveries: Arr.takeRight([...other, frame], roomLimits.page) }
 }
 
 const contiguous = (posts: ReadonlyArray<RoomPost>, total: number) =>
@@ -90,7 +108,13 @@ const openedRoomPage = (
   const firstPage = { posts, total, hasOlder }
   const page = held?._tag === 'Opened' ? joinedPage(held, firstPage) : firstPage
 
-  return { _tag: 'Opened', settings, ...page, firstPage }
+  return {
+    _tag: 'Opened',
+    settings,
+    ...page,
+    firstPage,
+    ...(held?._tag === 'Opened' && { generation: (held.generation ?? 0) + 1 }),
+  }
 }
 
 const followedRoom = (held: WatchedRoom | undefined, frame: RoomFrame): WatchedRoom | undefined => {

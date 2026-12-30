@@ -17,6 +17,7 @@ import { isReconnecting } from './workspace-connection.ts'
 export const blankRoomDraft: RoomDraft = {
   message: emptyMessage,
   trigger: closedTrigger,
+  cut: false,
   outgoing: null,
 }
 
