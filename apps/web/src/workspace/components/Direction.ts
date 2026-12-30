@@ -78,7 +78,7 @@ const Direction = Html.component({
             .class('worker-more')
             .attrs({ type: 'button', 'aria-expanded': retired ? 'true' : 'false' })
             .on('click', DirectionMessage.ToggledRetired())
-            .children(icon(h, 'chevronDown'), `${previous.length} retired`),
+            .children(icon(h, 'chevronRight'), `${previous.length} retired`),
         retired && previous.slice(0, retiredCount).map((item) => decisionRow(h, item)),
         retired && previous.length > retiredCount && more(true),
         DecisionUsageSummary(h, { props: { thread: h.props.thread, live: true } }),
