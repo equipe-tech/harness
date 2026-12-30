@@ -87,6 +87,11 @@ const returnTo = ({ queries, model }: Opening, id: ThreadId | null) => {
   }
 }
 
+export const restoredPanel = (
+  { queries, model }: { readonly queries: Opening['queries']; readonly model: AppModel },
+  id: ThreadId,
+) => returnedPanel(model.workerPanel, id, returnTo({ queries, model }, id))
+
 const openedThread = ({ queries, model }: Opening, id: ThreadId | null) => ({
   arrival: null,
   heldUnread: null,

@@ -467,7 +467,7 @@ export const savedDraftUpdates = {
   DeletedThread: AppDef.update('DeletedThread', ($, { id, worktree }) =>
     $.evolve({
       ...clearedThreadChanges($, id),
-      deletion: (prompt) => deletedThread(prompt, id, worktree),
+      deletions: (prompts) => deletedThread(prompts, id, worktree),
       selected: (selected) => (selected === id ? null : selected),
       workerPanel: (panel) => leftParent(panel, id),
       drafts: ({ [id]: _draft, ...drafts }) => drafts,

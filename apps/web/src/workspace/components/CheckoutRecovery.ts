@@ -10,7 +10,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 import { inputClass } from '#components/Input'
 
 import {
@@ -141,7 +141,7 @@ const sourceDetail = (h: H, { source, report }: Review) => {
 const repairDetails = (h: H, model: Review) => {
   const { source, report, path } = model
 
-  return h.div.class('dialog-body').children(
+  return [
     h.p.class('dialog-mono').children(report.path),
     report.project && h.p.children('Project: ', report.project),
     report.branch && h.p.children('Branch: ', report.branch),
@@ -167,50 +167,27 @@ const repairDetails = (h: H, model: Review) => {
           !actionFor(model) &&
           h.span.class('dialog-note').children('Enter an absolute path starting with /.'),
       ),
-  )
+  ]
 }
 
 const confirmation = (h: H, model: Review) => {
   const { source, report } = model
   const pending = model._tag === 'Repairing'
 
-  return dialogFrame(h, {
+  return confirmDialog(h, {
     key: 'confirm-repair',
-    role: 'alertdialog',
     open: true,
     closed: CheckoutRecoveryMessage.CancelledRepair(),
-    viewportClass: 'checkout-viewport',
-    popup: (dialog) =>
-      dialog.popup(h.div.class('dialog')).children(
-        h.div
-          .class('dialog-header')
-          .children(
-            dialog.title(h.h2.class('dialog-title')).children(labels[source] + '?'),
-            dialog.description(h.p.class('dialog-description')).children(descriptions[source]),
-          ),
-        repairDetails(h, model),
-        h.div.class('dialog-footer').children(
-          h.div.attr('role', 'status').children(pending && 'Applying repair…'),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .disabled(pending)
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({}))
-              .attr('type', 'button')
-              .disabled(pending || !actionFor(model))
-              .on(
-                'click',
-                CheckoutRecoveryMessage.ConfirmedRepair({
-                  source,
-                  revision: report.revision,
-                }),
-              )
-              .children('Confirm ', source.toLowerCase()),
-          ),
-        ),
-      ),
+    title: labels[source] + '?',
+    description: descriptions[source],
+    details: repairDetails(h, model),
+    status: pending ? 'Applying repair…' : undefined,
+    cancel: { disabled: pending },
+    action: confirmButton(h, {
+      label: 'Confirm ' + source.toLowerCase(),
+      confirmed: CheckoutRecoveryMessage.ConfirmedRepair({ source, revision: report.revision }),
+      disabled: pending || !actionFor(model),
+    }),
   })
 }
 

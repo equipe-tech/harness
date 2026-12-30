@@ -177,6 +177,7 @@
 .group-dialog .dialog-footer {
   flex: none;
   padding: var(--space-3) var(--space-4);
+  box-shadow: inset 0 var(--edge-hairline-width) 0 var(--edge-default);
 }
 .group-dialog-status {
   display: grid;

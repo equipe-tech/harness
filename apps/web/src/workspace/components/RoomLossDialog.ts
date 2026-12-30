@@ -111,7 +111,7 @@ export const roomLossDialog = (
     role: 'alertdialog',
     open: showsRoomLoss(loss),
     closed: loss?.sending ? undefined : AppMessage.ClosedRoomLoss({ sequence }),
-    viewportClass: 'checkout-viewport',
+    viewportClass: 'confirm-viewport',
     popup: (dialog) =>
       dialog
         .popup(h.div.class('dialog'))

@@ -8,6 +8,7 @@ import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { showsRoomLoss } from './workspace/ended-rooms.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
@@ -51,9 +52,8 @@ const openLayers = (model: AppModel) => [
   model.threadOptions,
   model.threadMenu !== null,
   model.modelMenu !== null,
-  model.deletion !== null,
+  shownPrompt(model.deletions) !== null,
   showsRoomLoss(model.rooms.loss),
-  model.sideChats.deletion !== null,
   onScreenRoom(model) !== null && (model.rooms.menu !== null || model.rooms.turningOff !== null),
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,

@@ -3,8 +3,7 @@ import type { Html } from 'effect/ui/html'
 import { RadioGroup } from 'effect/ui/kit'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
-import type { DialogParts } from '#components/DialogFrame'
+import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 
 import type { MergePrompt } from '../pull-request-state.ts'
 
@@ -30,11 +29,11 @@ const methodNames: Record<MergeMethod, string> = {
   Rebase: 'Rebase',
 }
 
-const asked = ({ queued }: MergePrompt) =>
-  queued ? 'Add to the merge queue?' : 'Merge pull request?'
+const asked = ({ queued, target }: MergePrompt) =>
+  queued ? `Add #${target.number} to the merge queue?` : `Merge #${target.number}?`
 
-const described = ({ queued, base, target }: MergePrompt) =>
-  queued ? `#${target.number} joins the queue of ${base}.` : `#${target.number} lands in ${base}.`
+const described = ({ queued, base, title }: MergePrompt) =>
+  queued ? `“${title}” joins the queue of ${base}.` : `“${title}” lands in ${base}.`
 
 const confirmLabel = ({ queued, sending }: MergePrompt) => {
   if (sending) {
@@ -102,78 +101,50 @@ const warnings = <M>(
       .children('This pull request cannot be merged right now.'),
 ]
 
-const content = <M>(
+const mergeAction = <M>(
   h: Html.H<M>,
-  dialog: DialogParts,
+  prompt: MergePrompt,
+  { allowed, current }: MergeDialog,
+  actions: MergeDialogActions<M>,
+) =>
+  prompt.changed
+    ? h.button
+        .key('review')
+        .class(buttonClass({ variant: 'secondary' }))
+        .attr('type', 'button')
+        .on('click', actions.reviewed)
+        .children('Review changes')
+    : confirmButton(h, {
+        label: confirmLabel(prompt),
+        confirmed: actions.confirmed,
+        disabled: !allowed || !current,
+        busy: prompt.sending,
+      })
+
+const mergeDetails = <M>(
+  h: Html.H<M>,
   view: MergeDialog & { readonly prompt: MergePrompt },
   actions: MergeDialogActions<M>,
 ) => {
-  const { prompt, allowed, current, offline } = view
-  const { sending, changed, target, title, error } = prompt
+  const details = [methodChoice(h, view, actions), ...warnings(h, view)].filter(
+    (detail) => detail !== false,
+  )
 
-  return [
-    h.div
-      .class('dialog-header')
-      .children(
-        dialog.title(h.h2.class('dialog-title')).children(asked(prompt)),
-        dialog.description(h.p.class('dialog-description')).children(described(prompt)),
-      ),
-    h.div
-      .class('dialog-body')
-      .children(
-        h.div
-          .class('dialog-facts merge-subject')
-          .children(
-            h.div
-              .class('dialog-fact')
-              .children(
-                h.span.class('pull-request-number').children(`#${target.number}`),
-                h.span.class('truncate').attr('title', title).children(title),
-              ),
-          ),
-        methodChoice(h, view, actions),
-        warnings(h, view),
-      ),
-    h.div.class('dialog-footer').children(
-      h.div
-        .class('dialog-status')
-        .children(error !== null && h.p.attr('role', 'alert').children(error)),
-      h.div.class('dialog-actions').children(
-        dialog
-          .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-          .disabled(sending && !offline)
-          .children('Cancel'),
-        changed
-          ? h.button
-              .key('review')
-              .class(buttonClass({ variant: 'secondary' }))
-              .attr('type', 'button')
-              .on('click', actions.reviewed)
-              .children('Review changes')
-          : h.button
-              .key('confirm')
-              .class(buttonClass({}))
-              .attrs({ type: 'button', 'aria-busy': `${sending}` })
-              .disabled(sending || !allowed || !current)
-              .on('click', actions.confirmed)
-              .children(confirmLabel(prompt)),
-      ),
-    ),
-  ]
+  return details.length === 0 ? undefined : details
 }
 
 export const mergeDialog = <M>(h: Html.H<M>, view: MergeDialog, actions: MergeDialogActions<M>) => {
   const { prompt } = view
 
-  return dialogFrame(h, {
+  return confirmDialog(h, {
     key: 'pull-request-merge',
-    role: 'alertdialog',
     open: prompt !== null,
     closed: actions.closed,
-    viewportClass: 'deletion-viewport',
-    popup: (dialog) =>
-      dialog
-        .popup(h.div.class('dialog'))
-        .children(prompt !== null && content(h, dialog, { ...view, prompt }, actions)),
+    title: prompt ? asked(prompt) : '',
+    description: prompt ? described(prompt) : '',
+    details: prompt ? mergeDetails(h, { ...view, prompt }, actions) : undefined,
+    error: prompt?.error,
+    cancel: { disabled: prompt?.sending === true && !view.offline },
+    action: prompt && mergeAction(h, prompt, view, actions),
   })
 }

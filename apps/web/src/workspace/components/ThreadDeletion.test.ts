@@ -8,6 +8,7 @@ import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { blankEditor, issued, threadDetail, threadScene } from '../../app-scene.test-utils.ts'
+import { FollowLatestTurn } from './Conversation.ts'
 import { DeleteThread, GetThreadDeletion } from './ThreadDeletion.ts'
 
 test('reviews the last archived thread’s room again when another post precedes deletion', () => {
@@ -48,17 +49,19 @@ test('reviews the last archived thread’s room again when another post precedes
     .childEmit(Menu, 'thread-menu-old', MenuEvents.Picked({ value: 'Delete' }))
     .resolve(GetThreadDeletion, first)
     .expect(dialog)
-    .toHaveText(/The room of "API" and its only post go too/u)
+    .toHaveText(/The room of “API” and its only post go too/u)
     .click(confirm)
     .fail(
       issued(DeleteThread.make({ id, confirmed: first })),
       new WorkspaceError({ reason: 'DeletionChanged' }),
     )
+    .mounted(FollowLatestTurn)
+    .expectMount(blankEditor)
     .expect(confirm)
     .toBeDisabled()
     .resolve(GetThreadDeletion, next)
     .expect(dialog)
-    .toHaveText(/The room of "API" and its 2 posts go too/u)
+    .toHaveText(/The room of “API” and its 2 posts go too/u)
     .click(confirm)
     .expectExact(issued(DeleteThread.make({ id, confirmed: next })))
 })

@@ -315,7 +315,6 @@ export const OpenFolderDialogNoDeps = OpenFolderDef.make({
     return projectDialog(h, {
       key: 'open-folder',
       title: 'Open folder',
-      description: 'Add a folder on this machine as a project.',
       closed: model.adding ? undefined : OpenFolderMessage.RequestedClose(),
       body: [
         pathField(h, {

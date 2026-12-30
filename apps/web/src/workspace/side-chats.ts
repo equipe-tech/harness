@@ -21,17 +21,8 @@ const PendingChange = Schema.Struct({
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
-const SideChatDeletion = Schema.Struct({
-  id: ThreadId,
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-})
-
-export type SideChatDeletion = typeof SideChatDeletion.Type
-
 export const SideChatState = Schema.Struct({
   changes: Schema.Record(Schema.String, PendingChange),
-  deletion: Schema.NullOr(SideChatDeletion),
   promoted: Schema.NullOr(Schema.Struct({ id: ThreadId, navigation: Schema.Natural })),
   opening: Schema.NullOr(ThreadId),
 })
@@ -40,7 +31,6 @@ export type SideChatState = typeof SideChatState.Type
 
 export const initialSideChats: SideChatState = {
   changes: {},
-  deletion: null,
   promoted: null,
   opening: null,
 }
@@ -127,7 +117,6 @@ export const sideChatsOf = (
   drafts: Drafts,
   changes: ReadonlyArray<ThreadChange>,
   parent: ThreadId,
-  deleting?: ThreadId,
 ): ReadonlyArray<SideChatEntry> => {
   const listed = new Set<string>(threads.map(({ id }) => id))
 
@@ -140,7 +129,7 @@ export const sideChatsOf = (
     ...Object.entries(drafts)
       .filter(([id]) => !listed.has(id))
       .flatMap((entry) => draftEntry(parent, entry)),
-  ].filter(({ id }) => id === deleting || !deletingThread(changes, id))
+  ].filter(({ id }) => !deletingThread(changes, id))
 }
 
 type SideStatus = Exclude<ThreadSummary['status'], 'Idle'>
