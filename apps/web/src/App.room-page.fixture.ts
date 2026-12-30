@@ -83,6 +83,8 @@ export const failedPost = async (width: number) => {
 
   await page.cdp('Input.insertText', { text: 'First' })
 
+  await until(`!!${element('button[aria-label="Post to the room"]:enabled')}`)
+
   await page.press('Enter')
 
   await until(`!!${failedAction('Discard')}`)

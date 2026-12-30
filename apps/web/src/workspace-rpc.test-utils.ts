@@ -56,7 +56,11 @@ export const requestProtocol = (
         supportsTransferables: false,
         send: (clientId, request) =>
           request._tag === 'Request'
-            ? answer(request, (frame) => write(clientId, frame))
+            ? answer(request, (frame) =>
+                Effect.suspend(() => write(clientId, frame)).pipe(
+                  Effect.provideService(Scheduler.PreventSchedulerYield, true),
+                ),
+              )
             : Effect.void,
       }),
     ),

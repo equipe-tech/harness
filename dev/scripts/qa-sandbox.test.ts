@@ -5,11 +5,13 @@ import { dirname, join, resolve } from 'node:path'
 const sandbox = join(import.meta.dirname, 'qa-server.sb')
 const server = resolve(import.meta.dirname, '../../apps/server/src/local-server.ts')
 const bun = realpathSync(process.execPath)
+const probeBudget = 90_000
 
 const listen = () =>
   Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } })
 
 const probe = async (root: string, allowed: number, denied: number, other: number) => {
+  const deadline = performance.now() + probeBudget
   const home = join(root, 'stand-in')
   const checkout = join(home, '.harness/worktrees/checkout')
   const folder = join(root, 'temporary')
@@ -27,6 +29,12 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
   }
 
   const run = (...args: Array<string>) => {
+    const timeout = Math.min(30_000, Math.floor(deadline - performance.now()))
+
+    if (timeout <= 0) {
+      throw new Error(`QA sandbox probes exceeded their ${probeBudget} ms budget`)
+    }
+
     const result = Bun.spawnSync(
       [
         '/usr/bin/sandbox-exec',
@@ -48,8 +56,12 @@ const probe = async (root: string, allowed: number, denied: number, other: numbe
         `DENIED_PORT=${denied}`,
         ...args,
       ],
-      { cwd: folder, env, timeout: 5000 },
+      { cwd: folder, env, timeout },
     )
+
+    if (result.exitedDueToTimeout) {
+      throw new Error(`QA sandbox probe timed out after ${timeout} ms: ${args.join(' ')}`)
+    }
 
     return (
       result.signalCode ??
@@ -161,7 +173,7 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
 
       rmSync(root, { recursive: true, force: true })
     }
-  }, 60_000)
+  }, probeBudget + 10_000)
 
   test('kills reads of the canary, accounts, keychains and the checkout sibling, security and Bun.secrets.get', () => {
     expect(result.killed).toEqual({
