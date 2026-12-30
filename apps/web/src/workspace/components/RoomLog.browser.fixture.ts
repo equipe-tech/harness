@@ -84,7 +84,53 @@ const gesture = async (page: Bun.WebView, motion: string) => {
   return page
 }
 
-export const held = async (motion: string) => gesture(await opened(50, 'data-tall'), motion)
+export const held = async (motion: string, batch = 1) =>
+  gesture(await opened(50, `data-tall data-batch="${batch}"`), motion)
+
+export const droppedPage = async (retained: boolean, moving: boolean) => {
+  const page = await opened(100)
+
+  await frame(page, `log.scrollTop = ${retained ? 5200 : 1400}`)
+
+  await page.evaluate("document.querySelector('#append').click()")
+
+  expect(await waitFor(page, `${jump}?.textContent.includes('1 new post')`)).toBe(true)
+
+  if (moving) {
+    await gesture(page, 'reconnect')
+
+    await frame(page, '')
+  }
+
+  const reading = await page.evaluate<{ post: number; top: number }>(`(() => {
+    const log = ${viewport}
+    const line = log.getBoundingClientRect().top
+    const row = [...log.querySelectorAll('li')].find(item => item.getBoundingClientRect().bottom > line)
+    const top = row.querySelector('.room-text').getBoundingClientRect().top
+    document.querySelector('#drop').click()
+    return { post: Number(row.ariaPosInSet), top }
+  })()`)
+
+  expect(reading.post > 50).toBe(retained)
+
+  expect(await waitFor(page, "!document.querySelector('#drop')")).toBe(true)
+
+  const stays = retained
+    ? `Math.abs(${rect(`${row(reading.post)}?.querySelector('.room-text')`)}?.top - ${reading.top}) <= 1`
+    : `Math.abs(${rect(row(51))}?.top - ${rect(viewport)}.top) <= 1`
+
+  const state = `({ stays: ${stays}, unread: ${jump}?.textContent })`
+
+  await frame(page, '')
+
+  const held = await page.evaluate(state)
+
+  if (moving) {
+    await frame(page, "document.dispatchEvent(new Event('continue-scroll'))")
+  }
+
+  return [held, await page.evaluate(state)]
+}
 
 export const descended = async (distance: number) => {
   const page = await opened(50, `data-tall data-distance="${distance}"`)
@@ -182,4 +228,39 @@ export const growingRows = async () => {
   })()`)
 
   return page
+}
+
+export const jumpOffsets = async (page: Bun.WebView) => {
+  const place = await page.evaluate<number>(`(() => {
+    const log = ${viewport}
+    const main = document.querySelector('main')
+    const height = main.clientHeight
+    const target = [...log.querySelectorAll('li')].findLast(item =>
+      item.getBoundingClientRect().bottom < log.getBoundingClientRect().top
+    )
+    target.scrollIntoView({ block: 'start' })
+    main.style.height = height - 100 + 'px'
+    document.querySelector('#append').click()
+    return Number(target.ariaPosInSet)
+  })()`)
+
+  const offset = `${rect(row(place))}?.top - ${rect(viewport)}.top`
+
+  expect(await waitFor(page, `${jump}?.textContent.includes('1 new post')`)).toBe(true)
+
+  return page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const main = document.querySelector('main')
+    const height = main.clientHeight
+    const positions = [${offset}]
+    main.style.height = height + 360 + 'px'
+    positions.push(${offset})
+    main.style.height = height + 100 + 'px'
+    positions.push(${offset})
+    requestAnimationFrame(() => {
+      positions.push(${offset})
+      main.style.height = height + 'px'
+      positions.push(${offset})
+      requestAnimationFrame(() => resolve([...positions, ${offset}]))
+    })
+  }))`)
 }

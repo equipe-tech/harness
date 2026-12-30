@@ -5,6 +5,7 @@ import {
   atEnd,
   deliveryGaps,
   descended,
+  droppedPage,
   edgeKey,
   endVisible,
   frame,
@@ -12,6 +13,7 @@ import {
   headings,
   held,
   jump,
+  jumpOffsets,
   mounted,
   opened,
   pendingPage,
@@ -70,38 +72,7 @@ test('keeps following when the composer grows, even if focus moves before measur
 test('a jump to an older post wins over a resize and an arrival in the same frame', async () => {
   const page = await opened(50)
 
-  const place = await page.evaluate<number>(`(() => {
-    const log = ${viewport}
-    const main = document.querySelector('main')
-    const height = main.clientHeight
-    const target = [...log.querySelectorAll('li')].findLast(item =>
-      item.getBoundingClientRect().bottom < log.getBoundingClientRect().top
-    )
-    target.scrollIntoView({ block: 'start' })
-    main.style.height = height - 100 + 'px'
-    document.querySelector('#append').click()
-    return Number(target.ariaPosInSet)
-  })()`)
-
-  const offset = `${rect(row(place))}?.top - ${rect(viewport)}.top`
-
-  expect(await waitFor(page, `${jump}?.textContent.includes('1 new post')`)).toBe(true)
-
-  const offsets = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
-    const main = document.querySelector('main')
-    const height = main.clientHeight
-    const positions = [${offset}]
-    main.style.height = height + 360 + 'px'
-    positions.push(${offset})
-    main.style.height = height + 100 + 'px'
-    positions.push(${offset})
-    requestAnimationFrame(() => {
-      positions.push(${offset})
-      main.style.height = height + 'px'
-      positions.push(${offset})
-      requestAnimationFrame(() => resolve([...positions, ${offset}]))
-    })
-  }))`)
+  const offsets = await jumpOffsets(page)
 
   expect(offsets).toEqual([0, 0, 0, 0, 0, 0])
 })
@@ -252,17 +223,42 @@ test.each([0, 12])(
   },
 )
 
-test('a drag within the original end threshold follows a post that arrives during the gesture', async () => {
-  const page = await held('drag')
+test.each([1, 20])(
+  'a drag within the original end threshold stays filled and follows a batch of %i at release',
+  async (batch) => {
+    const page = await held('drag', batch)
 
-  expect(await waitFor(page, `!!${row(51)}`)).toBe(true)
+    const size = 50 + batch
 
-  await page.evaluate("document.dispatchEvent(new Event('continue-drag'))")
+    expect(await waitFor(page, `!!document.querySelector('li[aria-setsize="${size}"]')`)).toBe(true)
 
-  expect(await page.evaluate('window.released')).toEqual({ jumped: false })
+    await frame(page, '')
 
-  expect(await waitFor(page, `${atEnd(51)} && !${jump}`)).toBe(true)
-})
+    await page.evaluate("document.dispatchEvent(new Event('continue-drag'))")
+
+    expect(await page.evaluate('window.released')).toEqual({
+      jumped: false,
+      stays: true,
+      covered: true,
+    })
+
+    expect(await waitFor(page, `${atEnd(size)} && !${jump}`)).toBe(true)
+  },
+)
+
+test.each([
+  [true, false],
+  [true, true],
+  [false, false],
+  [false, true],
+])(
+  'dropping an older page preserves the reading position and unread count (retained %s, moving %s)',
+  async (retained, moving) => {
+    const expected = { stays: true, unread: '1 new post' }
+
+    expect(await droppedPage(retained, moving)).toEqual([expected, expected])
+  },
+)
 
 test.each(['Home', 'Cmd+Up'])(
   '%s reaches post one even while a fling is at the temporary top',

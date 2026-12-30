@@ -2,7 +2,7 @@ import { Effect, Queue, Schema, Stream } from 'effect'
 import { Mount, Virtualizer } from 'effect/ui'
 
 import { isAtTimelineEnd } from '../timeline-scroll.ts'
-import { anchorAt, restoreAnchor } from './history-anchor.ts'
+import { anchorAt } from './history-anchor.ts'
 
 const Keys = Schema.Array(Schema.String)
 
@@ -20,7 +20,7 @@ type Row = { readonly index: number; readonly node: HTMLElement }
 
 type Reading = ReturnType<typeof anchorAt>
 
-type MeasureCause = 'Resize' | 'Jump' | 'Prepend' | 'Start'
+type MeasureCause = 'Resize' | 'Jump' | 'History' | 'Start'
 
 const threshold = 24
 
@@ -42,23 +42,16 @@ const acceptsEdgeKey = (event: KeyboardEvent) =>
 const textTop = (node: HTMLElement) =>
   (node.querySelector('.room-text') ?? node).getBoundingClientRect().top
 
-const movingInset = (
-  reading: Reading,
-  rows: ReadonlyArray<Row>,
-  plan: Virtualizer.Plan,
-  inset: number,
-) => {
+const anchoredInset = (reading: Reading, rows: ReadonlyArray<Row>, plan: Virtualizer.Plan) => {
   const row = rows.find(({ node }) => node === reading?.node)
 
   if (!reading || !row) {
-    return inset
+    return undefined
   }
 
   const text = textTop(row.node) - row.node.getBoundingClientRect().top
 
-  const offset = reading.scroll + reading.top - text - plan.offsetOf(row.index)
-
-  return Math.min(offset, Math.max(inset, reading.scroll))
+  return reading.scroll + reading.top - text - plan.offsetOf(row.index)
 }
 
 const layout = ({ keys }: WindowProps): Virtualizer.Props => ({
@@ -67,7 +60,6 @@ const layout = ({ keys }: WindowProps): Virtualizer.Props => ({
   itemSize: 72,
   sizes: keys.map(() => 72),
   overscan: 6,
-  followEnd: { threshold },
 })
 
 const placedRows = (list: HTMLElement, indices: ReadonlyArray<number>): Array<Row> =>
@@ -183,16 +175,30 @@ export const RoomLogWindow = Mount.makeStream(
         }
 
         const readingAt = (scrollTop: number, cause: MeasureCause) => {
-          if (cause === 'Start' || (scrollTop <= 0 && inset >= 0 && cause !== 'Prepend')) {
+          if (cause === 'History') {
+            return anchor
+          }
+
+          if (scrollTop <= 0 && inset >= 0) {
             return undefined
           }
 
-          return scrollTop === top || (cause === 'Prepend' && anchor?.node.isConnected)
-            ? anchor
-            : anchorAt(rows, viewport, textTop)
+          return scrollTop === top ? anchor : anchorAt(rows, viewport, textTop)
         }
 
-        const place = (height: number, width: number, reading: Reading) => {
+        const scrollIntent = (scrollTop: number, cause: MeasureCause) => {
+          if (cause === 'Jump' || cause === 'Start') {
+            scrolling = undefined
+
+            return { follow: cause === 'Jump', reading: undefined }
+          }
+
+          const follow = model.height === 0 || trackScroll()
+
+          return { follow, reading: readingAt(scrollTop, cause) }
+        }
+
+        const place = (height: number, width: number, reading: Reading, cause: MeasureCause) => {
           update(
             Virtualizer.Message.MeasuredItems({
               width,
@@ -202,13 +208,19 @@ export const RoomLogWindow = Mount.makeStream(
           )
 
           const plan = Virtualizer.plan(model, props)
+          const natural = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
 
-          inset = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
+          const offset =
+            anchoredInset(reading, rows, plan) ?? (cause === 'History' ? top : undefined)
 
           if (scrolling) {
             scrolling.measured = true
 
-            inset = Math.max(height - plan.total, movingInset(reading, rows, plan, inset))
+            const limit = Math.max(natural, reading?.scroll ?? top)
+
+            inset = Math.max(height - plan.total, Math.min(offset ?? inset, limit))
+          } else {
+            inset = natural
           }
 
           const scrollRange = Math.round(inset + plan.total) - height
@@ -218,6 +230,8 @@ export const RoomLogWindow = Mount.makeStream(
           for (const { node, index } of rows) {
             node.style.transform = `translateY(${inset + plan.offsetOf(index)}px)`
           }
+
+          return offset === undefined ? 0 : inset - offset
         }
 
         const measure = (cause: MeasureCause) => {
@@ -228,20 +242,15 @@ export const RoomLogWindow = Mount.makeStream(
             return
           }
 
-          const follow = cause === 'Jump' || model.height === 0 || trackScroll()
-          const reading = readingAt(scrollTop, cause)
+          const { follow, reading } = scrollIntent(scrollTop, cause)
 
-          if (cause === 'Jump' || cause === 'Start') {
-            scrolling = undefined
-          }
-
-          place(height, width, reading)
+          const correction = place(height, width, reading, cause)
 
           if (!scrolling) {
             if (follow) {
               viewport.scrollTop = viewport.scrollHeight
-            } else {
-              restoreAnchor(reading, viewport)
+            } else if (Math.abs(correction) >= 1) {
+              viewport.scrollTop = scrollTop + correction
             }
           }
 
@@ -280,14 +289,12 @@ export const RoomLogWindow = Mount.makeStream(
         const settled = () => {
           scroll()
 
-          const movement = scrolling
+          const needsPlacement = scrolling?.measured
 
           scrolling = undefined
 
-          if (movement?.measured) {
-            const returned = nearOriginalEnd(viewport.scrollTop, movement.end)
-
-            measure(returned ? 'Jump' : 'Resize')
+          if (needsPlacement) {
+            measure('Resize')
           }
         }
 
@@ -330,7 +337,7 @@ export const RoomLogWindow = Mount.makeStream(
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             const jump = next.jump !== current.jump
-            const prepended = next.keys[0] !== current.keys[0]
+            const historyChanged = next.keys[0] !== current.keys[0]
 
             if (next.keys !== current.keys) {
               props = layout(next)
@@ -348,7 +355,7 @@ export const RoomLogWindow = Mount.makeStream(
               observer.observe(node)
             }
 
-            measure(jump ? 'Jump' : prepended ? 'Prepend' : 'Resize')
+            measure(jump ? 'Jump' : historyChanged ? 'History' : 'Resize')
           }),
         ).pipe(Effect.forkScoped({ startImmediately: true }))
       }),

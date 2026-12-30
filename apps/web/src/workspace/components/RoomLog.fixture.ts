@@ -15,6 +15,7 @@ const deliveries = document.body.hasAttribute('data-deliveries')
 const addressed = document.body.hasAttribute('data-addressed')
 const tall = document.body.hasAttribute('data-tall')
 const count = Number(document.body.dataset['count'])
+const batch = Number(document.body.dataset['batch'] ?? (paging ? 3 : 1))
 const author = ThreadId.make('payments')
 
 const thread = {
@@ -95,6 +96,7 @@ const FixtureMessage = UiSchema.TaggedEnum({
   ReceivedPosts: { count: Schema.Natural },
   RequestedPage: { before: Schema.Natural },
   ReceivedPage: {},
+  DroppedPage: {},
 })
 
 const Fixture = Html.component({
@@ -121,6 +123,7 @@ const Fixture = Html.component({
     RequestedPage: ($, { before }) => $.evolve({ before }),
     ReceivedPosts: ($, { count }) => $.evolve({ total: (total) => total + count }),
     ReceivedPage: ($) => $.evolve({ start: 46, before: 0 }),
+    DroppedPage: ($) => $.evolve({ start: 51 }),
   },
   view: (h, { start, total, before, pending, confirmed }) =>
     h.main.children(
@@ -160,8 +163,11 @@ const Fixture = Html.component({
         h.button.id('confirm').on('click', FixtureMessage.Confirmed()).children('Confirm'),
         h.button
           .id('append')
-          .on('click', FixtureMessage.ReceivedPosts({ count: paging ? 3 : 1 }))
+          .on('click', FixtureMessage.ReceivedPosts({ count: batch }))
           .children('Append'),
+        start === 1 &&
+          count === 100 &&
+          h.button.id('drop').on('click', FixtureMessage.DroppedPage()).children('Drop'),
         before === 96 &&
           h.button.id('prepend').on('click', FixtureMessage.ReceivedPage()).children('Prepend'),
       ),
@@ -277,12 +283,16 @@ const drag = async (log: HTMLElement) => {
 
   await move(log, end - 10)
 
+  const before = reading(log)
+
   await new Promise<void>((resolve) => {
     document.addEventListener('continue-drag', () => resolve(), { once: true })
 
     document.querySelector<HTMLButtonElement>('#append')?.click()
   })
 
+  const stays = before !== null && reading(log) === before
+  const covered = filled(log)
   let jumped = false
 
   for (let distance = 11; distance <= 15; distance++) {
@@ -291,7 +301,7 @@ const drag = async (log: HTMLElement) => {
     jumped ||= document.querySelector('.jump-latest-button') !== null
   }
 
-  return { jumped }
+  return { jumped, stays, covered }
 }
 
 const pagingFling = async (log: HTMLElement) => {
@@ -304,6 +314,16 @@ const pagingFling = async (log: HTMLElement) => {
   })
 
   await move(log, 0)
+
+  return {}
+}
+
+const reconnect = async (log: HTMLElement) => {
+  await move(log, log.scrollTop - 10)
+
+  await new Promise<void>((resolve) => {
+    document.addEventListener('continue-scroll', () => resolve(), { once: true })
+  })
 
   return {}
 }
@@ -335,6 +355,7 @@ for (const [name, motion] of Object.entries({
   interrupt,
   drag,
   pagingFling,
+  reconnect,
 })) {
   document.addEventListener(name, () => void gesture(motion))
 }
