@@ -1,5 +1,5 @@
 import { agentInputLabel } from '@harness/agent-loop/event-text'
-import { quotedText } from '@harness/agent-loop/quoted-text'
+import { quotedText } from '@harness/contracts/quoted-text'
 import { requestFailureText } from '@harness/contracts/request-failure'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import type { ThreadEvent } from '@harness/contracts/thread-event'

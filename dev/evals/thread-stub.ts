@@ -64,7 +64,7 @@ export const threadStub = (threads: NonNullable<EvalCase['threads']>) => {
   return Layer.succeed(
     ThreadCoordination,
     ThreadCoordination.of({
-      allowed: () => Effect.succeed(true),
+      allowed: () => Effect.succeed('Requests'),
       execute: (_identity, name, args) => answer(name, args),
     }),
   )

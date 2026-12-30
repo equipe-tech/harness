@@ -92,6 +92,7 @@ export type Submission = {
   readonly model?: string | undefined
   readonly origin?: ThreadOrigin | undefined
   readonly mayCoordinate?: boolean | undefined
+  readonly deferred?: { readonly requestedAt: number } | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -119,6 +120,7 @@ export const makeSubmit =
     mentions: ReadonlyArray<Mention> = [],
     origin?: ThreadOrigin,
     mayCoordinate?: boolean,
+    deferred?: Submission['deferred'],
   ) =>
     commit(threadId, {
       text,
@@ -130,6 +132,7 @@ export const makeSubmit =
       answer,
       origin,
       mayCoordinate,
+      deferred,
     })
 
 export const sameAttachmentIds = (

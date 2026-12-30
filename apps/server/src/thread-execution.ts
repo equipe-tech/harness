@@ -4,6 +4,7 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
+import type { Submission } from '@harness/agent-loop/thread-input'
 import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
@@ -65,7 +66,7 @@ import {
   threadOf,
 } from './thread-attempt.ts'
 import type { Attempt } from './thread-attempt.ts'
-import { makeThreadCancellation, registerRunOwner } from './thread-cancellation.ts'
+import { cancelAgentWork, makeThreadCancellation, registerRunOwner } from './thread-cancellation.ts'
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -97,7 +98,9 @@ export class ThreadExecution extends Context.Service<
       readonly submit: (
         request: SubmitThreadInput,
         mentions?: ReadonlyArray<Mention>,
+        options?: Pick<Submission, 'deferred'>,
       ) => Effect.Effect<InputId, WorkspaceError>
+      readonly signalRead: (id: ThreadId) => Effect.Effect<void>
       readonly submitReply: (
         request: SubmitThreadInput,
         reopen: Parameters<typeof submitReply>[3],
@@ -413,6 +416,7 @@ export const threadExecutionLayer = <E>(
 
       const command = Effect.provideService(ReaderPriority, 'Command')
       const cancel = Effect.provideService(ReaderPriority, 'Cancel')
+      const cancelWork = cancelAgentWork(cancelAgent, cancelRequestWaits, tasks)
 
       return ThreadExecution.of({
         ...threadAttachments(database, fs),
@@ -431,30 +435,8 @@ export const threadExecutionLayer = <E>(
               ? Effect.void
               : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
           ),
-        cancelAgent: (id, inputId, requester) =>
-          cancel(
-            Effect.gen(function* () {
-              const result = yield* cancelAgent(id, { inputId, requester })
-
-              if (result === 'denied') {
-                return yield* new WorkspaceError({ reason: 'Unauthorized' })
-              }
-
-              if (result === 'unchanged' && requester && !requester.queuedOnly) {
-                return yield* cancelRequestWaits(id, inputId, requester.source)
-              }
-
-              if (typeof result === 'string') {
-                return result
-              }
-
-              tasks.taskFinished(id, result.runId)
-
-              yield* tasks.wake
-
-              return 'cancelled' as const
-            }),
-          ),
+        cancelAgent: (...args) => cancel(cancelWork(...args)),
+        signalRead: () => Effect.void,
         queueNotice: (id, notice, guard) =>
           command(queueNotice(id, notice, guard, RcMap.get(ownerTurns, id))).pipe(
             Effect.tap(() => tasks.wake),
@@ -464,8 +446,8 @@ export const threadExecutionLayer = <E>(
             command,
             Effect.map((receipt) => Option.isSome(receipt) && receipt.value.resume === undefined),
           ),
-        submit: (request, mentions) =>
-          submitFromClient(request, mentions).pipe(
+        submit: (request, mentions, options) =>
+          submitFromClient(request, mentions, options).pipe(
             command,
             Effect.map(({ inputId }) => inputId),
           ),

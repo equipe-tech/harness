@@ -1,5 +1,5 @@
 import type { AgentLoop } from '@harness/agent-loop/agent-loop'
-import type { InputRejection } from '@harness/agent-loop/thread-input'
+import type { InputRejection, Submission } from '@harness/agent-loop/thread-input'
 import type { ThreadStoreError } from '@harness/agent-loop/thread-store'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
@@ -45,10 +45,12 @@ export const submitInput = (
     account,
     mentions,
     model,
+    deferred,
   }: {
     readonly account: string | undefined
     readonly mentions: ReadonlyArray<Mention>
     readonly model: string | undefined
+    readonly deferred?: Submission['deferred']
   },
 ) =>
   rejectInput(
@@ -63,6 +65,9 @@ export const submitInput = (
           account,
           request.answer,
           mentions,
+          undefined,
+          undefined,
+          deferred,
         ),
   )
 
@@ -72,6 +77,7 @@ export const makeSteering =
     thread: Pick<SavedThread, 'cwd'>,
     request: SubmitThreadInput,
     mentions: ReadonlyArray<Mention> | undefined,
+    deferred?: Submission['deferred'],
   ) =>
     Effect.gen(function* () {
       const steer = owners.get(request.id)?.steer
@@ -88,6 +94,7 @@ export const makeSteering =
           attachmentIds: request.attachmentIds ?? [],
           mentions: yield* inputMentions(fs, home, thread, request, mentions),
           account: undefined,
+          deferred,
         }),
       ).pipe(Effect.mapError(ownerError))
     })

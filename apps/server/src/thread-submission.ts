@@ -1,3 +1,4 @@
+import type { Submission } from '@harness/agent-loop/thread-input'
 import type { InputId, ThreadId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
@@ -24,7 +25,7 @@ type JoinRun<E> = (
 
 type InputOptions<E> = Pick<
   Extract<Attempt, { readonly _tag: 'Input' }>,
-  'model' | 'hold' | 'priority' | 'steered'
+  'model' | 'hold' | 'priority' | 'steered' | 'deferred'
 > & { readonly join?: JoinRun<E> }
 
 class RunSettling extends Data.TaggedError('RunSettling') {}
@@ -42,13 +43,17 @@ export const clientSubmission =
     steer: ReturnType<typeof makeSteering>,
     submissions: Semaphore.Semaphore,
   ) =>
-  (request: SubmitThreadInput, mentions?: ReadonlyArray<Mention>) =>
+  (
+    request: SubmitThreadInput,
+    mentions?: ReadonlyArray<Mention>,
+    { deferred }: Pick<Submission, 'deferred'> = {},
+  ) =>
     Effect.suspend(() => {
       const immediate = request.continuation === true || request.answer !== undefined
       let steered = request.steers === true
 
       const steerRun = Effect.fnUntraced(function* (thread: SavedThread) {
-        const inputId = yield* steer(thread, request, mentions)
+        const inputId = yield* steer(thread, request, mentions, deferred)
 
         if (Option.isNone(inputId)) {
           steered = true
@@ -71,6 +76,7 @@ export const clientSubmission =
           return rejected === undefined
             ? submit(request, undefined, mentions, {
                 priority: 'Command',
+                deferred,
                 steered,
                 join,
                 hold: immediate ? undefined : holds(request.id),

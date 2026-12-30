@@ -33,7 +33,7 @@ const submit = Effect.flatMap(AgentLoop, (loop) =>
 
 const coordinate = (executed: Array<string>, reply: string, allowed = () => true) =>
   Effect.provideService(ThreadCoordination, {
-    allowed: () => Effect.sync(allowed),
+    allowed: () => Effect.sync(() => (allowed() ? 'Requests' : false)),
     execute: (identity, name) =>
       Effect.sync(() => {
         executed.push(identity.nested ? `cell:${name}` : name)
@@ -50,7 +50,7 @@ test('reopens only pending waits after restart without resubmitting work or waki
   let outcome = 'pending'
 
   const service = ThreadCoordination.of({
-    allowed: () => Effect.succeed(true),
+    allowed: () => Effect.succeed('Requests'),
     execute: ({ toolCallId }) =>
       Effect.sync(() => {
         calls.push(toolCallId)
@@ -309,7 +309,7 @@ test('rechecks permission for direct and cell calls after tools were advertised'
 
 test('a prebuilt coordinator catalog cannot grant a worker or an ineligible run extra tools', () => {
   const cached = codeModeCatalog([], [stubModel], {
-    allowed: () => Effect.succeed(true),
+    allowed: () => Effect.succeed('Requests'),
     execute: () => Effect.succeed('pending'),
   })
 

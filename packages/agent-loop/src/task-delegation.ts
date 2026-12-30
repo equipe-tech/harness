@@ -404,7 +404,7 @@ export const projectCallReply = (
   return projectWorkerReply(events, input)
 }
 
-const parkedOnWorkers = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
+export const parkedOnWorkers = (events: ReadonlyArray<ThreadEvent>, runId: RunId | undefined) =>
   runId !== undefined &&
   projectPendingQuestion(events, runId) === undefined &&
   projectOpenTasks(events, runId).some((task) => task.pending !== undefined)

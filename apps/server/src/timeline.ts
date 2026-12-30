@@ -1,20 +1,21 @@
 import { projectAttachmentWithholdings } from '@harness/agent-loop/thread-projections'
-import type { CellId, NoticeId, RunId } from '@harness/contracts/ids'
+import type { CellId, RunId } from '@harness/contracts/ids'
 import { chosenPreviews } from '@harness/contracts/question'
 import type { Question } from '@harness/contracts/question'
 import type { RecordedAt, ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadDetail, TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
+import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
 import { Function, Match } from 'effect'
 import type { Schema } from 'effect'
 
 import { acceptedInputEntry, noticeEntry, queuedEntries } from './accepted-input-entry.ts'
-import { noQueuedInputs, trackQueuedInputs } from './queued-inputs.ts'
-import type { QueuedInputs } from './queued-inputs.ts'
+import { trackQueuedInputs } from './queued-inputs.ts'
 import { waitedCell } from './run-boundary.ts'
 import type { RunBoundary } from './run-boundary.ts'
 import { pauseSettled } from './run-pause.ts'
 import { projectResponses } from './run-usage.ts'
 import { timelineRequests } from './timeline-requests.ts'
+import { emptySeal } from './timeline-seal.ts'
+import type { ProjectedWork, TimelineSeal } from './timeline-seal.ts'
 import {
   cellStatuses,
   clipTarget,
@@ -55,26 +56,9 @@ const callKey = ({ runId, toolCallId }: Pick<CallEvent, 'runId' | 'toolCallId'>)
 const stepKey = (event: CallEvent) =>
   `${event.runId}\0${event.toolCallId}\0${'nested' in event ? (event.nested?.cellId ?? '') : ''}`
 
-type ProjectedWork = Required<Pick<ThreadDetail, 'timeline' | 'runningTools'>> &
-  Pick<ThreadDetail, 'runUsage'>
+export { emptySeal }
 
-export type TimelineSeal = RunBoundary &
-  Pick<ProjectedWork, 'timeline' | 'runningTools'> & {
-    readonly queued: QueuedInputs
-    readonly notices: ReadonlyMap<NoticeId, Tagged<'ThreadNoticeQueued'>>
-    readonly boundaryAt: At
-  }
-
-export const emptySeal: TimelineSeal = {
-  index: 0,
-  runs: new Set(),
-  cells: new Set(),
-  timeline: [],
-  runningTools: [],
-  queued: noQueuedInputs,
-  notices: new Map(),
-  boundaryAt: null,
-}
+export type { TimelineSeal }
 
 const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSeal) => {
   const entries: Array<Exclude<TimelineEntry, Work> | WorkDraft> = []
@@ -369,6 +353,9 @@ const timelineBuilder = (history: ReadonlyArray<ThreadEvent>, sealed: TimelineSe
         notices.delete(event.notice)
 
         pushEntry(noticeEntry(event), event.recordedAt)
+      },
+      RoomPostsRead: ({ sequence, room, posts, older, recordedAt }) => {
+        pushEntry({ _tag: 'RoomPosts', sequence, room, posts, older }, recordedAt)
       },
       ThreadNotificationSkipped: () => {},
       ParentObserved: () => {},

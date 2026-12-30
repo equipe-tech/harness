@@ -1,6 +1,5 @@
+import { quotedText } from '@harness/contracts/quoted-text'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
-
-import { quotedText } from './quoted-text.ts'
 
 export type ReadNotice = Extract<ThreadEvent, { _tag: 'ThreadNoticeRead' }>
 

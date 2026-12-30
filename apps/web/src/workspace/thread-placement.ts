@@ -21,7 +21,11 @@ export class PlaceThreads extends Command.Service<PlaceThreads>()('workspace/Pla
       const inOrder = yield* ThreadWriteOrder
 
       return (request) =>
-        requireServerSupport(client.PlaceThreads(request)).pipe(
+        client.PlaceThreads(request).pipe(
+          Effect.catchTag('RoomError', () =>
+            Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
+          ),
+          requireServerSupport,
           inOrder([...request.expectedMemberships.map(({ thread }) => thread), request.anchor]),
         )
     }),

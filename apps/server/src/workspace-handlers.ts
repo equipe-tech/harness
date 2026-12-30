@@ -30,6 +30,8 @@ import { ProjectCreation } from './project-creation.ts'
 import { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { roomHandlers, roomWatches } from './room-handlers.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
@@ -100,6 +102,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const memory = yield* WorkspaceMemory
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
+        const rooms = yield* Rooms
         const workerLimit = yield* WorkerLimitStore
         const maintenance = yield* WorkspaceMaintenance
         const creation = yield* ThreadCreation
@@ -145,6 +148,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
+          ...roomHandlers(rooms),
           ChangeThreadLifecycle: lifecycle.change,
           GetThreadRules: () => lifecycle.get,
           UpdateThreadRule: ({ change }) => lifecycle.update(change).pipe(Effect.tap(published)),
@@ -348,6 +352,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
+        const rooms = yield* Rooms
         const watches = yield* makeThreadWatchReads(reader)
         const bases = makeTimelineBases()
         const creation = yield* ThreadCreation
@@ -368,6 +373,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           },
           ...(reader.background ?? backgroundWatch(execution.background, execution.watches)),
           ...terminalWatches(execution.terminals),
+          ...roomWatches(rooms),
           WatchPullRequests: () => pullRequests.legacyBadges,
           WatchPullRequestStatuses: () => pullRequests.badges,
           WatchFollowedPullRequests: () => pullRequests.followed,

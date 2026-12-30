@@ -17,6 +17,7 @@ export const ThreadDeletion = Schema.Struct({
   revision: Schema.NonEmptyString,
   workers: Schema.Natural,
   sideChats: Schema.optionalKey(Schema.Natural),
+  room: Schema.optionalKey(Schema.Struct({ name: Schema.String, posts: Schema.Natural })),
   worktree: Schema.NullOr(
     Schema.Struct({
       path: Schema.NonEmptyString,

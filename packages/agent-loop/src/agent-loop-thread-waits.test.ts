@@ -54,7 +54,7 @@ const results = (events: ReadonlyArray<ThreadEvent>) =>
 
 const coordinate = (read: (call: string) => string) =>
   Effect.provideService(ThreadCoordination, {
-    allowed: () => Effect.succeed(true),
+    allowed: () => Effect.succeed('Requests'),
     execute: ({ toolCallId }) => Effect.sync(() => read(toolCallId)),
   })
 

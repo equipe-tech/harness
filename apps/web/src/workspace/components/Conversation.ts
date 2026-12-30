@@ -204,6 +204,8 @@ const entryView = <M>(
       return backgroundMessage(h, entry)
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
+    case 'RoomPosts':
+      return undefined
     default:
       return messageView(h, entry, thread, participants, first)
   }

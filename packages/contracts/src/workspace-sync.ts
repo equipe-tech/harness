@@ -4,6 +4,7 @@ import { Digest } from 'effect/crypto'
 import { ThreadGroup } from './coordination.ts'
 import { ThreadId } from './ids.ts'
 import { ProviderName } from './provider-account.ts'
+import { RoomSummary } from './room.ts'
 import { SideChat } from './side-chat.ts'
 import { RecordedAt, RunFailure, ThreadSequence } from './thread-event.ts'
 import { ThreadLifecycle } from './thread-lifecycle.ts'
@@ -66,6 +67,7 @@ export const Workspace = Schema.Struct({
   threads: Schema.Array(ThreadSummary),
   preview: Schema.Boolean,
   archiveRevision: Schema.optionalKey(Schema.Natural),
+  rooms: Schema.optionalKey(Schema.Array(RoomSummary)),
 })
 
 export type Workspace = typeof Workspace.Type

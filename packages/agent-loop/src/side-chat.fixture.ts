@@ -18,7 +18,7 @@ import type { Tool } from './tool-registry.ts'
 export const side = ThreadId.make('side')
 
 const coordination = Layer.succeed(ThreadCoordination, {
-  allowed: () => Effect.succeed(true),
+  allowed: () => Effect.succeed('Requests'),
   execute: () => Effect.succeed('{"status":"sent"}'),
 })
 

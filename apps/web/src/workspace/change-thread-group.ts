@@ -17,7 +17,13 @@ export class ChangeThreadGroup extends Command.Service<ChangeThreadGroup>()(
       const inOrder = yield* ThreadWriteOrder
 
       return ({ request }) =>
-        requireServerSupport(client.EditThreadGroup(request)).pipe(inOrder(request.threads ?? []))
+        client.EditThreadGroup(request).pipe(
+          Effect.catchTag('RoomError', () =>
+            Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
+          ),
+          requireServerSupport,
+          inOrder(request.threads ?? []),
+        )
     }),
   ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }

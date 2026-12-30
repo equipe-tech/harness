@@ -38,6 +38,7 @@ import { ProjectCreation } from './project-creation.ts'
 import type { ProjectFolders } from './project-folders.ts'
 import { ProviderAccounts } from './provider-accounts.ts'
 import { PullRequests } from './pull-requests.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import { SideChats } from './side-chats.ts'
 import { ThreadArchive } from './thread-archive.ts'
@@ -263,6 +264,7 @@ type ServeOptions = {
   readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
+  readonly rooms?: Layer.Layer<Rooms>
   readonly workerLimit?: Layer.Layer<WorkerLimitStore>
   readonly sources?: Layer.Layer<MentionSources>
   readonly execution?: Layer.Layer<ThreadExecution>
@@ -301,6 +303,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
+    rooms: choose(options.rooms, Rooms.readOnly),
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),
@@ -377,6 +380,7 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.naming,
         layers.memory,
         layers.threadGroups,
+        layers.rooms,
         layers.workerLimit,
         accounts,
         github,

@@ -25,6 +25,9 @@ import type { ThreadAuthority, ThreadCatalog } from '@harness/thread-runtime/thr
 import { Effect, Option, Queue, Semaphore } from 'effect'
 import type { Cause, Scope } from 'effect'
 
+import type { AgentDelivery } from './agent-delivery.ts'
+import type { makeRequestWaitCancellation } from './request-wait-cancellation.ts'
+
 type OwnerOperation<R = void> = Effect.Effect<R, ThreadStoreError | WorkspaceError>
 
 export type RunOwner = {
@@ -244,3 +247,35 @@ export const makeThreadCancellation = <A>(options: {
       ).pipe(Effect.asVoid),
   }
 }
+
+export const cancelAgentWork =
+  (
+    cancelAgent: ReturnType<typeof makeThreadCancellation>['cancelAgent'],
+    cancelRequestWaits: ReturnType<typeof makeRequestWaitCancellation>,
+    tasks: {
+      readonly taskFinished: (id: ThreadId, runId: RunId) => void
+      readonly wake: Effect.Effect<void>
+    },
+  ): AgentDelivery['cancelAgent'] =>
+  (id, inputId, requester) =>
+    Effect.gen(function* () {
+      const result = yield* cancelAgent(id, { inputId, requester })
+
+      if (result === 'denied') {
+        return yield* new WorkspaceError({ reason: 'Unauthorized' })
+      }
+
+      if (result === 'unchanged' && requester && !requester.queuedOnly) {
+        return yield* cancelRequestWaits(id, inputId, requester.source)
+      }
+
+      if (typeof result === 'string') {
+        return result
+      }
+
+      tasks.taskFinished(id, result.runId)
+
+      yield* tasks.wake
+
+      return 'cancelled'
+    })

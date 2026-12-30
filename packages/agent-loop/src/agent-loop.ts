@@ -64,6 +64,7 @@ export class AgentLoop extends Context.Service<
   AgentLoop,
   {
     readonly submit: ReturnType<typeof makeSubmit>
+    readonly signalRead: (threadId: ThreadId) => Effect.Effect<void>
     readonly steer: (
       threadId: ThreadId,
       submission: LoopInput,
@@ -429,6 +430,7 @@ export class AgentLoop extends Context.Service<
 
       return AgentLoop.of({
         submit: makeSubmit(commit),
+        signalRead: () => Effect.void,
         steer: (threadId, submission) =>
           guarded(threadId, (control) =>
             Effect.gen(function* () {

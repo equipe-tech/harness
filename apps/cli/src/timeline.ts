@@ -69,6 +69,7 @@ const eventLine = (now: () => number) =>
       ThreadNoticeQueued: () => undefined,
       ThreadNoticeRead: ({ source, text }) =>
         `Notice from thread ${source.slice(0, 8)}: ${preview(text)}`,
+      RoomPostsRead: () => undefined,
       ThreadRequestProgress: () => undefined,
       ThreadNotificationSkipped: () => undefined,
       ThreadRequestClosed: () => undefined,

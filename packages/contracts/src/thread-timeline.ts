@@ -88,6 +88,12 @@ export const TimelineEntry = Schema.TaggedUnion({
     sentAt: RecordedAt,
     queued: Schema.optionalKey(Schema.Literal(true)),
   },
+  RoomPosts: {
+    sequence: ThreadSequence,
+    room: ThreadEventData.cases.RoomPostsRead.fields.room,
+    posts: ThreadEventData.cases.RoomPostsRead.fields.posts,
+    older: ThreadEventData.cases.RoomPostsRead.fields.older,
+  },
   Message: {
     sequence: ThreadSequence,
     role: Schema.Literals(['User', 'Assistant', 'Agent']),

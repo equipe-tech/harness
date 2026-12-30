@@ -237,7 +237,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
   const ready = yield* Deferred.make<ThreadCoordination['Service']['execute']>()
 
   const service = ThreadCoordination.of({
-    allowed: (source) => policy.access(source).pipe(Effect.isSuccess),
+    allowed: (source) =>
+      policy
+        .access(source)
+        .pipe(Effect.match({ onFailure: () => false, onSuccess: () => 'Requests' })),
     wait: (source, request) =>
       waitForRequest(store, source, request).pipe(
         Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),

@@ -134,7 +134,9 @@ export const OrganizeThread = Schema.Union([
   }),
 ])
 
-export const GroupThreads = Schema.Struct(Struct.omit(WorkspaceGroupThreads.fields, ['project']))
+export const GroupThreads = Schema.Struct(
+  Struct.omit(WorkspaceGroupThreads.fields, ['project', 'deletesRooms']),
+)
 
 const nested = [
   threadTool(
