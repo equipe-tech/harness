@@ -31,6 +31,7 @@ const first = Locator.attr('aria-posinset', '1')
 const second = Locator.attr('aria-posinset', '2')
 const resend = Locator.inside(first, button('Send again'))
 const alert = HtmlLocator.role('alert')
+const firstAlert = Locator.inside(first, alert)
 const retry = button('Retry')
 const edit = button('Edit')
 const discard = button('Discard')
@@ -87,7 +88,7 @@ test.each(heldPosts)(
 
         yield* play.click(resend)
 
-        yield* play.expect(Locator.inside(first, alert)).toExist()
+        yield* play.expect(firstAlert).toExist()
 
         play.root.setProps({ ...initial, watched: restored })
 
@@ -102,43 +103,44 @@ test.each(heldPosts)(
     ),
 )
 
-const refused = (row: RoomPost) =>
-  Effect.gen(function* () {
-    const failure = new RoomError({ reason: 'CollaborationOff' })
-    const { play } = yield* mountRoom(history, failure, undefined, { ...loaded, posts: [row] })
-
-    yield* play.click(resend)
-
-    play.root.setProps({ ...history, watched: reconnected })
-
-    yield* play.expect(first).toBeAbsent()
-
-    play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
-
-    return play
-  })
-
-test('a definite resend refusal keeps its error on an unchanged reloaded row', () =>
+test.each([
+  { order: 'before', state: 'unchanged', row: saved },
+  { order: 'after', state: 'unchanged', row: saved },
+  { order: 'before', state: 'changed', row: sent },
+])('a refusal $order reconnect reloads the $state delivery', ({ order, row }) =>
   runRoom(
     Effect.gen(function* () {
-      const play = yield* refused(saved)
+      const release = yield* Deferred.make<void>()
+      const failure = new RoomError({ reason: 'CollaborationOff' })
+      const gate = order === 'after' ? release : undefined
+      const { play } = yield* mountRoom(history, failure, gate, { ...loaded, posts: [row] })
 
-      yield* play.expect(resend).toBeDisabled(false)
+      yield* play.click(resend)
 
-      yield* play.expect(Locator.inside(first, alert)).toHaveText(disabled)
+      play.root.setProps({ ...history, watched: reconnected })
+
+      yield* play.expect(first).toBeAbsent()
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* TestHost.settle
+
+      expect(play.root.model()?.rooms.resending).toBeNull()
+
+      play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
+
+      if (row === saved) {
+        yield* play.expect(resend).toBeDisabled(false)
+
+        yield* play.expect(firstAlert).toHaveText(disabled)
+      } else {
+        yield* play.expect(sentRow).toExist()
+
+        yield* play.expect(firstAlert).toBeAbsent()
+      }
     }),
-  ))
-
-test('a changed delivery replaces a definite refusal on a reloaded older row', () =>
-  runRoom(
-    Effect.gen(function* () {
-      const play = yield* refused(sent)
-
-      yield* play.expect(sentRow).toExist()
-
-      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
-    }),
-  ))
+  ),
+)
 
 const lateReplies = [
   { label: 'Sending', result: sending },
@@ -168,6 +170,7 @@ test.each(heldPosts.flatMap((held) => lateReplies.map((reply) => ({ ...held, ...
         yield* play.expect(sentRow).toExist()
 
         expect(play.root.model()?.rooms.resends).toEqual([])
+        expect(play.root.model()?.rooms.resending).toBeNull()
 
         play.root.setProps({
           ...initial,
@@ -207,13 +210,11 @@ test('a third resend reports its own failure after a refreshed question', () =>
 
       play.root.setProps(refreshed)
 
-      yield* play
-        .expect(Locator.inside(first, alert))
-        .toHaveText('Could not send it again. Try again.')
+      yield* play.expect(firstAlert).toHaveText('Could not send it again. Try again.')
 
       yield* play.click(resend)
 
-      yield* play.expect(Locator.inside(first, alert)).toHaveText(disabled)
+      yield* play.expect(firstAlert).toHaveText(disabled)
     }),
   ))
 
@@ -233,7 +234,7 @@ test('a failure before the refresh subscription runs still reloads a later prefi
 
       yield* Deferred.succeed(release, undefined)
 
-      yield* play.expect(Locator.inside(first, alert)).toExist()
+      yield* play.expect(firstAlert).toExist()
 
       play.root.setProps(moved)
 
@@ -279,15 +280,13 @@ test('a fresh page keeps a running resend and its late failure until delivery ch
 
       yield* Deferred.succeed(release, undefined)
 
-      yield* play
-        .expect(Locator.inside(first, alert))
-        .toHaveText('Could not send it again. Try again.')
+      yield* play.expect(firstAlert).toHaveText('Could not send it again. Try again.')
 
       yield* play.expect(resend).toBeDisabled(false)
 
       play.root.setProps({ ...props, watched: { ...refreshed.watched, posts: [sent, other] } })
 
-      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+      yield* play.expect(firstAlert).toBeAbsent()
 
       expect(play.root.model()?.rooms.resends).toEqual([])
     }),
@@ -302,11 +301,11 @@ test('a fresh page preserves a failed resend only while its deliveries are uncha
 
       play.root.setProps(refreshed)
 
-      yield* play.expect(Locator.inside(first, alert)).toExist()
+      yield* play.expect(firstAlert).toExist()
 
       play.root.setProps(freshPage(sent, 2))
 
-      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+      yield* play.expect(firstAlert).toBeAbsent()
 
       expect(play.root.model()?.rooms.resends).toEqual([])
     }),
@@ -443,7 +442,7 @@ test.each([
 
         yield* play.click(resend)
 
-        yield* play.expect(Locator.inside(first, alert)).toHaveText(text)
+        yield* play.expect(firstAlert).toHaveText(text)
 
         yield* play.expect(Locator.inside(second, alert)).toBeAbsent()
 
@@ -456,19 +455,19 @@ test.each([
 
         yield* TestHost.settle
 
-        yield* play.expect(Locator.inside(first, alert)).toHaveText(text)
+        yield* play.expect(firstAlert).toHaveText(text)
 
         const changed: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Failed' }] }
 
         play.root.setProps({ ...props, watched: { ...page, posts: [changed, other] } })
 
-        yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+        yield* play.expect(firstAlert).toBeAbsent()
 
         yield* play.expect(resend).toBeDisabled(false)
 
         play.root.setProps(props)
 
-        yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+        yield* play.expect(firstAlert).toBeAbsent()
       }),
     ),
 )
@@ -495,6 +494,6 @@ test('a resend reply lost after two delivery changes cannot put the old failure 
 
       yield* play.expect(resend).toBeDisabled(false)
 
-      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
+      yield* play.expect(firstAlert).toBeAbsent()
     }),
   ))

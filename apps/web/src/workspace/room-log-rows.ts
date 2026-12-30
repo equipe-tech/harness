@@ -146,8 +146,10 @@ const retained = (key: string, page: Page, rooms: RoomPanel) => {
 
     const held = heldDeliveries(attempt.post)
 
-    if (!held && attempt.error && !uncertain(attempt.error)) {
-      return attempt
+    if (!held) {
+      const keep = attempt.error ? !uncertain(attempt.error) : resending === attempt.post
+
+      return keep ? attempt : undefined
     }
 
     return held === resendBaseline(attempt) ? attempt : undefined
