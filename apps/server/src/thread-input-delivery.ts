@@ -23,6 +23,7 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
       AnswerRejected: invalidInput,
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
+      DeferredInputRefused: invalidInput,
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
     }),
   )

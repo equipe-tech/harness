@@ -74,12 +74,17 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
+class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
+  readonly reason: 'QuestionOpen' | 'Stopped'
+}> {}
+
 export type InputRejection =
   | InputIdConflict
   | AnswerRejected
   | AttachmentError
   | InvalidMentions
   | ContinuationRejected
+  | DeferredInputRefused
 
 type QuestionAnswerInput = NonNullable<SubmitThreadInput['answer']>
 
@@ -358,6 +363,21 @@ const repeatSubmission = (
     ? Effect.succeed({ inputId: prior.inputId, interrupt: false })
     : Effect.fail(new InputIdConflict({ inputId: prior.inputId }))
 
+const checkDeferredInput = Effect.fnUntraced(function* (
+  store: ThreadStore['Service'],
+  threadId: ThreadId,
+  question: PendingQuestion | undefined,
+  requestedAt: number,
+) {
+  if (question !== undefined) {
+    return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
+  }
+
+  if (yield* store.stoppedSince(threadId, requestedAt)) {
+    return yield* new DeferredInputRefused({ reason: 'Stopped' })
+  }
+})
+
 export const commitThreadInput = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
@@ -379,6 +399,10 @@ export const commitThreadInput = Effect.fnUntraced(function* (
   }
 
   const question = projectPendingQuestion(events)
+
+  if (submission.deferred) {
+    yield* checkDeferredInput(store, threadId, question, submission.deferred.requestedAt)
+  }
 
   if (submission.continuation === true) {
     return question === undefined

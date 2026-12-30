@@ -245,7 +245,7 @@ export const makeDelegatedTasks = <E>(
           settingUp,
           ...(settled
             ? parkedResumption(events, deliveries.includes('Replied'))
-            : { resumable: false, noticed: false }),
+            : { resumable: false, noticed: false, parked: false }),
           resumed: false,
         } satisfies Watch
       })

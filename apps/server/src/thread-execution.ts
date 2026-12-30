@@ -436,7 +436,7 @@ export const threadExecutionLayer = <E>(
               : Effect.flatMap(continuation(id, undefined, wake), Deferred.await),
           ),
         cancelAgent: (...args) => cancel(cancelWork(...args)),
-        signalRead: () => Effect.void,
+        signalRead: (id) => Effect.suspend(() => owners.get(id)?.signalRead ?? tasks.wake),
         queueNotice: (id, notice, guard) =>
           command(queueNotice(id, notice, guard, RcMap.get(ownerTurns, id))).pipe(
             Effect.tap(() => tasks.wake),

@@ -31,6 +31,7 @@ import type { makeRequestWaitCancellation } from './request-wait-cancellation.ts
 type OwnerOperation<R = void> = Effect.Effect<R, ThreadStoreError | WorkspaceError>
 
 export type RunOwner = {
+  readonly signalRead?: Effect.Effect<void>
   readonly cancelAgent?: (target: AgentCancellation) => OwnerOperation<AgentCancellationResult>
   readonly cancel: (runId: RunId) => OwnerOperation
   readonly cancelInput: (inputId: InputId) => OwnerOperation
@@ -72,6 +73,7 @@ export const registerRunOwner = Effect.fnUntraced(function* (
     cancellations.withPermit(currentOwner(operation))
 
   const owner: RunOwner = {
+    signalRead: loop.signalRead(id),
     cancel: (runId) => whileOwned(loop.cancel(id, runId)),
     cancelInput: (inputId) => whileOwned(loop.cancelInput(id, inputId)),
     withdrawInput: (inputId) => whileOwned(loop.withdrawInput(id, inputId)),

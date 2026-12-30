@@ -11,7 +11,6 @@ import { speeds, thinkingLevels } from './model-provider.ts'
 import type { ModelCapability } from './model-provider.ts'
 import type { TaskCheckouts } from './task-checkouts.ts'
 import { threadWaitReady } from './thread-coordination.ts'
-import { unreadNotices } from './thread-notices.ts'
 import { isQueuedInput, pendingInput, submittedInput } from './thread-projections.ts'
 import {
   latestResponseSequence,
@@ -409,9 +408,6 @@ export const parkedOnWorkers = (events: ReadonlyArray<ThreadEvent>, runId: RunId
   projectPendingQuestion(events, runId) === undefined &&
   projectOpenTasks(events, runId).some((task) => task.pending !== undefined)
 
-export const canReadParkedNotices = (events: ReadonlyArray<ThreadEvent>) =>
-  unreadNotices(events).length > 0 && parkedOnWorkers(events, projectThreadRun(events).runId)
-
 export const taskContinuation = (
   events: ReadonlyArray<ThreadEvent>,
 ): 'Idle' | 'Waiting' | 'Ready' => {
@@ -436,7 +432,7 @@ export const taskContinuation = (
         event.sequence > since &&
         (event._tag === 'TaskAsked' ||
           event._tag === 'TaskFinished' ||
-          (parked && event._tag === 'ThreadNoticeRead') ||
+          (parked && (event._tag === 'ThreadNoticeRead' || event._tag === 'RoomPostsRead')) ||
           ((waiting || open.length > 0) && event._tag === 'QuestionAnswered')) &&
         event.runId === runId,
     )
