@@ -8,6 +8,7 @@ import type { AppModel } from './app-state.ts'
 import { intendedThread } from './app-thread-prefetch.ts'
 import { ThreadPreviewCard } from './workspace/components/ThreadPreviewCard.ts'
 import type { ThreadPreviewTarget } from './workspace/components/ThreadPreviewCard.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { sidebarSelected } from './workspace/sidebar-order.ts'
 
 type Queries = { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
@@ -25,7 +26,7 @@ const occupied = (model: AppModel) =>
     model.projectOptions !== null,
     model.projectRename !== null,
     model.projectSource !== null,
-    model.deletion !== null,
+    shownPrompt(model.deletions) !== null,
     model.usageDialogOpen,
     model.rail.resize !== null,
   ].includes(true)

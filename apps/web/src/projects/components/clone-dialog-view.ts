@@ -27,15 +27,13 @@ import {
   repositoryOptionId,
   repositoryRows,
 } from '../clone-views.ts'
-import { dialogButton, projectDialog } from '../project-dialog.ts'
+import { dialogButton, inlineButton, projectDialog } from '../project-dialog.ts'
 import { signedInLogin } from '../project-github.ts'
 import { searchText } from '../repository-search.ts'
 
 type H = Html.H<CloneMessage>
 
 const title = 'Clone from GitHub'
-
-const description = 'Harness clones the repository on this machine and adds it as a project.'
 
 const searchKey = ({ key, composing }: { readonly key: string; readonly composing: boolean }) => {
   if (composing) {
@@ -74,7 +72,7 @@ const repositoryList = (
     return cloneNotice(h, {
       title: searching ? 'Couldn’t search GitHub' : 'Couldn’t load repositories',
       text: 'GitHub didn’t return your repositories.',
-      actions: [dialogButton(h, 'secondary', 'Try again', retryMessage(failedPage))],
+      actions: [inlineButton(h, 'secondary', 'Try again', retryMessage(failedPage))],
     })
   }
 
@@ -236,14 +234,14 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
             .class(buttonClass({ variant: 'secondary', size: 'xs' }))
             .attrs({ href: 'https://cli.github.com', target: '_blank', rel: 'noopener noreferrer' })
             .children('Install guide'),
-          dialogButton(h, 'ghost', 'Check again', CloneMessage.RequestedRefresh()),
+          inlineButton(h, 'ghost', 'Check again', CloneMessage.RequestedRefresh()),
         ],
       })
     case 'Outdated':
       return cloneNotice(h, {
         title: 'Update the GitHub CLI to connect',
         text: `${host} has gh ${status.version}. Harness needs ${status.minimum} or later. Update it in Settings > Git & GitHub.`,
-        actions: [dialogButton(h, 'secondary', 'Check again', CloneMessage.RequestedRefresh())],
+        actions: [inlineButton(h, 'secondary', 'Check again', CloneMessage.RequestedRefresh())],
       })
     case 'SignedOut':
       return connectPanel(h, host, CloneMessage.ClickedConnect())
@@ -251,7 +249,7 @@ const gitHubState = (h: H, status: GitHubStatus, host: string) => {
       return cloneNotice(h, {
         title: 'Reconnect GitHub',
         text: `The gh sign-in for ${status.login} on ${host} stopped working. Reconnect to load your repositories.`,
-        actions: [dialogButton(h, 'secondary', 'Reconnect', CloneMessage.ClickedConnect())],
+        actions: [inlineButton(h, 'secondary', 'Reconnect', CloneMessage.ClickedConnect())],
       })
   }
 }
@@ -304,7 +302,6 @@ const jobDialog = (h: H, model: CloneModel, queries: CloneQueries, host: string)
     key: 'clone-repository',
     viewportClass: 'clone-viewport',
     title,
-    description,
     closed: cloning ? undefined : CloneMessage.RequestedClose(),
     body: [cloning ? cloneSteps(h, job, model.step) : failedStep(h, job, model.failure)],
     status: cloning ? { text: `${job.shown} on ${host}`, alert: false } : undefined,
@@ -333,9 +330,7 @@ const listingStatus = (login: string | undefined, selection: Selection) => {
     return { text: 'Could not load more results.', alert: true }
   }
 
-  return selection.pending
-    ? { text: 'Loading more results…', alert: false }
-    : { text: `Signed in to GitHub as ${login}`, alert: false }
+  return selection.pending ? { text: 'Loading more results…', alert: false } : undefined
 }
 
 export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
@@ -357,7 +352,6 @@ export const cloneDialog = (h: H, model: CloneModel, queries: CloneQueries) => {
     key: 'clone-repository',
     viewportClass: 'clone-viewport',
     title,
-    description,
     closed: CloneMessage.RequestedClose(),
     body:
       login === undefined

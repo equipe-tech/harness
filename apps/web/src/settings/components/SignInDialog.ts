@@ -47,16 +47,9 @@ const instructions = <M>(h: Html.H<M>, { url, code, failed }: SignInPrompt, note
 
   return [
     h.p.class('dialog-note').children(note),
-    code !== null &&
-      h.dl
-        .class('dialog-facts')
-        .children(
-          h.div
-            .class('dialog-fact')
-            .children(h.dt.children('Code'), h.dd.class('dialog-mono').children(code)),
-        ),
+    code !== null && h.p.class('sign-in-code').attr('aria-label', `Code ${code}`).children(code),
     h.a
-      .class(buttonClass({ variant: 'secondary' }), 'sign-in-link')
+      .class(buttonClass({}), 'sign-in-link')
       .attrs({ href: url, target: '_blank', rel: 'noopener noreferrer' })
       .children('Open sign-in page'),
   ]

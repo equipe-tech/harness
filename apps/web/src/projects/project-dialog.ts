@@ -15,7 +15,6 @@ type ProjectDialog<M, R> = {
   readonly key: string
   readonly viewportClass?: string
   readonly title: string
-  readonly description?: string
   readonly closed: M | undefined
   readonly body: View.Children<M, R>
   readonly status?: { readonly text: string; readonly alert: boolean } | undefined
@@ -31,9 +30,21 @@ export const dialogButton = <M>(
   disabled = false,
 ) =>
   h.button
-    .class(buttonClass({ variant, size: 'xs' }))
+    .class(buttonClass({ variant }))
     .attr('type', 'button')
     .disabled(disabled)
+    .on('click', message)
+    .children(label)
+
+export const inlineButton = <M>(
+  h: Html.H<M>,
+  variant: 'ghost' | 'secondary',
+  label: string,
+  message: M,
+) =>
+  h.button
+    .class(buttonClass({ variant, size: 'xs' }))
+    .attr('type', 'button')
     .on('click', message)
     .children(label)
 
@@ -48,11 +59,7 @@ export const projectDialog = <M, R = never>(h: Html.H<M>, frame: ProjectDialog<M
       dialog.popup(h.div.class('dialog project-dialog')).children(
         h.div
           .class('dialog-header')
-          .children(
-            dialog.title(h.h2.class('dialog-title')).children(frame.title),
-            frame.description !== undefined &&
-              dialog.description(h.p.class('dialog-description')).children(frame.description),
-          ),
+          .children(dialog.title(h.h2.class('dialog-title')).children(frame.title)),
         h.div.class('dialog-body').children(...frame.body),
         frame.footer !== false &&
           h.div.class('dialog-footer').children(

@@ -17,7 +17,7 @@ import {
   targetTooLong,
 } from '../new-project-state.ts'
 import type { NewProjectJob, NewProjectModel, NewProjectQueries } from '../new-project-state.ts'
-import { dialogButton, projectDialog } from '../project-dialog.ts'
+import { dialogButton, inlineButton, projectDialog } from '../project-dialog.ts'
 import { invalidAccount, signedInLogin } from '../project-github.ts'
 import { sentence } from '../repository-list.ts'
 
@@ -101,7 +101,7 @@ const gitHubControl = (h: H, status: NewProjectQueries['github'], model: NewProj
 
   if (AsyncResult.isFailure(status)) {
     return [
-      dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
+      inlineButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
       toggle,
     ]
   }
@@ -119,18 +119,18 @@ const gitHubControl = (h: H, status: NewProjectQueries['github'], model: NewProj
       ]
     case 'Outdated':
       return [
-        dialogButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
+        inlineButton(h, 'secondary', 'Check again', NewProjectMessage.RequestedRefresh()),
         explicit,
       ]
     case 'SignedOut':
       return [
-        dialogButton(h, 'secondary', 'Connect GitHub', NewProjectMessage.ClickedConnect()),
+        inlineButton(h, 'secondary', 'Connect GitHub', NewProjectMessage.ClickedConnect()),
         explicit,
       ]
     case 'SignedIn':
       return status.value.ready
         ? [toggle]
-        : [dialogButton(h, 'secondary', 'Reconnect', NewProjectMessage.ClickedConnect()), explicit]
+        : [inlineButton(h, 'secondary', 'Reconnect', NewProjectMessage.ClickedConnect()), explicit]
   }
 }
 
@@ -205,7 +205,7 @@ const repositoryRows = (h: H, model: NewProjectModel, queries: NewProjectQueries
           picked: (owner) => NewProjectMessage.PickedOwner({ owner }),
           changedOpen: (open) => NewProjectMessage.ChangedOwnerMenu({ open }),
         }),
-        failed && dialogButton(h, 'secondary', 'Retry', NewProjectMessage.RequestedRefresh()),
+        failed && inlineButton(h, 'secondary', 'Retry', NewProjectMessage.RequestedRefresh()),
       ],
     }),
     formRow(h, {

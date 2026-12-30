@@ -23,6 +23,7 @@ import { ListProjects } from './queries/ListProjects.ts'
 import { ListSkills } from './queries/ListSkills.ts'
 import { fileSearchDebounce, SearchFiles } from './queries/SearchFiles.ts'
 import { WatchWorkspace } from './queries/WatchWorkspace.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { fileQuery } from './workspace/file-mentions.ts'
 import { unsentSide } from './workspace/side-start.ts'
 import { attentionQueue, sidebarLists } from './workspace/sidebar-order.ts'
@@ -79,32 +80,28 @@ export const selectedId = (
     return undefined
   }
 
-  const deleted = threadChanges.filter((change) => change.edit._tag === 'Delete' && !change.sending)
-
-  if (selected !== null && !deletingThread(deleted, selected)) {
-    const shown = selected === created ? selected : hostThread(workspace, selected)
-
-    if (shown !== undefined) {
-      return shown
-    }
-  }
+  const shown =
+    selected !== null && selected === created ? selected : hostThread(workspace, selected)
 
   return (
-    (!deletingThread(deleted, initial) ? hostThread(workspace, initial) : undefined) ??
-    defaultThread(workspace.value, deleted)
+    [shown, hostThread(workspace, initial)].find(
+      (id) => id !== undefined && !deletingThread(threadChanges, id),
+    ) ?? defaultThread(workspace.value, threadChanges)
   )
 }
 
 export const titledWorkspace = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  { threadChanges, selected, deletion }: AppModel,
+  { threadChanges, selected, deletions }: AppModel,
 ) => {
   if (threadChanges.length === 0) {
     return workspace
   }
 
+  const prompt = shownPrompt(deletions)
+
   const titles = threadChanges.filter(
-    ({ id, edit }) => edit._tag === 'Rename' && (id === selected || id === deletion?.id),
+    ({ id, edit }) => edit._tag === 'Rename' && (id === selected || id === prompt?.id),
   )
 
   return titles.length === 0
@@ -112,16 +109,10 @@ export const titledWorkspace = (
     : AsyncResult.map(workspace, (value) => changedWorkspace(value, titles))
 }
 
-export const deletionThread = (
+export const deletionTitle = (
   workspace: AsyncResult.AsyncResult<Workspace, WorkspaceError>,
-  prompt: AppModel['deletion'],
-) =>
-  (prompt !== null &&
-    AsyncResult.isSuccess(workspace) &&
-    workspace.value.threads.find(({ id }) => id === prompt.id)) || {
-    title: 'This thread',
-    status: 'Idle' as const,
-  }
+  prompt: { readonly id: ThreadId } | null,
+) => listedThread(workspace, prompt?.id ?? null)?.title
 
 export const shownThread = (thread: AsyncResult.AsyncResult<ThreadDetail, WorkspaceError>) =>
   AsyncResult.isSuccess(thread) ? thread.value.id : null

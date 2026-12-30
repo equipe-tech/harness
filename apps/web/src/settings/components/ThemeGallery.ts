@@ -3,6 +3,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles, HtmlSubscription } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
+import { confirmButton } from '#components/ConfirmDialog'
 import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 
@@ -185,20 +186,22 @@ const panelBody = (h: H, panel: Panel, themes: ReadonlyArray<ColorTheme>) => {
             h.p
               .class('dialog-description')
               .children(
-                `Delete “${panel.name}” from this browser? Any mode using it will switch to Harness.`,
+                `“${panel.name}” will be deleted from this browser. Modes that use it switch to Harness.`,
               ),
           ),
         h.div.class('dialog-footer').children(
-          h.button
-            .class(buttonClass({ variant: 'ghost' }))
-            .attr('type', 'button')
-            .on('click', close)
-            .children('Cancel'),
-          h.button
-            .class(buttonClass({ variant: 'destructive' }))
-            .attr('type', 'button')
-            .on('click', ThemeGalleryMessage.ConfirmedRemoval())
-            .children('Delete theme'),
+          h.div.class('dialog-actions').children(
+            h.button
+              .class(buttonClass({ variant: 'ghost' }))
+              .attr('type', 'button')
+              .on('click', close)
+              .children('Cancel'),
+            confirmButton(h, {
+              label: 'Delete theme',
+              confirmed: ThemeGalleryMessage.ConfirmedRemoval(),
+              destructive: true,
+            }),
+          ),
         ),
       )
   }

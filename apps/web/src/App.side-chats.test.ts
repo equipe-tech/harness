@@ -12,7 +12,9 @@ import { AnnounceThread } from './settings/announce-thread.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { answered, otherId, otherThread, parentId, parentThread } from './side-chats.test-utils.ts'
 import { ImageKey } from './workspace/attachment-draft.ts'
+import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { RemoveSideChat, UpdateSideChat } from './workspace/side-chat-commands.ts'
 import { sideChatsOf, sideStatuses } from './workspace/side-chats.ts'
@@ -252,6 +254,51 @@ test('lists side chats in the order they started, whatever their IDs are', () =>
     ThreadId.make('c'),
     ThreadId.make('a'),
   ])
+})
+
+const deletingParent = () =>
+  started()
+    .send(AppMessage.OpenedSideChat({ id }))
+    .loaded('sideChat', chat)
+    .send(AppMessage.RequestedDelete({ id: parentId }))
+    .resolve(GetThreadDeletion, { revision: 'reviewed', workers: 0, worktree: null })
+    .send(AppMessage.ConfirmedDelete())
+    .keepPending(DeleteThread)
+    .loaded('recentThread', null)
+    .loaded('thread', otherThread)
+
+const refused = new WorkspaceError({ reason: 'Unavailable' })
+
+test('a refused deletion of a parent brings back its open side chat', () => {
+  const story = deletingParent()
+
+  expect(story.model.workerPanel).toMatchObject({ open: false, sideChat: null })
+
+  story.fail(DeleteThread, refused)
+
+  expect(story.model.workerPanel).toMatchObject({
+    open: true,
+    view: 'SideChat',
+    sideChat: { id, parent: parentId },
+  })
+})
+
+test('a refused thread deletion waits behind the review of a side chat', () => {
+  const story = deletingParent()
+    .send(AppMessage.RequestedSideDeletion({ id }))
+    .fail(DeleteThread, refused)
+    .loaded('recentThread', null)
+    .keepPending('thread')
+
+  expect(shownPrompt(story.model.deletions)).toMatchObject({ _tag: 'SideChat', id })
+
+  story.send(AppMessage.ClosedSideDeletion())
+
+  expect(shownPrompt(story.model.deletions)).toMatchObject({
+    _tag: 'Thread',
+    id: parentId,
+    error: refused.reason,
+  })
 })
 
 test('deleting a parent takes its side chat out of the panel', () => {

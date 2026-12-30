@@ -32,9 +32,9 @@ import {
   ArchiveNotice,
   ArchiveRecovery,
 } from './workspace/components/ThreadArchive.ts'
-import { DeletionPrompt } from './workspace/components/ThreadDeletion.ts'
 import { SettingsSave } from './workspace/components/ThreadModelMenu.ts'
 import { composerMessages } from './workspace/composer-messages.ts'
+import { DeletionPrompt } from './workspace/deletion-prompts.ts'
 import { FinishedList } from './workspace/finished-fold.ts'
 import { inboxFields, inboxMessages, initialInbox } from './workspace/inbox.ts'
 import { InlineRename } from './workspace/inline-rename.ts'
@@ -342,7 +342,7 @@ export const AppModel = Schema.Struct({
   lastArchiveSuccess: Schema.Natural,
   archiveNotice: Schema.NullOr(ArchiveNotice),
   threadOptions: Schema.Boolean,
-  deletion: Schema.NullOr(DeletionPrompt),
+  deletions: Schema.Array(DeletionPrompt),
   commandList: Schema.NullOr(CommandSnapshot),
   commandRemovals: Schema.Array(CommandRemoval),
   commandAttempt: Schema.Natural,
@@ -459,7 +459,7 @@ export const initialModel = (
   lastArchiveSuccess: 0,
   archiveNotice: null,
   threadOptions: false,
-  deletion: null,
+  deletions: [],
   commandList: null,
   commandRemovals: [],
   commandAttempt: 0,
