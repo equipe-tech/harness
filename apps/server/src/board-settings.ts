@@ -1,6 +1,6 @@
 import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schedule, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { unavailable } from './workspace-unavailable.ts'
@@ -19,12 +19,7 @@ const readBoardSetting = (database: string) =>
     `
 
     return row === undefined ? false : yield* decode(row.value)
-  }).pipe(
-    Effect.provide(threadDatabaseReader(database)),
-    Effect.catch((error) =>
-      Effect.as(Effect.logWarning('Could not read the board setting.', { error }), false),
-    ),
-  )
+  }).pipe(Effect.provide(threadDatabaseReader(database)), Effect.mapError(unavailable))
 
 const saveBoardSetting = (database: string, enabled: boolean) =>
   Effect.gen(function* () {
@@ -51,12 +46,29 @@ export class BoardSettings extends Context.Service<
 }
 
 export const makeBoardSettings = Effect.fnUntraced(function* (database: string) {
-  let current = yield* readBoardSetting(database)
+  let current: boolean | undefined
+
+  const load = Effect.suspend(() =>
+    current === undefined
+      ? Effect.map(readBoardSetting(database), (saved) => (current ??= saved))
+      : Effect.succeed(current),
+  )
+
+  yield* load.pipe(
+    Effect.tapError((error) => Effect.logWarning('Could not read the board setting.', { error })),
+    Effect.catch(() =>
+      load.pipe(
+        Effect.delay('5 seconds'),
+        Effect.retry(Schedule.spaced('30 seconds')),
+        Effect.forkScoped,
+      ),
+    ),
+  )
 
   return {
-    enabled: () => current,
+    enabled: () => current ?? false,
     service: BoardSettings.of({
-      get: Effect.sync(() => current),
+      get: load,
       set: (enabled) =>
         saveBoardSetting(database, enabled).pipe(
           Effect.map(() => {

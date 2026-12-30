@@ -1,6 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import { Clock, Duration, Effect, Latch, Stream } from 'effect'
-import type { Scope } from 'effect'
+import { Clock, Duration, Effect, Latch, Scope, Stream } from 'effect'
 
 import { makeStartupProgress } from './startup-progress.ts'
 
@@ -209,6 +208,36 @@ export const makeThreadChanges = (
         ),
         (inbox) => Effect.sync(() => workspaceWatchers.delete(inbox)),
       ),
+    subscribeThreads: Effect.gen(function* () {
+      const inbox = yield* makeInbox
+      const scope = yield* Effect.scope
+      const followed = new Set<ThreadId>()
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          workspaceWatchers.set(inbox, (id, change) => change !== 'Read' && followed.has(id)),
+        ),
+        () => Effect.sync(() => workspaceWatchers.delete(inbox)),
+      )
+
+      const follow = Effect.fnUntraced(function* (ids: ReadonlyArray<ThreadId>) {
+        const added = ids.filter((id) => !followed.has(id))
+
+        for (const id of added) {
+          followed.add(id)
+
+          yield* (subscribeHistory?.(id, () => inbox.wake('Durable')) ?? Effect.void).pipe(
+            Effect.provideService(Scope.Scope, scope),
+          )
+        }
+
+        if (added.length > 0) {
+          inbox.wake('Durable')
+        }
+      })
+
+      return { inbox, follow }
+    }),
     subscribe: (id: ThreadId) =>
       Effect.acquireRelease(
         Effect.map(subscribedInbox([id]), (inbox) => {

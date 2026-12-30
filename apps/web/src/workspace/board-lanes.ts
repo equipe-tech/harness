@@ -2,6 +2,7 @@ import { laneKey } from '@harness/contracts/lane-title'
 import type { BoardPlan, BoardWorker, ThreadBoard } from '@harness/contracts/thread-board'
 import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { Order } from 'effect'
 
 import { isActiveWorker } from './worker-panel.ts'
 
@@ -48,9 +49,14 @@ export const boardLanes = (
   const names = new Map(profiles.map(({ id, lane }) => [id, lane]))
   const unclaimed = new Set(workers)
 
+  const byAssignment = Order.mapInput(
+    Order.Number,
+    ({ id }: ThreadSummary) => activities.get(id)?.assignedAt ?? 0,
+  )
+
   const claim = (title: string) => {
     const named = workers.filter(({ id }) => laneKey(names.get(id) ?? '') === laneKey(title))
-    const worker = named.find(isActiveWorker) ?? named.at(-1)
+    const worker = named.find(isActiveWorker) ?? named.toSorted(byAssignment).at(-1)
 
     for (const entry of named) {
       if (entry === worker || !isActiveWorker(entry)) {

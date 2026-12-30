@@ -95,7 +95,7 @@ const main = (above: RailTone | undefined, below: RailTone | undefined): Rail =>
   below,
 })
 
-const waiting = (target: number) => (Number.isFinite(target) ? 'Next' : undefined)
+const waiting = (end: number) => (end === -1 ? undefined : 'Next')
 
 export const boardGraph = (
   lanes: ReadonlyArray<BoardLane>,
@@ -120,27 +120,25 @@ export const boardGraph = (
       Math.min(position + 1, lastTrack) === index + 1 ? [{ ...entry, position }] : [],
     )
 
-    return {
-      track: index + 1,
-      members,
-      target: members.at(-1)?.target ?? Number.POSITIVE_INFINITY,
-    }
+    const targets = members.map(({ target }) => target).filter(Number.isFinite)
+
+    return { track: index + 1, members, targets, end: Math.max(-1, ...targets) }
   })
 
   const ahead = upcoming.length > 0 ? 'Next' : undefined
 
   const railsBeside = (row: number) =>
-    tracks.map(({ track, members, target }): Rail => {
+    tracks.map(({ track, members, end }): Rail => {
       const own = members.find(({ position }) => position === row)
       const next = members.find(({ position }) => position > row)
-      const below = next ? toneOf(next.lane) : waiting(target)
+      const below = next ? toneOf(next.lane) : waiting(end)
 
       return { track, above: own ? toneOf(own.lane) : below, below }
     })
 
   const railsPast = (row: number) =>
-    tracks.flatMap(({ track, target }): ReadonlyArray<Rail> =>
-      Number.isFinite(target) && target > row ? [{ track, above: 'Next', below: 'Next' }] : [],
+    tracks.flatMap(({ track, end }): ReadonlyArray<Rail> =>
+      end > row ? [{ track, above: 'Next', below: 'Next' }] : [],
     )
 
   const pastRows = past.slice(earlier).map((lane, index): BoardRow => ({
@@ -160,7 +158,10 @@ export const boardGraph = (
   }))
 
   const plannedRows = upcoming.flatMap((lane, index): ReadonlyArray<BoardRow> => {
-    const merging = tracks.filter(({ target }) => target === index).map(({ track }) => track)
+    const merging = tracks
+      .filter(({ targets }) => targets.includes(index))
+      .map(({ track }) => track)
+
     const rails = railsPast(index)
     const last = index === upcoming.length - 1
 

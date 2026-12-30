@@ -1,10 +1,10 @@
 import { lastAssistantText } from '@harness/agent-loop/task-delegation'
 import { projectPendingQuestion, projectThreadRun } from '@harness/agent-loop/thread-status'
-import type { ThreadId } from '@harness/contracts/ids'
+import type { RunId, ThreadId } from '@harness/contracts/ids'
 import { BoardPlan } from '@harness/contracts/thread-board'
 import type { BoardWorker, CommandIntent, ThreadBoard } from '@harness/contracts/thread-board'
 import type { NestedToolCall, ThreadEvent } from '@harness/contracts/thread-event'
-import type { ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Clock, Effect, Option, Schema, Stream } from 'effect'
 
 import { boardToolName } from './board-tool.ts'
@@ -13,7 +13,7 @@ import type { ThreadChanges } from './thread-changes.ts'
 import { clipTarget, describeToolCall, outlinedPatch } from './tool-step.ts'
 import type { WorkspaceReader } from './workspace.ts'
 
-type ScriptedCall = NestedToolCall & { readonly completed: boolean }
+type ScriptedCall = NestedToolCall & { readonly runId: RunId; readonly completed: boolean }
 
 const decodePlan = Schema.decodeUnknownOption(BoardPlan)
 
@@ -24,6 +24,7 @@ const scriptedCalls = (events: ReadonlyArray<ThreadEvent>) => {
     if (event._tag === 'ToolCallStarted' && event.nested) {
       calls.set(JSON.stringify([event.runId, event.toolCallId]), {
         ...event.nested,
+        runId: event.runId,
         completed: false,
       })
     }
@@ -102,7 +103,8 @@ export const projectBoardWorker = (
   events: ReadonlyArray<ThreadEvent>,
 ): BoardWorker => {
   const calls = scriptedCalls(events)
-  const latest = status === 'Running' ? calls.at(-1) : undefined
+  const active = status === 'Running' ? projectThreadRun(events).runId : undefined
+  const latest = active && calls.findLast(({ runId }) => runId === active)
   const question = status === 'Waiting' ? projectPendingQuestion(events)?.questions[0] : undefined
   const report = status === 'Done' || status === 'Idle' ? reportLine(events) : ''
 
@@ -115,11 +117,23 @@ export const projectBoardWorker = (
   }
 }
 
-type Reader = Pick<WorkspaceReader['Service'], 'readWorkspace'> & {
-  readonly readThread: (
-    id: ThreadId,
-  ) => Effect.Effect<{ readonly events: ReadonlyArray<ThreadEvent> }, WorkspaceError>
-}
+type Reader = Pick<WorkspaceReader['Service'], 'readWorkspace' | 'readHistory'>
+
+const latestAssignments = (events: ReadonlyArray<ThreadEvent>) =>
+  new Map(
+    events.flatMap((event) =>
+      event._tag === 'TaskDelegated' || event._tag === 'WorkerMessaged'
+        ? [[event.worker, event.sequence] as const]
+        : [],
+    ),
+  )
+
+const projectCoordinator = (_thread: ThreadSummary, events: ReadonlyArray<ThreadEvent>) => ({
+  plan: projectPlan(events),
+  assignments: latestAssignments(events),
+})
+
+const undelegated: ReturnType<typeof projectCoordinator> = { plan: null, assignments: new Map() }
 
 const latestRead = <A>(
   reader: Reader,
@@ -136,8 +150,7 @@ const latestRead = <A>(
         return known.value
       }
 
-      const { events } = yield* reader.readThread(thread.id)
-      const value = project(thread, events)
+      const value = project(thread, yield* reader.readHistory(thread.id))
 
       saved.set(thread.id, { revision, value })
 
@@ -145,8 +158,12 @@ const latestRead = <A>(
     })
 }
 
-const readBoard = (reader: Reader, id: ThreadId) => {
-  const plan = latestRead(reader, (_thread, events) => projectPlan(events))
+const readBoard = (
+  reader: Reader,
+  id: ThreadId,
+  follow: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>,
+) => {
+  const coordination = latestRead(reader, projectCoordinator)
 
   const worker = latestRead(reader, (thread, events) =>
     projectBoardWorker(thread.id, thread.status, events),
@@ -155,31 +172,43 @@ const readBoard = (reader: Reader, id: ThreadId) => {
   return Effect.gen(function* () {
     const { threads } = yield* reader.readWorkspace()
     const coordinator = threads.find((thread) => thread.id === id)
+    const { plan, assignments } = coordinator ? yield* coordination(coordinator) : undelegated
 
     const workers = threads.filter(
       (thread) => thread.coordinator === id && thread.sideChat === undefined,
     )
 
+    yield* follow([...assignments.keys(), ...workers.map((thread) => thread.id)])
+
     return {
       id,
-      plan: coordinator ? yield* plan(coordinator) : null,
-      workers: yield* Effect.forEach(workers, worker, { concurrency: 4 }),
+      plan,
+      workers: yield* Effect.forEach(
+        workers,
+        (thread) =>
+          Effect.map(worker(thread), (activity) => {
+            const assignedAt = assignments.get(thread.id)
+
+            return { ...activity, ...(assignedAt && { assignedAt }) }
+          }),
+        { concurrency: 4 },
+      ),
     } satisfies ThreadBoard
   })
 }
 
 export const watchBoard = (
   reader: Reader,
-  changes: Pick<ThreadChanges, 'subscribeWorkspace'>,
+  changes: Pick<ThreadChanges, 'subscribeThreads'>,
   id: ThreadId,
 ) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const inbox = yield* changes.subscribeWorkspace(() => false)
+      const { inbox, follow } = yield* changes.subscribeThreads
       const budget = pace(yield* Clock.Clock, 1_000_000_000n)
-      const read = readBoard(reader, id)
+      const read = readBoard(reader, id, follow)
 
-      inbox.wake('Interactive')
+      yield* follow([id])
 
       return Stream.fromEffectRepeat(
         Effect.gen(function* () {

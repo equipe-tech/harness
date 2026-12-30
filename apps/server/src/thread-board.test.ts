@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
@@ -96,13 +97,42 @@ test('refuses a plan whose lanes repeat a title or wait for a lane that is not e
   )
 })
 
-test('follows a worker event recorded in the same millisecond as the previous one', () =>
+test('a new run shows no step until it calls a tool of its own', () => {
+  const recorder = record('again', 0)
+    .input('Fix it.')
+    .cell()
+    .nested('read', { path: 'src/api.ts' })
+    .endCell()
+    .end()
+    .input('Now the tests.')
+
+  expect(projectBoardWorker(id, 'Running', recorder.events).step).toBeUndefined()
+
+  const { events } = recorder.cell().nested('exec_command', { cmd: 'bun test' })
+
+  expect(projectBoardWorker(id, 'Running', events).step).toMatchObject({ intent: 'Test' })
+})
+
+test('follows only the coordinator and its workers, including one delegated later', () =>
   Effect.gen(function* () {
     const coordinator = ThreadId.make('coordinator')
-    const recorder = record('live', 5).input('Go.').cell()
+    const late = ThreadId.make('late')
+    const work = record('live', 5).input('Go.').cell()
+    const more = record('more', 5).input('Go.').cell()
+    const main = record('main', 5).input('Split it.').delegate('Fix the API.', id)
+    const listed = [id]
     const changes = makeThreadChanges()
+    let reads = 0
 
-    const summary = (thread: ThreadId, events: ReadonlyArray<ThreadEvent>): ThreadSummary => ({
+    const histories = new Map<ThreadId, { readonly events: ReadonlyArray<ThreadEvent> }>([
+      [coordinator, main],
+      [id, work],
+      [late, more],
+    ])
+
+    const events = (thread: ThreadId) => histories.get(thread)?.events ?? []
+
+    const summary = (thread: ThreadId): ThreadSummary => ({
       id: thread,
       project: '/work/shop',
       projectName: 'Shop',
@@ -110,38 +140,73 @@ test('follows a worker event recorded in the same millisecond as the previous on
       provider: 'Codex',
       status: 'Running',
       lastActivityAt: 5,
-      lifecycleSequence: events.length,
-      ...(thread === id && { coordinator }),
+      lifecycleSequence: events(thread).length,
+      ...(thread !== coordinator && { coordinator }),
     })
 
     const reader = {
       readWorkspace: () =>
-        Effect.sync(() => ({
-          preview: false,
-          threads: [summary(coordinator, []), summary(id, recorder.events)],
-        })),
-      readThread: (thread: ThreadId) =>
-        Effect.sync(() => ({
-          events: thread === id ? [...recorder.events] : [],
-        })),
+        Effect.sync(() => {
+          reads++
+
+          return { preview: false, threads: [coordinator, ...listed].map(summary) }
+        }),
+      readHistory: (thread: ThreadId) => Effect.sync(() => [...events(thread)]),
     }
 
-    const frames = yield* Queue.unbounded<string | undefined>()
+    const frames = yield* Queue.unbounded<ReadonlyArray<string | undefined>>()
 
     const watch = yield* watchBoard(reader, changes, coordinator).pipe(
-      Stream.runForEach(({ workers }) => Queue.offer(frames, workers[0]?.step?.kind)),
+      Stream.runForEach(({ workers }) =>
+        Queue.offer(
+          frames,
+          workers.map(({ step }) => step?.kind),
+        ),
+      ),
       Effect.forkChild,
     )
 
-    expect(yield* Queue.take(frames)).toBeUndefined()
+    const wait = TestClock.adjust('2 seconds')
 
-    recorder.nested('read', { path: 'src/api.ts' })
+    expect(yield* Queue.take(frames)).toEqual([undefined])
+
+    yield* wait
+
+    work.nested('read', { path: 'src/api.ts' })
 
     changes.publish(id, 'Interactive')
 
-    yield* TestClock.adjust('2 seconds')
+    yield* wait
 
-    expect(yield* Queue.take(frames)).toBe('Read')
+    expect(yield* Queue.take(frames)).toEqual(['Read'])
+
+    const settled = reads
+
+    changes.publish(ThreadId.make('unrelated'), 'Interactive')
+
+    yield* wait
+
+    expect(reads).toBe(settled)
+
+    main.delegate('Write the docs.', late)
+
+    listed.push(late)
+
+    changes.publish(coordinator, 'Interactive')
+
+    yield* wait
+
+    expect(yield* Queue.take(frames)).toEqual(['Read', undefined])
+
+    yield* wait
+
+    more.nested('search', { pattern: 'round' })
+
+    changes.publish(late, 'Interactive')
+
+    yield* wait
+
+    expect(yield* Queue.take(frames)).toEqual(['Read', 'Search'])
 
     yield* Fiber.interrupt(watch)
   }).pipe(
@@ -149,6 +214,33 @@ test('follows a worker event recorded in the same millisecond as the previous on
     Effect.provide(TestClock.layer()),
     Effect.timeout('30 seconds'),
     Effect.runPromise,
+  ))
+
+test('a board setting that could not be read at startup is read again instead of staying off', () =>
+  run(
+    Effect.gen(function* () {
+      const { database } = yield* threadProject
+
+      yield* (yield* makeBoardSettings(database)).service.set(true)
+
+      const rename = (from: string, to: string) => {
+        using db = new Database(database)
+
+        db.run(`ALTER TABLE ${from} RENAME TO ${to}`)
+      }
+
+      rename('workspace_settings', 'hidden_settings')
+
+      const { enabled, service } = yield* makeBoardSettings(database)
+
+      expect(enabled()).toBe(false)
+      expect(yield* Effect.flip(service.get)).toMatchObject({ reason: 'Unavailable' })
+
+      rename('hidden_settings', 'workspace_settings')
+
+      expect(yield* service.get).toBe(true)
+      expect(enabled()).toBe(true)
+    }),
   ))
 
 test('the board starts off, and turning it on survives a restart', () =>

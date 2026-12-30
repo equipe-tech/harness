@@ -3,6 +3,7 @@ import { Rpc } from 'effect/rpc'
 
 import { ThreadId } from './ids.ts'
 import { LaneTitle } from './lane-title.ts'
+import { ThreadSequence } from './thread-event.ts'
 import { ToolKind } from './thread-timeline.ts'
 import { WorkspaceError } from './workspace-error.ts'
 
@@ -54,6 +55,7 @@ export const BoardWorker = Schema.Struct({
   ),
   question: Schema.optionalKey(Schema.String),
   report: Schema.optionalKey(Schema.String),
+  assignedAt: Schema.optionalKey(ThreadSequence),
 })
 
 export type BoardWorker = typeof BoardWorker.Type

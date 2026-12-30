@@ -70,6 +70,9 @@ type ThreadRead = {
 type WorkspaceSnapshots<R = never> = {
   readonly readWorkspace: () => Effect.Effect<Workspace, WorkspaceError, R>
   readonly readThread: (id: ThreadId) => Effect.Effect<ThreadRead, WorkspaceError, R>
+  readonly readHistory: (
+    id: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadEvent>, WorkspaceError, R>
   readonly GetThreadSession: (request: {
     readonly id: ThreadId
   }) => Effect.Effect<ThreadSessionState, WorkspaceError, R>
@@ -125,6 +128,7 @@ const emptyWorkspace: LocalReader = {
   readWorkspace: () => Effect.succeed({ threads: [], preview: false }),
   summarizeActive: () => Effect.succeed(new Map()),
   readThread: () => Effect.fail(notFound()),
+  readHistory: () => Effect.succeed([]),
   GetThreadSession: () => Effect.fail(notFound()),
   revision: () => Effect.succeed(emptyRevision),
   GetThreadAlertPreviews: () => Effect.succeed([]),
@@ -222,6 +226,12 @@ const makeReader = Effect.fnUntraced(function* (
     summarizeActive: summarizeIds,
     GetThreadSession: threadSessionReader(sources, threads),
     GetThreadAlertPreviews: ({ keys }) => threads.previews(keys),
+    readHistory: (id) =>
+      Effect.gen(function* () {
+        const result = yield* threads.find(id)
+
+        return result.start === undefined ? yield* readThreadHistory(id, result, cachedHistory) : []
+      }),
     readThread: (id) =>
       Effect.gen(function* () {
         const result = yield* threads.find(id)
@@ -438,6 +448,7 @@ export const localWorkspace = (
         readWorkspace: () =>
           readWorkspace().pipe(Effect.provideService(ReaderPriority, 'Workspace')),
         readThread,
+        readHistory: (id) => read((reader) => reader.readHistory(id)),
         GetThread: ({ id }) =>
           detailReads.withPermit(Effect.map(readThread(id), ({ detail }) => detail)),
         GetThreadSession: (request) =>

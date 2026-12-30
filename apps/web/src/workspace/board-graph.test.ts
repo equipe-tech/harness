@@ -77,6 +77,30 @@ test('a second attempt takes over its lane, and two active workers of one lane b
   ])
 })
 
+const activity = (name: string, assignedAt: number) => ({
+  id: ThreadId.make(name),
+  files: 0,
+  added: 0,
+  removed: 0,
+  assignedAt,
+})
+
+test('a settled lane belongs to the worker that got its latest task, whatever the worker order', () => {
+  const board = planned([{ title: 'Fix API' }])
+
+  const [lane] = boardLanes(
+    { ...board, workers: [activity('first', 9), activity('second', 5)] },
+    [worker('first', 'Failed'), worker('second', 'Done')],
+    ['first', 'second'].map((name) => ({
+      id: ThreadId.make(name),
+      name: 'worker',
+      lane: 'Fix API',
+    })),
+  )
+
+  expect(lane).toMatchObject({ state: 'Failed', worker: { id: 'first' } })
+})
+
 const approval = (state: 'done' | 'working') =>
   boardLanes(
     planned([
@@ -146,4 +170,41 @@ test('more live work than tracks shares the last track without dropping a lane',
   expect(tracks).toBe(6)
   expect(shown.map(([title]) => title)).toEqual(names)
   expect(shown.map(([, track]) => track)).toEqual([1, 2, 3, 4, 5, 6, 6, 6, 6])
+})
+
+test('lanes that share the last track keep every join, and the track goes on to its last one', () => {
+  const working = Array.from({ length: 8 }, (_, index) => ({
+    title: `Task ${index + 1}`,
+    state: 'working' as const,
+  }))
+
+  const { rows } = boardGraph(
+    boardLanes(
+      planned([
+        ...working,
+        { title: 'Integrate', after: ['Task 1', 'Task 2', 'Task 3', 'Task 4', 'Task 5', 'Task 6'] },
+        { title: 'Publish', after: ['Task 7'] },
+        { title: 'Announce', after: ['Publish'] },
+      ]),
+      [],
+      [],
+    ),
+    undefined,
+    0,
+  )
+
+  const joins = rows.flatMap((row) =>
+    row._tag === 'Merge' ? [[row.key, row.curves.map(({ track }) => track)]] : [],
+  )
+
+  const trackOf = (key: string) =>
+    rows.find((row) => row.key === key)?.rails.map(({ track }) => track)
+
+  expect(joins).toEqual([
+    ['merge-lane-integrate', [1, 2, 3, 4, 5, 6]],
+    ['merge-lane-publish', [6]],
+  ])
+
+  expect(trackOf('lane-integrate')).toEqual([0, 6])
+  expect(trackOf('lane-publish')).toEqual([0])
 })
