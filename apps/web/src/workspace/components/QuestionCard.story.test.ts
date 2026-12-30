@@ -212,6 +212,64 @@ test('sends nothing while the question is not live', () => {
   expect(story.pending).toEqual([])
 })
 
+test('advances from a custom option answer on Enter and keeps the text for submission', () => {
+  const field = HtmlLocator.role('textbox', { name: 'Your own answer' })
+  const coverage = HtmlLocator.role('tab', { name: 'Coverage' })
+  const firstAnswer = 'Once per invoice'
+
+  const drafted = (active: number, second = '', inputId: InputId | null = null) =>
+    QuestionCardEvents.Edited({
+      draft: {
+        active,
+        drafts: [
+          { choices: [], text: firstAnswer },
+          { choices: [], text: second },
+        ],
+        inputId,
+        dismissed: false,
+      },
+    })
+
+  const view = HtmlScene.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions: questions.slice(0, 2),
+    live: true,
+  })
+    .type(field, firstAnswer)
+    .emitted(drafted(0))
+    .keydown(field, 'Enter', { composing: true })
+    .expectIgnored()
+    .expectDefaultPrevented(false)
+    .keydown(field, 'Enter', { shift: true })
+    .expectIgnored()
+    .expectDefaultPrevented(false)
+    .keydown(field, 'Enter')
+    .expectDefaultPrevented()
+    .emitted(drafted(1))
+    .expect(coverage)
+    .toHaveAttribute('aria-selected', 'true')
+    .expectNone()
+    .type(field, 'Include refunds')
+    .emitted(drafted(1, 'Include refunds'))
+    .keydown(field, 'Enter')
+    .expectExact(AnswerThreadQuestion)
+
+  const args = view.pending.at(-1)?.command.args
+
+  view.emitted(drafted(1, 'Include refunds', sentInput(args).inputId), submitted(view))
+
+  expect(args).toMatchObject({
+    reply: {
+      _tag: 'Answered',
+      answers: [
+        { choices: [], text: 'Once per invoice' },
+        { choices: [], text: 'Include refunds' },
+      ],
+    },
+  })
+})
+
 const kept = (inputId: InputId | null, dismissed: boolean) =>
   QuestionCardEvents.Edited({
     draft: {

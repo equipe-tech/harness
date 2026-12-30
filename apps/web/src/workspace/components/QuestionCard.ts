@@ -312,6 +312,11 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
 
 const freshInputId = () => InputId.make(crypto.randomUUID())
 
+const pressedPrimary = () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() })
+
+const answerKeydown = ({ key, shift, composing }: Html.KeyPayload) =>
+  key === 'Enter' && !shift && !composing ? pressedPrimary() : undefined
+
 const digitMessage = ({
   key,
   editable,
@@ -345,6 +350,7 @@ const optionMessages = {
   picked: (label: string) => QuestionCardMessage.PickedOption({ label }),
   pointed: (label: string) => QuestionCardMessage.PointedOption({ label }),
   edited: (text: string) => QuestionCardMessage.EditedText({ text }),
+  answerKeydown,
 }
 
 const questionContext = (h: H, { id }: Props, question: Question, answerable: boolean) =>
@@ -409,7 +415,7 @@ const questionActions = (h: H, props: Props, model: Model) => {
       .class(buttonClass({}))
       .attrs({ type: 'button', 'aria-busy': `${submitting}` })
       .disabled(last && (!live || model.sending || replyOf(props, model) === undefined))
-      .on('click', () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() }))
+      .on('click', pressedPrimary)
       .children(submitting ? 'Submitting…' : primaryLabel(last, answered)),
   )
 }
@@ -478,14 +484,7 @@ const answerField = (
             .attrs({ ...attributes, type: 'text' })
             .value(draft.text)
             .on('input', edited)
-            .on(
-              'keydown',
-              ({ key, shift, composing }) =>
-                key === 'Enter' && !shift && !composing
-                  ? QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() })
-                  : undefined,
-              { preventDefault: true },
-            ),
+            .on('keydown', answerKeydown, { preventDefault: true }),
     )
 }
 
