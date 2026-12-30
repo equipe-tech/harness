@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import { ThreadSequence } from '@harness/contracts/thread-event'
 
 import { makePoolProbe } from './pool-probe.ts'
@@ -72,6 +73,41 @@ test('a cap split survives dispatch and a cancelled member cannot steal another 
       ],
     },
   ])
+})
+
+test('a room read labels its append with the room guard on the active turn', () => {
+  const probe = makePoolProbe(() => 2)
+  const ticket = probe.ticket(false)
+  const thread = ThreadId.make('member')
+  const room = RoomId.make('build')
+  const member = probe.enqueue('Append', thread, 0)
+  const batch = probe.batch('Append', member)
+
+  probe.dispatch(batch, { probeWorker: ticket.id }, 1)
+
+  probe.post(ticket, {
+    _tag: 'Append',
+    id: 1,
+    group: [
+      {
+        threadId: thread,
+        recordedAt: 20,
+        unless: { room: { thread, room, through: 3, unread: 1 } },
+        events: [
+          {
+            _tag: 'RoomPostsRead',
+            runId: RunId.make('run'),
+            room,
+            through: 3,
+            older: 0,
+            posts: [{ sequence: 3, author: null, text: 'Ready', postedAt: 10 }],
+          },
+        ],
+      },
+    ],
+  })
+
+  expect(member).toMatchObject({ guard: 'room', types: ['RoomPostsRead'], turn: 2 })
 })
 
 const guarded = () => {

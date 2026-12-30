@@ -12,7 +12,7 @@ type Attempt = {
   thread?: string
   turn?: number | undefined
   types?: Array<string>
-  guard?: 'waits' | 'coordination' | 'events'
+  guard?: 'waits' | 'coordination' | 'room' | 'events'
   requestedRows?: boolean
   enqueued: number
   waiting: number
@@ -97,8 +97,16 @@ const identify = (item: Attempt, input: AppendWrite) => {
 
   const guard = input.unless
 
-  if (guard) {
-    item.guard = 'waits' in guard ? 'waits' : 'coordination' in guard ? 'coordination' : 'events'
+  if (!guard) {
+    return
+  }
+
+  if ('coordination' in guard) {
+    item.guard = 'coordination'
+  } else if ('room' in guard) {
+    item.guard = 'room'
+  } else {
+    item.guard = 'waits' in guard ? 'waits' : 'events'
   }
 }
 

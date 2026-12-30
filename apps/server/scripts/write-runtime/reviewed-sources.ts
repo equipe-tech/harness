@@ -7,9 +7,9 @@ export const boundaries = {
   'packages/agent-loop/src/queued-database-append.ts':
     '26020de0536db103ba86860bd29fa741a01fa42c9e74bafc56c8ad5e51b47796',
   'packages/agent-loop/src/database-protocol.ts':
-    'f3e49a5fcb8636a1e8be8812e6c564087bed00591c30b454ae874e798e896790',
+    '0ce42e42d9a64fb261d3c357bb49ceac42382af91d556a0b400a61288e830f32',
   'packages/agent-loop/src/database-statements.ts':
-    '3cba70ede4ac3518b4ca5ef7a528141c4ee21167fd83e08cd785dfa6ee14085a',
+    '90b4bd0a7ca09a5db90120145b7e227c7cdd2b2f122028ea91e0750dde47b1d8',
   'packages/agent-loop/src/thread-database.ts':
     '35895e78888e608f6bb5179e2b2c0b21a1a0c0fcf9a0f1850b2e8207ab95530a',
   'packages/agent-loop/src/model-context.ts':
@@ -35,13 +35,13 @@ export const boundaries = {
   'packages/agent-loop/src/request-waits.ts':
     'cc9d73cd3e8bbdd1c4ed7a929949befedfae0b73774c29ed8edd5db82f84928b',
   'packages/agent-loop/src/resident-history.ts':
-    '032b66b76d921967c4c313a288d273f2590a6c218142674d3e995caca7521d70',
+    '87730626bbfc4b680d632f46a4a7f0a7926cb768939600f737d9a2d2815b97ef',
   'packages/agent-loop/src/run-end.ts':
     '1610d389fdcbf56f4853fec6057fa58ebd7ac410409fb3b51043ca444d292f2b',
   'packages/thread-runtime/src/run-observation.ts':
-    '5b87b651cd4d443f8da02f006eff9db947aafa1ec7d84f6b0fe0ba6b7db9f4ba',
+    '274d1f0af0bfa15f1e7ed7984b5fb1860f91704a951a3037a2d5431f52bae84a',
   'packages/agent-loop/src/thread-store.ts':
-    'd9fc12de50065f708c6191a00d7f7ba899ea454a932d4674254fa1baa33dce04',
+    '18ba5bd4285a6c3440f54678e13ad4571762bfbe46e43c22c8abb073b9d0b4a2',
 }
 
 const locations = new Set(['start', 'end', 'loc', 'trailingComma', 'parenStart'])
