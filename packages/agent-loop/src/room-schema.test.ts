@@ -8,7 +8,7 @@ import { Effect, FileSystem } from 'effect'
 import { openEventDatabase } from './event-schema.ts'
 import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
 
-const open = (filename: string) =>
+const openEvents = (filename: string) =>
   openEventDatabase(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)), Effect.scoped)
 
 const reopen = (filename: string) =>
@@ -45,7 +45,7 @@ const membership = Effect.fnUntraced(function* (filename: string) {
     INSERT INTO threads (id, archived_at) VALUES ('archived', 1);
   `)
 
-  yield* open(filename)
+  yield* openEvents(filename)
 
   db.exec(`
     INSERT INTO rooms (id, project, group_id, created_at) VALUES ('room', '/project', 'group', 1);
@@ -66,7 +66,7 @@ const scenario = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped()
   const filename = join(directory, 'events.sqlite')
 
-  yield* open(filename)
+  yield* openEvents(filename)
 
   return {
     withoutCatalog: yield* Effect.result(reopen(filename)),
