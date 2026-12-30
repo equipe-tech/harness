@@ -13,6 +13,12 @@ export const mounted = "document.querySelectorAll('li').length"
 export const jump = "document.querySelector('.jump-latest-button')"
 export const rect = (node: string) => `${node}?.getBoundingClientRect()`
 
+export const swapCards = `
+  main.style.height = height + 160 + 'px'
+  void log.scrollTop
+  main.style.height = height + 'px'
+`
+
 export const endVisible = (index: number) =>
   `${rect(row(index))}?.bottom <= ${rect(viewport)}?.bottom + 1 &&
    ${rect(row(index))}?.bottom > ${rect(viewport)}?.top &&
@@ -58,6 +64,52 @@ export const pendingPage = async () => {
   const anchored = `Math.abs(${top} - ${origin}) <= 1`
 
   return { page, above, anchored }
+}
+
+export const jumpDuringPaging = async (direction: string) => {
+  const page = await opened(245, 'data-paging')
+
+  await frame(page, 'log.scrollTop = 160')
+
+  expect(await waitFor(page, "!!document.querySelector('#prepend')")).toBe(true)
+
+  const target = await page.evaluate<number>(`(() => {
+    const log = ${viewport}
+    const last = log.querySelector('li:last-child')
+    const end = last.getBoundingClientRect().bottom - log.getBoundingClientRect().top + log.scrollTop
+    const firstUnmeasured = Number(last.ariaPosInSet) + 1
+    return end + (180 - firstUnmeasured) * 72 + 13
+  })()`)
+
+  if (direction === 'up') {
+    await frame(page, 'log.scrollTop = log.scrollHeight - log.clientHeight - 150')
+  }
+
+  const pastMounted = await page.evaluate(`(() => {
+    const log = ${viewport}
+    const line = log.getBoundingClientRect().top
+    log.scrollTop = ${target}
+    log.dispatchEvent(new Event('scroll'))
+    const past = [...log.querySelectorAll('li')].every(row => {
+      const { top, bottom } = row.getBoundingClientRect()
+      return bottom < line || top > line + log.clientHeight
+    })
+    document.querySelector('#prepend').click()
+    return past
+  })()`)
+
+  expect(pastMounted).toBe(true)
+
+  expect(await waitFor(page, "!document.querySelector('#prepend')")).toBe(true)
+
+  await frame(page, '')
+
+  return page.evaluate(`(() => {
+    const log = ${viewport}
+    const line = log.getBoundingClientRect().top
+    const post = [...log.querySelectorAll('li')].find(row => row.getBoundingClientRect().bottom > line)
+    return post && { post: Number(post.ariaPosInSet), offset: line - post.getBoundingClientRect().top }
+  })()`)
 }
 
 export const edgeKey = async (page: Bun.WebView, key: string) => {

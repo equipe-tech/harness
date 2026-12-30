@@ -194,54 +194,136 @@ const reading = (log: HTMLElement) => {
   return item ? Number(item.ariaPosInSet) : null
 }
 
-const filled = (log: HTMLElement) => {
+const coverage = (log: HTMLElement, post?: number) => {
   const line = log.getBoundingClientRect().top
   const rows = [...log.querySelectorAll('li')]
   const first = rows[0]
   const last = rows.at(-1)
 
-  return (
-    first &&
-    last &&
-    first.getBoundingClientRect().top <= line &&
-    last.getBoundingClientRect().bottom >= line + log.clientHeight
-  )
-}
-
-const climb = async (log: HTMLElement) => {
-  const coverage = []
-
-  for (let i = 0; i < 25 && log.scrollTop > 1; i++) {
-    await move(log, Math.max(1, log.scrollTop - 520))
-
-    coverage.push(filled(log))
+  if (!first || !last) {
+    return { scrollTop: log.scrollTop, mounted: [] }
   }
 
-  return coverage
+  const top = first.getBoundingClientRect().top
+  const bottom = last.getBoundingClientRect().bottom
+
+  const mounted = post === undefined || rows.some((row) => Number(row.ariaPosInSet) === post)
+
+  if (mounted && top <= line && bottom >= line + log.clientHeight) {
+    return true
+  }
+
+  return {
+    scrollTop: log.scrollTop,
+    mounted: [first.ariaPosInSet, last.ariaPosInSet],
+    covered: [top, bottom],
+    viewport: [line, line + log.clientHeight],
+  }
+}
+
+const waitForCoverage = async (log: HTMLElement, post?: number) => {
+  if (coverage(log, post) === true) {
+    return true
+  }
+
+  const { promise, resolve } = Promise.withResolvers<ReturnType<typeof coverage>>()
+  const deadline = AbortSignal.timeout(3000)
+
+  const check = () => {
+    const result = coverage(log, post)
+
+    if (result === true || deadline.aborted) {
+      observer.disconnect()
+
+      deadline.removeEventListener('abort', check)
+
+      resolve(result)
+    }
+  }
+
+  const observer = new MutationObserver(check)
+
+  observer.observe(log, { childList: true, subtree: true, attributeFilter: ['style'] })
+
+  deadline.addEventListener('abort', check, { once: true })
+
+  return promise
+}
+
+const climb = async (log: HTMLElement, stop = 1) => {
+  for (let i = 0; i < 25 && log.scrollTop > stop; i++) {
+    await move(log, Math.max(stop, log.scrollTop - 520))
+
+    const filled = await waitForCoverage(log)
+
+    if (filled !== true) {
+      return filled
+    }
+  }
+
+  return true
 }
 
 const fling = async (log: HTMLElement) => {
-  const coverage = await climb(log)
+  const climbed = await climb(log)
+
+  if (climbed !== true) {
+    return { filled: climbed }
+  }
 
   const before = reading(log)
 
   await move(log, 0)
 
-  coverage.push(filled(log))
+  const filled = await waitForCoverage(log)
 
-  return { before, during: reading(log), filled: coverage.every(Boolean) }
+  return { before, during: reading(log), filled }
 }
 
 const reverse = async (log: HTMLElement) => {
-  const coverage = await climb(log)
+  let filled = await climb(log)
 
-  for (let i = 0; i < 25 && log.scrollTop + log.clientHeight < log.scrollHeight; i++) {
+  for (
+    let i = 0;
+    i < 25 && filled === true && log.scrollTop + log.clientHeight < log.scrollHeight;
+    i++
+  ) {
     await move(log, log.scrollTop + 520)
 
-    coverage.push(filled(log))
+    filled = await waitForCoverage(log)
   }
 
-  return { filled: coverage.every(Boolean) }
+  return { filled }
+}
+
+const lastStep = async (log: HTMLElement) => {
+  const climbed = await climb(log, 664)
+
+  if (climbed !== true) {
+    return { filled: climbed }
+  }
+
+  const ready = await waitForCoverage(log, 16)
+
+  if (ready !== true) {
+    return { filled: ready }
+  }
+
+  await tick()
+
+  log.scrollTop = 144
+
+  log.dispatchEvent(new Event('scroll'))
+
+  log.addEventListener('scroll', hold, { capture: true, once: true })
+
+  log.scrollTop = 1
+
+  const before = reading(log)
+
+  const filled = await waitForCoverage(log, 12)
+
+  return { before, during: reading(log), filled }
 }
 
 const descend = async (log: HTMLElement) => {
@@ -254,10 +336,10 @@ const descend = async (log: HTMLElement) => {
 
   await move(log, target)
 
-  await tick()
+  const filled = await waitForCoverage(log)
 
   return {
-    filled: filled(log),
+    filled,
     post: reading(log),
     unread: document.querySelector('.jump-latest-button')?.textContent,
     moreBelow: log.scrollHeight - log.clientHeight > end + log.clientHeight,
@@ -291,8 +373,9 @@ const drag = async (log: HTMLElement) => {
     document.querySelector<HTMLButtonElement>('#append')?.click()
   })
 
+  const covered = await waitForCoverage(log)
+
   const stays = before !== null && reading(log) === before
-  const covered = filled(log)
   let jumped = false
 
   for (let distance = 11; distance <= 15; distance++) {
@@ -351,6 +434,7 @@ const gesture = async (motion: (log: HTMLElement) => Promise<object>) => {
 for (const [name, motion] of Object.entries({
   fling,
   reverse,
+  lastStep,
   descend,
   interrupt,
   drag,

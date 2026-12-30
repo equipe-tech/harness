@@ -13,6 +13,7 @@ import {
   headings,
   held,
   jump,
+  jumpDuringPaging,
   jumpOffsets,
   mounted,
   opened,
@@ -20,14 +21,9 @@ import {
   readingLine,
   rect,
   row,
+  swapCards,
   viewport,
 } from './RoomLog.browser.fixture.ts'
-
-const swapCards = `
-  main.style.height = height + 160 + 'px'
-  void log.scrollTop
-  main.style.height = height + 'px'
-`
 
 test('keeps following when a card closes and another opens before the scroll event', async () => {
   const page = await opened(50)
@@ -187,13 +183,16 @@ test('a delivery stays closer to its post than the next, including wrapped failu
   }
 })
 
-test('a continuous upward scroll through tall posts keeps the reader on the same post at release', async () => {
-  const page = await held('fling')
+test.each(['fling', 'lastStep'])(
+  '%s through tall posts keeps the reader on the same post at release',
+  async (motion) => {
+    const page = await held(motion)
 
-  expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
+    expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
 
-  expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${readingLine(17)}`)).toBe(true)
-})
+    expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${readingLine(17)}`)).toBe(true)
+  },
+)
 
 test('reversing the same gesture leaves no blank space after the last post', async () => {
   const page = await held('reverse')
@@ -394,6 +393,13 @@ test('the text stays at the top when a prepend beats the scroll event and remove
 
   expect(await page.evaluate(anchored)).toBe(true)
 })
+
+test.each(['up', 'down'])(
+  'jumping %s before a prepend keeps the unmounted post and offset',
+  async (direction) => {
+    expect(await jumpDuringPaging(direction)).toEqual({ post: 180, offset: 13 })
+  },
+)
 
 test('prepending mid-fling preserves the native target and the text when the gesture settles', async () => {
   const { page, above, anchored } = await pendingPage()

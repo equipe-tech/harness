@@ -183,7 +183,13 @@ export const RoomLogWindow = Mount.makeStream(
             return undefined
           }
 
-          return scrollTop === top ? anchor : anchorAt(rows, viewport, textTop)
+          if (scrollTop === top) {
+            return anchor
+          }
+
+          const placed = rows.filter(({ node }) => node.style.transform !== '')
+
+          return anchorAt(placed, viewport, textTop)
         }
 
         const scrollIntent = (scrollTop: number, cause: MeasureCause) => {
@@ -198,6 +204,27 @@ export const RoomLogWindow = Mount.makeStream(
           return { follow, reading: readingAt(scrollTop, cause) }
         }
 
+        const positionInset = (cause: MeasureCause, plan: Virtualizer.Plan) => {
+          const { position } = model
+
+          if (!position || position.key === null) {
+            return undefined
+          }
+
+          if (cause !== 'History') {
+            return cause === 'Resize' && top > 0 && current.keys[position.index] === position.key
+              ? top - plan.offsetOf(position.index) - position.offset
+              : undefined
+          }
+
+          const target = Virtualizer.ScrollTarget.Key({
+            key: position.key,
+            offset: position.offset,
+          })
+
+          return top - (Virtualizer.targetOf(model, props, { target }) ?? 0)
+        }
+
         const place = (height: number, width: number, reading: Reading, cause: MeasureCause) => {
           update(
             Virtualizer.Message.MeasuredItems({
@@ -210,8 +237,7 @@ export const RoomLogWindow = Mount.makeStream(
           const plan = Virtualizer.plan(model, props)
           const natural = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
 
-          const offset =
-            anchoredInset(reading, rows, plan) ?? (cause === 'History' ? top : undefined)
+          const offset = anchoredInset(reading, rows, plan) ?? positionInset(cause, plan)
 
           if (scrolling) {
             scrolling.measured = true

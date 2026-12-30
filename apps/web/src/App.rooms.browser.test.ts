@@ -31,31 +31,32 @@ test('returns focus from the room heading to the group that opened it', async ()
 test('the reader and editor survive navigation between group members', async () => {
   const { page, click, until } = await mounted(1440, '<body data-members="4">')
 
-  const scroll = element('.room-scroll')
-
   await click(opener)
 
   await until(`!!${element('.room-log [aria-posinset="50"]')}`)
 
-  await page.evaluate(`${element(post)}.focus()`)
+  await page.evaluate(`(window.editor = ${element(post)}).focus()`)
 
   await page.cdp('Input.insertText', { text: 'Keep this' })
 
-  await page.evaluate(
-    `(() => { window.reader = ${scroll}; window.editor = ${element(post)}; window.reader.scrollTop = 400 })()`,
-  )
+  await page.evaluate(`new Promise(resolve => {
+    const reader = ${element(log)}
+    const hit = ({ x, y, width }) => document.elementFromPoint(x + width / 2, y + 1)?.closest('.room-post')
+    window.reading = (row = hit(reader.getBoundingClientRect())) => row && [reader.scrollTop, row.ariaPosInSet]
+    window.state = () => [reader === ${element(log)}, reading(), editor === ${element(post)}, editor.textContent]
+    reader.addEventListener('scrollend', () => resolve(), { once: true })
+    reader.scrollTop = 400
+  })`)
 
-  await until(`!!${element('.jump-latest-button')}`)
+  await until(`!!${element(jump)} && !!window.reading()`)
+
+  const before = await page.evaluate('window.reading()')
 
   await click('.room-members [aria-label^="Check 0,"]')
 
   await until(`${element('.sheet h1')}?.textContent === 'Check 0' && !!${element('.room-tab')}`)
 
-  expect(
-    await page.evaluate(
-      `[window.reader === ${scroll}, window.reader.scrollTop, window.editor === ${element(post)}, window.editor.textContent]`,
-    ),
-  ).toEqual([true, 400, true, 'Keep this'])
+  expect(await page.evaluate('window.state()')).toEqual([true, before, true, 'Keep this'])
 })
 
 test('a 360px room keeps its open question, last post and composer in reach', async () => {
