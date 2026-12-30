@@ -78,9 +78,21 @@ export const RoomLogWindow = Mount.makeStream(
           model = Virtualizer.update(model, props, message).model
         }
 
-        const publish = () => {
+        const following = () => {
+          const { scrollTop } = viewport
+
+          if (scrollTop === top) {
+            return model.atEnd
+          }
+
+          const returned =
+            scrollTop > top && Virtualizer.same(scrollTop, model.length - model.height)
+
+          return returned || isAtTimelineEnd(viewport, threshold)
+        }
+
+        const publish = (atEnd: boolean) => {
           const { clientHeight: height, scrollHeight: length, scrollTop } = viewport
-          const atEnd = isAtTimelineEnd(viewport, threshold)
           const edgeChanged = model.atEnd !== atEnd || (atEnd && seen !== current.total)
 
           top = scrollTop
@@ -124,8 +136,7 @@ export const RoomLogWindow = Mount.makeStream(
             return
           }
 
-          const atEnd = scrollTop === top ? model.atEnd : isAtTimelineEnd(viewport, threshold)
-          const follow = jump || model.height === 0 || atEnd
+          const follow = jump || model.height === 0 || following()
           const reading = scrollTop === top ? anchor : anchorAt(rows, viewport)
 
           update(
@@ -140,7 +151,9 @@ export const RoomLogWindow = Mount.makeStream(
 
           inset = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
 
-          list.style.height = `${inset + plan.total}px`
+          const scrollRange = Math.round(inset + plan.total) - height
+
+          list.style.height = `calc(100% + ${scrollRange}px)`
 
           for (const { node, index } of rows) {
             node.style.transform = `translateY(${inset + plan.offsetOf(index)}px)`
@@ -152,7 +165,7 @@ export const RoomLogWindow = Mount.makeStream(
             restoreAnchor(reading, viewport)
           }
 
-          publish()
+          publish(follow || isAtTimelineEnd(viewport))
         }
 
         const controller = new AbortController()
@@ -175,12 +188,12 @@ export const RoomLogWindow = Mount.makeStream(
               : Virtualizer.Message.BlurredItems(),
           )
 
-          publish()
+          publish(following())
         }
 
         const scroll = () => {
           if (top !== viewport.scrollTop) {
-            publish()
+            publish(following())
           }
         }
 

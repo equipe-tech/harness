@@ -31,6 +31,156 @@ const opened = async (count: number, paging = false) => {
   return page
 }
 
+const frame = (page: Bun.WebView, change: string) =>
+  page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const main = document.querySelector('main')
+    const height = main.clientHeight
+    const log = ${viewport}
+    ${change}
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve({
+      gap: log.scrollHeight - log.scrollTop - log.clientHeight,
+      jump: !!${jump}
+    })))
+  }))`)
+
+const swapCards = `
+  main.style.height = height + 160 + 'px'
+  void log.scrollTop
+  main.style.height = height + 'px'
+`
+
+test('keeps following when a card closes and another opens before the scroll event', async () => {
+  const page = await opened(50)
+
+  expect(await frame(page, swapCards)).toEqual({ gap: 0, jump: false })
+})
+
+test('keeps following through a card swap and an arrival in the same frame', async () => {
+  const page = await opened(50)
+
+  const result = await frame(
+    page,
+    `
+    ${swapCards}
+    document.querySelector('#append').click()
+  `,
+  )
+
+  expect(result).toEqual({ gap: 0, jump: false })
+
+  expect(await waitFor(page, endVisible(51))).toBe(true)
+})
+
+test('keeps following when the composer grows, even if focus moves before measurement', async () => {
+  const page = await opened(50)
+
+  const shrink = "main.style.height = height - 100 + 'px'"
+
+  expect(await frame(page, shrink)).toEqual({ gap: 0, jump: false })
+
+  const focused = await frame(
+    page,
+    `
+    ${shrink}
+    ${row(50)}.querySelector('button').focus({ preventScroll: true })
+  `,
+  )
+
+  expect(focused).toEqual({ gap: 0, jump: false })
+})
+
+test('a jump to an older post wins over a resize and an arrival in the same frame', async () => {
+  const page = await opened(50)
+
+  const place = await page.evaluate<number>(`(() => {
+    const log = ${viewport}
+    const main = document.querySelector('main')
+    const height = main.clientHeight
+    const target = [...log.querySelectorAll('li')].findLast(item =>
+      item.getBoundingClientRect().bottom < log.getBoundingClientRect().top
+    )
+    target.scrollIntoView({ block: 'start' })
+    main.style.height = height - 100 + 'px'
+    document.querySelector('#append').click()
+    return Number(target.ariaPosInSet)
+  })()`)
+
+  const offset = `${rect(row(place))}?.top - ${rect(viewport)}.top`
+
+  expect(await waitFor(page, `${jump}?.textContent.includes('1 new post')`)).toBe(true)
+
+  const offsets = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const main = document.querySelector('main')
+    const height = main.clientHeight
+    const positions = [${offset}]
+    main.style.height = height + 360 + 'px'
+    positions.push(${offset})
+    main.style.height = height + 100 + 'px'
+    positions.push(${offset})
+    requestAnimationFrame(() => {
+      positions.push(${offset})
+      main.style.height = height + 'px'
+      positions.push(${offset})
+      requestAnimationFrame(() => resolve([...positions, ${offset}]))
+    })
+  }))`)
+
+  expect(offsets).toEqual([0, 0, 0, 0, 0, 0])
+})
+
+test('resumes following when the reader reaches the end just before the viewport shrinks', async () => {
+  const page = await opened(50)
+
+  await page.evaluate(`${viewport}.scrollTop -= 180`)
+
+  expect(await waitFor(page, `!!${jump}`)).toBe(true)
+
+  const result = await frame(
+    page,
+    `
+    log.scrollTop = log.scrollHeight
+    main.style.height = height - 100 + 'px'
+  `,
+  )
+
+  expect(result).toEqual({ gap: 0, jump: false })
+
+  await page.evaluate("document.querySelector('#append').click()")
+
+  expect(await waitFor(page, endVisible(51))).toBe(true)
+})
+
+test('keeps following when fractional heights round on opposite sides of a pixel', async () => {
+  const page = await opened(50)
+
+  await frame(page, "main.style.height = height + 0.25 + 'px'")
+
+  const result = await frame(
+    page,
+    `
+    main.style.height = height + 160.625 + 'px'
+    void log.scrollTop
+    main.style.height = height - 100 + 'px'
+  `,
+  )
+
+  expect(result).toEqual({ gap: 0, jump: false })
+})
+
+test('resumes at the end when the whole log fits after a resize', async () => {
+  const page = await opened(8)
+
+  await frame(page, "main.style.height = '220px'")
+
+  await page.evaluate(`${viewport}.scrollTop = 0`)
+
+  expect(await waitFor(page, `!!${jump}`)).toBe(true)
+
+  const result = await frame(page, "main.style.height = '700px'")
+
+  expect(result).toEqual({ gap: 0, jump: false })
+})
+
 test.each([50, 5000])('windows %i posts and follows additions only at the end', async (count) => {
   const page = await opened(count)
 
@@ -109,7 +259,7 @@ test('preserves an expanded pending post through confirmation, eviction and retu
 
   await page.evaluate(`${fold}.click()`)
 
-  expect(await waitFor(page, `${fold}?.ariaExpanded === 'true'`)).toBe(true)
+  expect(await waitFor(page, `${fold}?.ariaExpanded === 'true' && ${endVisible(51)}`)).toBe(true)
 
   const stayed = await page.evaluate(`new Promise(resolve => {
     const pending = ${row(51)}
