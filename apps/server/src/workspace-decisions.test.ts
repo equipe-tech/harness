@@ -7,13 +7,13 @@ import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import type { DecisionScope, ProjectDecisions } from '@harness/contracts/project-decisions'
 import {
   ThreadCatalog,
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Option, Stream } from 'effect'
+import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Stream } from 'effect'
 
 import {
   assistantText,
@@ -45,17 +45,20 @@ const reply = (candidate: unknown) => () =>
     usage: measured,
   })
 
-const setup = Effect.gen(function* () {
+const prepared = Effect.fnUntraced(function* (
+  replies: ReadonlyArray<ReturnType<typeof reply>> = [
+    reply(proposal),
+    reply(proposal),
+    reply(proposal),
+  ],
+) {
   const { database, cwd: project, id: thread, directory } = yield* threadProject
   const catalog = yield* Layer.build(threadCatalogLayer(database))
   const threads = Context.get(catalog, ThreadCatalog)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
   const ledger = yield* QuotaLedger.pipe(Effect.provide(QuotaLedger.discard))
 
-  const scripted = scriptedProvider(
-    [reply(proposal), reply(proposal), reply(proposal)],
-    withOtherProvider,
-  )
+  const scripted = scriptedProvider(replies, withOtherProvider)
 
   const provider = {
     ...(yield* ModelProvider.pipe(Effect.provide(scripted.layer))),
@@ -63,7 +66,15 @@ const setup = Effect.gen(function* () {
       Effect.succeed([{ provider: 'Claude' as const, id: 'review', label: 'Observer' }]),
   }
 
-  const decisions = yield* makeWorkspaceDecisions(threads.decisions, provider, ledger)
+  const outcomes = yield* Queue.unbounded<string>()
+
+  const saved: typeof threads.decisions = {
+    ...threads.decisions,
+    observed: (entry) =>
+      Effect.tap(threads.decisions.observed(entry), () => Queue.offer(outcomes, entry.outcome)),
+  }
+
+  const decisions = yield* makeWorkspaceDecisions(saved, provider, ledger)
   const { service } = decisions
   const scope = { project, thread }
   const enable = service.configure({ version: 'initial', observer })
@@ -79,10 +90,15 @@ const setup = Effect.gen(function* () {
     scripted,
     provider,
     decisions,
+    outcomes,
     service,
     enable,
   }
 })
+
+const setup = prepared()
+
+type Fixture = Effect.Success<typeof setup>
 
 const suggestion = (view: ProjectDecisions) => {
   if (!view.proposal) {
@@ -90,6 +106,33 @@ const suggestion = (view: ProjectDecisions) => {
   }
 
   return view.proposal
+}
+
+const finishTurn = Effect.fnUntraced(function* (
+  { store, decisions }: Pick<Fixture, 'store' | 'decisions'>,
+  thread: ThreadId,
+  key: string,
+) {
+  for (const event of yield* store.appendBatch(thread, queued(key))) {
+    decisions.observe({ _tag: 'EventAppended', threadId: thread, event })
+  }
+})
+
+const nextSuggestion = (
+  { service }: Pick<Fixture, 'service'>,
+  scope: DecisionScope,
+  previous?: string,
+) =>
+  service.watch(scope).pipe(
+    Stream.filter((view) => view.proposal !== null && view.proposal.id !== previous),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  )
+
+const observations = (database: string) => {
+  using db = new Database(database, { readonly: true })
+
+  return db.query('SELECT outcome, review FROM decision_observations ORDER BY sequence').all()
 }
 
 test('a completed chat hands only human input to the chosen observer; approval guides a new chat until retirement', () =>
@@ -583,5 +626,193 @@ test('records each review with its tokens and what the user did with the suggest
       )
 
       expect(JSON.stringify(rows)).not.toContain('positions stable')
+    }),
+  ))
+
+test('turning the observer off while the provider renews its credentials sends nothing', () =>
+  run(
+    Effect.gen(function* () {
+      const renewing = yield* Deferred.make<void>()
+      const renewed = yield* Deferred.make<void>()
+      let sent = false
+
+      const fixture = yield* prepared([
+        () =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              yield* Deferred.succeed(renewing, undefined)
+
+              yield* Deferred.await(renewed)
+
+              sent = true
+
+              return reply(proposal)()
+            }),
+          ),
+      ])
+
+      const { scope, service, enable, outcomes } = fixture
+      const { version } = yield* enable
+
+      yield* finishTurn(fixture, scope.thread, 'input')
+
+      yield* Deferred.await(renewing)
+
+      yield* service.configure({ version, observer: { ...observer, enabled: false } })
+
+      expect(yield* Queue.take(outcomes)).toBe('Unavailable')
+
+      yield* Deferred.succeed(renewed, undefined)
+
+      yield* Effect.yieldNow
+
+      expect(sent).toBe(false)
+    }),
+  ))
+
+test('approving a suggestion that a newer one replaced at the same version saves nothing', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* prepared([reply(proposal), reply({ ...proposal, sequence: 5 })])
+      const { scope, service, enable } = fixture
+
+      yield* enable
+
+      yield* finishTurn(fixture, scope.thread, 'first')
+
+      const first = yield* nextSuggestion(fixture, scope)
+      const { id } = suggestion(first)
+
+      yield* finishTurn(fixture, scope.thread, 'second')
+
+      const second = yield* nextSuggestion(fixture, scope, id)
+
+      expect(second.version).toBe(first.version)
+
+      const { version } = first
+      const late = service.update({ ...scope, version, change: { _tag: 'Accept', id, text } })
+
+      expect(yield* Effect.flip(late)).toMatchObject({ reason: 'Busy' })
+
+      expect(yield* service.get(scope)).toMatchObject({
+        decisions: [],
+        proposal: { id: suggestion(second).id },
+      })
+    }),
+  ))
+
+test('saving a memory note keeps the pending suggestion, and turning memory off drops it', () =>
+  run(
+    Effect.gen(function* () {
+      const fixture = yield* setup
+      const { database, scope, service, enable, threads } = fixture
+      const { project } = scope
+
+      yield* enable
+
+      yield* finishTurn(fixture, scope.thread, 'input')
+
+      const { id } = suggestion(yield* nextSuggestion(fixture, scope))
+
+      const noted = yield* threads.memory.update({
+        project,
+        version: 'initial',
+        change: {
+          _tag: 'Save',
+          id: null,
+          note: { kind: 'Preference', topic: 'Units', text: 'Prefer metric', source: null },
+        },
+      })
+
+      yield* service.refresh(project)
+
+      expect((yield* service.get(scope)).proposal?.id).toBe(id)
+      expect(observations(database)).toEqual([{ outcome: 'Suggested', review: null }])
+
+      yield* threads.memory.update({
+        project,
+        version: noted.version,
+        change: {
+          _tag: 'Configure',
+          policy: { enabled: false, workers: false, history: 'Private' },
+        },
+      })
+
+      yield* service.refresh(project)
+
+      expect((yield* service.get(scope)).proposal).toBeNull()
+      expect(observations(database)).toEqual([{ outcome: 'Suggested', review: 'Unanswered' }])
+    }),
+  ))
+
+test('suggests a new reason for a decision that keeps its choice', () =>
+  run(
+    Effect.gen(function* () {
+      const why = 'Readers lose their place.'
+
+      const fixture = yield* prepared([
+        reply(proposal),
+        reply({ ...proposal, operation: 'Replace', target: 1, why }),
+      ])
+
+      const { database, scope, service, enable } = fixture
+
+      yield* enable
+
+      yield* finishTurn(fixture, scope.thread, 'first')
+
+      const { version, proposal: first } = yield* nextSuggestion(fixture, scope)
+
+      yield* service.update({
+        ...scope,
+        version,
+        change: { _tag: 'Accept', id: first?.id ?? '', text },
+      })
+
+      const other = { ...scope, thread: yield* createThread(database, scope.project) }
+
+      yield* finishTurn(fixture, other.thread, 'second')
+
+      expect(suggestion(yield* nextSuggestion(fixture, other))).toMatchObject({
+        operation: 'Replace',
+        target: 1,
+        why,
+      })
+    }),
+  ))
+
+test('a suggestion pushed out by newer ones of another project leaves the open card', () =>
+  run(
+    Effect.gen(function* () {
+      const limit = 64
+      const fixture = yield* prepared(Array.from({ length: limit + 1 }, () => reply(proposal)))
+      const { database, directory, scope, service, enable } = fixture
+
+      yield* enable
+
+      yield* finishTurn(fixture, scope.thread, 'oldest')
+
+      yield* nextSuggestion(fixture, scope)
+
+      const shown = yield* Deferred.make<void>()
+
+      const closed = yield* service.watch(scope).pipe(
+        Stream.tap(() => Deferred.succeed(shown, undefined)),
+        Stream.filter((view) => view.proposal === null),
+        Stream.runHead,
+        Effect.forkChild,
+      )
+
+      yield* Deferred.await(shown)
+
+      for (let index = 0; index < limit; index++) {
+        const other = { project: directory, thread: yield* createThread(database, directory) }
+
+        yield* finishTurn(fixture, other.thread, 'newer')
+
+        yield* nextSuggestion(fixture, other)
+      }
+
+      expect(Option.isSome(yield* Fiber.join(closed))).toBe(true)
     }),
   ))

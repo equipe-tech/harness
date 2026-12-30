@@ -46,6 +46,14 @@ const decode = Schema.decodeUnknownOption(
   { onExcessProperty: 'error' },
 )
 
+const repeats = (
+  { decisions }: Input,
+  { choice, instead, why, target }: typeof ProposedChange.Type,
+) =>
+  decisions.some(
+    (d) => d.choice === choice && (d.number !== target || (d.instead === instead && d.why === why)),
+  )
+
 const proposalFor = (input: Input, change: typeof ProposedChange.Type): DecisionProposal | null => {
   const { sequence, target, operation, ...fields } = change
   const message = input.messages.find((m) => m.sequence === sequence)
@@ -62,7 +70,7 @@ const proposalFor = (input: Input, change: typeof ProposedChange.Type): Decision
     return null
   }
 
-  if (operation !== 'Retire' && input.decisions.some((d) => d.choice === fields.choice)) {
+  if (operation !== 'Retire' && repeats(input, change)) {
     return null
   }
 
@@ -148,6 +156,7 @@ export const makeDecisionObserver = (
     input: Input,
     current: Effect.Effect<boolean>,
     measured: (usage: ModelUsage) => void,
+    answering: () => void,
   ) {
     const selection = observerSelection(provider.models, input.observer)
 
@@ -194,6 +203,8 @@ export const makeDecisionObserver = (
         }),
       ),
       Stream.tap((event) => {
+        answering()
+
         if (event._tag === 'ResponseEnded') {
           measured(event.usage)
         }
@@ -209,12 +220,25 @@ export const makeDecisionObserver = (
     return verdict(input, answer)
   })
 
-  return Effect.fnUntraced(function* (input: Input, current: Effect.Effect<boolean>) {
+  return Effect.fnUntraced(function* (
+    input: Input,
+    current: Effect.Effect<boolean>,
+    revoked: Effect.Effect<unknown> = Effect.never,
+  ) {
     let usage: ModelUsage | null = null
+    let answered = false
 
-    const [duration, result] = yield* generate(input, current, (measured) => {
-      usage = measured
-    }).pipe(
+    const [duration, result] = yield* generate(
+      input,
+      current,
+      (measured) => {
+        usage = measured
+      },
+      () => {
+        answered = true
+      },
+    ).pipe(
+      Effect.raceFirst(Effect.map(revoked, () => without(answered ? 'Failed' : 'Unavailable'))),
       Effect.timeout('30 seconds'),
       capacity.withPermitsIfAvailable(1),
       Effect.map(Option.getOrElse(() => without('Busy'))),

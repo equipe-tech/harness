@@ -1,7 +1,7 @@
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type { ThreadId } from '@harness/contracts/ids'
-import { defaultObserver } from '@harness/contracts/project-decisions'
+import { DecisionObserver, defaultObserver } from '@harness/contracts/project-decisions'
 import type {
   DecisionScope,
   DecisionUpdate,
@@ -11,11 +11,23 @@ import type {
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Context, Effect, FiberSet, Layer, Semaphore, Stream, SubscriptionRef } from 'effect'
+import {
+  Clock,
+  Context,
+  Effect,
+  FiberSet,
+  Layer,
+  Schema,
+  Semaphore,
+  Stream,
+  SubscriptionRef,
+} from 'effect'
 
 import { makeDecisionObserver, observerSelection } from './decision-observer.ts'
 
 type Store = ThreadCatalog['Service']['decisions']
+
+const sameObserver = Schema.toEquivalence(DecisionObserver)
 
 type Pending = NonNullable<Parameters<Store['read']>[1]>
 
@@ -66,15 +78,25 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
   const notify = (project: string | null) => SubscriptionRef.set(updates, project)
 
   const forget = (dropped: ReadonlyArray<readonly [ThreadId, Pending]>) => {
-    for (const [thread] of dropped) {
-      pending.delete(thread)
+    for (const [thread, entry] of dropped) {
+      if (pending.get(thread) === entry) {
+        pending.delete(thread)
+      }
     }
 
     return store.unanswered(dropped.map(([, { proposal }]) => proposal.id)).pipe(Effect.ignore)
   }
 
+  const outdated = ([thread, entry]: readonly [ThreadId, Pending]) =>
+    store.read({ project: entry.project, thread }, entry).pipe(
+      Effect.map(({ proposal }) => proposal === null),
+      Effect.orElseSucceed(() => true),
+    )
+
   const refresh = Effect.fnUntraced(function* (project: string | null) {
-    yield* forget([...pending].filter(([, entry]) => entry.project === project))
+    const affected = [...pending].filter(([, entry]) => !project || entry.project === project)
+
+    yield* forget(yield* Effect.filter(affected, outdated))
 
     yield* notify(project)
   })
@@ -132,7 +154,11 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
 
     pending.set(thread, entry)
 
-    yield* forget([...pending].slice(0, -64))
+    const evicted = [...pending].slice(0, -64)
+
+    yield* forget(evicted)
+
+    yield* Effect.forEach(evicted, ([, oldest]) => notify(oldest.project), { discard: true })
 
     yield* notify(project)
   })
@@ -154,7 +180,19 @@ export const makeWorkspaceDecisions = Effect.fnUntraced(function* (
       Effect.orElseSucceed(() => false),
     )
 
-    const { proposal, outcome, usage, duration } = yield* suggest(input, current)
+    const allowed = store.read({ project, thread }).pipe(
+      Effect.map((view) => view.permitted && sameObserver(view.observer, input.observer)),
+      Effect.orElseSucceed(() => false),
+    )
+
+    const revoked = SubscriptionRef.changes(updates).pipe(
+      Stream.filter((changed) => !changed || changed === project),
+      Stream.mapEffect(() => allowed),
+      Stream.filter((permitted) => !permitted),
+      Stream.runHead,
+    )
+
+    const { proposal, outcome, usage, duration } = yield* suggest(input, current, revoked)
     const { model, thinking } = input.observer
 
     yield* store
