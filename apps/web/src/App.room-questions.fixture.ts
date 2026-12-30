@@ -21,6 +21,8 @@ import { roomSubscriptions } from './app-room-subscriptions.ts'
 import { chatView } from './app-sheet.ts'
 import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
+import { post } from './room-post.fixture.ts'
+import { openPage } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
@@ -233,9 +235,62 @@ export const roomProps = (
   }
 }
 
+export const roomRetryPages = (api: ThreadDetail, saved: RoomPost, other: RoomPost) => {
+  const page = openPage({ posts: [saved, other], hasOlder: false, total: 2 })
+  const props = { ...roomProps(api, [api]), watched: page }
+  const key = roomKey(target)
+  const recent = openPage({ posts: [other], total: 2, hasOlder: true })
+  const reconnected = { ...recent, generation: 1 }
+  const prefix = { ...page, firstPage: recent.firstPage, generation: 1 }
+
+  const history = {
+    ...props,
+    initial: {
+      ...props.initial,
+      rooms: {
+        ...props.initial.rooms,
+        older: { key, before: 2, posts: [saved], hasMore: false, status: 'Idle' },
+      },
+    },
+    watched: recent,
+  } satisfies typeof props
+
+  const heldPosts = [
+    { source: 'older page', initial: history, restored: reconnected },
+    { source: 'stream prefix', initial: props, restored: prefix },
+  ]
+
+  const freshPage = (first: RoomPost, generation: number) => ({
+    ...props,
+    watched: {
+      ...openPage({ posts: [first, other], total: 2, hasOlder: false }),
+      generation,
+    },
+  })
+
+  const question: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Question' }] }
+  const refreshed = freshPage(question, 1)
+  const newest = [other, post(3)]
+
+  const moved = {
+    ...props,
+    watched: {
+      ...refreshed.watched,
+      posts: [question, ...newest],
+      total: 3,
+      firstPage: { posts: newest, total: 3, hasOlder: true },
+      generation: 2,
+    },
+  }
+
+  return { page, props, key, recent, reconnected, history, heldPosts, freshPage, refreshed, moved }
+}
+
+type PostResult = 'Busy' | 'Unavailable' | RoomFailure | RoomPost
+
 export const mountRoom = (
   props: typeof Props.Type,
-  result: 'Busy' | 'Unavailable' | RoomFailure | RoomPost = 'Unavailable',
+  result: PostResult | (() => PostResult) = 'Unavailable',
   holdResend?: Deferred.Deferred<void>,
   older?: RoomPage,
 ) =>
@@ -243,8 +298,12 @@ export const mountRoom = (
     const requests: Array<SubmitThreadInput> = []
     const gate = yield* Deferred.make<void, WorkspaceError>()
 
-    const reply = typeof result === 'string' ? new WorkspaceError({ reason: result }) : result
-    const outcome = 'id' in reply ? Effect.succeed(reply) : Effect.fail(reply)
+    const outcome = Effect.suspend(() => {
+      const value = typeof result === 'function' ? result() : result
+      const reply = typeof value === 'string' ? new WorkspaceError({ reason: value }) : value
+
+      return 'id' in reply ? Effect.succeed(reply) : Effect.fail(reply)
+    })
 
     const panel = questionPanel(
       (request) => {

@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { RoomFrame } from '@harness/contracts/room'
+import type { RoomDelivery, RoomFrame } from '@harness/contracts/room'
 import { Array as Arr, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { post } from '../../room-post.fixture.ts'
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
-import { joinedOlderPosts, roomLogPosts } from '../room-log-rows.ts'
+import { joinedOlderPosts, roomLogPosts, roomLogSource } from '../room-log-rows.ts'
 import { initialRooms } from '../room-panel.ts'
 import type { RoomPanel } from '../room-panel.ts'
 import { RoomWatch } from './RoomWatch.ts'
@@ -125,6 +125,44 @@ test('a dropped connection marks the held room until the new first page joins it
 })
 
 const thread = ThreadId.make('billing')
+
+test('a refreshed resend needs one subscription update and a newer delivery wins before it', async () => {
+  const deliveries: ReadonlyArray<RoomDelivery> = [{ thread, state: 'Question' }]
+  const saved = { ...post(1), deliveries }
+
+  const first: RoomFrame = {
+    _tag: 'Opened',
+    settings: { collaboration: true },
+    posts: [saved],
+    total: 1,
+    hasOlder: false,
+  }
+
+  const [, fresh, changed] = await snapshots(first, first, {
+    _tag: 'Delivered',
+    post: saved.id,
+    deliveries: [{ thread, state: 'Question' }],
+  })
+
+  if (fresh?._tag !== 'Opened' || changed?._tag !== 'Opened') {
+    throw new Error('Missing reconnected room')
+  }
+
+  const key = 'release'
+
+  const rooms = {
+    ...initialRooms({}),
+    resending: saved.id,
+    resends: [{ key, post: saved.id, error: null, generation: 0, deliveries }],
+  }
+
+  const { active } = roomLogSource(key, fresh, rooms)
+
+  expect(active).toHaveLength(1)
+  expect(active).not.toBe(rooms.resends)
+  expect(roomLogSource(key, fresh, { ...rooms, resends: active }).active).toBe(active)
+  expect(roomLogSource(key, changed, rooms).active).toEqual([])
+})
 
 test('older pages use only the latest delivery even when loaded after both frames', async () => {
   const saved = post(50)

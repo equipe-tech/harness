@@ -7,7 +7,7 @@ import { Command } from 'effect/ui'
 import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import { PostToRoom } from './workspace/room-commands.ts'
-import { activeRoomResends, savedRoomPost } from './workspace/room-log-rows.ts'
+import { activeRoomResends, resendBaseline, savedRoomPost } from './workspace/room-log-rows.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
 type Update = Parameters<typeof settled>[0]
@@ -97,7 +97,7 @@ const settled = AppDef.update('SettledRoomResend', ($, { key, post, error, deliv
       return [{ ...attempt, error }]
     }
 
-    const before = attempt.receipt?.before ?? attempt.deliveries
+    const before = resendBaseline(attempt)
 
     return deliveries && !Equal.equals(before, deliveries)
       ? [{ ...attempt, receipt: { before, deliveries } }]

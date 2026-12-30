@@ -1,5 +1,5 @@
 import type { RoomPage, RoomPost, RoomPostId } from '@harness/contracts/room'
-import { Equal, Function } from 'effect'
+import { Array as Arr, Equal, Equivalence, Function } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { RoomQueries } from '../app-room-queries.ts'
@@ -15,6 +15,8 @@ type Page = Extract<WatchedRoom, { _tag: 'Opened' }>
 type Older = NonNullable<RoomPanel['older']>
 
 type Resends = RoomPanel['resends']
+
+type Resend = Resends[number]
 
 type Delivery = Pick<NonNullable<Page['olderDeliveries']>[number], 'post' | 'deliveries'>
 
@@ -76,12 +78,32 @@ const trimmed = Function.memoize((page: Page) =>
   }),
 )
 
-const resendSource = (page: Page, { generation, post }: Resends[number]) => {
-  if (generation === (page.generation ?? 0)) {
-    return 'Current'
+const sameResends = Arr.makeEquivalence(Equivalence.strictEqual<Resend>())
+
+export const resendBaseline = ({ receipt, deliveries }: Resend) => receipt?.before ?? deliveries
+
+const refreshedResend = (
+  page: Page,
+  attempt: Resend,
+  resending: RoomPanel['resending'],
+): Resend | undefined => {
+  const generation = page.generation ?? 0
+  const { key, post, error } = attempt
+  const fresh = generation !== attempt.generation && findPost(page.firstPage.posts, post)
+
+  if (!fresh) {
+    return attempt
   }
 
-  return findPost(page.firstPage.posts, post) ? 'Refreshed' : 'Held'
+  if (error === null && resending !== post) {
+    return
+  }
+
+  const { deliveries } = fresh
+
+  return deliveries && Equal.equals(deliveries, attempt.deliveries)
+    ? { key, post, error, generation, deliveries }
+    : undefined
 }
 
 const retained = (key: string, page: Page, rooms: RoomPanel) => {
@@ -93,22 +115,17 @@ const retained = (key: string, page: Page, rooms: RoomPanel) => {
   const heldDeliveries = (post: RoomPostId) =>
     (findPost(recent, post) ?? (history && findPost(history.posts, post)))?.deliveries
 
-  const active = resends.filter((attempt) => {
-    if (attempt.key !== key) {
-      return false
+  const active = Arr.flatMapNullishOr(resends, (saved) => {
+    if (saved.key !== key) {
+      return
     }
 
-    const { post, receipt, deliveries, error } = attempt
-    const held = heldDeliveries(post)
+    const attempt = refreshedResend(page, saved, resending)
 
-    if (resendSource(page, attempt) === 'Refreshed') {
-      return (error !== null || resending === post) && Equal.equals(held, deliveries)
-    }
-
-    return held === (receipt?.before ?? deliveries)
+    return attempt && heldDeliveries(attempt.post) === resendBaseline(attempt) ? attempt : undefined
   })
 
-  return { stream, history, active: active.length === resends.length ? resends : active }
+  return { stream, history, active: sameResends(active, resends) ? resends : active }
 }
 
 const resetHistory = (key: string, page: Page, start: number): Older => ({
@@ -124,12 +141,10 @@ const resetHistory = (key: string, page: Page, start: number): Older => ({
 export const roomLogSource = (key: string, page: Page, rooms: RoomPanel) => {
   const { stream, history, active } = retained(key, page, rooms)
 
-  const missed = active.filter((attempt) => {
-    if (resendSource(page, attempt) !== 'Held') {
+  const missed = active.filter(({ generation, error, receipt }) => {
+    if (generation === (page.generation ?? 0)) {
       return false
     }
-
-    const { error, receipt } = attempt
 
     return error ? uncertain(error) : receipt && awaitingDelivery(receipt)
   })
