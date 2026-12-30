@@ -16,7 +16,7 @@ import {
 } from './app-queries.ts'
 import { composerThread, openThread } from './app-sheet.ts'
 import { requestedSideChat } from './app-side-chat-name.ts'
-import { AppMessage, idleStop, startupRetry, stopBlocksRun } from './app-state.ts'
+import { AppMessage, startupRetry } from './app-state.ts'
 import {
   advancedThread,
   archiveAdvance,
@@ -48,6 +48,7 @@ import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
 import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
+import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'

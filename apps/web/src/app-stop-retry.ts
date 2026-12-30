@@ -3,12 +3,13 @@ import type { ThreadId } from '@harness/contracts/ids'
 import { hasInputContent } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
-import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
+import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { changingThread } from './app-thread-delivery.ts'
 import type { ShownRow } from './workspace/components/ComposerDrawer.ts'
 import type { StopRetry } from './workspace/components/RunStop.ts'
 import { runContinuation } from './workspace/run-continuation.ts'
+import { idleStop, stopBlocksRun } from './workspace/run-stop-state.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 
 export const submitDraft = (id: ThreadId) => () =>

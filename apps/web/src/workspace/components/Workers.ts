@@ -5,12 +5,6 @@ import { AsyncResult } from 'effect/reactivity'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-import { buttonClass } from '#components/Button'
-import { icon } from '#components/Icon'
-import { resizer } from '#components/Resizer'
-import type { ResizerActions } from '#components/Resizer'
-import { styleLength } from '#components/StyleLength'
-
 import type { WorkDisplay } from '../../settings/preferences.ts'
 import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
@@ -18,23 +12,18 @@ import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
 import { activityAge } from '../thread-summary.ts'
 import { workingElapsed } from '../work-summary.ts'
-import {
-  isActiveWorker,
-  panelWidthLimits,
-  showsPullRequest,
-  showsTerminals,
-  shownWorker,
-} from '../worker-panel.ts'
+import { isActiveWorker, showsPullRequest, showsTerminals, shownWorker } from '../worker-panel.ts'
 import type { DockedPreview, WorkerPanel } from '../worker-panel.ts'
 import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
+import { panelActions, panelResizer, PanelWidth } from './PanelFrame.ts'
 import { activityTab, closeTab, sideChatsTab } from './PanelTabs.ts'
 import type { SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
-import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
+import { backToChat, panelTab, pullRequestTabList } from './PullRequestTabs.ts'
 import type { PullRequestTabs } from './PullRequestTabs.ts'
 import type { TerminalTab } from './Terminals.ts'
 import { activeGroups } from './WorkerBadges.ts'
@@ -157,30 +146,6 @@ export const workerTray = <M>(
     )
 }
 
-export const PanelWidth = styleLength('PanelWidth', '--worker-panel')
-
-const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
-  started: actions.startedResize,
-  moved: actions.movedResize,
-  cancelled: actions.cancelledResize,
-  nudged: actions.nudgedWidth,
-})
-
-const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
-  resizer(
-    h,
-    {
-      label:
-        panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the environment panel',
-      placement: 'panel-resizer',
-      width: panel.width,
-      ...panelWidthLimits,
-      resizing: panel.resize !== null,
-      grows: 'ArrowLeft',
-    },
-    resizerActions(actions),
-  )
-
 const workerOverview = <M, R>(
   h: Html.H<M>,
   { workers, profiles, panel, now }: PanelView<M, R>,
@@ -228,7 +193,7 @@ const overview = <M, R>(h: Html.H<M>, view: PanelView<M, R>, actions: WorkerActi
     )
 }
 
-type PanelView<M, R> = {
+export type PanelView<M, R> = {
   readonly id: ThreadId
   readonly list: CommandList | null
   readonly workers: ReadonlyArray<ThreadSummary>
@@ -276,37 +241,6 @@ const workerHeader = <M, R>(
       time !== undefined && h.span.class('worker-age').children(time),
       profile && workerIdentity(h, worker.provider, profile),
     )
-}
-
-const panelActions = <M, R>(
-  h: Html.H<M>,
-  { panel, pullRequest }: PanelView<M, R>,
-  actions: WorkerActions<M>,
-) => {
-  const commands = panel.view === 'Command'
-  const leads = pullRequest !== undefined && showsPullRequest(panel) && panel.maximized
-
-  return h.div.class('worker-actions').children(
-    pullRequest && pullRequestBar(h, panel, pullRequest),
-    !leads &&
-      h.button
-        .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-        .attrs({
-          type: 'button',
-          'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the environment panel',
-          'aria-pressed': `${panel.maximized}`,
-        })
-        .on('click', actions.toggledMaximized)
-        .children(icon(h, panel.maximized ? 'collapse' : 'expand')),
-    h.button
-      .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
-      .attrs({
-        type: 'button',
-        'aria-label': commands ? 'Close the commands panel' : 'Close the environment panel',
-      })
-      .on('click', actions.closedPanel)
-      .children(icon(h, 'close')),
-  )
 }
 
 const openedTab = <M, R>({

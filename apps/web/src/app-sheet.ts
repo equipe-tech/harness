@@ -378,7 +378,7 @@ const threadWallpaper = (state: AppModel) => (usesGlass(state) ? null : state.ba
 const parentSheet = (h: H, { workerPanel, starting, selected }: AppModel) => {
   const main = h.main.class('sheet').attr('data-sent', openedInput(starting, selected))
 
-  return workerPanel.composer === 'Side'
+  return workerPanel.composer !== 'Parent'
     ? main.on('focusin', parentFocused).on('pointerdown', parentFocused)
     : main
 }

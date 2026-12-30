@@ -4,6 +4,7 @@ import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 import { SideStart } from './side-start.ts'
+import { ComposerOwner } from './worker-panel.ts'
 
 const error = Schema.NullOr(WorkspaceError.fields.reason)
 
@@ -29,7 +30,7 @@ export const sideChatMessages = {
   OpenedSideChat: { id: ThreadId },
   OpenedSideChats: {},
   FollowedSideChat: { id: ThreadId },
-  FocusedChat: { composer: Schema.Literals(['Parent', 'Side']) },
+  FocusedChat: { composer: ComposerOwner },
   SwitchedChat: {},
   PickedSideSettings: { id: ThreadId, settings: PickedSettings },
   RequestedSideChange: { id: ThreadId, change: SideChatChange },

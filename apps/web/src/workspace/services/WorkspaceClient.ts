@@ -23,7 +23,7 @@ import { RpcClient, RpcSerialization } from 'effect/rpc'
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
-import { PullRequestWatch } from './PullRequestWatch.ts'
+import { pullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
@@ -61,7 +61,7 @@ export class WorkspaceClient extends Context.Service<WorkspaceClient, Client>()(
 
 const watchClient = RpcClient.make(WorkspaceLiveRpc)
 
-type OpenWatch = <A, E extends { readonly _tag: string }>(
+export type OpenWatch = <A, E extends { readonly _tag: string }>(
   request: (
     client: Effect.Success<typeof watchClient>,
     headers: Headers.Input | undefined,
@@ -288,35 +288,6 @@ export class AccountSignInStream extends Context.Service<
   (provider: ProviderName) => Stream.Stream<AccountSignIn, WorkspaceError>
 >()('web/AccountSignInStream') {}
 
-const interrupted = Stream.suspend(() => Stream.fail(new WorkspaceError({ reason: 'Unavailable' })))
-
-const followed = <A, B>(
-  watch: Stream.Stream<A, WorkspaceError>,
-  unsupported: Stream.Stream<B>,
-): Stream.Stream<A | B, WorkspaceError> =>
-  watch.pipe(
-    Stream.concat(interrupted),
-    Stream.catchDefect((defect) => (unknownRequest(defect) ? unsupported : interrupted)),
-    Stream.retry(watchRetry),
-  )
-
-const pullRequestWatch = (open: OpenWatch) =>
-  Layer.succeed(PullRequestWatch, {
-    badges: followed(
-      open((client, headers) => client.WatchPullRequestStatuses(undefined, { headers })),
-      Stream.empty,
-    ),
-    followed: followed(
-      open((client, headers) => client.WatchFollowedPullRequests(undefined, { headers })),
-      Stream.succeed([]),
-    ),
-    environment: (id, watchDiff = false) =>
-      followed(
-        open((client, headers) => client.WatchThreadEnvironment({ id, watchDiff }, { headers })),
-        Stream.succeed(null),
-      ),
-  })
-
 export class CloneRepositoryStream extends Context.Service<
   CloneRepositoryStream,
   (request: CloneRepository) => Stream.Stream<CloneProgress, WorkspaceError>
@@ -459,7 +430,7 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
     conversationWatches(open),
-    pullRequestWatch(open),
+    pullRequestWatch(open, watchRetry, unknownRequest),
     Layer.succeed(TerminalWatch, {
       list: (id) =>
         open((client, headers) => client.WatchTerminals({ id }, { headers })).pipe(

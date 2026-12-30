@@ -114,7 +114,7 @@ const body = (
   const { workspace } = queries
   const shown = shownSideChat(model.workerPanel)?.id
   const entry = entries.find(({ id }) => id === shown)
-  const { owns, claims } = composerFocus(model.workerPanel, true)
+  const { owns, claims } = composerFocus(model.workerPanel, 'Side')
   const live = connectedWorkspace(workspace) !== undefined
 
   const panel = h.section.class('side-chats').attr('aria-label', 'Side chats')

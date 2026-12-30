@@ -18,7 +18,7 @@ import { blankEditor, issued, sent, threadDetail, threadScene } from './app-scen
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { SendThreadInput } from './workspace/components/Composer.ts'
-import { PanelWidth } from './workspace/components/Workers.ts'
+import { PanelWidth } from './workspace/components/PanelFrame.ts'
 import { FocusComposer } from './workspace/composer-field.ts'
 import { openFiles } from './workspace/diff-files.ts'
 import { SendPullRequestChange } from './workspace/pull-request-commands.ts'

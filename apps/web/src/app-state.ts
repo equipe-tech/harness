@@ -48,6 +48,7 @@ import {
 import { pullRequestMessages } from './workspace/pull-request-messages.ts'
 import { pullRequestPageMessages } from './workspace/pull-request-page-messages.ts'
 import { emptyPullRequestPanel, PullRequestPanel } from './workspace/pull-request-state.ts'
+import { Stop } from './workspace/run-stop-state.ts'
 import { sideChatMessages } from './workspace/side-chat-messages.ts'
 import { initialSideChats, SideChatState } from './workspace/side-chats.ts'
 import {
@@ -269,17 +270,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     result: Schema.NullOr(DesktopUpdateInstallResult),
   },
 })
-
-export const Stop = Schema.Struct({
-  runId: Schema.NullOr(RunId),
-  sending: Schema.Boolean,
-  error: Schema.NullOr(WorkspaceError.fields.reason),
-})
-
-export const idleStop = { runId: null, sending: false, error: null }
-
-export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) =>
-  stop.sending || (stop.error === null && stop.runId === runId)
 
 export const AppModel = Schema.Struct({
   lifecycleBatch: Schema.NullOr(LifecycleBatch),

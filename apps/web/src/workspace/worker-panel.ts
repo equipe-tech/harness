@@ -4,7 +4,7 @@ import { Function, Schema } from 'effect'
 
 import { CommandTarget } from './background-commands.ts'
 import { FinishedList } from './finished-fold.ts'
-import { isWorker } from './thread-summary.ts'
+import { isSideChat, isWorker } from './thread-summary.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const panelWidthLimits = { min: 320, max: 640, step: 16 }
@@ -33,7 +33,7 @@ const PanelView = Schema.Literals([
 
 const ShownSideChat = Schema.Struct({ id: ThreadId, parent: ThreadId })
 
-const ComposerOwner = Schema.Literals(['Parent', 'Side'])
+export const ComposerOwner = Schema.Literals(['Parent', 'Side'])
 
 const SidePlace = Schema.Struct({
   id: ThreadId,
@@ -191,10 +191,13 @@ export const leftParent = (panel: WorkerPanel, parent: ThreadId): WorkerPanel =>
     : { ...panel, sidePlaces }
 }
 
-export const composerFocus = (panel: WorkerPanel, side: boolean) => {
-  const owns = (composerOwner(panel) === 'Side') === side
+export const threadComposerOwner = (thread: ThreadDetail): typeof ComposerOwner.Type =>
+  isSideChat(thread) ? 'Side' : 'Parent'
 
-  return { owns, claims: side && owns && panel.claimsFocus }
+export const composerFocus = (panel: WorkerPanel, owner: typeof ComposerOwner.Type) => {
+  const owns = composerOwner(panel) === owner
+
+  return { owns, claims: owner !== 'Parent' && owns && panel.claimsFocus }
 }
 
 export const focusedSideChat = (panel: WorkerPanel) =>
