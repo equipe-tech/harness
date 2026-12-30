@@ -66,6 +66,43 @@ export const pendingPage = async () => {
   return { page, above, anchored }
 }
 
+const postAtTop = (page: Bun.WebView) =>
+  page.evaluate(`(() => {
+    const log = ${viewport}
+    const line = log.getBoundingClientRect().top
+    const post = [...log.querySelectorAll('li')].find(row => row.getBoundingClientRect().bottom > line)
+    return post && { post: Number(post.ariaPosInSet), offset: line - post.getBoundingClientRect().top }
+  })()`)
+
+export const releaseAtZero = async () => {
+  const page = await opened(50, 'data-tall')
+
+  await page.evaluate(`(() => {
+    const log = ${viewport}
+    window.hold = event => event.stopImmediatePropagation()
+    log.addEventListener('scrollend', window.hold, true)
+    log.scrollTop -= 1040
+  })()`)
+
+  expect(await waitFor(page, `!!${row(32)}`)).toBe(true)
+
+  const pastMounted = await page.evaluate(`(() => {
+    const log = ${viewport}
+    log.scrollTop = 0
+    log.dispatchEvent(new Event('scroll'))
+    const past = log.querySelector('li').getBoundingClientRect().top > log.getBoundingClientRect().bottom
+    log.removeEventListener('scrollend', window.hold, true)
+    log.dispatchEvent(new Event('scrollend'))
+    return past && !${row(5)}
+  })()`)
+
+  expect(pastMounted).toBe(true)
+
+  expect(await waitFor(page, `!!${row(5)}`)).toBe(true)
+
+  return postAtTop(page)
+}
+
 export const jumpDuringPaging = async (direction: string) => {
   const page = await opened(245, 'data-paging')
 
@@ -104,12 +141,7 @@ export const jumpDuringPaging = async (direction: string) => {
 
   await frame(page, '')
 
-  return page.evaluate(`(() => {
-    const log = ${viewport}
-    const line = log.getBoundingClientRect().top
-    const post = [...log.querySelectorAll('li')].find(row => row.getBoundingClientRect().bottom > line)
-    return post && { post: Number(post.ariaPosInSet), offset: line - post.getBoundingClientRect().top }
-  })()`)
+  return postAtTop(page)
 }
 
 export const edgeKey = async (page: Bun.WebView, key: string) => {
@@ -282,7 +314,9 @@ export const growingRows = async () => {
   return page
 }
 
-export const jumpOffsets = async (page: Bun.WebView) => {
+export const jumpOffsets = async () => {
+  const page = await opened(50)
+
   const place = await page.evaluate<number>(`(() => {
     const log = ${viewport}
     const main = document.querySelector('main')

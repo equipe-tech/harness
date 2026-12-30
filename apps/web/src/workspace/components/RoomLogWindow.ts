@@ -24,6 +24,8 @@ type MeasureCause = 'Resize' | 'Jump' | 'History' | 'Start'
 
 const threshold = 24
 
+const pastStart = (top: number, inset: number) => top > 0 || inset < 0
+
 const nearOriginalEnd = (top: number, end: number | undefined) =>
   end !== undefined && top > 0 && Math.abs(end - top) < threshold
 
@@ -179,7 +181,7 @@ export const RoomLogWindow = Mount.makeStream(
             return anchor
           }
 
-          if (scrollTop <= 0 && inset >= 0) {
+          if (!pastStart(scrollTop, inset)) {
             return undefined
           }
 
@@ -212,7 +214,9 @@ export const RoomLogWindow = Mount.makeStream(
           }
 
           if (cause !== 'History') {
-            return cause === 'Resize' && top > 0 && current.keys[position.index] === position.key
+            return cause === 'Resize' &&
+              pastStart(top, inset) &&
+              current.keys[position.index] === position.key
               ? top - plan.offsetOf(position.index) - position.offset
               : undefined
           }

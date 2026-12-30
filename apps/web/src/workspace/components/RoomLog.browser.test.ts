@@ -20,6 +20,7 @@ import {
   pendingPage,
   readingLine,
   rect,
+  releaseAtZero,
   row,
   swapCards,
   viewport,
@@ -66,11 +67,7 @@ test('keeps following when the composer grows, even if focus moves before measur
 })
 
 test('a jump to an older post wins over a resize and an arrival in the same frame', async () => {
-  const page = await opened(50)
-
-  const offsets = await jumpOffsets(page)
-
-  expect(offsets).toEqual([0, 0, 0, 0, 0, 0])
+  expect(await jumpOffsets()).toEqual([0, 0, 0, 0, 0, 0])
 })
 
 test('resumes following when the reader reaches the end just before the viewport shrinks', async () => {
@@ -193,6 +190,10 @@ test.each(['fling', 'lastStep'])(
     expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${readingLine(17)}`)).toBe(true)
   },
 )
+
+test('releasing at zero before the rows render preserves the post and offset', async () => {
+  expect(await releaseAtZero()).toEqual({ post: 5, offset: 22 })
+})
 
 test('reversing the same gesture leaves no blank space after the last post', async () => {
   const page = await held('reverse')
