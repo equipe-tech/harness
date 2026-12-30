@@ -204,10 +204,11 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     expect(result.unlisted).toContain('Operation not permitted')
   })
 
-  test('denies launchctl, open and osascript', () => {
+  test('denies launchctl, open, osascript and ps', () => {
     expect(result.launchctl).toContain('Operation not permitted')
     expect(result.open).toContain('Operation not permitted')
     expect(result.osascript).toContain('Operation not permitted')
+    expect(result.ps).toContain('Operation not permitted')
   })
 
   test('restricts signals to children inside the same sandbox', () => {
@@ -216,11 +217,10 @@ describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
     expect(result.inside).toBe('SIGTERM')
   })
 
-  test('allows the nested checkout, local-server import, SQLite, git commit and ps', () => {
+  test('allows the nested checkout, local-server import, SQLite and git commit', () => {
     expect(result.checkout).toBe('readable')
     expect(result.load).toBe('function')
     expect(result.database).toBe('sqlite')
     expect(result.git).toBe('QA')
-    expect(result.ps).toBe(String(process.pid))
   })
 })

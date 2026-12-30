@@ -22,7 +22,7 @@
   (subpath "/bin") (subpath "/usr/bin") (subpath "/usr/sbin") (subpath "/sbin") (subpath "/usr/libexec")
   (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
   (subpath (param "FOLDER")) (literal (param "BUN")))
-(allow process-exec* (literal "/bin/ps") (with no-sandbox))
+(deny process-exec* (literal "/bin/ps"))
 (deny process-exec* (literal "/bin/launchctl") (literal "/usr/bin/open") (literal "/usr/bin/osascript"))
 (deny signal)
 (allow signal (target same-sandbox))
