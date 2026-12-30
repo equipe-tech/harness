@@ -23,7 +23,7 @@ import {
   startupUpdates,
   uploadImages,
 } from './app-composer.ts'
-import { AppDef } from './app-definition.ts'
+import { AppDef, dispatchAppUpdates } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { enteredDraftUpdates } from './app-entered-draft.ts'
 import { pullRequestMergeDialog } from './app-environment.ts'
@@ -150,7 +150,7 @@ export const AppNoDeps = AppDef.make({
     ...restoredShell($.props.initialLayout ?? null),
     focused: $.props.initialFocus ?? true,
   }),
-  update: {
+  update: dispatchAppUpdates({
     ...threadNavigationUpdates,
     ...inboxUpdates,
     ...startupUpdates,
@@ -344,7 +344,7 @@ export const AppNoDeps = AppDef.make({
     ...desktopUpdateUpdates,
     ChangedAttention: changedAttention,
     ChangedBackgroundImage: ($, { image }) => $.evolve({ backgroundImage: image }),
-  },
+  }),
   head: appHead,
   subscriptions: appSubscriptions,
   view: (h, model) => {
