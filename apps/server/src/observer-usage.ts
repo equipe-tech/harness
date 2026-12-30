@@ -144,31 +144,41 @@ const readObservations = Effect.fnUntraced(function* (
   return { since: first?.since ?? null, unmeasured: first?.unmeasured ?? 0, outcomes, reviews }
 })
 
+const earliest = (left: number | null, right: number | null) =>
+  left === null || right === null ? (left ?? right) : Math.min(left, right)
+
 export const readObserverReport = Effect.fnUntraced(function* (
   index: UsageIndex,
   thread: ThreadId | null,
 ) {
   const sql = yield* SqlClient.SqlClient
   const seen = yield* readObservations(sql, thread)
-
-  if (seen.since === null) {
-    return {
-      ...seen,
-      observer: nothingSpent,
-      guidance: nothingSpent,
-      total: nothingSpent,
-    } satisfies ObserverReport
-  }
-
   const sessions = thread === null ? undefined : yield* sessionThreads(sql, thread)
-  const scope: UsageScope = { start: seen.since, ...(sessions && { sessions }) }
-  const prices = (yield* index.prices)?.prices ?? {}
-  const thresholds = promptThresholds(prices)
 
-  return {
-    ...seen,
-    observer: spent(yield* index.observerGroups(scope, thresholds), prices),
-    guidance: spent(yield* index.guidanceGroups(scope, thresholds), prices),
-    total: spent(yield* index.harnessGroups(scope, thresholds), prices),
-  } satisfies ObserverReport
+  return yield* index.snapshot(
+    Effect.gen(function* () {
+      const since = earliest(seen.since, yield* index.guidedSince(sessions))
+
+      if (since === null) {
+        return {
+          ...seen,
+          observer: nothingSpent,
+          guidance: nothingSpent,
+          total: nothingSpent,
+        } satisfies ObserverReport
+      }
+
+      const scope: UsageScope = { start: since, ...(sessions && { sessions }) }
+      const prices = (yield* index.prices)?.prices ?? {}
+      const thresholds = promptThresholds(prices)
+
+      return {
+        ...seen,
+        since,
+        observer: spent(yield* index.observerGroups(scope, thresholds), prices),
+        guidance: spent(yield* index.guidanceGroups(scope, thresholds), prices),
+        total: spent(yield* index.harnessGroups(scope, thresholds), prices),
+      } satisfies ObserverReport
+    }),
+  )
 })

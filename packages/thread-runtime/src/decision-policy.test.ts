@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
-import { InputId, RunId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
 import { privateMemory } from '@harness/contracts/memory'
 import { Effect } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -161,5 +161,39 @@ test('a message whose run waits for background work is reviewed once, when that 
       const later = yield* turn('seven', true, false)
 
       expect(yield* decisions.observation(id, later)).toBeUndefined()
+    }),
+  ))
+
+test('a review that ends after its thread was deleted keeps its tokens but no link to the thread', () =>
+  run(
+    Effect.gen(function* () {
+      const { filename, id, catalog } = yield* fixture
+
+      const review = (key: string, thread: ThreadId) =>
+        catalog.decisions.observed({
+          id: key,
+          thread,
+          project,
+          model: 'observer',
+          thinking: 'low',
+          outcome: 'Nothing',
+          askedAt: 0,
+          at: 1,
+          duration: 1,
+          usage: { input: 9, output: 1, cacheRead: 0, cacheWrite: 0 },
+        })
+
+      yield* review('kept', id)
+
+      yield* review('late', ThreadId.make('deleted'))
+
+      using db = new Database(filename, { readonly: true })
+
+      expect(
+        db.query('SELECT id, thread_id AS thread, input FROM decision_observations').all(),
+      ).toEqual([
+        { id: 'kept', thread: id, input: 9 },
+        { id: 'late', thread: null, input: 9 },
+      ])
     }),
   ))

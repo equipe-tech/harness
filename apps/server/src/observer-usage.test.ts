@@ -140,3 +140,63 @@ test('reports what the observer and the approved decisions add to a session with
       expect(usage.sessions).toEqual([{ source: 'Harness', providers: ['Codex'], count: 3 }])
     }).pipe(Effect.provide(BunServices.layer)),
   ).pipe(Effect.runPromise))
+
+const guided = Effect.fnUntraced(function* (
+  table: Parameters<Effect.Success<ReturnType<typeof makeUsageIndex>>['savePrices']>[1],
+) {
+  const { database, id: thread } = yield* threadProject
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const index = yield* makeUsageIndex(`${database}.usage`)
+
+  yield* TestClock.setTime(1000)
+
+  yield* store.append(thread, {
+    _tag: 'ResponseEnded',
+    runId,
+    responseId: ResponseId.make('guided'),
+    model: 'sol',
+    usage: { input: 100, output: 0, cacheRead: 800, cacheWrite: 100 },
+    promptCharacters: 0,
+    decisionCharacters: 400,
+  })
+
+  yield* index.savePrices(0, table)
+
+  yield* refreshUsageIndex(index, { database, folders: [] })
+
+  return yield* readObserverReport(index, thread).pipe(
+    Effect.provide(threadDatabaseReader(database)),
+  )
+})
+
+test('counts approved decisions in a thread that has no review yet', async () => {
+  const report = await Effect.runPromise(
+    runTimed(guided(prices).pipe(Effect.provide(BunServices.layer))),
+  )
+
+  expect(report).toMatchObject({
+    since: 1000,
+    observer: { responses: 0 },
+    guidance: { responses: 1, tokens: { input: 10, cacheRead: 80, cacheWrite: 10 } },
+    total: { responses: 1, tokens: { input: 100, cacheRead: 800, cacheWrite: 100 } },
+  })
+})
+
+test('prices approved decisions at the tier of the whole prompt, not of their own tokens', async () => {
+  const long = { ...rates, input: 3, cacheRead: 2, cacheWrite: 3 }
+
+  const tiers = [
+    { above: 500, standard: long },
+    { above: 0, standard: rates },
+  ]
+
+  const { guidance } = await Effect.runPromise(
+    runTimed(guided({ sol: tiers }).pipe(Effect.provide(BunServices.layer))),
+  )
+
+  expect(guidance).toEqual({
+    responses: 1,
+    tokens: { input: 10, output: 0, cacheRead: 80, cacheWrite: 10 },
+    cost: { input: 30, output: 0, cacheRead: 160, cacheWrite: 30 },
+  })
+})

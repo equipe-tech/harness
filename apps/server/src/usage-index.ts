@@ -292,6 +292,14 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
       grouped(within(scope), thresholds),
     observerGroups: (scope: UsageScope, thresholds: ReadonlyArray<number>) =>
       grouped(sql`${within(scope)} AND ${observed}`, thresholds),
+    guidedSince: (sessions?: ReadonlyArray<string>) =>
+      Effect.map(
+        sql<{ readonly since: number | null }>`
+          SELECT MIN(at) AS since FROM usage_responses JOIN usage_guidance USING (id)
+          WHERE ${within({ start: 0, ...(sessions && { sessions }) })}
+        `,
+        ([row]) => row?.since ?? null,
+      ),
     guidanceGroups: (scope: UsageScope, thresholds: ReadonlyArray<number>) => sql<UsageGroup>`
       SELECT source, provider, model, speed, project, 0 AS observer,
         ${above(thresholds)} AS above,

@@ -49,7 +49,7 @@ export const saveObservation = (sql: SqlClient.SqlClient, entry: Observation) =>
   return sql`INSERT INTO decision_observations
       (id,thread_id,project,model,thinking,outcome,asked_at,at,duration,
         input,output,cache_read,cache_write,cache_write_hour)
-    VALUES (${entry.id},${entry.thread},${entry.project},${entry.model},${entry.thinking},
+    VALUES (${entry.id},(SELECT id FROM threads WHERE id=${entry.thread}),${entry.project},${entry.model},${entry.thinking},
       ${entry.outcome},${entry.askedAt},${entry.at},${entry.duration},
       ${input},${output},${cacheRead},${cacheWrite},${cacheWriteOneHour})`
 }
