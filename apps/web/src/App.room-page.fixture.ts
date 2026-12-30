@@ -67,6 +67,52 @@ export const mounted = async (width: number, body = '<body>', height = 800) => {
   return { page, until, click }
 }
 
+export const savedRoom = async () => {
+  const room = await mounted(1440)
+
+  const { page, click, until } = room
+
+  await click(opener)
+
+  await until(focused(heading))
+
+  await page.evaluate(`${element(post)}.focus()`)
+
+  await page.cdp('Input.insertText', { text: 'Saved' })
+
+  await until(`${element(post)}.textContent === 'Saved'`)
+
+  const toggle = async (open: boolean) => {
+    await page.evaluate("document.dispatchEvent(new Event('change-room'))")
+
+    await until(`${open ? '!!' : '!'}${element(post)}`)
+  }
+
+  await toggle(false)
+
+  const reopenedAfterDialog = async (turnOn: string, close: string) => {
+    await toggle(false)
+
+    await page.evaluate(`${element(turnOn)}.focus()`)
+
+    await page.evaluate("document.body.appendChild(document.createElement('dialog')).open = true")
+
+    await toggle(true)
+
+    await page.evaluate("document.querySelector('dialog[open]').remove()")
+
+    await toggle(false)
+
+    await page.evaluate(`${element(close)}.focus()`)
+
+    await toggle(true)
+
+    return page.evaluate(focused(close))
+  }
+
+  return { ...room, toggle, reopenedAfterDialog }
+}
+
 export const failedAction = (label: 'Edit' | 'Discard') =>
   `[...document.querySelectorAll('.room-sent button')].find(button => button.textContent === '${label}')`
 

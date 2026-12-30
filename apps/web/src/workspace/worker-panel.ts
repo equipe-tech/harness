@@ -209,6 +209,7 @@ export const openedRoom = (panel: WorkerPanel, { project, group }: RoomSummary):
   open: true,
   view: 'Room',
   room: { project, group },
+  focusedRow: null,
   maximized: false,
   composer: 'Room',
   claimsFocus: false,

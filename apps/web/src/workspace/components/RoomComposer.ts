@@ -1,4 +1,6 @@
 import { RoomPostId, roomLimits } from '@harness/contracts/room'
+import { Effect } from 'effect'
+import { Mount } from 'effect/ui'
 
 import { buttonClass } from '#components/Button'
 import { describedHint } from '#components/ControlHint'
@@ -65,7 +67,17 @@ const reachLine = (h: H, { count, reach }: ReturnType<typeof roomDraftCheck>) =>
           .children(`${count.toLocaleString('en-US')} of 2,000`),
     )
 
-export const roomComposer = (h: H, view: RoomView): RoomPart => {
+const ConsumedTurnOn = Mount.make('ConsumedTurnOn', {}, () =>
+  Effect.succeed(AppMessage.FocusedOverviewRow({ row: null })),
+)
+
+const composerContainer = (h: H, key: string, replaceTurnOn: boolean | undefined) => {
+  const compose = h.div.key(key).class('room-compose')
+
+  return replaceTurnOn ? compose.onMount(ConsumedTurnOn()) : compose
+}
+
+export const roomComposer = (h: H, view: RoomView, replaceTurnOn?: boolean): RoomPart => {
   const { key, state, members, queries } = view
   const { visible, readOnly, reconnecting, live } = roomAccess(queries)
 
@@ -85,26 +97,23 @@ export const roomComposer = (h: H, view: RoomView): RoomPart => {
   const reason = description(draft.outgoing, reconnecting)
   const disabled = !live || !check.valid || draft.outgoing !== null
 
-  const field = editor(h, view, draft, readOnly, drawer)
+  const field = editor(h, view, draft, readOnly, drawer, replaceTurnOn === true)
 
-  return h.div
-    .key(key)
-    .class('room-compose')
-    .children(
-      composerFrame(h, {
-        label: 'Room post',
-        live: true,
-        disabled: readOnly,
-        notice,
-        noticeAction: readOnly ? openSettings(h) : undefined,
-        drawer: undefined,
-        above: drawer && h.div.class('menu room-picker').children(composerDrawer(h, drawer)),
-        submit: () => AppMessage.SubmittedRoomPost({ key, post: freshId() }),
-        raised: [h.div.class('composer-row').children(field, sendButton(h, disabled, reason))],
-        context: undefined,
-      }),
-      reachLine(h, check),
-    )
+  return composerContainer(h, key, replaceTurnOn).children(
+    composerFrame(h, {
+      label: 'Room post',
+      live: true,
+      disabled: readOnly,
+      notice,
+      noticeAction: readOnly ? openSettings(h) : undefined,
+      drawer: undefined,
+      above: drawer && h.div.class('menu room-picker').children(composerDrawer(h, drawer)),
+      submit: () => AppMessage.SubmittedRoomPost({ key, post: freshId() }),
+      raised: [h.div.class('composer-row').children(field, sendButton(h, disabled, reason))],
+      context: undefined,
+    }),
+    reachLine(h, check),
+  )
 }
 
 const editor = (
@@ -113,8 +122,10 @@ const editor = (
   draft: RoomDraft,
   readOnly: boolean,
   drawer: ReturnType<typeof roomDrawer>,
+  replaceTurnOn: boolean,
 ) => {
   const base = draft.outgoing?.request.post ?? null
+  const focus = composerFocus(state.workerPanel, 'Room')
 
   return chipEditor(h, {
     label: 'Room post',
@@ -135,6 +146,6 @@ const editor = (
     historyScope: base ?? key,
     autofocusKey: key,
     openOnlyIfFree: true,
-    focus: composerFocus(state.workerPanel, 'Room'),
+    focus: { ...focus, claims: focus.claims || (focus.owns && replaceTurnOn && !readOnly) },
   }).attr('aria-describedby', h.id('room-recipients'))
 }

@@ -1,5 +1,7 @@
 import { groupLook } from '@harness/contracts/coordination'
+import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Mount } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -67,6 +69,17 @@ const roomMenu = (h: H, { queries, state, workspace, key }: RoomView, name: stri
   })
 }
 
+const turnOnRow = (key: string) => `room-turn-on:${key}`
+
+const LeftTurnOn = Mount.makeStream(
+  'LeftTurnOn',
+  { beforeCommit: true },
+  (button: HTMLButtonElement) =>
+    Stream.fromEventListener(button, 'blur').pipe(
+      Stream.as(AppMessage.FocusedOverviewRow({ row: null })),
+    ),
+)
+
 const offRoom = (h: H, view: RoomView, name: string) => {
   const { state, key, workspace, queries } = view
   const { change } = state.rooms
@@ -90,6 +103,8 @@ const offRoom = (h: H, view: RoomView, name: string) => {
           ...describedHint(offline ? 'Waiting for the connection' : undefined),
         })
         .disabled(offline)
+        .on('focus', AppMessage.FocusedOverviewRow({ row: turnOnRow(key) }))
+        .onMount(LeftTurnOn())
         .on('click', AppMessage.RequestedRoomOn({ key }))
         .children(pending ? 'Turning on…' : 'Turn on room'),
     current?.error && h.p.attr('role', 'alert').children(roomChangeFailureText(current.error)),
@@ -159,7 +174,7 @@ const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): Ro
 
   if (off) {
     return body.children(
-      title && h.header.class('room-header').children(title),
+      title && h.header.class('room-header').children(h.div.class('room-headline').children(title)),
       offRoom(h, view, name ?? 'Room'),
     )
   }
@@ -168,7 +183,7 @@ const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): Ro
     roomHeader(h, view, title, name),
     h.div.class('room-status').children(roomQuestions(h, view), roomMemberList(h, view)),
     roomLog(h, view),
-    roomComposer(h, view),
+    roomComposer(h, view, view.state.workerPanel.focusedRow === turnOnRow(view.key)),
   )
 }
 

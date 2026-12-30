@@ -14,6 +14,7 @@ import {
   post,
   question,
   reply,
+  savedRoom,
 } from './App.room-page.fixture.ts'
 
 test('returns focus from the room heading to the group that opened it', async () => {
@@ -404,48 +405,43 @@ test('the done toggle precedes failed and idle members and keeps a focused membe
   await until(`!${element(last)} && ${focused(toggle)}`)
 })
 
-test('a reopened room only replaces focus on its turn-on button', async () => {
-  const { page, click, until } = await mounted(1440)
+test.each([false, true])(
+  'a reopened room only replaces focus on its turn-on button (touch %s)',
+  async (enabled) => {
+    const { page, click, until, toggle, reopenedAfterDialog } = await savedRoom()
 
-  const close = '[aria-label="Close the room panel"]'
-  const toggle = async () => page.evaluate("document.dispatchEvent(new Event('change-room'))")
+    const close = '[aria-label="Close the room panel"]'
+    const turnOn = '.room-message button'
 
-  await click(opener)
+    await page.cdp('Emulation.setTouchEmulationEnabled', { enabled })
 
-  await until(focused(heading))
+    try {
+      await page.evaluate(`${element(turnOn)}.focus()`)
 
-  await page.evaluate(`${element(post)}.focus()`)
+      await click(turnOn)
 
-  await page.cdp('Input.insertText', { text: 'Saved' })
+      await until(focused(post))
 
-  await until(`${element(post)}.textContent === 'Saved'`)
+      await page.cdp('Input.insertText', { text: '!' })
 
-  await toggle()
+      expect(await page.evaluate(`${element(post)}.textContent`)).toBe('Saved!')
 
-  await until(`!${element(post)}`)
+      await toggle(false)
 
-  await page.evaluate(`${element(close)}.focus()`)
+      await page.evaluate(`${element(turnOn)}.focus()`)
 
-  await toggle()
+      await page.evaluate(`${element(close)}.focus()`)
 
-  await until(`!!${element(post)}`)
+      await toggle(true)
 
-  const kept = await page.evaluate(focused(close))
+      expect(await page.evaluate(focused(close))).toBe(true)
 
-  await toggle()
-
-  await until(`!${element(post)}`)
-
-  await page.evaluate(`${element('.room-message button')}.focus()`)
-
-  await click('.room-message button')
-
-  await until(focused(post))
-
-  await page.cdp('Input.insertText', { text: '!' })
-
-  expect([kept, await page.evaluate(`${element(post)}.textContent`)]).toEqual([true, 'Saved!'])
-})
+      expect(await reopenedAfterDialog(turnOn, close)).toBe(true)
+    } finally {
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+    }
+  },
+)
 
 test('typing after a free click follows the last surface in both directions', async () => {
   const { page, click, until } = await mounted(1440)
