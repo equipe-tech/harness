@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomError, RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer, Stream, SubscriptionRef } from 'effect'
@@ -112,6 +112,7 @@ Effect.gen(function* () {
   const page = openPage({ room: roomId, posts, total, hasOlder: false })
   const room = yield* SubscriptionRef.make<WatchedRoom>(page)
   const reply = yield* Deferred.make<void>()
+  const older = yield* Deferred.make<void>()
   let current = page
   let refusal = options['refusal']
 
@@ -158,7 +159,22 @@ Effect.gen(function* () {
         MarkThreadRead: () => Effect.void,
         GetThreadSession: () => Effect.succeed(waiting),
         PostToRoom: unavailable,
-        ReadRoomPosts: () => Effect.succeed(current),
+        ReadRoomPosts: ({ before, limit }) => {
+          if (before === undefined) {
+            return Effect.succeed(current)
+          }
+
+          options['before'] = String(before)
+
+          const start = Math.max(0, before - 1 - limit)
+
+          return Effect.as(Deferred.await(older), {
+            room: current.room,
+            total: current.total,
+            hasOlder: start > 0,
+            posts: Array.from({ length: before - 1 - start }, (_, index) => postAt(start + index)),
+          })
+        },
         EditThreadGroup: ({ project, deletesRooms }) =>
           confirm(deletesRooms?.[0].sequence).pipe(Effect.as({ project, groups: [] })),
         ChangeRoom: ({ action }) =>
@@ -224,6 +240,35 @@ Effect.gen(function* () {
 
   document.addEventListener('reconnecting', () =>
     Effect.runSync(SubscriptionRef.set(room, { ...page, reconnecting: true })),
+  )
+
+  const refresh = (first: number, total: number, replace = false) => {
+    const posts = Array.from({ length: total - first + 1 }, (_, index) => {
+      const post = postAt(first - 1 + index)
+
+      return replace
+        ? { ...post, text: 'Fresh ' + post.sequence, id: RoomPostId.make('new-' + post.id) }
+        : post
+    })
+
+    current = openPage({
+      room: replace ? RoomId.make('replacement') : roomId,
+      posts,
+      total,
+      hasOlder: first > 1,
+    })
+
+    Effect.runSync(SubscriptionRef.set(room, { ...current, generation: 1 }))
+  }
+
+  document.addEventListener('drop-prefix', () => refresh(21, 110))
+
+  document.addEventListener('gap', () => refresh(151, 200))
+
+  document.addEventListener('replace', () => refresh(1, 100, true))
+
+  document.addEventListener('load-history', () =>
+    Effect.runSync(Deferred.succeed(older, undefined)),
   )
 
   return yield* Effect.never

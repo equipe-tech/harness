@@ -8,6 +8,7 @@ import type { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { post as numbered } from '../../room-post.fixture.ts'
 import { RoomLog } from './RoomLog.ts'
 import { RoomLogWindow } from './RoomLogWindow.ts'
 
@@ -130,6 +131,44 @@ test('an arrival groups only the visible posts and rechecks their offscreen pred
     .toHaveCount(1)
     .expect(Locator.className('room-by'))
     .toHaveCount(1)
+})
+
+const rows = (start: number) => Array.from({ length: 50 }, (_, i) => numbered(start + i))
+
+const item = (position: string) => Locator.attr('aria-posinset', position)
+
+test('the first render opens at the outgoing post, but a gap while reading starts at the first remaining post', () => {
+  const message = { text: 'Waiting', mentions: [] }
+
+  HtmlScene.start(RoomLog, {
+    ...props,
+    total: 50,
+    posts: rows(1),
+    outgoing: {
+      message,
+      request: {
+        room: RoomId.make('room'),
+        project: '/work',
+        group: 'team',
+        post: post.id,
+        ...message,
+      },
+      status: 'Sending',
+      since: 50,
+      unconfirmed: false,
+      reason: null,
+    },
+  })
+    .expect(item('51'))
+    .toExist()
+    .expect(item('1'))
+    .toBeAbsent()
+    .mounted(RoomLogWindow, { visible: ['20', '21'], atEnd: false, first: 19 })
+    .props((previous) => ({ ...previous, total: 150, posts: rows(101), hasOlder: true }))
+    .expect(item('101'))
+    .toExist()
+    .expect(item('151'))
+    .toBeAbsent()
 })
 
 test('reports each delivery independently and offers one resend only after all recipients settle', () => {

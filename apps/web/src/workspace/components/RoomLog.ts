@@ -126,12 +126,20 @@ const positions = Function.memoize(
   (keys: ReadonlyArray<string>) => new Map(keys.map((key, index) => [key, index])),
 )
 
-const shownIndices = (keys: ReadonlyArray<string>, visible: ReadonlyArray<string>) => {
+const shownIndices = (
+  keys: ReadonlyArray<string>,
+  { visible, atEnd }: typeof RoomLogModel.Type,
+) => {
   const indices = visible.flatMap((key) => positions(keys).get(key) ?? [])
 
-  return indices.length > 0
-    ? indices
-    : keys.slice(-14).map((_, slot, page) => keys.length - page.length + slot)
+  if (indices.length > 0) {
+    return indices
+  }
+
+  const count = Math.min(14, keys.length)
+  const start = atEnd ? keys.length - count : 0
+
+  return Array.from({ length: count }, (_, slot) => start + slot)
 }
 
 const shownRow = (posts: Props['posts'], index: number) => {
@@ -159,7 +167,7 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
   const hint = postingHint(props)
   const resendHint = hint ?? (resending ? 'Sending the last post' : undefined)
   const keys = outgoing ? keysWithOutgoing(posts)(outgoing) : postKeys(posts)
-  const indices = shownIndices(keys, model.visible)
+  const indices = shownIndices(keys, model)
   const setSize = String(total + (outgoing ? 1 : 0))
 
   const item = (index: number) => {
