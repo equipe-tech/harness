@@ -221,7 +221,7 @@ test.each([
 ])(
   '%s keeps the room confirmation focused and lets Enter retry only after refusal',
   async (failure, next) => {
-    const { page, until } = await confirming(failure)
+    const { page, until, opacity } = await confirming(failure)
 
     const dialog = '[role="alertdialog"]'
     const confirm = `${dialog} [aria-busy]`
@@ -241,6 +241,8 @@ test.each([
     await until(`${element(confirm)}?.ariaBusy === 'true'`)
 
     expect(await page.evaluate(`${focused(confirm)} && !window.blurred`)).toBe(true)
+
+    expect(await opacity(confirm)).toBe(await opacity(`${dialog} .button:disabled`))
 
     await page.press('Enter')
 

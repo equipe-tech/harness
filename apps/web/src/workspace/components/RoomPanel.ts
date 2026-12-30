@@ -82,7 +82,7 @@ const offRoom = (h: H, view: RoomView, name: string) => {
     !workspace.preview &&
       h.button
         .ref(TurnOnRoom)
-        .class(buttonClass({}))
+        .class(buttonClass({}), 'room-action')
         .attrs({
           type: 'button',
           'aria-busy': `${pending}`,

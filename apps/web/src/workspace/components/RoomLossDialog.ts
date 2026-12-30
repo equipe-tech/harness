@@ -85,7 +85,7 @@ const content = (h: H, dialog: DialogParts, loss: RoomLoss, sequence: number) =>
       h.div.class('dialog-actions').children(
         dialog.initialFocus(dialog.close(cancel)).disabled(sending).children('Cancel'),
         h.button
-          .class(buttonClass({ variant: 'destructive' }))
+          .class(buttonClass({ variant: 'destructive' }), 'room-action')
           .attrs({ type: 'button', 'aria-busy': `${sending}`, 'aria-disabled': `${disabled}` })
           .on('click', () => (disabled ? undefined : AppMessage.ConfirmedRoomLoss({ sequence })))
           .children(action),

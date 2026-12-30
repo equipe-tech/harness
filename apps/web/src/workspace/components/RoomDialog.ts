@@ -66,7 +66,7 @@ export const roomDialog = (h: H, view: RoomView) => {
               .disabled(sending)
               .children('Cancel'),
             h.button
-              .class(buttonClass({ variant: 'destructive' }))
+              .class(buttonClass({ variant: 'destructive' }), 'room-action')
               .attrs({
                 type: 'button',
                 'aria-busy': `${sending}`,

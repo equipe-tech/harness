@@ -119,5 +119,8 @@ export const confirming = async (refusal = '') => {
 
   await until(`document.activeElement.textContent === 'Cancel'`)
 
-  return { page, until }
+  const opacity = (selector: string) =>
+    page.evaluate<string>(`getComputedStyle(${element(selector)}).opacity`)
+
+  return { page, until, opacity }
 }
