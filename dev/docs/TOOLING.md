@@ -84,6 +84,25 @@ To reproduce an order-dependent failure, rerun with the printed `--seed=<n>`.
 [`oxlint.config.ts`](../../oxlint.config.ts) owns lint rules and numeric limits. Never raise a limit for new code.
 No automated check covers Markdown links, anchors, or factual accuracy. The formatter ignores Markdown.
 
+## Run a server without a model
+
+On macOS, run `bun dev/scripts/qa-server.ts` and open the pairing link it prints.
+The server uses a temporary project, database and home. The group starts with four active members.
+Use `--members 8` to change that count. Press `r` and Enter to restart with the same data and port.
+Ctrl+C stops the server and removes its files. Do not use your regular CLI to access this server.
+
+The Claude stub echoes ordinary messages. To run real tools in the sandbox, send a message like this:
+
+```text
+script
+exec {"code":"text(await tools.exec_command({ cmd: 'git status --short' }))"}
+say Done.
+```
+
+Put one tool name and its JSON arguments on each line. Omit `say` to see the results instead.
+Run notes appear in the reply. The sandbox blocks real accounts, access to the rest of your home
+and outbound connections except to the QA port and its private sockets.
+
 ## Agent evals
 
 `bun dev/evals/run.ts` measures how agents behave with the prompts, tools and skills of this repository. Each case recreates a failure that happened repeatedly in real threads. The [visual cases](../evals/cases/visuals.ts) are the exception: they check when an agent draws a figure or a preview, and when it stays with text. It runs the real agent loop, the real tools and the `claude` CLI with your subscription login, so every trial spends quota. It needs `jq` and `zsh`.

@@ -198,12 +198,13 @@ const serve = Effect.fnUntraced(function* (
   mode: LaunchMode,
   key: Uint8Array,
   quitting: () => boolean,
+  makeProviders: typeof makeRunProviders,
 ) {
   const fs = yield* FileSystem.FileSystem
   const port = yield* serverPort
   const socket = yield* privateSocket
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
-  const { providers, naming: namingProviders } = yield* makeRunProviders(homedir())
+  const { providers, naming: namingProviders } = yield* makeProviders(homedir())
   const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
   const { usage, invalidate } = yield* makeUsageSync(database, provider)
@@ -391,6 +392,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
   mode: LaunchMode = 'Foreground',
   reportUpdate: (updating: boolean) => Effect.Effect<void> = () => Effect.void,
   quitting: () => boolean = () => false,
+  makeProviders = makeRunProviders,
 ) {
   const fs = yield* FileSystem.FileSystem
   const database = yield* localDatabase
@@ -409,7 +411,7 @@ export const withLocalServer = Effect.fnUntraced(function* <A, R>(
 
           const workers = yield* Layer.build(residentDatabaseWorkers(database))
 
-          const server = yield* serve(database, trace, mode, key, quitting).pipe(
+          const server = yield* serve(database, trace, mode, key, quitting, makeProviders).pipe(
             Effect.provideContext(workers),
             Effect.provideService(ReportSchemaUpdate, reportUpdate),
             Effect.withTracer(trace.tracer),

@@ -1,0 +1,128 @@
+import { getOrUndefined, isSome } from 'effect/Option'
+import type { Json } from 'effect/Schema'
+
+const Schema = await import('effect/Schema')
+
+const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
+
+export const parseToolResult = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal('tool_result'),
+    tool_use_id: Schema.String,
+    content: Schema.Union([Schema.String, Schema.Array(Schema.Json)]),
+  }),
+)
+
+export type StubFrame = {
+  readonly type: 'user' | 'assistant'
+  readonly content: ReadonlyArray<Json>
+}
+
+const toolUse = Schema.is(Schema.Struct({ type: Schema.Literal('tool_use') }))
+
+const args = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+)
+
+const texts = (blocks: ReadonlyArray<Json>) =>
+  blocks.flatMap((block) => {
+    const text = getOrUndefined(parseUser(block))?.text
+
+    return text === undefined ? [] : [text]
+  })
+
+const isNote = (text: string) => text.startsWith('RUN NOTE:')
+
+const isPrompt = (text: string) => !isNote(text) && !text.startsWith('<system-reminder>')
+
+const toolResultText = (content: string | ReadonlyArray<Json>) =>
+  typeof content === 'string' ? content : texts(content).join('')
+
+export const frameText = (blocks: ReadonlyArray<Json>) => {
+  const parts = blocks.flatMap((block) => {
+    const result = getOrUndefined(parseToolResult(block))
+
+    return result ? [toolResultText(result.content)] : texts([block])
+  })
+
+  return parts.length ? parts.join('\n') : undefined
+}
+
+const scriptStart = (frame: StubFrame) => {
+  if (frame.type !== 'user') {
+    return false
+  }
+
+  return texts(frame.content).some(isPrompt)
+}
+
+const command = (line: string, notes: ReadonlyArray<string>) => {
+  const separator = line.indexOf(' ')
+  const name = line.slice(0, separator)
+  const argument = line.slice(separator + 1)
+
+  if (name === 'say') {
+    return { text: [argument, ...notes].join('\n') }
+  }
+
+  const input = getOrUndefined(args(argument))
+
+  if (!input || separator < 1) {
+    return { text: ['Invalid script line: ' + line, ...notes].join('\n') }
+  }
+
+  return { name, input }
+}
+
+const finalReply = (user: ReadonlyArray<Json>, notes: ReadonlyArray<string>) => {
+  const results = user.flatMap((block) => {
+    const tool = getOrUndefined(parseToolResult(block))
+
+    return tool ? [toolResultText(tool.content)] : []
+  })
+
+  return { text: [...results, ...notes].join('\n') || '[]' }
+}
+
+const readScript = (history: ReadonlyArray<StubFrame>) => {
+  const start = history.findLastIndex(scriptStart)
+  const first = history[start]
+  const current = history.at(-1)
+
+  if (
+    !first ||
+    (first !== current && !current?.content.some((block) => isSome(parseToolResult(block))))
+  ) {
+    return undefined
+  }
+
+  const prompt = texts(first.content).findLast(isPrompt)
+
+  const [header, ...lines] = prompt?.split(/\r?\n/u) ?? []
+
+  return header === 'script' ? { lines, turn: history.slice(start) } : undefined
+}
+
+export const scriptStep = (history: ReadonlyArray<StubFrame>) => {
+  const script = readScript(history)
+
+  if (!script) {
+    return undefined
+  }
+
+  const { turn, lines } = script
+
+  if (turn.some((frame) => frame.type === 'assistant' && !frame.content.some(toolUse))) {
+    return undefined
+  }
+
+  const calls = turn.flatMap((frame) =>
+    frame.type === 'assistant' ? frame.content.filter(toolUse) : [],
+  )
+
+  const user = turn.flatMap((frame) => (frame.type === 'user' ? frame.content : []))
+  const notes = texts(user).filter(isNote)
+  const line = lines[calls.length]
+
+  return line ? command(line, notes) : finalReply(user, notes)
+}

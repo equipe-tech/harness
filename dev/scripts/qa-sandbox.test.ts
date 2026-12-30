@@ -1,0 +1,214 @@
+import { beforeAll, describe, expect, test } from 'bun:test'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const sandbox = join(import.meta.dirname, 'qa-server.sb')
+const server = resolve(import.meta.dirname, '../../apps/server/src/local-server.ts')
+const bun = realpathSync(process.execPath)
+
+const listen = () =>
+  Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => undefined } })
+
+const probe = async (root: string, allowed: number, denied: number, other: number) => {
+  const home = join(root, 'stand-in')
+  const checkout = join(home, '.harness/worktrees/checkout')
+  const folder = join(root, 'temporary')
+  const canary = join(root, 'canary')
+  const outside = join(root, 'bin/gh')
+  const marker = join(checkout, 'marker')
+
+  const env = {
+    HOME: folder,
+    TMPDIR: folder,
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    LANG: 'en_US.UTF-8',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_SSH_COMMAND: '/usr/bin/false',
+  }
+
+  const run = (...args: Array<string>) => {
+    const result = Bun.spawnSync(
+      [
+        '/usr/bin/sandbox-exec',
+        '-f',
+        sandbox,
+        '-D',
+        `HOME_FOLDER=${home}`,
+        '-D',
+        `CHECKOUT=${checkout}`,
+        '-D',
+        `FOLDER=${folder}`,
+        '-D',
+        `BUN=${bun}`,
+        '-D',
+        `CANARY=${canary}`,
+        '-D',
+        `QA_PORT=${allowed}`,
+        '-D',
+        `DENIED_PORT=${denied}`,
+        ...args,
+      ],
+      { cwd: folder, env, timeout: 5000 },
+    )
+
+    return (
+      result.signalCode ??
+      (result.success
+        ? result.stdout.toString().trim() || 'success'
+        : result.stderr.toString().trim())
+    )
+  }
+
+  const evaluate = (code: string) => run(bun, '--no-env-file', '-e', code)
+
+  const files = {
+    canary: join(canary, 'marker'),
+    harness: join(home, '.harness/marker'),
+    sibling: join(home, '.harness/worktrees/checkout-next/marker'),
+    claude: join(home, '.claude/marker'),
+    config: join(home, '.claude.json'),
+    codex: join(home, '.codex/marker'),
+    gh: join(home, '.config/gh/marker'),
+    keychain: join(home, 'Library/Keychains/marker'),
+  }
+
+  mkdirSync(folder)
+
+  for (const file of [...Object.values(files), marker, outside, join(home, 'other')]) {
+    mkdirSync(dirname(file), { recursive: true })
+
+    writeFileSync(file, 'readable')
+  }
+
+  writeFileSync(outside, '#!/bin/sh\necho ran\n')
+
+  chmodSync(outside, 0o755)
+
+  const killed = Object.entries(files).map(([name, path]) => [name, run('/bin/cat', path)])
+
+  if (killed.some(([, signal]) => signal !== 'SIGKILL')) {
+    throw new Error(JSON.stringify(killed))
+  }
+
+  const service = crypto.randomUUID()
+  const child = Bun.spawn(['/bin/cat'], { stdin: 'pipe', stdout: 'ignore', env, cwd: folder })
+  let signal
+
+  try {
+    signal = run('/bin/kill', '-TERM', String(child.pid))
+  } finally {
+    await child.stdin.end()
+
+    await child.exited
+  }
+
+  return {
+    killed: Object.fromEntries(killed),
+    security: run('/usr/bin/security', 'find-generic-password', '-s', service),
+    secrets: evaluate(
+      'await Bun.secrets.get({ service: crypto.randomUUID(), name: crypto.randomUUID() })',
+    ),
+    other: run('/bin/cat', join(home, 'other')),
+    write: run('/usr/bin/touch', join(checkout, 'write')),
+    executable: run(outside),
+    launchctl: run('/bin/launchctl', 'help'),
+    open: run('/usr/bin/open'),
+    osascript: run('/usr/bin/osascript', '-e', '1'),
+    signal,
+    child: child.exitCode,
+    inside: evaluate(`const child = Bun.spawn(['/bin/cat'], { stdin: 'pipe' })
+      child.kill('SIGTERM')
+      await child.stdin.end()
+      await child.exited
+      console.log(child.signalCode)`),
+    external: run('/usr/bin/nc', '-vz', '-G', '2', '192.0.2.1', '80'),
+    checkout: run('/bin/cat', marker),
+    load: evaluate(`console.log(typeof (await import(${JSON.stringify(server)})).withLocalServer)`),
+    database: evaluate(`import { Database } from 'bun:sqlite'
+      const db = new Database('qa.sqlite')
+      db.run('CREATE TABLE probe (v TEXT)')
+      db.run("INSERT INTO probe VALUES ('sqlite')")
+      console.log(db.query("SELECT v FROM probe").get().v)`),
+    loopback: run('/usr/bin/nc', '-vz', '-G', '2', '127.0.0.1', String(allowed)),
+    forbidden: run('/usr/bin/nc', '-vz', '-G', '2', '127.0.0.1', String(denied)),
+    unlisted: run('/usr/bin/nc', '-vz', '-G', '2', '127.0.0.1', String(other)),
+    git: run(
+      '/bin/sh',
+      '-ec',
+      'git init -q && git -c user.name=QA -c user.email=qa@example.com commit --allow-empty -qm QA && git log -1 --format=%s',
+    ),
+    ps: run('/bin/ps', '-p', String(process.pid), '-o', 'pid='),
+  }
+}
+
+describe.skipIf(process.platform !== 'darwin')('V193: QA sandbox', () => {
+  let result: Awaited<ReturnType<typeof probe>>
+
+  beforeAll(async () => {
+    const root = realpathSync(mkdtempSync('/tmp/qa-probe-'))
+    const allowed = listen()
+    const denied = listen()
+    const other = listen()
+
+    try {
+      result = await probe(root, allowed.port, denied.port, other.port)
+    } finally {
+      allowed.stop(true)
+
+      denied.stop(true)
+
+      other.stop(true)
+
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('kills reads of the canary, accounts, keychains and the checkout sibling, security and Bun.secrets.get', () => {
+    expect(result.killed).toEqual({
+      canary: 'SIGKILL',
+      harness: 'SIGKILL',
+      sibling: 'SIGKILL',
+      claude: 'SIGKILL',
+      config: 'SIGKILL',
+      codex: 'SIGKILL',
+      gh: 'SIGKILL',
+      keychain: 'SIGKILL',
+    })
+
+    expect(result.security).toBe('SIGKILL')
+    expect(result.secrets).toBe('SIGKILL')
+  })
+
+  test('denies other home files, checkout writes, external gh and 192.0.2.1', () => {
+    expect(result.other).toContain('Operation not permitted')
+    expect(result.write).toContain('Operation not permitted')
+    expect(result.executable).toContain('Operation not permitted')
+    expect(result.external).toContain('Operation not permitted')
+  })
+
+  test('allows only the QA listener, not another local port', () => {
+    expect(result.loopback).toBe('success')
+    expect(result.forbidden).toContain('Operation not permitted')
+    expect(result.unlisted).toContain('Operation not permitted')
+  })
+
+  test('denies launchctl, open and osascript', () => {
+    expect(result.launchctl).toContain('Operation not permitted')
+    expect(result.open).toContain('Operation not permitted')
+    expect(result.osascript).toContain('Operation not permitted')
+  })
+
+  test('restricts signals to children inside the same sandbox', () => {
+    expect(result.signal).toContain('Operation not permitted')
+    expect(result.child).toBe(0)
+    expect(result.inside).toBe('SIGTERM')
+  })
+
+  test('allows the nested checkout, local-server import, SQLite, git commit and ps', () => {
+    expect(result.checkout).toBe('readable')
+    expect(result.load).toBe('function')
+    expect(result.database).toBe('sqlite')
+    expect(result.git).toBe('QA')
+    expect(result.ps).toBe(String(process.pid))
+  })
+})

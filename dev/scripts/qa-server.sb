@@ -1,0 +1,36 @@
+(version 1)
+(allow default)
+(define (home path) (string-append (param "HOME_FOLDER") path))
+(deny file-read* file-write* (subpath (param "HOME_FOLDER")))
+(deny file-read* file-write*
+  (require-all
+    (require-any
+      (subpath (home "/.harness"))
+      (subpath (home "/.claude"))
+      (prefix (home "/.claude.json"))
+      (subpath (home "/.codex"))
+      (subpath (home "/.config"))
+      (subpath (home "/Library/Keychains"))
+      (subpath (param "CANARY")))
+    (require-not (path-ancestors (param "CHECKOUT"))))
+  (with send-signal SIGKILL))
+(allow file-read-metadata (path-ancestors (param "CHECKOUT")) (path-ancestors (param "BUN")))
+(allow file-read* (subpath (param "CHECKOUT")) (literal (param "BUN")))
+(deny file-write* (subpath (param "CHECKOUT")))
+(deny process-exec*)
+(allow process-exec*
+  (subpath "/bin") (subpath "/usr/bin") (subpath "/usr/sbin") (subpath "/sbin") (subpath "/usr/libexec")
+  (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
+  (subpath (param "FOLDER")) (literal (param "BUN")))
+(allow process-exec* (literal "/bin/ps") (with no-sandbox))
+(deny process-exec* (literal "/bin/launchctl") (literal "/usr/bin/open") (literal "/usr/bin/osascript"))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-lookup
+  (global-name-regex #"^com\.apple\.(SecurityServer|securityd.*|secd.*|security\..*)$")
+  (with send-signal SIGKILL))
+(deny network-outbound)
+(allow network-outbound
+  (remote ip (string-append "localhost:" (param "QA_PORT")))
+  (subpath (param "FOLDER")))
+(deny network-outbound (remote ip (string-append "localhost:" (param "DENIED_PORT"))))

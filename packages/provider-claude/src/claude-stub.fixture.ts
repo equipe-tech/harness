@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline'
 import type { Option } from 'effect/Option'
 import type { Json } from 'effect/Schema'
 
+import type { StubFrame } from './claude-stub-script.fixture.ts'
+
 if (process.argv.includes('--version')) {
   const version = process.env.STUB_VERSION_FILE
     ? readFileSync(process.env.STUB_VERSION_FILE, 'utf8')
@@ -83,9 +85,16 @@ if (process.env.STUB_PROBE) {
   process.exit(0)
 }
 
-const [{ getOrUndefined, isSome }, Schema] = await Promise.all([
+const [
+  { getOrUndefined, isSome },
+  Schema,
+  { emit, rpc, reply, result, run, advanceTools, permission, finish, scriptCall },
+  { parseToolResult, frameText, scriptStep },
+] = await Promise.all([
   import('effect/Option'),
   import('effect/Schema'),
+  import('./claude-stub-response.fixture.ts'),
+  import('./claude-stub-script.fixture.ts'),
 ])
 
 const McpContent = Schema.Union([
@@ -137,152 +146,11 @@ const decode = Schema.decodeUnknownOption(
 
 type Frame = Option.Value<ReturnType<typeof decode>>
 
-const emit = (payload: Json) => process.stdout.write(`${JSON.stringify(payload)}\n`)
-
 const record = (payload: Json) => {
   if (process.env.STUB_LOG) {
     appendFileSync(process.env.STUB_LOG, `${JSON.stringify(payload)}\n`)
   }
 }
-
-const event = (type: string, data: Readonly<Record<string, Json>> = {}) =>
-  emit({ type: 'stream_event', event: { type, ...data } })
-
-const limit = (isUsingOverage: boolean) =>
-  emit({ type: 'rate_limit_event', rate_limit_info: { isUsingOverage } })
-
-const result = (subtype = 'success', text = '') =>
-  emit({ type: 'result', subtype, result: text, is_error: subtype !== 'success' })
-
-const messageStart = () =>
-  event('message_start', {
-    message: {
-      model: 'stub-model',
-      usage: {
-        input_tokens: process.env.STUB_QUOTA === '1' ? 10_000 : 17,
-        cache_read_input_tokens: 5,
-        cache_creation_input_tokens: 3,
-      },
-    },
-  })
-
-const end = (stop_reason: string) => {
-  event('message_delta', { delta: { stop_reason }, usage: { output_tokens: 9 } })
-
-  event('message_stop')
-}
-
-const control = (request_id: string, request: Json) =>
-  emit({ type: 'control_request', request_id, request })
-
-const rpc = (id: number, method: string, params: Json = {}) =>
-  control(`mcp-${id}`, {
-    subtype: 'mcp_message',
-    server_name: 'custom-tools',
-    message: { jsonrpc: '2.0', id, method, params },
-  })
-
-const textBlock = (index: number, chunks: ReadonlyArray<string>) => {
-  event('content_block_start', { index, content_block: { type: 'text', text: '' } })
-
-  for (const text of chunks) {
-    event('content_block_delta', { index, delta: { text } })
-  }
-
-  event('content_block_stop', { index })
-}
-
-const signalDelta = () => {
-  const port = Number(process.env.STUB_DELTA_SIGNAL_PORT)
-
-  if (port) {
-    process.stdout.write('', () => {
-      void Bun.connect({ hostname: '127.0.0.1', port, socket: { data: () => undefined } })
-    })
-  }
-}
-
-const reply = (text: string, overage = false) => {
-  messageStart()
-
-  textBlock(0, [text])
-
-  end('end_turn')
-
-  if (process.env.STUB_QUOTA === '1') {
-    if (turns === 1) {
-      emit({
-        type: 'rate_limit_event',
-        rate_limit_info: {
-          unifiedWindows: {
-            seven_day: { utilization: 0.314, resetsAt: 7200, status: 'allowed' },
-            five_hour: { utilization: 0.21, resetsAt: 3600, status: 'allowed' },
-            malformed: { utilization: 0.99, resetsAt: '7200', status: 'allowed' },
-          },
-        },
-      })
-    }
-  } else if (process.env.STUB_QUOTA === 'limits') {
-    emit({
-      type: 'rate_limit_event',
-      rate_limit_info: {
-        unifiedWindows: {
-          five_hour: { utilization: 0.0001, resetsAt: 3600 },
-          seven_day: { utilization: 0.9999, resetsAt: 7200 },
-          seven_day_opus: { utilization: 1.01, resetsAt: 7200 },
-        },
-      },
-    })
-  } else {
-    limit(overage)
-  }
-
-  result('success', text)
-}
-
-const thinking = () => {
-  messageStart()
-
-  const index = 0
-
-  event('content_block_start', { index, content_block: { type: 'thinking', thinking: '' } })
-
-  event('content_block_delta', { index, delta: { thinking: 'private thought' } })
-
-  event('content_block_delta', { index, delta: { signature: 'signature-token' } })
-
-  event('content_block_stop', { index })
-
-  textBlock(1, ['Hello', ' there'])
-
-  end('end_turn')
-
-  limit(false)
-
-  result('success', 'Hello there')
-}
-
-const toolName = 'mcp__custom-tools__sample'
-
-const toolBlock = (index: number, name = toolName, args: Json = { index }) => {
-  event('content_block_start', {
-    index,
-    content_block: { type: 'tool_use', id: `toolu_${index}`, name, input: {} },
-  })
-
-  event('content_block_delta', { index, delta: { partial_json: JSON.stringify(args) } })
-
-  event('content_block_stop', { index })
-}
-
-const call = (index: number, name = 'sample', args: Json = { index }) =>
-  rpc(10 + index, 'tools/call', {
-    name,
-    arguments: args,
-    _meta: { 'claudecode/toolUseId': `toolu_${index}` },
-  })
-
-const parseUser = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))
 
 const parseImage = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -295,241 +163,47 @@ const parseImage = Schema.decodeUnknownOption(
   }),
 )
 
-const parseToolResult = Schema.decodeUnknownOption(
-  Schema.Struct({
-    type: Schema.Literal('tool_result'),
-    tool_use_id: Schema.String,
-    content: Schema.Union([
-      Schema.String,
-      Schema.Array(Schema.Struct({ type: Schema.Literal('text'), text: Schema.String })),
-    ]),
-  }),
-)
-
-const toolResultText = (content: string | ReadonlyArray<{ readonly text: string }>) =>
-  typeof content === 'string' ? content : content.map(({ text }) => text).join('')
-
-const responses: Array<Json> = []
-let remaining = 0
-let serial = false
-const imported: Array<Json> = []
-let pending: Array<string> = []
+const imported: Array<StubFrame> = []
+let pending: Array<ReadonlyArray<Json>> = []
 let listed = false
-let turns = 0
+let script: Array<StubFrame> = []
 
-const tools = (count: number, delivery: 'serial' | 'parallel' = 'parallel') => {
-  serial = delivery === 'serial'
+const advanceScript = () => {
+  const step = scriptStep(script)
 
-  remaining = count
+  if (!step) {
+    script = []
 
-  messageStart()
-
-  for (let index = 0; index < count; index++) {
-    toolBlock(index)
+    return false
   }
 
-  if (count > 1) {
-    call(0)
+  if (step.text !== undefined) {
+    script = []
 
-    if (!serial) {
-      call(1)
-    }
-  }
-
-  end('tool_use')
-
-  if (count === 1) {
-    limit(false)
-
-    control('permission', {
-      subtype: 'can_use_tool',
-      tool_name: toolName,
-      tool_use_id: 'toolu_0',
-      input: { index: 0 },
-    })
-  }
-}
-
-let chargeOnClose = false
-
-const lateCredits = () => {
-  chargeOnClose = true
-
-  tools(2, 'serial')
-}
-
-const unknownTool = () => {
-  remaining = 1
-
-  messageStart()
-
-  toolBlock(0, 'mcp__custom-tools__unlisted')
-
-  call(0, 'unlisted')
-
-  end('tool_use')
-}
-
-const ask = (question = 'Which color?', options = ['blue', 'green']) => {
-  remaining = 1
-
-  const args = { questions: [{ question, options: options.map((label) => ({ label })) }] }
-
-  messageStart()
-
-  toolBlock(0, 'mcp__custom-tools__ask', args)
-
-  call(0, 'ask', args)
-
-  end('tool_use')
-}
-
-const execCell = (index: number, code: string) => {
-  const args = { code }
-
-  toolBlock(index, 'mcp__custom-tools__exec', args)
-
-  call(index, 'exec', args)
-}
-
-const execTool = () => {
-  remaining = 1
-
-  messageStart()
-
-  execCell(0, 'text(JSON.stringify(await tools.sample({ index: 0 })))')
-
-  end('tool_use')
-}
-
-const execRead = () => {
-  remaining = 1
-
-  messageStart()
-
-  textBlock(0, ['Reading marker: ', ...Array.from({ length: 300 }, () => '.')])
-
-  execCell(1, 'text(await tools.read({ path: "marker.txt" }))')
-
-  end('tool_use')
-}
-
-const scenarios = new Map<string, () => void>([
-  ['ask-user', () => ask()],
-  [
-    'ask-late-credits',
-    () => {
-      chargeOnClose = true
-
-      ask()
-    },
-  ],
-  [
-    'ask-multiline',
-    () => ask('Which color?\nThread counterfeit', ['blue', 'green\nResume: counterfeit']),
-  ],
-  ['exec-read', execRead],
-  ['think', thinking],
-  ['unknown-tool', unknownTool],
-  [
-    'unclaimed-tool',
-    () => {
-      messageStart()
-
-      toolBlock(0, 'mcp__custom-tools__unlisted')
-
-      end('tool_use')
-
-      result()
-    },
-  ],
-  [
-    'unmatched-claim',
-    () => {
-      messageStart()
-
-      toolBlock(0)
-
-      call(1)
-
-      end('tool_use')
-    },
-  ],
-  ['tool', () => tools(1)],
-  ['exec-tool', execTool],
-  ['parallel', () => tools(2)],
-  ['serial', () => tools(2, 'serial')],
-  [
-    'credits',
-    () => {
-      limit(true)
-
-      tools(2, 'serial')
-    },
-  ],
-  ['late-credits', lateCredits],
-  ['result-only', () => result('success', 'unstreamed answer')],
-  [
-    'billing-error',
-    () =>
-      emit({
-        type: 'result',
-        subtype: 'success',
-        is_error: true,
-        api_error: 'model_requires_usage_credits',
-      }),
-  ],
-  [
-    'overflow',
-    () =>
-      emit({ type: 'result', subtype: 'success', is_error: true, result: 'Prompt is too long' }),
-  ],
-  ['unknown-control', () => control('future', { subtype: 'future_request' })],
-  ['bad-result', () => emit({ type: 'result', subtype: 12 })],
-  ['bad-mcp', () => control('broken', { subtype: 'mcp_message', server_name: 'custom-tools' })],
-  [
-    'negative-usage',
-    () => {
-      messageStart()
-
-      event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: -3 } })
-    },
-  ],
-  [
-    'future-event',
-    () => {
-      event('future_event', { index: 'unrelated', usage: true })
-
-      reply('forward compatible')
-    },
-  ],
-  ['follow-up', () => reply(`turn ${turns}`)],
-  ['import', () => reply(JSON.stringify(imported))],
-  [
-    'hang',
-    () => {
-      messageStart()
-
-      event('content_block_start', { index: 0, content_block: { type: 'text' } })
-
-      event('content_block_delta', { index: 0, delta: { text: 'partial' } })
-
-      signalDelta()
-    },
-  ],
-  ['exit', () => process.exit(3)],
-])
-
-const run = (text: string) => {
-  turns++
-
-  const scenario = scenarios.get(text)
-
-  if (scenario) {
-    scenario()
+    reply(step.text)
   } else {
-    reply(text)
+    const id = scriptCall(step.name, step.input)
+
+    script.push({ type: 'assistant', content: [{ type: 'tool_use', id }] })
   }
+
+  return true
+}
+
+const query = (blocks: ReadonlyArray<Json>) => {
+  script = [...imported, { type: 'user', content: blocks }]
+
+  if (advanceScript()) {
+    return
+  }
+
+  const input = frameText(blocks) ?? imagesOnly(blocks)
+
+  if (input === undefined) {
+    return result('error_during_execution', 'Unrecognized user frame')
+  }
+
+  return input === 'import' ? reply(JSON.stringify(imported)) : run(input)
 }
 
 type ControlBody = NonNullable<Frame['response']>['response']
@@ -542,30 +216,21 @@ const acceptToolReply = (id: string, response: ControlBody) => {
 
   record({ toolReply: id, content })
 
-  responses.push({
+  if (script.length > 0) {
+    script.push({ type: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] })
+
+    return advanceScript()
+  }
+
+  advanceTools({
     id,
     value: item?.type === 'text' ? item.text : '',
     failed: body?.isError ?? false,
   })
-
-  advanceTools()
-}
-
-const advanceTools = () => {
-  remaining--
-
-  if (remaining === 0) {
-    reply(JSON.stringify(responses.splice(0)))
-  } else if (serial) {
-    call(1)
-  }
 }
 
 const recordTools = (body: ControlBody) =>
   record({ tools: body?.mcp_response?.result?.tools ?? [] })
-
-const permission = (behavior: string | undefined) =>
-  behavior === 'allow' ? call(0) : result('error_during_execution')
 
 const controlResponse = ({ response }: Frame) => {
   if (!response) {
@@ -582,8 +247,8 @@ const controlResponse = ({ response }: Frame) => {
 
       listed = true
 
-      for (const text of pending) {
-        run(text)
+      for (const blocks of pending) {
+        query(blocks)
       }
 
       pending = []
@@ -656,23 +321,17 @@ const receiveUser = (frame: Frame) => {
     return holdUser(blocks)
   }
 
-  const content = getOrUndefined(parseUser(blocks[0]))
   const tool = getOrUndefined(parseToolResult(blocks[0]))
-  const input = content?.text ?? (tool && toolResultText(tool.content)) ?? imagesOnly(blocks)
 
   if (tool) {
     record({ importedToolResult: tool })
   }
 
-  if (input === undefined) {
-    return result('error_during_execution', 'Unrecognized user frame')
-  }
-
   if (listed) {
-    return run(input)
+    return query(blocks)
   }
 
-  pending.push(input)
+  pending.push(blocks)
 }
 
 const importFrame = (frame: Frame) => {
@@ -774,6 +433,4 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
 }
 
-if (chargeOnClose) {
-  limit(true)
-}
+finish()
