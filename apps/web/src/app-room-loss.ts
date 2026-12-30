@@ -213,7 +213,12 @@ export const roomLossUpdates = {
   ConfirmedRoomLoss: AppDef.update('ConfirmedRoomLoss', ($, { sequence }) => {
     const loss = currentLoss($.model, sequence)
 
-    if (!loss || loss.sending || checking(loss) || isReconnecting($.queries.workspace)) {
+    if (
+      !loss ||
+      loss.sending ||
+      checking(loss) ||
+      (isReconnecting($.queries.workspace) && showsRoomLoss(loss))
+    ) {
       return $.model
     }
 

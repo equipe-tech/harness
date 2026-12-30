@@ -68,9 +68,9 @@ const changed = new RoomError({ reason: 'Changed' })
 const unavailable = new WorkspaceError({ reason: 'Unavailable' })
 const scene = () => threadScene(workspace)(threadDetail(api)).expectMount(blankEditor)
 
-const story = () =>
+const story = (listing = workspace) =>
   Story.start(AppNoDeps, { selected: api.id })
-    .loaded('workspace', workspace)
+    .loaded('workspace', listing)
     .loaded('thread', threadDetail(api))
 
 const place = (sequence: number) =>
@@ -348,6 +348,29 @@ test('ungroup confirms once including archived threads, keeping the usual panel 
     .expectExact()
     .click(button('Confirm ungroup'))
     .expectExact(edit(0))
+})
+
+test('offline ungroup reports the same sidebar error for an empty room and no room', () => {
+  const ungroup = AppMessage.PickedGroupAction({ project, group: 'api', action: 'Ungroup' })
+  const withoutRoom = { ...workspace, rooms: [] }
+
+  const plain = story(withoutRoom)
+    .send(ungroup)
+    .loaded('workspace', { ...withoutRoom, reconnecting: true })
+    .send(AppMessage.SubmittedGroup())
+    .expectExact()
+
+  expect(plain.model.groupError).toBe('Unavailable')
+
+  const empty = story().send(ungroup).resolve(count, counts(0))
+
+  empty
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .send(AppMessage.ConfirmedRoomLoss({ sequence: empty.model.groupSequence }))
+    .expectExact()
+
+  expect(empty.model.groupError).toBe('Unavailable')
+  expect(empty.model.rooms.loss).toBeNull()
 })
 
 test('ungroup waits for the workspace to reconnect and asks again if the post count changed', () => {
