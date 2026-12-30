@@ -24,6 +24,15 @@ export const bulkLabels: Record<BulkAction, string> = {
   Archive: 'Archive',
 }
 
+const BulkRefusal = Schema.Literals([
+  'Already pinned',
+  'Not pinned',
+  'No unread result',
+  'No read result',
+  'Run still open',
+  'Change in progress',
+])
+
 const BulkPlan = Schema.Struct({
   action: BulkAction,
   completedOnly: Schema.optionalKey(Schema.Literal(true)),
@@ -32,7 +41,7 @@ const BulkPlan = Schema.Struct({
     Schema.Struct({
       id: ThreadId,
       title: Schema.String,
-      blocked: Schema.NullOr(Schema.String),
+      blocked: Schema.NullOr(BulkRefusal),
       lifecycleRevision: Schema.optionalKey(Schema.String),
       readSequence: Schema.NullOr(Schema.Natural),
     }),
@@ -49,6 +58,7 @@ const BulkItem = Schema.Struct({
   title: Schema.String,
   request: Schema.Natural,
   pending: Schema.Boolean,
+  refusal: Schema.optionalKey(BulkRefusal),
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
@@ -68,6 +78,7 @@ export const bulkThreadMessages = {
   RequestedBulkThreads: { plan: BulkPlan },
   DismissedBulkThreads: { request: Schema.Natural },
   PagedBulkThreads: { request: Schema.Natural, page: Schema.Natural },
+  PickedBulkReport: { request: Schema.Natural },
   SettledBulkRead: {
     id: ThreadId,
     request: Schema.Natural,
@@ -77,9 +88,20 @@ export const bulkThreadMessages = {
 
 const isPending = ({ pending }: BulkItem) => pending
 
-const hasFailed = ({ error }: BulkItem) => error !== null
+const hasFailed = ({ error, refusal }: BulkItem) => error !== null || refusal !== undefined
 
 export const failedItems = ({ items }: BulkRun) => items.filter(hasFailed)
+
+export const hasBulkFailures = ({ items }: BulkRun) => items.some(hasFailed)
+
+export const bulkFailurePage = ({ bulkRuns, bulkFailureRequest }: AppModel) => {
+  const reports = bulkRuns.filter(hasBulkFailures)
+  const picked = reports.findIndex(({ request }) => request === bulkFailureRequest)
+  const index = picked === -1 ? reports.length - 1 : picked
+  const run = reports[index]
+
+  return run === undefined ? null : { reports, index, run }
+}
 
 const runPending = ({ items }: BulkRun) => items.some(isPending)
 
@@ -109,17 +131,26 @@ export const settledRun = (
 
 export const startedRun = (runs: ReadonlyArray<BulkRun>, run: BulkRun) => remaining([...runs, run])
 
-export const runNotice = (run: BulkRun, latest: number): ArchiveNotice | null => {
-  const archived = run.items.filter((item) => !isPending(item) && !hasFailed(item))
-  const sequence = Math.max(...archived.map(({ request }) => request))
+export const runNotice = (
+  run: BulkRun,
+  latest: number,
+  canUndo: (id: ThreadId) => boolean,
+): ArchiveNotice | null => {
+  if (runPending(run)) {
+    return null
+  }
 
-  if (!Arr.isArrayNonEmpty(archived) || runPending(run) || sequence < latest) {
+  const succeeded = run.items.filter((item) => !isPending(item) && !hasFailed(item))
+  const sequence = Math.max(...succeeded.map(({ request }) => request))
+  const archived = succeeded.filter(({ id }) => canUndo(id))
+
+  if (sequence < latest || !Arr.isArrayNonEmpty(archived)) {
     return null
   }
 
   return {
     threads: Arr.map(archived, ({ id, title }) => ({ id, title })),
-    reopens: run.reopens,
+    reopens: archived.some(({ id }) => id === run.reopens) ? run.reopens : null,
     sequence,
   }
 }
@@ -146,7 +177,7 @@ const markingRead = (runs: ReadonlyArray<BulkRun>) =>
     action === 'MarkRead' ? items.filter(isPending).map(({ id }) => id) : [],
   )
 
-const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> = {
+const blockedReason: Record<BulkAction, (row: ThreadSummary) => typeof BulkRefusal.Type | null> = {
   Pin: (row) => (row.pinnedAt === undefined ? null : 'Already pinned'),
   Unpin: (row) => (row.pinnedAt === undefined ? 'Not pinned' : null),
   MarkRead: (row) => (threadReadRequest(row) ? null : 'No unread result'),

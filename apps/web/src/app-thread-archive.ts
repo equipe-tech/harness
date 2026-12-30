@@ -60,6 +60,24 @@ const settledArchives = (
   })
 }
 
+export const archiveUndoTarget = (
+  workspace: WorkspaceResult,
+  archives: AppModel['archives'],
+  id: ThreadId,
+) => {
+  const change = archives[id]
+
+  if (change?.sending) {
+    return false
+  }
+
+  const target = pendingTarget(workspace, id, change?.target ?? null, change?.revision ?? null)
+
+  return target === null
+    ? listedThread(workspace, id)?.archivedAt !== undefined
+    : target === 'Archived'
+}
+
 const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
   const archives = startedArchiveChange($.model.archives, id, 'Active')
 
@@ -89,7 +107,7 @@ const archivedThread = AppDef.update(
     const { manualNavigation, lastArchiveSuccess } = $.model
     const thread = listedThread($.queries.workspace, id)
     const archives = settledArchives($, id, { worktree, revision })
-    const archived = archives[id]?.target === 'Archived' || thread?.archivedAt !== undefined
+    const archived = archiveUndoTarget($.queries.workspace, archives, id)
 
     return $.combine(settledAdvance, ($) =>
       $.evolve({
@@ -117,13 +135,20 @@ const requestedArchiveUndo = AppDef.update('RequestedArchiveUndo', ($) => {
 
   const { reopens, threads } = notice
 
+  const eligible = threads.filter(({ id }) =>
+    archiveUndoTarget($.queries.workspace, $.model.archives, id),
+  )
+
   return $.combine(
-    ...threads.toReversed().map(
+    ...eligible.toReversed().map(
       ({ id }) =>
         ($: Parameters<typeof requestedUnarchive>[0]) =>
           requestedUnarchive($, AppMessage.RequestedUnarchive({ id })),
     ),
-    ($) => (reopens === null ? $.model : pickedThread($, AppMessage.PickedThread({ id: reopens }))),
+    ($) =>
+      reopens !== null && eligible.some(({ id }) => id === reopens)
+        ? pickedThread($, AppMessage.PickedThread({ id: reopens }))
+        : $.model,
   )
 })
 

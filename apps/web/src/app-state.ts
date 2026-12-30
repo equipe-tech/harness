@@ -283,8 +283,10 @@ export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) 
 
 export const AppModel = Schema.Struct({
   lifecycleBatch: Schema.NullOr(LifecycleBatch),
+  lifecycleRefusals: Schema.Array(LifecycleBatch),
   lifecycleRequest: Schema.Natural,
   bulkRuns: Schema.Array(BulkRun),
+  bulkFailureRequest: Schema.NullOr(Schema.Natural),
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
   ...inboxFields,
@@ -406,8 +408,10 @@ export const initialModel = (
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
 ): AppModel => ({
   lifecycleBatch: null,
+  lifecycleRefusals: [],
   lifecycleRequest: 0,
   bulkRuns: [],
+  bulkFailureRequest: null,
   bulkThreadSequence: 0,
   ...initialSidebarViews,
   ...initialSidebarGroups,

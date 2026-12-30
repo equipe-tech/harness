@@ -63,7 +63,8 @@ const refused = {
   title: 'Busy',
   request: 0,
   pending: false,
-  error: 'OpenRun' as const,
+  error: null,
+  refusal: 'Run still open' as const,
 }
 
 const start = (selected = first) =>
@@ -287,4 +288,27 @@ test('offers one Undo for the whole bulk archive only after its last reply', () 
 
   expect(story.model.selected).toBe(first.id)
   expect(story.model.archiveNotice).toBeNull()
+})
+
+test('excludes a thread already reopened in a newer snapshot from bulk archive Undo', () => {
+  const active = issued(ArchiveThread.make({ id: first.id }))
+  const other = issued(ArchiveThread.make({ id: second.id }))
+
+  const story = archiving()
+    .keepPending(active)
+    .loaded('workspace', { ...workspace, archiveRevision: 2 })
+    .resolve(other, { revision: 1, worktree: { _tag: 'None' } })
+    .resolve(active, { revision: 3, worktree: { _tag: 'None' } })
+
+  expect(story.model.archiveNotice?.threads.map(({ id }) => id)).toEqual([first.id])
+
+  story
+    .resolve(RememberThread, undefined)
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: first.id })),
+      RememberThread.make({ id: first.id }),
+    )
 })

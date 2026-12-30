@@ -7,6 +7,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { AppMessage } from '../../app-state.ts'
+import type { BulkRun } from '../bulk-threads.ts'
 import { bulkRunFailures } from './BulkThreads.ts'
 
 const items = Array.from({ length: 120 }, (_, index) => ({
@@ -26,12 +27,17 @@ const Report = Html.component({
 }).make({
   init: () => ({}),
   update: ($, message) => $.emit(message),
-  view: (h) =>
-    h.div.children(
-      ...bulkRunFailures(h, [
-        { request: 4, action: 'MarkRead', items, reopens: null, page: h.props.page },
-      ]),
-    ),
+  view: (h) => {
+    const run: BulkRun = {
+      request: 4,
+      action: 'MarkRead',
+      items,
+      reopens: null,
+      page: h.props.page,
+    }
+
+    return h.div.children(...bulkRunFailures(h, { reports: [run], index: 0, run }))
+  },
 })
 
 test('mounts one page of a large batch and lists only the threads that failed', () => {

@@ -181,6 +181,34 @@ test('keeps the thread that was not completed on screen after the Undo expires',
     .toBeAbsent()
 })
 
+test('preserves the original refusals while a bulk completion is undone', () => {
+  const alert = HtmlLocator.role('alert')
+  const saved = { state: 'Completed', revision: 'saved', at: 10 } as const
+
+  threadScene({ threads: [notes, plan], preview: false })(threadDetail(notes))
+    .expectMount(blankEditor)
+    .click(panelButton('Select Notes'))
+    .click(panelButton('Select Plan'))
+    .click(panelButton('Complete'))
+    .resolve(complete(notes.id), saved)
+    .fail(complete(plan.id), new WorkspaceError({ reason: 'OpenRun' }))
+    .expect(alert)
+    .toHaveText('1 thread not completed')
+    .click(panelButton('Undo'))
+    .expectExact(reopen(notes.id))
+    .expect(alert)
+    .toHaveText('1 thread not completed')
+    .fail(reopen(notes.id), new WorkspaceError({ reason: 'Busy' }))
+    .expect(alert)
+    .toHaveText('1 thread not completed')
+    .click(panelButton('Dismiss'))
+    .expect(alert)
+    .toHaveText('1 thread not restored')
+    .click(panelButton('Dismiss'))
+    .expect(alert)
+    .toBeAbsent()
+})
+
 test('reveals the Snooze review when the Inbox triage header starts it from a hidden sidebar', () => {
   const unread: ThreadSummary = {
     ...notes,

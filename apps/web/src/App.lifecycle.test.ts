@@ -4,6 +4,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
+import { AsyncResult } from 'effect/reactivity'
 import { HtmlLocator } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
@@ -266,6 +267,7 @@ test('keeps a conversation opened by default after Complete unless the user move
 
 test('ignores late lifecycle messages and keeps archive undo independent', () => {
   const story = start()
+    .loaded('workspace', { ...workspace, threads: [first, second, { ...third, archivedAt: 10 }] })
     .given((model) => ({
       ...model,
       archiveNotice: {
@@ -344,7 +346,7 @@ test('offers only the target quota reset and cancels the picker on Escape', () =
 
   expect(story.model.lifecycleBatch?.snooze.quota).toBeNull()
 
-  expect(escapeMessage(story.model, undefined)).toEqual(
+  expect(escapeMessage(story.model, undefined, AsyncResult.success(workspace))).toEqual(
     AppMessage.DismissedLifecycle({ request: 1 }),
   )
 

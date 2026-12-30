@@ -7,11 +7,12 @@ import { requestedArchive } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { liveSidebar, selectedId, startingThread } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
-import { threadArchiveUpdates } from './app-thread-archive.ts'
+import { archiveUndoTarget, threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import {
   bulkTargets,
+  hasBulkFailures,
   inboxReadPlan,
   runNotice,
   settledRun,
@@ -89,7 +90,7 @@ const refusedItems = ({ action, items }: BulkPlan) =>
     ? items.flatMap(({ id, title, blocked }) =>
         blocked === null
           ? []
-          : [{ id, title, request: 0, pending: false, error: 'OpenRun' as const }],
+          : [{ id, title, request: 0, pending: false, error: null, refusal: blocked }],
       )
     : []
 
@@ -141,7 +142,10 @@ const settledArchive = ($: Update, run: BulkRun | undefined, notice: ArchiveNoti
 
   return $.evolve({
     bulkRuns: (runs) => withRun(runs, run),
-    archiveNotice: runNotice(run, $.model.lastArchiveSuccess) ?? notice,
+    archiveNotice:
+      runNotice(run, $.model.lastArchiveSuccess, (id) =>
+        archiveUndoTarget($.queries.workspace, $.model.archives, id),
+      ) ?? notice,
   })
 }
 
@@ -156,6 +160,11 @@ export const bulkThreadUpdates = {
     $.evolve({
       bulkRuns: (runs) => runs.map((run) => (run.request === request ? { ...run, page } : run)),
     }),
+  ),
+  PickedBulkReport: AppDef.update('PickedBulkReport', ($, { request }) =>
+    $.model.bulkRuns.some((run) => run.request === request && hasBulkFailures(run))
+      ? $.evolve({ bulkFailureRequest: request })
+      : $.model,
   ),
   SettledBulkRead: AppDef.update('SettledBulkRead', ($, { request, id, error }) => {
     const { bulkRuns } = $.model

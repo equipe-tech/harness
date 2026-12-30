@@ -8,7 +8,7 @@ import type { AppModel } from '../../app-state.ts'
 import { lifecycleHold } from '../lifecycle-actions.ts'
 import type { LifecycleBatch } from '../lifecycle-actions.ts'
 import { lifecycleSubject, lifecycleWording } from '../lifecycle-choices.ts'
-import { lifecycleNotice, showsLifecycleLine, visibleLifecycleBatch } from '../lifecycle-outcome.ts'
+import { lifecycleLineBatch, lifecycleNotice } from '../lifecycle-outcome.ts'
 import { lifecycleFailure } from './LifecyclePanel.ts'
 
 const outcome = (batch: LifecycleBatch, item: LifecycleBatch['items'][number]) => {
@@ -46,11 +46,11 @@ const settledLine = (
   ]
 }
 
-const line = (h: H, workspace: WorkspaceResult, model: AppModel) => {
-  const batch = visibleLifecycleBatch(model)
+const line = (h: H, workspace: WorkspaceResult, model: AppModel, hidden: boolean) => {
+  const batch = lifecycleLineBatch(model, hidden)
   const item = batch?.items[0]
 
-  if (!batch || !item || model.settings !== null || !showsLifecycleLine(batch)) {
+  if (!batch || !item) {
     return undefined
   }
 
@@ -65,7 +65,7 @@ export const lifecycleLine = (h: H, workspace: WorkspaceResult, model: AppModel,
   h.div
     .class('archive-notice lifecycle-line')
     .attrs({ role: 'status', 'data-place': model.inboxOpen ? 'overview' : 'thread' })
-    .children(!hidden && line(h, workspace, model))
+    .children(line(h, workspace, model, hidden))
 
 const notice = (h: H, workspace: WorkspaceResult, model: AppModel) => {
   const batch = lifecycleNotice(model)

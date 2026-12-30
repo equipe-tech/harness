@@ -3,7 +3,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import { failedItems } from '../bulk-threads.ts'
-import type { BulkAction, BulkRun } from '../bulk-threads.ts'
+import type { BulkAction, bulkFailurePage } from '../bulk-threads.ts'
 import { counted } from '../count-label.ts'
 import { panelButton, panelPager } from './SidebarPanel.ts'
 import { threadChangeFailureText } from './ThreadArchive.ts'
@@ -53,28 +53,57 @@ const doneWording: Record<BulkAction, string> = {
   Archive: 'archived',
 }
 
-export const bulkRunFailures = (h: H, runs: ReadonlyArray<BulkRun>) =>
-  runs.flatMap((run) => {
-    const { request, action, page } = run
+type FailurePage = NonNullable<ReturnType<typeof bulkFailurePage>>
 
-    const failed = failedItems(run).map(({ id, title, error }) => ({
-      id,
-      title,
-      note: error && threadChangeFailureText(error, 'archive'),
-    }))
+const reportNavigation = (h: H, { reports, index, run }: FailurePage) => {
+  const turn = (label: string, next: number) => {
+    const report = reports[next]
 
-    return failed.length === 0
-      ? []
-      : [
-          h.div
-            .key(`failures-${request}`)
-            .class('bulk-thread-report')
-            .children(
-              h.p
-                .attr('role', 'alert')
-                .children(`${counted(failed.length, 'thread')} not ${doneWording[action]}`),
-              threadList(h, failed, { request, page }),
-              h.div.class('panel-actions').children(dismiss(h, request, 'Dismiss')),
-            ),
-        ]
-  })
+    return panelButton(
+      h,
+      label,
+      AppMessage.PickedBulkReport({ request: report?.request ?? run.request }),
+      {
+        disabled: report === undefined,
+      },
+    )
+  }
+
+  return (
+    reports.length > 1 &&
+    h.div
+      .key('report-pager')
+      .class('panel-pager')
+      .attrs({ role: 'group', 'aria-label': 'Failure reports' })
+      .children(
+        turn('Previous report', index - 1),
+        h.span.children(`${index + 1} of ${reports.length}`),
+        turn('Next report', index + 1),
+      )
+  )
+}
+
+export const bulkRunFailures = (h: H, page: FailurePage) => {
+  const { run } = page
+  const { request, action } = run
+
+  const failed = failedItems(run).map(({ id, title, error, refusal }) => ({
+    id,
+    title,
+    note: refusal ?? (error && threadChangeFailureText(error, 'archive')),
+  }))
+
+  return [
+    reportNavigation(h, page),
+    h.div
+      .key(`failures-${request}`)
+      .class('bulk-thread-report')
+      .children(
+        h.p
+          .attr('role', 'alert')
+          .children(`${counted(failed.length, 'thread')} not ${doneWording[action]}`),
+        threadList(h, failed, run),
+        h.div.class('panel-actions').children(dismiss(h, request, 'Dismiss')),
+      ),
+  ]
+}

@@ -3,14 +3,17 @@ import type { LifecycleBatch } from './lifecycle-actions.ts'
 
 type Item = LifecycleBatch['items'][number]
 
+const showsResults = ({ groupEditor, groupError, groupPending }: AppModel) =>
+  !groupEditor && !groupError && !groupPending
+
 export const visibleLifecycleBatch = (model: AppModel) => {
-  const { lifecycleBatch, groupEditor, groupError, groupPending, selection } = model
+  const { lifecycleBatch, selection } = model
 
   if (!lifecycleBatch || lifecycleBatch.phase === 'Review' || lifecycleBatch.phase === 'Pending') {
     return lifecycleBatch
   }
 
-  if (groupEditor || groupError || groupPending) {
+  if (!showsResults(model)) {
     return null
   }
 
@@ -21,8 +24,14 @@ export const visibleLifecycleBatch = (model: AppModel) => {
   return lifecycleBatch
 }
 
-export const showsLifecycleLine = ({ triage, phase }: LifecycleBatch) =>
+const showsLifecycleLine = ({ triage, phase }: LifecycleBatch) =>
   triage && (phase === 'Pending' || phase === 'Results')
+
+export const lifecycleLineBatch = (model: AppModel, hidden = false) => {
+  const batch = visibleLifecycleBatch(model)
+
+  return !hidden && model.settings === null && batch && showsLifecycleLine(batch) ? batch : null
+}
 
 const panelBatch = (model: AppModel) => {
   const batch = visibleLifecycleBatch(model)
@@ -55,9 +64,13 @@ export const lifecycleNotice = (model: AppModel) => {
 export const lifecyclePanelBatch = (model: AppModel) => {
   const batch = panelBatch(model)
 
-  if (batch?.phase === 'Results') {
-    return withRefused(batch)
+  if (batch?.phase === 'Review' || batch?.phase === 'Changed') {
+    return batch
   }
 
-  return batch?.phase === 'Pending' ? null : batch
+  if (!showsResults(model) || model.selection !== null) {
+    return null
+  }
+
+  return model.lifecycleRefusals[0] ?? (batch?.phase === 'Results' ? withRefused(batch) : null)
 }
