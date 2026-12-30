@@ -19,7 +19,7 @@ export const AnswerDraft = Schema.Struct({
 
 export type AnswerDraft = typeof AnswerDraft.Type
 
-export const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
+const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
   const trimmed = text.trim()
 
   return trimmed === '' ? { choices } : { choices, text: trimmed }

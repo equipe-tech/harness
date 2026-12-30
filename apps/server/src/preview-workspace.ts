@@ -271,6 +271,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   GetUsage: previewAccountUsage,
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
+  readHistory: (id) => Effect.map(readThread(id), ({ events }) => events),
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadSession: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadAlertPreviews: () => Effect.succeed([]),

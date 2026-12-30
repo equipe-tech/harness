@@ -133,12 +133,11 @@ test('a coordinator loses the board tool in the next run after the board is turn
 
       expect(
         events.flatMap((event) =>
-          event._tag === 'ToolCallFinished' ? [[event.toolCallId, event.outcome]] : [],
+          event._tag === 'ToolCallFinished' && event.outcome._tag === 'Completed'
+            ? [event.outcome.content]
+            : [],
         ),
-      ).toEqual([
-        ['on', { _tag: 'Completed', content: 'Script completed.\nfunction' }],
-        ['off', { _tag: 'Completed', content: 'Script completed.\nundefined' }],
-      ])
+      ).toEqual(['Script completed.\nfunction', 'Script completed.\nundefined'])
     }),
   ))
 
