@@ -16,7 +16,7 @@ import {
 import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
 import { projectBases } from './remote-base.ts'
-import { run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, run } from './scenario.test-utils.ts'
 import { breakFileMonitor, commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
@@ -396,7 +396,7 @@ test('restores an archived thread detached when another worktree took its branch
       const first = yield* start('shared', 'first')
       const saved = yield* git(first.cwd, ['rev-parse', 'HEAD'])
 
-      yield* archive.archive(first.id)
+      yield* archivedAndCleaned(archive, first.id)
 
       const second = yield* start('shared', 'second')
 
@@ -411,7 +411,7 @@ test('restores an archived thread detached when another worktree took its branch
 
       yield* git(first.cwd, [...commit, '--quiet', '--allow-empty', '-m', 'Only here'])
 
-      expect(yield* archive.archive(first.id)).toMatchObject({
+      expect(yield* archivedAndCleaned(archive, first.id)).toMatchObject({
         _tag: 'Kept',
         reason: 'UnreachableCommits',
       })
@@ -449,7 +449,7 @@ test('checks out a local branch without owning it, and archive keeps it for unar
         'Reuse this worktree and its selected branch.',
       )
 
-      expect(yield* archive.archive(thread.id)).toMatchObject({ _tag: 'Removed' })
+      expect(yield* archivedAndCleaned(archive, thread.id)).toMatchObject({ _tag: 'Removed' })
       expect(yield* fs.exists(path)).toBe(false)
       expect(yield* git(project, ['rev-parse', 'refs/heads/feature/login'])).toBe(local)
 

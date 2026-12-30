@@ -13,6 +13,7 @@ import { diskFree } from './server-vitals.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { isBackupDirectory } from './worktree-backup-files.ts'
 import { backupRef } from './worktree-backup.ts'
+import { isDetachedWorktree } from './worktree-removal.ts'
 import { placementRoot } from './worktree-root.ts'
 import { inspectStorage, openRunPaths } from './worktree-storage-inspection.ts'
 import type { StorageContext, StorageTarget } from './worktree-storage-inspection.ts'
@@ -82,6 +83,8 @@ const inspectEntry = Effect.fnUntraced(function* (
   return { ...base, state, bytes, snapshot }
 })
 
+const isInternalDirectory = (name: string) => isBackupDirectory(name) || isDetachedWorktree(name)
+
 const orphans = Effect.fnUntraced(function* (
   { fs, worktrees }: StorageContext,
   projects: ReadonlyArray<string>,
@@ -105,7 +108,7 @@ const orphans = Effect.fnUntraced(function* (
     for (const child of children) {
       const path = join(root, child.name)
 
-      if (child.type !== 'Directory' || known.has(path) || isBackupDirectory(child.name)) {
+      if (child.type !== 'Directory' || known.has(path) || isInternalDirectory(child.name)) {
         continue
       }
 

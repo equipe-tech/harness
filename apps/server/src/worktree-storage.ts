@@ -8,10 +8,11 @@ import type { BranchOwnership } from './automatic-branch.ts'
 import { reservedBranches, sweepMergedBranches } from './branch-sweep.ts'
 import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
 import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
-import { branchExists, branchHolder, removeWorktree } from './git-checkout.ts'
+import { branchExists, branchHolder } from './git-checkout.ts'
 import { isDisplaced, restoreRetiredBranch, retireBranch } from './retired-branch.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
+import type { WorktreeRemoval } from './worktree-removal.ts'
 import {
   checkRepository,
   inspectStorage,
@@ -47,7 +48,11 @@ const freeBranch = (project: string, branch: string) =>
     return (yield* branchExists(project, branch)) && !(yield* heldElsewhere(project, branch))
   })
 
-export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusive) => {
+export const makeWorktreeStorage = (
+  context: StorageContext,
+  exclusive: Exclusive,
+  removal: WorktreeRemoval,
+) => {
   const { fs, catalog } = context
   const { archives, branches, storage } = catalog
 
@@ -282,7 +287,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
           yield* backup.verify
         }
 
-        yield* removeWorktree(project, real, false)
+        yield* removal.remove(project, real, false)
       }).pipe(
         Effect.tapError(() =>
           recoverRemoval(target, plan, backup).pipe(
@@ -321,7 +326,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
       const now = yield* Clock.currentTimeMillis
       const plan = yield* inspectStorage(context, target, policy, now)
 
-      yield* execute(target, plan)
+      yield* storageUsers(context, target).pipe(Effect.andThen(execute(target, plan)), exclusive)
 
       return { _tag: 'Removed', path } as const
     }).pipe(
@@ -333,7 +338,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
           reason: error._tag === 'UnsafeCheckout' ? error.reason : 'Unavailable',
         }),
       ),
-      exclusive,
+      removal.inTurn,
     )
 
   const scheduled = Effect.gen(function* () {

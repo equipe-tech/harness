@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
@@ -19,9 +19,10 @@ import { Context, Data, Effect, FileSystem, Layer, Option, Scope, Semaphore } fr
 import { forgetAutomaticBranch, releaseAutomaticBranch } from './automatic-branch.ts'
 import { within } from './checkout-access.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
-import { inspectWorktree, isLinkedWorktree, removeWorktree } from './git-checkout.ts'
+import { inspectWorktree, isLinkedWorktree } from './git-checkout.ts'
 import type { WorktreeInspection } from './git-checkout.ts'
 import { releaseRetiredBranch } from './retired-branch.ts'
+import { makeWorktreeRemoval } from './worktree-removal.ts'
 import { placementRoot } from './worktree-root.ts'
 import { worktreeSnapshot } from './worktree-snapshot.ts'
 import { checkRepository } from './worktree-storage-inspection.ts'
@@ -155,7 +156,14 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           ),
         )
 
-      const management = makeWorktreeStorage({ fs, catalog, worktrees, canonical }, exclusive)
+      const removal = yield* makeWorktreeRemoval(fs)
+
+      const management = makeWorktreeStorage(
+        { fs, catalog, worktrees, canonical },
+        exclusive,
+        removal,
+      )
+
       const recovery = yield* makeCheckoutRecovery(catalog, fs, worktrees)
 
       const reclaim = (thread: ThreadCheckout) =>
@@ -351,16 +359,14 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
             return kept(path, unconfirmed ?? inspection.losses[0] ?? 'Unavailable')
           }
 
-          return yield* removeWorktree(
-            project,
-            real,
-            inspection.losses.includes('UncommittedChanges'),
-          ).pipe(
-            Effect.tap(() =>
-              releaseAutomaticBranch(branches, project, path, inspection, 'discard'),
-            ),
-            Effect.as<WorktreeOutcome>({ _tag: 'Removed', path }),
-          )
+          return yield* removal
+            .remove(project, real, inspection.losses.includes('UncommittedChanges'))
+            .pipe(
+              Effect.tap(() =>
+                releaseAutomaticBranch(branches, project, path, inspection, 'discard'),
+              ),
+              Effect.as<WorktreeOutcome>({ _tag: 'Removed', path }),
+            )
         }).pipe(
           Effect.orElseSucceed((): WorktreeOutcome => kept(path, 'Unavailable')),
           Effect.tap((outcome) =>
@@ -376,10 +382,25 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           ),
         )
 
+      const eraseLeft = Effect.gen(function* () {
+        const projects = yield* catalog.projects
+        const rows = yield* catalog.storage.entries
+
+        const left = yield* exclusive(
+          removal.interrupted(
+            new Set([...projects.map(worktrees), ...rows.map(({ path }) => dirname(path))]),
+          ),
+        )
+
+        yield* Effect.forEach(left, removal.erase, { discard: true })
+      }).pipe(Effect.ignore)
+
       const reclaimIdle = Effect.gen(function* () {
         const pending = yield* deletions.pendingDiscards
 
         yield* Effect.forEach(pending, (entry) => exclusive(discard(entry)), { discard: true })
+
+        yield* eraseLeft
 
         yield* management.scheduled
       }).pipe(Effect.ignore)

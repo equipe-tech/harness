@@ -10,7 +10,7 @@ import { Context, Effect, Layer, Option } from 'effect'
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { ownedCheckout } from './checkout-recovery.fixture.ts'
 import { git } from './git-checkout.ts'
-import { run, serve } from './scenario.test-utils.ts'
+import { archivedAndCleaned, run, serve } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
@@ -204,7 +204,7 @@ test('a renamed project keeps its original managed placement across restart and 
 
       expect(yield* git(cwd, ['branch', '--show-current'])).toBe('fix/answer')
 
-      expect(yield* archive.archive(id)).toEqual({ _tag: 'Removed', path: cwd })
+      expect(yield* archivedAndCleaned(archive, id)).toEqual({ _tag: 'Removed', path: cwd })
 
       expect(yield* fs.exists(cwd)).toBe(false)
 

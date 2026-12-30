@@ -13,7 +13,17 @@ import {
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Result, Schedule, Stream } from 'effect'
+import {
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Result,
+  Schedule,
+  Stream,
+} from 'effect'
 import type { Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
@@ -22,6 +32,7 @@ import {
   responseEnded,
   scriptedProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import type { ThreadArchive } from './thread-archive.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
 export const run = <A, E>(program: Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope>) =>
@@ -190,3 +201,8 @@ export const startedInput = (
   },
   { _tag: 'InputAccepted', inputId, runId },
 ]
+
+export const archivedAndCleaned = (
+  archive: ThreadArchive['Service'],
+  ...request: Parameters<ThreadArchive['Service']['archive']>
+) => Effect.flatMap(archive.archive(...request), Fiber.join)

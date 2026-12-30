@@ -185,9 +185,8 @@ test('archiving and deleting a parent stop its side chats and keep what an opene
 
       expect(authority.running.has(busy)).toBe(true)
 
-      const { worktree } = yield* rpc.ArchiveThread({ id: parent })
+      yield* rpc.ArchiveThread({ id: parent })
 
-      expect(worktree).toMatchObject({ _tag: 'Kept', path: cwd })
       expect((yield* store.read(busy)).at(-1)?._tag).toBe('RunCancelled')
       expect(Option.getOrThrow(yield* threads.find(busy)).archivedAt).toBeNumber()
       expect(yield* reasonOf(send(busy, 'Late'))).toBe('Archived')

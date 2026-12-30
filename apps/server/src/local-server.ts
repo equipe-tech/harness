@@ -264,7 +264,7 @@ const serve = Effect.fnUntraced(function* (
     ),
   )
 
-  const archive = threadArchiveLayer(authority).pipe(
+  const archive = threadArchiveLayer(authority, '15 seconds').pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 

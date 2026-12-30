@@ -25,6 +25,7 @@ import {
 import { access, watch, workspaceClient } from './attachments.fixture.ts'
 import { branchExists, git, localBranches, readCheckout } from './git-checkout.ts'
 import { localProjectFolders } from './project-folders.ts'
+import { archivedAndCleaned, pollUntil } from './scenario.test-utils.ts'
 import { TraceRetention } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
@@ -231,7 +232,7 @@ test('archiving removes a clean worktree with its ignored files and unarchiving 
 
         yield* fs.writeFileString(join(cwd, 'node_modules', 'cache.js'), 'cached\n')
 
-        const outcome = yield* archive.archive(id)
+        const outcome = yield* archivedAndCleaned(archive, id)
         const removed = !(yield* fs.exists(cwd))
         const branchKept = yield* branchExists(project, 'Fix/login.v2')
         const listed = yield* reader.readWorkspace()
@@ -269,13 +270,13 @@ test('archiving keeps a worktree that another thread uses or that holds unsaved 
         const first = yield* create('Shared work', { _tag: 'NewWorktree', base: 'main' })
         const cwd = yield* cwdOf(first)
         const second = yield* create('Second pass', { _tag: 'Worktree', path: cwd })
-        const shared = yield* archive.archive(first)
+        const shared = yield* archivedAndCleaned(archive, first)
 
         yield* git(project, ['config', 'status.showUntrackedFiles', 'no'])
 
         yield* fs.writeFileString(join(cwd, 'draft.txt'), 'Unsaved.\n')
 
-        const uncommitted = yield* archive.archive(second)
+        const uncommitted = yield* archivedAndCleaned(archive, second)
 
         yield* fs.remove(join(cwd, 'draft.txt'))
 
@@ -330,12 +331,12 @@ test('a busy worker lock prevents archive from settling a pause and reclaiming t
         ).pipe(Effect.provide(ThreadStore.sqlite(database)))
 
         const refused = yield* authority.withOwnership(worker, () =>
-          Effect.flip(archive.archive(id)),
+          Effect.flip(archivedAndCleaned(archive, id)),
         )
 
         const before = (yield* savedEvents(database, worker)).at(-1)
         const kept = yield* fs.exists(cwd)
-        const removed = yield* archive.archive(id)
+        const removed = yield* archivedAndCleaned(archive, id)
 
         yield* archive.unarchive(id)
 
@@ -499,6 +500,9 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
 
         const cwd = yield* cwdOf(id)
         const archived = yield* rpc.ArchiveThread({ id })
+
+        yield* pollUntil(localBranches(project), (branches) => branches.length === 1)
+
         const retried = yield* rpc.SubmitThreadInput({ id, inputId: first, text: 'Resume later' })
 
         const afterRetry = {
@@ -526,14 +530,14 @@ test('a reply over SubmitThreadInput reopens an archived thread, and a retry of 
           Stream.runHead,
         )
 
-        return { cwd, archived, retried, afterRetry, replied, restored, reopened }
+        return { archived, retried, afterRetry, replied, restored, reopened }
       }),
     ),
   )
 
   expect(observed.archived).toEqual({
     revision: expect.any(Number),
-    worktree: { _tag: 'Removed', path: observed.cwd },
+    worktree: { _tag: 'None' },
   })
 
   expect(observed.retried).toBe(InputId.make('first'))
@@ -559,7 +563,7 @@ test('keeps a thread archived when Git cannot restore its worktree', async () =>
           name: 'harness/busy-branch',
         })
 
-        const outcome = yield* archive.archive(id)
+        const outcome = yield* archivedAndCleaned(archive, id)
 
         const path = yield* cwdOf(id)
 
@@ -590,7 +594,7 @@ test('protects a reclaimed worktree path from new threads and foreign checkouts'
         const first = yield* create('Fix the login form', { _tag: 'NewWorktree', base: 'main' })
         const cwd = yield* cwdOf(first)
 
-        yield* archive.archive(first)
+        yield* archivedAndCleaned(archive, first)
 
         const stale = yield* create('Reuse it', { _tag: 'Worktree', path: cwd }).pipe(Effect.flip)
 
@@ -650,7 +654,7 @@ test('deleting a coordinator erases its workers and history and forces out its l
 
         yield* fs.writeFileString(join(cwd, 'draft.txt'), 'Unsaved.\n')
 
-        yield* archive.archive(second)
+        yield* archivedAndCleaned(archive, second)
 
         const sharedImpact = yield* deletion.impact(first)
         const shared = yield* deletion.remove(first, sharedImpact)
@@ -831,7 +835,7 @@ test('a thread in a worktree subdirectory keeps the entire checkout through arch
 
         yield* create('Nested project', { _tag: 'Current' }, nested)
 
-        const archived = yield* archive.archive(id)
+        const archived = yield* archivedAndCleaned(archive, id)
         const impact = yield* deletion.impact(id)
         const removed = yield* deletion.remove(id, impact)
 
@@ -1104,7 +1108,7 @@ test('archive and deletion cannot discard modifications hidden from Git status',
 
         yield* fs.writeFileString(join(cwd, '.gitignore'), 'local change')
 
-        const archived = yield* archive.archive(id)
+        const archived = yield* archivedAndCleaned(archive, id)
         const impact = yield* deletion.impact(id)
         const removed = yield* deletion.remove(id, impact)
 

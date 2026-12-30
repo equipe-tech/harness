@@ -7,7 +7,7 @@ import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Deferred, Effect, Fiber, Option } from 'effect'
 
 import { git, localBranches } from './git-checkout.ts'
-import { pollUntil, run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, pollUntil, run } from './scenario.test-utils.ts'
 import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { commit, placement, restart } from './worktree-placement.fixture.ts'
@@ -217,7 +217,7 @@ test('refuses to switch a branch or take over an existing startup identity', asy
 
       expect(Option.getOrThrow(yield* threads.find(target)).cwd).toBe(project)
 
-      yield* archive.archive(target)
+      yield* archivedAndCleaned(archive, target)
 
       expect((yield* place(target, other, 'Review', source).pipe(Effect.flip)).reason).toBe(
         'Archived',
