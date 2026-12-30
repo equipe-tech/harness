@@ -4,17 +4,9 @@ import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import type { ModelProvider } from '@harness/agent-loop/model-provider'
 import type { ThreadCoordination } from '@harness/agent-loop/thread-coordination'
 import { ReaderPriority, serverDatabase } from '@harness/agent-loop/thread-database'
-import type { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { Mention } from '@harness/contracts/mention'
-import type { ThreadSettingsError, UpdateThreadSettings } from '@harness/contracts/thread-settings'
+import type { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type {
-  ContinueWithModel,
-  FollowThread,
-  SetQuotaResume,
-  SubmitThreadInput,
-  ThreadOutput,
-} from '@harness/contracts/workspace-rpc'
+import type { RunObserver } from '@harness/thread-runtime/run-observation'
 import { isWorker, ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import type {
   InheritanceSummary,
@@ -69,6 +61,7 @@ import { makeThreadCancellation, registerRunOwner } from './thread-cancellation.
 import type { RunOwner } from './thread-cancellation.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
+import type { ThreadCommands } from './thread-commands.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
 import type { EnvironmentAccess } from './thread-environment.ts'
 import { makeThreadFollow } from './thread-follow.ts'
@@ -90,29 +83,10 @@ export class ThreadExecution extends Context.Service<
   ReturnType<typeof threadAttachments> &
     AgentDelivery &
     NoticeDelivery &
-    EnvironmentAccess & {
+    EnvironmentAccess &
+    ThreadCommands & {
       readonly changes: ThreadChanges
       readonly tail: (id: ThreadId) => ThreadTail | undefined
-      readonly acceptedInput: (request: SubmitThreadInput) => Effect.Effect<boolean, WorkspaceError>
-      readonly submit: (
-        request: SubmitThreadInput,
-        mentions?: ReadonlyArray<Mention>,
-      ) => Effect.Effect<InputId, WorkspaceError>
-      readonly submitReply: (
-        request: SubmitThreadInput,
-        reopen: Parameters<typeof submitReply>[3],
-      ) => ReturnType<typeof submitReply>
-      readonly cancel: (id: ThreadId, runId: RunId) => Effect.Effect<void, WorkspaceError>
-      readonly stop: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
-      readonly setQuotaResume: (request: SetQuotaResume) => Effect.Effect<void, WorkspaceError>
-      readonly continueWithModel: (
-        request: ContinueWithModel,
-      ) => Effect.Effect<void, WorkspaceError>
-      readonly cancelInput: (id: ThreadId, inputId: InputId) => Effect.Effect<void, WorkspaceError>
-      readonly follow: (request: FollowThread) => Stream.Stream<ThreadOutput, WorkspaceError>
-      readonly updateSettings: (
-        request: UpdateThreadSettings,
-      ) => Effect.Effect<void, WorkspaceError | ThreadSettingsError>
       readonly closeCommandSessions: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<void>
       readonly releaseTaskWorktrees?: (coordinator: ThreadId) => Effect.Effect<void>
       readonly summarizeInheritance: (
@@ -141,6 +115,7 @@ export const threadExecutionLayer = <E>(
   quota?: QuotaSources,
   recovery?: WorktreeReclaim['Service']['recovery'],
   coordination?: ThreadCoordination['Service'],
+  observeDecisions?: RunObserver['Service'],
 ) =>
   Layer.effect(
     ThreadExecution,
@@ -163,8 +138,13 @@ export const threadExecutionLayer = <E>(
       const attempt = runAttempt(database, fs, home, stored)
       const { counted, activeRuns, working } = yield* makeExecutionCount
 
-      const observer = executionObserver(outputs, changes, attempts, observeTitle, (id, runId) =>
-        tasks.taskFinished(id, runId),
+      const observer = executionObserver(
+        outputs,
+        changes,
+        attempts,
+        observeTitle,
+        (id, runId) => tasks.taskFinished(id, runId),
+        observeDecisions,
       )
 
       const ownershipChanged = (id: ThreadId) => {

@@ -407,6 +407,7 @@ export const executionObserver = (
   attempts: ReadonlyMap<ThreadId, Attempt>,
   observeTitle: RunObserver['Service'],
   taskFinished: (id: ThreadId, runId: RunId) => void,
+  observeDecisions?: RunObserver['Service'],
 ) => {
   const observe: RunObserver['Service'] = (output) => {
     if (output._tag === 'InputHandoff') {
@@ -419,6 +420,8 @@ export const executionObserver = (
 
     if (output._tag === 'EventAppended') {
       confirmProgress(attempts.get(output.threadId), output.event)
+
+      observeDecisions?.(output)
 
       if (output.event._tag === 'TaskFinished') {
         taskFinished(output.threadId, output.event.runId)

@@ -1,3 +1,4 @@
+import type { ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
@@ -25,6 +26,19 @@ const questionNotice = (thread: ThreadDetail, state: AppModel) => {
     : threadChangeFailureText(archive.error, 'archive')
 }
 
+const chosenAnswer = (
+  { answerDrafts, boardPick }: AppModel,
+  id: ThreadId,
+  toolCallId: ToolCallId,
+) => {
+  const kept = answerDrafts[id]
+
+  return {
+    ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
+    ...(boardPick?.toolCallId === toolCallId && { pick: boardPick }),
+  }
+}
+
 export const questionArea = (
   h: H,
   thread: ThreadDetail,
@@ -35,7 +49,6 @@ export const questionArea = (
   next: string | undefined,
 ) => {
   const { toolCallId } = question
-  const kept = state.answerDrafts[thread.id]
   const docked = shownPreview(state.workerPanel, question)
 
   const notice = questionNotice(thread, state)
@@ -54,7 +67,7 @@ export const questionArea = (
           toolCallId,
           questions: question.questions,
           live,
-          ...(kept?.toolCallId === toolCallId && { saved: kept.draft }),
+          ...chosenAnswer(state, thread.id, toolCallId),
           ...(next !== undefined && { next }),
           ...(isSideChat(thread)
             ? { inline: true }

@@ -1,6 +1,9 @@
 import { WatchBackgroundLog } from '@harness/contracts/background-command'
 import type { CommandLog, CommandSummary } from '@harness/contracts/background-command'
 import { ThreadId } from '@harness/contracts/ids'
+import { DecisionScope } from '@harness/contracts/project-decisions'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import type { ThreadBoard } from '@harness/contracts/thread-board'
 import { WorkspaceAccess, WorkspaceError, WorkspaceRpc } from '@harness/contracts/workspace-rpc'
 import type {
   ThreadDetail,
@@ -22,6 +25,7 @@ const watchedThread = Schema.decodeUnknownSync(
 )
 
 const watchedLog = Schema.decodeUnknownSync(WatchBackgroundLog.payloadSchema)
+const watchedDecisions = Schema.decodeUnknownSync(DecisionScope)
 
 type BackgroundStreams = {
   readonly commands: (id: ThreadId) => Stream.Stream<ReadonlyArray<CommandSummary>>
@@ -70,6 +74,9 @@ export const workspaceProtocol = (
     badges: Stream.empty,
     environment: () => Stream.empty,
   },
+  decisions: (scope: DecisionScope) => Stream.Stream<ProjectDecisions, WorkspaceError> = () =>
+    Stream.never,
+  board: (id: ThreadId) => Stream.Stream<ThreadBoard, WorkspaceError> = () => Stream.never,
 ) =>
   requestProtocol((request, write) => {
     const send = <A>(frames: Stream.Stream<A, WorkspaceError>) =>
@@ -88,6 +95,10 @@ export const workspaceProtocol = (
     switch (request.tag) {
       case 'WatchWorkspace':
         return send(workspace)
+      case 'WatchProjectDecisions':
+        return send(decisions(watchedDecisions(request.payload)))
+      case 'WatchThreadBoard':
+        return send(board(watchedThread(request.payload).id))
       case 'WatchThread':
         return send(
           thread(watchedThread(request.payload).id).pipe(

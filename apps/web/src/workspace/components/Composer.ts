@@ -252,7 +252,7 @@ type Frame<M, R, S> = {
 } & ComposerSlots<M, S>
 
 type ComposerSlots<M, R = never> = {
-  readonly above?: View.Content<M, R> | undefined
+  readonly above?: View.Input<M, R> | undefined
   readonly tray?: View.Content<M, R> | undefined
 }
 

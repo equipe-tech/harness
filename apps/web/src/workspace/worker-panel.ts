@@ -23,6 +23,7 @@ export type DockedPreview = typeof DockedPreview.Type
 
 const PanelView = Schema.Literals([
   'Overview',
+  'Board',
   ...PullRequestView.literals,
   'Worker',
   'Command',
@@ -213,6 +214,13 @@ export const openedOverview = (panel: WorkerPanel): WorkerPanel => ({
   open: true,
   view: 'Overview',
   focusedRow: null,
+})
+
+export const openedBoard = (panel: WorkerPanel): WorkerPanel => ({
+  ...panel,
+  tray: null,
+  open: true,
+  view: 'Board',
 })
 
 export const toggledFinished = (panel: WorkerPanel, list: FinishedList): WorkerPanel => ({

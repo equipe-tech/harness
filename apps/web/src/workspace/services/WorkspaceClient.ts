@@ -4,7 +4,6 @@ import type { CreateProject, ProjectCreation } from '@harness/contracts/project-
 import type { AccountSignIn, ProviderName } from '@harness/contracts/provider-account'
 import { sideChatsHeader } from '@harness/contracts/side-chat'
 import {
-  Workspace,
   WorkspaceError,
   WorkspaceLiveRpc,
   WorkspaceRpc,
@@ -14,21 +13,24 @@ import {
   workspaceSyncHeader,
   workspaceUploadPath,
 } from '@harness/contracts/workspace-rpc'
+import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { confirmWorkspaceFrame, workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import type { WorkspaceState } from '@harness/contracts/workspace-sync'
-import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Schema, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Redacted, Schedule, Stream } from 'effect'
 import { Headers } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
 import { latestFirst } from '../thread-summary.ts'
 import { BackgroundWatch } from './BackgroundWatch.ts'
+import { BoardWatch } from './BoardWatch.ts'
+import { DecisionWatch } from './DecisionWatch.ts'
 import { GitHubStreams } from './GitHubStreams.ts'
 import { PullRequestWatch } from './PullRequestWatch.ts'
 import { TerminalWatch } from './TerminalWatch.ts'
 import {
   followThreadFrame,
   joinThreadParts,
-  reconnectGeneration,
+  WatchedWorkspace,
   watchedSnapshot,
 } from './thread-frames.ts'
 import type { WatchedThread } from './thread-frames.ts'
@@ -84,11 +86,7 @@ const watchRetry = Schedule.min([
   Schedule.while(({ input }: { readonly input: WorkspaceError }) => input.reason === 'Unavailable'),
 )
 
-export const WatchedWorkspace = Schema.Struct({
-  ...Workspace.fields,
-  reconnectGeneration,
-  reconnecting: Schema.optionalKey(Schema.Literal(true)),
-})
+export { WatchedWorkspace }
 
 const observeWorkspace = (open: OpenWatch) => {
   const traffic = { fullSnapshots: 0, deltas: 0, receivedRows: 0 }
@@ -459,6 +457,18 @@ export const workspaceWatches = (
         open((client, headers) => client.WatchBackgroundLog({ id, commandId }, { headers })),
     }),
     conversationWatches(open),
+    Layer.succeed(BoardWatch, (id) =>
+      followed(
+        open((client, headers) => client.WatchThreadBoard({ id }, { headers })),
+        Stream.empty,
+      ),
+    ),
+    Layer.succeed(DecisionWatch, (scope) =>
+      followed(
+        open((client, headers) => client.WatchProjectDecisions(scope, { headers })),
+        Stream.empty,
+      ),
+    ),
     pullRequestWatch(open),
     Layer.succeed(TerminalWatch, {
       list: (id) =>

@@ -39,8 +39,11 @@ const field = (args: unknown, key: string) => {
 
 const patchKey = 'input'
 
+export const outlinedPatch = (args: Schema.Json) =>
+  outlinePatch(typeof args === 'string' ? args : field(args, patchKey))
+
 const patchDescription = (args: Schema.Json): ToolDescription =>
-  Option.match(outlinePatch(typeof args === 'string' ? args : field(args, patchKey)), {
+  Option.match(outlinedPatch(args), {
     onNone: () => ({ kind: 'Edit', target: '' }),
     onSome: ({ paths, lines }) => ({
       kind: 'Edit',
@@ -81,6 +84,7 @@ export const toolTargets = new Map<string, ToolTarget>([
   ['files', described('Files', 'query', 'glob')],
   ['recall', { keys: [...recallTarget.keys, 'log'], describe: recallDescription }],
   ['rename_branch', described('BranchRename')],
+  ['board', described('Other', 'title')],
   ['apply_patch', { keys: [patchKey], describe: patchDescription }],
   ['exec', described('Script')],
   ['wait', described('Script')],

@@ -19,6 +19,7 @@ import { AnnounceThread } from './settings/announce-thread.ts'
 import { PlayCompletionSound } from './settings/completion-sound.ts'
 import { AppearancePage } from './settings/components/AppearancePage.ts'
 import { ChatPage } from './settings/components/ChatPage.ts'
+import { ExperimentalPage } from './settings/components/ExperimentalPage.ts'
 import { GitHubPage } from './settings/components/GitHubPage.ts'
 import { MemoryPage } from './settings/components/MemoryPage.ts'
 import { ModelsPage } from './settings/components/ModelsPage.ts'
@@ -256,12 +257,19 @@ const memoryPage = (h: H, workspace: WorkspaceResult) => {
 
 const workspacePage = (
   h: H,
-  area: 'Projects' | 'Threads' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
+  area: 'Experimental' | 'Projects' | 'Threads' | 'Worktrees' | 'Usage' | 'Server' | 'Updates',
   workspace: WorkspaceResult,
   state: AppModel,
   live: boolean,
 ) => {
   switch (area) {
+    case 'Experimental':
+      return ExperimentalPage(h, {
+        props: {
+          live: currentWorkspace(workspace) !== undefined,
+          picker: state.preferences.models.picker,
+        },
+      })
     case 'Projects':
       return ProjectsPage(h, {
         props: {

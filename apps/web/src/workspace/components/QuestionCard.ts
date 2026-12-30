@@ -3,11 +3,10 @@ import {
   fitsQuestions,
   hasChoices,
   isAnswered,
-  QuestionReply,
   Questions,
   replyText,
 } from '@harness/contracts/question'
-import type { Question } from '@harness/contracts/question'
+import type { Question, QuestionReply } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -18,6 +17,7 @@ import { icon } from '#components/Icon'
 
 import { answerFailureText } from '../answer-failure.ts'
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { BoardPick } from '../board-state.ts'
 import {
   AnswerDraft,
   blankDraft,
@@ -27,43 +27,17 @@ import {
   proposedText,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
+import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
 import { visualPreview } from './VisualPreview.ts'
 
-export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
-  'workspace/AnswerThreadQuestion',
-  {
-    args: {
-      id: ThreadId,
-      inputId: InputId,
-      toolCallId: ToolCallId,
-      questions: Questions,
-      reply: QuestionReply,
-    },
-    success: InputId,
-    error: WorkspaceError,
-  },
-) {
-  static readonly layer = this.toLayer(
-    workspaceCall(
-      (client) =>
-        ({ id, inputId, toolCallId, questions, reply }) =>
-          client.SubmitThreadInput({
-            id,
-            inputId,
-            text: replyText(questions, reply),
-            answer: { toolCallId, reply },
-          }),
-    ),
-  )
-}
-
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
   PickedOption: { label: Schema.String },
+  PickedOnBoard: { question: Schema.Number, label: Schema.String },
   EditedText: { text: Schema.String },
   PressedDigit: { digit: Schema.Number },
   PointedOption: { label: Schema.String },
@@ -88,6 +62,7 @@ const QuestionCardDef = Html.component({
     questions: Questions,
     live: Schema.Boolean,
     saved: Schema.optionalKey(AnswerDraft),
+    pick: Schema.optionalKey(BoardPick),
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
     inline: Schema.optionalKey(Schema.Boolean),
@@ -196,6 +171,10 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       sending: false,
       failure: null,
     }),
+  onPropsChange: ({ pick }, previous) =>
+    pick && pick.serial !== previous.pick?.serial
+      ? QuestionCardMessage.PickedOnBoard({ question: pick.question, label: pick.label })
+      : undefined,
   update: {
     PickedTab: ($, { index }) =>
       index >= 0 && index < $.props.questions.length
@@ -203,6 +182,16 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
+    PickedOnBoard: ($, { question, label }) =>
+      $.model.sending
+        ? $.model
+        : kept(
+            $.evolve({
+              active: question,
+              pointed: null,
+              ...redrafted($.props, { ...$.model, active: question }, pickedDraft, label),
+            }),
+          ),
     EditedText: ($, { text }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, editedDraft, text))),
     PressedDigit: ($, { digit }) => {

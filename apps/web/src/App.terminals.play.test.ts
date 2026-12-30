@@ -5,11 +5,11 @@ import type { UserTerminal } from '@harness/contracts/user-terminal'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
+import { run, settled } from './app-play.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
@@ -44,9 +44,6 @@ const requests = workspaceRequests(
 )
 
 const first: UserTerminal = { id: 'first', number: 1, status: 'Running' }
-
-const settled = <A>(queue: Queue.Queue<A>, value: A) =>
-  Queue.offer(queue, value).pipe(Effect.andThen(TestHost.settle))
 
 const mount = Effect.gen(function* () {
   const lists = yield* Queue.unbounded<ReadonlyArray<UserTerminal>>()
@@ -100,8 +97,7 @@ const mount = Effect.gen(function* () {
 
   const play = yield* HtmlPlay.make(app, { selected: id })
 
-  const listed = (terminals: ReadonlyArray<UserTerminal>) =>
-    Queue.offer(lists, terminals).pipe(Effect.andThen(TestHost.settle))
+  const listed = (terminals: ReadonlyArray<UserTerminal>) => settled(lists, terminals)
 
   return {
     play,
@@ -111,14 +107,6 @@ const mount = Effect.gen(function* () {
     refusedClose: settled(closes, new WorkspaceError({ reason: 'Unavailable' })),
   }
 })
-
-const run = <A, E>(effect: Effect.Effect<A, E, Effect.Services<typeof mount>>) =>
-  effect.pipe(
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
 
 test('opens one shell in an empty thread and none when the thread already has one', () =>
   run(

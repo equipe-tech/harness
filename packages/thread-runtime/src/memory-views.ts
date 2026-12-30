@@ -116,7 +116,15 @@ const ownerNotes = (sql: SqlClient.SqlClient, caller: ThreadId, available: State
     FROM owner
     LEFT JOIN memory_settings s ON owner.enabled=1 AND s.scope IN (owner.project,'') AND s.enabled=1
     LEFT JOIN memory_entries m ON m.scope=s.scope
-    ORDER BY m.updated_at DESC,m.id`
+    UNION ALL
+    SELECT owner.*,owner.project AS scope,'decision-' || d.number AS id,'Decision' AS kind,
+      'D' || d.number AS topic,
+      d.choice || COALESCE(' Instead of: ' || d.instead, '') || COALESCE(' Why: ' || d.why, '') AS text,
+      d.created_at AS updatedAt,NULL AS source,1 AS available
+    FROM owner JOIN workspace_settings s ON s.name='decision_observer' AND json_extract(s.value,'$.observer.enabled')=1
+    JOIN project_decisions d ON d.project=owner.project AND d.retired=0
+    WHERE owner.enabled=1 AND owner.coordinator=${caller}
+    ORDER BY updatedAt DESC,id`
 
 const missingHistory = ({ reason }: SqlError) =>
   reason._tag === 'UnknownError' &&

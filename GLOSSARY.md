@@ -335,8 +335,20 @@ _Avoid_: Run checkpoint, compaction boundary
 Preferences and project decisions the user has saved. A project note takes precedence over a personal preference with the same topic. Enabled projects include approved notes in model requests within a separate size budget.
 _Avoid_: Thread history, compaction summary
 
+**Project Decisions**:
+The experimental, numbered choices the user approves in a project conversation. The Board tab lists standing and retired choices. One observer can suggest changes across the workspace, but never approves them or shares decisions between projects.
+_Avoid_: Automatic approval, thread history
+
+**Decision usage**:
+The tokens and cost that Project Decisions add: the observer's reviews, plus an estimate for the approved decisions that each request carries. A thread includes its workers.
+_Avoid_: Quota, budget
+
+**Board**:
+The experimental view of a thread's plan and workers beside its conversation. Each step of the plan is a lane. A worker that names a lane sets its state.
+_Avoid_: Kanban, task list
+
 **Evidence link**:
-A project note's reference to a source thread, event sequence and history revision. Each saved decision needs one.
+A project note's reference to a source thread, event sequence and history revision. Each decision saved through Settings > Memory needs one. An approved choice in Project Decisions can outlive its link.
 _Avoid_: Permission, snapshot
 
 **History sharing**:

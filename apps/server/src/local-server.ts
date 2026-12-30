@@ -36,6 +36,8 @@ import {
 import type { PlatformError } from 'effect'
 import { FetchHttpClient } from 'effect/http'
 
+import { BoardSettings, makeBoardSettings } from './board-settings.ts'
+import { boardTool } from './board-tool.ts'
 import { sessionKeyLength } from './browser-session.ts'
 import { activeWork, continuableWaits } from './continuable-waits.ts'
 import { foregroundQuit } from './foreground-quit.ts'
@@ -80,6 +82,7 @@ import { makeThreadRequests } from './thread-requests.ts'
 import { UsageHistory } from './usage-history.ts'
 import { transcriptFolders } from './usage-transcript-files.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
+import { makeWorkspaceDecisions, WorkspaceDecisions } from './workspace-decisions.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { makeWorkspaceNaming } from './workspace-name-generation.ts'
@@ -206,7 +209,7 @@ const serve = Effect.fnUntraced(function* (
   const { providers, naming: namingProviders } = yield* makeRunProviders(homedir())
   const provider = Context.get(yield* Layer.build(providers(homedir())), ModelProvider)
   const { models } = provider
-  const { usage, invalidate } = yield* makeUsageSync(database, provider)
+  const { usage, invalidate, ledger } = yield* makeUsageSync(database, provider)
 
   const accounts = (provider.accounts?.() ?? Effect.succeed([])).pipe(
     Effect.orElseSucceed(() => []),
@@ -236,6 +239,13 @@ const serve = Effect.fnUntraced(function* (
   const namingStore = Context.get(namingContext, NamingStore)
   const suggestWorkspaceName = makeWorkspaceNaming(namingProviders)
 
+  const observerProvider = Context.get(
+    yield* Layer.build(namingProviders(homedir())),
+    ModelProvider,
+  )
+
+  const decisions = yield* makeWorkspaceDecisions(threads.decisions, observerProvider, ledger)
+
   const suggest: NameSuggestion = (request) =>
     namingStore.get.pipe(
       Effect.flatMap(({ automaticTitles, namingModel }) =>
@@ -256,7 +266,12 @@ const serve = Effect.fnUntraced(function* (
 
   const worktrees = Context.get(reclaim, WorktreeReclaim)
   const renameBranch = makeRenameBranch(threads, worktrees)
-  const tools = yield* runtimeToolDefinitions(database, models, renameBranch)
+  const board = yield* makeBoardSettings(database)
+
+  const tools = yield* runtimeToolDefinitions(database, models, renameBranch, {
+    tool: boardTool,
+    enabled: board.enabled,
+  })
 
   yield* Effect.forkScoped(
     worktrees.reclaimIdle.pipe(
@@ -296,6 +311,7 @@ const serve = Effect.fnUntraced(function* (
     { models, usage },
     worktrees.recovery,
     requests.service,
+    decisions.observe,
   ).pipe(
     Layer.tap((context) => {
       const { working, changes } = Context.get(context, ThreadExecution)
@@ -336,6 +352,8 @@ const serve = Effect.fnUntraced(function* (
     workspace: localWorkspace(database, authority, catalog, { models, tools, accounts, usage }),
     folders,
     naming,
+    decisions: Layer.succeed(WorkspaceDecisions, decisions.service),
+    board: Layer.succeed(BoardSettings, board.service),
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),

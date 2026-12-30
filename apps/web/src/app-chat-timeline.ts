@@ -1,4 +1,5 @@
 import type { InputId } from '@harness/contracts/ids'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import type { H } from './app-sheet.ts'
@@ -21,6 +22,7 @@ type Timeline = {
   readonly retained: boolean
   readonly pending: { readonly text: string; readonly inputId?: InputId } | undefined
   readonly retry: StopRetry<Message> | undefined
+  readonly decisions: ProjectDecisions | null
 }
 
 const timeline = (
@@ -37,11 +39,13 @@ const timeline = (
   stop: number | undefined,
   blocked: boolean,
   sending: boolean,
+  decisions: Timeline['decisions'],
 ) =>
   conversation(h, data, markRead, workers, display, {
     links,
     summary,
     retained,
+    decisions,
     ...(isSideChat(data) && {
       label: 'Side chat conversation',
       empty: 'Ask about this thread.',
@@ -56,7 +60,7 @@ const timeline = (
 export const chatTimeline = (
   h: H,
   data: ThreadDetail,
-  { markRead, workers, display, links, summary, retained, pending, retry }: Timeline,
+  { markRead, workers, display, links, summary, retained, pending, retry, decisions }: Timeline,
 ) =>
   h.lazy(
     timeline,
@@ -72,4 +76,5 @@ export const chatTimeline = (
     retry?.stop,
     retry?.blocked === true,
     retry?.sending === true,
+    decisions,
   )

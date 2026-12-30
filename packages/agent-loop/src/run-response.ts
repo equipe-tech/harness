@@ -80,6 +80,9 @@ const responseEndEvent = (request: ModelRequest, end: ResponseEnded, toolsRan: b
     usage: end.usage,
     ...(end.timing && { timing: end.timing }),
     promptCharacters: promptCharacters(request),
+    ...(request.memory?.decisionCharacters && {
+      decisionCharacters: request.memory.decisionCharacters,
+    }),
   }) satisfies ThreadEventData
 
 export const responseFailure = ({

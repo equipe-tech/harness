@@ -223,7 +223,10 @@ export const record = (name: string, startedAt: number) => {
     delegate: (
       task: string,
       worker: string,
-      profile: Pick<Extract<ThreadEventData, { _tag: 'TaskDelegated' }>, 'role' | 'settings'> = {},
+      profile: Pick<
+        Extract<ThreadEventData, { _tag: 'TaskDelegated' }>,
+        'role' | 'settings' | 'lane'
+      > = {},
     ) => {
       const toolCallId = nextCall()
 

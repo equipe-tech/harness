@@ -1,12 +1,18 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { patchTimeline } from '@harness/contracts/timeline-patch'
-import { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import type { ThreadFrame, ThreadPart, Workspace } from '@harness/contracts/workspace-rpc'
+import { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import type { ThreadFrame, ThreadPart } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Equal, Schema, Stream } from 'effect'
 
 import { withoutCutRun } from '../run-folds.ts'
 
-export const reconnectGeneration = Schema.optionalKey(Schema.Natural)
+const reconnectGeneration = Schema.optionalKey(Schema.Natural)
+
+export const WatchedWorkspace = Schema.Struct({
+  ...Workspace.fields,
+  reconnectGeneration,
+  reconnecting: Schema.optionalKey(Schema.Literal(true)),
+})
 
 export const WatchedThread = Schema.Struct({ ...ThreadDetail.fields, reconnectGeneration })
 

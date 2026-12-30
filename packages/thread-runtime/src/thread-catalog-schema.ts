@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { migrateCoordination } from './coordination-schema.ts'
+import { migrateDecisions } from './decision-schema.ts'
 import { migrateMemory } from './memory-schema.ts'
 import { migrateSavedProjects } from './saved-projects.ts'
 import { migrateSideChats } from './side-chats.ts'
@@ -35,6 +36,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('read_only', 'archived_checkout')) = 2
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('decision_projects', 'project_decisions')) = 2
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('detach_decision_sources', 'detach_observations')) = 2
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at', 'position')) = 5
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND name IN ('place_new_thread', 'raise_thread')) = 2
         AND (NOT EXISTS (${eventHistory(sql)}) OR (SELECT COUNT(*) FROM sqlite_schema
@@ -138,6 +141,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           }
 
           yield* migrateMemory(sql)
+
+          yield* migrateDecisions(sql)
 
           yield* migrateCoordination(sql, named('thread_group'))
 

@@ -42,6 +42,7 @@ const areaIcons: Record<Exclude<SettingsArea, 'Git & GitHub'>, IconName> = {
   Projects: 'folder',
   Worktrees: 'worktree',
   Server: 'server',
+  Experimental: 'flask',
   Updates: 'download',
 }
 

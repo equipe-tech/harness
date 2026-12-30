@@ -1,3 +1,4 @@
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import { Layer } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
@@ -10,6 +11,7 @@ import { styleLength } from '#components/StyleLength'
 
 import { appHead, changedAttention } from './app-attention.ts'
 import { commandUpdates, DeleteBackgroundCommand } from './app-background.ts'
+import { boardAccess, boardUpdates } from './app-board.ts'
 import { openedBranchChat } from './app-branch-chat.ts'
 import { bulkThreadUpdates } from './app-bulk-threads.ts'
 import {
@@ -23,6 +25,7 @@ import {
   startupUpdates,
   uploadImages,
 } from './app-composer.ts'
+import { requestedDecisionReference, threadDecisions } from './app-decisions.ts'
 import { AppDef } from './app-definition.ts'
 import { desktopUpdateUpdates } from './app-desktop-update.ts'
 import { enteredDraftUpdates } from './app-entered-draft.ts'
@@ -78,10 +81,12 @@ import { threadOrganizationUpdates } from './app-thread-organization.ts'
 import { threadPlacementUpdates } from './app-thread-placement.ts'
 import { threadPreviewCard } from './app-thread-preview.ts'
 import { RenameProject } from './projects/project-commands.ts'
+import { GetBoardSetting } from './queries/GetBoardSetting.ts'
 import { GetCheckoutFiles } from './queries/GetCheckoutFiles.ts'
 import { GetDiffFiles } from './queries/GetDiffFiles.ts'
 import { GetInboxPreviews } from './queries/GetInboxPreviews.ts'
 import { GetNewChat } from './queries/GetNewChat.ts'
+import { GetObserverReport } from './queries/GetObserverReport.ts'
 import { GetPullRequestDetail } from './queries/GetPullRequestDetail.ts'
 import { GetThread } from './queries/GetThread.ts'
 import { ListProjects } from './queries/ListProjects.ts'
@@ -100,6 +105,7 @@ import {
   UnarchiveThread,
   withoutArchiveError,
 } from './workspace/components/ThreadArchive.ts'
+import { SaveDecision } from './workspace/components/ThreadDecisions.ts'
 import {
   DeleteThread,
   deletionDialog,
@@ -217,6 +223,7 @@ export const AppNoDeps = AppDef.make({
     ...enteredDraftUpdates,
     ...sideChatUpdates,
     ...sideChatChangeUpdates,
+    RequestedDecisionReference: requestedDecisionReference,
     MovedCaret: movedCaret,
     HighlightedDrawerRow: highlightedDrawerRow,
     ClosedDrawer: closedDrawer,
@@ -309,6 +316,7 @@ export const AppNoDeps = AppDef.make({
       $.evolve({ workerPanel: (panel) => toggledFinished(panel, list) }),
     FocusedOverviewRow: ($, { row }) =>
       $.evolve({ workerPanel: (panel) => ({ ...panel, focusedRow: row }) }),
+    ...boardUpdates,
     OpenedWorkerOverview: ($) => $.evolve({ workerPanel: openedOverview }),
     ClosedWorkerTab: ($) =>
       $.evolve({
@@ -344,71 +352,78 @@ export const AppNoDeps = AppDef.make({
 
     const sources = { files: h.queries.files, skills: h.queries.skills }
 
-    const dock = workerDock(
-      h,
-      titled,
-      thread,
-      h.queries.worker,
-      h.queries.sideChat,
-      state,
-      {
-        detail: h.queries.pullRequestDetail,
-        checkoutFiles: h.queries.checkoutFiles,
-        diffFiles: h.queries.diffFiles,
-      },
-      sources,
-    )
-
-    const maximized = dock !== undefined && model.workerPanel.maximized
-
-    const shell = h.div
-      .class(...shellClass(dock !== undefined, model))
-      .attrs({
-        'data-chat-width': model.preferences.chatWidth.toLowerCase(),
-        'data-composer-style': model.preferences.composerStyle.toLowerCase(),
-      })
-      .onMount(RailWidth({ width: model.rail.width }))
-      .children(
-        windowWallpaper(h, workspace, state, maximized),
-        h.div
-          .class('desktop-rail-header')
-          .children(brandMark(h), h.span.class('desktop-rail-name').children('Harness')),
-        navigation(
-          h,
-          {
-            workspace,
-            thread,
-            projects: h.queries.projects,
-            previews: h.queries.inboxPreviews,
-          },
-          state,
-        ),
-        showsSidebarOverlay(model) && sidebarScrim(h),
-        AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
-        threadPreviewCard(h, { workspace, thread }, state),
-        content(h, { workspace: titled, thread, ...sources }, state, maximized),
-        dock,
-        deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
-          closed: AppMessage.ClosedDeletion(),
-          confirmed: AppMessage.ConfirmedDelete(),
-        }),
-        pullRequestMergeDialog(h, state, workspace),
-        groupDialog(h, model),
-        appProjectDialog(h, model),
-        appPalette(h, { model, props: h.props, queries: h.queries }),
-        model.preferences.inAppNotifications &&
-          notificationToasts(
-            h,
-            (key) => AppMessage.OpenedAlert({ key }),
-            (key) => AppMessage.DismissedAlert({ key }),
-          ),
-        ControlTooltip(h, {}),
+    const shell = (board: boolean, decisions: ProjectDecisions | null) => {
+      const dock = workerDock(
+        h,
+        titled,
+        thread,
+        h.queries.worker,
+        h.queries.sideChat,
+        state,
+        {
+          detail: h.queries.pullRequestDetail,
+          checkoutFiles: h.queries.checkoutFiles,
+          diffFiles: h.queries.diffFiles,
+        },
+        sources,
+        board,
+        decisions,
       )
+
+      const maximized = dock !== undefined && model.workerPanel.maximized
+
+      return h.div
+        .class(...shellClass(dock !== undefined, model))
+        .attrs({
+          'data-chat-width': model.preferences.chatWidth.toLowerCase(),
+          'data-composer-style': model.preferences.composerStyle.toLowerCase(),
+        })
+        .onMount(RailWidth({ width: model.rail.width }))
+        .children(
+          windowWallpaper(h, workspace, state, maximized),
+          h.div
+            .class('desktop-rail-header')
+            .children(brandMark(h), h.span.class('desktop-rail-name').children('Harness')),
+          navigation(
+            h,
+            {
+              workspace,
+              thread,
+              projects: h.queries.projects,
+              previews: h.queries.inboxPreviews,
+            },
+            state,
+          ),
+          showsSidebarOverlay(model) && sidebarScrim(h),
+          AsyncResult.isSuccess(workspace) && railResizer(h, model.rail),
+          threadPreviewCard(h, { workspace, thread }, state),
+          content(h, { workspace: titled, thread, ...sources }, state, maximized, decisions),
+          dock,
+          deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
+            closed: AppMessage.ClosedDeletion(),
+            confirmed: AppMessage.ConfirmedDelete(),
+          }),
+          pullRequestMergeDialog(h, state, workspace),
+          groupDialog(h, model),
+          appProjectDialog(h, model),
+          appPalette(h, { model, props: h.props, queries: h.queries }),
+          model.preferences.inAppNotifications &&
+            notificationToasts(
+              h,
+              (key) => AppMessage.OpenedAlert({ key }),
+              (key) => AppMessage.DismissedAlert({ key }),
+            ),
+          ControlTooltip(h, {}),
+        )
+    }
 
     return FollowedPullRequests(h, {
       key: 'followed-pull-requests',
       props: { generation: watchGeneration(workspace) },
-      view: () => shell,
+      view: () =>
+        boardAccess(h, state, (board) =>
+          threadDecisions(h, workspace, thread, state, (decisions) => shell(board, decisions)),
+        ),
     })
   },
 })
@@ -422,10 +437,13 @@ export const App = AppNoDeps.pipe(
       ChangeThreadGroup.layer,
       PlaceThreads.layer,
       DeleteBackgroundCommand.layer,
+      SaveDecision.layer,
       OpenTerminal.layer,
       CloseTerminal.layer,
       RestartTerminal.layer,
       GetInboxPreviews.layer,
+      GetBoardSetting.layer,
+      GetObserverReport.layer,
       GetNewChat.layer,
       ListProjects.layer,
       GetPullRequestDetail.layer,

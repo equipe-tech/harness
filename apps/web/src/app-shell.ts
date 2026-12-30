@@ -1,3 +1,4 @@
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { Scope } from 'effect'
 import type { HttpClient } from 'effect/http'
 import { AsyncResult } from 'effect/reactivity'
@@ -5,6 +6,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { resizer } from '#components/Resizer'
 
 import { workerActions } from './app-activity.ts'
+import { boardTabView } from './app-board.ts'
 import type { MentionSources } from './app-commands.ts'
 import { environmentSections } from './app-environment.ts'
 import type { PageQueries } from './app-pull-request-page-view.ts'
@@ -16,10 +18,12 @@ import { AppMessage, commandListFor } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
+import type { GetObserverReport } from './queries/GetObserverReport.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
 import { workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
+import type { BoardWatch } from './workspace/services/BoardWatch.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
 import type { TimelinePositions } from './workspace/services/TimelinePositions.ts'
@@ -94,6 +98,8 @@ export const workerDock = (
   state: AppModel,
   pullRequest: PageQueries,
   sources: MentionSources,
+  board: boolean,
+  decisions: ProjectDecisions | null,
 ) => {
   const coordinator = openThread(thread, state.selected)
 
@@ -108,6 +114,8 @@ export const workerDock = (
 
   return workerPanel<
     typeof AppMessage.Type,
+    | BoardWatch
+    | GetObserverReport
     | HttpClient.HttpClient
     | Scope.Scope
     | TerminalInput
@@ -128,6 +136,7 @@ export const workerDock = (
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
       preview: dockedPreview(state.workerPanel, coordinator.pendingQuestion),
+      board: boardTabView(h, workspace, coordinator, state, board, decisions),
       environment: environmentSections(h, workspace, coordinator, state),
       pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
       terminal: terminalTab(h, workspace, coordinator, state),

@@ -38,6 +38,7 @@ export const UsageEntry = Schema.Struct({
   provider: ProviderName,
   model: Schema.NonEmptyString,
   project: Schema.String,
+  observer: Schema.optionalKey(Schema.Literal(true)),
   responses: Schema.Natural,
   tokens: UsageTokens,
   cost: Schema.optionalKey(UsageCost),

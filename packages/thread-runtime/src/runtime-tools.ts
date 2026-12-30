@@ -41,26 +41,44 @@ export const workLoop = AgentLoop.make().pipe(
   Effect.provideServiceEffect(ToolRegistry, makeWorkTools()),
 )
 
+type BoardTool = { readonly tool: Tool; readonly enabled: () => boolean }
+
 export const runtimeToolDefinitions = (
   filename: string,
   models: ReadonlyArray<ModelCapability>,
   renameBranch?: Tool,
+  board?: BoardTool,
 ) => {
-  const registry = renameBranch ? makeWorkTools(renameBranch) : makeWorkTools()
+  const coordinatorTools = [renameBranch, board?.tool].filter((tool) => tool !== undefined)
+  const registry = makeWorkTools(...coordinatorTools)
 
   return Effect.map(registry, (built) => {
     const { definitions } = built
-    const catalog = codeModeCatalog(definitions, models)
+    const boardName = board?.tool.definition.name
 
-    const reserved = new Set([watchToolName, renameBranch?.definition.name])
+    const catalog = codeModeCatalog(
+      definitions.filter(({ name }) => name !== boardName),
+      models,
+    )
+
+    const withBoard = board && codeModeCatalog(definitions, models)
+    const coordinator = () => (withBoard && board.enabled() ? withBoard : catalog)
+
+    const reserved = new Set([
+      watchToolName,
+      ...coordinatorTools.map(({ definition }) => definition.name),
+    ])
+
     const worker = codeModeCatalog(definitions.filter(({ name }) => !reserved.has(name)))
 
     return {
       hasRecall: catalog.hasRecall,
-      coordinator: catalog.coordinator,
+      get coordinator() {
+        return coordinator().coordinator
+      },
       worker: worker.worker,
       readOnlyWorker: codeModeCatalog(readOnlyDefinitions(built)).worker,
-      loop: AgentLoop.make((delegates) => (delegates ? catalog : worker)).pipe(
+      loop: AgentLoop.make((delegates) => (delegates ? coordinator() : worker)).pipe(
         Effect.provideServiceEffect(ToolRegistry, registry),
       ),
     }

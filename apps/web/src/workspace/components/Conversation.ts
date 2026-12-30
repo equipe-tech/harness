@@ -1,6 +1,7 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId } from '@harness/contracts/ids'
 import { attachmentWithholdingNotice } from '@harness/contracts/input-attachment'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, ThreadSummary, TimelineEntry } from '@harness/contracts/workspace-rpc'
 import { Effect, Schedule, Schema, Stream } from 'effect'
 import { Component, Mount } from 'effect/ui'
@@ -25,6 +26,7 @@ import { agentMessage } from './AgentMessage.ts'
 import { answerCard } from './AnswerCard.ts'
 import { assistantMessage, replyOrigin } from './AssistantMessage.ts'
 import { CodeWraps } from './CodeBlock.ts'
+import { inlineDecisions } from './Direction.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
@@ -87,6 +89,7 @@ type Workers = ReadonlyArray<ThreadSummary>
 type Participants<M> = {
   readonly workers: Workers
   readonly links: ThreadLinks<M> | undefined
+  readonly decisions: ProjectDecisions | null
 }
 
 const noWorkers: Workers = []
@@ -232,11 +235,14 @@ const entriesView = <M>(
         ? runFoldRow(h, entry, display)
         : entryView(h, thread, participants, entry, display, first, retry)
 
-    if (entry === first && first.sentAt !== null) {
-      return [messageTime(h, first.sentAt).key('started').class('timeline-time'), row]
-    }
-
-    return row
+    return [
+      entry === first &&
+        first.sentAt !== null &&
+        messageTime(h, first.sentAt).key('started').class('timeline-time'),
+      row,
+      (entry._tag === 'Message' || entry._tag === 'Answer') &&
+        inlineDecisions(h, participants.decisions, entry.sequence),
+    ]
   })
 
 const workingView = <M>(h: Html.H<M>, thread: ThreadDetail, display: WorkDisplay) =>
@@ -425,6 +431,7 @@ export const conversation = <M>(
     label = 'Conversation timeline',
     summary,
     links,
+    decisions = null,
     pending,
     retry,
     retained = false,
@@ -433,6 +440,7 @@ export const conversation = <M>(
     readonly label?: string
     readonly summary?: ThreadSummary | undefined
     readonly links?: ThreadLinks<M>
+    readonly decisions?: ProjectDecisions | null
     readonly pending?: Pending | undefined
     readonly retry?: StopRetry<M> | undefined
     readonly retained?: boolean
@@ -450,7 +458,7 @@ export const conversation = <M>(
       const content = contentView(
         h,
         thread,
-        { workers, links },
+        { workers, links, decisions },
         workDisplay,
         pending,
         retry,

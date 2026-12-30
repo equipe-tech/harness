@@ -1,0 +1,587 @@
+import { Database } from 'bun:sqlite'
+import { expect, test } from 'bun:test'
+
+import { BunServices } from '@effect/platform-bun'
+import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
+import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
+import {
+  ThreadCatalog,
+  threadCatalogLayer,
+  makeThreadAuthority,
+} from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Layer, Option, Stream } from 'effect'
+
+import {
+  assistantText,
+  responseEnded,
+  scriptedProvider,
+  withOtherProvider,
+} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { makeDecisionObserver } from './decision-observer.ts'
+import { createThread, run, threadProject } from './scenario.test-utils.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
+import { makeWorkspaceDecisions } from './workspace-decisions.ts'
+
+const observer = { enabled: true, model: 'stub-claude', thinking: 'high' }
+const text = { choice: 'Keep thread positions stable.', instead: 'ordering by activity', why: null }
+
+const proposal = {
+  ...text,
+  operation: 'Add',
+  target: null,
+  sequence: 2,
+  quote: 'keep positions stable',
+}
+
+const measured = { input: 900, output: 40, cacheRead: 0, cacheWrite: 0 }
+
+const reply = (candidate: unknown) => () =>
+  Stream.make(assistantText(JSON.stringify({ proposal: candidate })), {
+    ...responseEnded(),
+    usage: measured,
+  })
+
+const setup = Effect.gen(function* () {
+  const { database, cwd: project, id: thread, directory } = yield* threadProject
+  const catalog = yield* Layer.build(threadCatalogLayer(database))
+  const threads = Context.get(catalog, ThreadCatalog)
+  const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+  const ledger = yield* QuotaLedger.pipe(Effect.provide(QuotaLedger.discard))
+
+  const scripted = scriptedProvider(
+    [reply(proposal), reply(proposal), reply(proposal)],
+    withOtherProvider,
+  )
+
+  const provider = {
+    ...(yield* ModelProvider.pipe(Effect.provide(scripted.layer))),
+    accounts: () =>
+      Effect.succeed([{ provider: 'Claude' as const, id: 'review', label: 'Observer' }]),
+  }
+
+  const decisions = yield* makeWorkspaceDecisions(threads.decisions, provider, ledger)
+  const { service } = decisions
+  const scope = { project, thread }
+  const enable = service.configure({ version: 'initial', observer })
+
+  return {
+    database,
+    scope,
+    directory,
+    catalog,
+    threads,
+    store,
+    ledger,
+    scripted,
+    provider,
+    decisions,
+    service,
+    enable,
+  }
+})
+
+const suggestion = (view: ProjectDecisions) => {
+  if (!view.proposal) {
+    throw new Error('Expected an observer suggestion')
+  }
+
+  return view.proposal
+}
+
+test('a completed chat hands only human input to the chosen observer; approval guides a new chat until retirement', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, directory, catalog, scope, service, decisions, enable, scripted } =
+        yield* setup
+
+      const { project, thread } = scope
+      const other = yield* createThread(database, project)
+
+      const main = scriptedProvider(
+        [
+          () => Stream.make(assistantText('Internal implementation details'), responseEnded()),
+          () => Stream.make(responseEnded()),
+          () => Stream.make(responseEnded()),
+          () => Stream.make(responseEnded()),
+          () => Stream.make(responseEnded()),
+        ],
+        withOtherProvider.map((m) => ({ ...m, contextWindow: 64_000 })),
+      )
+
+      const execution = Context.get(
+        yield* Layer.build(
+          threadExecutionLayer(
+            database,
+            yield* makeThreadAuthority,
+            () => main.layer,
+            Layer.succeedContext(catalog),
+            directory,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            decisions.observe,
+          ).pipe(Layer.provide(BunServices.layer)),
+        ),
+        ThreadExecution,
+      )
+
+      const submit = (id: typeof thread, message: string, key: string) =>
+        execution
+          .submit({ id, text: message, inputId: InputId.make(key) })
+          .pipe(
+            Effect.andThen(execution.follow({ id, after: 0, resume: false }).pipe(Stream.runDrain)),
+          )
+
+      expect((yield* service.settings).observer).toEqual({
+        enabled: false,
+        model: 'claude-sonnet-5-6',
+        thinking: 'low',
+      })
+
+      expect(
+        yield* service
+          .configure({ version: 'initial', observer: { ...observer, thinking: 'max' } })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: 'InvalidSettings' })
+
+      const settings = yield* enable
+      const second = { project: directory, thread: yield* createThread(database, directory) }
+
+      expect((yield* service.get(second)).observer).toEqual(observer)
+
+      yield* submit(
+        thread,
+        'Always keep positions stable instead of ordering by activity.',
+        'first',
+      )
+
+      const watch = service.watch(scope).pipe(
+        Stream.filter((value) => !!value.proposal),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      )
+
+      const preview = yield* watch
+
+      expect(preview.decisions).toEqual([])
+      expect(suggestion(preview).source).toEqual({ thread, sequence: 2, revision: 0 })
+      expect((yield* service.get({ project, thread: other })).proposal).toBeNull()
+
+      expect(scripted.requestAt(0)).toMatchObject({
+        model: 'stub-claude',
+        thinking: 'high',
+        tools: [],
+        account: Option.some('review'),
+      })
+
+      expect(scripted.requestAt(0).messages).toEqual([
+        {
+          _tag: 'UserMessage',
+          attachments: [],
+          mentions: [],
+          text: JSON.stringify({
+            decisions: [],
+            messages: [
+              {
+                sequence: 2,
+                text: 'Always keep positions stable instead of ordering by activity.',
+                questions: [],
+              },
+            ],
+          }),
+        },
+      ])
+
+      const accept = service.update({
+        ...scope,
+        version: preview.version,
+        change: { _tag: 'Accept', id: suggestion(preview).id, text },
+      })
+
+      const approved = yield* accept
+
+      expect(approved.decisions).toMatchObject([{ number: 1, retired: false, ...text }])
+      expect(yield* accept.pipe(Effect.flip)).toMatchObject({ reason: 'Busy' })
+      expect((yield* service.get(second)).decisions).toEqual([])
+
+      yield* submit(other, 'Improve the sidebar.', 'second')
+
+      expect(main.requestAt(1).model).toBe('stub')
+
+      expect(main.requestAt(1).messages[0]).toMatchObject({
+        _tag: 'RunNote',
+        text: expect.stringContaining('Keep thread positions stable.'),
+      })
+
+      const guided = Effect.sync(() => {
+        using db = new Database(database, { readonly: true })
+
+        return db
+          .query(
+            `SELECT json_extract(payload, '$.decisionCharacters') AS characters FROM thread_events
+              WHERE thread_id = ? AND json_extract(payload, '$._tag') = 'ResponseEnded'
+              ORDER BY sequence DESC LIMIT 1`,
+          )
+          .get(other)
+      })
+
+      expect(yield* guided).toEqual({ characters: 140 })
+
+      yield* submit(second.thread, 'Check the other project.', 'different')
+
+      expect(JSON.stringify(main.requestAt(2).messages)).not.toContain(text.choice)
+
+      const disabled = yield* service.configure({
+        version: settings.version,
+        observer: { ...observer, enabled: false },
+      })
+
+      expect((yield* service.get(scope)).decisions).toEqual([])
+      expect((yield* service.get(second)).observer.enabled).toBe(false)
+
+      yield* submit(other, 'Check the layout.', 'disabled')
+
+      expect(JSON.stringify(main.requestAt(3).messages)).not.toContain(text.choice)
+
+      yield* service.configure({ version: disabled.version, observer })
+
+      const retired = yield* service.update({
+        ...scope,
+        version: (yield* service.get(scope)).version,
+        change: { _tag: 'Retire', number: 1 },
+      })
+
+      expect(retired.decisions).toMatchObject([{ number: 1, retired: true }])
+
+      yield* submit(other, 'Check colors.', 'third')
+
+      expect(JSON.stringify(main.requestAt(4).messages)).not.toContain(text.choice)
+      expect(yield* guided).toEqual({ characters: null })
+    }),
+  ))
+
+test('structured questions give context but cannot supply a quote; no invalid target, unapproved provider or quota fallback', () =>
+  run(
+    Effect.gen(function* () {
+      const { scope, enable, threads, store, ledger, provider } = yield* setup
+      const runId = RunId.make('form')
+      const toolCallId = ToolCallId.make('ask')
+      const { thread } = scope
+
+      yield* enable
+
+      yield* store.appendBatch(thread, [
+        {
+          _tag: 'QuestionAsked',
+          toolCallId,
+          runId,
+          questions: [
+            {
+              question: 'Which order?',
+              field: 'ShortText',
+              options: [],
+              preview: 'Hidden details',
+            },
+          ],
+        },
+        {
+          _tag: 'QuestionAnswered',
+          toolCallId,
+          runId,
+          inputId: InputId.make('answer'),
+          text: 'Rendered form',
+          reply: { _tag: 'Answered', answers: [{ choices: [], text: 'keep positions stable' }] },
+        },
+      ])
+
+      const end = yield* store.append(thread, { _tag: 'RunEnded', runId })
+
+      if (end._tag !== 'RunEnded') {
+        throw new Error('Expected a completed run')
+      }
+
+      const input = yield* threads.decisions.observation(thread, end)
+
+      if (!input) {
+        throw new Error('Missing observation input')
+      }
+
+      expect(input.messages).toEqual([
+        { sequence: 2, questions: ['Which order?'], text: 'keep positions stable' },
+      ])
+
+      const candidate = scriptedProvider([
+        reply({ ...proposal, quote: 'Which order?' }),
+        reply({ ...proposal, operation: 'Replace', target: 12 }),
+        reply(proposal),
+      ])
+
+      const selected = {
+        ...provider,
+        stream: (yield* ModelProvider.pipe(Effect.provide(candidate.layer))).stream,
+      }
+
+      const observe = makeDecisionObserver(selected, ledger)
+
+      const exhausted = makeDecisionObserver(selected, {
+        ...ledger,
+        limited: () => Effect.succeed(new Set(['review'])),
+      })
+
+      expect(yield* exhausted(input, Effect.succeed(true))).toMatchObject({
+        outcome: 'Limited',
+        usage: null,
+      })
+
+      expect(yield* observe(input, Effect.succeed(false))).toMatchObject({ outcome: 'Unavailable' })
+      expect(candidate.requests).toHaveLength(0)
+
+      expect(yield* observe(input, Effect.succeed(true))).toMatchObject({
+        outcome: 'Rejected',
+        proposal: null,
+        usage: measured,
+      })
+
+      expect(yield* observe(input, Effect.succeed(true))).toMatchObject({ outcome: 'Rejected' })
+
+      expect(yield* observe(input, Effect.succeed(true))).toMatchObject({
+        outcome: 'Suggested',
+        proposal: { quote: 'Which order?\nkeep positions stable' },
+      })
+
+      expect(candidate.requests).toHaveLength(3)
+    }),
+  ))
+
+const pendingChange = (project: string, thread: ThreadId, version: string) => ({
+  project,
+  version,
+  through: 3,
+  proposal: {
+    ...text,
+    operation: 'Add' as const,
+    target: null,
+    id: 'p1',
+    quote: 'keep positions stable',
+    source: { thread, revision: 0, sequence: 2 },
+  },
+})
+
+const queued = (key: string) => {
+  const inputId = InputId.make(key)
+  const runId = RunId.make(key)
+
+  return [
+    {
+      _tag: 'InputQueued',
+      inputId,
+      delivery: 'Interrupt',
+      text: 'Always keep positions stable',
+      attachments: [],
+      mentions: [],
+    },
+    { _tag: 'InputAccepted', inputId, runId },
+    { _tag: 'RunEnded', runId },
+  ] as const
+}
+
+test('rechecks consent and the source at publication and approval, including old replies after reactivation', () =>
+  run(
+    Effect.gen(function* () {
+      const { scope, store, threads, enable, service } = yield* setup
+      const { thread, project } = scope
+      const { decisions } = threads
+      const configured = yield* enable
+
+      yield* store.appendBatch(thread, queued('input'))
+
+      const { version } = yield* service.get(scope)
+      const pending = pendingChange(project, thread, version)
+
+      const read = decisions.read(scope, pending)
+
+      const approve = decisions.update(
+        {
+          ...scope,
+          version,
+          change: { _tag: 'Accept', id: 'p1', text },
+        },
+        pending,
+      )
+
+      expect((yield* read).proposal?.id).toBe('p1')
+
+      yield* store.appendBatch(thread, queued('newer'))
+
+      expect((yield* read).proposal).toBeNull()
+      expect(yield* approve.pipe(Effect.flip)).toMatchObject({ reason: 'Busy' })
+
+      const newer = {
+        ...pending,
+        through: 6,
+        proposal: { ...pending.proposal, source: { ...pending.proposal.source, sequence: 5 } },
+      }
+
+      expect((yield* decisions.read(scope, newer)).proposal?.id).toBe('p1')
+
+      const disabled = yield* service.configure({
+        version: configured.version,
+        observer: { ...observer, enabled: false },
+      })
+
+      expect((yield* decisions.read(scope, newer)).proposal).toBeNull()
+
+      expect(yield* enable.pipe(Effect.flip)).toMatchObject({ reason: 'Busy' })
+
+      yield* service.configure({ version: disabled.version, observer })
+
+      expect((yield* decisions.read(scope, newer)).proposal).toBeNull()
+
+      yield* threads.memory.update({
+        project,
+        version: 'initial',
+        change: {
+          _tag: 'Configure',
+          policy: { enabled: false, workers: false, history: 'Private' },
+        },
+      })
+
+      expect(yield* service.get(scope)).toMatchObject({ permitted: false, observer })
+    }),
+  ))
+
+test('approved decisions outlive a deleted source, keep their numbers and are erased on project removal', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, scope, store, threads, enable, service } = yield* setup
+      const { thread, project } = scope
+
+      yield* enable
+
+      const { version } = yield* service.get(scope)
+      const current = { project, thread: yield* createThread(database, project) }
+
+      yield* store.appendBatch(thread, queued('input'))
+
+      yield* threads.decisions.update(
+        {
+          ...scope,
+          version,
+          change: { _tag: 'Accept', id: 'p1', text },
+        },
+        pendingChange(project, thread, version),
+      )
+
+      yield* threads.archives.archive(thread, 1)
+
+      expect((yield* service.get(current)).decisions).toMatchObject([{ number: 1, ...text }])
+
+      yield* threads.deletions.remove(thread, yield* threads.deletions.snapshot(thread), null)
+
+      const detached = yield* service.get(current)
+
+      expect(detached.decisions).toMatchObject([{ number: 1, source: null, ...text }])
+
+      const replaced = yield* service.update({
+        ...current,
+        version: detached.version,
+        change: {
+          _tag: 'Replace',
+          number: 1,
+          text: { ...text, choice: 'Pin the active thread.' },
+        },
+      })
+
+      expect(replaced.decisions).toMatchObject([
+        { number: 2, replaces: 1, retired: false },
+        { number: 1, retired: true },
+      ])
+
+      const forgotten = yield* service.update({
+        ...current,
+        version: replaced.version,
+        change: { _tag: 'Forget', number: 1 },
+      })
+
+      expect(forgotten.decisions.map((d) => d.number)).toEqual([2])
+
+      yield* threads.removeProject(project, 3)
+
+      expect(yield* service.get(current).pipe(Effect.flip)).toMatchObject({ reason: 'NotFound' })
+
+      yield* threads.addProject(project)
+
+      expect((yield* service.settings).observer).toEqual(observer)
+      expect(yield* service.get(current)).toMatchObject({ permitted: false, decisions: [] })
+    }),
+  ))
+
+test('records each review with its tokens and what the user did with the suggestion, without the message', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, scope, store, decisions, service, enable } = yield* setup
+      const { project } = scope
+
+      yield* enable
+
+      const suggest = Effect.fnUntraced(function* (thread: ThreadId) {
+        const target = { project, thread }
+
+        for (const event of yield* store.appendBatch(thread, queued('input'))) {
+          decisions.observe({ _tag: 'EventAppended', threadId: thread, event })
+        }
+
+        const view = yield* service.watch(target).pipe(
+          Stream.filter((value) => value.proposal !== null),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        )
+
+        return { ...target, version: view.version, id: suggestion(view).id }
+      })
+
+      const { id: dismissed, ...first } = yield* suggest(scope.thread)
+
+      yield* service.update({ ...first, change: { _tag: 'Dismiss', id: dismissed } })
+
+      const { id: edited, ...second } = yield* suggest(yield* createThread(database, project))
+
+      yield* service.update({
+        ...second,
+        change: { _tag: 'Accept', id: edited, text: { ...text, choice: 'Keep every position.' } },
+      })
+
+      const ignored = yield* suggest(yield* createThread(database, project))
+
+      for (const event of yield* store.appendBatch(ignored.thread, queued('newer').slice(0, 1))) {
+        decisions.observe({ _tag: 'EventAppended', threadId: ignored.thread, event })
+      }
+
+      yield* service.watch(ignored).pipe(
+        Stream.filter((value) => value.proposal === null),
+        Stream.runHead,
+      )
+
+      using db = new Database(database, { readonly: true })
+
+      const rows = db.query('SELECT * FROM decision_observations ORDER BY sequence').all()
+
+      expect(rows).toMatchObject(
+        ['Dismissed', 'Edited', 'Unanswered'].map((review) => ({
+          review,
+          outcome: 'Suggested',
+          model: 'stub-claude',
+          input: 900,
+          output: 40,
+        })),
+      )
+
+      expect(JSON.stringify(rows)).not.toContain('positions stable')
+    }),
+  ))

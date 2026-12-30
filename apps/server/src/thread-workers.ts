@@ -5,6 +5,18 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import type { WorkerProfile } from '@harness/contracts/worker-profile'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 
+const delegatedProfile = ({
+  worker: id,
+  role,
+  settings,
+  lane,
+}: Extract<ThreadEvent, { _tag: 'TaskDelegated' }>): WorkerProfile => ({
+  id,
+  name: role?.name ?? defaultWorkerName,
+  ...(settings && { settings }),
+  ...(lane && { lane }),
+})
+
 const workerProfiles = (history: ReadonlyArray<ThreadEvent>) => {
   const profiles = new Map<ThreadId, WorkerProfile>()
 
@@ -13,12 +25,12 @@ const workerProfiles = (history: ReadonlyArray<ThreadEvent>) => {
       continue
     }
 
-    const { worker: id, role } = event
-    const first = profiles.get(id)
-    const settings = first?.settings ?? event.settings
-    const name = first?.name ?? role?.name ?? defaultWorkerName
+    const first = profiles.get(event.worker)
 
-    profiles.set(id, { id, name, ...(settings && { settings }) })
+    profiles.set(
+      event.worker,
+      first ? { ...delegatedProfile(event), ...first } : delegatedProfile(event),
+    )
   }
 
   return [...profiles.values()]

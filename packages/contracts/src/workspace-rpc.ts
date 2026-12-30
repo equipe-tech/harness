@@ -8,6 +8,7 @@ import {
 } from './background-command.ts'
 import { checkoutRpcs } from './checkout-rpc.ts'
 import { GroupThreads, ProjectGroups } from './coordination.ts'
+import { decisionRpcs, WatchProjectDecisions } from './decision-rpc.ts'
 import { gitHubLiveRpcs, gitHubRpcs } from './github-connection.ts'
 import {
   GitHubItemStatus,
@@ -21,7 +22,8 @@ import {
   CloneRepository,
   GitHubProjectOrigin,
   GitHubRepositoryList,
-  GitHubRepositoryQuery,
+  GitHubLogin,
+  GitHubRepositoryRequest,
 } from './github-repositories.ts'
 import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import {
@@ -53,6 +55,7 @@ import { WorkspaceRecovery } from './server-trace.ts'
 import { sideChatRpcs } from './side-chat.ts'
 import { GetThreadAlertPreviews } from './thread-alert-preview.ts'
 import { ArchiveCompletedThread, ArchiveThread, UnarchiveThread } from './thread-archive.ts'
+import { boardRpcs, WatchThreadBoard } from './thread-board.ts'
 import { ThreadDeletion, WorktreeOutcome } from './thread-deletion.ts'
 import { RecordedAt, ThreadEvent, ThreadSequence } from './thread-event.ts'
 import { CreateThread, CreateThreadInGroup, SubmitThreadInput } from './thread-input.ts'
@@ -275,22 +278,10 @@ const UploadAttachment = Rpc.make('UploadAttachment', {
 
 export const WorkspaceUploadRpc = RpcGroup.make(UploadAttachment).middleware(WorkspaceAccess)
 
-const GitHubLogin = Schema.Struct({ login: Schema.NonEmptyString })
-
-const GitHubRepositoryRequest = Schema.UndefinedOr(
-  Schema.Union([
-    GitHubRepositoryQuery,
-    Schema.Struct({
-      ...GitHubLogin.fields,
-      page: Schema.optionalKey(Schema.Never),
-      search: Schema.optionalKey(Schema.Never),
-      owner: Schema.optionalKey(Schema.Never),
-    }),
-  ]),
-)
-
 export const WorkspaceRpc = RpcGroup.make(
   ...checkoutRpcs,
+  ...decisionRpcs,
+  ...boardRpcs,
   ...terminalRpcs,
   ...lifecycleRpcs,
   ...memoryRpcs,
@@ -446,6 +437,8 @@ export const WorkspaceRpc = RpcGroup.make(
 ).middleware(WorkspaceAccess)
 
 export const WorkspaceLiveRpc = RpcGroup.make(
+  WatchProjectDecisions,
+  WatchThreadBoard,
   ...pullRequestLiveRpcs,
   ...terminalLiveRpcs,
   WatchBackgroundCommands,

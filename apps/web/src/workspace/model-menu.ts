@@ -278,6 +278,8 @@ type ModelMenu<M> = {
   readonly editedSearch: (text: string) => M
   readonly side?: 'top' | 'bottom'
   readonly align?: 'start' | 'end'
+  readonly labelledBy?: string
+  readonly describedBy?: string
 }
 
 export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
@@ -295,6 +297,8 @@ export const modelMenu = <M>(h: Html.H<M>, menu: ModelMenu<M>) => {
     disabled: menu.disabled,
     side: menu.side ?? 'top',
     align: menu.align ?? 'start',
+    ...(menu.labelledBy && { labelledBy: menu.labelledBy }),
+    ...(menu.describedBy && { describedBy: menu.describedBy }),
     picked: (model) => pick(model === null ? {} : { model }),
     requestedOpen: menu.requestedOpen,
     requestedClose: menu.requestedClose,

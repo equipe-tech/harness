@@ -23,6 +23,8 @@ export const staticAssets = [
   'src/mermaid.css',
   'src/math.css',
   'src/pull-request.css',
+  'src/decisions.css',
+  'src/board.css',
   'src/message-file.css',
   'src/visuals.css',
   'src/palette.css',

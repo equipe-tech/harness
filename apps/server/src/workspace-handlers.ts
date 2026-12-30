@@ -19,6 +19,7 @@ import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
 
 import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
+import { BoardSettings } from './board-settings.ts'
 import { GitHubCliUpdates } from './github-cli-updates.ts'
 import { GitHubConnection, listForGitHubLogin } from './github-connection.ts'
 import { GitHubPreviews } from './github-previews.ts'
@@ -35,6 +36,7 @@ import { showsSideChats, sideChatHandlers } from './side-chat-handlers.ts'
 import { SideChats } from './side-chats.ts'
 import { terminalHandlers, terminalWatches } from './terminal-handlers.ts'
 import { ThreadArchive } from './thread-archive.ts'
+import { watchBoard } from './thread-board.ts'
 import { ThreadCreation } from './thread-creation.ts'
 import { ThreadDeletion } from './thread-deletion.ts'
 import { ThreadExecution } from './thread-execution.ts'
@@ -46,6 +48,7 @@ import { makeThreadWatchReads, watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { UsageHistory } from './usage-history.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
+import { WorkspaceDecisions } from './workspace-decisions.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
 import { workspaceFrames } from './workspace-stream.ts'
@@ -98,6 +101,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const folders = yield* ProjectFolders
         const naming = yield* NamingStore
         const memory = yield* WorkspaceMemory
+        const decisions = yield* WorkspaceDecisions
+        const board = yield* BoardSettings
         const lifecycle = yield* ThreadLifecycleStore
         const threadGroups = yield* ThreadGroupStore
         const workerLimit = yield* WorkerLimitStore
@@ -142,6 +147,12 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         })
 
         return {
+          GetBoardSetting: () => board.get,
+          SetBoardSetting: ({ enabled }) => board.set(enabled),
+          GetObserverSettings: () => decisions.settings,
+          UpdateObserverSettings: decisions.configure,
+          GetProjectDecisions: decisions.get,
+          UpdateProjectDecisions: decisions.update,
           GetMemory: ({ project }) => memory.read(project),
           ...terminalHandlers(execution.terminals),
           ...sideChatHandlers(sideChats, creation.ensureReady),
@@ -171,7 +182,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           GetStorage: () => maintenance.storage,
           SetStoragePolicy: maintenance.configure,
           CleanStorage: maintenance.clean,
-          UpdateMemory: memory.update,
+          UpdateMemory: (update) =>
+            memory.update(update).pipe(Effect.tap(() => decisions.refresh(update.project))),
           GetMemoryEvidence: memory.evidence,
           GetServerStatus: () => status.read(port),
           ReportWorkspaceRecovery: ({ cause, outcome, recoveryMs, connectedMs }) =>
@@ -256,6 +268,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             }),
           GetProviderUsage: (request) => reader.GetUsage(live && request?.force === true),
           GetUsageReport: usageHistory.report,
+          GetObserverReport: usageHistory.observer,
           MakeDefaultAccount: accounts.makeDefault,
           SignOutAccount: accounts.signOut,
           GetGitHubStatus: () => github.status,
@@ -301,7 +314,11 @@ export const workspaceHandlers = (live: boolean, port: number) =>
             ? ({ path, name }) => folders.rename(path, name).pipe(Effect.tap(published))
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           RemoveProject: live
-            ? ({ path }) => folders.remove(path).pipe(Effect.tap(published))
+            ? ({ path }) =>
+                folders.remove(path).pipe(
+                  Effect.tap(published),
+                  Effect.tap(() => decisions.refresh(path)),
+                )
             : () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
           GetProjectDefaults: () => folders.defaults,
           GetNamingSettings: () => naming.get,
@@ -339,7 +356,10 @@ export const workspaceHandlers = (live: boolean, port: number) =>
           RevealThreadFolder: ({ id }) => organization.reveal(id),
           GetThreadDeletion: ({ id }) => deletion.impact(id),
           DeleteThread: ({ id, confirmed }) =>
-            deletion.remove(id, confirmed).pipe(Effect.tap(changed(id))),
+            deletion.remove(id, confirmed).pipe(
+              Effect.tap(changed(id)),
+              Effect.tap(() => decisions.refresh(null)),
+            ),
         }
       }),
     ).pipe(Layer.provide(RateLimiter.layerStoreMemory)),
@@ -348,6 +368,7 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const reader = yield* WorkspaceReader
         const execution = yield* ThreadExecution
         const workspace = yield* makeWorkspaceFeed(reader, execution.changes)
+        const decisions = yield* WorkspaceDecisions
         const watches = yield* makeThreadWatchReads(reader)
         const bases = makeTimelineBases()
         const creation = yield* ThreadCreation
@@ -359,6 +380,8 @@ export const workspaceHandlers = (live: boolean, port: number) =>
         const pullRequests = yield* PullRequests
 
         return {
+          WatchProjectDecisions: decisions.watch,
+          WatchThreadBoard: ({ id }) => watchBoard(reader, execution.changes, id),
           WatchWorkspace: (_, { headers }) => {
             const feed = showsSideChats(headers) ? workspace : workspace.withoutSideChats
 
