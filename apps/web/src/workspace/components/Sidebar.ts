@@ -1,7 +1,7 @@
 import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Schedule, Stream } from 'effect'
 import type { View } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
+import { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
@@ -38,6 +38,8 @@ import { shelfGroups } from './SidebarShelves.ts'
 import { archiveNotice } from './ThreadArchive.ts'
 import type { ArchiveNotice } from './ThreadArchive.ts'
 import type { ThreadRowActions, ThreadRowState } from './ThreadRow.ts'
+
+export const WorkspaceSidebar = Html.ref('WorkspaceSidebar', 'aside')
 
 const iconButton = buttonClass({ variant: 'ghost', size: 'sm', iconOnly: true })
 
@@ -404,8 +406,9 @@ export const sidebar = <M, R, U>(
       : h.aside
 
   return aside
+    .ref(WorkspaceSidebar)
     .class(state.panelOpen ? 'sidebar sidebar-open' : 'sidebar')
-    .attrs({ id: 'workspace-sidebar', 'aria-label': 'Workspace' })
+    .attrs({ id: 'workspace-sidebar', tabindex: '-1', 'aria-label': 'Workspace' })
     .children(
       h.div
         .class('shortcuts')

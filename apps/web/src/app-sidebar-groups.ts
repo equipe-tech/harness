@@ -9,6 +9,7 @@ import { startedChat } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { lifecycleUpdates } from './app-lifecycle.ts'
 import { liveSidebar, selectedId } from './app-queries.ts'
+import { finishedRoomLoss, startedRoomLoss } from './app-room-loss.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -16,6 +17,7 @@ import { shownSidebarOrder } from './app-thread-navigation.ts'
 import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { settledGroupMove, startedGroupMove } from './workspace/group-moves.ts'
+import type { RoomLoss } from './workspace/room-panel.ts'
 import { selectionMenuKey, selectionPlans } from './workspace/selection-actions.ts'
 import type { GroupAction } from './workspace/sidebar-groups.ts'
 import {
@@ -27,7 +29,7 @@ import {
   groupRequest,
   membershipRequest,
 } from './workspace/sidebar-groups.ts'
-import type { DescribedGroup } from './workspace/sidebar-groups.ts'
+import type { DescribedGroup, GroupEditor } from './workspace/sidebar-groups.ts'
 import { pickSelection, selectableThread } from './workspace/sidebar-selection.ts'
 import type { SidebarSelection } from './workspace/sidebar-selection.ts'
 import { CopyText } from './workspace/thread-organization.ts'
@@ -48,8 +50,9 @@ export const visibleWorkspace = ($: Update) => {
   return liveSidebar(workspace.value, $.queries.thread, selected, $.model.threadChanges)
 }
 
-export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch }: AppModel) =>
+export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch, rooms }: AppModel) =>
   groupPending ||
+  rooms.loss !== null ||
   bulkPending(bulkThreads) ||
   bulkThreads?.phase === 'Review' ||
   lifecycleBatch?.phase === 'Pending'
@@ -57,8 +60,8 @@ export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch }: Ap
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !groupingLocked(model)
 
-export const acceptsDrops = ({ groupEditor, view }: AppModel) =>
-  groupEditor === null && view === 'Threads'
+export const acceptsDrops = ({ groupEditor, view, rooms }: AppModel) =>
+  rooms.loss === null && groupEditor === null && view === 'Threads'
 
 const offersSelectionMenu = ({ model, props, queries: { workspace, thread } }: AppScope) => {
   if (!AsyncResult.isSuccess(workspace)) {
@@ -85,7 +88,7 @@ const closePanel = { groupMenu: null, threadMenu: null, groupEditor: null, group
 
 const startPanel = { ...closePanel, lifecycleBatch: null }
 
-const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
+export const submitGroup = ($: Update, request: typeof GroupThreads.Type, confirmed?: RoomLoss) => {
   if (groupingLocked($.model)) {
     return $.model
   }
@@ -109,9 +112,16 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
     }
   }
 
+  const count = !confirmed && startedRoomLoss($, { _tag: 'Group', request }, workspace)
+
+  if (count) {
+    return count
+  }
+
   const sequence = $.model.groupSequence + 1
 
   return $.evolve({
+    rooms: { ...$.model.rooms, loss: confirmed ?? null },
     ...startedGroupMove($.model, sequence, request, workspace.threads),
     groupPending: true,
     lifecycleBatch: null,
@@ -127,7 +137,13 @@ const submitGroup = ($: Update, request: typeof GroupThreads.Type) => {
             sequence,
             error: settings.project === request.project ? null : 'Unavailable',
           }),
-        onFailure: ({ reason }) => AppMessage.SettledGroupChange({ sequence, error: reason }),
+        onFailure: (error) =>
+          confirmed && error._tag === 'RoomError' && error.reason === 'Changed'
+            ? AppMessage.RefusedRoomLoss({ sequence })
+            : AppMessage.SettledGroupChange({
+                sequence,
+                error: error._tag === 'RoomError' ? 'InvalidSettings' : error.reason,
+              }),
       }),
     ),
   )
@@ -218,6 +234,19 @@ const copyGroupReference = ($: Update, group: string) =>
     ),
   )
 
+const openUngroup = (
+  $: Update,
+  workspace: NonNullable<ReturnType<typeof visibleWorkspace>>,
+  groupEditor: Extract<GroupEditor, { mode: 'Ungroup' }>,
+) => {
+  const request = groupRequest(groupEditor)
+
+  return (
+    (request && startedRoomLoss($, { _tag: 'Group', request }, workspace)) ??
+    $.evolve({ ...startPanel, groupEditor })
+  )
+}
+
 const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
   const workspace = visibleWorkspace($)
 
@@ -249,14 +278,11 @@ const pickedGroupAction = AppDef.update('PickedGroupAction', ($, pick) => {
         },
       })
     case 'Ungroup':
-      return $.evolve({
-        ...startPanel,
-        groupEditor: {
-          mode: 'Ungroup',
-          project,
-          original,
-          threads: members.map(({ id }) => id),
-        },
+      return openUngroup($, workspace, {
+        mode: 'Ungroup',
+        project,
+        original,
+        threads: members.map(({ id }) => id),
       })
     default:
       return selection
@@ -406,10 +432,15 @@ export const sidebarGroupUpdates = {
 
     const threadChanges = settledGroupMove($.model.threadChanges, sequence, error === null)
 
-    if (error) {
-      return $.evolve({ threadChanges, groupPending: false, groupError: error })
-    }
-
-    return $.evolve({ threadChanges, groupPending: false, groupEditor: null, selection: null })
+    return $.combine(
+      ($) =>
+        $.evolve({
+          threadChanges,
+          groupPending: false,
+          groupError: error,
+          ...(error === null && { groupEditor: null, selection: null }),
+        }),
+      ($) => finishedRoomLoss($, sequence, error === null),
+    )
   }),
 }

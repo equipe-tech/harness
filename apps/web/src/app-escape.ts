@@ -8,6 +8,7 @@ import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { showsRoomLoss } from './workspace/ended-rooms.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
@@ -49,6 +50,7 @@ const openLayers = (model: AppModel) => [
   model.threadMenu !== null,
   model.modelMenu !== null,
   model.deletion !== null,
+  showsRoomLoss(model.rooms.loss),
   model.sideChats.deletion !== null,
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
@@ -104,6 +106,10 @@ export const focusedChat = ({ model, props, queries }: AppScope) => {
 export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
   if (openLayers(model).includes(true)) {
     return undefined
+  }
+
+  if (model.rooms.loss !== null) {
+    return AppMessage.ClosedRoomLoss({ sequence: model.groupSequence })
   }
 
   const lifecycle = dismissibleLifecycle(model)

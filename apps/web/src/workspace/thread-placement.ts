@@ -1,19 +1,20 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import { RoomFailure } from '@harness/contracts/room'
 import { PlaceThreads as Placement, ThreadPositions } from '@harness/contracts/thread-placement'
 import type { PlacementSide } from '@harness/contracts/thread-placement'
-import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 import { Command } from 'effect/ui'
 
-import { requireServerSupport, WorkspaceClient } from './services/WorkspaceClient.ts'
+import { requireRoomSupport } from './room-commands.ts'
+import { WorkspaceClient } from './services/WorkspaceClient.ts'
 import { selectableThread } from './sidebar-selection.ts'
 import { ThreadWriteOrder } from './thread-write-order.ts'
 
 export class PlaceThreads extends Command.Service<PlaceThreads>()('workspace/PlaceThreads', {
   args: Placement.fields,
   success: ThreadPositions,
-  error: WorkspaceError,
+  error: RoomFailure,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -21,13 +22,12 @@ export class PlaceThreads extends Command.Service<PlaceThreads>()('workspace/Pla
       const inOrder = yield* ThreadWriteOrder
 
       return (request) =>
-        client.PlaceThreads(request).pipe(
-          Effect.catchTag('RoomError', () =>
-            Effect.fail(new WorkspaceError({ reason: 'InvalidSettings' })),
-          ),
-          requireServerSupport,
-          inOrder([...request.expectedMemberships.map(({ thread }) => thread), request.anchor]),
-        )
+        client
+          .PlaceThreads(request)
+          .pipe(
+            requireRoomSupport,
+            inOrder([...request.expectedMemberships.map(({ thread }) => thread), request.anchor]),
+          )
     }),
   ).pipe(Layer.provide(ThreadWriteOrder.layer))
 }

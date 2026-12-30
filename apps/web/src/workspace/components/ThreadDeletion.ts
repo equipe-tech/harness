@@ -96,7 +96,16 @@ const consequence = (impact: ThreadDeletion | null) => {
     ...sideChatsLost(impact?.sideChats ?? 0),
   ]
 
-  return `Its ${listed.format(lost)} go with it.`
+  const details = `Its ${listed.format(lost)} go with it.`
+
+  if (!impact?.room) {
+    return details
+  }
+
+  const { name, posts } = impact.room
+  const count = posts === 1 ? 'only post' : `${posts} posts`
+
+  return `${details} The room of "${name}" and its ${count} go too, because no other thread is in the group.`
 }
 
 const sharedCopy: Record<Exclude<WorktreeState, 'Removable'>, string> = {
@@ -294,7 +303,7 @@ export const deletionDialog = <M>(
     role: 'alertdialog',
     open: prompt !== null,
     closed: prompt?.sending === true ? undefined : actions.closed,
-    viewportClass: 'deletion-viewport',
+    viewportClass: prompt?.impact?.room ? 'checkout-viewport' : 'deletion-viewport',
     popup: (dialog) =>
       dialog
         .popup(h.div.class('dialog'))
