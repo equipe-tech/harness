@@ -42,7 +42,7 @@ const memberRow = (
       ? label
       : `${label} · ${activityAge(lastActivityAt, now)}`
 
-  return h.li.key(id).children(
+  return h.li.key(`member-${id}`).children(
     activityRow(h, {
       status,
       title,
@@ -66,12 +66,17 @@ const listedMembers = (
   now: number | null,
 ) => {
   const active = members.filter(({ status }) => status === 'Running')
-  const finished = members.slice(active.length)
+  const finished = members.filter(({ status }) => status === 'Done')
+  const remaining = members.slice(active.length + finished.length)
   const { shown, folded } = foldRows(finished, expanded, ({ thread }) => thread.id === focused)
+  const toggle = finishedToggle(h, folded, expanded, AppMessage.ToggledRoomFinished())
+  const row = (member: Member) => memberRow(h, member, selected, now)
 
-  return h.div.children(
-    h.ul.children([...active, ...shown].map((row) => memberRow(h, row, selected, now))),
-    finishedToggle(h, folded, expanded, AppMessage.ToggledRoomFinished()),
+  return h.ul.children(
+    active.map(row),
+    shown.map(row),
+    toggle && h.li.key('finished').attr('role', 'none').children(toggle),
+    remaining.map(row),
   )
 }
 

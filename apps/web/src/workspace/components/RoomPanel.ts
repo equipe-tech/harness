@@ -107,7 +107,7 @@ const missingGroup = (h: H, { state, key }: RoomView) => {
     .class('room-message')
     .children(
       h.p.children(roomChangeFailureText('NotMember')),
-      text && CopyButton(h, { key, props: { text, label: 'Copy your draft' } }),
+      text && CopyButton(h, { key, props: { text, caption: 'Copy your draft' } }),
     )
 }
 
@@ -120,9 +120,28 @@ const roomHeader = (h: H, view: RoomView, title: RoomPart, name: string | undefi
     .children(h.div.class('room-headline').children(title ?? glance, menu), title && glance)
 }
 
-const roomBody = (h: H, view: RoomView, title: RoomPart): RoomPart => {
+type RoomFocus = ReturnType<typeof AppMessage.FocusedChat> | undefined
+
+const roomContainer = (h: H, { state, key }: RoomView, focused: RoomFocus) => {
+  const body = h.div.key(key).class('room')
+  const outgoing = state.rooms.drafts[key]?.outgoing
+
+  if (outgoing?.status !== 'Failed' || outgoing.unconfirmed) {
+    return body
+  }
+
+  return body
+    .on('focusin', () => {
+      const row = globalThis.document?.activeElement?.getAttribute('data-room-post-action')
+
+      return row ? AppMessage.FocusedOverviewRow({ row }) : focused
+    })
+    .on('focusout', AppMessage.FocusedOverviewRow({ row: null }))
+}
+
+const roomBody = (h: H, view: RoomView, title: RoomPart, focused: RoomFocus): RoomPart => {
   const { members, workspace, queries } = view
-  const body = h.div.key(view.key).class('room')
+  const body = roomContainer(h, view, focused)
 
   if (!workspace.rooms) {
     return body.children(
@@ -165,7 +184,7 @@ export const roomPanel = (h: H, view: RoomView, tabs: RoomPart): RoomPart => {
     workerActions,
     'Room',
     tabs ?? title,
-    roomBody(h, view, tabs ? title : undefined),
+    roomBody(h, view, tabs ? title : undefined, focused),
     { focused, header: roomAnnouncements(h, view) },
   )
 }

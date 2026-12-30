@@ -1,7 +1,7 @@
 import type { ThreadId } from '@harness/contracts/ids'
 import { mentionsFit } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
-import type { RoomFailure, RoomPost, RoomDelivery } from '@harness/contracts/room'
+import type { RoomFailure, RoomPost, RoomDelivery, RoomPostId } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Function } from 'effect'
 import type { View } from 'effect/ui'
@@ -283,6 +283,9 @@ const addressedThreads = Function.memoize(({ request }: Outgoing) => [
 export const outgoingLabel = (outgoing: Outgoing, threads: Threads) =>
   `You${recipients(addressedThreads(outgoing), threads)}`
 
+export const roomPostActionKey = (post: RoomPostId, edit: boolean) =>
+  `room-post:${post}:${edit ? 'edit' : 'discard'}`
+
 export const outgoingRoomPost = <M>(
   h: Html.H<M>,
   outgoing: Outgoing,
@@ -314,27 +317,27 @@ export const outgoingRoomPost = <M>(
             h.span
               .attr('role', 'alert')
               .children(roomPostFailureText(reason, (id) => title(threads, id))),
-            h.button
-              .class(small)
-              .attrs({
-                type: 'button',
-                disabled: hint && '',
-                ...describedHint(hint),
-              })
-              .on('click', () => (hint ? undefined : actions.retry))
-              .children('Retry'),
-            !unconfirmed &&
+            h.div.class('room-post-actions').children(
               h.button
                 .class(small)
-                .attrs({ type: 'button', disabled: editHint && '', ...describedHint(editHint) })
-                .on('click', () => (editHint ? undefined : actions.edit))
-                .children('Edit'),
-            !unconfirmed &&
-              h.button
-                .class(small)
-                .attr('type', 'button')
-                .on('click', actions.discard)
-                .children('Discard'),
+                .attrs({ type: 'button', disabled: hint && '', ...describedHint(hint) })
+                .on('click', () => (hint ? undefined : actions.retry))
+                .children('Retry'),
+              !unconfirmed &&
+                h.button
+                  .class(small)
+                  .attrs({ type: 'button', disabled: editHint && '', ...describedHint(editHint) })
+                  .attr('data-room-post-action', roomPostActionKey(request.post, true))
+                  .on('click', () => (editHint ? undefined : actions.edit))
+                  .children('Edit'),
+              !unconfirmed &&
+                h.button
+                  .class(small)
+                  .attr('type', 'button')
+                  .attr('data-room-post-action', roomPostActionKey(request.post, false))
+                  .on('click', actions.discard)
+                  .children('Discard'),
+            ),
           ],
     ),
   ]

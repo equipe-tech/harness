@@ -47,13 +47,17 @@ const other = {
   group: { id: 'other', name: 'Other' },
 }
 
+const mixed: ReadonlyArray<ThreadDetail['status']> = ['Idle', 'Failed', 'Idle']
+
 const members = Array.from(
   { length: Number(options['members'] ?? 2) - 2 },
   (_, index): ThreadDetail => ({
     ...member,
     title: `Check ${index}`,
     id: ThreadId.make(`task-${index}`),
-    status: index < 4 ? 'Running' : 'Done',
+    ...(options['mixed'] === undefined
+      ? { status: index < 4 ? 'Running' : 'Done' }
+      : { status: mixed[index] ?? 'Done', unseenFailure: false }),
   }),
 )
 
@@ -82,6 +86,8 @@ const requests = workspaceRequests(
   'MarkThreadRead',
   'GetThreadSession',
   'ChangeRoom',
+  'PostToRoom',
+  'ReadRoomPosts',
 )
 
 const watches = workspaceWatches(
@@ -115,6 +121,8 @@ Effect.gen(function* () {
         ListSkills: () => Effect.succeed([]),
         MarkThreadRead: () => Effect.void,
         GetThreadSession: () => Effect.succeed(waiting),
+        PostToRoom: unavailable,
+        ReadRoomPosts: () => Effect.succeed(page),
         ChangeRoom: ({ action }) =>
           SubscriptionRef.set(room, action._tag === 'TurnOn' ? page : { _tag: 'Off' }),
       }),
@@ -149,6 +157,10 @@ Effect.gen(function* () {
     root.send(AppMessage.OpenedRoomQuestion({ thread: waiting.id, sequence: 4 })),
   )
 
+  document.addEventListener('stop-collaboration', () => {
+    Effect.runSync(SubscriptionRef.set(room, { ...page, settings: { collaboration: false } }))
+  })
+
   document.addEventListener('change-room', () => {
     Effect.runSync(
       SubscriptionRef.update(room, (current): WatchedRoom =>
@@ -156,6 +168,10 @@ Effect.gen(function* () {
       ),
     )
   })
+
+  document.addEventListener('reconnecting', () =>
+    Effect.runSync(SubscriptionRef.set(room, { ...page, reconnecting: true })),
+  )
 
   return yield* Effect.never
 }).pipe(Effect.scoped, Effect.runFork)

@@ -48,7 +48,11 @@ const labelledButton = <M>(h: Html.H<M>, label: string, notice: CopyNotice, clic
 
 export const CopyButtonNoDeps = Html.component({
   name: 'CopyButton',
-  props: Schema.Struct({ text: Schema.String, label: Schema.optionalKey(Schema.String) }),
+  props: Schema.Struct({
+    text: Schema.String,
+    label: Schema.optionalKey(Schema.String),
+    caption: Schema.optionalKey(Schema.String),
+  }),
   model: Schema.Struct({ copy: Schema.Number, notice: CopyNotice }),
   message: CopyButtonMessage,
 }).make({
@@ -74,7 +78,7 @@ export const CopyButtonNoDeps = Html.component({
       copy === $.model.copy ? $.evolve({ notice: 'Idle' }) : $.model,
   },
   view: (h, { notice }) => {
-    const { label } = h.props
+    const { label, caption } = h.props
     const clicked = CopyButtonMessage.ClickedCopy()
 
     return label === undefined
@@ -82,7 +86,7 @@ export const CopyButtonNoDeps = Html.component({
           .class(buttonClass({ variant: 'ghost', size: 'xs' }))
           .attrs({ type: 'button', 'aria-live': 'polite' })
           .on('click', clicked)
-          .children(copyLabels[notice])
+          .children(notice === 'Idle' ? (caption ?? copyLabels.Idle) : copyLabels[notice])
       : labelledButton(h, label, notice, clicked)
   },
 })

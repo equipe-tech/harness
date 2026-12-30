@@ -1,7 +1,7 @@
 import { RoomAction } from '@harness/contracts/room'
-import { Equal } from 'effect'
+import { Effect, Equal, Option } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component } from 'effect/ui'
+import { Command, Component, Renderer } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
@@ -25,6 +25,24 @@ const showing = (model: AppModel, key: string) => {
 }
 
 const focusHeading = () => HtmlCommand.focus(RoomHeading, () => Component.noop)
+
+const FocusRoomOptions = Command.make('workspace/FocusRoomOptions', {}, () =>
+  Renderer.Refs.use((refs) => refs.lookup(RoomHeading)).pipe(
+    Effect.map((heading) => {
+      if (Option.isSome(heading)) {
+        const options = heading.value
+          .closest('.worker-panel')
+          ?.querySelector<HTMLButtonElement>('.room-headline button[aria-haspopup="menu"]:enabled')
+
+        const target = options ?? heading.value
+
+        target.focus({ preventScroll: true })
+      }
+
+      return Component.noop
+    }),
+  ),
+)
 
 const focusTurnOn = () => HtmlCommand.focus(TurnOnRoom, () => Component.noop)
 
@@ -119,7 +137,9 @@ const closedOff = AppDef.update('ClosedRoomOff', ($) => {
   const { turningOff } = rooms
 
   return turningOff && showing($.model, turningOff) && !busy(rooms, turningOff)
-    ? $.evolve({ rooms: { ...rooms, turningOff: null, change: null } }).run(focusHeading())
+    ? $.evolve({ rooms: { ...rooms, turningOff: null, change: null } }).run(
+        FocusRoomOptions.make({}),
+      )
     : $.model
 })
 

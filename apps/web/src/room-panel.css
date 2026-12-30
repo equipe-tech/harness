@@ -103,6 +103,25 @@
   margin: 0;
 }
 
+.room-status:has(.question-card) {
+  scroll-padding-block-end: calc(var(--control-height-sm) + 3 * var(--space-2));
+}
+
+.room-status .question-card {
+  overflow: clip;
+}
+
+.room-status .question-body :focus {
+  scroll-margin-block-end: var(--space-3);
+}
+
+.room-status .question-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--space-2));
+  background: var(--composer-tray-color);
+  box-shadow: 0 0 0 var(--edge-hairline-width) var(--composer-tray-color);
+}
+
 .room-message {
   grid-row: 2 / -1;
   display: flex;

@@ -131,6 +131,10 @@
   padding-inline-end: var(--space-8);
 }
 
+.room-content:has(+ .room-sent) {
+  min-height: 0;
+}
+
 .room-text {
   white-space: pre-wrap;
   unicode-bidi: plaintext;
@@ -166,6 +170,11 @@
   color: var(--ink-text-muted);
   font-size: var(--type-mini-size);
   line-height: var(--type-mini-leading);
-  padding-block-start: var(--space-0-5);
-  padding-inline-start: var(--space-2);
+  margin-block: var(--space-0-5) var(--space-2);
+  padding-inline: var(--space-2) var(--space-8);
+}
+
+.room-post-actions {
+  display: flex;
+  gap: var(--space-2);
 }

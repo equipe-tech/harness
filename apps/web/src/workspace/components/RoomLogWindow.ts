@@ -18,7 +18,29 @@ type WindowProps = typeof Props.Type
 
 type Row = { readonly index: number; readonly node: HTMLElement }
 
+type Reading = ReturnType<typeof anchorAt>
+
 const threshold = 24
+
+const textTop = (node: HTMLElement) =>
+  (node.querySelector('.room-text') ?? node).getBoundingClientRect().top
+
+const movingInset = (
+  reading: Reading,
+  rows: ReadonlyArray<Row>,
+  plan: Virtualizer.Plan,
+  inset: number,
+) => {
+  const row = rows.find(({ node }) => node === reading?.node)
+
+  if (!reading || !row) {
+    return inset
+  }
+
+  const text = textTop(row.node) - row.node.getBoundingClientRect().top
+
+  return reading.scroll + reading.top - text - plan.offsetOf(row.index)
+}
 
 const layout = ({ keys }: WindowProps): Virtualizer.Props => ({
   keys,
@@ -68,21 +90,30 @@ export const RoomLogWindow = Mount.makeStream(
         let props = layout(initial)
         let model = Virtualizer.init(props)
         let rows: ReadonlyArray<Row> = []
-        let anchor: ReturnType<typeof anchorAt>
+        let anchor: Reading
         let top = 0
         let inset = 0
         let seen = initial.total
         let nearStart = false
+        let scrolling: { readonly end: number; measured: boolean } | undefined
 
         const update = (message: Virtualizer.Message) => {
           model = Virtualizer.update(model, props, message).model
         }
 
-        const following = () => {
+        const trackScroll = () => {
           const { scrollTop } = viewport
 
           if (scrollTop === top) {
             return model.atEnd
+          }
+
+          if ('onscrollend' in viewport) {
+            scrolling ??= { end: model.length - model.height, measured: false }
+          }
+
+          if (scrollTop <= 0) {
+            return isAtTimelineEnd(viewport)
           }
 
           const returned =
@@ -97,7 +128,7 @@ export const RoomLogWindow = Mount.makeStream(
 
           top = scrollTop
 
-          anchor = anchorAt(rows, viewport)
+          anchor = anchorAt(rows, viewport, textTop)
 
           update(
             Virtualizer.Message.MovedViewport({
@@ -128,17 +159,15 @@ export const RoomLogWindow = Mount.makeStream(
           }
         }
 
-        const measure = (jump: boolean) => {
-          const { clientHeight: height, scrollTop } = viewport
-          const width = list.clientWidth
-
-          if (!height || !width) {
-            return
+        const readingAt = (scrollTop: number, prepended: boolean) => {
+          if (scrollTop <= 0 && !prepended) {
+            return undefined
           }
 
-          const follow = jump || model.height === 0 || following()
-          const reading = scrollTop === top ? anchor : anchorAt(rows, viewport)
+          return scrollTop === top ? anchor : anchorAt(rows, viewport, textTop)
+        }
 
+        const place = (height: number, width: number, reading: Reading) => {
           update(
             Virtualizer.Message.MeasuredItems({
               width,
@@ -153,16 +182,42 @@ export const RoomLogWindow = Mount.makeStream(
 
           const scrollRange = Math.round(inset + plan.total) - height
 
+          if (scrolling) {
+            scrolling.measured = true
+
+            inset = movingInset(reading, rows, plan, inset)
+          }
+
           list.style.height = `calc(100% + ${scrollRange}px)`
 
           for (const { node, index } of rows) {
             node.style.transform = `translateY(${inset + plan.offsetOf(index)}px)`
           }
+        }
 
-          if (follow) {
-            viewport.scrollTop = viewport.scrollHeight
-          } else {
-            restoreAnchor(reading, viewport)
+        const measure = (cause: 'Resize' | 'Jump' | 'Prepend') => {
+          const { clientHeight: height, scrollTop } = viewport
+          const width = list.clientWidth
+
+          if (!height || !width) {
+            return
+          }
+
+          const follow = cause === 'Jump' || model.height === 0 || trackScroll()
+          const reading = readingAt(scrollTop, cause === 'Prepend')
+
+          if (cause !== 'Resize') {
+            scrolling = undefined
+          }
+
+          place(height, width, reading)
+
+          if (!scrolling) {
+            if (follow) {
+              viewport.scrollTop = viewport.scrollHeight
+            } else {
+              restoreAnchor(reading, viewport)
+            }
           }
 
           publish(follow || isAtTimelineEnd(viewport))
@@ -170,7 +225,7 @@ export const RoomLogWindow = Mount.makeStream(
 
         const controller = new AbortController()
         const { signal } = controller
-        const observer = new ResizeObserver(() => measure(false))
+        const observer = new ResizeObserver(() => measure('Resize'))
 
         const focused = () => {
           const row = rows.find(({ node }) => node.contains(list.ownerDocument.activeElement))
@@ -188,16 +243,33 @@ export const RoomLogWindow = Mount.makeStream(
               : Virtualizer.Message.BlurredItems(),
           )
 
-          publish(following())
+          publish(trackScroll())
         }
 
         const scroll = () => {
           if (top !== viewport.scrollTop) {
-            publish(following())
+            publish(trackScroll())
+          }
+        }
+
+        const settled = () => {
+          scroll()
+
+          const movement = scrolling
+
+          scrolling = undefined
+
+          if (movement?.measured) {
+            const returned =
+              viewport.scrollTop > 0 && Virtualizer.same(viewport.scrollTop, movement.end)
+
+            measure(returned ? 'Jump' : 'Resize')
           }
         }
 
         viewport.addEventListener('scroll', scroll, { signal, passive: true })
+
+        viewport.addEventListener('scrollend', settled, { signal })
 
         list.addEventListener('focusin', focused, { signal })
 
@@ -214,6 +286,7 @@ export const RoomLogWindow = Mount.makeStream(
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             const jump = next.jump !== current.jump
+            const prepended = next.keys[0] !== current.keys[0]
 
             if (next.keys !== current.keys) {
               props = layout(next)
@@ -231,7 +304,7 @@ export const RoomLogWindow = Mount.makeStream(
               observer.observe(node)
             }
 
-            measure(jump)
+            measure(jump ? 'Jump' : prepended ? 'Prepend' : 'Resize')
           }),
         ).pipe(Effect.forkScoped({ startImmediately: true }))
       }),

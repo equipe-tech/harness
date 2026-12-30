@@ -18,12 +18,12 @@ const endVisible = (index: number) =>
    ${rect(row(index))}?.bottom > ${rect(viewport)}?.top &&
    ${viewport}.scrollHeight - ${viewport}.scrollTop - ${viewport}.clientHeight <= 1`
 
-const opened = async (count: number, paging = false) => {
+const opened = async (count: number, attributes = '') => {
   const page = await openPage({
     width: 360,
     height: 800,
     head: '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; style-src \'self\'">',
-    body: `<body data-count="${count}" ${paging ? 'data-paging' : ''}>`,
+    body: `<body data-count="${count}" ${attributes}>`,
   })
 
   expect(await waitFor(page, endVisible(count))).toBe(true)
@@ -203,8 +203,149 @@ test.each([50, 5000])('windows %i posts and follows additions only at the end', 
   expect(await page.evaluate<number>(mounted)).toBeLessThanOrEqual(60)
 })
 
+test('a delivery stays closer to its post than the next, including wrapped failures and resend', async () => {
+  const page = await opened(6, 'data-deliveries data-consecutive')
+
+  await page.cdp('Emulation.setDeviceMetricsOverride', {
+    width: 360,
+    height: 800,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+
+  await frame(page, '')
+
+  const gaps = await page.evaluate<
+    Array<{ above: number; below: number }>
+  >(`[1, 3, 4, 5].map(index => {
+    const row = document.querySelector('li[aria-posinset="' + index + '"]')
+    const text = row.querySelector('.room-text').getBoundingClientRect()
+    const next = row.nextElementSibling.querySelector('.room-text').getBoundingClientRect()
+    const line = row.querySelector('.room-sent')
+    const status = (line.querySelector('span') ?? line).getBoundingClientRect()
+    return { above: status.top - text.bottom, below: next.top - line.getBoundingClientRect().bottom }
+  })`)
+
+  expect(await page.evaluate(`!!${row(4)}.querySelector('.room-sent button')`)).toBe(true)
+
+  expect(
+    await page.evaluate(`(() => {
+    const failure = ${row(5)}.querySelector('.room-sent span')
+    return failure.clientHeight > parseFloat(getComputedStyle(failure).lineHeight)
+  })()`),
+  ).toBe(true)
+
+  expect(
+    await page.evaluate(`[...document.querySelectorAll('.room-post')].every(row => {
+    const copy = row.querySelector('.copy-action button').getBoundingClientRect()
+    const text = row.querySelector('.room-text').getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(row.querySelector('.room-sent'))
+    return copy.width >= 28 && copy.height >= 28 && text.right <= copy.left &&
+      [...range.getClientRects()].every(rect => rect.right <= copy.left || rect.top >= copy.bottom)
+  })`),
+  ).toBe(true)
+
+  for (const { above, below } of gaps) {
+    expect(above).toBeLessThan(below)
+  }
+})
+
+test('the top stays at zero when the first visible post is remeasured without a prepend', async () => {
+  const page = await opened(145, 'data-paging')
+
+  await page.evaluate(`${viewport}.scrollTop = 0`)
+
+  expect(await waitFor(page, `!!${row(96)} && !!document.querySelector('#prepend')`)).toBe(true)
+
+  await frame(page, `${row(96)}.querySelector('.room-by').style.paddingBlockStart = '68px'`)
+
+  expect(await page.evaluate(`${viewport}.scrollTop`)).toBe(0)
+})
+
+test('growing a post above the reader keeps the text steady without retargeting a scroll', async () => {
+  const page = await opened(145, 'data-paging')
+
+  await frame(page, 'log.scrollTop = 1240')
+
+  const positions = await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const log = ${viewport}
+    const origin = log.scrollTop
+    const reading = [...log.querySelectorAll('li')].find(item =>
+      item.getBoundingClientRect().top > log.getBoundingClientRect().top
+    )
+    const start = reading.getBoundingClientRect().top
+    const position = () => [log.scrollTop - origin, reading.getBoundingClientRect().top - start]
+    log.addEventListener('scrollend', () => {
+      const moving = position()
+      requestAnimationFrame(() => resolve({ moving, settled: position() }))
+    }, { capture: true, once: true })
+    log.scrollTop -= 8
+    log.dispatchEvent(new Event('scroll'))
+    const above = reading.previousElementSibling.previousElementSibling
+    above.querySelector('.room-by').style.paddingBlockEnd = '68px'
+  }))`)
+
+  expect(positions).toEqual({ moving: [-8, 8], settled: [60, 8] })
+})
+
+test.each([
+  ['Home', 'start'],
+  ['End', 'end'],
+])('%s reaches the edge when rows grow during the scroll', async (key, edge) => {
+  const page = await opened(145, 'data-paging')
+
+  await frame(page, 'log.scrollTop = 1240')
+
+  await page.evaluate(`(() => {
+    const log = ${viewport}
+    log.focus()
+    window.settled = new Promise(resolve => {
+      log.addEventListener('scroll', () => {
+        log.style.setProperty('--control-height-xs', '112px')
+        log.addEventListener('scrollend', () => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve({
+            start: log.scrollTop,
+            end: log.scrollHeight - log.scrollTop - log.clientHeight
+          })))
+        }, { once: true })
+      }, { once: true })
+    })
+  })()`)
+
+  await page.press(key)
+
+  expect(await page.evaluate('window.settled')).toMatchObject({ [edge]: 0 })
+})
+
+test.each([
+  ['date', 'data-paging'],
+  ['date and author', 'data-paging data-consecutive'],
+])('Home keeps the text in place when paging removes the %s', async (_, attributes) => {
+  const page = await opened(145, attributes)
+
+  const text = `${row(96)}?.querySelector('.room-text')`
+  const top = `${rect(text)}?.top`
+
+  await page.evaluate(`${viewport}.focus()`)
+
+  await page.press('Home')
+
+  expect(
+    await waitFor(page, `${viewport}.scrollTop === 0 && !!document.querySelector('#prepend')`),
+  ).toBe(true)
+
+  const before = await page.evaluate<number>(top)
+
+  await page.evaluate("document.querySelector('#prepend').click()")
+
+  expect(await waitFor(page, `!!${row(95)} && !${row(96)}?.querySelector('.room-day')`)).toBe(true)
+
+  expect(Math.abs((await page.evaluate<number>(top)) - before)).toBeLessThan(1)
+})
+
 test('keeps post 100 in place across an older page, new posts and a growing row above it', async () => {
-  const page = await opened(145, true)
+  const page = await opened(145, 'data-paging')
 
   await page.evaluate(`${viewport}.scrollTop = 0`)
 

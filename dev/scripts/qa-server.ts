@@ -194,7 +194,8 @@ const launch = async (
   })
 
   const errors = child.stderr.text()
-  const timeout = setTimeout(() => child.kill('SIGKILL'), 25_000)
+  const startupMs = Math.min(25_000 + posts * 10, 2_147_483_647)
+  const timeout = setTimeout(() => child.kill('SIGKILL'), startupMs)
 
   try {
     let output = ''

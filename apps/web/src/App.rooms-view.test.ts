@@ -2,16 +2,19 @@ import { expect, test } from 'bun:test'
 
 import { RoomPostId } from '@harness/contracts/room'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
+import { Schema } from 'effect'
+import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Scene, Story } from 'effect/ui/testing'
 
 import { commandEntries } from './app-palette-commands.ts'
-import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import { apiMember, releaseRoom } from './room-posts.fixture.ts'
-import { CopyButton } from './workspace/components/CopyButton.ts'
+import { CopyButton, HideCopyNotice } from './workspace/components/CopyButton.ts'
+import { CopyText } from './workspace/thread-organization.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
 
 const menu = 'group-options-["/work","release"]'
@@ -100,7 +103,20 @@ test('a lost group offers the outgoing post before the next text in a single cop
     workspace: { preview: false, threads: [], rooms: [] },
   })
 
-  expect(Scene.children(scene.view, CopyButton)[0]?.props).toMatchObject({
-    text: 'Sent first\nNext draft',
-  })
+  const props = Schema.decodeUnknownSync(CopyButton.props)(
+    Scene.children(scene.view, CopyButton)[0]?.props,
+  )
+
+  HtmlScene.start(CopyButton, props)
+    .expect(button('Copy your draft'))
+    .toHaveText('Copy your draft')
+    .click(button('Copy your draft'))
+    .resolve(issued(CopyText.make({ text: 'Sent first\nNext draft' })), Component.noop)
+    .expect(HtmlLocator.role('button'))
+    .toHaveText('Copied')
+    .keepPending(HideCopyNotice)
+    .click(button('Copied'))
+    .fail(CopyText, 'Denied')
+    .expect(HtmlLocator.role('button'))
+    .toHaveText('Copy failed')
 })

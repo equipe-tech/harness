@@ -8,6 +8,7 @@ import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
+import { ReturnFocus } from '#components/ReturnFocus'
 
 import type { RoomPart, RoomView } from '../../app-room-view.ts'
 import type { H } from '../../app-sheet.ts'
@@ -236,6 +237,8 @@ const jumpButton = (h: LogH, unseen: number) =>
       h.button
         .class('jump-latest-button', buttonClass({ variant: 'secondary', size: 'xs' }))
         .attr('type', 'button')
+        .onMount(ReturnFocus({ container: '.room-log', target: '.room-scroll' }))
+        .on('mousedown', () => undefined, { preventDefault: 'always' })
         .on('click', RoomLogMessage.ClickedJump())
         .children(icon(h, 'chevronDown'), jumpLabel(unseen)),
     )

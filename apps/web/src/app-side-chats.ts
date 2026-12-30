@@ -1,4 +1,5 @@
 import type { InputId, ThreadId } from '@harness/contracts/ids'
+import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { sideParent } from './app-chat-thread.ts'
@@ -6,6 +7,7 @@ import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
 import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
 import { listedThread, selectedId } from './app-queries.ts'
+import { QuestionForm } from './app-question.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
 import { openThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
@@ -151,10 +153,13 @@ const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
 const switchToParent = ($: Update, id: ThreadId) => {
   const { workerPanel, overlaidPanel } = $.model
   const open = !coversCoordinator(workerPanel, overlaidPanel)
+  const next = $.evolve({ workerPanel: { ...parentOwned(workerPanel), open } })
 
-  return $.evolve({ workerPanel: { ...parentOwned(workerPanel), open } }).run(
-    HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id })),
-  )
+  if (workerPanel.view === 'Room' && openThread($.queries.thread, id)?.pendingQuestion) {
+    return next.run(HtmlCommand.focus(QuestionForm, () => Component.noop))
+  }
+
+  return next.run(HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id })))
 }
 
 const switchedChat = AppDef.update('SwitchedChat', ($) => {

@@ -1,12 +1,15 @@
 import type { RoomFailure, RoomPost, RoomPostId } from '@harness/contracts/room'
 import { Array as Arr, Equal, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command } from 'effect/ui'
+import { Command, Component } from 'effect/ui'
+import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
 import { saveRoomEditor, settledRoomSave } from './app-saved-drafts.ts'
 import { AppMessage } from './app-state.ts'
 import { enteredRow, hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
+import { RoomHeading } from './workspace/components/RoomPanel.ts'
+import { roomPostActionKey } from './workspace/components/RoomPostRow.ts'
 import {
   closedTrigger,
   dismissedTrigger,
@@ -295,6 +298,20 @@ const checked = AppDef.update('CheckedRoomPost', ($, event) => {
   return provesMissing(page, draft.outgoing.since) ? missing($, key, draft) : $.model
 })
 
+const afterResolution = ($: Update, post: RoomPostId, edit: boolean) => {
+  const { workerPanel } = $.model
+
+  if (workerPanel.focusedRow !== roomPostActionKey(post, edit)) {
+    return $.model
+  }
+
+  const panel = { ...workerPanel, focusedRow: null }
+
+  return roomAccess($.queries).readOnly
+    ? $.evolve({ workerPanel: panel }).run(HtmlCommand.focus(RoomHeading, () => Component.noop))
+    : $.evolve({ workerPanel: { ...panel, composer: 'Room', claimsFocus: true } })
+}
+
 const resolved = ($: Update, event: Post, edit: boolean) => {
   const draft = outgoingDraft($, event)
 
@@ -306,14 +323,19 @@ const resolved = ($: Update, event: Post, edit: boolean) => {
     return $.model
   }
 
-  return settle($, event.key, {
+  const next = {
     ...draft,
     ...(edit && {
       message: reopenedMessage(draft.outgoing.message, draft.message),
       trigger: closedTrigger,
     }),
     outgoing: null,
-  })
+  }
+
+  return $.combine(
+    ($) => settle($, event.key, next),
+    ($) => afterResolution($, event.post, edit),
+  )
 }
 
 const repeatable = (post: RoomPost, { members }: Editor) => {

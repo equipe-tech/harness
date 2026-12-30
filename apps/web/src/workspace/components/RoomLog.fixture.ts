@@ -10,6 +10,8 @@ import { BrowserHost, Html } from 'effect/ui/html'
 import { RoomLog } from './RoomLog.ts'
 
 const paging = document.body.hasAttribute('data-paging')
+const consecutive = document.body.hasAttribute('data-consecutive')
+const deliveries = document.body.hasAttribute('data-deliveries')
 const count = Number(document.body.dataset['count'])
 const author = ThreadId.make('payments')
 
@@ -34,13 +36,33 @@ const outgoing = {
   reason: null,
 } satisfies Component.Props<typeof RoomLog>['outgoing']
 
+const statuses: ReadonlyArray<RoomPost['deliveries']> = [
+  [],
+  [],
+  [{ thread: author, state: 'Sent' }],
+  [{ thread: author, state: 'Failed', reason: 'Unavailable' }],
+  [{ thread: author, state: 'Failed', reason: 'Settings' }],
+  [{ thread: author, state: 'Sent' }],
+]
+
+const noon = new Date(2026, 11, 30, 12).getTime()
+
 const post = (sequence: number): RoomPost => ({
   sequence,
   id: RoomPostId.make(`post-${sequence}`),
-  author: { _tag: 'Thread', thread: author },
-  text: `Post ${sequence}. ${sequence === 99 ? 'x'.repeat(1500) : 'Payment confirmed. '.repeat(sequence % 4)}`,
-  at: sequence * 300_000,
-  mentions: [],
+  at: noon + (sequence - 96) * (consecutive ? 60_000 : 300_000),
+  ...(deliveries
+    ? {
+        text: `Post ${sequence}. Check the deployment.`,
+        author: { _tag: 'User' },
+        mentions: sequence > 2 ? [author] : [],
+        deliveries: statuses[sequence - 1] ?? [],
+      }
+    : {
+        text: `Post ${sequence}. ${sequence === 99 ? 'x'.repeat(1500) : 'Payment confirmed. '.repeat(sequence % 4)}`,
+        author: { _tag: 'Thread', thread: author },
+        mentions: [],
+      }),
 })
 
 const FixtureMessage = UiSchema.TaggedEnum({
