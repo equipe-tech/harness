@@ -459,7 +459,7 @@ export const turnOffRoom = Effect.fnUntraced(function* (
     return handoff(undefined, false)
   }
 
-  if (log.total > sequence) {
+  if (log.total !== sequence) {
     return yield* new RoomError({ reason: 'Changed' })
   }
 

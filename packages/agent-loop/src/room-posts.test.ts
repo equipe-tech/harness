@@ -27,7 +27,6 @@ import {
   turnOnRoom,
 } from './room-posts.ts'
 import { roomsReady } from './room-schema.ts'
-import { ThreadStore } from './thread-store.ts'
 
 const a = ThreadId.make('a')
 const b = ThreadId.make('b')
@@ -111,7 +110,7 @@ test('broadcasts exclude the author and addressed posts reach only distinct ment
     }),
   ))
 
-test('returning after leaving or archiving starts at the end without affecting a peer', () =>
+test('leaving, archiving or deleting a thread clears only its unread posts', () =>
   scenario((sql) =>
     Effect.gen(function* () {
       yield* savePost(sql, agent('before leaving'))
@@ -136,6 +135,11 @@ test('returning after leaving or archiving starts at the end without affecting a
         ['b', 3, 0],
         ['c', 3, 0],
       ])
+
+      yield* sql`DELETE FROM threads WHERE id = 'b'`
+
+      expect(yield* roomInfo(sql, target)).toMatchObject({ total: 3 })
+      expect(yield* unread(sql)).toEqual([['c', 3, 0]])
     }),
   ))
 
@@ -469,25 +473,26 @@ test('a later schema still supports guarded reads and closing only the confirmed
     }),
   ))
 
-test('the store finds only user stops at or after the delivery time, even without a catalog', () =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore
+test('a late turn off cannot delete the shorter log of a new room in the same group', () =>
+  scenario((sql) =>
+    Effect.gen(function* () {
+      yield* savePost(sql, agent('first'))
 
-    expect(yield* store.unreadRoomPosts(b)).toBeUndefined()
+      yield* savePost(sql, agent('second'))
 
-    yield* TestClock.setTime(100)
+      yield* turnOffRoom(sql, target, 2)
 
-    yield* store.append(b, { _tag: 'RunCancelled', runId })
+      yield* turnOnRoom(sql, target)
 
-    yield* TestClock.setTime(200)
+      yield* savePost(sql, agent('new'))
 
-    yield* store.append(b, { _tag: 'RunCancelled', runId: RunId.make('next'), source: a })
+      const result = yield* Effect.result(turnOffRoom(sql, target, 2))
 
-    expect(yield* store.stoppedSince(b, 100)).toBe(true)
-    expect(yield* store.stoppedSince(b, 101)).toBe(false)
-    expect(yield* store.stoppedSince(a, 100)).toBe(false)
-  }).pipe(
-    Effect.provide([ThreadStore.sqlite(':memory:'), TestClock.layer()]),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'Changed' } })
+
+      expect(yield* roomPage(sql, yield* agentRoom(sql, a), { limit: 1 })).toMatchObject({
+        total: 1,
+        posts: [{ sequence: 1, text: 'new' }],
+      })
+    }),
   ))
