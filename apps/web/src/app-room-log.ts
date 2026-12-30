@@ -7,7 +7,7 @@ import type { RoomQueries } from './app-room-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { ReadRoomPosts } from './workspace/room-commands.ts'
-import { joinedOlderPosts } from './workspace/room-log-rows.ts'
+import { roomLogSource } from './workspace/room-log-rows.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 
 type Cursor = { readonly key: string; readonly before: number }
@@ -27,7 +27,7 @@ const currentLog = (
     return
   }
 
-  return { target, page: room.value, older: joinedOlderPosts(key, room.value, model.rooms.older) }
+  return { target, ...roomLogSource(key, room.value, model.rooms) }
 }
 
 const pendingPage = (scope: Parameters<typeof currentLog>[0], { key, before }: Cursor) => {
@@ -77,6 +77,7 @@ export const roomLogUpdates = {
           key,
           before,
           posts,
+          ...(older?.streamStart !== undefined && { streamStart: older.streamStart }),
           hasMore: true,
           status: 'Loading',
           ...(generation !== undefined && { generation }),

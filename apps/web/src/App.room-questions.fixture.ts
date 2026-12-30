@@ -1,5 +1,5 @@
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import type { RoomFailure } from '@harness/contracts/room'
+import type { RoomFailure, RoomPage, RoomPost } from '@harness/contracts/room'
 import { ThreadDetail, Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
   PendingQuestion,
@@ -181,7 +181,8 @@ const questionPanel = (
   submit: (
     request: SubmitThreadInput,
   ) => Effect.Effect<SubmitThreadInput['inputId'], WorkspaceError>,
-  postFailure: Effect.Effect<never, RoomFailure>,
+  postReply: Effect.Effect<RoomPost, RoomFailure>,
+  older?: RoomPage,
 ) =>
   panel.pipe(
     Component.provide(Layer.merge(SaveRoomDraft.layer, roomCommandLayer)),
@@ -192,8 +193,11 @@ const questionPanel = (
           Layer.provide(
             requests.toLayer({
               SubmitThreadInput: submit,
-              ReadRoomPosts: () => Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
-              PostToRoom: () => postFailure,
+              ReadRoomPosts: () =>
+                older
+                  ? Effect.succeed(older)
+                  : Effect.fail(new WorkspaceError({ reason: 'Unavailable' })),
+              PostToRoom: () => postReply,
             }),
           ),
         ),
@@ -231,16 +235,16 @@ export const roomProps = (
 
 export const mountRoom = (
   props: typeof Props.Type,
-  reason: 'Busy' | 'Unavailable' | RoomFailure = 'Unavailable',
+  result: 'Busy' | 'Unavailable' | RoomFailure | RoomPost = 'Unavailable',
   holdResend?: Deferred.Deferred<void>,
+  older?: RoomPage,
 ) =>
   Effect.gen(function* () {
     const requests: Array<SubmitThreadInput> = []
     const gate = yield* Deferred.make<void, WorkspaceError>()
 
-    const failure = Effect.fail(
-      typeof reason === 'string' ? new WorkspaceError({ reason }) : reason,
-    )
+    const reply = typeof result === 'string' ? new WorkspaceError({ reason: result }) : result
+    const outcome = 'id' in reply ? Effect.succeed(reply) : Effect.fail(reply)
 
     const panel = questionPanel(
       (request) => {
@@ -248,7 +252,8 @@ export const mountRoom = (
 
         return Effect.as(Deferred.await(gate), request.inputId)
       },
-      holdResend ? Effect.andThen(Deferred.await(holdResend), failure) : failure,
+      holdResend ? Effect.andThen(Deferred.await(holdResend), outcome) : outcome,
+      older,
     )
 
     const play = yield* HtmlPlay.make(panel, props)

@@ -29,7 +29,7 @@ export class RoomWatch extends Context.Service<
   (target: RoomSummary) => Stream.Stream<WatchedRoom, WorkspaceError>
 >()('web/RoomWatch') {}
 
-export const awaitingDelivery = (post: RoomPost) =>
+export const awaitingDelivery = (post: Pick<RoomPost, 'deliveries'>) =>
   post.deliveries?.some(({ state }) => state === 'Sending') === true
 
 const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
@@ -68,7 +68,11 @@ const updatedDeliveries = (
   const previous = held.posts[index]
 
   if (previous) {
-    return { ...held, posts: held.posts.with(index, { ...previous, deliveries }) }
+    held = { ...held, posts: held.posts.with(index, { ...previous, deliveries }) }
+
+    if (previous.sequence >= (held.firstPage.posts[0]?.sequence ?? 1)) {
+      return held
+    }
   }
 
   const other = held.olderDeliveries?.filter((entry) => entry.post !== post) ?? []

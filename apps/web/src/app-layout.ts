@@ -3,6 +3,7 @@ import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
 import { selectedId } from './app-queries.ts'
+import { focusThreadInput } from './app-side-chats.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { RoomOpener } from './workspace/components/RoomOpener.ts'
@@ -62,11 +63,11 @@ const focusRoomOpener = ($: Parameters<typeof toggledPanelSize>[0]) => {
   const id = selectedId(queries.workspace, model, props.selected)
 
   if (id && model.rooms.origin?.from === 'Group' && hiddenSidebar(model)) {
-    return HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+    return focusThreadInput($, id)
   }
 
   return HtmlCommand.focus(RoomOpener, ({ found }) =>
-    !found && id ? AppMessage.RequestedComposerFocus({ id }) : Component.noop,
+    !found && id ? AppMessage.MissedRoomOpener({ id }) : Component.noop,
   )
 }
 
@@ -93,6 +94,11 @@ const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
 export const shellLayoutUpdates = {
   ToggledWorkerPanelSize: toggledPanelSize,
   ClosedWorkerPanel: closedWorkerPanel,
+  MissedRoomOpener: AppDef.update('MissedRoomOpener', ($, { id }) =>
+    selectedId($.queries.workspace, $.model, $.props.selected) === id
+      ? $.run(focusThreadInput($, id))
+      : $.model,
+  ),
   StartedPanelResize: AppDef.update('StartedPanelResize', ($, { x, pointer }) =>
     $.evolve({ workerPanel: (panel) => startedResize(panel, x, pointer) }),
   ),

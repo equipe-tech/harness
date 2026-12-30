@@ -144,7 +144,12 @@ Effect.gen(function* () {
   const root = yield* BrowserHost.mountEffect(
     app,
     {
-      selected: options['outside'] === undefined ? member.id : other.id,
+      selected:
+        options['waiting'] !== undefined
+          ? waiting.id
+          : options['outside'] === undefined
+            ? member.id
+            : other.id,
       initialPreferences: {
         ...defaultPreferences,
         theme: options['light'] === undefined ? 'Dark' : 'Light',

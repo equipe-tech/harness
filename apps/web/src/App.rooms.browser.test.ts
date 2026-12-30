@@ -1,70 +1,16 @@
 import { expect, test } from 'bun:test'
 
-import { serveBrowserFixture, waitFor } from './browser.test-utils.ts'
-
-const open = serveBrowserFixture(import.meta.resolve('./App.rooms.browser.fixture.ts'), {
-  stylesheets: [
-    'tokens',
-    'styles',
-    'group-looks',
-    'inbox',
-    'lifecycle-actions',
-    'lifecycle-views',
-    'pull-request',
-    'room-panel',
-    'room-members',
-    'room-composer',
-    'room-log',
-  ],
-})
-
-const opener = '[aria-label="Open room for Checkout"]'
-const heading = 'aside[aria-label="Room"] h2'
-const post = 'message-field[aria-label="Room post"]'
-const reply = 'message-field[aria-label="Message draft"]'
-
-const element = (selector: string) => `document.querySelector('${selector}')`
-const focused = (selector: string) => `document.activeElement === ${element(selector)}`
-
-const mouseClick = async (page: Bun.WebView, selector: string) => {
-  const point = await page.evaluate<{ x: number; y: number }>(`(() => {
-    const {left, top, width, height} = ${element(selector)}.getBoundingClientRect()
-    return {x: left + width / 2, y: top + height / 2}
-  })()`)
-
-  for (const type of ['mousePressed', 'mouseReleased']) {
-    await page.cdp('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
-  }
-}
-
-const mounted = async (width: number, body = '<body>', height = 800) => {
-  const page = await open({
-    width,
-    height,
-    body,
-    head: '<meta http-equiv="Content-Security-Policy" content="style-src \'self\'">',
-  })
-
-  await page.cdp('Emulation.setDeviceMetricsOverride', {
-    width,
-    height,
-    deviceScaleFactor: 1,
-    mobile: false,
-  })
-
-  const until = async (condition: string) =>
-    expect([condition, await waitFor(page, condition)]).toEqual([condition, true])
-
-  const click = async (selector: string) => {
-    await until(`!!${element(selector)}`)
-
-    await page.evaluate(`${element(selector)}.click()`)
-  }
-
-  await until(`!!${element(reply)}`)
-
-  return { page, until, click }
-}
+import {
+  element,
+  focused,
+  heading,
+  mounted,
+  mouseClick,
+  opener,
+  post,
+  question,
+  reply,
+} from './App.room-page.fixture.ts'
 
 test('returns focus from the room heading to the group that opened it', async () => {
   const { click, until } = await mounted(1440, '<body data-outside>')
@@ -373,8 +319,6 @@ test('clicking jump to latest keeps the room editor focused', async () => {
 test('F6 alternates between a question in the thread and the room editor', async () => {
   const { page, click, until } = await mounted(1440)
 
-  const question = '.sheet .composer-area[aria-label="Question"]'
-
   const switchChat = async () => {
     await page.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F6' })
 
@@ -525,8 +469,11 @@ test('typing after a free click follows the last surface in both directions', as
   expect(await page.evaluate(`${element(reply)}.textContent`)).toBe('a')
 })
 
-test('closing a room opened from the narrow sidebar focuses the thread editor instead', async () => {
-  const { click, until } = await mounted(360)
+test.each([
+  { body: '<body>', target: reply },
+  { body: '<body data-waiting>', target: question },
+])('closing a room opened from the narrow sidebar focuses $target', async ({ body, target }) => {
+  const { click, until } = await mounted(360, body)
 
   await click('[aria-label="Toggle workspace sidebar"]')
 
@@ -538,7 +485,7 @@ test('closing a room opened from the narrow sidebar focuses the thread editor in
 
   await click('[aria-label="Close the room panel"]')
 
-  await until(focused(reply))
+  await until(focused(target))
 
   await click('[aria-label="Open room"]')
 

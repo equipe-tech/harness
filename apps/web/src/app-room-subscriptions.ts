@@ -9,7 +9,7 @@ import { openThread } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { provesMissing } from './workspace/room-draft.ts'
-import { activeRoomResends, joinedOlderPosts } from './workspace/room-log-rows.ts'
+import { activeRoomResends, roomLogSource } from './workspace/room-log-rows.ts'
 import { roomMemberRows, roomMembers } from './workspace/room-members.ts'
 import { onScreenRoom, openRoomQuestion, roomKey } from './workspace/room-panel.ts'
 import type { RoomPanel } from './workspace/room-panel.ts'
@@ -92,11 +92,11 @@ const olderSubscription = (
 ) => {
   const { older } = rooms
 
-  if (older?.key !== key) {
+  if (older && older.key !== key) {
     return undefined
   }
 
-  const joined = joinedOlderPosts(key, page, older)
+  const { older: joined } = roomLogSource(key, page, rooms)
 
   return (
     joined !== older &&

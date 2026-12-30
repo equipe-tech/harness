@@ -150,16 +150,20 @@ const openedChat = AppDef.update('OpenedSideChat', ($, { id }) => {
     : $.evolve({ workerPanel: (panel) => openedSideChat(panel, { id, parent }) })
 })
 
+const focusComposer = (id: ThreadId) =>
+  HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+
+export const focusThreadInput = ({ queries }: AppScope, id: ThreadId) =>
+  openThread(queries.thread, id)?.pendingQuestion
+    ? HtmlCommand.focus(QuestionForm, () => Component.noop)
+    : focusComposer(id)
+
 const switchToParent = ($: Update, id: ThreadId) => {
   const { workerPanel, overlaidPanel } = $.model
   const open = !coversCoordinator(workerPanel, overlaidPanel)
   const next = $.evolve({ workerPanel: { ...parentOwned(workerPanel), open } })
 
-  if (workerPanel.view === 'Room' && openThread($.queries.thread, id)?.pendingQuestion) {
-    return next.run(HtmlCommand.focus(QuestionForm, () => Component.noop))
-  }
-
-  return next.run(HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id })))
+  return next.run(workerPanel.view === 'Room' ? focusThreadInput($, id) : focusComposer(id))
 }
 
 const switchedChat = AppDef.update('SwitchedChat', ($) => {

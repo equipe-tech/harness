@@ -1,5 +1,5 @@
 import type { RoomPage, RoomPost, RoomPostId } from '@harness/contracts/room'
-import { Equal, Function } from 'effect'
+import { Function } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { RoomQueries } from '../app-room-queries.ts'
@@ -13,6 +13,10 @@ type Page = Extract<WatchedRoom, { _tag: 'Opened' }>
 
 type Older = NonNullable<RoomPanel['older']>
 
+type Resends = RoomPanel['resends']
+
+type Delivery = Pick<NonNullable<Page['olderDeliveries']>[number], 'post' | 'deliveries'>
+
 const indices = Function.memoize(
   (posts: ReadonlyArray<RoomPost>) => new Map(posts.map(({ id }, index) => [id, index])),
 )
@@ -20,10 +24,7 @@ const indices = Function.memoize(
 const findPost = (posts: ReadonlyArray<RoomPost>, id: RoomPostId) =>
   posts[indices(posts).get(id) ?? -1]
 
-const withDeliveries = (
-  held: ReadonlyArray<RoomPost>,
-  updates: NonNullable<Page['olderDeliveries']>,
-) => {
+const withDeliveries = (held: ReadonlyArray<RoomPost>, updates: ReadonlyArray<Delivery>) => {
   const positions = indices(held)
   let posts: Array<RoomPost> | undefined
 
@@ -64,19 +65,97 @@ export const joinedOlderPosts = (key: string, page: Page, older: RoomPanel['olde
   return next === page.posts[0]?.sequence ? reconciled(page)(older) : null
 }
 
+const trimmed = Function.memoize((page: Page) =>
+  Function.memoize(({ streamStart = 0 }: Older): Page => {
+    const offset = streamStart - (page.posts[0]?.sequence ?? 0)
+
+    return offset > 0 && streamStart <= (page.firstPage.posts[0]?.sequence ?? 0)
+      ? { ...page, posts: page.posts.slice(offset), hasOlder: true }
+      : page
+  }),
+)
+
+const retained = (key: string, page: Page, rooms: RoomPanel) => {
+  const { older, resends } = rooms
+  const stream = older?.key === key && older.streamStart ? trimmed(page)(older) : page
+  const history = joinedOlderPosts(key, stream, older)
+  const recent = withAcceptedPosts(stream, rooms.accepted[key])
+
+  const active = resends.filter((attempt) => {
+    const { post, generation, receipt, deliveries } = attempt
+    const held = findPost(recent, post) ?? (history && findPost(history.posts, post))
+
+    return (
+      attempt.key === key &&
+      (generation === (page.generation ?? 0) || !findPost(page.firstPage.posts, post)) &&
+      held?.deliveries === (receipt?.before ?? deliveries)
+    )
+  })
+
+  return { stream, history, active: active.length === resends.length ? resends : active }
+}
+
+const resetHistory = (key: string, page: Page, start: number): Older => ({
+  key,
+  streamStart: start,
+  before: start,
+  hasMore: true,
+  posts: [],
+  status: 'Idle',
+  ...(page.generation !== undefined && { generation: page.generation }),
+})
+
+export const roomLogSource = (key: string, page: Page, rooms: RoomPanel) => {
+  const { stream, history, active } = retained(key, page, rooms)
+
+  const missed = active.filter(
+    ({ generation, receipt }) =>
+      receipt && generation !== (page.generation ?? 0) && awaitingDelivery(receipt),
+  )
+
+  const start = page.firstPage.posts[0]?.sequence
+
+  if (start && missed.some(({ post }) => findPost(stream.posts, post))) {
+    const older = resetHistory(key, page, start)
+
+    return { page: trimmed(page)(older), older, active }
+  }
+
+  const prior = stream !== page ? rooms.older?.streamStart : undefined
+  const older = missed.length ? null : history
+
+  return { page: stream, older: older ?? (prior ? resetHistory(key, page, prior) : null), active }
+}
+
+const overlaid = Function.memoize((resends: Resends) => {
+  const updates = resends.flatMap(({ post, receipt, deliveries }) =>
+    receipt
+      ? [{ post, deliveries: awaitingDelivery(receipt) ? deliveries : receipt.deliveries }]
+      : [],
+  )
+
+  return Function.memoize((posts: ReadonlyArray<RoomPost>) =>
+    updates.length ? (withDeliveries(posts, updates) ?? posts) : posts,
+  )
+})
+
+const prefixed = Function.memoize((older: ReadonlyArray<RoomPost>) =>
+  Function.memoize((recent: ReadonlyArray<RoomPost>) => [...older, ...recent]),
+)
+
+export const roomLogPosts = (rooms: RoomPanel, key: string, watched: Page) => {
+  const { page, older, active } = roomLogSource(key, watched, rooms)
+  const recent = withAcceptedPosts(page, rooms.accepted[key])
+  const held = older?.posts.length ? prefixed(older.posts)(recent) : recent
+
+  return { posts: overlaid(active)(held), older }
+}
+
 export const savedRoomPost = (
-  { older, accepted }: RoomPanel,
+  rooms: RoomPanel,
   { key, post }: { readonly key: string; readonly post: RoomPostId },
   page: Page,
-) => {
-  const history = joinedOlderPosts(key, page, older)
-
-  return (
-    findPost(page.posts, post) ??
-    (history && findPost(history.posts, post)) ??
-    accepted[key]?.find((item) => item.sequence > page.total && item.id === post)
-  )
-}
+) => findPost(roomLogPosts(rooms, key, page).posts, post)
 
 export const activeRoomResends = (model: AppModel, { room }: RoomQueries) => {
   const { rooms } = model
@@ -93,15 +172,7 @@ export const activeRoomResends = (model: AppModel, { room }: RoomQueries) => {
     return []
   }
 
-  const key = roomKey(target)
-
-  const current = resends.filter(
-    (attempt) =>
-      attempt.key === key &&
-      Equal.equals(savedRoomPost(rooms, attempt, page)?.deliveries, attempt.deliveries),
-  )
-
-  return current.length === resends.length ? resends : current
+  return retained(roomKey(target), page, rooms).active
 }
 
 const pendingEcho = Function.memoize(({ posts, total }: RoomPage) =>

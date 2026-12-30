@@ -16,12 +16,7 @@ import { AppMessage } from '../../app-state.ts'
 import { WatchRoom } from '../../queries/WatchRoom.ts'
 import { roomAccess } from '../room-draft.ts'
 import { collaborationOff } from '../room-failure.ts'
-import {
-  activeRoomResends,
-  joinedOlderPosts,
-  roomRows,
-  withAcceptedPosts,
-} from '../room-log-rows.ts'
+import { activeRoomResends, roomLogPosts, roomRows } from '../room-log-rows.ts'
 import { OutgoingPost, RoomKey, RoomPanel } from '../room-panel.ts'
 import type { WatchedRoom } from '../services/RoomWatch.ts'
 import { RoomLogWindow } from './RoomLogWindow.ts'
@@ -310,16 +305,10 @@ const RoomLoadFailure = Html.component({
     ),
 })
 
-const prefixed = Function.memoize((older: Props['posts']) =>
-  Function.memoize((recent: Props['posts']) => [...older, ...recent]),
-)
-
 type Page = Extract<WatchedRoom, { _tag: 'Opened' }>
 
 const logPage = ({ key, state: { rooms } }: RoomView, page: Page) => {
-  const older = joinedOlderPosts(key, page, rooms.older)
-  const recent = withAcceptedPosts(page, rooms.accepted[key])
-  const posts = older?.posts.length ? prefixed(older.posts)(recent) : recent
+  const { posts, older } = roomLogPosts(rooms, key, page)
 
   return {
     posts,

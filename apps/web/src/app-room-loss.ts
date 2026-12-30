@@ -6,6 +6,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { AppDef } from './app-definition.ts'
 import { hiddenSidebar } from './app-layout.ts'
 import { selectedId } from './app-queries.ts'
+import { focusThreadInput } from './app-side-chats.ts'
 import { submitGroup, visibleWorkspace } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
@@ -177,7 +178,7 @@ const focusAfterLoss = ($: Update, { edit }: RoomLoss, fallback: boolean) => {
   const id = selectedId(queries.workspace, model, props.selected)
 
   if (hiddenSidebar(model) && id) {
-    return HtmlCommand.waitForPaint(() => AppMessage.RequestedComposerFocus({ id }))
+    return focusThreadInput($, id)
   }
 
   const thread =

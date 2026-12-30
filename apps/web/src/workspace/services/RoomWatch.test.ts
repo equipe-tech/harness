@@ -7,7 +7,8 @@ import { TestClock } from 'effect/testing'
 
 import { post } from '../../room-post.fixture.ts'
 import { requestProtocol } from '../../workspace-rpc.test-utils.ts'
-import { joinedOlderPosts } from '../room-log-rows.ts'
+import { joinedOlderPosts, roomLogPosts } from '../room-log-rows.ts'
+import { initialRooms } from '../room-panel.ts'
 import type { RoomPanel } from '../room-panel.ts'
 import { RoomWatch } from './RoomWatch.ts'
 import type { WatchedRoom } from './RoomWatch.ts'
@@ -160,6 +161,31 @@ test('a new first page discards a stream prefix with an outstanding delivery', a
 
   expect(sequences(restored)[0]).toBe(2)
   expect(restored).toMatchObject({ hasOlder: true })
+})
+
+test('delivery still reaches a stream prefix reloaded as an older page after a resend', async () => {
+  const saved = post(1)
+
+  const [, , restored] = await snapshots(opened(1, 50), opened(2, 51), {
+    _tag: 'Delivered',
+    post: saved.id,
+    deliveries: [{ thread, state: 'Sent' }],
+  })
+
+  const older = {
+    key: 'release',
+    before: 2,
+    streamStart: 2,
+    generation: 1,
+    status: 'Idle',
+    hasMore: false,
+    posts: [{ ...saved, deliveries: [{ thread, state: 'Sending' }] }],
+  } satisfies RoomPanel['older']
+
+  const rooms = { ...initialRooms({}), older }
+  const rows = restored?._tag === 'Opened' && roomLogPosts(rooms, 'release', restored)
+
+  expect(rows && rows.posts[0]?.deliveries).toEqual([{ thread, state: 'Sent' }])
 })
 
 test('a reconnected page does not keep an older row whose delivery may have settled offline', async () => {

@@ -10,8 +10,10 @@ import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Story } from 'effect/ui/testing'
 
 import { escapeMessage } from './app-escape.ts'
+import { QuestionForm } from './app-question.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
+import { asking } from './App.room-questions.fixture.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
@@ -244,6 +246,24 @@ test('Escape closes a higher palette first, then cancels a count without clearin
 
   expect(view.model.rooms.loss).toBeNull()
   expect(view.model.selection?.expectedMemberships).toEqual(drop.expectedMemberships)
+})
+
+test('closing a room loss dialog with a hidden sidebar returns to the thread question', () => {
+  const thread = { ...asking('Backend', 1), ...api, status: 'Waiting' } satisfies ReturnType<
+    typeof asking
+  >
+
+  const view = Story.start(AppNoDeps, { selected: api.id })
+    .loaded('workspace', { ...workspace, threads: [thread, web] })
+    .loaded('thread', thread)
+    .send(AppMessage.PickedSelection({ id: api.id, mode: 'Toggle' }))
+    .send(AppMessage.RequestedSelectionGroup({ action: 'Remove' }))
+    .resolve(CountLostPosts, counts(1))
+    .send(AppMessage.ToggledRail())
+
+  view.send(AppMessage.ClosedRoomLoss({ sequence: view.model.groupSequence }))
+
+  expect(view.pending.at(-1)?.command.args).toEqual({ ref: QuestionForm })
 })
 
 test('a failed count blocks the edit and allows a new attempt', () => {

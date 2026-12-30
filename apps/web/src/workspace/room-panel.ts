@@ -69,6 +69,7 @@ export const RoomQuestion = Schema.Struct({ thread: ThreadId, sequence: ThreadSe
 const OlderPosts = Schema.Struct({
   key: RoomKey,
   before: Schema.Natural,
+  streamStart: Schema.optionalKey(Schema.Natural),
   generation: Schema.optionalKey(Schema.Natural),
   posts: Schema.Array(RoomPost),
   hasMore: Schema.Boolean,
@@ -82,6 +83,8 @@ const RoomChange = Schema.Struct({
 })
 
 export const RoomOrigin = Schema.Literals(['Group', 'Thread'])
+
+const deliveries = Schema.requiredKey(RoomPost.fields.deliveries)
 
 export const RoomPanel = Schema.Struct({
   drafts: Schema.Record(RoomKey, RoomDraft),
@@ -101,7 +104,9 @@ export const RoomPanel = Schema.Struct({
       key: RoomKey,
       post: RoomPostId,
       error: Schema.NullOr(RoomFailure),
-      deliveries: Schema.requiredKey(RoomPost.fields.deliveries),
+      generation: Schema.Natural,
+      deliveries,
+      receipt: Schema.optionalKey(Schema.Struct({ before: deliveries, deliveries })),
     }),
   ),
   loss: Schema.NullOr(RoomLoss),

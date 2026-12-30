@@ -23,6 +23,7 @@ const answer = { thread: ThreadId, toolCallId: ToolCallId }
 
 export const roomMessages = {
   OpenedRoom: { ...RoomSummary.fields, from: RoomOrigin },
+  MissedRoomOpener: { id: ThreadId },
   RequestedRoomOn: { key },
   RequestedRoomOff: { key },
   ClosedRoomOff: {},
@@ -57,7 +58,11 @@ export const roomMessages = {
   ReopenedRoomPost: post,
   DiscardedRoomPost: post,
   ResentRoomPost: post,
-  SettledRoomResend: { ...post, error: Schema.NullOr(RoomFailure) },
+  SettledRoomResend: {
+    ...post,
+    error: Schema.NullOr(RoomFailure),
+    deliveries: RoomPost.fields.deliveries,
+  },
   ExpiredRoomResends: {},
   SettledRoomDraftSave: { key, saved: Schema.Boolean },
   DroppedOlderPosts: { key },

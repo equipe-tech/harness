@@ -5,6 +5,7 @@ import { Command, Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import { resendRoomPost, roomResendUpdates } from './app-room-resends.ts'
 import { saveRoomEditor, settledRoomSave } from './app-saved-drafts.ts'
 import { AppMessage } from './app-state.ts'
 import { enteredRow, hasDrawerChoice } from './workspace/components/ComposerDrawer.ts'
@@ -29,7 +30,6 @@ import {
   roomMarks,
   roomTrigger,
 } from './workspace/room-draft.ts'
-import { activeRoomResends, savedRoomPost } from './workspace/room-log-rows.ts'
 import { roomMembers } from './workspace/room-members.ts'
 import { roomDrawer } from './workspace/room-mentions.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
@@ -338,61 +338,6 @@ const resolved = ($: Update, event: Post, edit: boolean) => {
   )
 }
 
-const repeatable = (post: RoomPost, { members }: Editor) => {
-  const { deliveries = [] } = post
-
-  return (
-    post.author._tag === 'User' &&
-    !deliveries.some(({ state }) => state === 'Sending') &&
-    deliveries.some(
-      ({ state, reason, thread }) =>
-        state === 'Question' ||
-        (state === 'Failed' && reason !== 'Withdrawn') ||
-        (state === 'Left' && members.some(({ id }) => id === thread)),
-    )
-  )
-}
-
-const resent = AppDef.update('ResentRoomPost', ($, { key, post }) => {
-  const editor = current($, key)
-
-  if (!editor?.live || $.model.rooms.resending) {
-    return $.model
-  }
-
-  const saved = savedRoomPost($.model.rooms, { key, post }, editor.live)
-
-  if (!saved || !repeatable(saved, editor)) {
-    return $.model
-  }
-
-  const { deliveries = [] } = saved
-
-  return $.evolve({
-    rooms: (rooms) => ({
-      ...rooms,
-      resending: post,
-      resends: [
-        ...rooms.resends.filter((attempt) => attempt.post !== post),
-        { key, post, error: null, deliveries },
-      ],
-    }),
-  }).run(
-    PostToRoom.make({
-      ...editor.target,
-      post,
-      text: saved.text,
-      mentions: saved.marks ?? [],
-      resend: true,
-    }).pipe(
-      Command.match({
-        onSuccess: () => AppMessage.SettledRoomResend({ key, post, error: null }),
-        onFailure: (error) => AppMessage.SettledRoomResend({ key, post, error }),
-      }),
-    ),
-  )
-})
-
 export const roomPostUpdates = {
   EditedRoomDraft: AppDef.update('EditedRoomDraft', ($, event) => {
     const editor = current($, event.key)
@@ -468,29 +413,12 @@ export const roomPostUpdates = {
   }),
   ReopenedRoomPost: AppDef.update('ReopenedRoomPost', ($, event) => resolved($, event, true)),
   DiscardedRoomPost: AppDef.update('DiscardedRoomPost', ($, event) => resolved($, event, false)),
-  ResentRoomPost: resent,
-  SettledRoomResend: AppDef.update('SettledRoomResend', ($, { key, post, error }) => {
-    const { rooms } = $.model
+  ResentRoomPost: AppDef.update('ResentRoomPost', ($, { key, post }) => {
+    const editor = current($, key)
 
-    if (rooms.resending !== post) {
-      return $.model
-    }
-
-    const resends = rooms.resends.flatMap((attempt) => {
-      if (attempt.key !== key || attempt.post !== post) {
-        return [attempt]
-      }
-
-      return error ? [{ ...attempt, error }] : []
-    })
-
-    return $.evolve({ rooms: { ...rooms, resending: null, resends } })
+    return editor ? resendRoomPost($, editor, post) : $.model
   }),
-  ExpiredRoomResends: AppDef.update('ExpiredRoomResends', ($) =>
-    $.evolve({
-      rooms: { ...$.model.rooms, resends: activeRoomResends($.model, $.queries) },
-    }),
-  ),
+  ...roomResendUpdates,
   SettledRoomDraftSave: AppDef.update('SettledRoomDraftSave', ($, { key, saved }) =>
     $.combine(settledRoomSave(key, saved)),
   ),

@@ -37,6 +37,172 @@ const edit = button('Edit')
 const discard = button('Discard')
 const disabled = '"Let agents work with other threads" is off, so nobody can post here.'
 
+const recent = openPage({ posts: [other], total: 2, hasOlder: true })
+const reconnected = { ...recent, generation: 1 }
+
+const history = {
+  ...props,
+  initial: {
+    ...props.initial,
+    rooms: {
+      ...props.initial.rooms,
+      older: { key, before: 2, posts: [saved], hasMore: false, status: 'Idle' },
+    },
+  },
+  watched: recent,
+} satisfies typeof props
+
+const prefix = { ...page, firstPage: recent.firstPage, generation: 1 }
+const sent: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Sent' }] }
+const sending: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Sending' }] }
+
+const heldPosts = [
+  { source: 'older page', initial: history, restored: reconnected },
+  { source: 'stream prefix', initial: props, restored: prefix },
+]
+
+test.each(heldPosts)(
+  'a resend receipt replaces the question in the $source when the socket misses delivery',
+  ({ initial, restored }) =>
+    runRoom(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>()
+        const { play } = yield* mountRoom(initial, sent, release)
+
+        yield* play.click(resend)
+
+        play.root.setProps({ ...initial, watched: { ...initial.watched, reconnecting: true } })
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* TestHost.settle
+
+        play.root.setProps({ ...initial, watched: restored })
+
+        yield* play.expect(Locator.inside(first, Locator.text('Sent to API.'))).toExist()
+
+        yield* play.expect(resend).toBeAbsent()
+
+        play.root.send(AppMessage.ResentRoomPost({ key, post: saved.id }))
+
+        expect(play.root.model()?.rooms.resending).toBeNull()
+        expect(play.root.model()?.rooms.accepted).toEqual({})
+
+        play.root.setProps({ ...initial, watched: { ...page, generation: 2 } })
+
+        yield* play.expect(resend).toBeDisabled(false)
+
+        expect(play.root.model()?.rooms.resends).toEqual([])
+      }),
+    ),
+)
+
+test.each(heldPosts)(
+  'a late Sending reply does not strand the $source after a reconnect',
+  ({ initial, restored }) =>
+    runRoom(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>()
+
+        const { play } = yield* mountRoom(initial, sending, release, {
+          posts: [sent],
+          total: 2,
+          hasOlder: false,
+        })
+
+        yield* play.click(resend)
+
+        play.root.setProps({ ...initial, watched: restored })
+
+        yield* Deferred.succeed(release, undefined)
+
+        yield* play.expect(first).toBeAbsent()
+
+        yield* play.expect(second).toExist()
+
+        play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
+
+        yield* play.expect(Locator.inside(first, Locator.text('Sent to API.'))).toExist()
+
+        play.root.setProps({
+          ...initial,
+          watched: openPage({ posts: [post(71)], total: 71, hasOlder: true }),
+        })
+
+        yield* play.expect(first).toBeAbsent()
+
+        expect(play.root.model()?.rooms.older).toBeNull()
+      }),
+    ),
+)
+
+const askedAgain = {
+  ...history,
+  watched: {
+    ...recent,
+    olderDeliveries: [
+      { _tag: 'Delivered', post: saved.id, deliveries: [{ thread: api.id, state: 'Question' }] },
+    ],
+  },
+} satisfies typeof props
+
+const question = Locator.inside(first, Locator.text(/API has an open question/u))
+
+test('a connected Sending reply without a frame keeps the question retryable until reconnect', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(history, sending)
+
+      yield* play.click(resend)
+
+      yield* play.expect(question).toExist()
+
+      yield* play.expect(resend).toBeDisabled(false)
+
+      play.root.setProps({ ...history, watched: reconnected })
+
+      yield* play.expect(first).toBeAbsent()
+    }),
+  ))
+
+const stopped: RoomPost = {
+  ...saved,
+  deliveries: [{ thread: api.id, state: 'Failed', reason: 'Stopped' }],
+}
+
+test('a delivery reporting another question supersedes a final resend receipt', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play } = yield* mountRoom(history, stopped)
+
+      yield* play.click(resend)
+
+      yield* play.expect(Locator.inside(first, Locator.text(/You stopped API/u))).toExist()
+
+      play.root.setProps(askedAgain)
+
+      yield* play.expect(question).toExist()
+    }),
+  ))
+
+test('a delivery reporting another question wins over a late resend receipt', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>()
+      const { play } = yield* mountRoom(history, stopped, release)
+
+      yield* play.click(resend)
+
+      play.root.setProps(askedAgain)
+
+      yield* Deferred.succeed(release, undefined)
+
+      yield* play.expect(resend).toBeDisabled(false)
+
+      yield* play.expect(question).toExist()
+    }),
+  ))
+
 const failed = () =>
   Effect.gen(function* () {
     const { play } = yield* mountRoom(props, new RoomError({ reason: 'TooLong' }))
@@ -148,7 +314,6 @@ test('a resend reply lost after two delivery changes cannot put the old failure 
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>()
       const { play } = yield* mountRoom(props, 'Busy', release)
-      const sending: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Sending' }] }
 
       yield* play.click(resend)
 

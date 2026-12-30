@@ -10,6 +10,7 @@ import { Menu, MenuEvents } from 'effect/ui/kit'
 import { Scene, Story } from 'effect/ui/testing'
 
 import { escapeMessage } from './app-escape.ts'
+import { QuestionForm } from './app-question.ts'
 import { blankEditor, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { asking, listing, target } from './App.room-questions.fixture.ts'
@@ -211,6 +212,22 @@ test('a room follows members without yielding a submitting card and leaves its d
 
   expect(shownRoom(scene.model.workerPanel)).toBeNull()
   expect(scene.model.rooms.drafts[room]?.message).toEqual(draft)
+})
+
+test('a missing room opener returns focus to the question in the open thread', () => {
+  const thread = asking('API', 1)
+
+  const story = Story.start(AppNoDeps, { selected: thread.id })
+    .loaded('workspace', listing([thread]))
+    .loaded('thread', thread)
+    .send(AppMessage.OpenedRoom({ ...target, from: 'Group' }))
+    .resolve(HtmlCommand.Focus, { found: true })
+    .keepPending('room')
+    .keepPending('roomPreviews')
+    .send(AppMessage.ClosedWorkerPanel())
+    .resolve(HtmlCommand.Focus, { found: false })
+
+  expect(story.pending.at(-1)?.command.args).toEqual({ ref: QuestionForm })
 })
 
 test('Escape follows the visible owner in a running thread and during triage', () => {
