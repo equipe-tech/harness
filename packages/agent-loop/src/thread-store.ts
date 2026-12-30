@@ -20,6 +20,7 @@ import { wakesOnOutcome } from './outcome-wakes.ts'
 import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
+import { roomDeliveryMember } from './room-deliveries.ts'
 import { roomGuardBindings, roomGuardSql, unreadRoomPosts } from './room-posts.ts'
 import type { UnreadRoomPosts } from './room-posts.ts'
 import { makeLogLookup } from './saved-search.ts'
@@ -322,6 +323,10 @@ const makeStore = (
     }
 
     if ('room' in guard) {
+      if ('inputId' in guard.room) {
+        return Effect.map(roomDeliveryMember(sql, guard.room), (pending) => !pending)
+      }
+
       return sql
         .unsafe(roomGuardSql, roomGuardBindings(guard.room))
         .pipe(Effect.map((rows) => rows.length === 0))

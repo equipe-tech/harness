@@ -23,7 +23,10 @@ const rejectInput = <A>(submission: Effect.Effect<A, ThreadStoreError | InputRej
       AnswerRejected: invalidInput,
       InvalidMentions: invalidInput,
       ContinuationRejected: invalidInput,
-      DeferredInputRefused: invalidInput,
+      DeferredInputRefused: ({ reason }) =>
+        reason === 'DeliveryChanged'
+          ? Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
+          : invalidInput(),
       AttachmentError: (error) => Effect.fail(attachmentRejection(error)),
     }),
   )

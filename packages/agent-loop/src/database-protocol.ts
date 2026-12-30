@@ -9,6 +9,7 @@ import type { CellCommit, CellEnd } from './cell-commit.ts'
 import type { CellValues } from './cell-values.ts'
 import type { CoordinationGuard } from './coordination-append.ts'
 import type { RetainedOutput } from './retained-output.ts'
+import type { RoomDeliveryGuard } from './room-deliveries.ts'
 import type { RoomGuard } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 
@@ -29,7 +30,7 @@ export type AppendReceipt = {
 
 export type AppendGuard =
   | CoordinationGuard
-  | { readonly room: RoomGuard }
+  | { readonly room: RoomGuard | RoomDeliveryGuard }
   | { readonly threadId: ThreadId; readonly waits: ReadonlyArray<number> }
   | {
       readonly threadId: ThreadId

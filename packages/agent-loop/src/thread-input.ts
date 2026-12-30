@@ -5,6 +5,7 @@ import type { AttachmentId } from '@harness/contracts/input-attachment'
 import { mentionsFit, sameMentions } from '@harness/contracts/mention'
 import type { Mention, SubmittedMention } from '@harness/contracts/mention'
 import { fitsQuestions, QuestionReply, replyText } from '@harness/contracts/question'
+import type { RoomId } from '@harness/contracts/room'
 import { ThreadOrigin } from '@harness/contracts/thread-event'
 import type { Delivery, ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { SubmitThreadInput } from '@harness/contracts/workspace-rpc'
@@ -75,7 +76,7 @@ export class InvalidMentions extends Data.TaggedError('InvalidMentions') {}
 class ContinuationRejected extends Data.TaggedError('ContinuationRejected') {}
 
 class DeferredInputRefused extends Data.TaggedError('DeferredInputRefused')<{
-  readonly reason: 'QuestionOpen' | 'Stopped'
+  readonly reason: 'QuestionOpen' | 'Stopped' | 'DeliveryChanged'
 }> {}
 
 export type InputRejection =
@@ -97,7 +98,7 @@ export type Submission = {
   readonly model?: string | undefined
   readonly origin?: ThreadOrigin | undefined
   readonly mayCoordinate?: boolean | undefined
-  readonly deferred?: { readonly requestedAt: number } | undefined
+  readonly deferred?: { readonly requestedAt: number; readonly room: RoomId } | undefined
 }
 
 type ThreadSubmission = Submission & {
@@ -363,11 +364,11 @@ const repeatSubmission = (
     ? Effect.succeed({ inputId: prior.inputId, interrupt: false })
     : Effect.fail(new InputIdConflict({ inputId: prior.inputId }))
 
-const checkDeferredInput = Effect.fnUntraced(function* (
+const deferredAppend = Effect.fnUntraced(function* (
   store: ThreadStore['Service'],
   threadId: ThreadId,
   question: PendingQuestion | undefined,
-  requestedAt: number,
+  { room, requestedAt }: NonNullable<Submission['deferred']>,
 ) {
   if (question !== undefined) {
     return yield* new DeferredInputRefused({ reason: 'QuestionOpen' })
@@ -376,6 +377,18 @@ const checkDeferredInput = Effect.fnUntraced(function* (
   if (yield* store.stoppedSince(threadId, requestedAt)) {
     return yield* new DeferredInputRefused({ reason: 'Stopped' })
   }
+
+  return (thread: ThreadId, event: Extract<ThreadEventData, { _tag: 'InputQueued' }>) =>
+    store
+      .appendBatch(thread, [event], undefined, {
+        room: { room, thread, inputId: event.inputId, requestedAt },
+      })
+      .pipe(
+        Effect.filterOrFail(
+          (saved) => saved.length > 0,
+          () => new DeferredInputRefused({ reason: 'DeliveryChanged' }),
+        ),
+      )
 })
 
 export const commitThreadInput = Effect.fnUntraced(function* (
@@ -400,9 +413,9 @@ export const commitThreadInput = Effect.fnUntraced(function* (
 
   const question = projectPendingQuestion(events)
 
-  if (submission.deferred) {
-    yield* checkDeferredInput(store, threadId, question, submission.deferred.requestedAt)
-  }
+  const append = submission.deferred
+    ? yield* deferredAppend(store, threadId, question, submission.deferred)
+    : store.append
 
   if (submission.continuation === true) {
     return question === undefined
@@ -423,7 +436,7 @@ export const commitThreadInput = Effect.fnUntraced(function* (
     availableWorkers(mentions, events),
   )
 
-  yield* store.append(threadId, {
+  yield* append(threadId, {
     _tag: 'InputQueued',
     inputId,
     text,

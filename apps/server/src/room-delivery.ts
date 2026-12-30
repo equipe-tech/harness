@@ -141,7 +141,7 @@ const makeRoomDelivery = Effect.fnUntraced(function* (database: string) {
     yield* creation.ensureReady(thread)
 
     yield* execution.submit({ id: thread, inputId, text, mentions: marks }, undefined, {
-      deferred: { requestedAt },
+      deferred: { room: row.room, requestedAt },
     })
 
     execution.changes.publish(thread, 'Interactive')

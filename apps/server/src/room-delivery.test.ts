@@ -383,7 +383,7 @@ test('a retried placed start takes its own first task before the room message', 
     }),
   ))
 
-test('startup resumes only the still queued input and never reuses a withdrawn ID', () =>
+test('startup resumes the queued input after a move and never reuses a withdrawn ID', () =>
   timed(
     Effect.gen(function* () {
       const room = yield* deliveryRoom
@@ -398,6 +398,8 @@ test('startup resumes only the still queued input and never reuses a withdrawn I
         { _tag: 'InputWithdrawn', inputId: InputId.make('room:Withdrawn') },
         queued(target, 'Resume'),
       ])
+
+      yield* room.policy.group({ action: 'remove', project: room.project, threads: [target] })
 
       const server = yield* room.server()
       const delivery = yield* openDelivery(room, server)

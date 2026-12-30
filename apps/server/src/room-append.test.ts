@@ -4,17 +4,20 @@ import {
   hasUnreadRoomPosts,
   savePost,
   savePostOfUser,
+  turnOffRoom,
   turnOnRoom,
 } from '@harness/agent-loop/room-posts'
 import { residentDatabaseWorkers, serverDatabase } from '@harness/agent-loop/thread-database'
+import { commitThreadInput } from '@harness/agent-loop/thread-input'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { Effect } from 'effect'
 
-import { run } from './scenario.test-utils.ts'
+import { deliveryRoom, holdRoomSubmit, timed } from './room-delivery.fixture.ts'
+import { run, tagged } from './scenario.test-utils.ts'
 import { projectPair } from './thread-requests.fixture.ts'
 
 const runId = RunId.make('reading')
@@ -218,3 +221,109 @@ test('posting from an agent or the user keeps resident histories available', () 
   expect(before.afterAgent).toBe(before.beforeAgent)
   expect(before.afterUser).toBe(before.beforeUser)
 })
+
+const heldDelivery = Effect.fnUntraced(function* (room: Effect.Success<typeof deliveryRoom>) {
+  const server = yield* room.server()
+  const delivery = yield* holdRoomSubmit(room, server)
+
+  yield* delivery.deliver((yield* room.save('Old')).recipients)
+
+  yield* delivery.started
+
+  return delivery
+})
+
+test('moving a member after the delivery check prevents the worker append', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { database, policy, project, target, store } = room
+
+      yield* Effect.gen(function* () {
+        const delivery = yield* heldDelivery(room)
+
+        yield* policy.group({ action: 'create', name: 'Other', project, threads: [target] })
+
+        yield* delivery.resume
+
+        expect(yield* delivery.settled('Old')).toEqual({ thread: target, state: 'Left' })
+        expect(yield* store.read(target)).toEqual([])
+      }).pipe(Effect.provide(residentDatabaseWorkers(database)))
+    }),
+  ))
+
+test('closing and reopening the room after the delivery check discards the old input', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { project, group, target, store } = room
+      const delivery = yield* heldDelivery(room)
+
+      yield* turnOffRoom(room.sql, { project, group }, 1)
+
+      yield* turnOnRoom(room.sql, { project, group })
+
+      yield* delivery.deliver((yield* room.save('New')).recipients)
+
+      yield* delivery.resume
+
+      expect(yield* delivery.settled('New')).toEqual({ thread: target, state: 'Sent' })
+      expect(yield* room.state('Old')).toBeUndefined()
+
+      expect(tagged(yield* store.read(target), 'InputQueued')).toMatchObject([
+        { inputId: 'room:New' },
+      ])
+    }),
+  ))
+
+test('only the pending delivery may queue input and its receipt outlives the room', () =>
+  timed(
+    Effect.gen(function* () {
+      const { room, store, target, save, sql, allow, project, group } = yield* deliveryRoom
+      const { post } = yield* save('Review')
+      const inputId = InputId.make('room:Review')
+      const deferred = { room, requestedAt: 0 }
+
+      const submit = (pending = deferred, id = inputId) =>
+        commitThreadInput(
+          store,
+          target,
+          {
+            inputId: id,
+            text: post.text,
+            mentions: [{ start: 2, end: 9, target: { _tag: 'Thread', thread: target } }],
+            account: undefined,
+            attachmentIds: [],
+            delivery: 'Interrupt',
+            deferred: pending,
+          },
+          false,
+          undefined,
+        )
+
+      const refused = { _tag: 'DeferredInputRefused', reason: 'DeliveryChanged' }
+
+      expect(yield* Effect.flip(submit({ ...deferred, requestedAt: 1 }))).toMatchObject(refused)
+      expect(yield* Effect.flip(submit(deferred, InputId.make('other')))).toMatchObject(refused)
+
+      expect(yield* Effect.flip(submit({ ...deferred, room: RoomId.make('old') }))).toMatchObject(
+        refused,
+      )
+
+      yield* sql`UPDATE room_deliveries SET state = 'Left'`
+
+      expect(yield* Effect.flip(submit())).toMatchObject(refused)
+      expect(yield* store.read(target)).toEqual([])
+
+      yield* save('Review', { resend: true })
+
+      yield* allow(false)
+
+      expect(yield* submit()).toEqual({ inputId, interrupt: true })
+
+      yield* turnOffRoom(sql, { project, group }, 1)
+
+      expect(yield* submit()).toEqual({ inputId, interrupt: false })
+      expect(yield* store.read(target)).toMatchObject([{ _tag: 'InputQueued', inputId }])
+    }),
+  ))

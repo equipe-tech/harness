@@ -70,12 +70,29 @@ export const nextRoomDelivery = (sql: Sql, thread: ThreadId) =>
     Effect.map(([row]) => row),
   )
 
-export const roomDeliveryMember = (sql: Sql, { room, thread }: typeof Pending.Type) =>
-  sql`
-    SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room
-    WHERE m.room = ${room} AND m.thread_id = ${thread}
-      AND NOT EXISTS (SELECT 1 FROM projects WHERE path = r.project AND removed_at IS NOT NULL)
-  `.pipe(Effect.map((rows) => rows.length > 0))
+export type RoomDeliveryGuard = Pick<
+  typeof Pending.Type,
+  'room' | 'thread' | 'inputId' | 'requestedAt'
+>
+
+export const roomDeliverySql = `
+  SELECT 1 FROM room_deliveries d
+  JOIN room_members m USING (room, thread_id)
+  JOIN rooms r ON r.id = m.room
+  WHERE d.room = ? AND d.thread_id = ? AND d.input_id = ? AND d.requested_at = ?
+    AND d.state = 'Sending'
+    AND NOT EXISTS (SELECT 1 FROM projects WHERE path = r.project AND removed_at IS NOT NULL)
+`
+
+export const roomDeliveryBindings = ({ room, thread, inputId, requestedAt }: RoomDeliveryGuard) => [
+  room,
+  thread,
+  inputId,
+  requestedAt,
+]
+
+export const roomDeliveryMember = (sql: Sql, row: RoomDeliveryGuard) =>
+  sql.unsafe(roomDeliverySql, roomDeliveryBindings(row)).pipe(Effect.map((rows) => rows.length > 0))
 
 export const finishRoomDelivery = (
   sql: Sql,

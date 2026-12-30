@@ -2,18 +2,22 @@ import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Mention } from '@harness/contracts/mention'
-import { Effect } from 'effect'
+import { RoomId } from '@harness/contracts/room'
+import { Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { runWithLoop, scriptedProvider, stop, thread } from './agent-loop.fixture.ts'
+import { loopLayer, runWithLoop, scriptedProvider, stop, thread } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { imageAttachment } from './attachment.fixture.ts'
+import { insertRoomDeliveries } from './room-deliveries.ts'
+import { roomScenario, roomTarget } from './room-posts.fixture.ts'
+import { turnOnRoom } from './room-posts.ts'
 import { projectPendingQuestion } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 
-const delayed = (loop: AgentLoop['Service'], requestedAt: number) =>
+const delayed = (loop: AgentLoop['Service'], target: ThreadId, room: RoomId, requestedAt: number) =>
   loop.submit(
-    thread,
+    target,
     'Delivery',
     'Interrupt',
     InputId.make('delayed'),
@@ -23,7 +27,7 @@ const delayed = (loop: AgentLoop['Service'], requestedAt: number) =>
     [],
     undefined,
     undefined,
-    { requestedAt },
+    { room, requestedAt },
   )
 
 test('deferred input leaves an open question for a direct answer', () =>
@@ -46,7 +50,7 @@ test('deferred input leaves an open question for a direct answer', () =>
         },
       ])
 
-      expect(yield* Effect.flip(delayed(loop, 10))).toMatchObject({
+      expect(yield* Effect.flip(delayed(loop, thread, RoomId.make('room'), 10))).toMatchObject({
         _tag: 'DeferredInputRefused',
         reason: 'QuestionOpen',
       })
@@ -63,41 +67,44 @@ test('deferred input leaves an open question for a direct answer', () =>
   ))
 
 test('deferred input respects a Stop at or after the request but not an earlier one', () =>
-  runWithLoop(
-    scriptedProvider([]).layer,
-    [],
+  roomScenario((sql, store) =>
     Effect.gen(function* () {
       const loop = yield* AgentLoop
-      const store = yield* ThreadStore
+      const target = ThreadId.make('a')
+      const { room } = yield* turnOnRoom(sql, roomTarget)
       const runId = RunId.make('working')
 
-      yield* store.append(thread, { _tag: 'InputAccepted', runId, inputId: InputId.make('start') })
+      yield* store.append(target, { _tag: 'InputAccepted', runId, inputId: InputId.make('start') })
 
       yield* TestClock.setTime(100)
 
-      yield* loop.cancel(thread, runId)
+      yield* loop.cancel(target, runId)
 
       for (const requestedAt of [99, 100]) {
-        expect(yield* Effect.flip(delayed(loop, requestedAt))).toMatchObject({
+        expect(yield* Effect.flip(delayed(loop, target, room, requestedAt))).toMatchObject({
           _tag: 'DeferredInputRefused',
           reason: 'Stopped',
         })
       }
 
-      expect((yield* store.read(thread)).map(({ _tag }) => _tag)).toEqual([
+      expect((yield* store.read(target)).map(({ _tag }) => _tag)).toEqual([
         'InputAccepted',
         'RunCancelled',
       ])
 
       yield* TestClock.setTime(101)
 
-      yield* delayed(loop, 101)
+      yield* insertRoomDeliveries(sql, room, 1, [target], () => InputId.make('delayed'), 101)
 
-      expect((yield* store.read(thread)).at(-1)).toMatchObject({
+      yield* delayed(loop, target, room, 101)
+
+      expect((yield* store.read(target)).at(-1)).toMatchObject({
         _tag: 'InputQueued',
         text: 'Delivery',
       })
-    }).pipe(Effect.provide(TestClock.layer())),
+    }).pipe(
+      Effect.provide(loopLayer(scriptedProvider([]).layer, [], Layer.succeed(ThreadStore, store))),
+    ),
   ))
 
 const mention = (start: number, end: number): Mention => ({

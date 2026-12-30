@@ -86,7 +86,7 @@ export const deliveryRoom = Effect.gen(function* () {
   const server = (provider = scripted(reply('Done.'))) =>
     requestServer(database, directory, provider)
 
-  return { ...pair, room, group, save, state, store, server }
+  return { ...pair, room, group, save, state, store, server, sql }
 })
 
 type Server = Effect.Success<ReturnType<typeof requestServer>>

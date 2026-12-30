@@ -16,6 +16,7 @@ import type {
 } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
+import { roomDeliveryBindings, roomDeliverySql } from './room-deliveries.ts'
 import { roomGuardBindings, roomGuardSql } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { storeEventPayloadDetail } from './stored-tool-output.ts'
@@ -210,7 +211,9 @@ const superseded = (db: Database, guard: AppendGuard) => {
   }
 
   if ('room' in guard) {
-    return !db.query(roomGuardSql).get(...roomGuardBindings(guard.room))
+    return 'inputId' in guard.room
+      ? !db.query(roomDeliverySql).get(...roomDeliveryBindings(guard.room))
+      : !db.query(roomGuardSql).get(...roomGuardBindings(guard.room))
   }
 
   return 'waits' in guard
