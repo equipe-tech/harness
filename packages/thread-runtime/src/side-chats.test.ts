@@ -549,3 +549,43 @@ test('reads the last run of a parent from its inputs alone', () =>
       })
     }),
   ))
+
+test('project decisions reach a coordinator but neither its side chat nor its worker', () =>
+  runScenario(
+    Effect.gen(function* () {
+      const { catalog, filename, parent, open } = yield* project
+
+      yield* open()
+
+      yield* catalog.prepareWorker(worker, parent)
+
+      yield* catalog.memory.update({
+        project: '/project',
+        version: 'initial',
+        change: { _tag: 'Configure', policy: { ...privateMemory, workers: true } },
+      })
+
+      yield* catalog.decisions.configure({
+        version: 'initial',
+        observer: { enabled: true, model: 'observer', thinking: 'low' },
+      })
+
+      {
+        using db = new Database(filename)
+
+        db.run(
+          "INSERT INTO project_decisions (project,number,choice,created_at) VALUES ('/project',1,'Round once.',0)",
+        )
+      }
+
+      const decisions = (id: ThreadId) =>
+        Effect.flatMap(SqlClient.SqlClient, (sql) => readThreadMemory(sql, id)).pipe(
+          Effect.provide(threadDatabaseReader(filename)),
+          Effect.map((memory) => memory?.entries.map(({ text }) => text)),
+        )
+
+      expect(yield* decisions(parent)).toEqual(['Round once.'])
+      expect(yield* decisions(side)).toEqual([])
+      expect(yield* decisions(worker)).toEqual([])
+    }),
+  ))

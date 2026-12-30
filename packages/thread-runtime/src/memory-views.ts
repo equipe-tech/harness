@@ -123,7 +123,8 @@ const ownerNotes = (sql: SqlClient.SqlClient, caller: ThreadId, available: State
       d.created_at AS updatedAt,NULL AS source,1 AS available
     FROM owner JOIN workspace_settings s ON s.name='decision_observer' AND json_extract(s.value,'$.observer.enabled')=1
     JOIN project_decisions d ON d.project=owner.project AND d.retired=0
-    WHERE owner.enabled=1 AND owner.coordinator=${caller}
+    WHERE owner.enabled=1 AND EXISTS (
+      SELECT 1 FROM threads t WHERE t.id=${caller} AND t.coordinator IS NULL)
     ORDER BY updatedAt DESC,id`
 
 const missingHistory = ({ reason }: SqlError) =>
