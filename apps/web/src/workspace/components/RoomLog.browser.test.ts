@@ -12,6 +12,7 @@ import {
   growingRows,
   headings,
   held,
+  interruptAtTop,
   jump,
   jumpDuringPaging,
   jumpOffsets,
@@ -21,6 +22,7 @@ import {
   readingLine,
   rect,
   releaseAtZero,
+  releasedPost,
   row,
   swapCards,
   viewport,
@@ -180,16 +182,12 @@ test('a delivery stays closer to its post than the next, including wrapped failu
   }
 })
 
-test.each(['fling', 'lastStep'])(
-  '%s through tall posts keeps the reader on the same post at release',
-  async (motion) => {
-    const page = await held(motion)
-
-    expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
-
-    expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${readingLine(17)}`)).toBe(true)
-  },
-)
+test.each([
+  ['fling', 88],
+  ['lastStep', 89],
+])('%s through tall posts keeps the reader on the same post at release', async (motion, offset) => {
+  expect(await releasedPost(motion)).toEqual({ post: 17, offset })
+})
 
 test('releasing at zero before the rows render preserves the post and offset', async () => {
   expect(await releaseAtZero()).toEqual({ post: 5, offset: 22 })
@@ -263,13 +261,7 @@ test.each([
 test.each(['Home', 'Cmd+Up'])(
   '%s reaches post one even while a fling is at the temporary top',
   async (key) => {
-    const page = await held('interrupt')
-
-    await page.evaluate('window.climbed')
-
-    await edgeKey(page, key)
-
-    expect(await page.evaluate('window.released')).toMatchObject({ during: 17 })
+    const page = await interruptAtTop(key)
 
     const first = `${rect(row(1))}?.top === ${rect(viewport)}.top`
 

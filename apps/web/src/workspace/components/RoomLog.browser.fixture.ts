@@ -4,7 +4,11 @@ import { serveBrowserFixture, waitFor } from '../../browser.test-utils.ts'
 
 const openPage = serveBrowserFixture(import.meta.resolve('./RoomLog.fixture.ts'), {
   stylesheets: ['tokens', 'styles', 'room-log'],
-  extraCss: 'main { height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; }',
+  extraCss: `
+    main { height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+    [data-tall] .room-scroll { scrollbar-gutter: stable; height: 684px; }
+    [data-jumping] .room-post:not(:has(.room-day)) { height: 64px; }
+  `,
 })
 
 export const viewport = "document.querySelector('.room-scroll')"
@@ -104,7 +108,7 @@ export const releaseAtZero = async () => {
 }
 
 export const jumpDuringPaging = async (direction: string) => {
-  const page = await opened(245, 'data-paging')
+  const page = await opened(245, 'data-paging data-jumping')
 
   await frame(page, 'log.scrollTop = 160')
 
@@ -170,6 +174,30 @@ const gesture = async (page: Bun.WebView, motion: string) => {
 
 export const held = async (motion: string, batch = 1) =>
   gesture(await opened(50, `data-tall data-batch="${batch}"`), motion)
+
+export const interruptAtTop = async (key: string) => {
+  const page = await held('interrupt')
+
+  await page.evaluate('window.climbed')
+
+  expect(await postAtTop(page)).toEqual({ post: 17, offset: 88 })
+
+  await edgeKey(page, key)
+
+  expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
+
+  return page
+}
+
+export const releasedPost = async (motion: string) => {
+  const page = await held(motion)
+
+  expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
+
+  expect(await waitFor(page, `${viewport}.scrollTop > 0`)).toBe(true)
+
+  return postAtTop(page)
+}
 
 export const droppedPage = async (retained: boolean, moving: boolean) => {
   const page = await opened(100)

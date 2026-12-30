@@ -14,6 +14,7 @@ const consecutive = document.body.hasAttribute('data-consecutive')
 const deliveries = document.body.hasAttribute('data-deliveries')
 const addressed = document.body.hasAttribute('data-addressed')
 const tall = document.body.hasAttribute('data-tall')
+const jumping = document.body.hasAttribute('data-jumping')
 const count = Number(document.body.dataset['count'])
 const batch = Number(document.body.dataset['batch'] ?? (paging ? 3 : 1))
 const author = ThreadId.make('payments')
@@ -65,6 +66,10 @@ const statuses: ReadonlyArray<RoomPost['deliveries']> = [
 const noon = new Date(2026, 11, 30, 12).getTime()
 
 const payment = (sequence: number) => {
+  if (jumping) {
+    return 'Paid.'
+  }
+
   if (tall) {
     return 'Payment confirmed.\n'.repeat(5) + 'Invoice approved.'
   }
