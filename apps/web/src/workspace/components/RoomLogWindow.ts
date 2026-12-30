@@ -24,15 +24,20 @@ type MeasureCause = 'Resize' | 'Jump' | 'Prepend' | 'Start'
 
 const threshold = 24
 
-const nearOriginalEnd = (top: number, end: number) => top > 0 && Math.abs(end - top) < threshold
+const nearOriginalEnd = (top: number, end: number | undefined) =>
+  end !== undefined && top > 0 && Math.abs(end - top) < threshold
 
-const requestsStart = (event: KeyboardEvent) =>
+const reachedBeforeShrink = (viewport: HTMLElement, previous: number, model: Virtualizer.Model) =>
+  viewport.scrollTop > previous &&
+  viewport.clientHeight < model.height &&
+  Virtualizer.same(viewport.scrollTop, model.length - model.height)
+
+const acceptsEdgeKey = (event: KeyboardEvent) =>
   !event.defaultPrevented &&
   !event.isComposing &&
   !event.shiftKey &&
   !event.altKey &&
-  !event.ctrlKey &&
-  (event.key === 'Home' || (event.metaKey && event.key === 'ArrowUp'))
+  !event.ctrlKey
 
 const textTop = (node: HTMLElement) =>
   (node.querySelector('.room-text') ?? node).getBoundingClientRect().top
@@ -109,7 +114,7 @@ export const RoomLogWindow = Mount.makeStream(
         let inset = 0
         let seen = initial.total
         let nearStart = false
-        let scrolling: { readonly end: number; measured: boolean } | undefined
+        let scrolling: { readonly end: number | undefined; measured: boolean } | undefined
 
         const update = (message: Virtualizer.Message) => {
           model = Virtualizer.update(model, props, message).model
@@ -123,16 +128,21 @@ export const RoomLogWindow = Mount.makeStream(
           }
 
           if ('onscrollend' in viewport) {
-            scrolling ??= { end: model.length - model.height, measured: false }
+            scrolling ??= {
+              end: model.atEnd ? model.length - model.height : undefined,
+              measured: false,
+            }
           }
 
           if (scrollTop <= 0) {
             return isAtTimelineEnd(viewport)
           }
 
-          const returned = nearOriginalEnd(scrollTop, scrolling?.end ?? model.length - model.height)
-
-          return returned || isAtTimelineEnd(viewport, threshold)
+          return (
+            isAtTimelineEnd(viewport, threshold) ||
+            nearOriginalEnd(scrollTop, scrolling?.end) ||
+            reachedBeforeShrink(viewport, top, model)
+          )
         }
 
         const publish = (atEnd: boolean) => {
@@ -281,17 +291,25 @@ export const RoomLogWindow = Mount.makeStream(
           }
         }
 
-        const toStart = (event: KeyboardEvent) => {
-          if (requestsStart(event)) {
+        const toEdge = (event: KeyboardEvent) => {
+          if (!acceptsEdgeKey(event)) {
+            return
+          }
+
+          if (event.key === 'Home' || (event.metaKey && event.key === 'ArrowUp')) {
             event.preventDefault()
 
             viewport.scrollTop = 0
 
             measure('Start')
+          } else if (event.key === 'End' || (event.metaKey && event.key === 'ArrowDown')) {
+            event.preventDefault()
+
+            measure('Jump')
           }
         }
 
-        viewport.addEventListener('keydown', toStart, { signal })
+        viewport.addEventListener('keydown', toEdge, { signal })
 
         viewport.addEventListener('scroll', scroll, { signal, passive: true })
 

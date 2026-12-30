@@ -238,6 +238,26 @@ const reverse = async (log: HTMLElement) => {
   return { filled: coverage.every(Boolean) }
 }
 
+const descend = async (log: HTMLElement) => {
+  const end = log.scrollHeight - log.clientHeight
+  const target = end - Number(document.body.dataset['distance'])
+
+  for (let top = 520; top < target; top += 520) {
+    await move(log, top)
+  }
+
+  await move(log, target)
+
+  await tick()
+
+  return {
+    filled: filled(log),
+    post: reading(log),
+    unread: document.querySelector('.jump-latest-button')?.textContent,
+    moreBelow: log.scrollHeight - log.clientHeight > end + log.clientHeight,
+  }
+}
+
 const interrupt = async (log: HTMLElement) => {
   log.focus()
 
@@ -308,7 +328,14 @@ const gesture = async (motion: (log: HTMLElement) => Promise<object>) => {
   document.dispatchEvent(new CustomEvent('released', { detail }))
 }
 
-for (const [name, motion] of Object.entries({ fling, reverse, interrupt, drag, pagingFling })) {
+for (const [name, motion] of Object.entries({
+  fling,
+  reverse,
+  descend,
+  interrupt,
+  drag,
+  pagingFling,
+})) {
   document.addEventListener(name, () => void gesture(motion))
 }
 

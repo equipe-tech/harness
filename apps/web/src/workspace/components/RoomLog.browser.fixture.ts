@@ -60,19 +60,19 @@ export const pendingPage = async () => {
   return { page, above, anchored }
 }
 
-export const startKey = async (page: Bun.WebView, key: string) => {
-  if (key === 'Home') {
-    await page.press('Home')
-  } else {
-    for (const type of ['keyDown', 'keyUp']) {
-      await page.cdp('Input.dispatchKeyEvent', { type, key: 'ArrowUp', modifiers: 4 })
-    }
+export const edgeKey = async (page: Bun.WebView, key: string) => {
+  if (key === 'Home' || key === 'End') {
+    return page.press(key)
+  }
+
+  const arrow = key === 'Cmd+Up' ? 'ArrowUp' : 'ArrowDown'
+
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.cdp('Input.dispatchKeyEvent', { type, key: arrow, modifiers: 4 })
   }
 }
 
-export const held = async (motion: string) => {
-  const page = await opened(50, 'data-tall')
-
+const gesture = async (page: Bun.WebView, motion: string) => {
   await page.evaluate(`(() => {
     window.released = new Promise(done => {
       document.addEventListener('released', event => done(event.detail), { once: true })
@@ -84,8 +84,37 @@ export const held = async (motion: string) => {
   return page
 }
 
+export const held = async (motion: string) => gesture(await opened(50, 'data-tall'), motion)
+
+export const descended = async (distance: number) => {
+  const page = await opened(50, `data-tall data-distance="${distance}"`)
+
+  await page.evaluate(`${viewport}.focus()`)
+
+  await page.press('Home')
+
+  expect(await waitFor(page, `!!${row(1)} && !!${jump}`)).toBe(true)
+
+  await page.evaluate("document.querySelector('#append').click()")
+
+  expect(await waitFor(page, `${jump}?.textContent.includes('1 new post')`)).toBe(true)
+
+  return gesture(page, 'descend')
+}
+
 export const atEnd = (index: number) =>
   `${endVisible(index)} && ${viewport}.scrollHeight === ${viewport}.scrollTop + ${viewport}.clientHeight`
+
+export const readingLine = (index: number | null) => {
+  if (index === null) {
+    return 'false'
+  }
+
+  const line = `${rect(viewport)}.top + 16`
+  const post = rect(row(index))
+
+  return `${post}?.top <= ${line} && ${post}?.bottom > ${line}`
+}
 
 export const headings = async (width: number) => {
   const page = await opened(2, 'data-addressed')
@@ -129,4 +158,28 @@ export const deliveryGaps = async () => {
   })`)
 
   return { page, gaps }
+}
+
+export const growingRows = async () => {
+  const page = await opened(145, 'data-paging')
+
+  await frame(page, 'log.scrollTop = 1240')
+
+  await page.evaluate(`(() => {
+    const log = ${viewport}
+    log.focus()
+    log.addEventListener('scroll', () => {
+      log.style.setProperty('--control-height-xs', '112px')
+      log.addEventListener('scrollend', () => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          window.settled = {
+            start: log.scrollTop,
+            end: log.scrollHeight - log.scrollTop - log.clientHeight
+          }
+        }))
+      }, { once: true })
+    }, { once: true })
+  })()`)
+
+  return page
 }

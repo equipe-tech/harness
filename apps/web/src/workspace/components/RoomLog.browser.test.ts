@@ -4,17 +4,20 @@ import { waitFor } from '../../browser.test-utils.ts'
 import {
   atEnd,
   deliveryGaps,
+  descended,
+  edgeKey,
   endVisible,
   frame,
+  growingRows,
   headings,
   held,
   jump,
   mounted,
   opened,
   pendingPage,
+  readingLine,
   rect,
   row,
-  startKey,
   viewport,
 } from './RoomLog.browser.fixture.ts'
 
@@ -218,10 +221,7 @@ test('a continuous upward scroll through tall posts keeps the reader on the same
 
   expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
 
-  const line = `${rect(viewport)}.top + 16`
-  const same = `${rect(row(17))}?.top <= ${line} && ${rect(row(17))}?.bottom > ${line}`
-
-  expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${same}`)).toBe(true)
+  expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${readingLine(17)}`)).toBe(true)
 })
 
 test('reversing the same gesture leaves no blank space after the last post', async () => {
@@ -231,6 +231,26 @@ test('reversing the same gesture leaves no blank space after the last post', asy
 
   expect(await waitFor(page, atEnd(50))).toBe(true)
 })
+
+test.each([0, 12])(
+  'stopping %i px from the old end after Home keeps the post and unread count',
+  async (distance) => {
+    const page = await descended(distance)
+
+    const during = await page.evaluate<{ post: number | null }>('window.released')
+
+    await frame(page, '')
+
+    const same = await page.evaluate(readingLine(during.post))
+
+    expect({ ...during, same }).toMatchObject({
+      filled: true,
+      moreBelow: true,
+      unread: '1 new post',
+      same: true,
+    })
+  },
+)
 
 test('a drag within the original end threshold follows a post that arrives during the gesture', async () => {
   const page = await held('drag')
@@ -251,7 +271,7 @@ test.each(['Home', 'Cmd+Up'])(
 
     await page.evaluate('window.climbed')
 
-    await startKey(page, key)
+    await edgeKey(page, key)
 
     expect(await page.evaluate('window.released')).toMatchObject({ during: 17 })
 
@@ -302,30 +322,13 @@ test('growing a post above the reader keeps the text steady without retargeting 
 test.each([
   ['Home', 'start'],
   ['End', 'end'],
+  ['Cmd+Down', 'end'],
 ])('%s reaches the edge when rows grow during the scroll', async (key, edge) => {
-  const page = await opened(145, 'data-paging')
+  const page = await growingRows()
 
-  await frame(page, 'log.scrollTop = 1240')
+  await edgeKey(page, key)
 
-  await page.evaluate(`(() => {
-    const log = ${viewport}
-    log.focus()
-    window.settled = new Promise(resolve => {
-      log.addEventListener('scroll', () => {
-        log.style.setProperty('--control-height-xs', '112px')
-        log.addEventListener('scrollend', () => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-            start: log.scrollTop,
-            end: log.scrollHeight - log.scrollTop - log.clientHeight
-          })))
-        }, { once: true })
-      }, { once: true })
-    })
-  })()`)
-
-  await page.press(key)
-
-  expect(await page.evaluate('window.settled')).toMatchObject({ [edge]: 0 })
+  expect(await waitFor(page, `window.settled?.${edge} === 0`)).toBe(true)
 })
 
 test.each([
@@ -370,7 +373,7 @@ test.each(['Home', 'Cmd+Up'])(
       document.querySelector('#prepend').click()
     }, { once: true })`)
 
-    await startKey(page, key)
+    await edgeKey(page, key)
 
     expect(await waitFor(page, above)).toBe(true)
 
