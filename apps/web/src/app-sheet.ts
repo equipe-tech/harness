@@ -193,7 +193,7 @@ const threadArea = (
   const question = pendingQuestion(data)
 
   if (question !== undefined) {
-    return questionArea(h, data, question, live, state, slots, next)
+    return questionArea(h, data, summary, question, live, state, slots, next)
   }
 
   if (retained) {

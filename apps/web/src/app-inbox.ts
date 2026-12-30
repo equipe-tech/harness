@@ -11,6 +11,7 @@ import type { AppModel } from './app-state.ts'
 import { pickedInboxThread, pickedThread, shownThreadId } from './app-thread-navigation.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionTarget } from './workspace/sidebar-order.ts'
+import { hasParent } from './workspace/thread-summary.ts'
 import { closedPanel, parentOwned } from './workspace/worker-panel.ts'
 
 const openedInbox = ({ listView }: AppModel) => ({
@@ -68,19 +69,27 @@ const editedAnswer = AppDef.update('EditedAnswer', ($, { id, toolCallId, draft }
   }),
 )
 
-const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId }) =>
-  triagedThread($) === id
-    ? $.evolve({
-        pendingAnswer: {
-          id,
-          toolCallId,
-          inputId,
-          next: nextTriaged($, id),
-          navigation: $.model.manualNavigation,
-        },
-      })
-    : $.model,
-)
+const submitted = AppDef.update('SubmittedAnswer', ($, { id, toolCallId, inputId }) => {
+  const thread = listedThread($.queries.workspace, id)
+  const alert = thread?.alert
+
+  return $.evolve({
+    ...(thread?.status === 'Waiting' &&
+      alert?.kind === 'Waiting' &&
+      !hasParent(thread) && {
+        rooms: { ...$.model.rooms, threadAnswer: { thread: id, sequence: alert.sequence } },
+      }),
+    ...(triagedThread($) === id && {
+      pendingAnswer: {
+        id,
+        toolCallId,
+        inputId,
+        next: nextTriaged($, id),
+        navigation: $.model.manualNavigation,
+      },
+    }),
+  })
+})
 
 const answeredDraft = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) =>
   accepted && $.model.answerDrafts[id]?.toolCallId === toolCallId
@@ -102,6 +111,20 @@ const settled = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted })
   return advancedTriage($, id, pending.next)
 })
 
+const releasedAnswer = AppDef.update('SettledAnswer', ($, { id, toolCallId, accepted }) => {
+  const { rooms, answerDrafts } = $.model
+
+  if (
+    accepted ||
+    rooms.threadAnswer?.thread !== id ||
+    (answerDrafts[id] && answerDrafts[id].toolCallId !== toolCallId)
+  ) {
+    return $.model
+  }
+
+  return $.evolve({ rooms: { ...rooms, threadAnswer: null } })
+})
+
 export const inboxUpdates = {
   OpenedInbox: AppDef.update('OpenedInbox', ($) => $.evolve(openedInbox($.model))),
   ClosedInbox: AppDef.update('ClosedInbox', ($) => $.evolve({ inboxOpen: false, arrival: null })),
@@ -110,6 +133,7 @@ export const inboxUpdates = {
   EditedAnswer: editedAnswer,
   SettledAnswer: AppDef.update('SettledAnswer', ($, message) =>
     $.combine(
+      ($) => releasedAnswer($, message),
       ($) => answeredDraft($, message),
       ($) => settled($, message),
     ),
