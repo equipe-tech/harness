@@ -105,6 +105,7 @@ export const RoomPanel = Schema.Struct({
   threadAnswer: Schema.NullOr(Schema.Struct({ ...RoomQuestion.fields, toolCallId: ToolCallId })),
   change: Schema.NullOr(RoomChange),
   turningOff: Schema.NullOr(RoomKey),
+  confirmedRoom: Schema.NullOr(RoomId),
   resending: Schema.NullOr(RoomPostId),
   resends: Schema.Array(
     Schema.Struct({
@@ -139,6 +140,7 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   threadAnswer: null,
   change: null,
   turningOff: null,
+  confirmedRoom: null,
   resending: null,
   resends: [],
   loss: null,

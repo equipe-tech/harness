@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { RoomError, RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomPostId, RoomId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
@@ -109,6 +109,27 @@ test('requires a second confirmation for the new count and keeps the log until O
     .loaded('room', { _tag: 'Off' })
     .expect(button('Turn on room'))
     .toExist()
+})
+
+test('an open confirmation never deletes a room that replaced the one it was opened for', () => {
+  const room = RoomId.make('replacement')
+  const page = { total: 2, posts: [latest(1), latest(2)], hasOlder: false }
+
+  const scene = threadSceneWithRoom()
+    .loaded('room', openPage({ ...page, room: roomId }))
+    .childEmit(Menu, 'room-options', MenuEvents.Picked({ value: 'TurnOff' }))
+    .loaded('room', openPage({ ...page, room }))
+    .click(button('Turn off room'))
+    .expectNone()
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('New posts arrived. Check them before you turn the room off.')
+    .click(button('Turn off room'))
+
+  expect(scene.pending.at(-1)?.command.args).toEqual({
+    project: '/work',
+    group: 'release',
+    action: { _tag: 'TurnOff', room, sequence: 2 },
+  })
 })
 
 const threadSceneWithRoom = () =>

@@ -126,9 +126,12 @@ const changeRoom = ($: Update, key: string, action: RoomAction) => {
 
 const requestedOff = AppDef.update('RequestedRoomOff', ($, { key }) => {
   const { rooms } = $.model
+  const page = editable($, key)?.page
 
-  return editable($, key)?.page._tag === 'Opened'
-    ? $.evolve({ rooms: { ...rooms, turningOff: key, menu: null, change: null } })
+  return page?._tag === 'Opened'
+    ? $.evolve({
+        rooms: { ...rooms, turningOff: key, confirmedRoom: page.room, menu: null, change: null },
+      })
     : $.model
 })
 
@@ -143,11 +146,20 @@ const closedOff = AppDef.update('ClosedRoomOff', ($) => {
     : $.model
 })
 
-const confirmedOff = AppDef.update('ConfirmedRoomOff', ($, { key, room, sequence }) =>
-  $.model.rooms.turningOff === key
-    ? changeRoom($, key, RoomAction.cases.TurnOff.make({ room, sequence }))
-    : $.model,
-)
+const confirmedOff = AppDef.update('ConfirmedRoomOff', ($, { key, room, sequence }) => {
+  const { rooms } = $.model
+  const action = RoomAction.cases.TurnOff.make({ room, sequence })
+
+  if (rooms.turningOff !== key || busy(rooms, key)) {
+    return $.model
+  }
+
+  return rooms.confirmedRoom === room
+    ? changeRoom($, key, action)
+    : $.evolve({
+        rooms: { ...rooms, confirmedRoom: room, change: { key, action, error: 'Changed' } },
+      })
+})
 
 const afterTurnOff = ({ queries: { room } }: Update) =>
   AsyncResult.isSuccess(room) && room.value._tag === 'Off' ? focusTurnOn() : focusHeading()
