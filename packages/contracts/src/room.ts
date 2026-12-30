@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc } from 'effect/rpc'
 
 import { ThreadGroup } from './coordination.ts'
-import { ThreadId } from './ids.ts'
+import { RoomId, ThreadId } from './ids.ts'
 import { SubmittedMention } from './mention.ts'
 import { quotedText } from './quoted-text.ts'
 import { WorkspaceError } from './workspace-error.ts'
@@ -17,9 +17,7 @@ export const roomLimits = {
 
 export const roomTextLength = (text: string) => quotedText(text).length - 2
 
-export const RoomId = Schema.NonEmptyString.pipe(Schema.brand('RoomId'))
-
-export type RoomId = typeof RoomId.Type
+export { RoomId }
 
 export const RoomPostId = Schema.NonEmptyString.check(Schema.isMaxLength(200)).pipe(
   Schema.brand('RoomPostId'),
@@ -61,6 +59,7 @@ export const RoomSummary = Schema.Struct(target)
 export type RoomSummary = typeof RoomSummary.Type
 
 export const RoomPage = Schema.Struct({
+  room: RoomId,
   posts: Schema.Array(RoomPost),
   hasOlder: Schema.Boolean,
   total: Schema.Natural,
@@ -80,7 +79,7 @@ export type RoomFrame = typeof RoomFrame.Type
 
 export const RoomAction = Schema.TaggedUnion({
   TurnOn: {},
-  TurnOff: { sequence: Schema.Natural },
+  TurnOff: { room: RoomId, sequence: Schema.Natural },
 })
 
 export type RoomAction = typeof RoomAction.Type
@@ -112,6 +111,7 @@ export type ReadRoomPosts = typeof ReadRoomPosts.Type
 
 export const PostToRoom = Schema.Struct({
   ...target,
+  room: RoomId,
   post: RoomPostId,
   text: Schema.NonEmptyString,
   mentions: Schema.Array(SubmittedMention),

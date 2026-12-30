@@ -29,8 +29,10 @@ export class RoomWatch extends Context.Service<
   (target: RoomSummary) => Stream.Stream<WatchedRoom, WorkspaceError>
 >()('web/RoomWatch') {}
 
-export const awaitingDelivery = (post: Pick<RoomPost, 'deliveries'>) =>
-  post.deliveries?.some(({ state }) => state === 'Sending') === true
+export const mutableDelivery = (post: Pick<RoomPost, 'deliveries'>) =>
+  post.deliveries?.some(
+    ({ state, reason }) => state === 'Sending' || (state !== 'Sent' && reason !== 'Withdrawn'),
+  ) === true
 
 const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
   const first = page.posts[0]
@@ -47,14 +49,12 @@ const joinedPage = (held: Opened, page: RoomPage): RoomPage => {
   }
 
   const kept = held.posts.slice(0, prefix)
-
-  if (kept.some(awaitingDelivery)) {
-    return page
-  }
+  const cut = kept.findLastIndex(mutableDelivery) + 1
 
   return {
-    posts: [...kept, ...page.posts],
-    hasOlder: held.hasOlder,
+    room: page.room,
+    posts: [...kept.slice(cut), ...page.posts],
+    hasOlder: cut > 0 || held.hasOlder,
     total: page.total,
   }
 }
@@ -103,14 +103,16 @@ const openedRoomPage = (
   held: WatchedRoom | undefined,
   frame: Extract<RoomFrame, { _tag: 'Opened' }>,
 ): Opened | undefined => {
-  const { posts, total, hasOlder, settings } = frame
+  const { room, posts, total, hasOlder, settings } = frame
 
   if (!contiguous(posts, total)) {
     return undefined
   }
 
-  const firstPage = { posts, total, hasOlder }
-  const page = held?._tag === 'Opened' ? joinedPage(held, firstPage) : firstPage
+  const firstPage = { room, posts, total, hasOlder }
+
+  const page =
+    held?._tag === 'Opened' && held.room === room ? joinedPage(held, firstPage) : firstPage
 
   return {
     _tag: 'Opened',

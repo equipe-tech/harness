@@ -4,6 +4,10 @@ export const ThreadId = Schema.NonEmptyString.pipe(Schema.brand('ThreadId'))
 
 export type ThreadId = typeof ThreadId.Type
 
+export const RoomId = Schema.NonEmptyString.pipe(Schema.brand('RoomId'))
+
+export type RoomId = typeof RoomId.Type
+
 export const RunId = Schema.NonEmptyString.pipe(Schema.brand('RunId'))
 
 export type RunId = typeof RunId.Type

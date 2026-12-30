@@ -371,7 +371,7 @@ export const roomLog = (h: H, view: RoomView): RoomPart => {
   }
 
   return RoomLog(h, {
-    key: JSON.stringify([key, page.posts[0]?.sequence ?? 1]),
+    key: JSON.stringify([key, page.room]),
     props: logProps(view, page),
     onEmit: {
       RequestedOlder: ({ before }) => AppMessage.RequestedOlderPosts({ key, before }),

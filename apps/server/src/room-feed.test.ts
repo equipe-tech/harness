@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { RoomPostId } from '@harness/contracts/room'
-import type { RoomSummary } from '@harness/contracts/room'
+import type { RoomId, RoomSummary } from '@harness/contracts/room'
 import { Deferred, Effect, Fiber, Stream } from 'effect'
 import { Statement } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -9,7 +9,8 @@ import { TestClock } from 'effect/testing'
 import { deliveryRoom, timed } from './room-delivery.fixture.ts'
 import { addressed, liveRooms } from './rooms.fixture.ts'
 
-const broadcast = ({ project, group }: RoomSummary, text: string) => ({
+const broadcast = ({ project, group, room }: RoomSummary & { room: RoomId }, text: string) => ({
+  room,
   project,
   group,
   text,
@@ -26,7 +27,7 @@ test('turning on an existing room restores the hidden log when a removed project
       const { project, group } = room
       const target = { project, group }
       const { rooms, catalog } = yield* liveRooms(room)
-      const saved = yield* rooms.post(broadcast(target, 'Keep'))
+      const saved = yield* rooms.post(broadcast(room, 'Keep'))
       const pull = yield* Stream.toPull(rooms.watch(target))
       const initial = yield* pull
 
@@ -40,6 +41,8 @@ test('turning on an existing room restores the hidden log when a removed project
 
       expect(yield* pull).toEqual([{ _tag: 'Off' }])
 
+      expect(rooms.summaries).toEqual([])
+
       expect(yield* Effect.flip(rooms.read({ ...target, limit: 1 }))).toMatchObject({
         reason: 'Off',
       })
@@ -50,6 +53,7 @@ test('turning on an existing room restores the hidden log when a removed project
 
       yield* nextRead
 
+      expect(rooms.summaries).toEqual([target])
       expect(yield* pull).toEqual(initial)
     }),
   ))
@@ -61,7 +65,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
       const { rooms } = yield* liveRooms(room)
       const { project, group } = room
       const target = { project, group }
-      const oldest = yield* rooms.post(broadcast(target, 'first'))
+      const oldest = yield* rooms.post(broadcast(room, 'first'))
       const started = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
 
@@ -82,13 +86,14 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
       yield* Deferred.await(started)
 
       yield* rooms
-        .post(broadcast(target, 'second'))
+        .post(broadcast(room, 'second'))
         .pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
 
       expect(yield* Fiber.join(initial)).toEqual([
         {
           _tag: 'Opened',
           settings: { collaboration: true },
+          room: room.room,
           posts: [oldest],
           hasOlder: false,
           total: 1,
@@ -99,7 +104,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
 
       yield* TestClock.adjust('50 millis')
 
-      yield* rooms.post(broadcast(target, 'third'))
+      yield* rooms.post(broadcast(room, 'third'))
 
       yield* TestClock.adjust('50 millis')
 
@@ -122,7 +127,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
 
       expect(yield* pull).toEqual([{ _tag: 'Changed', settings: { collaboration: false } }])
 
-      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', sequence: 3 } })
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', room: room.room, sequence: 3 } })
 
       yield* nextRead
 
@@ -136,6 +141,7 @@ test('an opening snapshot and concurrent posts join once, then settings, closing
         {
           _tag: 'Opened',
           settings: { collaboration: false },
+          room: expect.any(String),
           posts: [],
           hasOlder: false,
           total: 0,
@@ -151,7 +157,7 @@ test('an undrained subscriber catches up with only the newest page and can page 
       const { rooms } = yield* liveRooms(room)
       const target = { project: room.project, group: room.group }
 
-      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', sequence: 0 } })
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', room: room.room, sequence: 0 } })
 
       const pull = yield* Stream.toPull(rooms.watch(target))
 
@@ -161,10 +167,12 @@ test('an undrained subscriber catches up with only the newest page and can page 
 
       yield* nextRead
 
-      expect(yield* pull).toMatchObject([{ _tag: 'Opened', total: 0 }])
+      const { room: reopened } = yield* rooms.read({ ...target, limit: 1 })
+
+      expect(yield* pull).toMatchObject([{ _tag: 'Opened', room: reopened, total: 0 }])
 
       for (let sequence = 1; sequence <= 51; sequence++) {
-        yield* rooms.post(broadcast(target, String(sequence)))
+        yield* rooms.post(broadcast({ ...target, room: reopened }, String(sequence)))
       }
 
       yield* nextRead

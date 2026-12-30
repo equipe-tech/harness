@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
-import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RoomId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
 import { RunObserver } from '@harness/thread-runtime/run-observation'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -187,9 +187,22 @@ test('deleting the last thread names the room and rejects older clients and stal
       const { room, ...legacy } = impact
       const changed = { _tag: 'WorkspaceError', reason: 'DeletionChanged' }
 
-      expect(room).toEqual({ name: 'API', posts: 2 })
+      expect(room).toEqual({ id: RoomId.make('room-api'), name: 'API', posts: 2 })
       expect(yield* Effect.flip(deletion.remove(id, legacy))).toMatchObject(changed)
       expect(yield* deletion.impact(id)).toEqual(impact)
+
+      db.run("UPDATE rooms SET id = 'new' WHERE id = 'room-api'")
+
+      db.run("UPDATE room_posts SET room = 'new' WHERE room = 'room-api'")
+
+      const replacement = yield* deletion.impact(id)
+
+      expect(replacement.revision).not.toBe(impact.revision)
+      expect(yield* Effect.flip(deletion.remove(id, impact))).toMatchObject(changed)
+
+      db.run("UPDATE rooms SET id = 'room-api' WHERE id = 'new'")
+
+      db.run("UPDATE room_posts SET room = 'room-api' WHERE room = 'new'")
 
       post(3)
 
@@ -198,7 +211,7 @@ test('deleting the last thread names the room and rejects older clients and stal
       const current = yield* deletion.impact(id)
 
       expect(current.revision).not.toBe(impact.revision)
-      expect(current.room).toEqual({ name: 'API', posts: 3 })
+      expect(current.room).toEqual({ id: RoomId.make('room-api'), name: 'API', posts: 3 })
       expect(db.query('SELECT thread_id FROM room_members').all()).toEqual([{ thread_id: id }])
       expect(yield* deletion.remove(id, current)).toEqual({ _tag: 'None' })
       expect(db.query('SELECT id FROM threads').all()).toEqual([])
@@ -234,7 +247,7 @@ test('an empty room or a remaining archived coordinator does not change the dele
 
       const last = yield* deletion.impact(sibling)
 
-      expect(last.room).toEqual({ name: 'API', posts: 1 })
+      expect(last.room).toEqual({ id: RoomId.make('room-api'), name: 'API', posts: 1 })
     }),
   ))
 

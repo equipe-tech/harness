@@ -45,7 +45,7 @@ test('a room alone changes a cached workspace and resumes without an orphan or n
 
       const { rooms, execution } = yield* liveRooms(room)
 
-      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', sequence: 0 } })
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', room: room.room, sequence: 0 } })
 
       const snapshot = { threads: [thread], preview: false }
       const checkpoint = { epoch: 'a'.repeat(32), sequence: 2 }

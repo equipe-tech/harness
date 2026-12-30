@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { RunId, ThreadId } from '@harness/contracts/ids'
-import { RoomError } from '@harness/contracts/room'
+import { RoomError, RoomId } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
@@ -61,7 +61,13 @@ const placement = { ...drop, anchor: web.id, side: 'Below' } satisfies Parameter
 >[0]
 
 const drag = sidebarDrag(threads, null, AppMessage.DroppedThreads)
-const counts = (posts: number | null) => [{ group: 'api', name: 'API', posts }]
+const room = RoomId.make('billing')
+const webRoom = RoomId.make('other')
+
+const counts = (posts: number | null) => [
+  { group: 'api', name: 'API', room: posts === null ? null : room, posts },
+]
+
 const count = issued(CountLostPosts.make({ project, rooms: counts(null) }))
 const dialog = HtmlLocator.role('alertdialog')
 const changed = new RoomError({ reason: 'Changed' })
@@ -77,7 +83,7 @@ const place = (sequence: number) =>
   issued(
     PlaceThreads.make({
       ...placement,
-      deletesRooms: [{ group: 'api', sequence }],
+      deletesRooms: [{ group: 'api', room, sequence }],
     }),
   )
 
@@ -140,7 +146,7 @@ test('a heading drop sends zero for an empty room and restores the row on the fi
             ...drop,
             action: 'add',
             threads: [api.id],
-            deletesRooms: [{ group: 'api', sequence: 0 }],
+            deletesRooms: [{ group: 'api', room, sequence: 0 }],
           },
         }),
       ),
@@ -209,7 +215,7 @@ test('a late count and stale approvals never authorize a later edit of the same 
             action: 'remove',
             threads: [api.id],
             expectedMemberships: drop.expectedMemberships,
-            deletesRooms: [{ group: 'api', sequence: 7 }],
+            deletesRooms: [{ group: 'api', room, sequence: 7 }],
           },
         }),
       ),
@@ -288,7 +294,7 @@ test('one confirmation covers every room lost to a new group, including an empty
     .childEmit(Menu, 'selection-options', MenuEvents.Picked({ value: 'Create' }))
     .type(HtmlLocator.label('Group name'), 'Ship')
     .click(button('Create group'))
-    .resolve(CountLostPosts, [...counts(2), { group: 'web', name: 'Web', posts: 0 }])
+    .resolve(CountLostPosts, [...counts(2), { group: 'web', name: 'Web', room: webRoom, posts: 0 }])
     .expect(dialog)
     .toHaveText(/"API", 2 posts.*"Web", 0 posts/u)
     .click(button('Create group and delete 2 rooms'))
@@ -302,8 +308,8 @@ test('one confirmation covers every room lost to a new group, including an empty
             threads: [api.id, web.id],
             expectedMemberships: [...drop.expectedMemberships, { thread: web.id, group: 'web' }],
             deletesRooms: [
-              { group: 'api', sequence: 2 },
-              { group: 'web', sequence: 0 },
+              { group: 'api', room, sequence: 2 },
+              { group: 'web', room: webRoom, sequence: 0 },
             ],
           },
         }),
@@ -329,7 +335,7 @@ test('ungroup confirms once including archived threads, keeping the usual panel 
           group: 'api',
           name: 'API',
           threads: [api.id, old.id],
-          deletesRooms: [{ group: 'api', sequence }],
+          deletesRooms: [{ group: 'api', room, sequence }],
         },
       }),
     )
@@ -415,8 +421,8 @@ test('both write commands preserve the server’s Changed refusal', async () => 
     ),
   )
 
-  const deletesRooms = [{ group: 'api', sequence: 1 }] satisfies [
-    { group: string; sequence: number },
+  const deletesRooms = [{ group: 'api', room, sequence: 1 }] satisfies [
+    { group: string; room: RoomId; sequence: number },
   ]
 
   const grouped = ChangeThreadGroup.make({

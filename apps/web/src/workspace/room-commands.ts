@@ -111,7 +111,7 @@ export class CountLostPosts extends Command.Service<CountLostPosts>()('workspace
             rooms,
             ({ group, name }) =>
               requireRoomSupport(client.ReadRoomPosts({ project, group, limit: 1 })).pipe(
-                Effect.map(({ total }) => ({ group, name, posts: total })),
+                Effect.map(({ room, total }) => ({ group, name, room, posts: total })),
               ),
             { concurrency: 4 },
           ),

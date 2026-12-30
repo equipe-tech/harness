@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
@@ -40,7 +40,13 @@ const draft = { text: 'Wait for the deployment. '.repeat(25), mentions: [] }
 
 const outgoing = {
   message: draft,
-  request: { project: '/checkout', group: 'payments', ...draft, post: RoomPostId.make('post-51') },
+  request: {
+    room: RoomId.make('checkout'),
+    project: '/checkout',
+    group: 'payments',
+    ...draft,
+    post: RoomPostId.make('post-51'),
+  },
   status: 'Sending',
   since: 50,
   unconfirmed: false,

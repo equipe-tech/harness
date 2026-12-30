@@ -107,7 +107,9 @@ export const storedThreadDeletions = (
     endedRoom: (id: ThreadId) =>
       lastRoomOf(sql, id).pipe(
         Effect.map((room) =>
-          room?.sequence ? { group: room.group, name: room.name, posts: room.sequence } : undefined,
+          room?.sequence
+            ? { id: room.id, group: room.group, name: room.name, posts: room.sequence }
+            : undefined,
         ),
         Effect.mapError(onFindError),
       ),

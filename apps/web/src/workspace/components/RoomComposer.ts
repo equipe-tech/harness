@@ -26,7 +26,7 @@ const description = (outgoing: RoomDraft['outgoing'], reconnecting: boolean) => 
     return 'Waiting for the connection'
   }
 
-  if (!outgoing) {
+  if (!outgoing || outgoing.reason?.reason === 'Changed') {
     return undefined
   }
 

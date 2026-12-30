@@ -9,7 +9,7 @@ import { Locator, TestHost } from 'effect/ui/testing'
 
 import { asking, mountRoom, roomProps, runRoom, target } from '../../App.room-questions.fixture.ts'
 import { post } from '../../room-post.fixture.ts'
-import { openPage } from '../../room-posts.fixture.ts'
+import { openPage, roomId } from '../../room-posts.fixture.ts'
 import { roomKey } from '../room-panel.ts'
 import type { WatchedRoom } from '../services/RoomWatch.ts'
 
@@ -34,6 +34,7 @@ const agent = (sequence: number): RoomPost => ({
 
 const page = (...posts: Array<RoomPost>) =>
   openPage({
+    room: roomId,
     posts,
     hasOlder: true,
     total: posts.at(-1)?.sequence ?? 0,
@@ -156,7 +157,11 @@ test('a local turn off stays silent', () =>
           ...initial,
           rooms: {
             ...initial.rooms,
-            change: { key: roomKey(target), action: { _tag: 'TurnOff', sequence: 0 }, error: null },
+            change: {
+              key: roomKey(target),
+              action: { _tag: 'TurnOff', room: roomId, sequence: 0 },
+              error: null,
+            },
           },
         },
       })

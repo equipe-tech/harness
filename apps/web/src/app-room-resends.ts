@@ -1,5 +1,5 @@
 import { roomLimits } from '@harness/contracts/room'
-import type { RoomPost, RoomPostId, RoomSummary } from '@harness/contracts/room'
+import type { RoomId, RoomPost, RoomPostId, RoomSummary } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Equal } from 'effect'
 import { Command } from 'effect/ui'
@@ -8,6 +8,8 @@ import { AppDef } from './app-definition.ts'
 import { AppMessage } from './app-state.ts'
 import { PostToRoom } from './workspace/room-commands.ts'
 import { activeRoomResends, resendBaseline, savedRoomPost } from './workspace/room-log-rows.ts'
+import type { RoomPanel } from './workspace/room-panel.ts'
+import { mutableDelivery } from './workspace/services/RoomWatch.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
 type Update = Parameters<typeof settled>[0]
@@ -51,6 +53,7 @@ export const resendRoomPost = ($: Update, editor: Editor, post: RoomPostId) => {
   const attempts = activeRoomResends($.model, $.queries)
   const previous = attempts.find((attempt) => attempt.post === post)
   const generation = live.generation ?? 0
+  const { room } = live
 
   return $.evolve({
     rooms: (rooms) => ({
@@ -59,7 +62,7 @@ export const resendRoomPost = ($: Update, editor: Editor, post: RoomPostId) => {
       resends: Arr.takeRight(
         [
           ...attempts.filter((attempt) => attempt.post !== post),
-          { ...previous, key, post, error: null, generation, deliveries },
+          { ...previous, key, room, post, error: null, generation, deliveries },
         ],
         roomLimits.page,
       ),
@@ -67,6 +70,7 @@ export const resendRoomPost = ($: Update, editor: Editor, post: RoomPostId) => {
   }).run(
     PostToRoom.make({
       ...editor.target,
+      room,
       post,
       text: saved.text,
       mentions: saved.marks ?? [],
@@ -74,22 +78,49 @@ export const resendRoomPost = ($: Update, editor: Editor, post: RoomPostId) => {
     }).pipe(
       Command.match({
         onSuccess: ({ deliveries }) =>
-          AppMessage.SettledRoomResend({ key, post, error: null, deliveries: deliveries ?? [] }),
-        onFailure: (error) => AppMessage.SettledRoomResend({ key, post, error }),
+          AppMessage.SettledRoomResend({
+            key,
+            room,
+            post,
+            error: null,
+            deliveries: deliveries ?? [],
+          }),
+        onFailure: (error) => AppMessage.SettledRoomResend({ key, room, post, error }),
       }),
     ),
   )
 }
 
-const settled = AppDef.update('SettledRoomResend', ($, { key, post, error, deliveries }) => {
+const settledHistory = (
+  older: RoomPanel['older'],
+  room: RoomId,
+  post: RoomPostId,
+  before: RoomPost['deliveries'],
+  deliveries: RoomPost['deliveries'],
+) => {
+  if (older?.room !== room || !deliveries || mutableDelivery({ deliveries })) {
+    return
+  }
+
+  const index = older.posts.findIndex(({ id }) => id === post)
+  const saved = older.posts[index]
+
+  return saved && saved.deliveries === before
+    ? { ...older, posts: older.posts.with(index, { ...saved, deliveries }) }
+    : undefined
+}
+
+const settled = AppDef.update('SettledRoomResend', ($, { key, room, post, error, deliveries }) => {
   const { rooms } = $.model
 
   if (rooms.resending !== post) {
     return $.model
   }
 
+  let { older } = rooms
+
   const resends = activeRoomResends($.model, $.queries).flatMap((attempt) => {
-    if (attempt.key !== key || attempt.post !== post) {
+    if (attempt.key !== key || attempt.room !== room || attempt.post !== post) {
       return [attempt]
     }
 
@@ -99,12 +130,20 @@ const settled = AppDef.update('SettledRoomResend', ($, { key, post, error, deliv
 
     const before = resendBaseline(attempt)
 
+    const updated = settledHistory(older, room, post, before, deliveries)
+
+    if (updated) {
+      older = updated
+
+      return []
+    }
+
     return deliveries && !Equal.equals(before, deliveries)
       ? [{ ...attempt, receipt: { before, deliveries } }]
       : []
   })
 
-  return $.evolve({ rooms: { ...rooms, resending: null, resends } })
+  return $.evolve({ rooms: { ...rooms, older, resending: null, resends } })
 })
 
 export const roomResendUpdates = {

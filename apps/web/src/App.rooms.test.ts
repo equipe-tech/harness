@@ -16,7 +16,14 @@ import { AppMessage } from './app-state.ts'
 import { asking, listing, target } from './App.room-questions.fixture.ts'
 import { AppNoDeps, RailWidth } from './App.ts'
 import { button } from './button-locator.fixture.ts'
-import { apiMember, openPage, releaseRoom, roomStory, roomWorkspace } from './room-posts.fixture.ts'
+import {
+  apiMember,
+  openPage,
+  releaseRoom,
+  roomId,
+  roomStory,
+  roomWorkspace,
+} from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { ChipEditor } from './workspace/components/ChipEditor.ts'
 import { FitComposerContext } from './workspace/components/ComposerContext.ts'
@@ -33,8 +40,8 @@ import { openedRoom, parentOwned, shownRoom } from './workspace/worker-panel.ts'
 
 const key = '["/work","release"]'
 const request = AppMessage.RequestedRoomOff({ key })
-const confirm = AppMessage.ConfirmedRoomOff({ key, sequence: 0 })
-const off = AppMessage.CaughtUpRoom({ key, total: null })
+const confirm = AppMessage.ConfirmedRoomOff({ key, room: roomId, sequence: 0 })
+const off = AppMessage.CaughtUpRoom({ key, room: null, total: null })
 const pending = () => roomStory().send(request).send(confirm).expectExact(ChangeRoom)
 
 const roomEditor = {
@@ -57,7 +64,7 @@ const latest = (sequence: number): RoomPost => ({
 
 test('requires a second confirmation for the new count and keeps the log until Off', () => {
   const scene = threadSceneWithRoom()
-    .loaded('room', openPage({ total: 41, posts: [latest(41)], hasOlder: true }))
+    .loaded('room', openPage({ room: roomId, total: 41, posts: [latest(41)], hasOlder: true }))
     .childEmit(Menu, 'room-options', MenuEvents.Picked({ value: 'TurnOff' }))
     .expect(HtmlLocator.role('alertdialog'))
     .toHaveText(/all 41 posts/u)
@@ -66,12 +73,15 @@ test('requires a second confirmation for the new count and keeps the log until O
   expect(scene.pending.at(-1)?.command.args).toEqual({
     project: '/work',
     group: 'release',
-    action: { _tag: 'TurnOff', sequence: 41 },
+    action: { _tag: 'TurnOff', room: roomId, sequence: 41 },
   })
 
   scene
     .fail(ChangeRoom, new RoomError({ reason: 'Changed' }))
-    .loaded('room', openPage({ total: 42, posts: [latest(41), latest(42)], hasOlder: true }))
+    .loaded(
+      'room',
+      openPage({ room: roomId, total: 42, posts: [latest(41), latest(42)], hasOlder: true }),
+    )
     .expect(HtmlLocator.role('alertdialog'))
     .toHaveText(/all 42 posts/u)
     .expect(HtmlLocator.role('alert'))
@@ -83,7 +93,7 @@ test('requires a second confirmation for the new count and keeps the log until O
   expect(scene.pending.at(-1)?.command.args).toEqual({
     project: '/work',
     group: 'release',
-    action: { _tag: 'TurnOff', sequence: 42 },
+    action: { _tag: 'TurnOff', room: roomId, sequence: 42 },
   })
 
   scene.resolve(ChangeRoom, Component.noop)
@@ -173,7 +183,7 @@ test('a room follows members without yielding a submitting card and leaves its d
     .loaded('thread', a)
     .send(AppMessage.OpenedRoom({ ...target, from: 'Thread' }))
     .resolve(HtmlCommand.Focus, { found: true })
-    .loaded('room', openPage({ posts: [], total: 0, hasOlder: false }))
+    .loaded('room', openPage({ room: roomId, posts: [], total: 0, hasOlder: false }))
     .loaded('roomPreviews', [])
     .send(AppMessage.EditedRoomDraft({ key: room, base: null, message: draft, caret: null }))
     .send(AppMessage.ToggledRoomQuestion({ thread: b.id, sequence: 4 }))
@@ -196,7 +206,7 @@ test('a room follows members without yielding a submitting card and leaves its d
         workspace: listing([a, b, outside]),
         thread: b,
         memberQuestion: question,
-        room: openPage({ posts: [], total: 0, hasOlder: false }),
+        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
       }).view,
       QuestionCard,
     ).map(({ key }) => key)
@@ -307,7 +317,7 @@ test('an explicit focus request is released by the room and a hidden room never 
       {
         workspace,
         thread: threadDetail(apiMember),
-        room: openPage({ posts: [], total: 0, hasOlder: false }),
+        room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
       },
     )
     .mounted(RailWidth)

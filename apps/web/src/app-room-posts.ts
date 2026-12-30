@@ -1,4 +1,5 @@
-import type { RoomFailure, RoomPost, RoomPostId } from '@harness/contracts/room'
+import { RoomError } from '@harness/contracts/room'
+import type { RoomFailure, RoomId, RoomPost, RoomPostId } from '@harness/contracts/room'
 import { Array as Arr, Equal, Record } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
@@ -125,7 +126,13 @@ const submit = ($: Update, editor: Editor, post: RoomPostId) => {
   const next: RoomDraft = {
     ...blankRoomDraft,
     outgoing: {
-      request: { ...target, post, text: message.text, mentions: roomMarks(message) },
+      request: {
+        ...target,
+        room: live.room,
+        post,
+        text: message.text,
+        mentions: roomMarks(message),
+      },
       since: live.total,
       message,
       status: 'Saving',
@@ -196,7 +203,12 @@ const recorded = AppDef.update('SavedRoomPost', ($, event) => {
   return draft?.outgoing.status === 'Saving' ? send($, event.key, draft) : $.model
 })
 
-const settle = ($: Update, key: string, next: RoomDraft, post?: RoomPost) =>
+const settle = (
+  $: Update,
+  key: string,
+  next: RoomDraft,
+  post?: RoomPost & { readonly room: RoomId },
+) =>
   $.evolve({
     rooms: (rooms) => {
       const saved = saving(rooms, key, next)
@@ -208,16 +220,54 @@ const settle = ($: Update, key: string, next: RoomDraft, post?: RoomPost) =>
     },
   }).run(saveRoomEditor(key, next))
 
+const replaced = ({ model, queries: { room } }: Update, key: string, id: RoomId) => {
+  const target = onScreenRoom(model)
+
+  return (
+    target &&
+    roomKey(target) === key &&
+    AsyncResult.isSuccess(room) &&
+    room.value._tag === 'Opened' &&
+    room.value.room !== id
+  )
+}
+
+const failReplaced = ($: Update, key: string, draft: Pending) =>
+  $.evolve({
+    rooms: (rooms) =>
+      updateDraft(rooms, key, {
+        ...draft,
+        outgoing: {
+          ...draft.outgoing,
+          status: 'Failed',
+          unconfirmed: false,
+          reason: new RoomError({ reason: 'Changed' }),
+        },
+      }),
+  })
+
 const confirmed = ($: Update, event: Post, receipt?: RoomPost) => {
   const draft = outgoingDraft($, event)
 
-  return draft ? settle($, event.key, { ...draft, outgoing: null }, receipt) : $.model
+  if (!draft || draft.outgoing.reason?.reason === 'Changed') {
+    return $.model
+  }
+
+  const { room } = draft.outgoing.request
+
+  if (replaced($, event.key, room)) {
+    return failReplaced($, event.key, draft)
+  }
+
+  const post = receipt && { ...receipt, room }
+
+  return settle($, event.key, { ...draft, outgoing: null }, post)
 }
 
-const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, total }) => {
+const caughtUp = AppDef.update('CaughtUpRoom', ($, { key, room, total }) => {
   const { rooms } = $.model
   const posts = rooms.accepted[key] ?? []
-  const kept = posts.filter(({ sequence }) => total !== null && sequence > total)
+  const kept = posts.filter((post) => total !== null && post.room === room && post.sequence > total)
   const older = total === null && rooms.older?.key === key ? null : rooms.older
 
   if (kept.length === posts.length && older === rooms.older) {
@@ -245,6 +295,10 @@ const rejected = AppDef.update('RejectedRoomPost', ($, event) => {
   const { key, post, reason } = event
   const { outgoing } = draft
   const { project, group } = outgoing.request
+
+  if (replaced($, key, outgoing.request.room)) {
+    return failReplaced($, key, draft)
+  }
 
   const failed: RoomDraft = {
     ...draft,
@@ -285,6 +339,10 @@ const checked = AppDef.update('CheckedRoomPost', ($, event) => {
 
   if (!page || !draft) {
     return $.model
+  }
+
+  if (page.room !== draft.outgoing.request.room) {
+    return failReplaced($, key, draft)
   }
 
   const found = page.posts.find(({ id }) => id === post)
@@ -394,6 +452,13 @@ export const roomPostUpdates = {
     confirmed($, { key, post: post.id }, post),
   ),
   RejectedRoomPost: rejected,
+  ReplacedRoomPost: AppDef.update('ReplacedRoomPost', ($, event) => {
+    const draft = outgoingDraft($, event)
+
+    return draft && replaced($, event.key, draft.outgoing.request.room)
+      ? failReplaced($, event.key, draft)
+      : $.model
+  }),
   CheckedRoomPost: checked,
   EchoedRoomPost: AppDef.update('EchoedRoomPost', ($, event) => confirmed($, event)),
   CaughtUpRoom: caughtUp,
@@ -405,7 +470,9 @@ export const roomPostUpdates = {
   RetriedRoomPost: AppDef.update('RetriedRoomPost', ($, event) => {
     const draft = outgoingDraft($, event)
 
-    return draft?.outgoing.status === 'Failed' && current($, event.key)?.live
+    return draft?.outgoing.status === 'Failed' &&
+      draft.outgoing.reason?.reason !== 'Changed' &&
+      current($, event.key)?.live?.room === draft.outgoing.request.room
       ? send($, event.key, draft)
       : $.model
   }),

@@ -322,11 +322,12 @@ export const outgoingRoomPost = <M>(
               .attr('role', 'alert')
               .children(roomPostFailureText(reason, (id) => title(threads, id))),
             h.div.class('room-post-actions').children(
-              h.button
-                .class(small)
-                .attrs({ type: 'button', disabled: hint && '', ...describedHint(hint) })
-                .on('click', () => (hint ? undefined : actions.retry))
-                .children('Retry'),
+              reason?.reason !== 'Changed' &&
+                h.button
+                  .class(small)
+                  .attrs({ type: 'button', disabled: hint && '', ...describedHint(hint) })
+                  .on('click', () => (hint ? undefined : actions.retry))
+                  .children('Retry'),
               !unconfirmed &&
                 h.button
                   .class(small)

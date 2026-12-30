@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomError, RoomPostId } from '@harness/contracts/room'
-import type { RoomPage, RoomPost } from '@harness/contracts/room'
+import { RoomError, RoomId } from '@harness/contracts/room'
+import type { RoomPage, RoomPost, RoomPostId } from '@harness/contracts/room'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
@@ -13,7 +13,15 @@ import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { mountRoom, roomProps, runRoom } from './App.room-questions.fixture.ts'
 import { AppNoDeps } from './App.ts'
-import { apiMember, openPage, releaseRoom, roomStory, roomWorkspace } from './room-posts.fixture.ts'
+import {
+  apiMember,
+  openPage,
+  postedMessage,
+  releaseRoom,
+  roomId,
+  roomStory,
+  roomWorkspace,
+} from './room-posts.fixture.ts'
 import { shownRow } from './workspace/components/ComposerDrawer.ts'
 import { ChipTarget } from './workspace/message-draft.ts'
 import type { MessageDraft } from './workspace/message-draft.ts'
@@ -23,27 +31,8 @@ import { roomDrawer } from './workspace/room-mentions.ts'
 import { loadRoomDrafts, SavedRoomDraft, SaveRoomDraft } from './workspace/saved-room-drafts.ts'
 
 const key = '["/work","release"]'
-const post = RoomPostId.make('first')
-const next = RoomPostId.make('second')
-const target = ChipTarget.Thread({ thread: apiMember.id })
-const message = { text: '@API done', mentions: [{ start: 0, end: 4, target }] }
-const request = { ...releaseRoom, post, ...message }
+const { post, next, target, message, request, receipt, echoed, previous, page } = postedMessage
 const text = (value: string) => ({ text: value, mentions: [] })
-
-const receipt: RoomPost = {
-  id: post,
-  sequence: 6,
-  author: { _tag: 'User' },
-  text: '@API done',
-  at: 1,
-  mentions: [apiMember.id],
-  marks: message.mentions,
-  deliveries: [{ thread: apiMember.id, state: 'Sending' }],
-}
-
-const echoed: RoomPost = { ...receipt, deliveries: [{ thread: apiMember.id, state: 'Sent' }] }
-const previous: RoomPost = { ...receipt, id: RoomPostId.make('older'), sequence: 5 }
-const page = { posts: [previous], total: 5, hasOlder: true }
 
 const edit = (value: MessageDraft, base: RoomPostId | null = null) =>
   AppMessage.EditedRoomDraft({ key, message: value, caret: null, base })
@@ -88,7 +77,7 @@ test('an echo and receipt in either order settle once without replacing the next
     .expectNone()
 
   expect(story.model.rooms.drafts[key]).toMatchObject({ message: text('Next'), outgoing: null })
-  expect(story.model.rooms.accepted[key]).toEqual([receipt])
+  expect(story.model.rooms.accepted[key]).toEqual([{ ...receipt, room: roomId }])
 
   story
     .send(AppMessage.SubmittedRoomPost({ key, post: next }))
@@ -107,13 +96,22 @@ test('an echo and receipt in either order settle once without replacing the next
   story
     .resolve(PostToRoom, { ...receipt, id: next, sequence: 7 })
     .resolve(SaveRoomDraft, saved)
-    .send(AppMessage.CaughtUpRoom({ key, total: 6 }))
+    .send(AppMessage.CaughtUpRoom({ key, room: roomId, total: 6 }))
 
   expect(story.model.rooms.accepted[key]?.map(({ id }) => id)).toEqual([next])
 
-  story.send(AppMessage.CaughtUpRoom({ key, total: null }))
+  story.send(AppMessage.CaughtUpRoom({ key, room: null, total: null }))
 
   expect(story.model.rooms.accepted[key]).toBeUndefined()
+})
+
+test('a held receipt ahead of the stream never enters a replacement room', () => {
+  const story = sent().resolve(PostToRoom, receipt)
+  const accepted = story.model.rooms.accepted[key]
+  const fresh = { room: RoomId.make('fresh'), posts: [], total: 0, hasOlder: false }
+
+  expect(withAcceptedPosts(page, accepted).map(({ id }) => id)).toEqual([previous.id, post])
+  expect(withAcceptedPosts(fresh, accepted)).toEqual([])
 })
 
 test('retry keeps identity, edit preserves both drafts and chips under a new ID, resend repeats only the saved post', () => {
@@ -133,6 +131,7 @@ test('retry keeps identity, edit preserves both drafts and chips under a new ID,
 
   expect(story.pending[0]?.command.args).toEqual({
     ...releaseRoom,
+    room: roomId,
     post: 'second',
     text: '@API done\n@API done',
     mentions: [
@@ -155,7 +154,7 @@ test('retry keeps identity, edit preserves both drafts and chips under a new ID,
 
   resend
     .keepPending(PostToRoom)
-    .send(AppMessage.SettledRoomResend({ key, post: next, error: null }))
+    .send(AppMessage.SettledRoomResend({ key, room: roomId, post: next, error: null }))
 
   expect(resend.model.rooms.resending).toBe(post)
 
@@ -187,18 +186,30 @@ test('an unavailable reply is checked once and a matching page accepts without a
   expect(story.pending[0]?.command.args).toEqual(releaseRoom)
 
   story
-    .resolve(CheckRoomPost, { posts: [echoed], total: 6, hasOlder: true })
+    .resolve(CheckRoomPost, { room: roomId, posts: [echoed], total: 6, hasOlder: true })
     .resolve(SaveRoomDraft, saved)
     .expectNone()
 
   expect(story.model.rooms.drafts[key]?.outgoing).toBeNull()
-  expect(story.model.rooms.accepted[key]).toEqual([echoed])
+  expect(story.model.rooms.accepted[key]).toEqual([{ ...echoed, room: roomId }])
 })
 
 test('only proof of absence unlocks editing or discarding an unconfirmed post', () => {
-  const afterGap: RoomPage = { posts: [{ ...previous, sequence: 7 }], total: 7, hasOlder: true }
-  const reached: RoomPage = { posts: [{ ...previous, sequence: 6 }], total: 6, hasOlder: true }
-  const reset: RoomPage = { posts: [], total: 0, hasOlder: false }
+  const afterGap: RoomPage = {
+    room: roomId,
+    posts: [{ ...previous, sequence: 7 }],
+    total: 7,
+    hasOlder: true,
+  }
+
+  const reached: RoomPage = {
+    room: roomId,
+    posts: [{ ...previous, sequence: 6 }],
+    total: 6,
+    hasOlder: true,
+  }
+
+  const reset: RoomPage = { room: roomId, posts: [], total: 0, hasOlder: false }
 
   const check = (answer: RoomPage) =>
     unconfirmed('Busy').resolve(CheckRoomPost, answer).expectNone()
@@ -279,7 +290,7 @@ test('after reload, each room keeps its own chips, and an echo clears only the o
         ...roomProps(threadDetail(apiMember), []),
         workspace: roomWorkspace,
         initial: restored.model,
-        watched: openPage({ posts: [echoed], total: 6, hasOlder: true }),
+        watched: openPage({ room: roomId, posts: [echoed], total: 6, hasOlder: true }),
       })
 
       expect(play.root.model()?.rooms.drafts[key]).toMatchObject({
@@ -292,7 +303,7 @@ test('after reload, each room keeps its own chips, and an echo clears only the o
   )
 
   restored
-    .loaded('room', openPage({ posts: [echoed], total: 6, hasOlder: true }))
+    .loaded('room', openPage({ room: roomId, posts: [echoed], total: 6, hasOlder: true }))
     .send(echo)
     .resolve(SaveRoomDraft, saved)
     .expectNone()

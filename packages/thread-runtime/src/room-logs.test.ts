@@ -6,6 +6,7 @@ import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolOutputSpill } from '@harness/agent-loop/tool-output'
 import type { GroupThreads, RoomLog } from '@harness/contracts/coordination'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import type { RoomFailure } from '@harness/contracts/room'
 import { Effect, Layer, Option } from 'effect'
 
@@ -18,7 +19,7 @@ const a = ThreadId.make('a')
 const b = ThreadId.make('b')
 const c = ThreadId.make('c')
 const web = { id: 'web', name: 'Web' }
-const apiLog = { group: 'api', sequence: 1 }
+const apiLog = { room: RoomId.make('room-api'), group: 'api', sequence: 1 }
 const refused = { _tag: 'WorkspaceError', reason: 'InvalidSettings' }
 const changed = { _tag: 'RoomError', reason: 'Changed' }
 
@@ -128,40 +129,40 @@ const edits: ReadonlyArray<Edit> = [
   },
 ]
 
-test.each(edits)(
-  '$name requires the exact sequence and leaves unrelated rooms alone',
-  ({ apply }) =>
-    runScenario(
-      Effect.gen(function* () {
-        const { db, coordination, logs } = yield* placed(1)
+test.each(edits)('$name requires the exact log and leaves unrelated rooms alone', ({ apply }) =>
+  runScenario(
+    Effect.gen(function* () {
+      const { db, coordination, logs } = yield* placed(1)
 
-        expect(yield* Effect.flip(apply(coordination, {}))).toMatchObject(refused)
+      expect(yield* Effect.flip(apply(coordination, {}))).toMatchObject(refused)
 
-        for (const sequence of [0, 2]) {
-          const edit = apply(coordination, { deletesRooms: [{ group: 'api', sequence }] })
+      for (const stale of [
+        { ...apiLog, sequence: 0 },
+        { ...apiLog, sequence: 2 },
+        { ...apiLog, room: RoomId.make('replaced') },
+      ]) {
+        const edit = apply(coordination, { deletesRooms: [stale] })
 
-          expect(yield* Effect.flip(edit)).toMatchObject(changed)
-        }
+        expect(yield* Effect.result(edit)).toMatchObject({ _tag: 'Failure', failure: changed })
+      }
 
-        expect(
-          db
-            .query(
-              "SELECT json_extract(thread_group, '$.id') AS id, position FROM threads WHERE id = 'a'",
-            )
-            .get(),
-        ).toEqual({ id: 'api', position: 10 })
+      expect(
+        db
+          .query(
+            "SELECT json_extract(thread_group, '$.id') AS id, position FROM threads WHERE id = 'a'",
+          )
+          .get(),
+      ).toEqual({ id: 'api', position: 10 })
 
-        expect(logs()).toEqual([
-          { group_id: 'api', posts: 1 },
-          orphan,
-          { group_id: 'web', posts: 2 },
-        ])
+      expect(logs()).toEqual([{ group_id: 'api', posts: 1 }, orphan, { group_id: 'web', posts: 2 }])
 
-        yield* apply(coordination, { deletesRooms: [apiLog, { group: 'orphan', sequence: 1 }] })
+      yield* apply(coordination, {
+        deletesRooms: [apiLog, { group: 'orphan', room: RoomId.make('room-orphan'), sequence: 1 }],
+      })
 
-        expect(logs()).toEqual([orphan, { group_id: 'web', posts: 2 }])
-      }),
-    ),
+      expect(logs()).toEqual([orphan, { group_id: 'web', posts: 2 }])
+    }),
+  ),
 )
 
 test.each(edits)('$name ends an empty room without confirmation', ({ apply }) =>
@@ -238,7 +239,10 @@ test('regrouping the last two threads requires both logs and rolls back their un
         { thread_id: 'b' },
       ])
 
-      const result = yield* regroup([apiLog, { group: 'web', sequence: 2 }])
+      const result = yield* regroup([
+        apiLog,
+        { group: 'web', room: RoomId.make('room-web'), sequence: 2 },
+      ])
 
       expect(result.groups).toEqual([{ id: expect.any(String), name: 'Next', threads: [a, b] }])
       expect(logs()).toEqual([orphan])
@@ -304,7 +308,7 @@ test.each(deletionCases)(
 
         expect(yield* Effect.flip(remove())).toMatchObject({ _tag: 'ThreadDeletionChanged' })
 
-        expect(yield* Effect.flip(remove({ group: 'api', sequence: 0 }))).toMatchObject({
+        expect(yield* Effect.flip(remove({ ...apiLog, sequence: 0 }))).toMatchObject({
           _tag: 'ThreadDeletionChanged',
         })
 

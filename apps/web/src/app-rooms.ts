@@ -143,9 +143,9 @@ const closedOff = AppDef.update('ClosedRoomOff', ($) => {
     : $.model
 })
 
-const confirmedOff = AppDef.update('ConfirmedRoomOff', ($, { key, sequence }) =>
+const confirmedOff = AppDef.update('ConfirmedRoomOff', ($, { key, room, sequence }) =>
   $.model.rooms.turningOff === key
-    ? changeRoom($, key, RoomAction.cases.TurnOff.make({ sequence }))
+    ? changeRoom($, key, RoomAction.cases.TurnOff.make({ room, sequence }))
     : $.model,
 )
 

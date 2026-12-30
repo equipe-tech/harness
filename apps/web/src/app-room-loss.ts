@@ -68,8 +68,8 @@ const close = ($: Update, error: AppModel['groupError']) =>
   })
 
 const send = ($: Update, loss: RoomLoss) => {
-  const deletesRooms = loss.rooms.flatMap(({ group, posts }) =>
-    posts === null ? [] : [{ group, sequence: posts }],
+  const deletesRooms = loss.rooms.flatMap(({ group, room, posts }) =>
+    room === null || posts === null ? [] : [{ group, room, sequence: posts }],
   )
 
   if (deletesRooms.length !== loss.rooms.length || !Arr.isReadonlyArrayNonEmpty(deletesRooms)) {
@@ -103,7 +103,10 @@ const counted = AppDef.update('CountedLostPosts', ($, { sequence, rooms }) => {
 
   if (
     rooms.length !== loss.rooms.length ||
-    rooms.some(({ group, posts }, i) => posts === null || group !== loss.rooms[i]?.group)
+    rooms.some(
+      ({ group, room, posts }, i) =>
+        room === null || posts === null || group !== loss.rooms[i]?.group,
+    )
   ) {
     return close($, 'RoomCheck')
   }
@@ -125,7 +128,7 @@ const refused = AppDef.update('RefusedRoomLoss', ($, { sequence }) => {
     return $.model
   }
 
-  const rooms = loss.rooms.map((room) => ({ ...room, posts: null }))
+  const rooms = loss.rooms.map((room) => ({ ...room, room: null, posts: null }))
 
   return $.combine(
     ($) => $.evolve({ threadChanges: settledGroupMove($.model.threadChanges, sequence, false) }),

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
+import { RoomId } from '@harness/contracts/room'
 import type { RoomDelivery, RoomFrame } from '@harness/contracts/room'
 import { Array as Arr, Effect, Fiber, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -16,7 +17,10 @@ import { workspaceWatches } from './WorkspaceClient.ts'
 
 const target = { project: '/work', group: 'release' }
 
-const opened = (start: number, total: number): RoomFrame => ({
+const room = RoomId.make('room')
+
+const opened = (start: number, total: number, id = room): RoomFrame => ({
+  room: id,
   _tag: 'Opened',
   settings: { collaboration: true },
   posts: Arr.range(start, total).map(post),
@@ -47,6 +51,12 @@ test('overlapping pages keep one copy of every post, but a gap discards the held
 
   expect(sequences(joined)).toEqual(Arr.range(101, 169))
   expect(sequences(reset)).toEqual(Arr.range(200, 249))
+})
+
+test('a touching page from a replacement room never retains the old log', async () => {
+  const [, replaced] = await snapshots(opened(1, 2), opened(3, 4, RoomId.make('other')))
+
+  expect(sequences(replaced)).toEqual([3, 4])
 })
 
 test('a replayed post keeps its delivery and a room turned off forgets its log', async () => {
@@ -131,6 +141,7 @@ test('a refreshed resend needs one subscription update and a newer delivery wins
   const saved = { ...post(1), deliveries }
 
   const first: RoomFrame = {
+    room,
     _tag: 'Opened',
     settings: { collaboration: true },
     posts: [saved],
@@ -153,7 +164,7 @@ test('a refreshed resend needs one subscription update and a newer delivery wins
   const rooms = {
     ...initialRooms({}),
     resending: saved.id,
-    resends: [{ key, post: saved.id, error: null, generation: 0, deliveries }],
+    resends: [{ key, room, post: saved.id, error: null, generation: 0, deliveries }],
   }
 
   const { active } = roomLogSource(key, fresh, rooms)
@@ -168,6 +179,7 @@ test('older pages use only the latest delivery even when loaded after both frame
   const saved = post(50)
 
   const older = {
+    room,
     key: 'release',
     before: 51,
     status: 'Idle',
@@ -190,16 +202,54 @@ test('older pages use only the latest delivery even when loaded after both frame
   expect(states).toEqual(['Sending', 'Sent'])
 })
 
-test('a new first page discards a stream prefix with an outstanding delivery', async () => {
-  const [, , restored] = await snapshots(
-    opened(1, 50),
-    { _tag: 'Delivered', post: post(1).id, deliveries: [{ thread, state: 'Sending' }] },
-    opened(2, 51),
+test('the immutable suffix of the prefix still touches the new first page', async () => {
+  const [, , , restored] = await snapshots(
+    opened(1, 4),
+    { _tag: 'Delivered', post: post(2).id, deliveries: [{ thread, state: 'Question' }] },
+    {
+      _tag: 'Delivered',
+      post: post(3).id,
+      deliveries: [{ thread, state: 'Failed', reason: 'Withdrawn' }],
+    },
+    opened(5, 6),
   )
 
-  expect(sequences(restored)[0]).toBe(2)
+  expect(sequences(restored)).toEqual([3, 4, 5, 6])
   expect(restored).toMatchObject({ hasOlder: true })
 })
+
+test('a reconnect keeps only the immutable suffix of loaded history', async () => {
+  const [, restored] = await snapshots(opened(4, 5), opened(4, 5))
+
+  const older = {
+    key: 'release',
+    room,
+    before: 4,
+    status: 'Idle',
+    hasMore: false,
+    posts: [post(1), { ...post(2), deliveries: [{ thread, state: 'Failed' }] }, post(3)],
+  } satisfies RoomPanel['older']
+
+  const kept = restored?._tag === 'Opened' && joinedOlderPosts('release', restored, older)
+
+  expect(kept).toMatchObject({ posts: [post(3)], hasMore: true })
+})
+
+const mutable = ['Sending', 'Question', 'Failed', 'Left'] satisfies Array<RoomDelivery['state']>
+
+test.each(mutable)(
+  'a new first page discards a stream prefix with a %s delivery',
+  async (state) => {
+    const [, , restored] = await snapshots(
+      opened(1, 50),
+      { _tag: 'Delivered', post: post(1).id, deliveries: [{ thread, state }] },
+      opened(2, 51),
+    )
+
+    expect(sequences(restored)[0]).toBe(2)
+    expect(restored).toMatchObject({ hasOlder: true })
+  },
+)
 
 test('delivery still reaches a stream prefix reloaded as an older page after a resend', async () => {
   const saved = post(1)
@@ -211,6 +261,7 @@ test('delivery still reaches a stream prefix reloaded as an older page after a r
   })
 
   const older = {
+    room,
     key: 'release',
     before: 2,
     streamStart: 2,
@@ -226,15 +277,16 @@ test('delivery still reaches a stream prefix reloaded as an older page after a r
   expect(rows && rows.posts[0]?.deliveries).toEqual([{ thread, state: 'Sent' }])
 })
 
-test('a reconnected page does not keep an older row whose delivery may have settled offline', async () => {
+test.each(mutable)('a reconnected page discards a %s delivery from older rows', async (state) => {
   const [first, restored] = await snapshots(opened(51, 100), opened(51, 100))
 
   const older = {
+    room,
     key: 'release',
     before: 51,
     status: 'Idle',
     hasMore: true,
-    posts: [{ ...post(50), deliveries: [{ thread, state: 'Sending' }] }],
+    posts: [{ ...post(50), deliveries: [{ thread, state }] }],
   } satisfies RoomPanel['older']
 
   const previous = (page: WatchedRoom | undefined) =>

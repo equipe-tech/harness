@@ -905,7 +905,7 @@ test('an agent cannot end a room with posts even with the correct confirmation',
       seedRoom(db, project, [source], 0, { id: 'web', name: 'Web' })
 
       const edit = { group: 'api', threads: [target] }
-      const forged = { ...edit, deletesRooms: [{ group: 'api', sequence: 1 }] }
+      const forged = { ...edit, deletesRooms: [{ group: 'api', room: 'room-api', sequence: 1 }] }
 
       expect(
         yield* Effect.flip(call('group_threads', { action: 'ungroup', ...edit })),

@@ -7,7 +7,7 @@ import type { AppModel } from '../app-state.ts'
 import { uncertain } from './room-failure.ts'
 import { onScreenRoom, roomKey } from './room-panel.ts'
 import type { RoomPanel } from './room-panel.ts'
-import { awaitingDelivery } from './services/RoomWatch.ts'
+import { mutableDelivery } from './services/RoomWatch.ts'
 import type { WatchedRoom } from './services/RoomWatch.ts'
 
 type Page = Extract<WatchedRoom, { _tag: 'Opened' }>
@@ -45,10 +45,19 @@ const withDeliveries = (held: ReadonlyArray<RoomPost>, updates: ReadonlyArray<De
   return posts
 }
 
+const awaitingDelivery = (post: Pick<RoomPost, 'deliveries'>) =>
+  post.deliveries?.some(({ state }) => state === 'Sending') === true
+
 const reconciled = Function.memoize(({ olderDeliveries, generation }: Page) =>
   Function.memoize((older: Older) => {
-    if (generation !== older.generation && older.posts.some(awaitingDelivery)) {
+    const cut = generation === older.generation ? 0 : older.posts.findLastIndex(mutableDelivery) + 1
+
+    if (cut > 0 && cut === older.posts.length) {
       return null
+    }
+
+    if (cut > 0) {
+      older = { ...older, posts: older.posts.slice(cut), status: 'Idle', hasMore: true }
     }
 
     const posts = olderDeliveries && withDeliveries(older.posts, olderDeliveries)
@@ -58,7 +67,7 @@ const reconciled = Function.memoize(({ olderDeliveries, generation }: Page) =>
 )
 
 export const joinedOlderPosts = (key: string, page: Page, older: RoomPanel['older']) => {
-  if (older?.key !== key) {
+  if (older?.key !== key || older.room !== page.room) {
     return null
   }
 
@@ -85,11 +94,15 @@ export const resendBaseline = ({ receipt, deliveries }: Resend) => receipt?.befo
 const refreshedResend = (
   page: Page,
   attempt: Resend,
+  history: Older | null,
   resending: RoomPanel['resending'],
 ): Resend | undefined => {
   const generation = page.generation ?? 0
-  const { key, post, error } = attempt
-  const fresh = generation !== attempt.generation && findPost(page.firstPage.posts, post)
+  const { key, room, post, error } = attempt
+
+  const fresh =
+    generation !== attempt.generation &&
+    (findPost(page.firstPage.posts, post) ?? (history && findPost(history.posts, post)))
 
   if (!fresh) {
     return attempt
@@ -102,13 +115,18 @@ const refreshedResend = (
   const { deliveries } = fresh
 
   return deliveries && Equal.equals(deliveries, attempt.deliveries)
-    ? { key, post, error, generation, deliveries }
+    ? { key, room, post, error, generation, deliveries }
     : undefined
 }
 
 const retained = (key: string, page: Page, rooms: RoomPanel) => {
   const { older, resends, resending } = rooms
-  const stream = older?.key === key && older.streamStart ? trimmed(page)(older) : page
+
+  const stream =
+    older?.key === key && older.room === page.room && older.streamStart
+      ? trimmed(page)(older)
+      : page
+
   const history = joinedOlderPosts(key, stream, older)
   const recent = withAcceptedPosts(stream, rooms.accepted[key])
 
@@ -116,13 +134,23 @@ const retained = (key: string, page: Page, rooms: RoomPanel) => {
     (findPost(recent, post) ?? (history && findPost(history.posts, post)))?.deliveries
 
   const active = Arr.flatMapNullishOr(resends, (saved) => {
-    if (saved.key !== key) {
+    if (saved.key !== key || saved.room !== page.room) {
       return
     }
 
-    const attempt = refreshedResend(page, saved, resending)
+    const attempt = refreshedResend(page, saved, history, resending)
 
-    return attempt && heldDeliveries(attempt.post) === resendBaseline(attempt) ? attempt : undefined
+    if (!attempt) {
+      return
+    }
+
+    const held = heldDeliveries(attempt.post)
+
+    if (!held && attempt.error && !uncertain(attempt.error)) {
+      return attempt
+    }
+
+    return held === resendBaseline(attempt) ? attempt : undefined
   })
 
   return { stream, history, active: sameResends(active, resends) ? resends : active }
@@ -130,6 +158,7 @@ const retained = (key: string, page: Page, rooms: RoomPanel) => {
 
 const resetHistory = (key: string, page: Page, start: number): Older => ({
   key,
+  room: page.room,
   streamStart: start,
   before: start,
   hasMore: true,
@@ -211,9 +240,11 @@ export const activeRoomResends = (model: AppModel, { room }: RoomQueries) => {
   return retained(roomKey(target), page, rooms).active
 }
 
-const pendingEcho = Function.memoize(({ posts, total }: RoomPage) =>
-  Function.memoize((accepted: ReadonlyArray<RoomPost>) => {
-    const newer = accepted.filter((post) => post.sequence > total)
+type Accepted = RoomPanel['accepted'][string]
+
+const pendingEcho = Function.memoize(({ room, posts, total }: RoomPage) =>
+  Function.memoize((accepted: Accepted) => {
+    const newer = accepted.filter((post) => post.room === room && post.sequence > total)
 
     return newer.length === 0
       ? posts
@@ -221,7 +252,7 @@ const pendingEcho = Function.memoize(({ posts, total }: RoomPage) =>
   }),
 )
 
-export const withAcceptedPosts = (page: RoomPage, accepted: ReadonlyArray<RoomPost> | undefined) =>
+export const withAcceptedPosts = (page: RoomPage, accepted: Accepted | undefined) =>
   accepted ? pendingEcho(page)(accepted) : page.posts
 
 export type RoomRow = {

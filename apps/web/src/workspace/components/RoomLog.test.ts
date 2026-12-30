@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomDelivery, RoomPost } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Component } from 'effect/ui'
@@ -178,7 +178,14 @@ test('keeps a marked mention whole across the fold and limits an unconfirmed ret
     total: 0,
     outgoing: {
       message: { text, mentions },
-      request: { project: '/work', group: 'team', post: post.id, text, mentions },
+      request: {
+        room: RoomId.make('room'),
+        project: '/work',
+        group: 'team',
+        post: post.id,
+        text,
+        mentions,
+      },
       status: 'Failed',
       since: 0,
       unconfirmed: true,

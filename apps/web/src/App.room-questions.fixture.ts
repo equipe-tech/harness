@@ -22,7 +22,7 @@ import { chatView } from './app-sheet.ts'
 import { AppMessage, AppModel, initialModel } from './app-state.ts'
 import { App } from './App.ts'
 import { post } from './room-post.fixture.ts'
-import { openPage } from './room-posts.fixture.ts'
+import { openPage, roomId } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { roomPanel } from './workspace/components/RoomPanel.ts'
@@ -104,7 +104,7 @@ const givenPanel = (
         (detail) => detail.id === question.thread && detail.sequence === question.sequence,
       )?.pendingQuestion
 
-  const page = { posts: [], hasOlder: false, total: 0 }
+  const page = { room: roomId, posts: [], hasOlder: false, total: 0 }
 
   return Story.start(App, props).given(model, {
     workspace,
@@ -236,10 +236,10 @@ export const roomProps = (
 }
 
 export const roomRetryPages = (api: ThreadDetail, saved: RoomPost, other: RoomPost) => {
-  const page = openPage({ posts: [saved, other], hasOlder: false, total: 2 })
+  const page = openPage({ room: roomId, posts: [saved, other], hasOlder: false, total: 2 })
   const props = { ...roomProps(api, [api]), watched: page }
   const key = roomKey(target)
-  const recent = openPage({ posts: [other], total: 2, hasOlder: true })
+  const recent = openPage({ room: roomId, posts: [other], total: 2, hasOlder: true })
   const reconnected = { ...recent, generation: 1 }
   const prefix = { ...page, firstPage: recent.firstPage, generation: 1 }
 
@@ -249,7 +249,7 @@ export const roomRetryPages = (api: ThreadDetail, saved: RoomPost, other: RoomPo
       ...props.initial,
       rooms: {
         ...props.initial.rooms,
-        older: { key, before: 2, posts: [saved], hasMore: false, status: 'Idle' },
+        older: { key, room: roomId, before: 2, posts: [saved], hasMore: false, status: 'Idle' },
       },
     },
     watched: recent,
@@ -263,7 +263,7 @@ export const roomRetryPages = (api: ThreadDetail, saved: RoomPost, other: RoomPo
   const freshPage = (first: RoomPost, generation: number) => ({
     ...props,
     watched: {
-      ...openPage({ posts: [first, other], total: 2, hasOlder: false }),
+      ...openPage({ room: roomId, posts: [first, other], total: 2, hasOlder: false }),
       generation,
     },
   })
@@ -278,7 +278,7 @@ export const roomRetryPages = (api: ThreadDetail, saved: RoomPost, other: RoomPo
       ...refreshed.watched,
       posts: [question, ...newest],
       total: 3,
-      firstPage: { posts: newest, total: 3, hasOlder: true },
+      firstPage: { room: roomId, posts: newest, total: 3, hasOlder: true },
       generation: 2,
     },
   }

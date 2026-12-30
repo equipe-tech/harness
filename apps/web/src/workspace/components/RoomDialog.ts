@@ -38,12 +38,12 @@ export const roomDialog = (h: H, view: RoomView) => {
     return undefined
   }
 
-  const total = room.value._tag === 'Opened' ? room.value.total : 0
+  const opened = room.value._tag === 'Opened' ? room.value : undefined
   const { error, sending, offline, disabled } = turningOff(view)
 
   return dialogFrame(h, {
     key: 'turn-off-room',
-    open: room.value._tag === 'Opened' && view.state.rooms.turningOff === key,
+    open: opened !== undefined && view.state.rooms.turningOff === key,
     closed: AppMessage.ClosedRoomOff(),
     role: 'alertdialog',
     popup: (dialog) =>
@@ -51,14 +51,12 @@ export const roomDialog = (h: H, view: RoomView) => {
         h.div
           .class('dialog-header')
           .children(dialog.title(h.h2.class('dialog-title')).children('Turn off this room?')),
-        h.div
-          .class('dialog-body')
-          .children(
-            dialog
-              .description(h.p.class('dialog-description'))
-              .attr('aria-live', 'polite')
-              .children(description(name, total)),
-          ),
+        h.div.class('dialog-body').children(
+          dialog
+            .description(h.p.class('dialog-description'))
+            .attr('aria-live', 'polite')
+            .children(description(name, opened?.total ?? 0)),
+        ),
         h.div.class('dialog-footer').children(
           h.div
             .class('dialog-status')
@@ -77,7 +75,9 @@ export const roomDialog = (h: H, view: RoomView) => {
                 ...describedHint(offline ? 'Waiting for the connection' : undefined),
               })
               .on('click', () =>
-                disabled ? undefined : AppMessage.ConfirmedRoomOff({ key, sequence: total }),
+                disabled || !opened
+                  ? undefined
+                  : AppMessage.ConfirmedRoomOff({ key, room: opened.room, sequence: opened.total }),
               )
               .children(sending ? 'Turning off…' : 'Turn off room'),
           ),

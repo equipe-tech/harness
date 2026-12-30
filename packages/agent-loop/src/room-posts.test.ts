@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
-import type { SubmittedMention } from '@harness/contracts/mention'
 import { RoomPostId } from '@harness/contracts/room'
 import type { PostToRoom } from '@harness/contracts/room'
 import { Effect } from 'effect'
@@ -9,7 +8,10 @@ import { TestClock } from 'effect/testing'
 
 import { finishRoomDelivery, pendingRoomDeliveries, roomDeliveryMember } from './room-deliveries.ts'
 import {
+  agent,
   head,
+  inputId,
+  mark,
   roomScenario as scenario,
   roomTarget as target,
   unread,
@@ -33,31 +35,8 @@ const b = ThreadId.make('b')
 const c = ThreadId.make('c')
 const runId = RunId.make('run')
 
-const agent = (id: string, mention: ReadonlyArray<ThreadId> = []) => ({
-  post: RoomPostId.make(id),
-  text: id,
-  threadId: a,
-  runId,
-  mention,
-})
-
-const mark = (thread: ThreadId, start: number): SubmittedMention => ({
-  start,
-  end: start + 2,
-  target: { _tag: 'Thread', thread },
-})
-
-const addressed: PostToRoom = {
-  ...target,
-  post: RoomPostId.make('human'),
-  text: '@b @c @b',
-  mentions: [mark(b, 0), mark(c, 3), mark(b, 6)],
-}
-
-const inputId = (thread: ThreadId) => InputId.make('room:' + thread)
-
 test('broadcasts exclude the author and addressed posts reach only distinct mentions', () =>
-  scenario((sql, store) =>
+  scenario((sql, store, addressed) =>
     Effect.gen(function* () {
       const first = yield* savePost(sql, agent('first'))
 
@@ -220,8 +199,28 @@ test('the saved ID wins even after the author leaves and collaboration is disabl
     }),
   ))
 
+test.each([
+  { action: 'resend without a saved post', resend: true },
+  { action: 'late send to a replaced room', resend: false },
+])('$action saves nothing', ({ resend }) =>
+  scenario((sql, _store, addressed) =>
+    Effect.gen(function* () {
+      yield* turnOffRoom(sql, addressed, 0)
+
+      const { room } = yield* turnOnRoom(sql, target)
+      const request = resend ? { ...addressed, room, resend } : addressed
+      const result = yield* Effect.result(savePostOfUser(sql, request, inputId))
+
+      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'Changed' } })
+      expect(yield* roomInfo(sql, target)).toMatchObject({ total: 0 })
+      expect(yield* pendingRoomDeliveries(sql)).toEqual([])
+      expect(yield* unread(sql)).toEqual([])
+    }),
+  ),
+)
+
 test('a user retry reports saved deliveries and only resend restarts a failed delivery', () =>
-  scenario((sql) =>
+  scenario((sql, _store, addressed) =>
     Effect.gen(function* () {
       const saved = yield* savePostOfUser(sql, addressed, inputId)
       const first = yield* head(sql, b)
@@ -289,7 +288,7 @@ test('a user retry reports saved deliveries and only resend restarts a failed de
   ))
 
 test('resend leaves withdrawn, absent and pending recipients alone and queues retries last', () =>
-  scenario((sql) =>
+  scenario((sql, _store, addressed) =>
     Effect.gen(function* () {
       const post = {
         ...addressed,
@@ -343,7 +342,7 @@ test('resend leaves withdrawn, absent and pending recipients alone and queues re
   ))
 
 test('a user post rejects invalid marks, and a saved ID cannot name a different request', () =>
-  scenario((sql) =>
+  scenario((sql, _store, addressed) =>
     Effect.gen(function* () {
       const rejected = (request: Partial<PostToRoom>) =>
         Effect.flip(savePostOfUser(sql, { ...addressed, ...request }, inputId))
@@ -373,7 +372,7 @@ test('a user post rejects invalid marks, and a saved ID cannot name a different 
   ))
 
 test('a failed receiver or delivery insert rolls back the entire post', () =>
-  scenario((sql) =>
+  scenario((sql, _store, addressed) =>
     Effect.gen(function* () {
       yield* sql`CREATE TRIGGER refuse_receiver BEFORE INSERT ON room_unread
       BEGIN SELECT RAISE(ABORT, 'receiver rejected'); END`
@@ -423,9 +422,9 @@ test('a moved group keeps its log but an archived coordinator still blocks a spl
   ))
 
 test('a later schema still supports guarded reads and closing only the confirmed log', () =>
-  scenario((sql, store) =>
+  scenario((sql, store, addressed) =>
     Effect.gen(function* () {
-      yield* turnOffRoom(sql, target, 0)
+      yield* turnOffRoom(sql, addressed, 0)
 
       yield* sql`ALTER TABLE rooms ADD COLUMN revision INTEGER NOT NULL DEFAULT 1`
 
@@ -438,11 +437,11 @@ test('a later schema still supports guarded reads and closing only the confirmed
       expect(yield* roomsReady(sql)).toBe(true)
 
       const { room } = yield* turnOnRoom(sql, target)
-      const post = agent('compatible')
+      const current = { ...target, room }
 
-      yield* savePost(sql, post)
+      const { post } = yield* savePost(sql, agent('compatible'))
 
-      expect(yield* Effect.flip(turnOffRoom(sql, target, 0))).toMatchObject({ reason: 'Changed' })
+      expect(yield* Effect.flip(turnOffRoom(sql, current, 0))).toMatchObject({ reason: 'Changed' })
       expect(yield* store.unreadRoomPosts(b)).toMatchObject({ through: 1, unread: 1 })
 
       const append = store.appendBatch(
@@ -465,30 +464,32 @@ test('a later schema still supports guarded reads and closing only the confirmed
       expect(yield* append).toEqual([])
       expect(yield* unread(sql)).toEqual([['c', 1, 0]])
 
-      yield* turnOffRoom(sql, target, 1)
+      yield* turnOffRoom(sql, current, 1)
 
-      expect(yield* roomPost(sql, post.post)).toBeUndefined()
+      expect(yield* roomPost(sql, post.id)).toBeUndefined()
       expect(yield* unread(sql)).toEqual([])
-      expect((yield* turnOffRoom(sql, target, 1)).changed).toBe(false)
+      expect((yield* turnOffRoom(sql, current, 1)).changed).toBe(false)
     }),
   ))
 
-test('a late turn off cannot delete the shorter log of a new room in the same group', () =>
-  scenario((sql) =>
+test('a late turn off cannot delete a replacement log even with the same total', () =>
+  scenario((sql, _store, addressed) =>
     Effect.gen(function* () {
       yield* savePost(sql, agent('first'))
 
       yield* savePost(sql, agent('second'))
 
-      yield* turnOffRoom(sql, target, 2)
+      yield* turnOffRoom(sql, addressed, 2)
 
       yield* turnOnRoom(sql, target)
 
       yield* savePost(sql, agent('new'))
 
-      const result = yield* Effect.result(turnOffRoom(sql, target, 2))
+      for (const sequence of [2, 1]) {
+        const result = yield* Effect.result(turnOffRoom(sql, addressed, sequence))
 
-      expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'Changed' } })
+        expect(result).toMatchObject({ _tag: 'Failure', failure: { reason: 'Changed' } })
+      }
 
       expect(yield* roomPage(sql, yield* agentRoom(sql, a), { limit: 1 })).toMatchObject({
         total: 1,

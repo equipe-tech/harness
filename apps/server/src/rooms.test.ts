@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId, roomRpcs } from '@harness/contracts/room'
+import { RoomId, RoomPostId, roomRpcs } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from 'effect'
 import { RpcGroup, RpcTest } from 'effect/rpc'
@@ -251,7 +251,7 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
         mentions: [],
       }
 
-      const page = { posts: [post], total: 1, hasOlder: false }
+      const page = { room: RoomId.make('demo'), posts: [post], total: 1, hasOlder: false }
 
       const { url } = yield* serveWorkspace({
         port: 0,
@@ -276,11 +276,9 @@ test('a preview exposes the demo log but refuses writes even when the supplied r
         yield* Effect.flip(client.ChangeRoom({ ...target, action: { _tag: 'TurnOn' } })),
       ).toMatchObject({ reason: 'ReadOnly' })
 
-      expect(
-        yield* Effect.flip(
-          client.PostToRoom({ ...target, post: post.id, text: 'Another', mentions: [] }),
-        ),
-      ).toMatchObject({ reason: 'ReadOnly' })
+      const request = { ...target, room: page.room, post: post.id, text: 'Another', mentions: [] }
+
+      expect(yield* Effect.flip(client.PostToRoom(request))).toMatchObject({ reason: 'ReadOnly' })
     }),
   ))
 

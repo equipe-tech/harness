@@ -63,7 +63,7 @@ export const endedRooms = ({ threads, rooms }: Workspace, request: Request): Roo
     const name = emptied.get(group)
 
     return project === request.project && name !== undefined && !retained.has(group)
-      ? [{ group, name, posts: null }]
+      ? [{ group, name, room: null, posts: null }]
       : []
   })
 }

@@ -2,7 +2,10 @@ import { Database } from 'bun:sqlite'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import type { SubmittedMention } from '@harness/contracts/mention'
+import { RoomPostId } from '@harness/contracts/room'
+import type { PostToRoom } from '@harness/contracts/room'
 import { Effect, FileSystem } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
@@ -14,6 +17,22 @@ import { ThreadStore } from './thread-store.ts'
 import { workspaceCatalogTables } from './workspace-catalog.fixture.ts'
 
 export const roomTarget = { project: '/project', group: 'group' }
+
+export const agent = (id: string, mention: ReadonlyArray<ThreadId> = []) => ({
+  post: RoomPostId.make(id),
+  text: id,
+  threadId: ThreadId.make('a'),
+  runId: RunId.make('run'),
+  mention,
+})
+
+export const mark = (thread: ThreadId, start: number): SubmittedMention => ({
+  start,
+  end: start + 2,
+  target: { _tag: 'Thread', thread },
+})
+
+export const inputId = (thread: ThreadId) => InputId.make('room:' + thread)
 
 export const unread = (sql: SqlClient.SqlClient) =>
   sql`
@@ -27,7 +46,11 @@ export const head = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threa
 })
 
 export const roomScenario = <E>(
-  body: (sql: SqlClient.SqlClient, store: ThreadStore['Service']) => Effect.Effect<void, E>,
+  body: (
+    sql: SqlClient.SqlClient,
+    store: ThreadStore['Service'],
+    addressed: PostToRoom,
+  ) => Effect.Effect<void, E>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -46,9 +69,17 @@ export const roomScenario = <E>(
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
 
-      yield* turnOnRoom(sql, roomTarget)
+      const { room } = yield* turnOnRoom(sql, roomTarget)
+      const b = ThreadId.make('b')
+      const c = ThreadId.make('c')
 
-      yield* body(sql, yield* ThreadStore)
+      yield* body(sql, yield* ThreadStore, {
+        ...roomTarget,
+        room,
+        post: RoomPostId.make('human'),
+        text: '@b @c @b',
+        mentions: [mark(b, 0), mark(c, 3), mark(b, 6)],
+      })
     }).pipe(Effect.provide([ThreadStore.sqlite(filename), threadDatabaseWriter(filename)]))
   }).pipe(
     Effect.scoped,

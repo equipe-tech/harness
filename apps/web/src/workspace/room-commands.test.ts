@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomError, RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomId, RoomPostId } from '@harness/contracts/room'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 
 import { workspaceHttp, workspaceRequests } from '../workspace-rpc.test-utils.ts'
@@ -31,7 +31,7 @@ test('checking a post waits only for its own room and a refusal keeps the missin
           Effect.sync(() => {
             reads.push(group)
 
-            return { posts: [], hasOlder: false, total: 0 }
+            return { room: RoomId.make(group), posts: [], hasOlder: false, total: 0 }
           }),
       }),
     ),
@@ -40,6 +40,7 @@ test('checking a post waits only for its own room and a refusal keeps the missin
   await Effect.gen(function* () {
     const post = PostToRoom.make({
       ...target,
+      room: RoomId.make('release'),
       post: RoomPostId.make('first'),
       text: 'Ready',
       mentions: [],

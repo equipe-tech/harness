@@ -89,7 +89,10 @@ const scenario = Effect.gen(function* () {
   const wrote = yield* Stream.runCollect(events(client, author))
   const heard = yield* Fiber.join(result)
 
+  const { room } = yield* client.ReadRoomPosts({ ...target, limit: 1 })
+
   const saved = yield* client.PostToRoom({
+    room,
     ...target,
     post,
     text: '@Member-3 Confirm the return code.',
@@ -109,7 +112,7 @@ const scenario = Effect.gen(function* () {
   const read = client.ReadRoomPosts({ ...target, limit: 50 })
   const log = yield* read
 
-  yield* client.ChangeRoom({ ...target, action: { _tag: 'TurnOff', sequence: 2 } })
+  yield* client.ChangeRoom({ ...target, action: { _tag: 'TurnOff', room: log.room, sequence: 2 } })
 
   const closed = yield* Effect.flip(read)
 
@@ -172,6 +175,7 @@ describe.skipIf(process.platform !== 'darwin')('room on the sandboxed QA server'
     ])
 
     expect(closed).toMatchObject({ reason: 'Off' })
-    expect(fresh).toEqual({ posts: [], total: 0, hasOlder: false })
+    expect(fresh.room).not.toBe(log.room)
+    expect(fresh).toMatchObject({ posts: [], total: 0, hasOlder: false })
   })
 })

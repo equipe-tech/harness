@@ -103,18 +103,24 @@ type Log = { readonly room: RoomId; readonly total: number }
 const latestSequence = (sql: Sql) =>
   sql`(SELECT COALESCE(MAX(sequence), 0) FROM room_posts WHERE room = r.id)`
 
+const removedProject = (sql: Sql) =>
+  sql`EXISTS (SELECT 1 FROM projects WHERE path = r.project AND removed_at IS NOT NULL)`
+
 export const roomInfo = (sql: Sql, { project, group }: RoomSummary) =>
-  sql<Log & { readonly collaboration: number }>`
+  sql<Log & { readonly collaboration: number; readonly removed: number }>`
     SELECT r.id AS room, ${latestSequence(sql)} AS total,
       NOT EXISTS (SELECT 1 FROM workspace_settings WHERE name = 'coordination' AND value = 'false')
-      AND NOT EXISTS (SELECT 1 FROM projects WHERE path = r.project AND removed_at IS NOT NULL)
-      AS collaboration
+        AS collaboration, ${removedProject(sql)} AS removed
     FROM rooms r WHERE r.project = ${project} AND r.group_id = ${group}
-  `.pipe(Effect.map(([row]) => row && { ...row, collaboration: row.collaboration === 1 }))
+  `.pipe(
+    Effect.map(
+      ([row]) => row && { ...row, collaboration: !row.removed && row.collaboration === 1 },
+    ),
+  )
 
 export const roomSummaries = (sql: Sql) => sql<RoomSummary>`
-  SELECT project, group_id AS "group" FROM rooms
-  WHERE EXISTS (SELECT 1 FROM room_members WHERE room = rooms.id)
+  SELECT project, group_id AS "group" FROM rooms r
+  WHERE NOT ${removedProject(sql)} AND EXISTS (SELECT 1 FROM room_members WHERE room = r.id)
   ORDER BY project, group_id
 `
 
@@ -195,7 +201,7 @@ export const roomPage = Effect.fnUntraced(function* (
   const rows = yield* postsWhere(sql, page)
   const posts = rows.reverse().map(({ post }) => post)
 
-  return { posts, hasOlder: (posts[0]?.sequence ?? 0) > 1, total } satisfies RoomPage
+  return { room, posts, hasOlder: (posts[0]?.sequence ?? 0) > 1, total } satisfies RoomPage
 })
 
 type AgentPost = {
@@ -360,26 +366,34 @@ const userMentions = Effect.fnUntraced(function* ({ text, mentions }: PostToRoom
   return [...threads]
 })
 
+const userPostLog = Effect.fnUntraced(function* (sql: Sql, input: PostToRoom) {
+  const saved = yield* roomPost(sql, input.post)
+  const log = yield* roomInfo(sql, input)
+
+  if (saved && (saved.room !== log?.room || !sameUserPost(saved.post, input))) {
+    return yield* invalid()
+  }
+
+  if (!log) {
+    return yield* new RoomError({ reason: 'Off' })
+  }
+
+  if (input.room !== log.room || (input.resend && !saved)) {
+    return yield* new RoomError({ reason: 'Changed' })
+  }
+
+  return { log, saved }
+})
+
 export const savePostOfUser = Effect.fnUntraced(function* (
   sql: Sql,
   input: PostToRoom,
   inputId: (thread: ThreadId) => InputId,
 ) {
-  const saved = yield* roomPost(sql, input.post)
-  const log = yield* roomInfo(sql, input)
+  const { log, saved } = yield* userPostLog(sql, input)
 
-  if (saved) {
-    if (saved.room !== log?.room || !sameUserPost(saved.post, input)) {
-      return yield* invalid()
-    }
-
-    if (!input.resend) {
-      return receipt(saved, true)
-    }
-  }
-
-  if (!log) {
-    return yield* new RoomError({ reason: 'Off' })
+  if (saved && !input.resend) {
+    return receipt(saved, true)
   }
 
   if (!log.collaboration) {
@@ -450,7 +464,7 @@ export const turnOnRoom = Effect.fnUntraced(function* (sql: Sql, { project, grou
 
 export const turnOffRoom = Effect.fnUntraced(function* (
   sql: Sql,
-  target: RoomSummary,
+  target: RoomSummary & { readonly room: RoomId },
   sequence: number,
 ) {
   const log = yield* roomInfo(sql, target)
@@ -459,7 +473,7 @@ export const turnOffRoom = Effect.fnUntraced(function* (
     return handoff(undefined, false)
   }
 
-  if (log.total !== sequence) {
+  if (log.room !== target.room || log.total !== sequence) {
     return yield* new RoomError({ reason: 'Changed' })
   }
 

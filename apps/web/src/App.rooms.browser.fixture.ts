@@ -11,7 +11,7 @@ import { threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { asking, target } from './App.room-questions.fixture.ts'
 import { App } from './App.ts'
-import { openPage } from './room-posts.fixture.ts'
+import { openPage, roomId } from './room-posts.fixture.ts'
 import { defaultPreferences } from './settings/preferences.ts'
 import {
   live,
@@ -109,7 +109,7 @@ container.id = 'app'
 document.body.append(container)
 
 Effect.gen(function* () {
-  const page = openPage({ posts, total, hasOlder: false })
+  const page = openPage({ room: roomId, posts, total, hasOlder: false })
   const room = yield* SubscriptionRef.make<WatchedRoom>(page)
   const reply = yield* Deferred.make<void>()
   let current = page
@@ -133,7 +133,12 @@ Effect.gen(function* () {
         return yield* unavailable()
       }
 
-      current = openPage({ posts: [...posts, postAt(total)], total: total + 1, hasOlder: false })
+      current = openPage({
+        room: roomId,
+        posts: [...posts, postAt(total)],
+        total: total + 1,
+        hasOlder: false,
+      })
 
       yield* SubscriptionRef.set(room, current)
 

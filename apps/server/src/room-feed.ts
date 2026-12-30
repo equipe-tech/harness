@@ -19,15 +19,7 @@ export const readableRoom = Effect.fnUntraced(function* (
 ) {
   const log = yield* roomInfo(reader, target)
 
-  if (!log || log.collaboration) {
-    return log
-  }
-
-  const removed = yield* reader`
-    SELECT 1 FROM projects WHERE path = ${target.project} AND removed_at IS NOT NULL
-  `
-
-  return removed.length ? undefined : log
+  return log?.removed ? undefined : log
 })
 
 const deliveryChanges = Effect.fnUntraced(function* (

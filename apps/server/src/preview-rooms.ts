@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomError, roomLimits, RoomPostId } from '@harness/contracts/room'
+import { RoomError, RoomId, roomLimits, RoomPostId } from '@harness/contracts/room'
 import type {
   ReadRoomPosts,
   RoomDelivery,
@@ -125,7 +125,12 @@ export const previewRooms = (now: number) => {
     const end = before === undefined ? total : Math.min(total, Math.max(0, before - 1))
     const start = Math.max(0, end - limit)
 
-    return { total, posts: room.posts.slice(start, end), hasOlder: start > 0 }
+    return {
+      room: RoomId.make(group),
+      total,
+      posts: room.posts.slice(start, end),
+      hasOlder: start > 0,
+    }
   }
 
   const watch = (target: RoomSummary) => {

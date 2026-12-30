@@ -51,8 +51,8 @@ test('asks only for rooms a selection empties, counting archived coordinators bu
   const workspace = { rooms, threads, preview: false }
 
   expect(endedRooms(workspace, edit)).toEqual([
-    { group: 'api', name: 'API', posts: null },
-    { group: 'web', name: 'Web', posts: null },
+    { group: 'api', name: 'API', room: null, posts: null },
+    { group: 'web', name: 'Web', room: null, posts: null },
   ])
 
   expect(endedRooms({ ...workspace, rooms: [] }, edit)).toEqual([])
@@ -82,6 +82,6 @@ test('asks only for rooms a selection empties, counting archived coordinators bu
   expect(endedRooms(workspace, { ...place, group: 'api' })).toEqual([])
 
   expect(endedRooms(workspace, { ...place, group: null })).toEqual([
-    { group: 'api', name: 'API', posts: null },
+    { group: 'api', name: 'API', room: null, posts: null },
   ])
 })

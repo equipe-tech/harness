@@ -10,7 +10,7 @@ import { ReadRoomPosts } from './workspace/room-commands.ts'
 import { roomLogSource } from './workspace/room-log-rows.ts'
 import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 
-type Cursor = { readonly key: string; readonly before: number }
+type Cursor = { readonly key: string; readonly before: number; readonly request: number }
 
 const currentLog = (
   { model, queries: { room } }: { readonly model: AppModel; readonly queries: RoomQueries },
@@ -30,7 +30,11 @@ const currentLog = (
   return { target, ...roomLogSource(key, room.value, model.rooms) }
 }
 
-const pendingPage = (scope: Parameters<typeof currentLog>[0], { key, before }: Cursor) => {
+const pendingPage = (scope: Parameters<typeof currentLog>[0], { key, before, request }: Cursor) => {
+  if (request !== scope.model.rooms.olderSequence) {
+    return
+  }
+
   const older = currentLog(scope, key)?.older
 
   return older?.status === 'Loading' && older.before === before ? older : undefined
@@ -65,16 +69,19 @@ export const roomLogUpdates = {
     const {
       target,
       older,
-      page: { generation },
+      page: { generation, room },
     } = log
 
     const posts = older?.posts ?? []
+    const request = $.model.rooms.olderSequence + 1
 
     return $.evolve({
       rooms: (rooms) => ({
         ...rooms,
+        olderSequence: request,
         older: {
           key,
+          room,
           before,
           posts,
           ...(older?.streamStart !== undefined && { streamStart: older.streamStart }),
@@ -86,9 +93,9 @@ export const roomLogUpdates = {
     }).run(
       ReadRoomPosts.make({ ...target, before, limit: roomLimits.page }).pipe(
         Command.match({
-          onSuccess: ({ posts, hasOlder }) =>
-            AppMessage.LoadedOlderPosts({ key, before, posts, hasOlder }),
-          onFailure: () => AppMessage.FailedOlderPosts({ key, before }),
+          onSuccess: ({ room, posts, hasOlder }) =>
+            AppMessage.LoadedOlderPosts({ key, before, request, room, posts, hasOlder }),
+          onFailure: () => AppMessage.FailedOlderPosts({ key, before, request }),
         }),
       ),
     )
@@ -98,6 +105,10 @@ export const roomLogUpdates = {
 
     if (!older) {
       return $.model
+    }
+
+    if (older.room !== message.room) {
+      return $.evolve({ rooms: (rooms) => ({ ...rooms, older: { ...older, status: 'Failed' } }) })
     }
 
     const posts = [...message.posts, ...older.posts]

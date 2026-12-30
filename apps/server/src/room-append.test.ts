@@ -88,7 +88,7 @@ const scenario = Effect.gen(function* () {
     const post = (text: string) =>
       savePost(sql, { threadId: source, runId, post: RoomPostId.make(text), text })
 
-    yield* turnOnRoom(sql, { project, group })
+    const { room } = yield* turnOnRoom(sql, { project, group })
 
     yield* store.append(source, { _tag: 'RunEnded', runId: RunId.make('earlier') })
 
@@ -126,7 +126,7 @@ const scenario = Effect.gen(function* () {
 
     yield* savePostOfUser(
       sql,
-      { project, group, post: RoomPostId.make('user'), text: 'newer', mentions: [] },
+      { project, group, room, post: RoomPostId.make('user'), text: 'newer', mentions: [] },
       () => InputId.make('unused'),
     )
 
@@ -259,11 +259,11 @@ test('closing and reopening the room after the delivery check discards the old i
       const { project, group, target, store } = room
       const delivery = yield* heldDelivery(room)
 
-      yield* turnOffRoom(room.sql, { project, group }, 1)
+      yield* turnOffRoom(room.sql, { project, group, room: room.room }, 1)
 
-      yield* turnOnRoom(room.sql, { project, group })
+      const reopened = yield* turnOnRoom(room.sql, { project, group })
 
-      yield* delivery.deliver((yield* room.save('New')).recipients)
+      yield* delivery.deliver((yield* room.save('New', { room: reopened.room })).recipients)
 
       yield* delivery.resume
 
@@ -321,7 +321,7 @@ test('only the pending delivery may queue input and its receipt outlives the roo
 
       expect(yield* submit()).toEqual({ inputId, interrupt: true })
 
-      yield* turnOffRoom(sql, { project, group }, 1)
+      yield* turnOffRoom(sql, { project, group, room }, 1)
 
       expect(yield* submit()).toEqual({ inputId, interrupt: false })
       expect(yield* store.read(target)).toMatchObject([{ _tag: 'InputQueued', inputId }])

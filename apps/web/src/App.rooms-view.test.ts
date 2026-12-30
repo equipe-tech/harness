@@ -12,7 +12,7 @@ import { commandEntries } from './app-palette-commands.ts'
 import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
 import { AppNoDeps } from './App.ts'
 import { button } from './button-locator.fixture.ts'
-import { apiMember, releaseRoom } from './room-posts.fixture.ts'
+import { apiMember, releaseRoom, roomId } from './room-posts.fixture.ts'
 import { CopyButton, HideCopyNotice } from './workspace/components/CopyButton.ts'
 import { CopyText } from './workspace/thread-organization.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
@@ -94,7 +94,7 @@ test('a lost group offers the outgoing post before the next text in a single cop
         message: { text: 'Next draft', mentions: [] },
         outgoing: {
           message,
-          request: { ...releaseRoom, ...message, post: RoomPostId.make('out') },
+          request: { ...releaseRoom, room: roomId, ...message, post: RoomPostId.make('out') },
           since: 5,
         },
       },

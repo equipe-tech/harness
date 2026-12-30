@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomFrame } from '@harness/contracts/room'
 import { Deferred, Effect, Layer, Stream } from 'effect'
 
@@ -65,6 +65,7 @@ test('demo watches and pages are scoped by project and cannot be changed', () =>
         yield* Effect.flip(
           rooms.post({
             ...target,
+            room: RoomId.make('quotes'),
             post: RoomPostId.make('new'),
             mentions: [],
             text: 'Submit',
@@ -76,7 +77,7 @@ test('demo watches and pages are scoped by project and cannot be changed', () =>
         yield* Effect.flip(
           rooms.change({
             ...target,
-            action: { _tag: 'TurnOff', sequence: 0 },
+            action: { _tag: 'TurnOff', room: RoomId.make('quotes'), sequence: 0 },
           }),
         ),
       ).toMatchObject({ reason: 'ReadOnly' })

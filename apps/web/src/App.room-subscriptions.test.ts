@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { RoomId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import { Effect, Schema } from 'effect'
 import { Locator, TestHost } from 'effect/ui/testing'
@@ -7,8 +8,9 @@ import { Locator, TestHost } from 'effect/ui/testing'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { asking, mountRoom, roomProps, runRoom, target } from './App.room-questions.fixture.ts'
+import { button } from './button-locator.fixture.ts'
 import { post } from './room-post.fixture.ts'
-import { openPage } from './room-posts.fixture.ts'
+import { openPage, roomId } from './room-posts.fixture.ts'
 import { roomKey } from './workspace/room-panel.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 
@@ -16,11 +18,12 @@ const member = asking('API', 1)
 const props = roomProps(member, [member])
 const { initial } = props
 const key = roomKey(target)
-const first = openPage({ total: 5, hasOlder: true, posts: [post(5)] })
-const empty = openPage({ total: 0, hasOlder: false, posts: [] })
+const first = openPage({ room: roomId, total: 5, hasOlder: true, posts: [post(5)] })
+const empty = openPage({ room: roomId, total: 0, hasOlder: false, posts: [] })
 
 const older = {
   key,
+  room: roomId,
   before: 5,
   status: 'Idle',
   hasMore: true,
@@ -36,7 +39,7 @@ const given = (watched: WatchedRoom, rooms = initial.rooms) => ({
 const sent = post(6)
 
 const connection = (...posts: Array<RoomPost>) =>
-  openPage({ posts, total: posts.at(-1)?.sequence ?? 0, hasOlder: true })
+  openPage({ room: roomId, posts, total: posts.at(-1)?.sequence ?? 0, hasOlder: true })
 
 const failedSend = (reason: 'Unavailable' | 'Busy') =>
   Effect.gen(function* () {
@@ -73,7 +76,7 @@ const failedSend = (reason: 'Unavailable' | 'Busy') =>
         yield* change(page)
       })
 
-    return { outgoing, change, reconnect }
+    return { play, outgoing, change, reconnect }
   })
 
 test('a failed read on a healthy connection cannot reuse the page from before submission; a later echo wins', () =>
@@ -113,6 +116,62 @@ test.each([connection({ ...post(7), sequence: 6 }), empty])(
     ),
 )
 
+test('a replacement with different posts at the same cursor unlocks editing instead of retrying', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play, outgoing, reconnect } = yield* failedSend('Busy')
+
+      const fresh = {
+        room: RoomId.make('new'),
+        posts: [{ ...post(9), sequence: 6 }],
+        total: 6,
+        hasOlder: true,
+      }
+
+      yield* reconnect(openPage(fresh))
+
+      expect(outgoing()).toMatchObject({
+        status: 'Failed',
+        unconfirmed: false,
+        reason: { reason: 'Changed' },
+      })
+
+      yield* play.expect(button('Edit')).toExist()
+
+      yield* play.expect(button('Discard')).toExist()
+
+      yield* play.expect(button('Retry')).toBeAbsent()
+    }),
+  ))
+
+test('a late check of the old page cannot clear a lost send after replacement', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const { play, outgoing } = yield* failedSend('Unavailable')
+      const room = RoomId.make('new')
+
+      play.root.setProps(given(openPage({ room, posts: [], total: 0, hasOlder: false })))
+
+      play.root.send(AppMessage.CheckedRoomPost({ key, post: sent.id, page: connection(sent) }))
+
+      yield* TestHost.settle
+
+      expect(outgoing()).toMatchObject({ reason: { reason: 'Changed' }, unconfirmed: false })
+
+      yield* play.expect(button('Retry')).toBeAbsent()
+
+      yield* play.expect(button('Discard')).toExist()
+
+      yield* play.click(button('Edit'))
+
+      expect(play.root.model()?.rooms.drafts[key]?.message.text).toBe(sent.text)
+
+      play.root.send(AppMessage.SubmittedRoomPost({ key, post: post(7).id }))
+
+      expect(outgoing()?.request.room).toBe(room)
+    }),
+  ))
+
 test('a live total retires only the receipts the stream passed, then leaving the room drops its remaining pages', () =>
   runRoom(
     Effect.gen(function* () {
@@ -120,11 +179,16 @@ test('a live total retires only the receipts the stream passed, then leaving the
         given(first, {
           ...initial.rooms,
           older,
-          accepted: { [key]: [post(5), sent] },
+          accepted: {
+            [key]: [
+              { ...post(5), room: roomId },
+              { ...sent, room: roomId },
+            ],
+          },
         }),
       )
 
-      expect(play.root.model()?.rooms.accepted).toEqual({ [key]: [sent] })
+      expect(play.root.model()?.rooms.accepted).toEqual({ [key]: [{ ...sent, room: roomId }] })
       expect(play.root.model()?.rooms.older).toEqual(older)
 
       play.root.send(AppMessage.OpenedWorkerOverview())

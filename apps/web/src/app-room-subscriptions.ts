@@ -1,4 +1,4 @@
-import type { RoomSummary } from '@harness/contracts/room'
+import type { RoomId, RoomSummary } from '@harness/contracts/room'
 import { Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
@@ -78,9 +78,9 @@ const firstQuestion = (model: AppModel, { workspace, room }: RoomQueries, target
   )
 }
 
-const caughtUp = (key: string, total: number | null) =>
-  Subscription.make('room-caught-up', [key, total], () =>
-    Stream.make(AppMessage.CaughtUpRoom({ key, total })),
+const caughtUp = (key: string, total: number | null, room: RoomId | null = null) =>
+  Subscription.make('room-caught-up', [key, room, total], () =>
+    Stream.make(AppMessage.CaughtUpRoom({ key, room, total })),
   )
 
 type Facts = ReadonlyArray<Subscription.Subscription<typeof AppMessage.Type> | false | undefined>
@@ -108,32 +108,53 @@ const olderSubscription = (
   )
 }
 
+const replacedPost = (rooms: RoomPanel, key: string, room: RoomId) => {
+  const outgoing = rooms.drafts[key]?.outgoing
+
+  if (
+    outgoing?.status !== 'Failed' ||
+    outgoing.request.room === room ||
+    outgoing.reason?.reason === 'Changed'
+  ) {
+    return
+  }
+
+  const { post } = outgoing.request
+
+  return Subscription.make('room-post-replaced', [key, room, post], () =>
+    Stream.make(AppMessage.ReplacedRoomPost({ key, post })),
+  )
+}
+
 const postSubscriptions = (rooms: RoomPanel, key: string, page: WatchedRoom): Facts => {
   if (page._tag === 'Off') {
     return [caughtUp(key, null)]
   }
 
-  const { posts, total, firstPage } = page
+  const { room, posts, total, firstPage } = page
   const outgoing = rooms.drafts[key]?.outgoing
   const post = outgoing?.request.post
   const echoed = post !== undefined && posts.some(({ id }) => id === post)
 
   return [
     olderSubscription(rooms, key, page),
+    replacedPost(rooms, key, room),
     echoed &&
       Subscription.make('room-echo', [key, post], () =>
         Stream.make(AppMessage.EchoedRoomPost({ key, post })),
       ),
     !page.reconnecting &&
-      Subscription.make('room-connected', key, () =>
+      Subscription.make('room-connected', [key, room], () =>
         !echoed &&
         outgoing?.status === 'Failed' &&
+        outgoing.request.room === room &&
         outgoing.unconfirmed &&
         provesMissing(firstPage, outgoing.since)
           ? Stream.make(AppMessage.MissedRoomPost({ key, post: outgoing.request.post }))
           : Stream.empty,
       ),
-    rooms.accepted[key]?.some(({ sequence }) => sequence <= total) === true && caughtUp(key, total),
+    rooms.accepted[key]?.some((saved) => saved.room !== room || saved.sequence <= total) === true &&
+      caughtUp(key, total, room),
   ]
 }
 

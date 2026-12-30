@@ -4,6 +4,7 @@ import {
   PostToRoom,
   RoomAction,
   RoomFailure,
+  RoomId,
   RoomPost,
   RoomPostId,
   RoomSummary,
@@ -50,6 +51,7 @@ const RoomEdit = Schema.TaggedUnion({
 })
 
 const LostRoom = Schema.Struct({
+  room: Schema.NullOr(RoomId),
   group: RoomSummary.fields.group,
   name: Schema.String,
   posts: Schema.NullOr(Schema.Natural),
@@ -67,6 +69,7 @@ export type RoomLoss = typeof RoomLoss.Type
 export const RoomQuestion = Schema.Struct({ thread: ThreadId, sequence: ThreadSequence })
 
 const OlderPosts = Schema.Struct({
+  room: RoomId,
   key: RoomKey,
   before: Schema.Natural,
   streamStart: Schema.optionalKey(Schema.Natural),
@@ -88,11 +91,15 @@ const deliveries = Schema.requiredKey(RoomPost.fields.deliveries)
 
 export const RoomPanel = Schema.Struct({
   drafts: Schema.Record(RoomKey, RoomDraft),
-  accepted: Schema.Record(RoomKey, Schema.Array(RoomPost)),
+  accepted: Schema.Record(
+    RoomKey,
+    Schema.Array(Schema.Struct({ ...RoomPost.fields, room: RoomId })),
+  ),
   unsaved: Schema.Array(RoomKey),
   saving: Schema.Natural,
   failedSaves: Schema.Array(RoomKey),
   older: Schema.NullOr(OlderPosts),
+  olderSequence: Schema.Natural,
   question: Schema.Union([RoomQuestion, Schema.Literals(['First', 'None'])]),
   answering: Schema.NullOr(Schema.Struct({ thread: ThreadId, toolCallId: ToolCallId })),
   threadAnswer: Schema.NullOr(Schema.Struct({ ...RoomQuestion.fields, toolCallId: ToolCallId })),
@@ -102,6 +109,7 @@ export const RoomPanel = Schema.Struct({
   resends: Schema.Array(
     Schema.Struct({
       key: RoomKey,
+      room: RoomId,
       post: RoomPostId,
       error: Schema.NullOr(RoomFailure),
       generation: Schema.Natural,
@@ -125,6 +133,7 @@ export const initialRooms = (drafts: RoomPanel['drafts']): RoomPanel => ({
   saving: 0,
   failedSaves: [],
   older: null,
+  olderSequence: 0,
   question: 'First',
   answering: null,
   threadAnswer: null,

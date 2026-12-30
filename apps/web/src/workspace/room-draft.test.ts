@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 
 import { ChipTarget } from './message-draft.ts'
@@ -48,7 +48,13 @@ const post = RoomPostId.make('submitted')
 
 const outgoing: NonNullable<RoomDraft['outgoing']> = {
   message: addressed('a'),
-  request: { project: '/work', group: 'release', post, ...addressed('a') },
+  request: {
+    room: RoomId.make('release'),
+    project: '/work',
+    group: 'release',
+    post,
+    ...addressed('a'),
+  },
   status: 'Saving',
   reason: null,
   since: 0,

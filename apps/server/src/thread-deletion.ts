@@ -86,7 +86,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
             revision,
             workers: Math.max(0, members.length - chats.length - 1),
             ...(chats.length > 0 && { sideChats: chats.length }),
-            ...(room && { room: { name: room.name, posts: room.posts } }),
+            ...(room && { room: { id: room.id, name: room.name, posts: room.posts } }),
             worktree,
           }
 
@@ -174,7 +174,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
                   members,
                   pending,
                   summaries,
-                  room && { group: room.group, sequence: room.posts },
+                  room && { group: room.group, room: room.id, sequence: room.posts },
                 )
                 .pipe(Effect.catchTag('ThreadInheritorChanged', () => Effect.succeed(undefined))),
             ),

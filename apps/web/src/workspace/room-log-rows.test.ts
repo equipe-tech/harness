@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPostId } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 
-import { roomRows, withAcceptedPosts } from './room-log-rows.ts'
+import { joinedOlderPosts, roomRows, withAcceptedPosts } from './room-log-rows.ts'
+import type { WatchedRoom } from './services/RoomWatch.ts'
 
 const receipt = (sequence: number): RoomPost => ({
   id: RoomPostId.make(String(sequence)),
@@ -16,11 +17,42 @@ const receipt = (sequence: number): RoomPost => ({
 })
 
 test('only receipts ahead of the stream join the log, in order, even after a page reset', () => {
-  const page = { posts: [receipt(9), receipt(10)], total: 10, hasOlder: true }
-  const waiting = [receipt(12), receipt(8), receipt(10), receipt(11)]
+  const page = {
+    room: RoomId.make('log'),
+    posts: [receipt(9), receipt(10)],
+    total: 10,
+    hasOlder: true,
+  }
+
+  const waiting = [receipt(12), receipt(8), receipt(10), receipt(11)].map((post) => ({
+    ...post,
+    room: page.room,
+  }))
 
   expect(withAcceptedPosts(page, waiting).map(({ sequence }) => sequence)).toEqual([9, 10, 11, 12])
   expect(withAcceptedPosts(page, waiting)).toBe(withAcceptedPosts(page, waiting))
+})
+
+test('a replacement room never joins history at the same cursor', () => {
+  const firstPage = { room: RoomId.make('new'), posts: [receipt(51)], hasOlder: true, total: 51 }
+
+  const page = {
+    ...firstPage,
+    firstPage,
+    _tag: 'Opened',
+    settings: { collaboration: true },
+  } satisfies WatchedRoom
+
+  expect(
+    joinedOlderPosts('key', page, {
+      key: 'key',
+      room: RoomId.make('old'),
+      before: 51,
+      status: 'Idle',
+      posts: [receipt(50)],
+      hasMore: true,
+    }),
+  ).toBeNull()
 })
 
 test('groups only the same author and audience within five minutes on the same local day', () => {

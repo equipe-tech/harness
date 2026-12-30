@@ -68,9 +68,10 @@ export const roomClient = Effect.fnUntraced(function* (
 
 export const task = (id: ThreadId, text = 'Work') => ({ id, text, inputId: InputId.make(text) })
 
-export const addressed = ({ project, group, target }: Room, name: string): PostToRoom => ({
+export const addressed = ({ project, group, room, target }: Room, name: string): PostToRoom => ({
   project,
   group,
+  room,
   post: RoomPostId.make(name),
   text: '  @Search\n' + name + '  ',
   mentions: [{ start: 2, end: 9, target: { _tag: 'Thread', thread: target } }],

@@ -56,7 +56,7 @@ export const deliveryRoom = Effect.gen(function* () {
 
   const save = (
     name: string,
-    options: { thread?: ThreadId; both?: boolean; resend?: true } = {},
+    options: { room?: RoomId; thread?: ThreadId; both?: boolean; resend?: true } = {},
   ) => {
     const mentions = [mention(options.thread ?? target, 2, 9)]
 
@@ -69,6 +69,7 @@ export const deliveryRoom = Effect.gen(function* () {
       {
         project,
         group,
+        room: options.room ?? room,
         post: RoomPostId.make(name),
         text: `  @Search${options.both ? ' @API' : ''}\n${name}  `,
         mentions,

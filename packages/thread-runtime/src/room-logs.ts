@@ -21,7 +21,7 @@ const unheldRooms = (
   project: string,
   groups: ReadonlyArray<Group>,
   except?: ThreadId,
-) => sql<RoomLog & { readonly id: string }>`
+) => sql<{ id: RoomLog['room']; group: string; sequence: number }>`
   SELECT rooms.id, rooms.group_id AS "group", (
     SELECT COALESCE(MAX(sequence), 0) FROM room_posts WHERE room = rooms.id
   ) AS sequence
@@ -65,20 +65,20 @@ export const endRooms = Effect.fnUntraced(function* (
     return
   }
 
-  const confirmations = new Map(allowed?.map((log) => [log.group, log.sequence]))
+  const confirmations = new Map(allowed?.map((log) => [log.group, log]))
 
-  for (const { group, sequence } of rooms) {
-    if (sequence === 0) {
-      continue
-    }
-
+  for (const { group, id, sequence } of rooms) {
     const confirmed = confirmations.get(group)
 
-    if (confirmed === undefined) {
+    if (!confirmed) {
+      if (sequence === 0) {
+        continue
+      }
+
       return yield* invalidMembers()
     }
 
-    if (confirmed !== sequence) {
+    if (confirmed.room !== id || confirmed.sequence !== sequence) {
       return yield* new RoomError({ reason: 'Changed' })
     }
   }

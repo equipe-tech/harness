@@ -1,6 +1,6 @@
 import { test } from 'bun:test'
 
-import { ThreadId } from '@harness/contracts/ids'
+import { RoomId, ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { HtmlLocator } from 'effect/ui/html/testing'
@@ -31,8 +31,14 @@ test('reviews the last archived thread’s room again when another post precedes
     group: { id: 'api', name: 'API' },
   }
 
-  const first = { revision: 'a', workers: 0, worktree: null, room: { name: 'API', posts: 1 } }
-  const next = { ...first, revision: 'b', room: { name: 'API', posts: 2 } }
+  const first = {
+    revision: 'a',
+    workers: 0,
+    worktree: null,
+    room: { id: RoomId.make('room-api'), name: 'API', posts: 1 },
+  }
+
+  const next = { ...first, revision: 'b', room: { ...first.room, posts: 2 } }
   const dialog = HtmlLocator.role('alertdialog')
   const confirm = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Delete thread' }))
 

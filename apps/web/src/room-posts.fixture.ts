@@ -1,13 +1,17 @@
 import { ThreadId } from '@harness/contracts/ids'
-import type { RoomPage } from '@harness/contracts/room'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
+import type { RoomPage, RoomPost } from '@harness/contracts/room'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Story } from 'effect/ui/testing'
 
 import { threadDetail } from './app-scene.test-utils.ts'
 import { AppNoDeps } from './App.ts'
+import { ChipTarget } from './workspace/message-draft.ts'
 import type { SavedRoomDraft } from './workspace/saved-room-drafts.ts'
 import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
 import { openedRoom } from './workspace/worker-panel.ts'
+
+export const roomId = RoomId.make('original')
 
 export const releaseRoom = { project: '/work', group: 'release' }
 
@@ -20,6 +24,39 @@ export const apiMember: ThreadSummary = {
   project: '/work',
   projectName: 'Work',
   lastActivityAt: null,
+}
+
+const post = RoomPostId.make('first')
+const next = RoomPostId.make('second')
+const target = ChipTarget.Thread({ thread: apiMember.id })
+const message = { text: '@API done', mentions: [{ start: 0, end: 4, target }] }
+const request = { ...releaseRoom, room: roomId, post, ...message }
+
+const receipt: RoomPost = {
+  id: post,
+  sequence: 6,
+  author: { _tag: 'User' },
+  text: '@API done',
+  at: 1,
+  mentions: [apiMember.id],
+  marks: message.mentions,
+  deliveries: [{ thread: apiMember.id, state: 'Sending' }],
+}
+
+const echoed: RoomPost = { ...receipt, deliveries: [{ thread: apiMember.id, state: 'Sent' }] }
+const previous: RoomPost = { ...receipt, id: RoomPostId.make('older'), sequence: 5 }
+const page = { room: roomId, posts: [previous], total: 5, hasOlder: true }
+
+export const postedMessage = {
+  post,
+  next,
+  target,
+  message,
+  request,
+  receipt,
+  echoed,
+  previous,
+  page,
 }
 
 export const roomWorkspace: Workspace = {
@@ -51,6 +88,6 @@ export const roomStory = (initialRoomDrafts: ReadonlyArray<SavedRoomDraft> = [])
     {
       workspace: roomWorkspace,
       thread: threadDetail(apiMember),
-      room: openPage({ posts: [], total: 0, hasOlder: false }),
+      room: openPage({ room: roomId, posts: [], total: 0, hasOlder: false }),
     },
   )

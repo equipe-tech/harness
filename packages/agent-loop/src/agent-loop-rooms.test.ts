@@ -167,11 +167,11 @@ test('a refused read retries with the new room and never puts the old text in th
     Effect.gen(function* () {
       const provider = provide([stop])
 
-      yield* post(sql, 'Old text')
+      const { room } = yield* post(sql, 'Old text')
 
       const replaceOnce = yield* Effect.cached(
         Effect.gen(function* () {
-          yield* turnOffRoom(sql, roomTarget, 1)
+          yield* turnOffRoom(sql, { ...roomTarget, room }, 1)
 
           yield* turnOnRoom(sql, roomTarget)
 
@@ -287,12 +287,13 @@ test('an incoming request reads broadcasts without gaining authority or resettin
         notify: false,
       })
 
-      yield* post(sql, 'Team decision')
+      const { room } = yield* post(sql, 'Team decision')
 
       yield* savePostOfUser(
         sql,
         {
           ...roomTarget,
+          room,
           post: RoomPostId.make('user'),
           text: 'Human update',
           mentions: [],

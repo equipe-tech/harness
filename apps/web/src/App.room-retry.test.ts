@@ -11,7 +11,7 @@ import { AppMessage } from './app-state.ts'
 import { asking, mountRoom, roomRetryPages, runRoom } from './App.room-questions.fixture.ts'
 import { button } from './button-locator.fixture.ts'
 import { post } from './room-post.fixture.ts'
-import { openPage } from './room-posts.fixture.ts'
+import { openPage, roomId } from './room-posts.fixture.ts'
 
 const api = asking('API', 1)
 const saved: RoomPost = { ...post(1), deliveries: [{ thread: api.id, state: 'Question' }] }
@@ -38,7 +38,7 @@ const disabled = '"Let agents work with other threads" is off, so nobody can pos
 
 const sent: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Sent' }] }
 const sending: RoomPost = { ...saved, deliveries: [{ thread: api.id, state: 'Sending' }] }
-const loaded = { posts: [sent], total: 2, hasOlder: false }
+const loaded = { room: roomId, posts: [sent], total: 2, hasOlder: false }
 const sentRow = Locator.inside(first, Locator.text('Sent to API.'))
 const question = Locator.inside(first, Locator.text(/API has an open question/u))
 
@@ -102,16 +102,41 @@ test.each(heldPosts)(
     ),
 )
 
-test('a definite resend refusal keeps the older row and its error after reconnect', () =>
+const refused = (row: RoomPost) =>
+  Effect.gen(function* () {
+    const failure = new RoomError({ reason: 'CollaborationOff' })
+    const { play } = yield* mountRoom(history, failure, undefined, { ...loaded, posts: [row] })
+
+    yield* play.click(resend)
+
+    play.root.setProps({ ...history, watched: reconnected })
+
+    yield* play.expect(first).toBeAbsent()
+
+    play.root.send(AppMessage.RequestedOlderPosts({ key, before: 2 }))
+
+    return play
+  })
+
+test('a definite resend refusal keeps its error on an unchanged reloaded row', () =>
   runRoom(
     Effect.gen(function* () {
-      const { play } = yield* mountRoom(history, new RoomError({ reason: 'CollaborationOff' }))
+      const play = yield* refused(saved)
 
-      yield* play.click(resend)
-
-      play.root.setProps({ ...history, watched: reconnected })
+      yield* play.expect(resend).toBeDisabled(false)
 
       yield* play.expect(Locator.inside(first, alert)).toHaveText(disabled)
+    }),
+  ))
+
+test('a changed delivery replaces a definite refusal on a reloaded older row', () =>
+  runRoom(
+    Effect.gen(function* () {
+      const play = yield* refused(sent)
+
+      yield* play.expect(sentRow).toExist()
+
+      yield* play.expect(Locator.inside(first, alert)).toBeAbsent()
     }),
   ))
 
@@ -146,7 +171,7 @@ test.each(heldPosts.flatMap((held) => lateReplies.map((reply) => ({ ...held, ...
 
         play.root.setProps({
           ...initial,
-          watched: openPage({ posts: [post(71)], total: 71, hasOlder: true }),
+          watched: openPage({ room: roomId, posts: [post(71)], total: 71, hasOlder: true }),
         })
 
         yield* play.expect(first).toBeAbsent()
