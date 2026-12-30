@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 
 import { chatThread, sideRunOpen } from './app-chat-thread.ts'
 import type { MentionSources } from './app-commands.ts'
-import { listedThread } from './app-queries.ts'
+import { deletionTitle, listedThread } from './app-queries.ts'
 import { chatDrop, chatView, imageControls, openThread } from './app-sheet.ts'
 import type { AppScope, H, ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -18,6 +18,7 @@ import {
   sideChatNotice,
 } from './workspace/components/SideChats.ts'
 import type { SideChatActions } from './workspace/components/SideChats.ts'
+import { shownSidePrompt } from './workspace/deletion-prompts.ts'
 import { hostsSideChats, sideChatsOf } from './workspace/side-chats.ts'
 import type { SideChatEntry } from './workspace/side-chats.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
@@ -132,8 +133,13 @@ const body = (
     entry && shownChat(h, queries, model, entry, parent, sources),
     !entry &&
       (shown === undefined ? sideChatEmpty(h, entries.length) : missing(h, workspace, shown)),
-    sideChatDeletion(h, model.sideChats.deletion, entries, actions),
   )
+}
+
+export const sideChatDeletionDialog = (h: H, workspace: WorkspaceResult, model: AppModel) => {
+  const prompt = shownSidePrompt(model.deletions)
+
+  return sideChatDeletion(h, prompt, deletionTitle(workspace, prompt), actions)
 }
 
 export const sideChatsView = (
@@ -149,13 +155,7 @@ export const sideChatsView = (
 
   const { value } = queries.workspace
 
-  const entries = sideChatsOf(
-    value,
-    model.drafts,
-    model.threadChanges,
-    coordinator.id,
-    model.sideChats.deletion?.id,
-  )
+  const entries = sideChatsOf(value, model.drafts, model.threadChanges, coordinator.id)
 
   const offered = !value.preview && hostsSideChats(coordinator, model.archives[coordinator.id])
 

@@ -53,7 +53,7 @@ import { pullRequestActionUpdates } from './app-pull-request-actions.ts'
 import { pullRequestAgentUpdates } from './app-pull-request-agent.ts'
 import { pullRequestPageUpdates } from './app-pull-request-page.ts'
 import { pullRequestWatchUpdates, watchGeneration } from './app-pull-request-watch.ts'
-import { deletionThread, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
+import { deletionTitle, selectedId, startingThread, titledWorkspace } from './app-queries.ts'
 import { changedDraft, savedDraftUpdates } from './app-saved-drafts.ts'
 import {
   openedSettings,
@@ -64,6 +64,7 @@ import {
 } from './app-settings.ts'
 import { railResizer, shellClass, sidebarScrim, windowWallpaper, workerDock } from './app-shell.ts'
 import { sideChatChangeUpdates } from './app-side-chat-changes.ts'
+import { sideChatDeletionDialog } from './app-side-chat-view.ts'
 import { sideChatUpdates } from './app-side-chats.ts'
 import { sidebarGroupUpdates } from './app-sidebar-groups.ts'
 import { sidebarViewUpdates } from './app-sidebar-views.ts'
@@ -106,6 +107,7 @@ import {
   GetThreadDeletion,
 } from './workspace/components/ThreadDeletion.ts'
 import { UploadImage } from './workspace/components/UploadImage.ts'
+import { shownThreadPrompt } from './workspace/deletion-prompts.ts'
 import { uploadedChipImage, withChipsOfImages } from './workspace/image-chips.ts'
 import { pullRequestLayers } from './workspace/pull-request-commands.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
@@ -340,6 +342,7 @@ export const AppNoDeps = AppDef.make({
   view: (h, model) => {
     const { workspace, thread } = h.queries
     const state = { ...model, selected: selectedId(workspace, model, h.props.selected) ?? null }
+    const deletion = shownThreadPrompt(model.deletions)
     const titled = titledWorkspace(workspace, state)
 
     const sources = { files: h.queries.files, skills: h.queries.skills }
@@ -388,10 +391,11 @@ export const AppNoDeps = AppDef.make({
         threadPreviewCard(h, { workspace, thread }, state),
         content(h, { workspace: titled, thread, ...sources }, state, maximized),
         dock,
-        deletionDialog(h, model.deletion, deletionThread(titled, model.deletion), {
+        deletionDialog(h, deletion, deletionTitle(titled, deletion), {
           closed: AppMessage.ClosedDeletion(),
           confirmed: AppMessage.ConfirmedDelete(),
         }),
+        sideChatDeletionDialog(h, workspace, model),
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
         appProjectDialog(h, model),

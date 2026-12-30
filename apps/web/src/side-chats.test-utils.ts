@@ -127,7 +127,7 @@ type Answers = {
   readonly starts?: ((request: StartSideChat) => Effect.Effect<StartOutcome>) | undefined
   readonly prepares?: Effect.Effect<void> | undefined
   readonly changes?: Effect.Effect<void, WorkspaceError> | undefined
-  readonly deletes?: Effect.Effect<void, WorkspaceError> | undefined
+  readonly deletes?: ((id: ThreadId) => Effect.Effect<void, WorkspaceError>) | undefined
 }
 
 const unavailable = new WorkspaceError({ reason: 'Unavailable' })
@@ -138,7 +138,7 @@ export const sideChatServer = (
     starts = () => Effect.succeed('Reply'),
     prepares,
     changes = Effect.void,
-    deletes = Effect.void,
+    deletes = () => Effect.void,
   }: Answers = {},
 ) =>
   Effect.gen(function* () {
@@ -235,7 +235,7 @@ export const sideChatServer = (
             received.push({ _tag: 'Delete', id })
 
             return Effect.andThen(
-              deletes,
+              deletes(id),
               SubscriptionRef.update(details, (current) =>
                 current.filter((thread) => thread.id !== id),
               ),

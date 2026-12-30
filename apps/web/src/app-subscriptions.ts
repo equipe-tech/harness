@@ -29,6 +29,7 @@ import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
 import { systemDark } from './settings/window-appearance.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionShortcuts } from './workspace/inbox.ts'
 import { lifecycleNotice } from './workspace/lifecycle-outcome.ts'
@@ -105,7 +106,7 @@ const sidebarShortcut = ({ overlaidSidebar }: AppScope['model']) => ({
 })
 
 const stepsThreads = ({ model, props, queries }: AppScope) =>
-  model.deletion === null &&
+  shownPrompt(model.deletions) === null &&
   model.projectSource === null &&
   shownMergePrompt({
     ...model,

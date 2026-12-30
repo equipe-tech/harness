@@ -11,6 +11,7 @@ import { issued, threadDetail } from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
 import { DeleteThread, GetThreadDeletion } from './workspace/components/ThreadDeletion.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { sidebarOrder } from './workspace/sidebar-order.ts'
 import { MarkThreadUnread, PinThread, RenameThread } from './workspace/thread-organization.ts'
@@ -342,6 +343,60 @@ test('expires a pin on a silent watcher but ignores a timeout from before the re
   expect(titles(view)).toEqual(['Release', 'Design'])
 })
 
+test('shows a refused deletion after the review that replaced it', () => {
+  const impact = { revision: 'reviewed', workers: 0, worktree: null }
+
+  const view = story()
+    .send(AppMessage.RequestedDelete({ id }))
+    .resolve(GetThreadDeletion, impact)
+    .send(AppMessage.ConfirmedDelete())
+    .keepPending(DeleteThread)
+    .loaded('recentThread', null)
+    .keepPending('thread')
+    .send(AppMessage.RequestedDelete({ id: next.id }))
+    .resolve(GetThreadDeletion, impact)
+    .fail(DeleteThread, refused)
+
+  expect(shownPrompt(view.model.deletions)).toMatchObject({ id: next.id, error: null })
+
+  view.send(AppMessage.ClosedDeletion())
+
+  expect(shownPrompt(view.model.deletions)).toMatchObject({ id, error: refused.reason })
+
+  view.send(AppMessage.ClosedDeletion())
+
+  expect(view.model.deletions).toEqual([])
+})
+
+const removable = {
+  revision: 'reviewed',
+  workers: 0,
+  worktree: { path: '/work/design', state: 'Removable' as const, losses: [] },
+}
+
+test('reports a kept worktree after the workspace already dropped the thread', () => {
+  const kept = { _tag: 'Kept', path: '/work/design', reason: 'Shared' } as const
+
+  const view = story()
+    .send(AppMessage.RequestedDelete({ id }))
+    .resolve(GetThreadDeletion, removable)
+    .send(AppMessage.ConfirmedDelete())
+    .keepPending(DeleteThread)
+    .loaded('recentThread', null)
+    .keepPending('thread')
+    .loaded('workspace', { threads: [pinned], preview: false })
+    .subscription('reflected-thread-change-1', AppMessage.ReflectedThreadChange({ sequence: 1 }))
+
+  expect(view.model.threadChanges).toEqual([])
+
+  view.send(AppMessage.RequestedDelete({ id })).expectExact(DeleteThread)
+
+  view.resolve(DeleteThread, kept)
+
+  expect(shownPrompt(view.model.deletions)).toMatchObject({ id, sending: false, kept })
+  expect(titles(view)).toEqual(['Release'])
+})
+
 test('never reopens a deleted selection from stale history or resurrects its pending edit on a late reply', () => {
   const view = story()
     .send(AppMessage.PickedThreadAction({ id, action: 'MarkUnread' }))
@@ -354,14 +409,14 @@ test('never reopens a deleted selection from stale history or resurrects its pen
 
   view
     .keepPending(DeleteThread)
+    .loaded('recentThread', null)
+    .keepPending('thread')
     .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: true }))
 
   expect(titles(view)).toEqual(['Release'])
 
   view
     .resolve(DeleteThread, { _tag: 'None' })
-    .loaded('recentThread', null)
-    .keepPending('thread')
     .fail(MarkThreadUnread, refused)
     .send(AppMessage.ExpiredThreadChange({ sequence: 2, sending: false }))
 

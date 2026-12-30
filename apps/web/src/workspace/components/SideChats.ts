@@ -5,13 +5,14 @@ import type { Html } from 'effect/ui/html'
 
 import { badgeClass } from '#components/Badge'
 import { buttonClass } from '#components/Button'
+import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 import { namedHint } from '#components/ControlHint'
-import { dialogFrame } from '#components/DialogFrame'
 import { icon } from '#components/Icon'
 import type { IconName } from '#components/Icon'
 import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
-import type { SideChatDeletion, SideChatEntry, SideChatState } from '../side-chats.ts'
+import type { SideChatPrompt } from '../deletion-prompts.ts'
+import type { SideChatEntry, SideChatState } from '../side-chats.ts'
 import { finishedToggle } from './ActivityRow.ts'
 import { panelTab } from './PullRequestTabs.ts'
 import { inheritorOpenRunText } from './ThreadArchive.ts'
@@ -316,54 +317,22 @@ export const sideChatHeader = <M>(h: Html.H<M>, header: Header, actions: SideCha
 
 export const sideChatDeletion = <M>(
   h: Html.H<M>,
-  deletion: SideChatDeletion | null,
-  entries: ReadonlyArray<SideChatEntry>,
-  actions: SideChatActions<M>,
-) => {
-  const title = entries.find(({ id }) => id === deletion?.id)?.title ?? 'This side chat'
-  const sending = deletion?.sending === true
-
-  return dialogFrame(h, {
+  deletion: SideChatPrompt | null,
+  title: string | undefined,
+  actions: Pick<SideChatActions<M>, 'closedDeletion' | 'confirmedDeletion'>,
+) =>
+  confirmDialog(h, {
     key: 'delete-side-chat',
     open: deletion !== null,
     closed: actions.closedDeletion,
-    role: 'alertdialog',
-    popup: (dialog) =>
-      dialog.popup(h.div.class('dialog')).children(
-        h.div
-          .class('dialog-header')
-          .children(dialog.title(h.h2.class('dialog-title')).children('Delete this side chat?')),
-        h.div
-          .class('dialog-body')
-          .children(
-            dialog
-              .description(h.p.class('dialog-description'))
-              .children(`"${title}" and its messages go away. This can't be undone.`),
-          ),
-        h.div.class('dialog-footer').children(
-          h.div
-            .class('dialog-status')
-            .children(
-              deletion?.error &&
-                h.p
-                  .attr('role', 'alert')
-                  .children(
-                    refusals[deletion.error] ?? 'Could not delete this side chat. Try again.',
-                  ),
-            ),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .disabled(sending)
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({ variant: 'destructive' }))
-              .attrs({ type: 'button', 'aria-busy': `${sending}` })
-              .disabled(sending)
-              .on('click', actions.confirmedDeletion)
-              .children('Delete side chat'),
-          ),
-        ),
-      ),
+    title: 'Delete this side chat?',
+    description: `${title === undefined ? 'This side chat' : `“${title}”`} will be deleted for good.`,
+    error:
+      deletion?.error &&
+      (refusals[deletion.error] ?? 'Could not delete this side chat. Try again.'),
+    action: confirmButton(h, {
+      label: 'Delete side chat',
+      confirmed: actions.confirmedDeletion,
+      destructive: true,
+    }),
   })
-}

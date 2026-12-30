@@ -5,7 +5,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
-import { dialogFrame } from '#components/DialogFrame'
+import { confirmButton, confirmDialog } from '#components/ConfirmDialog'
 import { fieldKeys } from '#components/Input'
 
 import { RemoveProject, RenameProject } from '../../projects/project-commands.ts'
@@ -146,59 +146,21 @@ const removalDialog = (
   project: ProjectSummary,
   editable: boolean,
 ) =>
-  dialogFrame(h, {
+  confirmDialog(h, {
     key: 'project-removal',
-    role: 'alertdialog',
     open: removal !== null,
     closed: removal?.removing === true ? undefined : ProjectDetailMessage.ClosedRemoval(),
-    popup: (dialog) =>
-      dialog.popup(h.div.class('dialog')).children(
-        h.div
-          .class('dialog-header')
-          .children(
-            dialog.title(h.h2.class('dialog-title')).children(`Remove ${project.name}?`),
-            dialog
-              .description(h.p.class('dialog-description'))
-              .children(
-                'Its threads leave the sidebar. The folder stays on disk, and adding it again brings the threads back.',
-              ),
-          ),
-        h.div
-          .class('dialog-body')
-          .children(
-            h.dl
-              .class('dialog-facts')
-              .children(
-                h.div
-                  .class('dialog-fact')
-                  .children(
-                    h.dt('Folder'),
-                    h.dd.class('dialog-mono truncate').children(project.shown),
-                  ),
-              ),
-          ),
-        h.div.class('dialog-footer').children(
-          h.div
-            .class('dialog-status')
-            .children(
-              removal !== null &&
-                removal.error !== null &&
-                h.p.attr('role', 'alert').children(removalFailureText(removal.error)),
-            ),
-          h.div.class('dialog-actions').children(
-            dialog
-              .initialFocus(dialog.close(h.button.class(buttonClass({ variant: 'ghost' }))))
-              .disabled(removal?.removing === true)
-              .children('Cancel'),
-            h.button
-              .class(buttonClass({ variant: 'destructive' }))
-              .attrs({ type: 'button', 'aria-busy': `${removal?.removing === true}` })
-              .disabled(!editable || removal?.removing === true)
-              .on('click', ProjectDetailMessage.ConfirmedRemoval())
-              .children('Remove project'),
-          ),
-        ),
-      ),
+    title: `Remove ${project.name}?`,
+    description: `Its threads leave the sidebar until you add ${project.shown} again. Files stay on disk.`,
+    error: removal?.error && removalFailureText(removal.error),
+    cancel: { disabled: removal?.removing === true },
+    action: confirmButton(h, {
+      label: 'Remove project',
+      confirmed: ProjectDetailMessage.ConfirmedRemoval(),
+      destructive: true,
+      disabled: !editable,
+      busy: removal?.removing === true,
+    }),
   })
 
 export const ProjectDetailNoDeps = Html.component({

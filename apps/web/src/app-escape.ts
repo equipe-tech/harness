@@ -9,6 +9,7 @@ import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { failedItems } from './workspace/bulk-threads.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
+import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { coversThread } from './workspace/inbox.ts'
 import {
   lifecyclePanelBatch,
@@ -53,8 +54,7 @@ const openLayers = (model: AppModel) => [
   model.threadOptions,
   model.threadMenu !== null,
   model.modelMenu !== null,
-  model.deletion !== null,
-  model.sideChats.deletion !== null,
+  shownPrompt(model.deletions) !== null,
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),

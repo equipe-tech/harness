@@ -145,11 +145,11 @@ const footer = (h: H, dialog: DialogParts, editor: DescribedGroup, model: AppMod
     ),
     h.div.class('dialog-actions').children(
       dialog
-        .close(h.button.class(buttonClass({ variant: 'ghost', size: 'xs' })))
+        .close(h.button.class(buttonClass({ variant: 'ghost' })))
         .disabled(pending)
         .children('Cancel'),
       h.button
-        .class(buttonClass({ size: 'xs' }))
+        .class(buttonClass({}))
         .attrs({ type: 'button', 'aria-busy': `${pending}` })
         .disabled(pending || !validGroupName(editor.name.trim()))
         .on('click', AppMessage.SubmittedGroup())
