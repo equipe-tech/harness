@@ -4,11 +4,11 @@ import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadBoard } from '@harness/contracts/thread-board'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { run } from './app-play.test-utils.ts'
 import { threadDetail } from './app-scene.test-utils.ts'
@@ -89,6 +89,7 @@ const mount = (enabled: boolean) =>
   Effect.gen(function* () {
     const answers: Array<unknown> = []
     const watched: Array<ThreadId> = []
+    const refused = yield* Deferred.make<never, WorkspaceError>()
 
     const client = workspaceHttp(requests).pipe(
       Layer.provide(
@@ -100,7 +101,7 @@ const mount = (enabled: boolean) =>
           SubmitThreadInput: ({ answer }) => {
             answers.push(answer)
 
-            return Effect.fail(new WorkspaceError({ reason: 'Unavailable' }))
+            return Deferred.await(refused)
           },
         }),
       ),
@@ -136,7 +137,11 @@ const mount = (enabled: boolean) =>
 
     yield* play.expect(button('Overview')).toExist()
 
-    return { play, answers, watched }
+    const refuse = Deferred.fail(refused, new WorkspaceError({ reason: 'Unavailable' })).pipe(
+      Effect.andThen(TestHost.settle),
+    )
+
+    return { play, answers, watched, refuse }
   })
 
 const work = HtmlLocator.role('region', { name: 'Board' })
@@ -161,6 +166,36 @@ test('answers the question of the thread from the board through the question car
 
       expect(answers).toEqual([
         { toolCallId: 'ask', reply: { _tag: 'Answered', answers: [{ choices: ['Per line'] }] } },
+      ])
+    }),
+  ))
+
+test('a choice made on the board while an answer is on its way applies if that answer is refused', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, answers, refuse } = yield* mount(true)
+
+      yield* play.click(button('Board'))
+
+      yield* play.click(onBoard('Per line'))
+
+      yield* play.click(button('Submit'))
+
+      yield* play.click(onBoard('After tax'))
+
+      yield* play.expect(onBoard('Per line')).toHaveAttribute('aria-checked', 'true')
+
+      yield* refuse
+
+      yield* play.expect(onBoard('After tax')).toHaveAttribute('aria-checked', 'true')
+
+      yield* play.expect(HtmlLocator.role('alert')).toExist()
+
+      yield* play.click(button('Submit'))
+
+      expect(answers).toMatchObject([
+        { reply: { answers: [{ choices: ['Per line'] }] } },
+        { reply: { answers: [{ choices: ['After tax'] }] } },
       ])
     }),
   ))

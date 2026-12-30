@@ -34,6 +34,7 @@ const Failure = Schema.Struct({ request: DecisionUpdate, reason: WorkspaceError.
 
 const ThreadDecisionsProps = Schema.Struct({
   scope: Schema.NullOr(DecisionScope),
+  live: Schema.Boolean,
   room: Schema.NullOr(Schema.Natural),
 })
 
@@ -49,6 +50,7 @@ const ThreadDecisionsModel = Schema.Struct({
 
 export const ThreadDecisionsMessage = UiSchema.TaggedEnum({
   ChangedScope: {},
+  LostConnection: {},
   ReceivedDecisions: { view: Snapshot },
   RequestedChange: { request: DecisionUpdate },
   SavedDecision: { serial: Schema.Natural, view: ProjectDecisions },
@@ -101,7 +103,7 @@ const fresh = {
 }
 
 const watchDecisions = (
-  scope: typeof ThreadDecisionsProps.Type.scope,
+  { scope, live }: typeof ThreadDecisionsProps.Type,
   { view, refresh }: typeof ThreadDecisionsModel.Type,
 ) => {
   const reset = ThreadDecisionsMessage.ChangedScope()
@@ -110,12 +112,15 @@ const watchDecisions = (
     return view !== null && Subscription.make('closed-decisions', Stream.make(reset))
   }
 
-  return Subscription.make('project-decisions', [scope.project, scope.thread, refresh], () =>
-    Stream.unwrap(Effect.map(DecisionWatch, (watch) => watch(scope))).pipe(
-      Stream.map((snapshot) => ThreadDecisionsMessage.ReceivedDecisions({ view: snapshot })),
-      Stream.catch(() => Stream.make(ThreadDecisionsMessage.ReceivedDecisions({ view: null }))),
-      Stream.prepend(view && !belongsTo(scope, view) ? [reset] : []),
-    ),
+  return (
+    live &&
+    Subscription.make('project-decisions', [scope.project, scope.thread, refresh], () =>
+      Stream.unwrap(Effect.map(DecisionWatch, (watch) => watch(scope))).pipe(
+        Stream.map((snapshot) => ThreadDecisionsMessage.ReceivedDecisions({ view: snapshot })),
+        Stream.catch(() => Stream.make(ThreadDecisionsMessage.ReceivedDecisions({ view: null }))),
+        Stream.prepend(view && !belongsTo(scope, view) ? [reset] : []),
+      ),
+    )
   )
 }
 
@@ -136,8 +141,11 @@ export const ThreadDecisions = Html.component({
   },
 }).make({
   init: () => ({ ...fresh, serial: 0, refresh: 0 }),
-  subscriptions: ({ props, model }) => [watchDecisions(props.scope, model)],
+  subscriptions: ({ props, model }) => [watchDecisions(props, model)],
+  onPropsChange: ({ live }, previous) =>
+    previous.live && !live ? ThreadDecisionsMessage.LostConnection() : undefined,
   update: {
+    LostConnection: ($) => (current($.props, $.model) ? $.evolve({ refreshing: true }) : $.model),
     ChangedScope: ($) => (current($.props, $.model) ? $.model : $.evolve(fresh)),
     ReceivedDecisions: ($, { view }) => {
       if (view && !belongsTo($.props.scope, view)) {
@@ -193,6 +201,10 @@ export const ThreadDecisions = Html.component({
         return $.evolve({ pending: null })
       }
 
+      if (request.change._tag === 'Dismiss' && previous.proposal?.id !== request.change.id) {
+        return $.evolve({ pending: null })
+      }
+
       return $.evolve({
         pending: null,
         view: visible(view),
@@ -206,13 +218,13 @@ export const ThreadDecisions = Html.component({
         return $.model
       }
 
-      const refreshing = reason === 'Busy'
+      const conflicted = reason === 'Busy'
 
       return $.evolve({
         pending: null,
         failure: { request, reason },
-        refreshing,
-        refresh: (attempt) => (refreshing ? attempt + 1 : attempt),
+        refreshing: (waiting) => waiting || conflicted,
+        refresh: (attempt) => (conflicted ? attempt + 1 : attempt),
       })
     },
     RequestedReference: ($, { number }) => {

@@ -137,7 +137,12 @@ export const editState = (item: DecisionItem, edit: DecisionEdit, session: Decis
   const busy = session.pending !== null || session.refreshing
   const stale = edit.version !== session.view?.version
 
-  return { busy, stale, disabled: stale || busy || !changeFor(item, edit, false) }
+  return {
+    busy,
+    saving: session.pending !== null,
+    stale,
+    disabled: stale || busy || !changeFor(item, edit, false),
+  }
 }
 
 type Key = {
@@ -193,7 +198,7 @@ export const decisionEditor = (
               ? 'Permanently delete this decision from the project?'
               : 'Retire this decision for the whole project?',
           )
-        : decisionFields(h, edit, state.busy),
+        : decisionFields(h, edit, state.saving),
       state.stale && staleEdit(h),
       h.div
         .class('decision-actions')

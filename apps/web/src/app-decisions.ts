@@ -18,6 +18,7 @@ import { coversThread } from './workspace/inbox.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isArchived, isWorker } from './workspace/thread-summary.ts'
+import { isReconnecting } from './workspace/workspace-connection.ts'
 
 const referenceRoom = (thread: ThreadDetail, draft: ThreadDraft) => {
   if (
@@ -34,13 +35,10 @@ const referenceRoom = (thread: ThreadDetail, draft: ThreadDraft) => {
   return Math.max(0, threadInputLength - text.length - (text ? 2 : 0))
 }
 
-const liveThread = (workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
+const shownThread = (workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
   if (
     !AsyncResult.isSuccess(workspace) ||
-    workspace.value.reconnecting ||
     workspace.value.preview ||
-    workspace.waiting ||
-    thread.waiting ||
     state.composing ||
     coversThread(state)
   ) {
@@ -49,6 +47,9 @@ const liveThread = (workspace: WorkspaceResult, thread: ThreadResult, state: App
 
   return openThread(thread, state.selected)
 }
+
+const connected = (workspace: WorkspaceResult, thread: ThreadResult) =>
+  !isReconnecting(workspace) && !workspace.waiting && !thread.waiting
 
 const eligible = (data: ThreadDetail, workspace: WorkspaceResult, state: AppModel) => {
   const listed = listedThread(workspace, data.id)
@@ -63,15 +64,18 @@ const eligible = (data: ThreadDetail, workspace: WorkspaceResult, state: AppMode
 }
 
 const decisionProps = (workspace: WorkspaceResult, thread: ThreadResult, state: AppModel) => {
-  const data = liveThread(workspace, thread, state)
+  const data = shownThread(workspace, thread, state)
 
   if (!data || data.starting || data.incomplete || !eligible(data, workspace, state)) {
-    return { scope: null, room: null }
+    return { scope: null, live: false, room: null }
   }
+
+  const live = connected(workspace, thread)
 
   return {
     scope: { thread: data.id, project: data.project },
-    room: referenceRoom(data, state.drafts[data.id] ?? blankDraft),
+    live,
+    room: live ? referenceRoom(data, state.drafts[data.id] ?? blankDraft) : null,
   }
 }
 

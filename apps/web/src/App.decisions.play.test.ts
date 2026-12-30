@@ -10,11 +10,12 @@ import type {
 } from '@harness/contracts/project-decisions'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Layer, Queue, Stream } from 'effect'
+import { Deferred, Effect, Layer, Queue, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
+import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator } from 'effect/ui/testing'
+import { Locator, TestHost } from 'effect/ui/testing'
 
 import { run, settled } from './app-play.test-utils.ts'
 import { edited, threadDetail } from './app-scene.test-utils.ts'
@@ -105,7 +106,9 @@ const requests = workspaceRequests(
   'UpdateProjectDecisions',
 )
 
-const mount = Effect.gen(function* () {
+const listed = { preview: false, threads: [detail, other] }
+
+const mountWith = Effect.fnUntraced(function* (workspace = live(listed)) {
   const frames = yield* Queue.unbounded<ProjectDecisions>()
   const replies = yield* Queue.unbounded<ProjectDecisions | WorkspaceError | 'Broken'>()
   const watches: Array<DecisionScope> = []
@@ -134,7 +137,7 @@ const mount = Effect.gen(function* () {
   )
 
   const protocol = workspaceProtocol(
-    live({ preview: false, threads: [detail, other] }),
+    workspace,
     (id) => live(id === thread ? detail : other),
     undefined,
     undefined,
@@ -173,6 +176,8 @@ const mount = Effect.gen(function* () {
     reply: (response: ProjectDecisions | WorkspaceError | 'Broken') => settled(replies, response),
   }
 })
+
+const mount = mountWith()
 
 const timeline = HtmlLocator.role('region', { name: 'Conversation timeline' })
 const direction = HtmlLocator.role('region', { name: 'Project decisions' })
@@ -483,5 +488,77 @@ test('a broken save response leaves the suggestion open with an error instead of
       yield* play.expect(card).toHaveText(/Could not save this change/u)
 
       yield* play.expect(timeline).toExist()
+    }),
+  ))
+
+test('a late dismissal receipt keeps a newer suggestion of the same version on screen', () =>
+  run(
+    Effect.gen(function* () {
+      const { play, push, reply, updates } = yield* mount
+
+      yield* push(snapshot)
+
+      yield* play.click(button('Dismiss'))
+
+      yield* push({ ...snapshot, proposal: { ...proposal, id: 'newer', choice: 'Use litres' } })
+
+      yield* reply({ ...snapshot, proposal: null })
+
+      yield* play.expect(card).toHaveText(/Use litres/u)
+
+      yield* play.expect(approve).toBeEnabled()
+
+      expect(updates.map(({ change }) => change)).toEqual([{ _tag: 'Dismiss', id: 'proposal' }])
+    }),
+  ))
+
+test('keeps the text of an edit through a lost connection and saves only after the decisions return', () =>
+  run(
+    Effect.gen(function* () {
+      const dropped = yield* Deferred.make<never, WorkspaceError>()
+      const restored = yield* Deferred.make<void>()
+      let connections = 0
+
+      const { play, push, updates } = yield* mountWith(
+        Stream.suspend(() => {
+          connections++
+
+          return connections === 1
+            ? Stream.concat(Stream.succeed(listed), Stream.fromEffect(Deferred.await(dropped)))
+            : Stream.concat(Stream.drain(Stream.fromEffect(Deferred.await(restored))), live(listed))
+        }),
+      )
+
+      yield* push(snapshot)
+
+      yield* play.click(button('Edit'))
+
+      yield* play.type(choice, 'Use millimetres')
+
+      yield* Deferred.fail(dropped, new WorkspaceError({ reason: 'Unavailable' }))
+
+      yield* TestHost.settle
+
+      yield* play.expect(choice).toHaveValue('Use millimetres')
+
+      yield* play.expect(approve).toBeDisabled()
+
+      yield* TestClock.adjust('10 seconds')
+
+      yield* Deferred.succeed(restored, undefined)
+
+      yield* TestHost.settle
+
+      yield* play.expect(approve).toBeDisabled()
+
+      yield* push(snapshot)
+
+      yield* play.expect(choice).toHaveValue('Use millimetres')
+
+      yield* play.click(approve)
+
+      expect(updates).toMatchObject([
+        { change: { _tag: 'Accept', text: { choice: 'Use millimetres' } } },
+      ])
     }),
   ))

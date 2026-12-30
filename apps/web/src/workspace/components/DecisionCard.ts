@@ -77,7 +77,7 @@ const cardParts = (
     body: body
       .class('decision-editor')
       .on('keydown', editKeys(state, edit.version), { preventDefault: true })
-      .children(decisionFields(h, edit, state.busy)),
+      .children(decisionFields(h, edit, state.saving)),
     feedback: state.stale ? staleEdit(h) : decisionFeedback(h, proposal, session, edit),
     actions: editActions(h, proposal, edit, state),
   }
