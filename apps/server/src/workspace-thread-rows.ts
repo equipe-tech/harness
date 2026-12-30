@@ -59,6 +59,39 @@ const ActiveEventRow = Schema.Struct({
 
 export type ActiveEventRow = typeof ActiveEventRow.Type
 
+export const latestRunRows = (
+  sql: SqlClient.SqlClient,
+  id: Statement.Fragment,
+  lifecycleTable: Statement.Fragment = sql`thread_events INDEXED BY thread_events_lifecycle`,
+  recordedAt: Statement.Fragment = sql`recorded_at`,
+  waitIndex = true,
+) => {
+  const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
+  const lifecycle = lifecycleEvent(sql)
+
+  const latest = sql`
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}
+    ORDER BY sequence DESC LIMIT 1
+  `
+
+  const previousEnd = sql`
+    SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND sequence < (${latest})
+      AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
+    ORDER BY sequence DESC LIMIT 1
+  `
+
+  const after = sql`COALESCE((${previousEnd}), 0)`
+
+  return sql`
+    SELECT sequence, ${recordedAt} AS recordedAt, payload AS data FROM ${lifecycleTable}
+    WHERE thread_id = ${id} AND sequence > ${after} AND ${lifecycle}
+    UNION ALL
+    SELECT sequence, ${recordedAt} AS recordedAt, payload AS data FROM thread_events
+    WHERE thread_id = ${id} AND sequence IN (${workspaceWaitSequences(sql, id, after, waitIndex)})
+    ORDER BY sequence
+  `
+}
+
 const threadQueries = (
   sql: SqlClient.SqlClient,
   tables: Effect.Success<ReturnType<typeof savedTables>>,
@@ -85,46 +118,19 @@ const threadQueries = (
     ${columns.position} AS position, ${columns.waits} AS waits
   `
 
-  const tag = sql`CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') END`
-  const lifecycle = lifecycleEvent(sql)
-
   const lifecycleTable = tables.lifecycleIndex
     ? sql`thread_events INDEXED BY thread_events_lifecycle`
     : sql`thread_events`
-
-  const runLifecycle = (id: Statement.Fragment) => {
-    const latest = sql`
-      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND ${lifecycle}
-      ORDER BY sequence DESC LIMIT 1
-    `
-
-    const previousEnd = sql`
-      SELECT sequence FROM ${lifecycleTable} WHERE thread_id = ${id} AND sequence < (${latest})
-        AND ${lifecycle} AND ${tag} IN ('RunEnded', 'RunCancelled')
-      ORDER BY sequence DESC LIMIT 1
-    `
-
-    const after = sql`COALESCE((${previousEnd}), 0)`
-
-    return tables.events
-      ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', eventTime, 'data', payload))
-          FROM (
-            SELECT sequence, ${recordedAt} AS eventTime, payload FROM ${lifecycleTable}
-            WHERE thread_id = ${id} AND sequence > ${after} AND ${lifecycle}
-            UNION ALL
-            SELECT sequence, ${recordedAt} AS eventTime, payload FROM thread_events
-            WHERE thread_id = ${id} AND sequence IN (${workspaceWaitSequences(sql, id, after, tables.waitIndex)})
-            ORDER BY sequence
-          ))`
-      : sql`'[]'`
-  }
 
   const lastTime = tables.events
     ? sql`(SELECT CASE WHEN typeof(${recordedAt}) = 'integer' AND ${recordedAt} BETWEEN 0 AND ${Number.MAX_SAFE_INTEGER}
       THEN ${recordedAt} END FROM thread_events WHERE thread_id = t.id ORDER BY sequence DESC LIMIT 1)`
     : sql`NULL`
 
-  const runEvents = runLifecycle(sql`t.id`)
+  const runEvents = tables.events
+    ? sql`(SELECT json_group_array(json_object('sequence', sequence, 'recordedAt', recordedAt, 'data', data))
+        FROM (${latestRunRows(sql, sql`t.id`, lifecycleTable, recordedAt, tables.waitIndex)}))`
+    : sql`'[]'`
 
   const activity = sql`${lastTime} AS lastActivityAt, ${lastSequence} AS lifecycleSequence,
     ${runEvents} AS runEvents`

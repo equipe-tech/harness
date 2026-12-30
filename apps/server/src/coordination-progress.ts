@@ -13,20 +13,10 @@ import { Effect, Schema, Struct } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { toEvent } from './workspace-snapshot.ts'
-import { EventRow } from './workspace-thread-rows.ts'
+import { EventRow, latestRunRows } from './workspace-thread-rows.ts'
 import { ThreadRow } from './workspace-thread-summary.ts'
 
 export const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
-
-const lifecycle = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target: ThreadId) {
-  const rows = yield* sql`
-    SELECT sequence, recorded_at AS recordedAt, payload AS data
-    FROM thread_events WHERE thread_id = ${target} AND ${lifecycleEvent(sql)}
-    ORDER BY sequence
-  `
-
-  return (yield* decodeEvents(rows)).map(toEvent)
-})
 
 const receiptEvents = (sql: SqlClient.SqlClient, target: ThreadId) => sql`
   UNION ALL
@@ -47,11 +37,7 @@ const receiptEvents = (sql: SqlClient.SqlClient, target: ThreadId) => sql`
     AND (json_type(payload, '$.origin') = 'object' OR json_type(payload, '$.background') = 'array')
 `
 
-const progressEvents = Effect.fnUntraced(function* (
-  sql: SqlClient.SqlClient,
-  target: ThreadId,
-  receipts: boolean,
-) {
+const progressEvents = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, target: ThreadId) {
   const tag = sql`json_extract(payload, '$._tag')`
   const waits = workspaceWaitSequences(sql, sql`${target}`, sql`0`, true)
 
@@ -62,7 +48,7 @@ const progressEvents = Effect.fnUntraced(function* (
     SELECT sequence, recorded_at AS recordedAt, payload AS data
     FROM thread_events INDEXED BY thread_events_delivery_settled_case
     WHERE thread_id = ${target} AND ${deliverySettlement(sql)} AND ${tag} = 'InputWithdrawn'
-    ${receipts ? receiptEvents(sql, target) : sql``}
+    ${receiptEvents(sql, target)}
     UNION ALL
     SELECT sequence, recorded_at AS recordedAt, payload AS data
     FROM thread_events WHERE thread_id = ${target} AND sequence IN (${waits})
@@ -79,25 +65,17 @@ export const readProgress = Effect.fnUntraced(function* (
   sent?: ReadonlyMap<InputId, { readonly closed?: RequestOutcome }>,
 ) {
   const names = yield* readHeldWaits(sql, id)
-
-  if (!sent) {
-    const events = yield* lifecycle(sql, id)
-    const live = projectThreadStatus(events, readSequence, false, names)
-
-    if (live.runId === undefined || live.status === 'Waiting') {
-      return { events, live, waits: [] }
-    }
-  }
-
   const before = yield* active
   const open = Array.from(sent?.values() ?? []).some(({ closed }) => !closed)
 
-  const { waits, events } = yield* sql.withTransaction(
-    Effect.all({
-      waits: open ? savedWaits(sql).read(id) : Effect.succeed([]),
-      events: progressEvents(sql, id, open),
-    }),
-  )
+  const { waits, events } = open
+    ? yield* sql.withTransaction(
+        Effect.all({ waits: savedWaits(sql).read(id), events: progressEvents(sql, id) }),
+      )
+    : {
+        waits: [],
+        events: (yield* decodeEvents(yield* latestRunRows(sql, sql`${id}`))).map(toEvent),
+      }
 
   return {
     events,

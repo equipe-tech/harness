@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
-import { InputId, RunId, ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import {
   makeThreadAuthority,
   ThreadCatalog,
@@ -13,7 +13,70 @@ import { SqlClient } from 'effect/sql'
 
 import { seedRoom } from '../../../packages/thread-runtime/src/room-logs.fixture.ts'
 import { memberStatuses } from './coordination-progress.ts'
+import { deliveryRoom } from './room-delivery.fixture.ts'
 import { appendEvents, run, startedInput, threadProject } from './scenario.test-utils.ts'
+
+test('member status follows the latest run without decoding earlier runs', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, source, target, store } = yield* deliveryRoom
+      const authority = yield* makeThreadAuthority
+
+      const sql = Context.get(
+        yield* Layer.build(threadDatabaseReader(database)),
+        SqlClient.SqlClient,
+      )
+
+      const members = memberStatuses(sql, authority, source)
+      const status = members([target]).pipe(Effect.map(([member]) => member?.status))
+
+      expect(yield* status).toBe('Idle')
+
+      const runId = RunId.make('first')
+
+      yield* store.appendBatch(target, startedInput(InputId.make('start'), runId))
+
+      expect(yield* authority.withOwnership(target, (owner) => owner.trackRun(status))).toBe(
+        'Running',
+      )
+
+      yield* store.appendBatch(target, [
+        {
+          _tag: 'QuestionAsked',
+          runId,
+          toolCallId: ToolCallId.make('ask'),
+          questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
+        },
+      ])
+
+      expect(yield* status).toBe('Waiting')
+
+      yield* store.append(target, { _tag: 'RunCancelled', runId })
+
+      expect(yield* status).toBe('Idle')
+
+      const second = RunId.make('second')
+
+      yield* store.appendBatch(target, [
+        ...startedInput(InputId.make('next'), second),
+        {
+          _tag: 'RunEnded',
+          runId: second,
+          failure: { reason: 'OutputLimitReached', message: 'Incomplete.' },
+        },
+      ])
+
+      using db = new Database(database)
+
+      db.run(
+        `UPDATE thread_events SET payload = '{"_tag":"QuestionAsked"}'
+        WHERE thread_id = ? AND sequence = 3`,
+        [target],
+      )
+
+      expect(yield* status).toBe('Failed')
+    }),
+  ))
 
 test('room members include the running caller and distinguish read results from lifecycle', () =>
   run(
