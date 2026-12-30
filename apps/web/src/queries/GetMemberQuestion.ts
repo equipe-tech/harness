@@ -22,7 +22,10 @@ export class GetMemberQuestion extends Query.Service<GetMemberQuestion>()(
         ({ thread, sequence }) =>
           requireServerSupport(client.GetThreadSession({ id: thread })).pipe(
             Effect.flatMap((session) =>
-              session.id === thread && session.sequence >= sequence && session.pendingQuestion
+              session.id === thread &&
+              session.alert?.kind === 'Waiting' &&
+              session.alert.sequence === sequence &&
+              session.pendingQuestion
                 ? Effect.succeed(session.pendingQuestion)
                 : Effect.fail(new WorkspaceError({ reason: 'NotFound' })),
             ),

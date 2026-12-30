@@ -138,6 +138,7 @@ const ThreadSessionState = ThreadDetail.mapFields(
     'imageInput',
     'sequence',
     'runId',
+    'alert',
     'pendingQuestion',
   ]),
 )

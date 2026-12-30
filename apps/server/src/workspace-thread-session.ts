@@ -37,7 +37,7 @@ export const threadSessionReader = (
 
     const row = result.row.value
     const events = yield* decodeLifecycle(row.runEvents).pipe(Effect.mapError(unavailable))
-    const { runId, pendingQuestion } = projectThreadStatus(events.map(toEvent), 0, false)
+    const { runId, pendingQuestion, alert } = projectThreadStatus(events.map(toEvent), 0, false)
 
     return {
       id,
@@ -47,6 +47,6 @@ export const threadSessionReader = (
       ...(row.coordinator !== null && { coordinator: row.coordinator }),
       ...rowSideChat(row),
       ...(runId !== undefined && { runId }),
-      ...(pendingQuestion !== undefined && { pendingQuestion }),
+      ...(pendingQuestion !== undefined && { pendingQuestion, alert }),
     } satisfies ThreadSessionState
   })

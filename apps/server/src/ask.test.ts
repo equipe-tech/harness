@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { BunServices } from '@effect/platform-bun'
 import type { ModelRequest } from '@harness/agent-loop/model-provider'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import { replyText } from '@harness/contracts/question'
 import type { Question, QuestionReply } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
@@ -329,7 +329,15 @@ test('rejects an answer for a question that is no longer pending', async () => {
 
 test('the session cursor includes the last tool result and clears an answered question', () =>
   Effect.gen(function* () {
-    const { id, database } = yield* seed(waiting)
+    const { id, database } = yield* seed([
+      ...waiting,
+      {
+        _tag: 'ThreadNoticeQueued',
+        notice: NoticeId.make('notice'),
+        source: ThreadId.make('peer'),
+        text: 'The file is ready.',
+      },
+    ])
 
     const reader = yield* WorkspaceReader.pipe(
       Effect.provide(localWorkspace(database, yield* makeThreadAuthority)),
@@ -338,7 +346,8 @@ test('the session cursor includes the last tool result and clears an answered qu
     const session = reader.GetThreadSession({ id })
 
     expect(yield* session).toMatchObject({
-      sequence: 6,
+      sequence: 7,
+      alert: { kind: 'Waiting', sequence: 6 },
       runId: 'color-run',
       pendingQuestion: { runId: 'color-run', questions, toolCallId: 'ask-color' },
     })
@@ -349,6 +358,7 @@ test('the session cursor includes the last tool result and clears an answered qu
 
     const resumed = yield* session
 
-    expect(resumed).toMatchObject({ sequence: 8, runId: 'color-run' })
+    expect(resumed).toMatchObject({ sequence: 9, runId: 'color-run' })
     expect(resumed.pendingQuestion).toBeUndefined()
+    expect(resumed.alert).toBeUndefined()
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
