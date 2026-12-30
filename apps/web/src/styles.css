@@ -1100,24 +1100,34 @@ textarea:focus-visible {
   position: relative;
 }
 .project:has(> .thread-group-entry) > ul > li:not(:last-child)::before,
-.project:has(> .thread-group-entry) > ul > .thread-entry::after {
+.project:has(> .thread-group-entry) > ul > li.thread-entry::before {
   position: absolute;
   inset-block: 0;
   inset-inline-start: calc(var(--control-icon) / -2);
-  border-inline-start: 1px solid var(--ink-text-faint);
+  width: 1px;
+  background: var(--ink-text-faint);
   opacity: 0.4;
   content: '';
   pointer-events: none;
 }
-.project:has(> .thread-group-entry) > ul > .thread-entry:not(:last-child)::before {
-  inset-block-start: calc(var(--space-4) - var(--rounded-sm));
-}
-.project:has(> .thread-group-entry) > ul > .thread-entry::after {
-  inset-block-end: auto;
+.project:has(> .thread-group-entry) > ul > li.thread-entry::before {
+  --tree-bend: calc(var(--space-4) - var(--rounded-sm));
+  --tree-trunk: 100%;
   width: var(--space-3);
-  height: var(--space-4);
-  border-block-end: 1px solid var(--ink-text-faint);
-  border-end-start-radius: var(--rounded-sm);
+  mask:
+    linear-gradient(white 0 0) 0 0 / 1px var(--tree-trunk) no-repeat,
+    radial-gradient(
+        circle at 100% 0,
+        transparent calc(var(--rounded-sm) - 1.25px),
+        white calc(var(--rounded-sm) - 0.75px) calc(var(--rounded-sm) - 0.25px),
+        transparent calc(var(--rounded-sm) + 0.25px)
+      )
+      0 var(--tree-bend) / var(--rounded-sm) var(--rounded-sm) no-repeat,
+    linear-gradient(white 0 0) var(--rounded-sm) calc(var(--space-4) - 1px) /
+      calc(var(--space-3) - var(--rounded-sm)) 1px no-repeat;
+}
+.project:has(> .thread-group-entry) > ul > li.thread-entry:last-child::before {
+  --tree-trunk: var(--tree-bend);
 }
 .activity-heading > .thread-status,
 .worker-overview .worker-row > .thread-status {
