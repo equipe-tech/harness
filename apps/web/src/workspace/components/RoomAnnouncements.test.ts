@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 
+import { RoomId } from '@harness/contracts/room'
 import type { RoomPost } from '@harness/contracts/room'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
 import { Effect } from 'effect'
@@ -115,6 +116,41 @@ test('a later post from the same member changes the live region even when the wo
       expect(spoken._tag === 'Element' && spoken.children[0]).not.toBe(content)
     }),
   ))
+
+test.each([false, true])(
+  'replacement cancels the previous room batch and starts silently (pending: %s)',
+  (pending) =>
+    runRoom(
+      Effect.gen(function* () {
+        const { play } = yield* mountRoom(update(page(agent(pending ? 2 : 3))))
+        const room = RoomId.make('replacement')
+
+        if (pending) {
+          play.root.setProps(update(page(agent(3))))
+
+          yield* TestHost.settle
+        }
+
+        const next = openPage({ room, posts: [agent(4), agent(5)], total: 5, hasOlder: true })
+
+        play.root.setProps(update(next))
+
+        yield* TestHost.settle
+
+        yield* nextBatch
+
+        yield* play.expect(status).toHaveText('')
+
+        play.root.setProps(update({ ...next, posts: [...next.posts, agent(6)], total: 6 }))
+
+        yield* TestHost.settle
+
+        yield* nextBatch
+
+        yield* play.expect(status).toHaveText('New post from API')
+      }),
+    ),
+)
 
 test('turning off elsewhere cancels speech for pending posts and does not repeat on reconnect', () =>
   runRoom(

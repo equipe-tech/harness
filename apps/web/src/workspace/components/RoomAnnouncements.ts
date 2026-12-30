@@ -1,5 +1,5 @@
 import { ThreadId } from '@harness/contracts/ids'
-import { RoomPost } from '@harness/contracts/room'
+import { RoomId, RoomPost } from '@harness/contracts/room'
 import { Effect, Function, Schema, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Subscription, UiSchema } from 'effect/ui'
@@ -19,6 +19,7 @@ const Members = Schema.Array(
 )
 
 const Props = Schema.Struct({
+  room: Schema.NullOr(RoomId),
   members: Members,
   form: Schema.NullOr(RoomQuestion),
   local: Schema.NullOr(Schema.Boolean),
@@ -39,7 +40,7 @@ const Model = Schema.Struct({
 })
 
 const Message = UiSchema.TaggedEnum({
-  ChangedRoom: { speech: Schema.String, added: Batch, closed: Schema.Boolean },
+  ChangedRoom: { speech: Schema.String, added: Schema.NullOr(Batch), closed: Schema.Boolean },
   CollectedPosts: {},
 })
 
@@ -62,7 +63,11 @@ const questions = ({ members }: Props, previous: Props) => {
   return started.join(' ')
 }
 
-const newPosts = ({ total, posts, members }: Props, previous: Props) => {
+const newPosts = ({ room, total, posts, members }: Props, previous: Props) => {
+  if (room !== previous.room) {
+    return null
+  }
+
   if (previous.total === null || total === null || total <= previous.total) {
     return silent
   }
@@ -108,6 +113,10 @@ const RoomAnnouncements = Html.component({
           turningOff: false,
           ...(closed && !local && announce('The room was turned off.')),
         })
+      }
+
+      if (added === null) {
+        return $.evolve({ turningOff: local, batch: silent, ...announce(speech) })
       }
 
       return $.evolve({
@@ -167,12 +176,12 @@ const localTurnOff = ({ key, state }: RoomView) => {
   return change?.key === key && change.action._tag === 'TurnOff' ? change.error === null : null
 }
 
-const empty: ReadonlyArray<RoomPost> = []
+const empty = { room: null, total: null, posts: [] }
 
 export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
   const { key, queries, members } = view
   const room = AsyncResult.isSuccess(queries.room) ? queries.room.value : undefined
-  const page = room?._tag === 'Opened' ? room : undefined
+  const page = room?._tag === 'Opened' ? room : empty
 
   return RoomAnnouncements(h, {
     key,
@@ -181,8 +190,9 @@ export const roomAnnouncements = (h: H, view: RoomView): RoomPart => {
       form: openForm(view),
       local: localTurnOff(view),
       off: room?._tag === 'Off',
-      total: page?.total ?? null,
-      posts: page?.posts ?? empty,
+      room: page.room,
+      total: page.total,
+      posts: page.posts,
     },
   })
 }
