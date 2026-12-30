@@ -28,6 +28,7 @@ import { CodeWraps } from './CodeBlock.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
 import { messageTime } from './MessageTime.ts'
 import { ModelContinued } from './ModelContinued.ts'
+import { roomPostsRow } from './RoomPostsRow.ts'
 import { foldedThrough, RunFoldPause, runFoldRow, RunFolds, shownFolds } from './RunFold.ts'
 import { runStopView, unrecordedStopView } from './RunStop.ts'
 import type { StopRetry } from './RunStop.ts'
@@ -205,7 +206,7 @@ const entryView = <M>(
     case 'RunContinued':
       return runContinueView(h, entry, thread.timeline)
     case 'RoomPosts':
-      return undefined
+      return roomPostsRow(h, entry, thread.id, participants.links)
     default:
       return messageView(h, entry, thread, participants, first)
   }

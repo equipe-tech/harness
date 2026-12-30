@@ -67,6 +67,7 @@ export const RoomQuestion = Schema.Struct({ thread: ThreadId, sequence: ThreadSe
 
 const OlderPosts = Schema.Struct({
   key: RoomKey,
+  before: Schema.Natural,
   posts: Schema.Array(RoomPost),
   hasMore: Schema.Boolean,
   status: Schema.Literals(['Idle', 'Loading', 'Failed']),
