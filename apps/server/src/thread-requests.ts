@@ -1,3 +1,7 @@
+import {
+  coordinationAccessSql,
+  coordinationBindings,
+} from '@harness/agent-loop/coordination-append'
 import { scopeAllows, sendNoticeName } from '@harness/agent-loop/coordination-tools'
 import {
   coordinationScope,
@@ -5,6 +9,7 @@ import {
   unattendedRequests,
 } from '@harness/agent-loop/run-authority'
 import { ThreadCoordination, WaitThread } from '@harness/agent-loop/thread-coordination'
+import { threadDatabaseReader } from '@harness/agent-loop/thread-database'
 import type { ThreadRequest } from '@harness/agent-loop/thread-requests'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ToolFailure } from '@harness/agent-loop/tool-registry'
@@ -14,6 +19,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
 import { Context, Deferred, Effect, Layer, Schema, Semaphore } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import type { NoticeDelivery } from './agent-delivery.ts'
 import { makeCoordinationOperations } from './coordination-operations.ts'
@@ -24,6 +30,7 @@ import { planRequest, recordedOutcome, recordedRequest, requestId } from './requ
 import type { Policy } from './request-intent.ts'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import type { RequestTracker } from './request-reconciliation.ts'
+import { Rooms } from './rooms.ts'
 import { ThreadArchive } from './thread-archive.ts'
 import { storedThread } from './thread-attempt.ts'
 import { ThreadCreation } from './thread-creation.ts'
@@ -184,10 +191,28 @@ const commands = (
   check: ThreadCreation['Service']['checkAgent'],
   tracker: RequestTracker,
   operations: ReturnType<typeof makeCoordinationOperations>,
+  rooms: Rooms['Service'],
 ) => {
   const { active, cancel } = tracker
   const submit = makeSubmissions(stored, store, policy, services, check, tracker)
   const notify = makeNoticeSender(store, policy, services)
+
+  const cancelRequest = Effect.fnUntraced(function* (source: ThreadId, args: Schema.Json) {
+    const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
+    const entry = active.get(request)
+
+    if (!entry || entry.source !== source) {
+      if (!recordedRequest(yield* store.read(source), request)) {
+        return yield* invalidRequest()
+      }
+
+      return JSON.stringify({ request, status: 'unchanged' })
+    }
+
+    const status = yield* entry.gate.withPermit(cancel(entry))
+
+    return JSON.stringify({ request, status })
+  })
 
   return Effect.fnUntraced(
     function* (identity: ToolCallIdentity, name: string, args: Schema.Json) {
@@ -198,27 +223,19 @@ const commands = (
       }
 
       switch (name) {
+        case 'post_room':
+        case 'room':
+          return yield* rooms.agent(identity, name, args)
+        case 'group_threads':
+        case 'organize_thread':
+          return yield* operations(source, name, args).pipe(Effect.ensuring(rooms.refresh))
         case sendNoticeName:
           return yield* notify(identity, args)
         case 'start_thread':
         case 'message_thread':
           return yield* submit(identity, name, args)
-        case 'cancel_thread_request': {
-          const { request } = yield* Schema.decodeUnknownEffect(WaitThread)(args)
-          const entry = active.get(request)
-
-          if (!entry || entry.source !== source) {
-            if (!recordedRequest(yield* store.read(source), request)) {
-              return yield* invalidRequest()
-            }
-
-            return JSON.stringify({ request, status: 'unchanged' })
-          }
-
-          const status = yield* entry.gate.withPermit(cancel(entry))
-
-          return JSON.stringify({ request, status })
-        }
+        case 'cancel_thread_request':
+          return yield* cancelRequest(source, args)
         default:
           return yield* operations(source, name, args)
       }
@@ -234,13 +251,28 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 ) {
   const policy = makeCoordination(database)
   const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
+
+  const reader = Context.get(
+    yield* Layer.build(threadDatabaseReader(database)),
+    SqlClient.SqlClient,
+  )
+
   const ready = yield* Deferred.make<ThreadCoordination['Service']['execute']>()
 
   const service = ThreadCoordination.of({
     allowed: (source) =>
-      policy
-        .access(source)
-        .pipe(Effect.match({ onFailure: () => false, onSuccess: () => 'Requests' })),
+      reader
+        .unsafe<{ readonly member: number }>(
+          `SELECT EXISTS (SELECT 1 FROM room_members WHERE thread_id = ?) AS member
+         WHERE EXISTS (${coordinationAccessSql})`,
+          [source, ...coordinationBindings({ coordination: { source } })],
+        )
+        .pipe(
+          Effect.match({
+            onFailure: () => false,
+            onSuccess: ([row]) => (row ? (row.member ? 'Room' : 'Requests') : false),
+          }),
+        ),
     wait: (source, request) =>
       waitForRequest(store, source, request).pipe(
         Effect.catchTag('ThreadStoreError', () => Effect.fail(unavailable())),
@@ -249,9 +281,12 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
       Effect.flatMap(Deferred.await(ready), (execute) => execute(identity, name, args)),
   })
 
-  const connect = Effect.gen(function* () {
+  const connect = Effect.fnUntraced(function* (
+    layer: ReturnType<typeof Rooms.layer> = Rooms.layer(database, authority),
+  ) {
     const execution = yield* ThreadExecution
     const { placeAgent: place, fetchAgentBase: fetchBase, checkAgent } = yield* ThreadCreation
+    const rooms = Context.get(yield* Layer.build(layer), Rooms)
     const services = { ...execution, place, fetchBase }
 
     const operations = makeCoordinationOperations(
@@ -266,8 +301,10 @@ export const makeThreadRequests = Effect.fnUntraced(function* (
 
     yield* Deferred.succeed(
       ready,
-      commands(stored, store, policy, services, checkAgent, tracker, operations),
+      commands(stored, store, policy, services, checkAgent, tracker, operations, rooms),
     )
+
+    return rooms
   })
 
   return { service, connect }

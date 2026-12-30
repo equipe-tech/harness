@@ -303,7 +303,7 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
-    rooms: choose(options.rooms, Rooms.readOnly),
+    rooms: options.rooms ? (live ? options.rooms : Rooms.preview(options.rooms)) : Rooms.readOnly,
     workerLimit: choose(options.workerLimit, WorkerLimitStore.readOnly),
     accounts: choose(options.accounts, ProviderAccounts.readOnly),
     github: options.github ?? GitHubConnection.readOnly(GitHubStatus.cases.SignedOut.make({})),

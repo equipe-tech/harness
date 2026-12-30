@@ -1,4 +1,14 @@
+import {
+  roomPage,
+  roomSummaries,
+  savePostOfUser,
+  turnOffRoom,
+  turnOnRoom,
+} from '@harness/agent-loop/room-posts'
+import { threadDatabaseReader, threadDatabaseWriter } from '@harness/agent-loop/thread-database'
 import type { ToolCallIdentity, ToolFailure } from '@harness/agent-loop/tool-registry'
+import { InputId } from '@harness/contracts/ids'
+import { RoomError } from '@harness/contracts/room'
 import type {
   ChangeRoom,
   PostToRoom,
@@ -9,11 +19,129 @@ import type {
   RoomPost,
   RoomSummary,
 } from '@harness/contracts/room'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { Context, Effect, Layer, Stream } from 'effect'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Context, Effect, Equal, Layer, Semaphore, Stream } from 'effect'
 import type { Schema } from 'effect'
+import { SqlClient } from 'effect/sql'
 
-import { readOnly } from './workspace-unavailable.ts'
+import { jsonDigest } from './json-digest.ts'
+import { RoomDelivery } from './room-delivery.ts'
+import { makeRoomFeed, readableRoom } from './room-feed.ts'
+import { makeRoomTools } from './room-tools.ts'
+import { ThreadExecution } from './thread-execution.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
+
+const translate = (error: { readonly _tag: string }): RoomFailure =>
+  error instanceof RoomError || error instanceof WorkspaceError ? error : unavailable()
+
+const makeRooms = Effect.fnUntraced(function* (database: string, authority: ThreadAuthority) {
+  const execution = yield* ThreadExecution
+  const delivery = yield* RoomDelivery
+  const scope = yield* Effect.scope
+  const reader = yield* SqlClient.SqlClient
+
+  const writer = Context.get(
+    yield* Layer.build(threadDatabaseWriter(database)),
+    SqlClient.SqlClient,
+  )
+
+  const feed = makeRoomFeed(reader)
+
+  yield* delivery.subscribe(feed.wake)
+
+  let summaries = yield* roomSummaries(reader)
+  const syncing = yield* Semaphore.make(1)
+
+  const refresh = syncing
+    .withPermit(
+      Effect.gen(function* () {
+        feed.wake()
+
+        const current = yield* roomSummaries(reader)
+
+        if (!Equal.equals(summaries, current)) {
+          summaries = current
+
+          execution.changes.publishWorkspace()
+        }
+      }),
+    )
+    .pipe(Effect.catch(() => Effect.logWarning('Could not refresh rooms.')))
+
+  const change = ({ action, ...target }: ChangeRoom) =>
+    (action._tag === 'TurnOn'
+      ? turnOnRoom(writer, target)
+      : turnOffRoom(writer, target, action.sequence)
+    ).pipe(
+      Effect.flatMap(({ changed }) => (changed ? refresh : Effect.void)),
+      Effect.uninterruptible,
+      Effect.mapError(translate),
+    )
+
+  const handoff = Effect.fnUntraced(function* ({
+    room,
+    post,
+    repeated,
+    receivers,
+    recipients,
+  }: Effect.Success<ReturnType<typeof savePostOfUser>>) {
+    feed.wake(room, repeated && recipients.length ? post.id : undefined)
+
+    for (const thread of receivers) {
+      yield* Effect.forkIn(execution.signalRead(thread), scope)
+    }
+
+    yield* delivery.deliver(recipients)
+  })
+
+  const post = (request: PostToRoom) =>
+    savePostOfUser(writer, request, (thread) =>
+      InputId.make('room:' + jsonDigest([request.post, thread])),
+    ).pipe(
+      Effect.tap(handoff),
+      Effect.uninterruptible,
+      Effect.map(({ post }) => post),
+      Effect.mapError(translate),
+    )
+
+  const read = (request: ReadRoomPosts) =>
+    reader
+      .withTransaction(
+        Effect.gen(function* () {
+          const log = yield* readableRoom(reader, request)
+
+          if (!log) {
+            return yield* new RoomError({ reason: 'Off' })
+          }
+
+          return yield* roomPage(reader, log, request)
+        }),
+      )
+      .pipe(Effect.mapError(translate))
+
+  return {
+    get summaries() {
+      return summaries
+    },
+    change,
+    post,
+    read,
+    watch: feed.watch,
+    agent: makeRoomTools(reader, writer, authority, handoff),
+    refresh,
+  }
+})
+
+const readOnlyRooms = {
+  summaries: [],
+  change: readOnly,
+  post: readOnly,
+  read: readOnly,
+  watch: () => Stream.fromEffect(readOnly()),
+  agent: readOnly,
+  refresh: Effect.void,
+}
 
 export class Rooms extends Context.Service<
   Rooms,
@@ -31,13 +159,23 @@ export class Rooms extends Context.Service<
     readonly refresh: Effect.Effect<void>
   }
 >()('@harness/server/Rooms') {
-  static readonly readOnly = Layer.succeed(Rooms, {
-    summaries: [],
-    change: readOnly,
-    post: readOnly,
-    read: readOnly,
-    watch: () => Stream.fromEffect(readOnly()),
-    agent: readOnly,
-    refresh: Effect.void,
-  })
+  static readonly layer = (database: string, authority: ThreadAuthority) =>
+    Layer.effect(Rooms, makeRooms(database, authority)).pipe(
+      Layer.provide([threadDatabaseReader(database), RoomDelivery.layer(database)]),
+    )
+
+  static readonly readOnly = Layer.succeed(Rooms, readOnlyRooms)
+
+  static readonly preview = (layer: Layer.Layer<Rooms>) =>
+    Layer.effect(
+      Rooms,
+      Effect.map(Rooms, (source) => ({
+        ...readOnlyRooms,
+        get summaries() {
+          return source.summaries
+        },
+        read: source.read,
+        watch: source.watch,
+      })),
+    ).pipe(Layer.provide(layer))
 }

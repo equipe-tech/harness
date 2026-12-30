@@ -17,10 +17,34 @@ import {
   released,
   timed,
 } from './room-delivery.fixture.ts'
+import { delayedSubmit } from './rooms.fixture.ts'
 import { reply, startedInput, tagged } from './scenario.test-utils.ts'
 import { scripted } from './thread-requests.fixture.ts'
 
 const busy = Effect.fail(new WorkspaceError({ reason: 'Busy' }))
+
+test('a Stop between the delivery check and the submit gate rejects the delayed input', () =>
+  timed(
+    Effect.gen(function* () {
+      const { target, store, delivery, stop } = yield* delayedSubmit
+
+      yield* stop
+
+      yield* delivery.resume
+
+      expect(yield* delivery.settled('Delayed')).toEqual({
+        thread: target,
+        state: 'Failed',
+        reason: 'Stopped',
+      })
+
+      expect((yield* store.read(target)).map(({ _tag }) => _tag)).toEqual([
+        'InputQueued',
+        'InputAccepted',
+        'RunCancelled',
+      ])
+    }),
+  ))
 
 test('delivers exact user input only once to the mentioned thread across concurrent handoffs', () =>
   timed(

@@ -2,6 +2,7 @@ import type { ThreadId } from '@harness/contracts/ids'
 import type { Workspace, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Equal, Stream } from 'effect'
 
+import type { Rooms } from './rooms.ts'
 import { withoutSideChats } from './side-chat-handlers.ts'
 import { pace, watchChanges } from './thread-changes.ts'
 import type { ThreadChanges } from './thread-changes.ts'
@@ -42,24 +43,41 @@ const publications = (publish: Bases['publish']) => {
   }
 }
 
+const withWorkspaceChanges = (
+  snapshot: Workspace,
+  archiveRevision: number,
+  rooms: Workspace['rooms'],
+) =>
+  archiveRevision === 0 && !rooms
+    ? snapshot
+    : { ...snapshot, ...(archiveRevision && { archiveRevision }), ...(rooms && { rooms }) }
+
 const deliveries = (
   requested: () => number,
   complete: Bases,
   filtered: Bases,
   reader: Reader,
   changes: ThreadChanges,
+  rooms: Pick<Rooms['Service'], 'summaries'> | undefined,
 ) =>
   Stream.suspend(() => {
     let sent: Workspace | undefined
     let previousSnapshot: Workspace | undefined
     let previousArchiveRevision = 0
+    let previousRooms: Workspace['rooms']
     let delivered = 0
     const publishComplete = publications(complete.publish)
     const publishFiltered = publications(filtered.publish)
 
-    const cached = (snapshot: Workspace, archiveRevision: number, ticket: number) =>
+    const cached = (
+      snapshot: Workspace,
+      archiveRevision: number,
+      ticket: number,
+      summaries: Workspace['rooms'],
+    ) =>
       ticket === delivered &&
       snapshot === previousSnapshot &&
+      summaries === previousRooms &&
       archiveRevision === previousArchiveRevision
 
     const unread = (id: ThreadId) =>
@@ -113,9 +131,10 @@ const deliveries = (
 
           const ticket = requested()
           const archiveRevision = changes.archiveRevision()
+          const summaries = rooms?.summaries
           const snapshot = yield* reader.readWorkspace()
 
-          if (cached(snapshot, archiveRevision, ticket)) {
+          if (cached(snapshot, archiveRevision, ticket, summaries)) {
             sent = previous
 
             return
@@ -125,7 +144,9 @@ const deliveries = (
 
           previousArchiveRevision = archiveRevision
 
-          sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
+          previousRooms = summaries
+
+          sent = withWorkspaceChanges(snapshot, archiveRevision, summaries)
 
           const changed = !Equal.equals(previous, sent)
 
@@ -149,11 +170,12 @@ const deliveries = (
 export const makeWorkspaceFeed = Effect.fnUntraced(function* (
   reader: Reader,
   changes: ThreadChanges,
+  rooms?: Pick<Rooms['Service'], 'summaries'>,
 ) {
   let requested = 0
   const complete = makeWorkspaceBases()
   const filtered = makeWorkspaceBases()
-  const shared = yield* deliveries(() => requested, complete, filtered, reader, changes)
+  const shared = yield* deliveries(() => requested, complete, filtered, reader, changes, rooms)
 
   const feedOf = (view: 'complete' | 'withoutSideChats', { acquireBase }: Bases): WorkspaceFeed => {
     const subscribe = (ticket: number) =>

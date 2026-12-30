@@ -1,0 +1,65 @@
+import { threadDatabaseWriter } from '@harness/agent-loop/thread-database'
+import { InputId, RunId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
+import { RoomPostId } from '@harness/contracts/room'
+import type { PostToRoom } from '@harness/contracts/room'
+import { Context, Deferred, Effect, Layer } from 'effect'
+import { SqlClient, Statement } from 'effect/sql'
+
+import { deliveryRoom, holdRoomSubmit } from './room-delivery.fixture.ts'
+import { reply, startedInput } from './scenario.test-utils.ts'
+import { requestServer, scripted } from './thread-requests.fixture.ts'
+
+type Room = Effect.Success<typeof deliveryRoom>
+
+export const delayedSubmit = Effect.gen(function* () {
+  const room = yield* deliveryRoom
+  const { target, store } = room
+  const runId = RunId.make('working')
+
+  yield* store.appendBatch(target, startedInput(InputId.make('work'), runId))
+
+  const server = yield* room.server()
+  const delivery = yield* holdRoomSubmit(room, server)
+
+  yield* delivery.deliver((yield* room.save('Delayed')).recipients)
+
+  yield* delivery.started
+
+  return { target, store, delivery, stop: server.execution.cancel(target, runId) }
+})
+
+export const liveRooms = (
+  { database, directory }: Room,
+  provider = scripted(reply('Done.')),
+  beforeSignal?: (id: ThreadId) => Effect.Effect<void>,
+) => requestServer(database, directory, provider, undefined, undefined, { beforeSignal })
+
+export const task = (id: ThreadId, text = 'Work') => ({ id, text, inputId: InputId.make(text) })
+
+export const addressed = ({ project, group, target }: Room, name: string): PostToRoom => ({
+  project,
+  group,
+  post: RoomPostId.make(name),
+  text: '  @Search\n' + name + '  ',
+  mentions: [{ start: 2, end: 9, target: { _tag: 'Thread', thread: target } }],
+})
+
+export const holdPost = Effect.fnUntraced(function* ({ database }: Room) {
+  const sql = Context.get(yield* Layer.build(threadDatabaseWriter(database)), SqlClient.SqlClient)
+  const committed = yield* Deferred.make<void>()
+  const release = yield* Deferred.make<void>()
+
+  const pause = Deferred.succeed(committed, undefined).pipe(Effect.andThen(Deferred.await(release)))
+
+  const transformer: Statement.Transformer = (statement) =>
+    statement.compile()[0].includes('INSERT INTO room_posts')
+      ? sql.afterCommit(pause).pipe(Effect.as(statement))
+      : Effect.succeed(statement)
+
+  return {
+    committed: Deferred.await(committed),
+    release: Deferred.succeed(release, undefined),
+    hold: Effect.provideService(Statement.CurrentTransformer, transformer),
+  }
+})

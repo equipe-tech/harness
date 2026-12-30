@@ -56,7 +56,7 @@ import { ProviderAccounts } from './provider-accounts.ts'
 import { makeUsageSync } from './provider-usage-sync.ts'
 import { pullRequestsLayer } from './pull-request-service.ts'
 import { makeRenameBranch } from './rename-branch.ts'
-import { RoomDelivery } from './room-delivery.ts'
+import { Rooms } from './rooms.ts'
 import { ServerStatusReader } from './server-status.ts'
 import type { LaunchMode } from './server-status.ts'
 import { makeServerTrace, TraceRetention } from './server-trace.ts'
@@ -324,9 +324,7 @@ const serve = Effect.fnUntraced(function* (
     Layer.mergeAll(creation, archive, organization).pipe(Layer.provideMerge(execution)),
   )
 
-  yield* requests.connect.pipe(Effect.provideContext(runtime))
-
-  yield* Layer.build(RoomDelivery.layer(database)).pipe(Effect.provideContext(runtime))
+  const rooms = yield* requests.connect().pipe(Effect.provideContext(runtime))
 
   const server = yield* serveWorkspace({
     port,
@@ -343,6 +341,7 @@ const serve = Effect.fnUntraced(function* (
     memory: Layer.succeed(WorkspaceMemory, threads.memory),
     lifecycle: ThreadLifecycleStore.layer(database, authority),
     threadGroups: ThreadGroupStore.sqlite(database),
+    rooms: Layer.succeed(Rooms, rooms),
     workerLimit: WorkerLimitStore.sqlite(database),
     sources: mentionSourcesLayer(homedir()).pipe(
       Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),

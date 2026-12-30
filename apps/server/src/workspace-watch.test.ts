@@ -1,15 +1,21 @@
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
+import { workspaceProof } from '@harness/contracts/workspace-sync'
 import { Deferred, Effect, Exit, Fiber, Queue, Scope, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { deliveryRoom, timed } from './room-delivery.fixture.ts'
+import { liveRooms } from './rooms.fixture.ts'
 import { run, runTimed, serve, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
+import { makeWorkspaceProofs } from './workspace-proofs.ts'
+import { workspaceFrames } from './workspace-stream.ts'
 import { makeWorkspaceFeed, makeWorkspaceWatch } from './workspace-watch.ts'
 
 const thread: ThreadSummary = {
@@ -23,6 +29,59 @@ const thread: ThreadSummary = {
 }
 
 const anotherThread = ThreadId.make('other-thread')
+
+test('a room alone changes a cached workspace and resumes without an orphan or new thread rows', () =>
+  timed(
+    Effect.gen(function* () {
+      const room = yield* deliveryRoom
+      const { project, group } = room
+      const target = { project, group }
+
+      using db = new Database(room.database)
+
+      db.run(
+        "INSERT INTO rooms (id, project, group_id, created_at) VALUES ('orphan', '/other', 'old', 0)",
+      )
+
+      const { rooms, execution } = yield* liveRooms(room)
+
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOff', sequence: 0 } })
+
+      const snapshot = { threads: [thread], preview: false }
+      const checkpoint = { epoch: 'a'.repeat(32), sequence: 2 }
+
+      const journal = {
+        checkpoint: () => checkpoint,
+        read: () => Effect.succeed({ cursor: checkpoint, changes: [] }),
+        proof: yield* makeWorkspaceProofs(workspaceProof),
+      }
+
+      const reader = { readWorkspace: () => Effect.succeed(snapshot) }
+      const feed = yield* makeWorkspaceFeed(reader, execution.changes, rooms)
+      const pull = yield* Stream.toPull(workspaceFrames(feed, journal))
+      const [first] = yield* pull
+
+      expect(first.rooms).toEqual([])
+
+      yield* rooms.change({ ...target, action: { _tag: 'TurnOn' } })
+
+      const [next] = yield* pull
+
+      expect(next.rooms).toEqual([target])
+      expect(next.sync).toMatchObject({ _tag: 'Delta', indices: [], removals: [] })
+      expect(next.threads).toEqual([])
+
+      yield* TestClock.adjust('250 millis')
+
+      const header = JSON.stringify(first.sync?.cursor)
+      const resume = yield* Stream.toPull(workspaceFrames(feed.withoutSideChats, journal, header))
+      const [current] = yield* resume
+
+      expect(current.rooms).toEqual([target])
+      expect(current.sync?._tag).toBe('Synchronized')
+      expect(current.threads).toEqual([])
+    }),
+  ))
 
 const fixture = Effect.fnUntraced(function* () {
   const changes = makeThreadChanges()
