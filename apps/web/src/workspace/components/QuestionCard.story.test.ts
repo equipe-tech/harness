@@ -4,16 +4,13 @@ import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
+import { AnswerThreadQuestion } from '../answer-question.ts'
 import { blankDraft } from '../question-draft.ts'
-import {
-  AnswerThreadQuestion,
-  QuestionCardEvents,
-  QuestionCardMessage,
-  QuestionCardNoDeps,
-} from './QuestionCard.ts'
+import { QuestionCardEvents, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -249,7 +246,8 @@ test('advances from a custom option answer on Enter and keeps the text for submi
     .emitted(drafted(1))
     .expect(coverage)
     .toHaveAttribute('aria-selected', 'true')
-    .expectNone()
+    .expectExact(HtmlCommand.Focus)
+    .resolve(HtmlCommand.Focus, { found: true })
     .type(field, 'Include refunds')
     .emitted(drafted(1, 'Include refunds'))
     .keydown(field, 'Enter')
@@ -268,6 +266,13 @@ test('advances from a custom option answer on Enter and keeps the text for submi
       ],
     },
   })
+
+  view
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(refused)
+    .keydown(field, 'Enter', { repeat: true })
+    .expectIgnored()
+    .expectNone()
 })
 
 const kept = (inputId: InputId | null, dismissed: boolean) =>

@@ -3,20 +3,20 @@ import {
   fitsQuestions,
   hasChoices,
   isAnswered,
-  QuestionReply,
   Questions,
   replyText,
 } from '@harness/contracts/question'
-import type { Question } from '@harness/contracts/question'
+import type { Question, QuestionReply } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
-import { Html } from 'effect/ui/html'
+import { Html, HtmlCommand } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 import { icon } from '#components/Icon'
 
 import { answerFailureText } from '../answer-failure.ts'
+import { AnswerThreadQuestion } from '../answer-question.ts'
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
 import {
   AnswerDraft,
@@ -27,39 +27,13 @@ import {
   proposedText,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
 import { visualPreview } from './VisualPreview.ts'
 
-export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
-  'workspace/AnswerThreadQuestion',
-  {
-    args: {
-      id: ThreadId,
-      inputId: InputId,
-      toolCallId: ToolCallId,
-      questions: Questions,
-      reply: QuestionReply,
-    },
-    success: InputId,
-    error: WorkspaceError,
-  },
-) {
-  static readonly layer = this.toLayer(
-    workspaceCall(
-      (client) =>
-        ({ id, inputId, toolCallId, questions, reply }) =>
-          client.SubmitThreadInput({
-            id,
-            inputId,
-            text: replyText(questions, reply),
-            answer: { toolCallId, reply },
-          }),
-    ),
-  )
-}
+const QuestionPrompt = Html.ref('QuestionPrompt', 'p')
 
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
@@ -68,7 +42,10 @@ export const QuestionCardMessage = UiSchema.TaggedEnum({
   PressedDigit: { digit: Schema.Number },
   PointedOption: { label: Schema.String },
   ToggledPreviewPanel: {},
-  PressedPrimary: { newInputId: InputId },
+  PressedPrimary: {
+    newInputId: InputId,
+    fromAnswerField: Schema.optionalKey(Schema.Literal(true)),
+  },
   PressedDismiss: { newInputId: InputId },
   SettledAnswer: { inputId: InputId, failure: Schema.NullOr(WorkspaceError.fields.reason) },
 })
@@ -227,9 +204,13 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
           ? changedPreview($.props, $.model, $.model.active)
           : QuestionCardEvents.ChangedPreview({ question: $.model.active, option: null }),
       ),
-    PressedPrimary: ($, { newInputId }) => {
+    PressedPrimary: ($, { newInputId, fromAnswerField }) => {
       if ($.model.active < $.props.questions.length - 1) {
-        return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
+        const next = moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
+
+        return fromAnswerField
+          ? next.run(HtmlCommand.focus(QuestionPrompt, () => Component.noop))
+          : next
       }
 
       const reply = replyOf($.props, $.model)
@@ -314,8 +295,10 @@ const freshInputId = () => InputId.make(crypto.randomUUID())
 
 const pressedPrimary = () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() })
 
-const answerKeydown = ({ key, shift, composing }: Html.KeyPayload) =>
-  key === 'Enter' && !shift && !composing ? pressedPrimary() : undefined
+const answerKeydown = ({ key, shift, composing, repeat }: Html.KeyPayload) =>
+  key === 'Enter' && !shift && !composing && !repeat
+    ? QuestionCardMessage.PressedPrimary({ newInputId: freshInputId(), fromAnswerField: true })
+    : undefined
 
 const digitMessage = ({
   key,
@@ -380,7 +363,8 @@ const questionPrompt = (h: H, props: Props, question: Question, docked: boolean)
 
   const text = h.p
     .class('question-text')
-    .attrs({ id: h.id('question-text'), ...arrivalAttributes(arrived) })
+    .attrs({ id: h.id('question-text'), ...arrivalAttributes(arrived), tabindex: '-1' })
+    .ref(QuestionPrompt)
     .children(question.question)
 
   return h.div
