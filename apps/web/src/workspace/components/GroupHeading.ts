@@ -20,11 +20,15 @@ import { selectableThread } from '../sidebar-selection.ts'
 import { threadReadRequest } from '../thread-read.ts'
 import { canMarkUnread, isLifecycleHidden } from '../thread-summary.ts'
 import { choiceMenu } from './ChoiceMenu.ts'
+import type { Choice } from './ChoiceMenu.ts'
 import { groupMark } from './GroupMark.ts'
+import { roomOpener } from './RoomOpener.ts'
+import type { RoomEntry } from './RoomOpener.ts'
 
 type Section = ReturnType<typeof projectGroups>[number]
 
 type GroupActions<M> = {
+  readonly room?: RoomEntry<M> | undefined
   readonly toggle: M
   readonly pick: (id: ThreadId) => M
   readonly menu: ((open: boolean, context: boolean) => M) | false
@@ -66,8 +70,9 @@ const groupChoices = <M>(
     action,
     completed = [],
     newChat,
+    room,
     disabled,
-  }: Pick<GroupActions<M>, 'action' | 'completed' | 'newChat' | 'disabled'>,
+  }: Pick<GroupActions<M>, 'action' | 'completed' | 'newChat' | 'disabled' | 'room'>,
 ) => {
   const rows = members.filter((row) => selectableThread(row) && !isLifecycleHidden(row))
   const ids = rows.map((row) => row.id)
@@ -82,7 +87,11 @@ const groupChoices = <M>(
     disabled: disabled === true,
   })
 
-  const choices = newChat ? [choice('New', 'New chat in group', 'newChat')] : []
+  const choices: Array<Choice<M>> = newChat ? [choice('New', 'New chat in group', 'newChat')] : []
+
+  if (room) {
+    choices.push({ value: 'Room', label: room.label, icon: 'thought', message: room.open })
+  }
 
   choices.push(
     choice('CopyReference', 'Copy group reference', 'copy', []),
@@ -208,6 +217,7 @@ export const groupHeading = <M>(
 
   const content = (options: View.Content<M, never> | null) => [
     groupToggle(h, section, actions.toggle),
+    actions.room?.on && roomOpener(h, actions.room, section.name),
     h.span
       .class('group-indicator')
       .children(

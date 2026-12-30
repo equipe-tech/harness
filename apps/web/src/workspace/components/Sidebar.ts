@@ -1,3 +1,4 @@
+import type { RoomSummary } from '@harness/contracts/room'
 import type { ThreadAlertPreview, ThreadSummary, Workspace } from '@harness/contracts/workspace-rpc'
 import { Array as Arr, Clock, Schedule, Stream } from 'effect'
 import type { View } from 'effect/ui'
@@ -30,6 +31,7 @@ import type { SidebarShelf, SidebarView } from '../sidebar-views.ts'
 import { neighborSides } from '../thread-placement.ts'
 import { groupHeading } from './GroupHeading.ts'
 import { inboxQueue } from './Inbox.ts'
+import { roomEntry } from './RoomOpener.ts'
 import { sidebarDrag } from './SidebarDrag.ts'
 import type { SidebarDrop } from './SidebarDrag.ts'
 import { sidebarHeading } from './SidebarHeading.ts'
@@ -48,6 +50,7 @@ export const sidebarTime = Stream.fromEffect(Clock.currentTimeMillis).pipe(
 )
 
 type SidebarState = ThreadRowState & {
+  readonly roomOrigin?: string | null
   readonly groupMenu?: HeadingMenu | null
   readonly view: SidebarView
   readonly listView: SidebarView
@@ -68,6 +71,7 @@ type SidebarState = ThreadRowState & {
 }
 
 type Actions<M> = ThreadRowActions<M> & {
+  readonly openedRoom?: (room: RoomSummary) => M
   readonly droppedThreads?: (payload: SidebarDrop) => M
   readonly changedGroupMenu?: (key: string, open: boolean, context: boolean) => M
   readonly switchedView: (view: SidebarView) => M
@@ -220,12 +224,26 @@ const noProjectThreads = <M>(h: Html.H<M>, state: SidebarState, actions: Actions
         : sourceButtons(h, actions.pickedProjectSource)),
     )
 
+const groupRoom = <M>(
+  rooms: Workspace['rooms'],
+  target: RoomSummary,
+  state: SidebarState,
+  actions: Actions<M>,
+) => {
+  const entry = roomEntry(rooms, target)
+
+  return entry && actions.openedRoom
+    ? { ...entry, open: actions.openedRoom(target), origin: state.roomOrigin === entry.key }
+    : undefined
+}
+
 const projects = <M>(
   h: Html.H<M>,
   groups: Sections,
   state: SidebarState,
   actions: Actions<M>,
   lists: Lists,
+  rooms: Workspace['rooms'],
 ): View.Input<M> => {
   const shelves = shelfGroups(h, sidebarShelves(lists, state), actions)
 
@@ -261,6 +279,7 @@ const projects = <M>(
                     completed: groupMenu === null ? [] : lists.completed,
                     newChat: startable.has(key),
                     disabled: actions.groupingDisabled,
+                    room: groupRoom(rooms, { project, group: groupId }, state, actions),
                   })
                 : projectHeading(
                     h,
@@ -386,6 +405,7 @@ export const sidebar = <M, R, U>(
         },
         actions,
         lists,
+        shown.rooms,
       ),
     Activity: () =>
       activity(

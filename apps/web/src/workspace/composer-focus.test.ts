@@ -78,7 +78,17 @@ test('leaves shortcuts, named keys, composition, and handled keys where they are
 })
 
 test('takes focus on open unless another field or an overlay holds it', () => {
-  expect(spots.map(takesFocusOnOpen)).toEqual([true, true, true, false, false])
+  expect(spots.map((spot) => takesFocusOnOpen(spot))).toEqual([true, true, true, false, false])
+})
+
+test('the room takes initial focus only from a free spot', () => {
+  expect(spots.map((spot) => takesFocusOnOpen(spot, true))).toEqual([
+    false,
+    true,
+    false,
+    false,
+    false,
+  ])
 })
 
 test('takes focus back with the window unless the user selects text or works elsewhere', () => {

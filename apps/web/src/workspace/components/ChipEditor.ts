@@ -123,13 +123,24 @@ export const ChipEditor = Mount.makeStream(
       unchipped: Schema.optionalKey(Schema.Int),
       historyScope: Schema.optionalKey(Schema.String),
       autofocus: Schema.optionalKey(Schema.Boolean),
+      openOnlyIfFree: Schema.optionalKey(Schema.Boolean),
       owns: Schema.optionalKey(Schema.Boolean),
       claims: Schema.optionalKey(Schema.Boolean),
     },
   },
   (
     node: MessageField,
-    { value, readOnly, acceptsImages, autofocus, owns, claims, unchipped, historyScope },
+    {
+      value,
+      readOnly,
+      acceptsImages,
+      autofocus,
+      openOnlyIfFree,
+      owns,
+      claims,
+      unchipped,
+      historyScope,
+    },
     changes,
   ) =>
     typeof MutationObserver === 'undefined'
@@ -178,6 +189,7 @@ export const ChipEditor = Mount.makeStream(
                   node,
                   {
                     autofocus: autofocus === true,
+                    openOnlyIfFree: openOnlyIfFree === true,
                     readOnly,
                     owns: owns !== false,
                     claims: claims === true,
@@ -226,6 +238,7 @@ export const ChipEditor = Mount.makeStream(
 
                 focus.receive({
                   autofocus: next.autofocus === true,
+                  openOnlyIfFree: next.openOnlyIfFree === true,
                   readOnly: next.readOnly,
                   owns: next.owns !== false,
                   claims: next.claims === true,
@@ -259,6 +272,7 @@ type Field<M> = {
   readonly mentionScope?: MentionScope | undefined
   readonly historyScope?: string
   readonly autofocusKey?: string
+  readonly openOnlyIfFree?: boolean
   readonly label?: string
   readonly focus?: ComposerFocus | undefined
   readonly ref?: typeof ComposerField
@@ -300,8 +314,9 @@ const identified = <M>(h: Html.H<M>, { autofocusKey, ref }: Field<M>) => {
   return ref === undefined ? keyed : keyed.ref(ref)
 }
 
-const focusFlags = <M>({ autofocusKey, focus }: Field<M>) => ({
+const focusFlags = <M>({ autofocusKey, focus, openOnlyIfFree }: Field<M>) => ({
   ...(autofocusKey !== undefined && { autofocus: true }),
+  ...(openOnlyIfFree && { openOnlyIfFree: true }),
   ...(focus?.owns === false && { owns: false }),
   ...(focus?.claims && { claims: true }),
 })

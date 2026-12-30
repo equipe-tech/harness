@@ -1,0 +1,127 @@
+.sheet-header > .room-opener {
+  margin-inline-start: auto;
+}
+
+.sheet-header :is(.thread-options, .thread-usage) + .room-opener,
+.room-opener + .toggle-workers {
+  margin-inline-start: var(--space-1);
+}
+
+@media (max-width: 760px) {
+  .sheet-header:has(> .room-opener) {
+    grid-template-columns: auto auto minmax(0, 1fr) repeat(5, auto);
+  }
+
+  .sheet-header > .room-opener {
+    grid-column: 7;
+  }
+
+  .room-opener + .toggle-workers {
+    grid-column: 8;
+  }
+}
+
+.worker-tabs:has(.room-tab) {
+  height: auto;
+  min-height: var(--title-bar);
+  padding-block: var(--space-2);
+}
+
+.worker-tabs > .worker-tab-list:has(> .room-tab) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-0-5);
+  overflow: visible;
+}
+
+@container workers (width <= 440px) {
+  .worker-tabs:has(.room-tab) .worker-tab-select {
+    padding-inline: var(--space-1);
+  }
+}
+
+@container workers (width <= 395px) {
+  .worker-tabs > .worker-tab-list:has(> .room-tab) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 1;
+  }
+
+  .worker-tab-list:has(> .room-tab) > .worker-tab:first-child {
+    grid-column: auto;
+    justify-self: stretch;
+  }
+
+  .worker-tab-list:has(> .room-tab) .worker-tab-select {
+    justify-content: center;
+    flex: 1;
+    overflow: hidden;
+  }
+}
+
+.room {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, max-content) minmax(160px, 1fr) auto;
+  min-height: 0;
+}
+
+.room-header {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.room-headline,
+.room-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.room-headline {
+  justify-content: space-between;
+}
+
+.room-title h2,
+.room-message h3 {
+  margin: 0;
+  font-size: var(--type-regular-size);
+  font-weight: var(--type-weight-medium);
+  line-height: var(--type-regular-leading);
+}
+
+.room-status {
+  max-height: 45dvh;
+  padding: 0 var(--space-3) var(--space-2);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.room-status ul {
+  margin: 0;
+}
+
+.room-message {
+  grid-row: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.room-message h3 {
+  color: var(--ink-text);
+}
+
+.room-message p {
+  margin: 0;
+}

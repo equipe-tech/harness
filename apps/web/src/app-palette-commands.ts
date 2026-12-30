@@ -14,6 +14,7 @@ import type { AppModel } from './app-state.ts'
 import { terminalHost } from './app-terminals.ts'
 import { shownThreadId } from './app-thread-navigation.ts'
 import type { PaletteEntry, PaletteKey } from './workspace/command-palette.ts'
+import { memberRoom } from './workspace/components/RoomOpener.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { lifecycleBlock, lifecycleHold } from './workspace/lifecycle-actions.ts'
@@ -127,6 +128,28 @@ const chooseModel = onThread(
   ({ detail, model }) =>
     detail && commandMessage(threadCommands, threadCommandContext(detail, model), 'model'),
 )
+
+const roomCommand = ({
+  model,
+  workspace,
+  thread,
+}: CommandContext): ReadonlyArray<PaletteCommand> => {
+  if (!AsyncResult.isSuccess(workspace)) {
+    return []
+  }
+
+  const entry = memberRoom(workspace.value.rooms, thread, model)
+
+  return entry && (entry.on || !workspace.value.preview)
+    ? [
+        {
+          label: entry.label,
+          icon: 'thought',
+          run: () => AppMessage.OpenedRoom({ ...entry.target, from: 'Thread' }),
+        },
+      ]
+    : []
+}
 
 const commands: ReadonlyArray<PaletteCommand> = [
   {
@@ -253,7 +276,7 @@ export const commandEntries = (scope: AppScope): ReadonlyArray<PaletteEntry<Mess
   const context = commandContext(scope)
   const target = focusedChat(scope).state.selected
 
-  return commands.flatMap(({ label, run, ...look }) => {
+  return [...commands, ...roomCommand(context)].flatMap(({ label, run, ...look }) => {
     const message = run(context)
 
     return message === undefined

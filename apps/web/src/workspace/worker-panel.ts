@@ -136,18 +136,26 @@ export const dismissedPanel = (panel: WorkerPanel): WorkerPanel => ({
 export const returnedPanel = (
   panel: WorkerPanel,
   parent: ThreadId | null,
-  { overlaid, waiting }: { readonly overlaid: boolean; readonly waiting: boolean },
+  {
+    overlaid,
+    waiting,
+    room,
+  }: {
+    readonly overlaid: boolean
+    readonly waiting: boolean
+    readonly room?: RoomSummary | null
+  },
 ): WorkerPanel => {
   const closed = closedPanel(panel)
   const place = parent === null ? undefined : closed.sidePlaces[parent]
 
-  if (parent === null || place === undefined) {
-    return closed
+  const remembered = parent && place ? { ...closed, sideChat: { id: place.id, parent } } : closed
+
+  if (room && !overlaid) {
+    return { ...remembered, open: true, view: 'Room', room, focusedRow: panel.focusedRow }
   }
 
-  const remembered = { ...closed, sideChat: { id: place.id, parent } }
-
-  return place.shown && !overlaid
+  return place?.shown && !overlaid
     ? {
         ...remembered,
         open: true,

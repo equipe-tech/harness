@@ -20,6 +20,8 @@ import { linkedThread } from './app-thread-links.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { leftThread } from './workspace/pull-request-state.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { isRoomMember } from './workspace/room-members.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import {
   adjacentThread,
   attentionQueue,
@@ -71,13 +73,19 @@ export const openedChat = (queries: Queries, project: string | undefined, restar
 
 type Opening = {
   readonly queries: Queries
-  readonly model: Pick<AppModel, 'overlaidPanel'>
+  readonly model: AppModel
 }
 
-const returnTo = ({ queries, model }: Opening, id: ThreadId | null) => ({
-  overlaid: model.overlaidPanel,
-  waiting: listedThread(queries.workspace, id)?.status === 'Waiting',
-})
+const returnTo = ({ queries, model }: Opening, id: ThreadId | null) => {
+  const thread = listedThread(queries.workspace, id)
+  const room = onScreenRoom(model)
+
+  return {
+    overlaid: model.overlaidPanel,
+    waiting: thread?.status === 'Waiting',
+    room: thread && room && isRoomMember(thread, room, model.archives[thread.id]) ? room : null,
+  }
+}
 
 const openedThread = ({ queries, model }: Opening, id: ThreadId | null) => ({
   arrival: null,

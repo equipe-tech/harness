@@ -8,13 +8,34 @@ import { workerActions } from './app-activity.ts'
 import type { H } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { roomOpener } from './workspace/components/RoomOpener.ts'
+import type { memberRoom } from './workspace/components/RoomOpener.ts'
 import { threadOptions } from './workspace/components/ThreadOptions.ts'
 import { threadTitleBar } from './workspace/components/ThreadTitleBar.ts'
 import { threadUsage } from './workspace/components/ThreadUsage.ts'
 import { workersOpener } from './workspace/components/WorkerBadges.ts'
+import { onScreenRoom, roomKey } from './workspace/room-panel.ts'
 import { archiveState } from './workspace/thread-summary.ts'
 
-type TitleBar = Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1]
+type TitleBar = Parameters<typeof threadTitleBar<typeof AppMessage.Type>>[1] & {
+  readonly room?: ReturnType<typeof memberRoom>
+}
+
+const headerRoom = (h: H, state: AppModel, { room }: TitleBar) => {
+  const shown = onScreenRoom(state)
+
+  if (!room?.on || (shown && roomKey(shown) === room.key)) {
+    return undefined
+  }
+
+  const { origin } = state.rooms
+
+  return roomOpener(h, {
+    ...room,
+    open: AppMessage.OpenedRoom({ ...room.target, from: 'Thread' }),
+    origin: origin?.from === 'Thread' && origin.key === room.key,
+  }).class('room-opener')
+}
 
 const optionsControl = (h: H, state: AppModel, { detail: thread, summary }: TitleBar) =>
   thread !== undefined &&
@@ -77,6 +98,7 @@ export const sheetHeader = (
       triage,
       bar.detail && threadUsage(h, bar.detail),
       live && optionsControl(h, state, bar),
+      headerRoom(h, state, bar),
       workers &&
         !bar.detail?.starting &&
         !state.workerPanel.open &&

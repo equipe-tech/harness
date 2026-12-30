@@ -13,6 +13,7 @@ export type KeyPress = {
 
 type FocusTarget = {
   readonly autofocus: boolean
+  readonly openOnlyIfFree?: boolean
   readonly readOnly: boolean
   readonly owns: boolean
   readonly claims: boolean
@@ -71,8 +72,10 @@ export const redirectsKey = (press: KeyPress, spot: FocusSpot) =>
   !press.isComposing &&
   (typesText(press) || pastes(press))
 
-export const takesFocusOnOpen = (spot: FocusSpot) =>
-  spot !== 'Hidden' && spot !== 'Arrival' && spot !== 'Field' && spot !== 'Overlay'
+export const takesFocusOnOpen = (spot: FocusSpot, onlyIfFree = false) =>
+  onlyIfFree
+    ? spot === 'Free'
+    : spot !== 'Hidden' && spot !== 'Arrival' && spot !== 'Field' && spot !== 'Overlay'
 
 export const takesFocusOnReturn = (spot: FocusSpot, selecting: boolean) =>
   !selecting && (spot === 'Free' || spot === 'Control')
@@ -139,7 +142,7 @@ export const attachComposerFocus = (
   const opened = () => {
     if (target.claims) {
       claimed()
-    } else if (wanted() && takesFocusOnOpen(focusSpot(node))) {
+    } else if (wanted() && takesFocusOnOpen(focusSpot(node), target.openOnlyIfFree)) {
       focus('End')
     }
   }

@@ -18,7 +18,8 @@ import { terminalTab } from './app-terminals.ts'
 import { canAcknowledge } from './app-thread-read.ts'
 import { paintBackdrop } from './settings/components/Backdrop.ts'
 import { nativeGlass } from './settings/window-appearance.ts'
-import { workerPanel } from './workspace/components/Workers.ts'
+import { memberRoom } from './workspace/components/RoomOpener.ts'
+import { memberTabs, workerPanel } from './workspace/components/Workers.ts'
 import { coversThread } from './workspace/inbox.ts'
 import type { TerminalInput } from './workspace/services/TerminalInput.ts'
 import type { TerminalWatch } from './workspace/services/TerminalWatch.ts'
@@ -85,6 +86,42 @@ export const sidebarScrim = (h: H) =>
     .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
     .on('click', AppMessage.ClosedSidebar())
 
+type DockServices =
+  | HttpClient.HttpClient
+  | Scope.Scope
+  | TerminalInput
+  | TerminalWatch
+  | TimelinePositions
+  | WorkspaceClient
+
+type Coordinator = NonNullable<ReturnType<typeof openThread>>
+
+const dockViews = (
+  h: H,
+  workspace: Extract<WorkspaceResult, { _tag: 'Success' }>,
+  thread: ThreadResult,
+  sideChat: ThreadResult,
+  coordinator: Coordinator,
+  state: AppModel,
+  pullRequest: PageQueries,
+  sources: MentionSources,
+) => ({
+  list: commandListFor(state, coordinator.id),
+  workers: workersOf(workspace.value, coordinator),
+  panel: state.workerPanel,
+  preview: dockedPreview(state.workerPanel, coordinator.pendingQuestion),
+  pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
+  terminal: terminalTab(h, workspace, coordinator, state),
+  sideChats: sideChatsView(h, { workspace, thread, sideChat }, coordinator, state, sources),
+})
+
+export const roomTabs = (room: typeof AppMessage.Type, ...views: Parameters<typeof dockViews>) =>
+  memberTabs<typeof AppMessage.Type, DockServices>(
+    views[0],
+    { ...dockViews(...views), room },
+    workerActions,
+  )
+
 export const workerDock = (
   h: H,
   workspace: WorkspaceResult,
@@ -106,32 +143,22 @@ export const workerDock = (
     return undefined
   }
 
-  return workerPanel<
-    typeof AppMessage.Type,
-    | HttpClient.HttpClient
-    | Scope.Scope
-    | TerminalInput
-    | TerminalWatch
-    | TimelinePositions
-    | WorkspaceClient
-  >(
+  const summary = workspace.value.threads.find(({ id }) => id === coordinator.id)
+  const room = memberRoom(workspace.value.rooms, summary, state)
+
+  return workerPanel<typeof AppMessage.Type, DockServices>(
     h,
     {
       id: coordinator.id,
-      list: commandListFor(state, coordinator.id),
-      workers: workersOf(workspace.value, coordinator),
+      ...dockViews(h, workspace, thread, sideChat, coordinator, state, pullRequest, sources),
+      room: room?.on ? AppMessage.OpenedRoom({ ...room.target, from: 'Thread' }) : undefined,
       profiles: workerProfilesOf(coordinator),
-      panel: state.workerPanel,
       now: state.sidebarNow,
       workspace,
       detail: worker,
       markRead: canAcknowledge(state, workspace, worker),
       workDisplay: state.preferences.workDisplay,
-      preview: dockedPreview(state.workerPanel, coordinator.pendingQuestion),
       environment: environmentSections(h, workspace, coordinator, state),
-      pullRequest: pullRequestTabs(h, workspace, coordinator, state, pullRequest),
-      terminal: terminalTab(h, workspace, coordinator, state),
-      sideChats: sideChatsView(h, { workspace, thread, sideChat }, coordinator, state, sources),
     },
     workerActions,
   )

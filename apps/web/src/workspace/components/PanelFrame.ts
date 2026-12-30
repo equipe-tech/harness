@@ -1,3 +1,5 @@
+import type { Scope } from 'effect'
+import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
@@ -20,12 +22,14 @@ const resizerActions = <M>(actions: WorkerActions<M>): ResizerActions<M> => ({
   nudged: actions.nudgedWidth,
 })
 
-export const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
+const panelName = ({ view }: WorkerPanel) =>
+  view === 'Room' ? 'room' : view === 'Command' ? 'commands' : 'environment'
+
+const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: WorkerActions<M>) =>
   resizer(
     h,
     {
-      label:
-        panel.view === 'Command' ? 'Resize the commands panel' : 'Resize the environment panel',
+      label: `Resize the ${panelName(panel)} panel`,
       placement: 'panel-resizer',
       width: panel.width,
       ...panelWidthLimits,
@@ -35,12 +39,12 @@ export const panelResizer = <M>(h: Html.H<M>, panel: WorkerPanel, actions: Worke
     resizerActions(actions),
   )
 
-export const panelActions = <M, R>(
+const panelActions = <M, R>(
   h: Html.H<M>,
-  { panel, pullRequest }: PanelView<M, R>,
+  { panel, pullRequest }: Pick<PanelView<M, R>, 'panel' | 'pullRequest'>,
   actions: WorkerActions<M>,
 ) => {
-  const commands = panel.view === 'Command'
+  const name = panelName(panel)
   const leads = pullRequest !== undefined && showsPullRequest(panel) && panel.maximized
 
   return h.div.class('worker-actions').children(
@@ -50,7 +54,7 @@ export const panelActions = <M, R>(
         .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
         .attrs({
           type: 'button',
-          'aria-label': commands ? 'Maximize the commands panel' : 'Maximize the environment panel',
+          'aria-label': `Maximize the ${name} panel`,
           'aria-pressed': `${panel.maximized}`,
         })
         .on('click', actions.toggledMaximized)
@@ -59,9 +63,38 @@ export const panelActions = <M, R>(
       .class(buttonClass({ variant: 'ghost', size: 'xs', iconOnly: true }))
       .attrs({
         type: 'button',
-        'aria-label': commands ? 'Close the commands panel' : 'Close the environment panel',
+        'aria-label': `Close the ${name} panel`,
       })
       .on('click', actions.closedPanel)
       .children(icon(h, 'close')),
   )
+}
+
+export const panelFrame = <M, R, B extends View.Input<M, unknown>>(
+  h: Html.H<M>,
+  view: Pick<PanelView<M, R>, 'panel' | 'pullRequest'>,
+  actions: WorkerActions<M>,
+  label: string,
+  tabs: View.Input<M, R | Scope.Scope>,
+  body: B,
+  options?: { readonly focused?: M | undefined; readonly header?: View.Input<M, R> },
+) => {
+  const { panel } = view
+  const { focused, header } = options ?? {}
+  const aside = h.aside.class('worker-panel').attr('aria-label', label)
+
+  return h.div
+    .class('worker-dock')
+    .onMount(PanelWidth({ width: panel.width }))
+    .children(
+      !panel.maximized && panelResizer(h, panel, actions),
+      (focused === undefined
+        ? aside
+        : aside.on('focusin', focused).on('pointerdown', focused)
+      ).children(
+        h.header.class('worker-tabs').children(tabs, panelActions(h, view, actions)),
+        header,
+        body,
+      ),
+    )
 }

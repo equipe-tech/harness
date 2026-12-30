@@ -127,6 +127,7 @@ const editor = (
     },
     historyScope: base ?? key,
     autofocusKey: key,
+    openOnlyIfFree: true,
     focus: composerFocus(state.workerPanel, 'Room'),
   }).attr('aria-describedby', h.id('room-recipients'))
 }

@@ -13,11 +13,13 @@ import { coversThread } from './workspace/inbox.ts'
 import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
+import { onScreenRoom } from './workspace/room-panel.ts'
 import { describedGroup } from './workspace/sidebar-groups.ts'
 import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
 import { closingTerminal } from './workspace/terminal-panel.ts'
 import { isRunning, isSideChat } from './workspace/thread-summary.ts'
 import {
+  composerOwner,
   coversCoordinator,
   focusedSideChat,
   showsPullRequest,
@@ -52,6 +54,7 @@ const openLayers = (model: AppModel) => [
   model.deletion !== null,
   showsRoomLoss(model.rooms.loss),
   model.sideChats.deletion !== null,
+  onScreenRoom(model) !== null && (model.rooms.menu !== null || model.rooms.turningOff !== null),
   showsTerminals(model.workerPanel) && closingTerminal(model.terminals) !== undefined,
   shownMergePrompt(model) !== null,
   showsPullRequestMenu(model),
@@ -85,6 +88,10 @@ const dismissibleLifecycle = (model: AppModel) => {
 }
 
 const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
+  if (composerOwner(model.workerPanel) === 'Room') {
+    return undefined
+  }
+
   if (model.preferences.escapeStopsRun && thread !== undefined && runsOnScreen(model, thread)) {
     return commandMessage(threadCommands, threadCommandContext(thread, model), 'stop')
   }

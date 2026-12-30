@@ -1,0 +1,161 @@
+import { ThreadId } from '@harness/contracts/ids'
+import { RoomPostId } from '@harness/contracts/room'
+import type { RoomPost } from '@harness/contracts/room'
+import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
+import { Effect, Layer, Stream, SubscriptionRef } from 'effect'
+import { KeyValueStore } from 'effect/persistence'
+import { Component } from 'effect/ui'
+import { BrowserHost } from 'effect/ui/html'
+
+import { threadDetail } from './app-scene.test-utils.ts'
+import { AppMessage } from './app-state.ts'
+import { asking, target } from './App.room-questions.fixture.ts'
+import { App } from './App.ts'
+import { openPage } from './room-posts.fixture.ts'
+import { defaultPreferences } from './settings/preferences.ts'
+import {
+  live,
+  unavailable,
+  workspaceHttp,
+  workspaceProtocol,
+  workspaceRequests,
+} from './workspace-rpc.test-utils.ts'
+import { RememberThread } from './workspace/remember-thread.ts'
+import { RoomWatch } from './workspace/services/RoomWatch.ts'
+import type { WatchedRoom } from './workspace/services/RoomWatch.ts'
+import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
+
+const options = document.body.dataset
+
+const member = threadDetail({
+  id: ThreadId.make('search'),
+  title: 'Search',
+  group: { id: 'group', name: 'Checkout', icon: 'bolt' },
+  project: '/project',
+  projectName: 'Project',
+  status: 'Running',
+  provider: 'Codex',
+  lastActivityAt: null,
+})
+
+const waiting = asking('Fix login', 1)
+
+const other = {
+  ...member,
+  id: ThreadId.make('Billing'),
+  title: 'Billing',
+  group: { id: 'other', name: 'Other' },
+}
+
+const members = Array.from(
+  { length: Number(options['members'] ?? 2) - 2 },
+  (_, index): ThreadDetail => ({
+    ...member,
+    title: `Check ${index}`,
+    id: ThreadId.make(`task-${index}`),
+    status: index < 4 ? 'Running' : 'Done',
+  }),
+)
+
+const threads = [member, waiting, ...members, other]
+const rooms = [target, { project: target.project, group: 'other' }]
+const total = Number(options['posts'] ?? 50)
+
+const posts = Array.from({ length: total }, (_, index): RoomPost => ({
+  id: RoomPostId.make(String(index + 1)),
+  sequence: index + 1,
+  at: Date.UTC(2026, 11, 30, 14, index),
+  author: { _tag: 'Thread', thread: index % 2 ? member.id : waiting.id },
+  mentions: [],
+  text:
+    index % 2
+      ? 'The retry lives in payment-queue.ts, not in the worker. It runs twice when the lease expires.'
+      : 'I will take the lease. Leave the retry to me.',
+}))
+
+const requests = workspaceRequests(
+  'GetNewChat',
+  'GetProviderUsage',
+  'GetThreadAlertPreviews',
+  'GetThreadRules',
+  'ListSkills',
+  'MarkThreadRead',
+  'GetThreadSession',
+  'ChangeRoom',
+)
+
+const watches = workspaceWatches(
+  workspaceProtocol(live({ preview: false, threads, rooms }), (id) =>
+    Stream.fromIterable(threads.filter((thread) => thread.id === id)).pipe(
+      Stream.concat(Stream.never),
+    ),
+  ),
+  { token: () => undefined, lock: () => undefined },
+)
+
+const container = document.createElement('div')
+
+container.id = 'app'
+
+document.body.append(container)
+
+Effect.gen(function* () {
+  const page = openPage({ posts, total, hasOlder: false })
+  const room = yield* SubscriptionRef.make<WatchedRoom>(page)
+
+  const http = workspaceHttp(requests).pipe(
+    Layer.provide(
+      requests.toLayer({
+        GetNewChat: unavailable,
+        GetProviderUsage: () => Effect.succeed({ accounts: [] }),
+        GetThreadAlertPreviews: ({ keys }) =>
+          Effect.succeed(keys.map((key) => ({ ...key, text: 'Which engines for Fix login?' }))),
+        GetThreadRules: () =>
+          Effect.succeed({ inactivityDays: null, merged: false, coordination: true }),
+        ListSkills: () => Effect.succeed([]),
+        MarkThreadRead: () => Effect.void,
+        GetThreadSession: () => Effect.succeed(waiting),
+        ChangeRoom: ({ action }) =>
+          SubscriptionRef.set(room, action._tag === 'TurnOn' ? page : { _tag: 'Off' }),
+      }),
+    ),
+  )
+
+  const app = App.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        http,
+        watches,
+        Layer.succeed(RoomWatch, () => SubscriptionRef.changes(room)),
+        RememberThread.toLayer(() => Effect.void),
+        KeyValueStore.layerMemory,
+      ),
+    ),
+  )
+
+  const root = yield* BrowserHost.mountEffect(
+    app,
+    {
+      selected: options['outside'] === undefined ? member.id : other.id,
+      initialPreferences: {
+        ...defaultPreferences,
+        theme: options['light'] === undefined ? 'Dark' : 'Light',
+      },
+    },
+    container,
+  )
+
+  document.addEventListener('show-question', () =>
+    root.send(AppMessage.OpenedRoomQuestion({ thread: waiting.id, sequence: 4 })),
+  )
+
+  document.addEventListener('change-room', () => {
+    Effect.runSync(
+      SubscriptionRef.update(room, (current): WatchedRoom =>
+        current._tag === 'Off' ? page : { _tag: 'Off' },
+      ),
+    )
+  })
+
+  return yield* Effect.never
+}).pipe(Effect.scoped, Effect.runFork)

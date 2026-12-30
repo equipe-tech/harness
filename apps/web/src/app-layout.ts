@@ -2,6 +2,9 @@ import { Component } from 'effect/ui'
 import { HtmlCommand } from 'effect/ui/html'
 
 import { AppDef } from './app-definition.ts'
+import { selectedId } from './app-queries.ts'
+import { AppMessage } from './app-state.ts'
+import { RoomOpener } from './workspace/components/RoomOpener.ts'
 import { PanelOpener } from './workspace/components/WorkerBadges.ts'
 import { savedPanelWidth, savedRail } from './workspace/shell-layout.ts'
 import {
@@ -16,7 +19,9 @@ import {
   cancelledResize,
   dismissedPanel,
   focusedSideChat,
+  leftRoom,
   movedResize,
+  shownRoom,
   nudgedWidth,
   startedResize,
 } from './workspace/worker-panel.ts'
@@ -50,15 +55,25 @@ const toggledPanelSize = AppDef.update('ToggledWorkerPanelSize', ($) => {
 
 const closedWorkerPanel = AppDef.update('ClosedWorkerPanel', ($) => {
   const panel = $.model.workerPanel
-  const next = dismissedPanel(panel)
+  const next = dismissedPanel(leftRoom(panel))
+  const room = shownRoom(panel)
+  const id = selectedId($.queries.workspace, $.model, $.props.selected)
 
   const closed = $.evolve({
     workerPanel: next,
+    rooms: (rooms) => ({ ...rooms, menu: null, turningOff: null }),
     pullRequests: (pullRequests) => ({ ...pullRequests, menu: null }),
   })
 
   return closed.run(
     ...(panel.resize === null ? [] : [savedPanelWidth(next)]),
+    ...(room
+      ? [
+          HtmlCommand.focus(RoomOpener, ({ found }) =>
+            !found && id ? AppMessage.RequestedComposerFocus({ id }) : Component.noop,
+          ),
+        ]
+      : []),
     ...(focusedSideChat(panel) === null
       ? []
       : [HtmlCommand.focus(PanelOpener, () => Component.noop)]),
