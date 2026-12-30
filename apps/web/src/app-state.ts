@@ -25,7 +25,7 @@ import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
-import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
+import { BulkRun, bulkThreadMessages } from './workspace/bulk-threads.ts'
 import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
   ArchiveChange,
@@ -283,8 +283,10 @@ export const stopBlocksRun = (stop: typeof Stop.Type, runId: RunId | undefined) 
 
 export const AppModel = Schema.Struct({
   lifecycleBatch: Schema.NullOr(LifecycleBatch),
+  lifecycleRefusals: Schema.Array(LifecycleBatch),
   lifecycleRequest: Schema.Natural,
-  bulkThreads: Schema.NullOr(BulkThreads),
+  bulkRuns: Schema.Array(BulkRun),
+  bulkFailureRequest: Schema.NullOr(Schema.Natural),
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
   ...inboxFields,
@@ -406,8 +408,10 @@ export const initialModel = (
   groupDrafts: ReadonlyArray<NewChatDraft> = [],
 ): AppModel => ({
   lifecycleBatch: null,
+  lifecycleRefusals: [],
   lifecycleRequest: 0,
-  bulkThreads: null,
+  bulkRuns: [],
+  bulkFailureRequest: null,
   bulkThreadSequence: 0,
   ...initialSidebarViews,
   ...initialSidebarGroups,

@@ -59,6 +59,8 @@ import type { ThreadSettingsOpenRun } from './thread-settings.ts'
 import { storedThreadStarts } from './thread-starts.ts'
 import { storedThreadStorage } from './thread-storage.ts'
 import { storedWorkspaceSettings } from './workspace-settings.ts'
+import { storedWorktreeRemovals } from './worktree-removals.ts'
+import type { WorktreeRemovals } from './worktree-removals.ts'
 
 export type StoredThread = typeof PlacedThread.Type
 
@@ -120,6 +122,7 @@ export class ThreadCatalog extends Context.Service<
     readonly storage: ReturnType<typeof storedThreadStorage>
     readonly branches: ThreadBranches
     readonly deletions: ThreadDeletions
+    readonly removals: WorktreeRemovals
     readonly taskWorktrees: ReturnType<typeof storedTaskWorktrees>
     readonly organization: ThreadOrganization
   }
@@ -315,6 +318,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
       remove: (id, confirmed, discard, summaries) =>
         change(deletions.remove(id, confirmed, discard, summaries), id),
     },
+    removals: storedWorktreeRemovals(sql),
     taskWorktrees: storedTaskWorktrees(sql),
     organization: storedThreadOrganization(sql),
   })

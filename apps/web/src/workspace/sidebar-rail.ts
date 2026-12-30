@@ -1,5 +1,8 @@
 import { Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
 
+import type { WorkspaceResult } from '../app-sheet.ts'
+import type { AppModel } from '../app-state.ts'
 import { clampWidth, ownsDrag, WidthDrag } from './width-drag.ts'
 
 export const railLimits = { min: 200, max: 360, step: 16 }
@@ -10,6 +13,15 @@ export const showsSidebarOverlay = (shell: {
   readonly panelOpen: boolean
   readonly overlaidSidebar: boolean
 }) => shell.panelOpen && shell.overlaidSidebar
+
+export const showsWorkspaceSidebar = (
+  { settings, overlaidSidebar, panelOpen, usageDialogOpen, rail }: AppModel,
+  workspace: WorkspaceResult,
+) =>
+  settings === null &&
+  AsyncResult.isSuccess(workspace) &&
+  !workspace.value.preview &&
+  (overlaidSidebar ? panelOpen || usageDialogOpen : !rail.collapsed)
 
 const collapseDistance = 72
 

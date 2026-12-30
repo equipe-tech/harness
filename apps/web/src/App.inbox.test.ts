@@ -247,11 +247,11 @@ test('settles reversed read replies in one Inbox batch on their own threads', ()
 
   view.fail(readDone, new WorkspaceError({ reason: 'Unavailable' }))
 
-  expect(outcomes()).toEqual(['Broken buildPendingRelease notesFailed: Unavailable'])
+  expect(outcomes()).toEqual(['Release notesCould not change this thread. Try again.'])
 
   view.resolve(readFailure, Component.noop)
 
-  expect(outcomes()).toEqual(['Broken buildSucceededRelease notesFailed: Unavailable'])
+  expect(outcomes()).toEqual(['Release notesCould not change this thread. Try again.'])
 })
 
 test('Inbox bulk reads skip a pending mark unread but not an unrelated pin', () => {

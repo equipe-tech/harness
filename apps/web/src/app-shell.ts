@@ -85,6 +85,15 @@ export const sidebarScrim = (h: H) =>
     .attrs({ type: 'button', tabindex: '-1', 'aria-label': 'Dismiss sidebar' })
     .on('click', AppMessage.ClosedSidebar())
 
+export const dockedCoordinator = (
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+) =>
+  state.workerPanel.open && !coversThread(state) && AsyncResult.isSuccess(workspace)
+    ? openThread(thread, state.selected)
+    : undefined
+
 export const workerDock = (
   h: H,
   workspace: WorkspaceResult,
@@ -95,14 +104,9 @@ export const workerDock = (
   pullRequest: PageQueries,
   sources: MentionSources,
 ) => {
-  const coordinator = openThread(thread, state.selected)
+  const coordinator = dockedCoordinator(workspace, thread, state)
 
-  if (
-    !state.workerPanel.open ||
-    coversThread(state) ||
-    coordinator === undefined ||
-    !AsyncResult.isSuccess(workspace)
-  ) {
+  if (coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
     return undefined
   }
 

@@ -7,17 +7,14 @@ import { icon } from '#components/Icon'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
+import type { bulkFailurePage } from '../bulk-threads.ts'
 import { showsGroupSaving } from '../group-moves.ts'
-import {
-  selectionBusy,
-  selectionMenuKey,
-  selectionPlans,
-  showsLifecyclePanel,
-} from '../selection-actions.ts'
+import { selectionBusy, selectionMenuKey, selectionPlans } from '../selection-actions.ts'
 import { describedGroup, groupErrorText } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
+import { sidebarPanel } from '../sidebar-panel.ts'
 import { selectableThread } from '../sidebar-selection.ts'
-import { bulkThreadReport } from './BulkThreads.ts'
+import { bulkRunFailures } from './BulkThreads.ts'
 import { groupMark } from './GroupMark.ts'
 import { lifecyclePanel } from './LifecyclePanel.ts'
 import { selectionBar } from './SelectionBar.ts'
@@ -94,15 +91,23 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
   }
 }
 
-const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
-  const { bulkThreads, groupEditor: editor, groupPending, groupError } = model
+type FailurePage = ReturnType<typeof bulkFailurePage>
+
+const panelContent = (
+  h: H,
+  model: AppModel,
+  workspace: Workspace,
+  unavailable: boolean,
+  failures: FailurePage,
+) => {
+  const { groupEditor: editor, groupPending, groupError } = model
 
   if (editor) {
     return groupEditor(h, workspace, editor, groupPending)
   }
 
   return [
-    !groupPending && bulkThreads && bulkThreadReport(h, bulkThreads, model, workspace),
+    ...(failures ? bulkRunFailures(h, failures) : []),
     unavailable &&
       h.p
         .attr('role', 'alert')
@@ -115,8 +120,14 @@ const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: 
   ]
 }
 
-const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
-  const { bulkThreads, groupEditor: editor, groupError } = model
+const groupPanel = (
+  h: H,
+  model: AppModel,
+  workspace: Workspace,
+  unavailable: boolean,
+  failures: FailurePage,
+) => {
+  const { groupEditor: editor, groupError } = model
 
   if (describedGroup(editor)) {
     return undefined
@@ -124,7 +135,7 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
 
   const saving = showsGroupSaving(model, workspace.threads)
 
-  if (!unavailable && !bulkThreads && !editor && !groupError && !saving) {
+  if (![unavailable, failures, editor, groupError, saving].some(Boolean)) {
     return undefined
   }
 
@@ -133,7 +144,7 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
     .children(
       groupError && h.p.attr('role', 'alert').children(groupErrorText(groupError)),
       saving && h.p.attr('role', 'status').children('Saving group…'),
-      panelContent(h, model, workspace, unavailable),
+      panelContent(h, model, workspace, unavailable, failures),
     )
 }
 
@@ -143,6 +154,7 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
   }
 
   const { selection, groupMenu } = model
+  const panel = sidebarPanel(model)
   const busy = selectionBusy(model)
   const plans = selectionPlans(workspace, model)
   const unavailable = selection !== null && !busy && plans === null
@@ -157,8 +169,9 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
             menuOpen: groupMenu?.key === selectionMenuKey,
             busy,
           }),
-    panel: showsLifecyclePanel(model)
-      ? lifecyclePanel(h, model, workspace)
-      : groupPanel(h, model, workspace, unavailable),
+    panel:
+      panel.kind === 'Lifecycle'
+        ? lifecyclePanel(h, model, workspace, panel.batch)
+        : groupPanel(h, model, workspace, unavailable, panel.failures),
   }
 }

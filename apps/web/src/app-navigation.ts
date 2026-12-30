@@ -15,7 +15,7 @@ import type { AppModel } from './app-state.ts'
 import { updatePill } from './desktop-update-status.ts'
 import type { ProjectSource } from './projects/project-sources.ts'
 import { GitHubCliAlert } from './workspace/components/GitHubCliAlert.ts'
-import { lifecycleLine } from './workspace/components/LifecycleLine.ts'
+import { lifecycleFooter, lifecycleLine } from './workspace/components/LifecycleLine.ts'
 import { sidebar } from './workspace/components/Sidebar.ts'
 import type { SidebarDrop } from './workspace/components/SidebarDrag.ts'
 import { sidebarGroups } from './workspace/components/SidebarGroups.ts'
@@ -175,7 +175,10 @@ export const navigation = (
     workspace.value.preview ? previewActions : groupActions(workspace, state),
     appUsage(h, state, state.usageDialogOpen ? 'Dialog' : 'Summary'),
     updateIndicators(h, state),
-    sidebarGroups(h, state, shown),
+    {
+      ...sidebarGroups(h, state, shown),
+      notice: lifecycleFooter(h, workspace, state),
+    },
   )
 }
 

@@ -12,6 +12,8 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 import { projectHeading } from '../../projects/components/ProjectHeading.ts'
 import { sourceButtons } from '../../projects/project-sources.ts'
 import type { ProjectSource } from '../../projects/project-sources.ts'
+import { archivingCount } from '../bulk-threads.ts'
+import type { BulkRun } from '../bulk-threads.ts'
 import type { KeptResult } from '../inbox.ts'
 import type { InlineRename } from '../inline-rename.ts'
 import type { HeadingMenu } from '../sidebar-groups.ts'
@@ -63,6 +65,7 @@ type SidebarState = ThreadRowState & {
   readonly projectOptions: HeadingMenu | null
   readonly projectRename: InlineRename | null
   readonly archiveNotice: ArchiveNotice | null
+  readonly bulkRuns: ReadonlyArray<BulkRun>
 }
 
 type Actions<M> = ThreadRowActions<M> & {
@@ -95,6 +98,7 @@ type Actions<M> = ThreadRowActions<M> & {
 type SidebarControls<M> = {
   readonly selection?: View.Content<M, never> | undefined
   readonly panel?: View.Content<M, never> | undefined
+  readonly notice?: View.Content<M, never> | undefined
 }
 
 const glyphBadge = badgeClass({ size: 'sm', glyph: true })
@@ -422,7 +426,12 @@ export const sidebar = <M, R, U>(
       listControls(h, state, actions, controls),
       views[state.view](),
       h.div.class('sidebar-footer').children(
-        archiveNotice(h, state.archiveNotice, actions.requestedArchiveUndo),
+        controls?.notice,
+        archiveNotice(
+          h,
+          { archiving: archivingCount(state.bulkRuns), notice: state.archiveNotice },
+          actions.requestedArchiveUndo,
+        ),
         h.div
           .class('sidebar-tools')
           .attr('data-reconnecting', state.reconnecting ? '' : undefined)

@@ -21,7 +21,7 @@ import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage, idleStop, stopBlocksRun } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { clearedThreadChanges } from './app-thread-changes.ts'
-import { withoutArchiveError } from './workspace/components/ThreadArchive.ts'
+import { withoutArchiveError, withoutNoticed } from './workspace/components/ThreadArchive.ts'
 import { deletedThread } from './workspace/components/ThreadDeletion.ts'
 import { draftSubmission, unchangedDraft } from './workspace/draft-submission.ts'
 import { confirmedAgentDelivery } from './workspace/pull-request-state.ts'
@@ -425,7 +425,7 @@ export const savedDraftUpdates = {
       pullRequests: (panel) => ({ ...panel, deliveries: Record.remove(panel.deliveries, id) }),
       unsavedDrafts: (unsaved) => withoutUnsaved(unsaved, id),
       archives: ({ [id]: _archive, ...archives }) => archives,
-      archiveNotice: (notice) => (notice?.id === id ? null : notice),
+      archiveNotice: (notice) => withoutNoticed(notice, id),
     }).run(saveEditor(id, blankDraft)),
   ),
   ...newChatDraftUpdates,

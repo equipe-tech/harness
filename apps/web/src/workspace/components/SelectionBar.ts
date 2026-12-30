@@ -41,12 +41,11 @@ const bulkChoice = (plan: BulkPlan, glyph: IconName): ReadonlyArray<SelectionCho
   }
 
   const count = eligible < plan.items.length ? ` (${eligible})` : ''
-  const label = `${bulkLabels[plan.action]}${count}${plan.action === 'Archive' ? '…' : ''}`
 
   return [
     {
       value: plan.action,
-      label,
+      label: `${bulkLabels[plan.action]}${count}`,
       icon: glyph,
       message: AppMessage.RequestedBulkThreads({ plan }),
     },

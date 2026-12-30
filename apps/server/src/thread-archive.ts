@@ -4,10 +4,12 @@ import type { WorktreeOutcome } from '@harness/contracts/workspace-rpc'
 import { isWorker, ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type {
   ArchiveCondition,
+  SavedThread,
   ThreadAuthority,
   ThreadLockError,
 } from '@harness/thread-runtime/thread-runtime'
-import { Clock, Context, Effect, FileSystem, Layer, Option } from 'effect'
+import { Clock, Context, Duration, Effect, FileSystem, Layer, Option } from 'effect'
+import type { Fiber } from 'effect'
 
 import { catalogThread } from './project-folders.ts'
 import { stopSideChats } from './side-chat-stops.ts'
@@ -22,7 +24,7 @@ export class ThreadArchive extends Context.Service<
     readonly archive: (
       id: ThreadId,
       condition?: ArchiveCondition,
-    ) => Effect.Effect<WorktreeOutcome, WorkspaceError>
+    ) => Effect.Effect<Fiber.Fiber<WorktreeOutcome>, WorkspaceError>
     readonly unarchive: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
     readonly reopen: (id: ThreadId) => Effect.Effect<void, WorkspaceError>
   }
@@ -98,7 +100,12 @@ export const coordinatorThread = (id: ThreadId) =>
     return thread
   })
 
-export const threadArchiveLayer = (authority: ThreadAuthority) =>
+export const archiveGraceMs = 15_000
+
+export const threadArchiveLayer = (
+  authority: ThreadAuthority,
+  cleanupDelay: Duration.Input = Duration.zero,
+) =>
   Layer.effect(
     ThreadArchive,
     Effect.gen(function* () {
@@ -106,6 +113,7 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
       const catalog = yield* ThreadCatalog
       const execution = yield* ThreadExecution
       const worktrees = yield* WorktreeReclaim
+      const scope = yield* Effect.scope
 
       const coordinator = (id: ThreadId) =>
         coordinatorThread(id).pipe(Effect.provideService(ThreadCatalog, catalog))
@@ -190,6 +198,23 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
         return yield* worktrees.exclusive(commitArchive(id, stopped, condition))
       })
 
+      const releaseWorktrees = Effect.fnUntraced(function* (
+        id: ThreadId,
+        thread: Pick<SavedThread, 'cwd' | 'project'>,
+      ) {
+        const current = yield* catalog.find(id).pipe(Effect.orElseSucceed(Option.none))
+
+        const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(cleanupDelay)
+
+        if (
+          Option.exists(current, ({ archivedAt }) => archivedAt !== null && archivedAt <= cutoff)
+        ) {
+          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
+        }
+
+        return yield* worktrees.reclaim(thread)
+      })
+
       const archive = (id: ThreadId, condition?: ArchiveCondition) =>
         Effect.gen(function* () {
           const thread = yield* coordinator(id)
@@ -208,9 +233,10 @@ export const threadArchiveLayer = (authority: ThreadAuthority) =>
             .withWorkers(id)
             .pipe(Effect.flatMap(execution.closeCommandSessions), Effect.mapError(unavailable))
 
-          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
-
-          return yield* worktrees.reclaim(thread)
+          return yield* releaseWorktrees(id, thread).pipe(
+            Effect.delay(cleanupDelay),
+            Effect.forkIn(scope),
+          )
         })
 
       const unarchive = (id: ThreadId) =>

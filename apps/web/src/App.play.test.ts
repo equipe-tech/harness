@@ -1010,7 +1010,7 @@ test('closes the selection menu for good when the connection drops', async () =>
   await Effect.gen(function* () {
     const live: Workspace = { preview: false, threads: [snapshot] }
     const rows = yield* Queue.unbounded<Workspace | null>()
-    const archive = HtmlLocator.role('menuitem', { name: 'Archive…' })
+    const archive = HtmlLocator.role('menuitem', { name: 'Archive' })
     const clear = button('Clear selection')
 
     yield* Queue.offer(rows, live)

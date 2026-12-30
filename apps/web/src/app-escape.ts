@@ -4,17 +4,18 @@ import { chatThread } from './app-chat-thread.ts'
 import { threadCommandContext, threadCommands } from './app-commands.ts'
 import { selectedId } from './app-queries.ts'
 import { composerThread } from './app-sheet.ts'
-import type { AppScope } from './app-sheet.ts'
+import type { AppScope, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { coversThread } from './workspace/inbox.ts'
-import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
+import { lifecycleLineBatch } from './workspace/lifecycle-outcome.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { describedGroup } from './workspace/sidebar-groups.ts'
-import { showsSidebarOverlay } from './workspace/sidebar-rail.ts'
+import { sidebarPanel } from './workspace/sidebar-panel.ts'
+import { showsSidebarOverlay, showsWorkspaceSidebar } from './workspace/sidebar-rail.ts'
 import { closingTerminal } from './workspace/terminal-panel.ts'
 import { isRunning, isSideChat } from './workspace/thread-summary.ts'
 import {
@@ -76,10 +77,20 @@ const dismissesSidebar = (model: AppModel) =>
 
 const triages = (model: AppModel) => model.view === 'Inbox' && !coversThread(model)
 
-const dismissibleLifecycle = (model: AppModel) => {
-  const batch = visibleLifecycleBatch(model)
+const dismissibleSidebarPanel = (model: AppModel, workspace: WorkspaceResult | undefined) => {
+  if (!workspace || !showsWorkspaceSidebar(model, workspace)) {
+    return undefined
+  }
 
-  return batch && !(showsLifecycleLine(batch) && triages(model)) ? batch : null
+  const panel = sidebarPanel(model)
+
+  if (panel.kind === 'Lifecycle') {
+    return AppMessage.DismissedLifecycle({ request: panel.batch.request })
+  }
+
+  return panel.failures
+    ? AppMessage.DismissedBulkThreads({ request: panel.failures.run.request })
+    : undefined
 }
 
 const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
@@ -101,19 +112,25 @@ export const focusedChat = ({ model, props, queries }: AppScope) => {
   return { state, thread: composerThread(queries.workspace, thread, state) }
 }
 
-export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined) => {
+export const escapeMessage = (
+  model: AppModel,
+  thread: ThreadDetail | undefined,
+  workspace?: WorkspaceResult,
+) => {
   if (openLayers(model).includes(true)) {
     return undefined
   }
 
-  const lifecycle = dismissibleLifecycle(model)
+  const line = lifecycleLineBatch(model)
 
-  if (lifecycle && model.settings === null) {
-    return AppMessage.DismissedLifecycle({ request: lifecycle.request })
+  if (line && !triages(model)) {
+    return AppMessage.DismissedLifecycle({ request: line.request })
   }
 
-  if (model.bulkThreads !== null) {
-    return AppMessage.DismissedBulkThreads({ request: model.bulkThreadSequence })
+  const panel = dismissibleSidebarPanel(model, workspace)
+
+  if (panel) {
+    return panel
   }
 
   if (dismissesSidebar(model)) {

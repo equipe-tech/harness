@@ -208,17 +208,17 @@ export const linkedDirectory = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   common: string,
   path: string,
+  original: string = path,
 ) {
-  const dot = join(path, '.git')
-  const pointer = yield* metadata(fs, dot)
+  const pointer = yield* metadata(fs, join(path, '.git'))
 
   if (!pointer.startsWith('gitdir: ')) {
     return yield* conflict()
   }
 
-  const admin = yield* adminDirectory(fs, common, resolve(path, pointer.slice(8)))
+  const admin = yield* adminDirectory(fs, common, resolve(original, pointer.slice(8)))
 
-  if (resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== dot) {
+  if (resolve(admin, yield* metadata(fs, join(admin, 'gitdir'))) !== join(original, '.git')) {
     return yield* conflict()
   }
 

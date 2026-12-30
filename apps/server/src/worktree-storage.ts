@@ -8,10 +8,11 @@ import type { BranchOwnership } from './automatic-branch.ts'
 import { reservedBranches, sweepMergedBranches } from './branch-sweep.ts'
 import { conflict, linkedHead, localGit, repository } from './checkout-repair-path.ts'
 import { confirmDetached, confirmedCheckout, recoveredDetached } from './checkout-repair-refs.ts'
-import { branchExists, branchHolder, removeWorktree } from './git-checkout.ts'
+import { branchExists, branchHolder } from './git-checkout.ts'
 import { isDisplaced, restoreRetiredBranch, retireBranch } from './retired-branch.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { backupBase, backupRef, restoreBackup, saveBackup } from './worktree-backup.ts'
+import type { WorktreeRemoval } from './worktree-removal.ts'
 import {
   checkRepository,
   inspectStorage,
@@ -47,7 +48,12 @@ const freeBranch = (project: string, branch: string) =>
     return (yield* branchExists(project, branch)) && !(yield* heldElsewhere(project, branch))
   })
 
-export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusive) => {
+export const makeWorktreeStorage = (
+  context: StorageContext,
+  exclusive: Exclusive,
+  removal: WorktreeRemoval,
+  archiveGraceMs: number,
+) => {
   const { fs, catalog } = context
   const { archives, branches, storage } = catalog
 
@@ -282,7 +288,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
           yield* backup.verify
         }
 
-        yield* removeWorktree(project, real, false)
+        yield* removal.remove(project, path, real, false)
       }).pipe(
         Effect.tapError(() =>
           recoverRemoval(target, plan, backup).pipe(
@@ -321,9 +327,23 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
       const now = yield* Clock.currentTimeMillis
       const plan = yield* inspectStorage(context, target, policy, now)
 
-      yield* execute(target, plan)
+      return yield* exclusive(
+        Effect.gen(function* () {
+          const { users } = yield* storageUsers(context, target)
+          const cutoff = (yield* Clock.currentTimeMillis) - archiveGraceMs
 
-      return { _tag: 'Removed', path } as const
+          if (
+            archiveGraceMs > 0 &&
+            users.some(({ archivedAt }) => archivedAt === null || archivedAt > cutoff)
+          ) {
+            return { _tag: 'None' } as const
+          }
+
+          yield* execute(target, plan)
+
+          return { _tag: 'Removed', path } as const
+        }),
+      )
     }).pipe(
       Effect.catchTag('RetainedWorktree', () => Effect.succeed<WorktreeOutcome>({ _tag: 'None' })),
       Effect.catch((error) =>
@@ -333,7 +353,7 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
           reason: error._tag === 'UnsafeCheckout' ? error.reason : 'Unavailable',
         }),
       ),
-      exclusive,
+      removal.inTurn,
     )
 
   const scheduled = Effect.gen(function* () {
@@ -343,10 +363,11 @@ export const makeWorktreeStorage = (context: StorageContext, exclusive: Exclusiv
       return
     }
 
-    const cutoff = (yield* Clock.currentTimeMillis) - hours * 3_600_000
+    const ageLimit = Math.max(archiveGraceMs, hours * 3_600_000)
+    const cutoff = (yield* Clock.currentTimeMillis) - ageLimit
 
     for (const row of yield* storage.entries) {
-      if (row.archivedAt === null || (hours !== 0 && row.archivedAt > cutoff)) {
+      if (row.archivedAt === null || (ageLimit > 0 && row.archivedAt > cutoff)) {
         continue
       }
 

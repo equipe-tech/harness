@@ -12,8 +12,9 @@ import {
   WorkspaceLiveRpc,
   WorkspaceRpc,
   workspaceSyncHeader,
+  WorktreeOutcome,
 } from '@harness/contracts/workspace-rpc'
-import type { CreateThread, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
+import type { CreateThread } from '@harness/contracts/workspace-rpc'
 import { workspaceResumeHeader } from '@harness/contracts/workspace-sync'
 import { Effect, Layer, Stream } from 'effect'
 import { RateLimiter } from 'effect/persistence'
@@ -136,9 +137,9 @@ export const workspaceHandlers = (live: boolean, port: number) =>
 
         const published = () => Effect.sync(() => execution.changes.publishWorkspace())
 
-        const archiveReceipt = (id: ThreadId) => (worktree: WorktreeOutcome) => ({
+        const archiveReceipt = (id: ThreadId) => () => ({
           revision: execution.changes.publishArchive(id),
-          worktree,
+          worktree: WorktreeOutcome.cases.None.make({}),
         })
 
         return {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Queue } from 'effect'
 
 import { workspaceHttp, workspaceRequests } from '../../workspace-rpc.test-utils.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
@@ -39,4 +39,42 @@ test('a server without conditional archive refuses a reviewed completion and arc
 
     expect(archived).toEqual(['done'])
   }).pipe(Effect.provide(ArchiveThread.layer.pipe(Layer.provide(client))), Effect.runPromise)
+})
+
+test('leaves browser connections free for other requests while a large batch is archived', async () => {
+  const ids = Array.from({ length: 8 }, (_, index) => ThreadId.make(`thread-${index}`))
+
+  await Effect.gen(function* () {
+    const started = yield* Queue.unbounded<string>()
+    const release = yield* Deferred.make<void>()
+
+    const client = WorkspaceClient.layer.pipe(
+      Layer.provide(workspaceHttp(olderServer)),
+      Layer.provide(
+        olderServer.toLayer({
+          ArchiveThread: ({ id }) =>
+            Queue.offer(started, id).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({ revision: 1, worktree: { _tag: 'None' as const } }),
+            ),
+        }),
+      ),
+    )
+
+    yield* Effect.gen(function* () {
+      const batch = yield* Effect.forkChild(
+        Effect.forEach(ids, (id) => ArchiveThread.make({ id }).effect, {
+          concurrency: 'unbounded',
+        }),
+      )
+
+      const first = yield* Queue.takeBetween(started, 3, ids.length)
+
+      expect(first).toHaveLength(3)
+
+      yield* Deferred.succeed(release, undefined)
+
+      expect(yield* Fiber.join(batch)).toHaveLength(ids.length)
+    }).pipe(Effect.provide(ArchiveThread.layer.pipe(Layer.provide(client))))
+  }).pipe(Effect.runPromise)
 })
