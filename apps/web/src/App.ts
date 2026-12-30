@@ -407,7 +407,7 @@ export const AppNoDeps = AppDef.make({
         pullRequestMergeDialog(h, state, workspace),
         groupDialog(h, model),
         roomOffDialog(h, state, h.queries),
-        roomLossDialog(h, state),
+        roomLossDialog(h, state, workspace),
         appProjectDialog(h, model),
         appPalette(h, { model, props: h.props, queries: h.queries }),
         model.preferences.inAppNotifications &&

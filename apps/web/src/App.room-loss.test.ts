@@ -189,19 +189,31 @@ test('a late count and stale approvals never authorize a later edit of the same 
 
   expect(view.model.rooms.loss?.rooms).toEqual(counts(7))
 
-  view.send(AppMessage.ConfirmedRoomLoss({ sequence: view.model.groupSequence })).expectExact(
-    issued(
-      ChangeThreadGroup.make({
-        request: {
-          project,
-          action: 'remove',
-          threads: [api.id],
-          expectedMemberships: drop.expectedMemberships,
-          deletesRooms: [{ group: 'api', sequence: 7 }],
-        },
-      }),
-    ),
-  )
+  const confirm = AppMessage.ConfirmedRoomLoss({ sequence: view.model.groupSequence })
+
+  view
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .send(confirm)
+    .expectExact()
+
+  expect(view.model.rooms.loss?.rooms).toEqual(counts(7))
+
+  view
+    .loaded('workspace', workspace)
+    .send(confirm)
+    .expectExact(
+      issued(
+        ChangeThreadGroup.make({
+          request: {
+            project,
+            action: 'remove',
+            threads: [api.id],
+            expectedMemberships: drop.expectedMemberships,
+            deletesRooms: [{ group: 'api', sequence: 7 }],
+          },
+        }),
+      ),
+    )
 })
 
 test('Escape closes a higher palette first, then cancels a count without clearing the selection or stopping the run', () => {
@@ -336,6 +348,34 @@ test('ungroup confirms once including archived threads, keeping the usual panel 
     .expectExact()
     .click(button('Confirm ungroup'))
     .expectExact(edit(0))
+})
+
+test('ungroup waits for the workspace to reconnect and asks again if the post count changed', () => {
+  const confirm = button('Ungroup and delete room')
+
+  scene()
+    .childEmit(Menu, 'group-options-["/service","api"]', MenuEvents.Picked({ value: 'Ungroup' }))
+    .resolve(count, counts(1))
+    .loaded('workspace', { ...workspace, reconnecting: true })
+    .expect(confirm)
+    .toHaveAttribute('aria-disabled', 'true')
+    .expect(confirm)
+    .toHaveAttribute('aria-description', 'Waiting for the connection')
+    .click(confirm)
+    .expectIgnored()
+    .expect(button('Cancel'))
+    .toBeDisabled(false)
+    .loaded('workspace', workspace)
+    .expect(confirm)
+    .toHaveAttribute('aria-disabled', 'false')
+    .expect(confirm)
+    .toHaveAttribute('aria-description', false)
+    .click(confirm)
+    .fail(ChangeThreadGroup, changed)
+    .expectExact(count)
+    .resolve(count, counts(2))
+    .expect(dialog)
+    .toHaveText(/all 2 posts.*New posts arrived/u)
 })
 
 test('both write commands preserve the server’s Changed refusal', async () => {

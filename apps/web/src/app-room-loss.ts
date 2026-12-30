@@ -16,6 +16,7 @@ import { endedRooms, showsRoomLoss } from './workspace/ended-rooms.ts'
 import { settledGroupMove } from './workspace/group-moves.ts'
 import { CountLostPosts } from './workspace/room-commands.ts'
 import type { RoomLoss } from './workspace/room-panel.ts'
+import { isReconnecting } from './workspace/workspace-connection.ts'
 
 type Update = Parameters<typeof visibleWorkspace>[0]
 
@@ -212,7 +213,11 @@ export const roomLossUpdates = {
   ConfirmedRoomLoss: AppDef.update('ConfirmedRoomLoss', ($, { sequence }) => {
     const loss = currentLoss($.model, sequence)
 
-    return loss && !loss.sending && !checking(loss) ? send($, loss) : $.model
+    if (!loss || loss.sending || checking(loss) || isReconnecting($.queries.workspace)) {
+      return $.model
+    }
+
+    return send($, loss)
   }),
   ClosedRoomLoss: AppDef.update('ClosedRoomLoss', ($, { sequence }) => {
     const loss = currentLoss($.model, sequence)
