@@ -138,6 +138,7 @@ The [architecture](../ARCHITECTURE.md) describes the current system and links to
 | [0131](0131-ask-beside-a-running-thread-in-a-side-chat.md) | Ask beside a running thread in a side chat | Accepted |
 | [0133](0133-continue-interrupted-runs-when-the-server-starts.md) | Continue interrupted runs when the server starts | Accepted |
 | [0134](0134-keep-the-display-on-while-agents-work.md) | Keep the display on while agents work | Accepted |
+| [0135](0135-share-a-room-between-the-threads-of-a-group.md) | Share a room between the threads of a group | Proposed |
 
 ## When to write an ADR
 
