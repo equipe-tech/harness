@@ -134,6 +134,18 @@ const shownIndices = (keys: ReadonlyArray<string>, visible: ReadonlyArray<string
     : keys.slice(-14).map((_, slot, page) => keys.length - page.length + slot)
 }
 
+const shownRow = (posts: Props['posts'], index: number) => {
+  const post = posts[index]
+
+  if (!post) {
+    return
+  }
+
+  const previous = posts[index - 1]
+
+  return roomRows(previous ? [previous, post] : [post]).at(-1)
+}
+
 const postingHint = ({ offline, readOnly }: Props) => {
   if (offline) {
     return 'Waiting for the connection'
@@ -146,13 +158,12 @@ const postList = (h: LogH, props: Props, model: typeof RoomLogModel.Type) => {
   const { posts, outgoing, threads, members, total, resending, hasOlder } = props
   const hint = postingHint(props)
   const resendHint = hint ?? (resending ? 'Sending the last post' : undefined)
-  const rows = roomRows(posts)
   const keys = outgoing ? keysWithOutgoing(posts)(outgoing) : postKeys(posts)
   const indices = shownIndices(keys, model.visible)
   const setSize = String(total + (outgoing ? 1 : 0))
 
   const item = (index: number) => {
-    const row = rows[index]
+    const row = shownRow(posts, index)
     const li = h.li.class('room-post').attr('aria-setsize', setSize)
 
     if (row) {

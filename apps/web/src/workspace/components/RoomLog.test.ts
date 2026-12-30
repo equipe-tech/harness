@@ -1,4 +1,4 @@
-import { test } from 'bun:test'
+import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
 import { RoomPostId } from '@harness/contracts/room'
@@ -85,6 +85,52 @@ const sent = (deliveries: ReadonlyArray<RoomDelivery>) =>
 const again = HtmlLocator.role('button', { name: 'Send again' })
 
 const atEnd = { visible: [post.id], atEnd: true, first: 0 }
+
+test('an arrival groups only the visible posts and rechecks their offscreen predecessor', () => {
+  const read = new Set<number>()
+  const noon = new Date(2026, 11, 30, 12).getTime()
+
+  const entry = (sequence: number): RoomPost => ({
+    ...post,
+    id: RoomPostId.make(`post-${sequence}`),
+    sequence,
+    get at() {
+      read.add(sequence)
+
+      return noon + sequence * 1000
+    },
+  })
+
+  const history = Array.from({ length: 98 }, (_, i) => entry(i + 1))
+  const previous = entry(99)
+  const last = entry(100)
+  const arriving = entry(101)
+  const posts = [...history, previous, last]
+
+  const view = HtmlScene.start(RoomLog, { ...props, posts, total: 100 })
+    .mounted(RoomLogWindow, { visible: [last.id], first: 99, atEnd: true })
+    .expect(Locator.className('room-by'))
+    .toBeAbsent()
+
+  read.clear()
+
+  view
+    .props({ ...props, posts: [...posts, arriving], total: 101 })
+    .mounted(RoomLogWindow, { visible: [last.id, arriving.id], first: 99, atEnd: true })
+    .expect(Locator.className('room-follow-time'))
+    .toHaveCount(2)
+
+  expect(read.size).toBeLessThanOrEqual(3)
+
+  const yesterday = { ...previous, at: new Date(2026, 11, 29, 12).getTime() }
+
+  view
+    .props({ ...props, posts: [...history, yesterday, last, arriving], total: 101 })
+    .expect(Locator.className('room-day'))
+    .toHaveCount(1)
+    .expect(Locator.className('room-by'))
+    .toHaveCount(1)
+})
 
 test('reports each delivery independently and offers one resend only after all recipients settle', () => {
   const others: ReadonlyArray<RoomDelivery> = [
