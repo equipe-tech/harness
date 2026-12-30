@@ -14,6 +14,7 @@ export const SettingsArea = Schema.Literals([
   'Worktrees',
   'Git & GitHub',
   'Server',
+  'Experimental',
   'Updates',
 ])
 
@@ -26,5 +27,5 @@ export const settingsGroups: ReadonlyArray<{
   { label: 'You', areas: ['Appearance', 'Chat', 'Notifications', 'Terminal'] },
   { label: 'Agents', areas: ['Providers', 'Usage', 'Models', 'Threads', 'Memory'] },
   { label: 'Code', areas: ['Projects', 'Worktrees', 'Git & GitHub'] },
-  { label: 'System', areas: ['Server', 'Updates'] },
+  { label: 'System', areas: ['Server', 'Experimental', 'Updates'] },
 ]

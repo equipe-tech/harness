@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { PlacementSide } from '@harness/contracts/thread-placement'
 import type { NewChat, ThreadAlertPreview, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
@@ -201,6 +202,7 @@ export const content = (
   { workspace, thread, ...sources }: Queries & MentionSources,
   state: AppModel,
   maximized: boolean,
+  decisions: ProjectDecisions | null,
 ) => {
   const settings = settingsArea(workspace, state)
   const shown = displayedThread({ workspace, thread }, h.queries.recentThread, state.selected)
@@ -217,7 +219,7 @@ export const content = (
   const controls = composing || inbox ? noTriage : triage(h, workspace, queue, state)
 
   return [
-    sheet(h, workspace, shown, state, sources, controls)
+    sheet(h, workspace, shown, state, sources, controls, decisions)
       .key('sheet')
       .attr('hidden', maximized || inbox || settings !== null ? '' : undefined),
     inbox &&

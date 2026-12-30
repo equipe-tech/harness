@@ -123,6 +123,11 @@ const makeInstallation = Effect.fnUntraced(function* (options: ClaudeOptions) {
   return { spawner, fs, command, control, forDirectory, pool, allowUsageCredits }
 })
 
+const dispatchCheck = (
+  checkBilling: Effect.Effect<void, ProviderError>,
+  { authorize }: ModelRequest,
+) => (authorize ? Effect.andThen(checkBilling, authorize) : checkBilling)
+
 const makeProvider = Effect.fnUntraced(function* (
   installation: Effect.Success<ReturnType<typeof makeInstallation>>,
   cwd: string,
@@ -212,6 +217,7 @@ const makeProvider = Effect.fnUntraced(function* (
     )
 
     const checkRunBilling = checkBilling(threadId)
+    const checkDispatch = dispatchCheck(checkRunBilling, request)
 
     const live = parked && (yield* parked.process.isRunning) ? parked : undefined
     const { account, signature, plan } = yield* planResponse(request, live, binding)
@@ -244,7 +250,7 @@ const makeProvider = Effect.fnUntraced(function* (
     const relaunch = Effect.gen(function* () {
       yield* retireActive
 
-      yield* checkRunBilling
+      yield* checkDispatch
 
       const current = yield* accounts.verify(account?.directory)
 
@@ -272,7 +278,7 @@ const makeProvider = Effect.fnUntraced(function* (
 
       yield* retireActive
 
-      yield* checkRunBilling
+      yield* checkDispatch
 
       const session = yield* launch()
 
@@ -286,7 +292,7 @@ const makeProvider = Effect.fnUntraced(function* (
             request,
             aliases,
             command.cacheTtl,
-            checkRunBilling,
+            checkDispatch,
             images,
             reminder,
           )
@@ -313,6 +319,8 @@ const makeProvider = Effect.fnUntraced(function* (
           ? userBlocks(single, images)
           : labeledHistory(request.messages, images)
 
+      yield* checkDispatch
+
       const startedAt = yield* writeForResponse(fallback.child, userLine(content))
 
       return { ...fallback, dispatch: { startedAt } }
@@ -322,7 +330,7 @@ const makeProvider = Effect.fnUntraced(function* (
       live && plan._tag === 'Continue' ? { parked: live, input: plan.input } : undefined
 
     const { child, exchange, dispatch } = continuing
-      ? yield* checkRunBilling.pipe(
+      ? yield* checkDispatch.pipe(
           Effect.andThen(resume(continuing.parked, continuing.input, aliases, images)),
         )
       : yield* start

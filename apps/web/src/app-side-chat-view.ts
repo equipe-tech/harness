@@ -89,7 +89,7 @@ const shownChat = (
       actions,
     ).key(`header-${id}`),
     area.children(
-      chatView(h, workspace, thread, state, images, sources, summary, undefined),
+      chatView(h, workspace, thread, state, images, sources, summary, undefined, null),
       overlay,
     ),
   ]

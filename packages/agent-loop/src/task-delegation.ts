@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
+import { laneTitleLimit } from '@harness/contracts/lane-title'
 import type { Question } from '@harness/contracts/question'
 import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-event'
 import type { ThreadSettings } from '@harness/contracts/thread-settings'
@@ -63,6 +64,12 @@ const DelegateArguments = Schema.Struct({
         'The speed for the worker. Omit it to use that of the role, else yours. The model must accept it.',
     }),
   ),
+  lane: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'Two to four words that name this work for the user, or the exact title of its lane on your board.',
+    }),
+  ),
   isolate: Schema.optionalKey(
     Schema.Boolean.annotate({
       description: 'Give the worker its own Git worktree.',
@@ -122,12 +129,13 @@ export const decodeTask = (input: Schema.Json) =>
       (error) =>
         `Invalid arguments for ${delegateToolName}: ${SchemaIssue.makeFormatterDefault()(error.issue)}`,
     ),
-    (decoded) => {
+    ({ lane: name = '', ...decoded }) => {
       const task = decoded.task.trim()
+      const lane = name.trim().slice(0, laneTitleLimit).trim()
 
       return task === ''
         ? Result.fail('Delegate requires a non-empty task.')
-        : Result.succeed({ ...decoded, task })
+        : Result.succeed({ ...decoded, task, ...(lane && { lane }) })
     },
   )
 
@@ -209,6 +217,7 @@ export const workerMessageEvent = (
     task: text,
     ...(settings && { settings }),
     ...(first.role && { role: first.role }),
+    ...(first.lane && { lane: first.lane }),
     ...(first.isolation && { isolation: {} }),
   })
 }

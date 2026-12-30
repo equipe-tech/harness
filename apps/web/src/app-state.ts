@@ -25,6 +25,7 @@ import { ThreadStatuses } from './settings/thread-alerts.ts'
 import { UsageView } from './settings/usage-totals.ts'
 import { CommandRemoval, CommandSnapshot, CommandTarget } from './workspace/background-commands.ts'
 import type { CommandList } from './workspace/background-commands.ts'
+import { boardFields, boardMessages, initialBoard } from './workspace/board-state.ts'
 import { bulkThreadMessages, BulkThreads } from './workspace/bulk-threads.ts'
 import { CommandPalette, paletteMessages } from './workspace/command-palette.ts'
 import {
@@ -80,11 +81,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   ...bulkThreadMessages,
   ...lifecycleMessages,
   ...inboxMessages,
+  ...boardMessages,
   ...sidebarViewMessages,
   ...pullRequestMessages,
   ...terminalMessages,
   ...sideChatMessages,
   PickedThread: { id: ThreadId, from: Schema.optionalKey(ThreadId) },
+  RequestedDecisionReference: { thread: ThreadId, project: Schema.String, text: Schema.String },
   HoveredThread: { id: Schema.NullOr(ThreadId) },
   LeftThreadRow: { id: ThreadId },
   ExpiredPreviousThread: { id: ThreadId },
@@ -288,6 +291,7 @@ export const AppModel = Schema.Struct({
   bulkThreadSequence: Schema.Natural,
   ...sidebarGroupFields,
   ...inboxFields,
+  ...boardFields,
   ...sidebarViewFields,
   sidebarNow: Schema.NullOr(Schema.Number),
   selected: Schema.NullOr(ThreadId),
@@ -412,6 +416,7 @@ export const initialModel = (
   ...initialSidebarViews,
   ...initialSidebarGroups,
   ...initialInbox,
+  ...initialBoard,
   sidebarNow: null,
   selected: null,
   hoveredThread: null,

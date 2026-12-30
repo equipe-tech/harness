@@ -1,4 +1,5 @@
 import type { UsageCost, UsageEntry, UsageReport } from '@harness/contracts/usage-report'
+import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 
 import { UsageHistory } from './usage-history.ts'
@@ -90,6 +91,7 @@ const previewEntries = (slot: number, start: number, end: number): ReadonlyArray
 
 export const previewUsageHistory = (now: number) =>
   Layer.succeed(UsageHistory, {
+    observer: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
     report: ({ starts, end }) => {
       const days = Math.ceil((end - starts[0]) / 86_400_000)
 

@@ -26,6 +26,7 @@ const areaTerms: Record<SettingsArea, string> = {
   Worktrees: 'storage disk space checkout git',
   'Git & GitHub': 'gh cli account login permissions pull request api usage',
   Server: 'status port uptime cpu memory diagnostics',
+  Experimental: 'beta preview labs',
   Updates: 'version release notes upgrade',
 }
 
@@ -96,6 +97,11 @@ const entries: Partial<Record<SettingsArea, ReadonlyArray<Entry>>> = {
     ['Snapshot changes', 'storage-snapshots', 'archived save backup', 'LiveOnly'],
     ['Worktrees by project', 'storage-projects', 'size free clean up', 'LiveOnly'],
     ['Event history', 'storage-history', 'log cleanup', 'LiveOnly'],
+  ],
+  Experimental: [
+    ['Show work on a board', 'board-enabled', 'plan workers lanes', 'LiveOnly'],
+    ['Suggest decisions', 'observer-enabled', 'memory direction board', 'LiveOnly'],
+    ['Observer model', 'observer-model', 'thinking effort decisions', 'LiveOnly'],
   ],
   Server: [
     ['Background service', 'server-service', 'start at login startup install restart', 'LiveOnly'],

@@ -1,11 +1,7 @@
 import { ReaderPriority, threadDatabaseReader } from '@harness/agent-loop/thread-database'
+import type { ObserverReport, ObserverRequest } from '@harness/contracts/observer-report'
 import { ModelUsage } from '@harness/contracts/thread-event'
-import type {
-  UsageCost,
-  UsageEntry,
-  UsageReport,
-  UsageRequest,
-} from '@harness/contracts/usage-report'
+import type { UsageEntry, UsageReport, UsageRequest } from '@harness/contracts/usage-report'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import {
   Clock,
@@ -22,6 +18,8 @@ import {
 import { HttpClient } from 'effect/http'
 import { SqlClient } from 'effect/sql'
 
+import { indexObservations, readObserverReport } from './observer-usage.ts'
+import { addedAmounts, mergedCost } from './usage-amounts.ts'
 import { makeUsageIndex } from './usage-index.ts'
 import type { OriginalRecord, UsageGroup, UsageIndex } from './usage-index.ts'
 import { fetchPrices, promptThresholds, usageCost } from './usage-prices.ts'
@@ -31,6 +29,7 @@ import type { TranscriptFolder } from './usage-transcript-files.ts'
 import { unavailable } from './workspace-unavailable.ts'
 
 const pageSize = 100
+const charactersPerToken = 4
 
 const decodeResponse = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -38,6 +37,7 @@ const decodeResponse = Schema.decodeUnknownOption(
       responseId: Schema.String,
       model: Schema.NonEmptyString,
       usage: ModelUsage,
+      decisionCharacters: Schema.optionalKey(Schema.Natural),
     }),
   ),
 )
@@ -60,7 +60,7 @@ const responseRecords = (
       return []
     }
 
-    const { usage, model, responseId } = response
+    const { usage, model, responseId, decisionCharacters } = response
 
     return [
       {
@@ -77,6 +77,7 @@ const responseRecords = (
         cacheRead: usage.cacheRead,
         cacheWrite: usage.cacheWrite,
         cacheWriteHour: usage.cacheWriteOneHour ?? 0,
+        ...(decisionCharacters && { guidance: decisionCharacters / charactersPerToken }),
       },
     ]
   })
@@ -115,33 +116,6 @@ const readThread = Effect.fnUntraced(function* (
 const inside = (project: string, folder: string) =>
   folder === project || folder.startsWith(`${project}/`)
 
-type Amounts = UsageGroup | UsageCost
-
-const added = (left: UsageCost | undefined, right: Amounts): UsageCost => ({
-  input: (left?.input ?? 0) + right.input,
-  output: (left?.output ?? 0) + right.output,
-  cacheRead: (left?.cacheRead ?? 0) + right.cacheRead,
-  cacheWrite: (left?.cacheWrite ?? 0) + right.cacheWrite,
-})
-
-const mergedCost = (
-  previous: UsageEntry | undefined,
-  price: UsageCost | undefined,
-): Pick<UsageEntry, 'cost' | 'partialCost'> => {
-  const cost = price === undefined ? previous?.cost : added(previous?.cost, price)
-
-  if (cost === undefined) {
-    return {}
-  }
-
-  const partial =
-    price === undefined ||
-    previous?.partialCost === true ||
-    (previous !== undefined && previous.cost === undefined)
-
-  return { cost, ...(partial && { partialCost: true }) }
-}
-
 const reportEntries = (
   slot: number,
   groups: ReadonlyArray<UsageGroup>,
@@ -152,8 +126,9 @@ const reportEntries = (
 
   for (const group of groups) {
     const { source, provider, model } = group
+    const observer = group.observer === 1
     const project = projects.find((folder) => inside(folder, group.project)) ?? group.project
-    const key = JSON.stringify([source, provider, model, project])
+    const key = JSON.stringify([source, provider, model, project, observer])
     const previous = entries.get(key)
 
     entries.set(key, {
@@ -162,8 +137,9 @@ const reportEntries = (
       provider,
       model,
       project,
+      ...(observer && { observer: true }),
       responses: group.responses + (previous?.responses ?? 0),
-      tokens: added(previous?.tokens, group),
+      tokens: addedAmounts(previous?.tokens, group),
       ...mergedCost(previous, usageCost(prices, group)),
     })
   }
@@ -259,6 +235,8 @@ const readSources = Effect.fnUntraced(function* (
     (read) => read.pipe(Effect.catch(skipped), Effect.andThen(count)),
     { discard: true },
   )
+
+  yield* indexObservations(index).pipe(Effect.catch(skipped))
 })
 
 export const refreshUsageIndex = (
@@ -275,10 +253,14 @@ const refreshAge = 15_000
 
 export class UsageHistory extends Context.Service<
   UsageHistory,
-  { readonly report: (request: UsageRequest) => Effect.Effect<UsageReport, WorkspaceError> }
+  {
+    readonly report: (request: UsageRequest) => Effect.Effect<UsageReport, WorkspaceError>
+    readonly observer: (request: ObserverRequest) => Effect.Effect<ObserverReport, WorkspaceError>
+  }
 >()('@harness/server/UsageHistory') {
   static readonly readOnly = Layer.succeed(UsageHistory, {
     report: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    observer: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
   })
 
   static readonly layer = (sources: HistorySources) =>
@@ -330,7 +312,7 @@ export class UsageHistory extends Context.Service<
           ),
         )
 
-        const report = Effect.fnUntraced(function* (request: UsageRequest) {
+        const current = Effect.gen(function* () {
           const index = yield* opened
           const now = yield* Clock.currentTimeMillis
 
@@ -342,6 +324,12 @@ export class UsageHistory extends Context.Service<
             yield* Fiber.await(fiber).pipe(Effect.timeoutOption('1 second'))
           }
 
+          return index
+        })
+
+        const report = Effect.fnUntraced(function* (request: UsageRequest) {
+          const index = yield* current
+
           return yield* index.snapshot(
             Effect.gen(function* () {
               const indexing = progress && { ...progress }
@@ -352,8 +340,20 @@ export class UsageHistory extends Context.Service<
           )
         })
 
+        const observer = Effect.fnUntraced(function* ({ thread }: ObserverRequest) {
+          const index = yield* current
+          const indexing = progress !== undefined
+
+          const read = yield* readObserverReport(index, thread).pipe(
+            Effect.provide(threadDatabaseReader(sources.database)),
+          )
+
+          return indexing ? { ...read, indexing } : read
+        })
+
         return {
           report: (request) => report(request).pipe(Effect.mapError(unavailable)),
+          observer: (request) => observer(request).pipe(Effect.mapError(unavailable)),
         }
       }),
     )

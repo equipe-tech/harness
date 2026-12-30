@@ -129,20 +129,21 @@ export const usageBreakdown = (
 ) => {
   const whole = { Tokens: total(entries, 'Tokens'), Cost: total(entries, 'Cost') }
 
-  const groups = Map.groupBy(entries, ({ provider, model, project }) =>
-    grouping === 'Model' ? `${provider}:${model}` : project,
+  const groups = Map.groupBy(entries, ({ provider, model, project, observer }) =>
+    grouping === 'Model' ? `${provider}:${model}:${observer ? 'decisions' : 'work'}` : project,
   )
 
   return [...groups]
     .map(([id, rows]) => {
-      const { provider, model, project } = rows[0] ?? {}
+      const { provider, model, project, observer } = rows[0] ?? {}
+      const modelName = observer ? `${model} · decisions` : model
       const tokens = total(rows, 'Tokens')
       const cost = total(rows, 'Cost')
       const value = metric === 'Tokens' ? tokens : cost
 
       return {
         id,
-        name: grouping === 'Model' ? model : project?.split('/').findLast(Boolean),
+        name: grouping === 'Model' ? modelName : project?.split('/').findLast(Boolean),
         detail: grouping === 'Model' ? undefined : project,
         provider: grouping === 'Model' ? provider : undefined,
         tokens,
@@ -197,7 +198,8 @@ const percentFormat = new Intl.NumberFormat('en-US', {
 
 export const usageCount = (value: number) => countFormat.format(value)
 
-export const usagePercent = (value: number) => percentFormat.format(value)
+export const usagePercent = (value: number) =>
+  value > 0 && value < 0.001 ? '<0.1%' : percentFormat.format(value)
 
 export const usageAmount = (value: number, metric: UsageMetric) =>
   metric === 'Tokens'

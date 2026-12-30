@@ -26,6 +26,7 @@ import {
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import { boardTool } from './board-tool.ts'
 import { makeRenameBranch } from './rename-branch.ts'
 import { run } from './scenario.test-utils.ts'
 import { clipTarget, toolTargets } from './tool-step.ts'
@@ -65,7 +66,9 @@ const registeredTools = Effect.gen(function* () {
   )
 
   const work = yield* Effect.map(ToolRegistry, ({ definitions }) => definitions).pipe(
-    Effect.provide(makeWorkToolsLayer(renameBranch).pipe(Layer.provide(BunServices.layer))),
+    Effect.provide(
+      makeWorkToolsLayer(renameBranch, boardTool).pipe(Layer.provide(BunServices.layer)),
+    ),
     Effect.provide([ThreadStore.sqlite(database), workToolServices(database)]),
   )
 
@@ -73,6 +76,7 @@ const registeredTools = Effect.gen(function* () {
     database,
     withOtherProvider,
     renameBranch,
+    { tool: boardTool, enabled: () => true },
   )
 
   return {
@@ -91,7 +95,9 @@ test('fits all server tools in the Claude exec description', async () => {
   const { description, workerDescription } = await run(registeredTools)
 
   expect(description).toContain('tools.rename_branch(')
+  expect(description).toContain('tools.board(')
   expect(workerDescription).not.toContain('rename_branch')
+  expect(workerDescription).not.toContain('tools.board(')
   expect(workerDescription).toContain('tools.read(')
 
   expect(Buffer.byteLength(description)).toBeLessThanOrEqual(2500)

@@ -8,12 +8,8 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
 import { blankDraft } from '../question-draft.ts'
-import {
-  AnswerThreadQuestion,
-  QuestionCardEvents,
-  QuestionCardMessage,
-  QuestionCardNoDeps,
-} from './QuestionCard.ts'
+import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
+import { QuestionCardEvents, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')

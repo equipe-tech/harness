@@ -88,7 +88,7 @@ export const workerDelegation = Effect.gen(function* () {
   const { models } = yield* ModelProvider
 
   const plan = Effect.fnUntraced(function* (request: ModelRequest, call: DelegateRequest) {
-    const { task, name } = call
+    const { task, name, lane } = call
 
     const chosen = yield* resolveWorkerRole(
       name,
@@ -109,7 +109,12 @@ export const workerDelegation = Effect.gen(function* () {
       ),
     )
 
-    return { task, settings, ...(chosen.role && { role: chosen.role }) }
+    return {
+      task,
+      settings,
+      ...(chosen.role && { role: chosen.role }),
+      ...(lane && { lane }),
+    }
   })
 
   return { taskLimit: delegation.taskLimit, checkouts: delegation.checkouts, plan }

@@ -19,6 +19,7 @@ import type { Mac, SecureRandom } from 'effect/crypto'
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
 import { RpcSerialization, RpcServer } from 'effect/rpc'
 
+import { BoardSettings } from './board-settings.ts'
 import {
   mintSession,
   pairingCodes,
@@ -51,6 +52,7 @@ import { UsageHistory } from './usage-history.ts'
 import { webAssetResponse } from './web-asset.ts'
 import { browserAssets, staticAssets } from './web-assets.ts'
 import { WorkerLimitStore } from './worker-limit-settings.ts'
+import { WorkspaceDecisions } from './workspace-decisions.ts'
 import { workspaceHandlers } from './workspace-handlers.ts'
 import { WorkspaceMaintenance } from './workspace-maintenance.ts'
 import { WorkspaceMemory } from './workspace-memory.ts'
@@ -260,6 +262,8 @@ type ServeOptions = {
   readonly workspace: Layer.Layer<WorkspaceReader>
   readonly folders: Layer.Layer<ProjectFolders>
   readonly naming?: Layer.Layer<NamingStore>
+  readonly decisions?: Layer.Layer<WorkspaceDecisions>
+  readonly board?: Layer.Layer<BoardSettings>
   readonly memory?: Layer.Layer<WorkspaceMemory>
   readonly lifecycle?: Layer.Layer<ThreadLifecycleStore, never, ThreadExecution | PullRequests>
   readonly threadGroups?: Layer.Layer<ThreadGroupStore>
@@ -298,6 +302,8 @@ const commandLayers = (options: ServeOptions, live: boolean) => {
     sideChats: choose(options.sideChats, SideChats.readOnly),
     organization: choose(options.organization, ThreadOrganization.readOnly),
     naming: choose(options.naming, NamingStore.readOnly),
+    decisions: choose(options.decisions, WorkspaceDecisions.readOnly),
+    board: choose(options.board, BoardSettings.readOnly),
     memory: choose(options.memory, WorkspaceMemory.readOnly),
     lifecycle: choose(options.lifecycle, ThreadLifecycleStore.readOnly),
     threadGroups: choose(options.threadGroups, ThreadGroupStore.readOnly),
@@ -376,6 +382,8 @@ export const serveWorkspace = (options: ServeOptions) =>
         layers.organization,
         layers.naming,
         layers.memory,
+        layers.decisions,
+        layers.board,
         layers.threadGroups,
         layers.workerLimit,
         accounts,

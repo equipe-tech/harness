@@ -1,13 +1,6 @@
 import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import {
-  fitsQuestions,
-  hasChoices,
-  isAnswered,
-  QuestionReply,
-  Questions,
-  replyText,
-} from '@harness/contracts/question'
-import type { Question } from '@harness/contracts/question'
+import { hasChoices, Questions } from '@harness/contracts/question'
+import type { Question, QuestionReply } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Schema } from 'effect'
 import { Command, Component, UiSchema } from 'effect/ui'
@@ -18,52 +11,31 @@ import { icon } from '#components/Icon'
 
 import { answerFailureText } from '../answer-failure.ts'
 import { arrivalAttributes, FocusArrival } from '../arrival-focus.ts'
+import { BoardPick } from '../board-state.ts'
 import {
   AnswerDraft,
+  answeredAt,
   blankDraft,
-  draftAnswer,
+  draftedReply,
   editedDraft,
+  exceedsInput,
   pickedDraft,
   proposedText,
 } from '../question-draft.ts'
 import type { QuestionDraft } from '../question-draft.ts'
-import { WorkspaceClient, workspaceCall } from '../services/WorkspaceClient.ts'
+import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { DockedPreview } from '../worker-panel.ts'
+import { AnswerThreadQuestion } from './AnswerThreadQuestion.ts'
 import { checkoutRecovery } from './CheckoutRecovery.ts'
 import { previewAt, questionOptions, splitsPreviews } from './QuestionOptions.ts'
 import { visualPreview } from './VisualPreview.ts'
 
-export class AnswerThreadQuestion extends Command.Service<AnswerThreadQuestion>()(
-  'workspace/AnswerThreadQuestion',
-  {
-    args: {
-      id: ThreadId,
-      inputId: InputId,
-      toolCallId: ToolCallId,
-      questions: Questions,
-      reply: QuestionReply,
-    },
-    success: InputId,
-    error: WorkspaceError,
-  },
-) {
-  static readonly layer = this.toLayer(
-    workspaceCall(
-      (client) =>
-        ({ id, inputId, toolCallId, questions, reply }) =>
-          client.SubmitThreadInput({
-            id,
-            inputId,
-            text: replyText(questions, reply),
-            answer: { toolCallId, reply },
-          }),
-    ),
-  )
-}
+const pickedOnBoard = { question: Schema.Number, label: Schema.String }
 
 export const QuestionCardMessage = UiSchema.TaggedEnum({
   PickedTab: { index: Schema.Number },
   PickedOption: { label: Schema.String },
+  PickedOnBoard: pickedOnBoard,
   EditedText: { text: Schema.String },
   PressedDigit: { digit: Schema.Number },
   PointedOption: { label: Schema.String },
@@ -88,6 +60,7 @@ const QuestionCardDef = Html.component({
     questions: Questions,
     live: Schema.Boolean,
     saved: Schema.optionalKey(AnswerDraft),
+    pick: Schema.optionalKey(BoardPick),
     next: Schema.optionalKey(Schema.String),
     arrived: Schema.optionalKey(Schema.Boolean),
     inline: Schema.optionalKey(Schema.Boolean),
@@ -98,13 +71,11 @@ const QuestionCardDef = Html.component({
     pointed: Schema.NullOr(Schema.String),
     sending: Schema.Boolean,
     failure: Schema.NullOr(WorkspaceError.fields.reason),
+    held: Schema.NullOr(Schema.Struct(pickedOnBoard)),
   }),
   message: QuestionCardMessage,
   events: QuestionCardEvents,
 })
-
-const answeredAt = (drafts: ReadonlyArray<QuestionDraft>, index: number) =>
-  isAnswered(draftAnswer(drafts[index] ?? blankDraft))
 
 type Props = typeof QuestionCardDef.props.Type
 
@@ -145,6 +116,16 @@ const redrafted = (
   }
 }
 
+const boardDraft = (
+  props: Props,
+  model: Model,
+  { question, label }: NonNullable<Model['held']>,
+) => ({
+  active: question,
+  pointed: null,
+  ...redrafted(props, { ...model, active: question }, pickedDraft, label),
+})
+
 const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: QuestionReply) =>
   AnswerThreadQuestion.make({ id, inputId, toolCallId, questions, reply }).pipe(
     Command.match({
@@ -153,26 +134,14 @@ const answer = ({ id, toolCallId, questions }: Props, inputId: InputId, reply: Q
     }),
   )
 
-const answeredReply = ({ drafts }: Model): QuestionReply => ({
-  _tag: 'Answered',
-  answers: drafts.map(draftAnswer),
-})
-
-const tooLong = ({ questions }: Props, model: Model) =>
-  replyText(questions, answeredReply(model)).length > threadInputLength
-
 const noticeOf = (props: Props, model: Model) => {
   if (model.failure !== null) {
     return answerFailureText(model.failure, model.dismissed)
   }
 
-  return tooLong(props, model) ? 'Shorten your answers to send them.' : undefined
-}
-
-const replyOf = (props: Props, model: Model): QuestionReply | undefined => {
-  const reply = answeredReply(model)
-
-  return fitsQuestions(props.questions, reply) && !tooLong(props, model) ? reply : undefined
+  return exceedsInput(props.questions, model.drafts)
+    ? 'Shorten your answers to send them.'
+    : undefined
 }
 
 const kept = <A>(step: {
@@ -195,7 +164,12 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
       pointed: null,
       sending: false,
       failure: null,
+      held: null,
     }),
+  onPropsChange: ({ pick }, previous) =>
+    pick && pick.serial !== previous.pick?.serial
+      ? QuestionCardMessage.PickedOnBoard({ question: pick.question, label: pick.label })
+      : undefined,
   update: {
     PickedTab: ($, { index }) =>
       index >= 0 && index < $.props.questions.length
@@ -203,6 +177,10 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         : $.model,
     PickedOption: ($, { label }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, pickedDraft, label))),
+    PickedOnBoard: ($, { question, label }) =>
+      $.model.sending
+        ? $.evolve({ held: { question, label } })
+        : kept($.evolve(boardDraft($.props, $.model, { question, label }))),
     EditedText: ($, { text }) =>
       $.model.sending ? $.model : kept($.evolve(redrafted($.props, $.model, editedDraft, text))),
     PressedDigit: ($, { digit }) => {
@@ -232,7 +210,7 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         return moved($.evolve({ active: $.model.active + 1, pointed: null }), $.props)
       }
 
-      const reply = replyOf($.props, $.model)
+      const reply = draftedReply($.props.questions, $.model.drafts)
 
       if (reply === undefined || !$.props.live || $.model.sending) {
         return $.model
@@ -259,12 +237,24 @@ export const QuestionCardNoDeps = QuestionCardDef.make({
         ),
       ).emit(QuestionCardEvents.Submitted({ inputId }))
     },
-    SettledAnswer: ($, { inputId, failure }) =>
-      inputId !== $.model.inputId
-        ? $.model
-        : $.evolve(failure === null ? {} : { sending: false, failure }).emit(
-            QuestionCardEvents.Settled({ accepted: failure === null }),
-          ),
+    SettledAnswer: ($, { inputId, failure }) => {
+      const { held } = $.model
+      const settled = QuestionCardEvents.Settled({ accepted: failure === null })
+
+      if (inputId !== $.model.inputId) {
+        return $.model
+      }
+
+      if (failure === null) {
+        return $.emit(settled)
+      }
+
+      const reopened = { sending: false, failure, held: null }
+
+      return held === null
+        ? $.evolve(reopened).emit(settled)
+        : kept($.evolve({ ...boardDraft($.props, $.model, held), ...reopened })).emit(settled)
+    },
   },
   view: (h, model) => {
     const { questions } = h.props
@@ -408,7 +398,10 @@ const questionActions = (h: H, props: Props, model: Model) => {
     h.button
       .class(buttonClass({}))
       .attrs({ type: 'button', 'aria-busy': `${submitting}` })
-      .disabled(last && (!live || model.sending || replyOf(props, model) === undefined))
+      .disabled(
+        last &&
+          (!live || model.sending || draftedReply(props.questions, model.drafts) === undefined),
+      )
       .on('click', () => QuestionCardMessage.PressedPrimary({ newInputId: freshInputId() }))
       .children(submitting ? 'Submitting…' : primaryLabel(last, answered)),
   )

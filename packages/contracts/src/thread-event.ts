@@ -4,6 +4,7 @@ import { BackgroundCommand } from './background-command.ts'
 import { cellImageByteLimit, CheckpointDigest, ScriptCall } from './cell-script.ts'
 import { CellId, InputId, NoticeId, ResponseId, RunId, ThreadId, ToolCallId } from './ids.ts'
 import { attachmentCountLimit, InputAttachment, InputAttachments } from './input-attachment.ts'
+import { LaneTitle } from './lane-title.ts'
 import { Mentions } from './mention.ts'
 import { legacyQuestion, QuestionReply, Questions } from './question.ts'
 import { CreateThread } from './thread-input.ts'
@@ -215,6 +216,7 @@ export const ThreadEventData = Schema.Union([
     usage: ModelUsage,
     timing: Schema.optionalKey(ResponseTiming),
     promptCharacters: Schema.Natural,
+    decisionCharacters: Schema.optionalKey(Schema.Natural),
   }),
   Schema.TaggedStruct('ResponseRetryScheduled', {
     runId: RunId,
@@ -300,6 +302,7 @@ export const ThreadEventData = Schema.Union([
     task: Schema.NonEmptyString,
     settings: Schema.optionalKey(ThreadSettings),
     role: Schema.optionalKey(WorkerRole),
+    lane: Schema.optionalKey(LaneTitle),
     isolation: Schema.optionalKey(
       Schema.Struct({ base: Schema.optionalKey(Schema.NonEmptyString) }),
     ),

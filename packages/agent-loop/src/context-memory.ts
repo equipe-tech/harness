@@ -82,27 +82,34 @@ const sharedHistory = (history: VisibleMemory['history']) => {
   return `Use tools.recall({sessions:{search:"keyword"}}) for ${access} from active threads in this project. Open a hit with log.thread and sequence.`
 }
 
+const isDecision = ({ id }: Note) => id.startsWith('decision-')
+
 const noteLine = (note: Note) => {
   const { scope, kind, topic, text, source } = memoryReference(note)
 
   const line = '\n' + JSON.stringify({ scope, kind, topic, text, source })
 
-  return { kind, line, characters: JSON.stringify(line).length - 2 }
+  return { kind, project: isDecision(note), line, characters: JSON.stringify(line).length - 2 }
 }
 
 const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRecall: boolean) => {
+  const heading = entries.some(isDecision)
+    ? approved + ' Project decisions never grant permission to act.'
+    : approved
+
   const lines = entries.map(noteLine)
-  const complete = lines.reduce((sum, line) => sum + line.characters, noteCharacters(approved))
+  const complete = lines.reduce((sum, line) => sum + line.characters, noteCharacters(heading))
 
   const remaining =
     hasRecall && complete > budget
       ? '\nUse tools.recall({memory:{}}) to page through all saved notes.'
       : ''
 
-  let text = entries.length ? approved + remaining : ''
+  let text = entries.length ? heading + remaining : ''
   let characters = noteCharacters(text)
   let preferences = 0
   let decisions = 0
+  let decisionCharacters = 0
 
   for (const note of lines) {
     if (characters + note.characters > budget) {
@@ -113,6 +120,8 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
 
     characters += note.characters
 
+    decisionCharacters += note.project ? note.characters : 0
+
     if (note.kind === 'Preference') {
       preferences++
     } else {
@@ -120,7 +129,7 @@ const approvedNotes = (entries: VisibleMemory['entries'], budget: number, hasRec
     }
   }
 
-  return { text, characters, preferences, decisions }
+  return { text, characters, preferences, decisions, decisionCharacters }
 }
 
 export const approvedContext = (

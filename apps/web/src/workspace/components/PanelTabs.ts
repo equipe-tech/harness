@@ -39,6 +39,17 @@ export const activityTab = <M>(
       closeTab(h, label, close),
     )
 
+export type BoardTab<M, R> = {
+  readonly opened: M
+  readonly body: () => View.Input<M, R>
+}
+
+export const boardTab = <M, R>(h: Html.H<M>, { opened }: BoardTab<M, R>, active: boolean) =>
+  h.div
+    .key('board')
+    .class('worker-tab')
+    .children(panelTab(h, active, opened).children('Board'))
+
 export type SideChatsView<M, R> = {
   readonly opened: M
   readonly count: number

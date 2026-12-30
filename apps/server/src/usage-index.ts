@@ -3,6 +3,7 @@ import type { ProviderName } from '@harness/contracts/provider-account'
 import type { UsageSource } from '@harness/contracts/usage-report'
 import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
+import type { Statement } from 'effect/sql'
 
 import { claimPrivateFile } from './private-file.ts'
 import { PriceTable } from './usage-prices.ts'
@@ -12,6 +13,12 @@ import type { UsageRecord } from './usage-transcripts.ts'
 const version = 4
 
 const install = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS usage_guidance (
+      id TEXT PRIMARY KEY NOT NULL, tokens REAL NOT NULL
+    ) WITHOUT ROWID
+  `
+
   const [current] = yield* sql<{ readonly user_version: number }>`PRAGMA user_version`
 
   if (current?.user_version === version) {
@@ -81,11 +88,17 @@ const encodeState = Schema.encodeSync(StoredState)
 
 type UsageOrigin = { readonly source: UsageSource; readonly provider: ProviderName }
 
-export type OriginalRecord = UsageRecord & UsageOrigin
+export type OriginalRecord = UsageRecord & UsageOrigin & { readonly guidance?: number }
+
+export type UsageScope = {
+  readonly start: number
+  readonly sessions?: ReadonlyArray<string>
+}
 
 export type UsageGroup = UsageOrigin &
   Omit<UsageRecord, 'id' | 'session' | 'at' | 'replaces'> & {
     readonly above: number
+    readonly observer: number
     readonly responses: number
   }
 
@@ -155,6 +168,15 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
           yield* insert(records)
         }
 
+        const guided = records.filter(({ guidance }) => guidance)
+
+        if (guided.length > 0) {
+          yield* sql`
+            INSERT OR REPLACE INTO usage_guidance (id, tokens)
+            SELECT value ->> 'id', value ->> 'guidance' FROM json_each(${JSON.stringify(guided)})
+          `
+        }
+
         if (replaced.length > 0) {
           yield* sql`
             DELETE FROM usage_responses
@@ -165,6 +187,34 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
         yield* progress
       }),
     )
+
+  const observed = sql`id GLOB 'observer:*'`
+
+  const above = (thresholds: ReadonlyArray<number>) => sql`COALESCE((
+    SELECT MAX(value) FROM json_each(${JSON.stringify(thresholds)})
+    WHERE value < input + cache_read + cache_write
+  ), 0)`
+
+  const within = ({ start, sessions }: UsageScope) =>
+    sessions === undefined
+      ? sql`source = 'Harness' AND at >= ${start}`
+      : sql`source = 'Harness' AND at >= ${start}
+          AND session IN (SELECT value FROM json_each(${JSON.stringify(sessions)}))`
+
+  const grouped = (condition: Statement.Fragment, thresholds: ReadonlyArray<number>) =>
+    sql<UsageGroup>`
+      SELECT source, provider, model, speed, project, ${observed} AS observer,
+        ${above(thresholds)} AS above,
+        COUNT(*) AS responses,
+        SUM(input) AS input,
+        SUM(output) AS output,
+        SUM(cache_read) AS "cacheRead",
+        SUM(cache_write) AS "cacheWrite",
+        SUM(cache_write_hour) AS "cacheWriteHour"
+      FROM usage_responses
+      WHERE ${condition}
+      GROUP BY source, provider, model, speed, project, observer, above
+    `
 
   return {
     snapshot: sql.withTransaction,
@@ -236,20 +286,35 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
       `,
       (rows) => rows.map(({ project }) => project),
     ),
-    groups: (start: number, end: number, thresholds: ReadonlyArray<number>) => sql<UsageGroup>`
-      SELECT source, provider, model, speed, project,
-        COALESCE((
-          SELECT MAX(value) FROM json_each(${JSON.stringify(thresholds)})
-          WHERE value < input + cache_read + cache_write
-        ), 0) AS above,
+    groups: (start: number, end: number, thresholds: ReadonlyArray<number>) =>
+      grouped(sql`at >= ${start} AND at < ${end}`, thresholds),
+    harnessGroups: (scope: UsageScope, thresholds: ReadonlyArray<number>) =>
+      grouped(within(scope), thresholds),
+    observerGroups: (scope: UsageScope, thresholds: ReadonlyArray<number>) =>
+      grouped(sql`${within(scope)} AND ${observed}`, thresholds),
+    guidedSince: (sessions?: ReadonlyArray<string>) =>
+      Effect.map(
+        sql<{ readonly since: number | null }>`
+          SELECT MIN(at) AS since FROM usage_responses JOIN usage_guidance USING (id)
+          WHERE ${within({ start: 0, ...(sessions && { sessions }) })}
+        `,
+        ([row]) => row?.since ?? null,
+      ),
+    guidanceGroups: (scope: UsageScope, thresholds: ReadonlyArray<number>) => sql<UsageGroup>`
+      SELECT source, provider, model, speed, project, 0 AS observer,
+        ${above(thresholds)} AS above,
         COUNT(*) AS responses,
-        SUM(input) AS input,
-        SUM(output) AS output,
-        SUM(cache_read) AS "cacheRead",
-        SUM(cache_write) AS "cacheWrite",
-        SUM(cache_write_hour) AS "cacheWriteHour"
-      FROM usage_responses
-      WHERE at >= ${start} AND at < ${end}
+        SUM(input * part) AS input,
+        0 AS output,
+        SUM(cache_read * part) AS "cacheRead",
+        SUM(cache_write * part) AS "cacheWrite",
+        SUM(cache_write_hour * part) AS "cacheWriteHour"
+      FROM (
+        SELECT r.*, MIN(1.0, g.tokens / (r.input + r.cache_read + r.cache_write)) AS part
+        FROM usage_responses r JOIN usage_guidance g ON g.id = r.id
+        WHERE r.input + r.cache_read + r.cache_write > 0
+      )
+      WHERE ${within(scope)}
       GROUP BY source, provider, model, speed, project, above
     `,
     sessions: (start: number, end: number) => sql<{
@@ -264,7 +329,7 @@ export const makeUsageIndex = Effect.fnUntraced(function* (filename: string) {
           MAX(provider = 'Claude') AS claude,
           MAX(provider = 'Codex') AS codex
         FROM usage_responses
-        WHERE at >= ${start} AND at < ${end}
+        WHERE at >= ${start} AND at < ${end} AND NOT ${observed}
         GROUP BY source, session
       )
       GROUP BY source, claude, codex

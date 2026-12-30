@@ -131,7 +131,7 @@ const tabOrder = () => {
     for (const row of rows) {
       if (
         row.node.querySelector(
-          ':is(.work-summary, .thought-fold, .prompt-fold)[aria-expanded="true"]',
+          ':is(.work-summary, .thought-fold, .prompt-fold, .decision-disclosure)[aria-expanded="true"]',
         )
       ) {
         retained.push(row.index)

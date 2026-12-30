@@ -30,8 +30,8 @@ import { workspaceNotice } from '../workspace-notice.ts'
 import { activityRow, finishedToggle, overviewHeading, trayHeading } from './ActivityRow.ts'
 import { commandDetail, commandOverview } from './BackgroundCommands.ts'
 import { conversation } from './Conversation.ts'
-import { activityTab, closeTab, sideChatsTab } from './PanelTabs.ts'
-import type { SideChatsView } from './PanelTabs.ts'
+import { activityTab, boardTab, closeTab, sideChatsTab } from './PanelTabs.ts'
+import type { BoardTab, SideChatsView } from './PanelTabs.ts'
 import { previewPanel } from './PreviewPanel.ts'
 import type { ShownPreview } from './PreviewPanel.ts'
 import { backToChat, panelTab, pullRequestBar, pullRequestTabList } from './PullRequestTabs.ts'
@@ -240,6 +240,7 @@ type PanelView<M, R> = {
   readonly markRead: boolean
   readonly workDisplay: WorkDisplay
   readonly environment?: View.Input<M, R>
+  readonly board?: BoardTab<M, R> | undefined
   readonly pullRequest?: PullRequestTabs<M, R> | undefined
   readonly preview?: ShownPreview | undefined
   readonly terminal?: TerminalTab<M, R> | undefined
@@ -311,11 +312,13 @@ const panelActions = <M, R>(
 
 const openedTab = <M, R>({
   panel,
+  board,
   pullRequest,
   terminal,
   preview,
   sideChats,
 }: PanelView<M, R>) => ({
+  board: panel.view === 'Board' ? board : undefined,
   sideChats: panel.view === 'SideChat' ? sideChats : undefined,
   pullRequest: showsPullRequest(panel) ? pullRequest : undefined,
   terminal: showsTerminals(panel) ? terminal : undefined,
@@ -341,6 +344,7 @@ const panelBody = <M, R>(
   {
     selected,
     shown,
+    board,
     pullRequest,
     terminal,
     preview,
@@ -360,7 +364,7 @@ const panelBody = <M, R>(
     return workerView(h, view, shown.id)
   }
 
-  return (pullRequest ?? terminal ?? sideChats)?.body() ?? overview(h, view, actions)
+  return (board ?? pullRequest ?? terminal ?? sideChats)?.body() ?? overview(h, view, actions)
 }
 
 const previewTab = <M>(
@@ -381,6 +385,7 @@ const panelTabs = <M, R>(
   h: Html.H<M>,
   {
     panel,
+    board: work,
     pullRequest: tabs,
     terminal: terminals,
     preview: docked,
@@ -391,6 +396,7 @@ const panelTabs = <M, R>(
     selected,
     worker,
     shown,
+    board,
     terminal,
     preview,
     overview,
@@ -409,6 +415,7 @@ const panelTabs = <M, R>(
             .attr('data-worker-overview', '')
             .children('Overview'),
         ),
+      work && boardTab(h, work, board !== undefined),
       tabs && pullRequestTabList(h, panel, tabs),
       terminals &&
         h.div

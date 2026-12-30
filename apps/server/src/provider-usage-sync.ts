@@ -222,5 +222,5 @@ export const makeUsageSync = Effect.fnUntraced(function* (
     return { ...result, ...(issues.length > 0 && { issues }) } satisfies ProviderUsage
   })
 
-  return { usage, invalidate }
+  return { usage, invalidate, ledger }
 })

@@ -92,6 +92,10 @@ export const storedProjects = (sql: SqlClient.SqlClient) => {
 
             yield* revokeCoordination(sql, path)
 
+            yield* sql`DELETE FROM project_decisions WHERE project=${path}`
+
+            yield* sql`DELETE FROM decision_projects WHERE project=${path}`
+
             yield* sql`INSERT INTO memory_settings (scope, version, enabled, history, workers)
               VALUES (${path}, ${crypto.randomUUID()}, 0, 'Private', 0)
               ON CONFLICT (scope) DO UPDATE SET version = excluded.version, enabled = excluded.enabled,

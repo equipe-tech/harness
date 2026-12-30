@@ -3,15 +3,19 @@ import { join } from 'node:path'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
 import { ModelProvider } from '@harness/agent-loop/model-provider'
+import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { ThreadId } from '@harness/contracts/ids'
 import { runtimeToolDefinitions } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Layer, Option } from 'effect'
 
 import {
+  calls,
   scriptedProvider,
   stop,
+  toolCall,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { boardTool } from './board-tool.ts'
 import { failure, run, threadProject } from './scenario.test-utils.ts'
 import { storedThread } from './thread-attempt.ts'
 import { makeThreadEnvironment } from './thread-environment.ts'
@@ -77,6 +81,63 @@ test('keeps the model settings and delegation rights of overlapping owners separ
         ['stub-claude', 'high', 'standard', 'Worker prompt.', false],
         ['stub', 'low', 'fast', 'Coordinator prompt.', true],
       ])
+    }),
+  ))
+
+const boardCheck = (key: string) => [
+  calls(() => toolCall('exec', key, { code: 'text(typeof tools.board)' })),
+  stop,
+]
+
+test('a coordinator loses the board tool in the next run after the board is turned off', () =>
+  run(
+    Effect.gen(function* () {
+      const { database, id, directory } = yield* threadProject
+      const thread = Option.getOrThrow(yield* storedThread(database, id))
+
+      const provider = scriptedProvider(
+        [...boardCheck('on'), ...boardCheck('off')],
+        withOtherProvider,
+      )
+
+      let enabled = true
+
+      const tools = yield* runtimeToolDefinitions(database, withOtherProvider, undefined, {
+        tool: boardTool,
+        enabled: () => enabled,
+      })
+
+      const { runtime } = yield* makeThreadEnvironment(
+        database,
+        () => provider.layer,
+        () => undefined,
+        watchHost,
+        directory,
+        tools.loop,
+      )
+
+      const services = yield* runtime(thread)
+      const loop = Context.get(services, AgentLoop)
+
+      const turn = loop
+        .submit(id, 'Check the board.', 'Interrupt')
+        .pipe(Effect.andThen(loop.run(id)))
+
+      yield* turn
+
+      enabled = false
+
+      yield* turn
+
+      const events = yield* Context.get(services, ThreadStore).read(id)
+
+      expect(
+        events.flatMap((event) =>
+          event._tag === 'ToolCallFinished' && event.outcome._tag === 'Completed'
+            ? [event.outcome.content]
+            : [],
+        ),
+      ).toEqual(['Script completed.\nfunction', 'Script completed.\nundefined'])
     }),
   ))
 

@@ -5,10 +5,11 @@ import type { SkillSummary } from '@harness/contracts/mention-sources'
 import { threadTitleLimit } from '@harness/contracts/workspace-rpc'
 import type { CreateThread, NamingSettings } from '@harness/contracts/workspace-rpc'
 import { resolveThreadAccount } from '@harness/thread-runtime/thread-settings'
-import { Effect, Option, Schema, Semaphore, Stream } from 'effect'
-import type { Layer } from 'effect'
+import { Effect, Option, Schema, Semaphore } from 'effect'
+import type { Layer, Stream } from 'effect'
 
 import { fittingEntries, shortDescription } from './prompt-listing.ts'
+import { singleResponseText } from './single-response-text.ts'
 
 type NamedSkill = Pick<SkillSummary, 'name' | 'description'>
 
@@ -85,38 +86,9 @@ const readName = Effect.fnUntraced(function* <E>(
   events: Stream.Stream<ProviderEvent, E>,
   kind: NamingRequest['kind'],
 ) {
-  let output: string | undefined
-  let streamed = 0
-  let complete = false
+  const output = yield* singleResponseText(events, responseLimit)
 
-  yield* Stream.runForEachWhile(events, (event) =>
-    Effect.sync(() => {
-      switch (event._tag) {
-        case 'TextDelta':
-          streamed += event.text.length
-
-          return streamed <= responseLimit
-        case 'ItemClosed':
-          if (event.item._tag === 'AssistantText') {
-            if (output !== undefined || event.item.text.length > responseLimit) {
-              return false
-            }
-
-            output = event.item.text
-          }
-
-          return event.item._tag !== 'ToolCall'
-        case 'ResponseEnded':
-          complete = event.stopReason === 'Stop' && !event.unfinished
-
-          return false
-        default:
-          return true
-      }
-    }),
-  )
-
-  if (!complete || output === undefined) {
+  if (output === null) {
     return null
   }
 

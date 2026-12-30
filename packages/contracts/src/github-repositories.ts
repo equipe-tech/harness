@@ -30,6 +30,20 @@ export const GitHubRepositoryQuery = Schema.Struct({
 
 export type GitHubRepositoryQuery = typeof GitHubRepositoryQuery.Type
 
+export const GitHubLogin = Schema.Struct({ login: Schema.NonEmptyString })
+
+export const GitHubRepositoryRequest = Schema.UndefinedOr(
+  Schema.Union([
+    GitHubRepositoryQuery,
+    Schema.Struct({
+      ...GitHubLogin.fields,
+      page: Schema.optionalKey(Schema.Never),
+      search: Schema.optionalKey(Schema.Never),
+      owner: Schema.optionalKey(Schema.Never),
+    }),
+  ]),
+)
+
 export const GitHubRepositoryList = Schema.Struct({
   listedAt: Schema.Number,
   repositories: Schema.Array(GitHubRepository),

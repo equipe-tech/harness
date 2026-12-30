@@ -1,0 +1,181 @@
+.direction {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+.direction-empty {
+  padding-inline: var(--space-2);
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.direction-usage {
+  padding: var(--space-3) var(--space-2) 0;
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.direction-usage > strong {
+  color: var(--ink-text);
+  font-weight: var(--type-weight-semibold);
+}
+.direction-usage > span {
+  display: block;
+}
+dl.settings-rows {
+  margin: 0;
+}
+.decision-usage-value {
+  margin: 0;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.decision-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.decision {
+  flex: none;
+  border-radius: var(--rounded-lg);
+  overflow-wrap: anywhere;
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.decision[data-retired] {
+  color: var(--ink-text-muted);
+}
+.decision-callouts .decision {
+  background: var(--surface-tray);
+}
+.decision-heading {
+  display: flex;
+  align-items: start;
+  gap: var(--space-1);
+  border-radius: inherit;
+}
+.decision-disclosure {
+  display: flex;
+  flex: 1;
+  align-items: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border-radius: inherit;
+  text-align: start;
+}
+.decision-disclosure > .icon {
+  margin-block-start: calc((var(--type-small-leading) - var(--control-icon)) / 2);
+  color: var(--ink-text-muted);
+}
+.decision-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+.decision-state,
+.decision-alternative,
+.decision-origin,
+.decision-detail [role='status'] {
+  color: var(--ink-text-muted);
+  font-size: var(--type-mini-size);
+  line-height: var(--type-mini-leading);
+}
+.decision-choice,
+.decision-state {
+  font-weight: var(--type-weight-medium);
+}
+.decision[data-retired] .decision-choice {
+  font-weight: var(--type-weight-regular);
+  text-decoration: line-through var(--ink-text-faint);
+}
+.decision-number {
+  min-height: calc(var(--type-small-leading) + 2 * var(--space-2));
+  margin-inline-end: var(--space-1);
+  padding-inline: var(--space-2);
+  border-radius: var(--rounded-md);
+  color: var(--ink-text-muted);
+  font: var(--type-weight-medium) var(--type-mini-size) / var(--type-mini-leading) var(--type-mono);
+}
+.decision-detail,
+.decision-editor,
+.decision-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.decision-detail {
+  padding: 0 var(--space-3) var(--space-3) calc(var(--control-icon) + 2 * var(--space-2));
+  user-select: text;
+}
+.decision-origin a {
+  color: inherit;
+  text-decoration-color: var(--control-link-underline);
+  text-underline-offset: 3px;
+}
+:is(.decision-detail, .decision-card-feedback) [role='alert'] {
+  color: var(--control-destructive-ink);
+}
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.decision-editor label {
+  gap: var(--space-1);
+  font-size: var(--type-mini-size);
+  font-weight: var(--type-weight-medium);
+}
+.decision-editor textarea {
+  height: auto;
+  padding-block: var(--space-1-5);
+  field-sizing: content;
+  resize: none;
+}
+.decision-card {
+  margin-block-end: var(--space-2);
+}
+.decision-card .question-hint {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.decision-card > .decision-card-body {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 0;
+  padding: var(--space-3);
+  border-radius: calc(var(--question-radius) - var(--composer-tray-inset));
+  background: var(--composer-field);
+  box-shadow: 0 0 0 var(--edge-hairline-width) var(--edge-default);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.decision-card > .decision-editor {
+  gap: var(--space-3);
+}
+.decision-card-choice {
+  font-weight: var(--type-weight-medium);
+}
+.decision-card-note,
+.decision-card-feedback {
+  color: var(--ink-text-muted);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-leading);
+}
+.decision-card-feedback {
+  flex: 1;
+  min-width: 0;
+  padding-inline-start: 10px;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.decision-number, .decision-disclosure):hover:not(:disabled) {
+    background: var(--state-hover);
+    color: var(--ink-text);
+  }
+}

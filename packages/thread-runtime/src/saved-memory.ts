@@ -107,6 +107,14 @@ const updateScope = Effect.fnUntraced(function* (
   if (rows.length === 0) {
     return yield* changed()
   }
+
+  if (project && enabled && !current.policy.enabled) {
+    const since = yield* Clock.currentTimeMillis
+
+    yield* sql`INSERT INTO decision_projects(project, version, since)
+      VALUES (${project},${crypto.randomUUID()},${since})
+      ON CONFLICT(project) DO UPDATE SET version=excluded.version, since=excluded.since`
+  }
 })
 
 const applyChange = Effect.fnUntraced(function* (

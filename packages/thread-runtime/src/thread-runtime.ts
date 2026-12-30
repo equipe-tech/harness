@@ -26,6 +26,7 @@ import { Context, Effect, FileSystem, Layer, Option, Schema } from 'effect'
 import { SqlClient, SqlSchema } from 'effect/sql'
 
 import { parentThreads } from './parent-threads.ts'
+import { storedDecisions } from './project-decisions.ts'
 import { makeResidentThreads } from './resident-threads.ts'
 import { observeRun } from './run-observation.ts'
 import { attachmentStorage, onDemand, quotaStorage } from './run-storage.ts'
@@ -114,6 +115,7 @@ export class ThreadCatalog extends Context.Service<
       settings: ThreadSettings & { readonly account?: string | null | undefined },
     ) => Effect.Effect<void, ThreadCatalogError | ThreadSettingsOpenRun>
     readonly memory: ReturnType<typeof storedMemory>
+    readonly decisions: ReturnType<typeof storedDecisions>
     readonly archives: ThreadArchives
     readonly sideChats: SideChats
     readonly starts: ReturnType<typeof storedThreadStarts>
@@ -293,6 +295,7 @@ const makeThreadCatalog = Effect.fnUntraced(function* (filename: string, residen
     updateSettings: (id, next) =>
       change(settings.update(id, next).pipe(Effect.mapError(onSettingsError)), id),
     memory: storedMemory(sql, savedProjects.includes),
+    decisions: storedDecisions(sql),
     archives: {
       ...archives,
       archive: (id, at, checkout, condition) =>

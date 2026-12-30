@@ -247,7 +247,7 @@ const readThread = (id: ThreadId) => {
   const summary = threads.find((entry) => entry.id === id)
 
   return summary
-    ? Effect.succeed({ detail: detail(summary), events: [], live: false })
+    ? Effect.succeed({ detail: detail(summary), events: previewEvents(id), live: false })
     : Effect.fail(new WorkspaceError({ reason: 'NotFound' }))
 }
 
@@ -271,6 +271,7 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
   GetUsage: previewAccountUsage,
   readWorkspace: () => Effect.succeed({ threads, preview: true }),
   readThread,
+  readHistory: (id) => Effect.map(readThread(id), ({ events }) => events),
   GetThread: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadSession: ({ id }) => Effect.map(readThread(id), ({ detail }) => detail),
   GetThreadAlertPreviews: () => Effect.succeed([]),

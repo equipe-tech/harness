@@ -1,5 +1,7 @@
 import { InputId } from '@harness/contracts/ids'
-import type { Question, QuestionAnswer } from '@harness/contracts/question'
+import { fitsQuestions, isAnswered, replyText } from '@harness/contracts/question'
+import type { Question, QuestionAnswer, QuestionReply } from '@harness/contracts/question'
+import { threadInputLength } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
 
 const QuestionDraft = Schema.Struct({ choices: Schema.Array(Schema.String), text: Schema.String })
@@ -17,7 +19,7 @@ export const AnswerDraft = Schema.Struct({
 
 export type AnswerDraft = typeof AnswerDraft.Type
 
-export const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
+const draftAnswer = ({ choices, text }: QuestionDraft): QuestionAnswer => {
   const trimmed = text.trim()
 
   return trimmed === '' ? { choices } : { choices, text: trimmed }
@@ -53,3 +55,22 @@ export const editedDraft = (
   question.field === 'SingleChoice' && text.trim() !== ''
     ? { choices: [], text }
     : { ...draft, text }
+
+type Drafts = ReadonlyArray<QuestionDraft>
+
+export const answeredAt = (drafts: Drafts, index: number) =>
+  isAnswered(draftAnswer(drafts[index] ?? blankDraft))
+
+const answeredReply = (drafts: Drafts): QuestionReply => ({
+  _tag: 'Answered',
+  answers: drafts.map(draftAnswer),
+})
+
+export const exceedsInput = (questions: ReadonlyArray<Question>, drafts: Drafts) =>
+  replyText(questions, answeredReply(drafts)).length > threadInputLength
+
+export const draftedReply = (questions: ReadonlyArray<Question>, drafts: Drafts) => {
+  const reply = answeredReply(drafts)
+
+  return fitsQuestions(questions, reply) && !exceedsInput(questions, drafts) ? reply : undefined
+}

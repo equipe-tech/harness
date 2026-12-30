@@ -1,4 +1,5 @@
 import type { ThreadId } from '@harness/contracts/ids'
+import type { ProjectDecisions } from '@harness/contracts/project-decisions'
 import type { ThreadDetail, ThreadSummary, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { AsyncResult } from 'effect/reactivity'
 import type { Html } from 'effect/ui/html'
@@ -26,12 +27,14 @@ import { glassEnabled } from './settings/window-appearance.ts'
 import { pickedImages } from './workspace/attachment-draft.ts'
 import { composer, imageDropArea } from './workspace/components/Composer.ts'
 import type { ImageControls } from './workspace/components/Composer.ts'
+import { decisionSuggestion } from './workspace/components/DecisionRow.ts'
 import { disabledComposer, startingChatView } from './workspace/components/DisabledComposer.ts'
 import { InsetTimeline } from './workspace/components/InsetTimeline.ts'
 import { JumpToLatest } from './workspace/components/JumpToLatest.ts'
 import { JumpToQuestion } from './workspace/components/JumpToQuestion.ts'
 import { PassageAction } from './workspace/components/PassageAction.ts'
 import { TurnNavigator } from './workspace/components/TurnNavigator.ts'
+import { decisionIndex } from './workspace/decision-index.ts'
 import { unrecordedStopText } from './workspace/run-stop.ts'
 import type { PartialThread } from './workspace/services/thread-frames.ts'
 import type { WatchedWorkspace } from './workspace/services/WorkspaceClient.ts'
@@ -186,6 +189,7 @@ const threadArea = (
   summary: ThreadSummary | undefined,
   retained: boolean,
   next: string | undefined,
+  decisions: ProjectDecisions | null,
 ) => {
   const live = !retained && isLive(workspace)
   const slots = composerSlots(h, data, state, mentions.workers, live)
@@ -201,8 +205,12 @@ const threadArea = (
   }
 
   const controls = images && renderDraft(data, state, images, mentions, pending, summary)
+  const suggestion = decisions && decisionIndex(decisions).suggestion
 
-  return composer(h, data, controls, slots)
+  return composer(h, data, controls, {
+    ...slots,
+    above: [slots.above, suggestion && decisionSuggestion(h, suggestion)],
+  })
 }
 
 const selectedDraft = ({ selected, drafts }: AppModel) =>
@@ -242,6 +250,7 @@ export const chatView = (
   sources: MentionSources,
   summary: ThreadSummary | undefined,
   next: string | undefined,
+  decisions: ProjectDecisions | null,
 ) => {
   const data = openThread(thread, state.selected)
   const pending = shownPending(state, thread, data)
@@ -281,6 +290,7 @@ export const chatView = (
     summary,
     thread.waiting,
     next,
+    decisions,
   )
 
   const markRead = canAcknowledge(state, workspace, thread) && !covered
@@ -305,6 +315,7 @@ export const chatView = (
       retained,
       pending,
       retry,
+      decisions,
     }),
     !side && turnRail(h, data, display),
     !data.incomplete && h.lazy(questionPill, data.timeline, data.id, display),
@@ -406,6 +417,7 @@ export const sheet = (
   state: AppModel,
   sources: MentionSources,
   triage: Triage,
+  decisions: ProjectDecisions | null,
 ) => {
   const summary = listedSummary(workspace, state.selected)
 
@@ -446,7 +458,7 @@ export const sheet = (
       isLive(workspace, thread),
       triage.controls,
     ),
-    chatView(h, workspace, thread, state, images, sources, summary, triage.next),
+    chatView(h, workspace, thread, state, images, sources, summary, triage.next, decisions),
     passageAction(h, workspace, current, state),
     overlay,
   )
