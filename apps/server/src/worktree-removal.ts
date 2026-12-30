@@ -1,15 +1,18 @@
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
+import type { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import type { FileSystem } from 'effect'
 import { Data, Effect, Option, Semaphore } from 'effect'
 
+import { linkedDirectory, repository } from './checkout-repair-path.ts'
 import { git, removeWorktree, withoutMonitor } from './git-checkout.ts'
+import { optionalInfo } from './optional-path.ts'
 
 class ChangedWorktree extends Data.TaggedError('ChangedWorktree') {}
 
 const detachedPrefix = '.harness-removed-'
 
-export const isDetachedWorktree = (name: string) =>
+const isDetachedWorktree = (name: string) =>
   name.startsWith(detachedPrefix) && /^[0-9a-f-]{36}$/u.test(name.slice(detachedPrefix.length))
 
 const ensureUnchanged = Effect.fnUntraced(function* (admin: string, detached: string) {
@@ -29,81 +32,147 @@ const ensureUnchanged = Effect.fnUntraced(function* (admin: string, detached: st
   }
 })
 
-export const makeWorktreeRemoval = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
+type Journal = ThreadCatalog['Service']['removals']
+
+type Removal = Effect.Success<Journal['pending']>[number]
+
+type Move = Omit<Removal, 'released'>
+
+const ensureSafe = (safe: boolean) => (safe ? Effect.void : Effect.fail(new ChangedWorktree()))
+
+const identityOf = (info: FileSystem.File.Info | undefined) =>
+  info?.type === 'Directory'
+    ? Option.map(info.ino, (inode) => [info.dev, inode, Option.getOrNull(info.birthtime)].join(':'))
+    : Option.none()
+
+const sameDirectory = (info: FileSystem.File.Info | undefined, identity: string) =>
+  Option.contains(identityOf(info), identity)
+
+const checkPaths = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  { path, detached }: Move,
+) {
+  const parent = dirname(path)
+
+  yield* ensureSafe(
+    isAbsolute(path) &&
+      path === resolve(path) &&
+      detached === join(parent, basename(detached)) &&
+      isDetachedWorktree(basename(detached)),
+  )
+
+  yield* ensureSafe((yield* fs.realPath(parent)) === parent)
+})
+
+const putBack = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, move: Move) {
+  const { project, path, detached, identity } = move
+
+  yield* checkPaths(fs, move)
+
+  yield* ensureSafe(sameDirectory(yield* optionalInfo(fs, detached), identity))
+
+  yield* ensureSafe((yield* optionalInfo(fs, path)) === undefined)
+
+  yield* linkedDirectory(fs, yield* repository(fs, project), detached, path)
+
+  yield* fs.rename(detached, path)
+})
+
+export const makeWorktreeRemoval = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  journal: Journal,
+) {
   const scope = yield* Effect.scope
   const turn = yield* Semaphore.make(1)
 
   const inTurn = <A, E, R>(work: Effect.Effect<A, E, R>) => turn.withPermit(work)
 
-  const erase = (detached: string) =>
-    inTurn(fs.remove(detached, { recursive: true, force: true })).pipe(
+  const erase = (move: Move) =>
+    inTurn(
+      Effect.gen(function* () {
+        yield* checkPaths(fs, move)
+
+        yield* ensureSafe(sameDirectory(yield* optionalInfo(fs, move.detached), move.identity))
+
+        yield* fs.remove(move.detached, { recursive: true, force: true })
+
+        yield* journal.forget(move.detached)
+      }),
+    ).pipe(
       Effect.catch((error) =>
         Effect.logWarning('Could not delete the files of a removed worktree.', {
-          path: detached,
+          path: move.detached,
           error,
         }),
       ),
     )
 
-  const remove = (project: string, path: string, force: boolean) =>
+  const restore = (move: Move) =>
+    putBack(fs, move).pipe(Effect.andThen(journal.forget(move.detached)))
+
+  const remove = (project: string, original: string, path: string, force: boolean) =>
     Effect.gen(function* () {
-      const admin = yield* git(path, ['rev-parse', '--absolute-git-dir'])
+      const admin = yield* linkedDirectory(fs, yield* repository(fs, project), path)
       const detached = join(dirname(path), `${detachedPrefix}${crypto.randomUUID()}`)
+      const identity = yield* Effect.fromOption(identityOf(yield* optionalInfo(fs, path)))
+      const move = { project, original, path, detached, identity }
+
+      yield* checkPaths(fs, move)
+
+      yield* ensureSafe((yield* optionalInfo(fs, detached)) === undefined)
+
+      yield* journal.record(move)
 
       yield* fs.rename(path, detached)
 
       yield* (force ? Effect.void : ensureUnchanged(admin, detached)).pipe(
+        Effect.andThen(Effect.flatMap(optionalInfo(fs, path), (info) => ensureSafe(!info))),
         Effect.andThen(removeWorktree(project, path, force)),
-        Effect.tapError(() => fs.rename(detached, path)),
+        Effect.tapError(() => restore(move).pipe(Effect.ignore({ log: 'Warn' }))),
       )
 
-      yield* Effect.forkIn(erase(detached), scope)
+      yield* journal.release(detached)
+
+      yield* Effect.forkIn(erase(move), scope)
     }).pipe(Effect.uninterruptible)
 
-  const origin = Effect.fnUntraced(function* (detached: string) {
-    const pointer = yield* fs.readFileString(join(detached, '.git'))
-    const admin = resolve(detached, pointer.replace(/^gitdir: /u, '').trim())
+  const recover = Effect.fnUntraced(function* (move: Removal) {
+    const { path, detached, released, identity } = move
 
-    return dirname(resolve(admin, (yield* fs.readFileString(join(admin, 'gitdir'))).trim()))
+    yield* checkPaths(fs, move)
+
+    if ((yield* optionalInfo(fs, detached)) === undefined) {
+      yield* ensureSafe(released || sameDirectory(yield* optionalInfo(fs, path), identity))
+
+      yield* journal.forget(detached)
+    } else if (released) {
+      yield* Effect.forkIn(erase(move), scope)
+    } else {
+      yield* restore(move)
+    }
   })
 
-  const putBack = Effect.fnUntraced(function* (detached: string) {
-    const path = yield* origin(detached).pipe(
-      Effect.asSome,
-      Effect.catchIf(
-        ({ reason }) => reason._tag === 'NotFound',
-        () => Effect.succeedNone,
-      ),
-    )
+  const interrupted = Effect.fnUntraced(function* () {
+    const blocked = new Set<string>()
 
-    if (Option.isNone(path) || (yield* fs.exists(path.value))) {
-      return false
+    for (const move of yield* journal.pending) {
+      yield* recover(move).pipe(
+        Effect.catch((error) => {
+          blocked.add(move.original)
+
+          return Effect.logWarning('Kept an unresolved worktree removal.', {
+            path: move.original,
+            detached: move.detached,
+            error,
+          })
+        }),
+      )
     }
 
-    yield* fs.rename(detached, path.value)
-
-    return true
+    return blocked
   })
 
-  const interrupted = Effect.fnUntraced(function* (roots: ReadonlySet<string>) {
-    const left: Array<string> = []
-
-    for (const root of roots) {
-      const names = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))
-
-      for (const name of names.filter(isDetachedWorktree)) {
-        const detached = join(root, name)
-
-        if (!(yield* putBack(detached).pipe(Effect.orElseSucceed(() => true)))) {
-          left.push(detached)
-        }
-      }
-    }
-
-    return left
-  })
-
-  return { remove, interrupted, erase, inTurn }
+  return { remove, interrupted, inTurn }
 })
 
 export type WorktreeRemoval = Effect.Success<ReturnType<typeof makeWorktreeRemoval>>

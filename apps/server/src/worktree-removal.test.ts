@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 import { join, relative } from 'node:path'
 
-import { Deferred, Effect, FileSystem, PlatformError } from 'effect'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
+import { Deferred, Effect, FileSystem, Layer, PlatformError } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { run } from './scenario.test-utils.ts'
+import { pollUntil, run } from './scenario.test-utils.ts'
 import { commit } from './worktree-placement.fixture.ts'
 import { makeWorktreeRemoval } from './worktree-removal.ts'
 
@@ -27,30 +28,36 @@ const checkout = Effect.gen(function* () {
     Effect.map((list) => list.includes(path)),
   )
 
-  return { fs, project, worktrees, path, registered }
+  const catalog = yield* Layer.build(threadCatalogLayer(join(root, 'threads.sqlite')))
+  const { removals } = yield* Effect.provide(ThreadCatalog, catalog)
+
+  return { fs, project, worktrees, path, registered, removals }
 })
 
 test('removes the checkout from Git before its files are deleted', () =>
   run(
     Effect.gen(function* () {
-      const { fs, project, worktrees, path, registered } = yield* checkout
+      const { fs, project, worktrees, path, registered, removals } = yield* checkout
       const erasing = yield* Deferred.make<string>()
       const released = yield* Deferred.make<void>()
 
-      const removal = yield* makeWorktreeRemoval({
-        ...fs,
-        remove: (target, options) =>
-          Deferred.succeed(erasing, target).pipe(
-            Effect.andThen(Deferred.await(released)),
-            Effect.andThen(fs.remove(target, options)),
-          ),
-      })
+      const removal = yield* makeWorktreeRemoval(
+        {
+          ...fs,
+          remove: (target, options) =>
+            Deferred.succeed(erasing, target).pipe(
+              Effect.andThen(Deferred.await(released)),
+              Effect.andThen(fs.remove(target, options)),
+            ),
+        },
+        removals,
+      )
 
       yield* fs.writeFileString(join(project, '.git', 'info', 'exclude'), 'cache\n')
 
       yield* fs.writeFileString(join(path, 'cache'), 'ignored')
 
-      yield* removal.remove(project, path, false)
+      yield* removal.remove(project, path, path, false)
 
       expect(yield* fs.exists(path)).toBe(false)
       expect(yield* registered).toBe(false)
@@ -71,12 +78,12 @@ test('removes the checkout from Git before its files are deleted', () =>
 test('puts a checkout with an unsaved file back where it was', () =>
   run(
     Effect.gen(function* () {
-      const { fs, project, worktrees, path, registered } = yield* checkout
-      const removal = yield* makeWorktreeRemoval(fs)
+      const { fs, project, worktrees, path, registered, removals } = yield* checkout
+      const removal = yield* makeWorktreeRemoval(fs, removals)
 
       yield* fs.writeFileString(join(path, 'draft'), 'only copy')
 
-      expect((yield* Effect.flip(removal.remove(project, path, false)))._tag).toBe(
+      expect((yield* Effect.flip(removal.remove(project, path, path, false)))._tag).toBe(
         'ChangedWorktree',
       )
 
@@ -86,36 +93,86 @@ test('puts a checkout with an unsaved file back where it was', () =>
     }),
   ))
 
-test('erases what an earlier server left behind and nothing else', () =>
+const cannotRename = (path: string) =>
+  PlatformError.systemError({
+    _tag: 'PermissionDenied',
+    module: 'FileSystem',
+    method: 'rename',
+    pathOrDescriptor: path,
+  })
+
+const movedBeforeDeregistration = Effect.fnUntraced(function* ({
+  fs,
+  project,
+  path,
+  removals,
+}: Effect.Success<typeof checkout>) {
+  const removal = yield* makeWorktreeRemoval(
+    {
+      ...fs,
+      rename: (from, to) =>
+        fs.rename(from, to).pipe(Effect.andThen(Effect.fail(cannotRename(from)))),
+    },
+    removals,
+  )
+
+  yield* Effect.flip(removal.remove(project, path, path, false))
+
+  const [move] = yield* removals.pending
+
+  if (!move) {
+    return yield* Effect.die('Expected a saved removal')
+  }
+
+  return move.detached
+})
+
+test('on restart only erases a recorded copy that was deregistered, not unrecorded directories', () =>
   run(
     Effect.gen(function* () {
-      const { fs, worktrees } = yield* checkout
-      const removal = yield* makeWorktreeRemoval(fs)
+      const { fs, project, worktrees, path, removals } = yield* checkout
+      const stranger = join(worktrees, '.harness-removed-0b4f7a52-6c1e-4d0f-9a55-2f6d3f1f7c11')
 
-      yield* fs.makeDirectory(
-        join(worktrees, '.harness-removed-0b4f7a52-6c1e-4d0f-9a55-2f6d3f1f7c11'),
+      yield* fs.makeDirectory(stranger)
+
+      yield* fs.writeFileString(join(stranger, 'draft'), 'only copy')
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const waiting = yield* Deferred.make<void>()
+
+          const removal = yield* makeWorktreeRemoval(
+            {
+              ...fs,
+              remove: () => Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+            },
+            removals,
+          )
+
+          yield* removal.remove(project, path, path, false)
+
+          yield* Deferred.await(waiting)
+        }),
       )
 
-      yield* fs.makeDirectory(join(worktrees, '.harness-removed-notes'))
+      const removal = yield* makeWorktreeRemoval(fs, removals)
 
-      const left = yield* removal.interrupted(new Set([worktrees, join(worktrees, 'missing')]))
+      yield* removal.interrupted()
 
-      yield* Effect.forEach(left, removal.erase)
+      yield* pollUntil(removals.pending, (pending) => pending.length === 0)
 
-      expect((yield* fs.readDirectory(worktrees)).toSorted()).toEqual([
-        '.harness-removed-notes',
-        'task',
-      ])
+      expect(yield* fs.readDirectory(worktrees)).toEqual([stranger.slice(worktrees.length + 1)])
+      expect(yield* fs.readFileString(join(stranger, 'draft'))).toBe('only copy')
     }),
   ))
 
 test.each(['absolute', 'relative'])(
-  'puts back a checkout with %s links that a stopped server moved before Git removed it',
+  'puts back a recorded checkout with %s links before Git deregisters it',
   (links) =>
     run(
       Effect.gen(function* () {
-        const { fs, project, worktrees, path } = yield* checkout
-        const removal = yield* makeWorktreeRemoval(fs)
+        const fixture = yield* checkout
+        const { fs, project, path, removals, registered } = fixture
         const admin = join(project, '.git', 'worktrees', 'task')
 
         yield* fs.writeFileString(join(path, 'draft'), 'only copy')
@@ -134,40 +191,50 @@ test.each(['absolute', 'relative'])(
           )
         }
 
-        yield* fs.rename(
-          path,
-          join(worktrees, '.harness-removed-0b4f7a52-6c1e-4d0f-9a55-2f6d3f1f7c11'),
-        )
+        yield* movedBeforeDeregistration(fixture)
 
-        expect(yield* removal.interrupted(new Set([worktrees]))).toEqual([])
+        const removal = yield* makeWorktreeRemoval(fs, removals)
+
+        expect(yield* removal.interrupted()).toEqual(new Set())
+        expect(yield* removals.pending).toEqual([])
         expect(yield* fs.readFileString(join(path, 'draft'))).toBe('only copy')
-        expect(yield* git(path, ['status', '--porcelain'])).toBe('?? draft')
+        expect(yield* registered).toBe(true)
       }),
     ),
 )
 
-test('keeps a moved checkout whose links cannot be read', () =>
-  run(
-    Effect.gen(function* () {
-      const { fs, worktrees, path } = yield* checkout
-      const moved = join(worktrees, '.harness-removed-0b4f7a52-6c1e-4d0f-9a55-2f6d3f1f7c11')
+test.each(['occupied', 'missing metadata', 'broken link', 'different directory'] as const)(
+  'keeps an interrupted removal pending when it has %s',
+  (problem) =>
+    run(
+      Effect.gen(function* () {
+        const fixture = yield* checkout
+        const { fs, project, path, removals } = fixture
+        const detached = yield* movedBeforeDeregistration(fixture)
+        const elsewhere = join(project, 'elsewhere')
 
-      const removal = yield* makeWorktreeRemoval({
-        ...fs,
-        readFileString: (target) =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: 'PermissionDenied',
-              module: 'FileSystem',
-              method: 'readFileString',
-              pathOrDescriptor: target,
-            }),
+        yield* fs.writeFileString(join(detached, 'draft'), 'only copy')
+
+        const breakCheckout = {
+          occupied: fs.makeDirectory(path),
+          'missing metadata': fs.remove(join(detached, '.git')),
+          'broken link': fs.writeFileString(
+            join(project, '.git', 'worktrees', 'task', 'gitdir'),
+            join(elsewhere, '.git'),
           ),
-      })
+          'different directory': fs
+            .rename(detached, elsewhere)
+            .pipe(Effect.andThen(fs.copy(elsewhere, detached))),
+        }
 
-      yield* fs.rename(path, moved)
+        yield* breakCheckout[problem]
 
-      expect(yield* removal.interrupted(new Set([worktrees]))).toEqual([])
-      expect(yield* fs.exists(moved)).toBe(true)
-    }),
-  ))
+        const removal = yield* makeWorktreeRemoval(fs, removals)
+
+        expect(yield* removal.interrupted()).toEqual(new Set([path]))
+        expect(yield* removals.pending).toHaveLength(1)
+        expect(yield* fs.readFileString(join(detached, 'draft'))).toBe('only copy')
+        expect(yield* fs.exists(join(elsewhere, 'draft'))).toBe(problem === 'different directory')
+      }),
+    ),
+)

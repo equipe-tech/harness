@@ -100,6 +100,8 @@ export const coordinatorThread = (id: ThreadId) =>
     return thread
   })
 
+export const archiveGraceMs = 15_000
+
 export const threadArchiveLayer = (
   authority: ThreadAuthority,
   cleanupDelay: Duration.Input = Duration.zero,
@@ -202,7 +204,11 @@ export const threadArchiveLayer = (
       ) {
         const current = yield* catalog.find(id).pipe(Effect.orElseSucceed(Option.none))
 
-        if (Option.exists(current, ({ archivedAt }) => archivedAt !== null)) {
+        const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(cleanupDelay)
+
+        if (
+          Option.exists(current, ({ archivedAt }) => archivedAt !== null && archivedAt <= cutoff)
+        ) {
           yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
         }
 

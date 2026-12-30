@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 
 import type { ThreadId } from '@harness/contracts/ids'
 import type {
@@ -81,7 +81,10 @@ const unavailableInspection: WorktreeInspection = { _tag: 'Unavailable' }
 
 const concurrentPlacements = 2
 
-export const worktreeReclaimLayer = (worktrees: (project: string) => string = worktreeRoot) =>
+export const worktreeReclaimLayer = (
+  worktrees: (project: string) => string = worktreeRoot,
+  archiveGraceMs = 0,
+) =>
   Layer.effect(
     WorktreeReclaim,
     Effect.gen(function* () {
@@ -156,12 +159,13 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           ),
         )
 
-      const removal = yield* makeWorktreeRemoval(fs)
+      const removal = yield* makeWorktreeRemoval(fs, catalog.removals)
 
       const management = makeWorktreeStorage(
         { fs, catalog, worktrees, canonical },
         exclusive,
         removal,
+        archiveGraceMs,
       )
 
       const recovery = yield* makeCheckoutRecovery(catalog, fs, worktrees)
@@ -360,7 +364,7 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           }
 
           return yield* removal
-            .remove(project, real, inspection.losses.includes('UncommittedChanges'))
+            .remove(project, path, real, inspection.losses.includes('UncommittedChanges'))
             .pipe(
               Effect.tap(() =>
                 releaseAutomaticBranch(branches, project, path, inspection, 'discard'),
@@ -382,25 +386,15 @@ export const worktreeReclaimLayer = (worktrees: (project: string) => string = wo
           ),
         )
 
-      const eraseLeft = Effect.gen(function* () {
-        const projects = yield* catalog.projects
-        const rows = yield* catalog.storage.entries
-
-        const left = yield* exclusive(
-          removal.interrupted(
-            new Set([...projects.map(worktrees), ...rows.map(({ path }) => dirname(path))]),
-          ),
-        )
-
-        yield* Effect.forEach(left, removal.erase, { discard: true })
-      }).pipe(Effect.ignore)
-
       const reclaimIdle = Effect.gen(function* () {
+        const blocked = yield* exclusive(removal.interrupted())
         const pending = yield* deletions.pendingDiscards
 
-        yield* Effect.forEach(pending, (entry) => exclusive(discard(entry)), { discard: true })
-
-        yield* eraseLeft
+        for (const entry of pending) {
+          if (!blocked.has(entry.path)) {
+            yield* exclusive(discard(entry))
+          }
+        }
 
         yield* management.scheduled
       }).pipe(Effect.ignore)

@@ -13,8 +13,9 @@ import {
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, FileSystem, Layer, Option, Redacted, Stream } from 'effect'
+import { Context, Effect, FileSystem, Layer, Option, PlatformError, Redacted, Stream } from 'effect'
 import type { Scope } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import {
   assistantText,
@@ -28,7 +29,7 @@ import { localProjectFolders } from './project-folders.ts'
 import { archivedAndCleaned, pollUntil } from './scenario.test-utils.ts'
 import { TraceRetention } from './server-trace.ts'
 import { serveWorkspace } from './server.ts'
-import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { archiveGraceMs, ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { ThreadDeletion, threadDeletionLayer } from './thread-deletion.ts'
@@ -37,6 +38,7 @@ import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 import { commit, templateRepository } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim, worktreeReclaimLayer } from './worktree-reclaim.ts'
+import { makeWorktreeRemoval } from './worktree-removal.ts'
 
 const answered = () => Stream.make(assistantText('Done.'), responseEnded())
 
@@ -357,7 +359,8 @@ const servedScenario = <A, E>(
     readonly rpc: Effect.Success<ReturnType<typeof workspaceClient>>
     readonly url: URL
     readonly project: string
-  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope | ThreadCatalog>,
+  }) => Effect.Effect<A, E, FileSystem.FileSystem | Scope.Scope | ThreadCatalog | WorktreeReclaim>,
+  cleanupDelay = 0,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -374,7 +377,9 @@ const servedScenario = <A, E>(
 
     const reclaim = Layer.succeedContext(
       yield* Layer.build(
-        worktreeReclaimLayer(() => root).pipe(Layer.provide([catalog, BunServices.layer])),
+        worktreeReclaimLayer(() => root, cleanupDelay).pipe(
+          Layer.provide([catalog, BunServices.layer]),
+        ),
       ),
     )
 
@@ -393,12 +398,12 @@ const servedScenario = <A, E>(
         () => root,
         directory,
       ).pipe(Layer.provide(commands)),
-      archive: threadArchiveLayer(authority).pipe(Layer.provide(commands)),
+      archive: threadArchiveLayer(authority, cleanupDelay).pipe(Layer.provide(commands)),
       deletion: threadDeletionLayer(authority).pipe(Layer.provide(commands)),
     })
 
     return yield* use({ rpc: yield* workspaceClient(url), url, project }).pipe(
-      Effect.provide(catalog),
+      Effect.provide([catalog, reclaim]),
     )
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.timeout('30 seconds'))
 
@@ -407,6 +412,66 @@ const settled = (url: URL, id: ThreadId) =>
     Stream.filter(({ status }) => status === 'Done'),
     Stream.runHead,
   )
+
+test.each(['first archive', 'archive after Undo'] as const)(
+  'a managed checkout keeps its ignored files for the full grace period: %s',
+  async (order) => {
+    await servedScenario(
+      ({ rpc, url, project }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          const reclaim = yield* WorktreeReclaim
+
+          const id = yield* rpc.CreateThread({
+            inputId: InputId.make('grace-period'),
+            text: 'Keep dependencies while Undo is available',
+            project,
+            checkout: { _tag: 'NewWorktree', base: 'main' },
+            model: 'stub',
+            thinking: 'low',
+            speed: 'standard',
+          })
+
+          yield* settled(url, id)
+
+          const cwd = yield* cwdOf(id)
+          const marker = join(cwd, 'node_modules', 'marker')
+
+          yield* fs.makeDirectory(join(cwd, 'node_modules'))
+
+          yield* fs.writeFileString(marker, 'cached dependencies')
+
+          const archived = yield* rpc.ArchiveThread({ id, withRevision: true })
+
+          expect(archived.worktree).toEqual({ _tag: 'None' })
+
+          if (order === 'archive after Undo') {
+            yield* TestClock.adjust(1000)
+
+            yield* rpc.UnarchiveThread({ id, withRevision: true })
+
+            yield* rpc.ArchiveThread({ id, withRevision: true })
+          }
+
+          yield* TestClock.adjust(14_999)
+
+          yield* reclaim.reclaimIdle
+
+          expect(yield* fs.readFileString(marker)).toBe('cached dependencies')
+
+          yield* TestClock.adjust(1)
+
+          yield* TestClock.withLive(
+            pollUntil(localBranches(project), (branches) => branches.length === 1),
+          )
+
+          expect(yield* fs.exists(cwd)).toBe(false)
+          expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain(cwd)
+        }),
+      archiveGraceMs,
+    ).pipe(Effect.provide(TestClock.layer()), Effect.timeout('30 seconds'), Effect.runPromise)
+  },
+)
 
 test('orders archive and Undo receipts against the live workspace even when both finish before watching', async () => {
   const result = await Effect.runPromise(
@@ -955,7 +1020,7 @@ test('startup keeps a dirty worktree when its saved discard has no revision', as
 
 test('finishes at startup a worktree removal that a deletion saved, within the confirmed scope', async () => {
   const observed = await Effect.runPromise(
-    archiveScenario([answered, answered, answered], ({ project, create }) =>
+    archiveScenario([answered, answered, answered], ({ project, root, create }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
         const catalog = yield* ThreadCatalog
@@ -985,7 +1050,38 @@ test('finishes at startup a worktree removal that a deletion saved, within the c
 
         yield* fs.writeFileString(editedFile, 'Later draft')
 
-        yield* reclaim.reclaimIdle
+        const real = yield* fs.realPath(cleanCwd)
+
+        const removal = yield* makeWorktreeRemoval(
+          {
+            ...fs,
+            rename: (from, to) =>
+              fs.rename(from, to).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    PlatformError.systemError({
+                      _tag: 'PermissionDenied',
+                      module: 'FileSystem',
+                      method: 'rename',
+                      pathOrDescriptor: from,
+                    }),
+                  ),
+                ),
+              ),
+          },
+          catalog.removals,
+        )
+
+        yield* Effect.flip(removal.remove(project, cleanCwd, real, false))
+
+        expect(yield* fs.exists(cleanCwd)).toBe(false)
+        expect(yield* git(project, ['worktree', 'list', '--porcelain'])).toContain(real)
+
+        yield* WorktreeReclaim.use((service) => service.reclaimIdle).pipe(
+          Effect.provide(worktreeReclaimLayer(() => root)),
+        )
+
+        expect(yield* git(project, ['worktree', 'list', '--porcelain'])).not.toContain(real)
 
         return {
           cleanGone: !(yield* fs.exists(cleanCwd)),

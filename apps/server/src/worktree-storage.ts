@@ -52,6 +52,7 @@ export const makeWorktreeStorage = (
   context: StorageContext,
   exclusive: Exclusive,
   removal: WorktreeRemoval,
+  archiveGraceMs: number,
 ) => {
   const { fs, catalog } = context
   const { archives, branches, storage } = catalog
@@ -287,7 +288,7 @@ export const makeWorktreeStorage = (
           yield* backup.verify
         }
 
-        yield* removal.remove(project, real, false)
+        yield* removal.remove(project, path, real, false)
       }).pipe(
         Effect.tapError(() =>
           recoverRemoval(target, plan, backup).pipe(
@@ -326,9 +327,23 @@ export const makeWorktreeStorage = (
       const now = yield* Clock.currentTimeMillis
       const plan = yield* inspectStorage(context, target, policy, now)
 
-      yield* storageUsers(context, target).pipe(Effect.andThen(execute(target, plan)), exclusive)
+      return yield* exclusive(
+        Effect.gen(function* () {
+          const { users } = yield* storageUsers(context, target)
+          const cutoff = (yield* Clock.currentTimeMillis) - archiveGraceMs
 
-      return { _tag: 'Removed', path } as const
+          if (
+            archiveGraceMs > 0 &&
+            users.some(({ archivedAt }) => archivedAt === null || archivedAt > cutoff)
+          ) {
+            return { _tag: 'None' } as const
+          }
+
+          yield* execute(target, plan)
+
+          return { _tag: 'Removed', path } as const
+        }),
+      )
     }).pipe(
       Effect.catchTag('RetainedWorktree', () => Effect.succeed<WorktreeOutcome>({ _tag: 'None' })),
       Effect.catch((error) =>
@@ -348,10 +363,11 @@ export const makeWorktreeStorage = (
       return
     }
 
-    const cutoff = (yield* Clock.currentTimeMillis) - hours * 3_600_000
+    const ageLimit = Math.max(archiveGraceMs, hours * 3_600_000)
+    const cutoff = (yield* Clock.currentTimeMillis) - ageLimit
 
     for (const row of yield* storage.entries) {
-      if (row.archivedAt === null || (hours !== 0 && row.archivedAt > cutoff)) {
+      if (row.archivedAt === null || (ageLimit > 0 && row.archivedAt > cutoff)) {
         continue
       }
 

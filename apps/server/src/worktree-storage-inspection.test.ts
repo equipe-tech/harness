@@ -83,7 +83,7 @@ test('other worktree changes go ahead while a slow checkout is inspected', async
       const release = yield* Deferred.make<void>()
       let slow = ''
 
-      const { fs, path, archive, reclaim, thread } = yield* branchScenario((files) => ({
+      const { fs, path, catalog, reclaim, thread } = yield* branchScenario((files) => ({
         lstat: (target) =>
           target === slow
             ? Deferred.succeed(inspecting, undefined).pipe(
@@ -93,9 +93,11 @@ test('other worktree changes go ahead while a slow checkout is inspected', async
             : files.lstat(target),
       }))
 
+      yield* catalog.archives.archive(thread.id, 1, yield* archivedCheckout(fs, thread))
+
       slow = yield* fs.realPath(path)
 
-      const cleanup = yield* Effect.forkChild(archive())
+      const cleanup = yield* Effect.forkChild(reclaim.reclaim(thread))
 
       yield* Deferred.await(inspecting)
 
