@@ -22,6 +22,16 @@ type Reading = ReturnType<typeof anchorAt>
 
 const threshold = 24
 
+const nearOriginalEnd = (top: number, end: number) => top > 0 && Math.abs(end - top) < threshold
+
+const requestsStart = (event: KeyboardEvent) =>
+  !event.defaultPrevented &&
+  !event.isComposing &&
+  !event.shiftKey &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  (event.key === 'Home' || (event.metaKey && event.key === 'ArrowUp'))
+
 const textTop = (node: HTMLElement) =>
   (node.querySelector('.room-text') ?? node).getBoundingClientRect().top
 
@@ -39,7 +49,9 @@ const movingInset = (
 
   const text = textTop(row.node) - row.node.getBoundingClientRect().top
 
-  return reading.scroll + reading.top - text - plan.offsetOf(row.index)
+  const offset = reading.scroll + reading.top - text - plan.offsetOf(row.index)
+
+  return Math.min(offset, Math.max(inset, reading.scroll))
 }
 
 const layout = ({ keys }: WindowProps): Virtualizer.Props => ({
@@ -116,8 +128,7 @@ export const RoomLogWindow = Mount.makeStream(
             return isAtTimelineEnd(viewport)
           }
 
-          const returned =
-            scrollTop > top && Virtualizer.same(scrollTop, model.length - model.height)
+          const returned = nearOriginalEnd(scrollTop, scrolling?.end ?? model.length - model.height)
 
           return returned || isAtTimelineEnd(viewport, threshold)
         }
@@ -160,7 +171,7 @@ export const RoomLogWindow = Mount.makeStream(
         }
 
         const readingAt = (scrollTop: number, prepended: boolean) => {
-          if (scrollTop <= 0 && !prepended) {
+          if (scrollTop <= 0 && inset >= 0 && !prepended) {
             return undefined
           }
 
@@ -180,13 +191,13 @@ export const RoomLogWindow = Mount.makeStream(
 
           inset = Math.max(current.hasOlder ? 48 : 0, height - plan.total)
 
-          const scrollRange = Math.round(inset + plan.total) - height
-
           if (scrolling) {
             scrolling.measured = true
 
-            inset = movingInset(reading, rows, plan, inset)
+            inset = Math.max(height - plan.total, movingInset(reading, rows, plan, inset))
           }
+
+          const scrollRange = Math.round(inset + plan.total) - height
 
           list.style.height = `calc(100% + ${scrollRange}px)`
 
@@ -195,7 +206,7 @@ export const RoomLogWindow = Mount.makeStream(
           }
         }
 
-        const measure = (cause: 'Resize' | 'Jump' | 'Prepend') => {
+        const measure = (cause: 'Resize' | 'Jump' | 'Prepend' | 'Start') => {
           const { clientHeight: height, scrollTop } = viewport
           const width = list.clientWidth
 
@@ -204,7 +215,7 @@ export const RoomLogWindow = Mount.makeStream(
           }
 
           const follow = cause === 'Jump' || model.height === 0 || trackScroll()
-          const reading = readingAt(scrollTop, cause === 'Prepend')
+          const reading = cause === 'Start' ? undefined : readingAt(scrollTop, cause === 'Prepend')
 
           if (cause !== 'Resize') {
             scrolling = undefined
@@ -260,12 +271,23 @@ export const RoomLogWindow = Mount.makeStream(
           scrolling = undefined
 
           if (movement?.measured) {
-            const returned =
-              viewport.scrollTop > 0 && Virtualizer.same(viewport.scrollTop, movement.end)
+            const returned = nearOriginalEnd(viewport.scrollTop, movement.end)
 
             measure(returned ? 'Jump' : 'Resize')
           }
         }
+
+        const toStart = (event: KeyboardEvent) => {
+          if (requestsStart(event)) {
+            event.preventDefault()
+
+            viewport.scrollTop = 0
+
+            measure('Start')
+          }
+        }
+
+        viewport.addEventListener('keydown', toStart, { signal })
 
         viewport.addEventListener('scroll', scroll, { signal, passive: true })
 

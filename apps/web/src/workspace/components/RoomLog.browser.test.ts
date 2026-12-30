@@ -251,6 +251,77 @@ test('a delivery stays closer to its post than the next, including wrapped failu
   }
 })
 
+const held = async (motion: string) => {
+  const page = await opened(50, 'data-tall')
+
+  await page.evaluate(`(() => {
+    window.released = new Promise(done => {
+      document.addEventListener('released', event => done(event.detail), { once: true })
+    })
+    window.climbed = new Promise(done => document.addEventListener('climbed', () => done(true), { once: true }))
+    document.dispatchEvent(new Event('${motion}'))
+  })()`)
+
+  return page
+}
+
+const atEnd = (index: number) =>
+  `${endVisible(index)} && ${viewport}.scrollHeight === ${viewport}.scrollTop + ${viewport}.clientHeight`
+
+test('a continuous upward scroll through tall posts keeps the reader on the same post at release', async () => {
+  const page = await held('fling')
+
+  expect(await page.evaluate('window.released')).toEqual({ before: 17, during: 17, filled: true })
+
+  const line = `${rect(viewport)}.top + 16`
+  const same = `${rect(row(17))}?.top <= ${line} && ${rect(row(17))}?.bottom > ${line}`
+
+  expect(await waitFor(page, `${viewport}.scrollTop > 0 && ${same}`)).toBe(true)
+})
+
+test('reversing the same gesture leaves no blank space after the last post', async () => {
+  const page = await held('reverse')
+
+  expect(await page.evaluate('window.released')).toEqual({ filled: true })
+
+  expect(await waitFor(page, atEnd(50))).toBe(true)
+})
+
+test('a drag within the original end threshold follows a post that arrives during the gesture', async () => {
+  const page = await held('drag')
+
+  expect(await waitFor(page, `!!${row(51)}`)).toBe(true)
+
+  await page.evaluate("document.dispatchEvent(new Event('continue-drag'))")
+
+  expect(await page.evaluate('window.released')).toEqual({ jumped: false })
+
+  expect(await waitFor(page, `${atEnd(51)} && !${jump}`)).toBe(true)
+})
+
+test.each(['Home', 'Cmd+Up'])(
+  '%s reaches post one even while a fling is at the temporary top',
+  async (key) => {
+    const page = await held('interrupt')
+
+    await page.evaluate('window.climbed')
+
+    if (key === 'Home') {
+      await page.press('Home')
+    } else {
+      for (const type of ['keyDown', 'keyUp']) {
+        await page.cdp('Input.dispatchKeyEvent', { type, key: 'ArrowUp', modifiers: 4 })
+      }
+    }
+
+    expect(await page.evaluate('window.released')).toMatchObject({ during: 17 })
+
+    const first = `${rect(row(1))}?.top === ${rect(viewport)}.top`
+
+    expect(await waitFor(page, `${viewport}.scrollTop === 0 && ${first}`)).toBe(true)
+  },
+)
+
 test('the top stays at zero when the first visible post is remeasured without a prepend', async () => {
   const page = await opened(145, 'data-paging')
 

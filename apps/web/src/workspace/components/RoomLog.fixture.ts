@@ -12,6 +12,7 @@ import { RoomLog } from './RoomLog.ts'
 const paging = document.body.hasAttribute('data-paging')
 const consecutive = document.body.hasAttribute('data-consecutive')
 const deliveries = document.body.hasAttribute('data-deliveries')
+const tall = document.body.hasAttribute('data-tall')
 const count = Number(document.body.dataset['count'])
 const author = ThreadId.make('payments')
 
@@ -47,6 +48,14 @@ const statuses: ReadonlyArray<RoomPost['deliveries']> = [
 
 const noon = new Date(2026, 11, 30, 12).getTime()
 
+const payment = (sequence: number) => {
+  if (tall) {
+    return 'Payment confirmed.\n'.repeat(5) + 'Invoice approved.'
+  }
+
+  return sequence === 99 ? 'x'.repeat(1500) : 'Payment confirmed. '.repeat(sequence % 4)
+}
+
 const post = (sequence: number): RoomPost => ({
   sequence,
   id: RoomPostId.make(`post-${sequence}`),
@@ -59,7 +68,7 @@ const post = (sequence: number): RoomPost => ({
         deliveries: statuses[sequence - 1] ?? [],
       }
     : {
-        text: `Post ${sequence}. ${sequence === 99 ? 'x'.repeat(1500) : 'Payment confirmed. '.repeat(sequence % 4)}`,
+        text: `Post ${sequence}. ${payment(sequence)}`,
         author: { _tag: 'Thread', thread: author },
         mentions: [],
       }),
@@ -143,5 +152,135 @@ const Fixture = Html.component({
       ),
     ),
 })
+
+const tick = () => new Promise(requestAnimationFrame)
+
+const move = async (log: HTMLElement, top: number) => {
+  log.scrollTop = top
+
+  await tick()
+}
+
+const reading = (log: HTMLElement) => {
+  const line = log.getBoundingClientRect().top + 16
+
+  const item = [...log.querySelectorAll('li')].find((row) => {
+    const { top, bottom } = row.getBoundingClientRect()
+
+    return top <= line && bottom > line
+  })
+
+  return item ? Number(item.ariaPosInSet) : null
+}
+
+const filled = (log: HTMLElement) => {
+  const line = log.getBoundingClientRect().top
+  const rows = [...log.querySelectorAll('li')]
+  const first = rows[0]
+  const last = rows.at(-1)
+
+  return (
+    first &&
+    last &&
+    first.getBoundingClientRect().top <= line &&
+    last.getBoundingClientRect().bottom >= line + log.clientHeight
+  )
+}
+
+const climb = async (log: HTMLElement) => {
+  const coverage = []
+
+  for (let i = 0; i < 25 && log.scrollTop > 1; i++) {
+    await move(log, Math.max(1, log.scrollTop - 520))
+
+    coverage.push(filled(log))
+  }
+
+  return coverage
+}
+
+const fling = async (log: HTMLElement) => {
+  const coverage = await climb(log)
+
+  const before = reading(log)
+
+  await move(log, 0)
+
+  coverage.push(filled(log))
+
+  return { before, during: reading(log), filled: coverage.every(Boolean) }
+}
+
+const reverse = async (log: HTMLElement) => {
+  const coverage = await climb(log)
+
+  for (let i = 0; i < 25 && log.scrollTop + log.clientHeight < log.scrollHeight; i++) {
+    await move(log, log.scrollTop + 520)
+
+    coverage.push(filled(log))
+  }
+
+  return { filled: coverage.every(Boolean) }
+}
+
+const interrupt = async (log: HTMLElement) => {
+  log.focus()
+
+  const position = await fling(log)
+
+  await new Promise<void>((resolve) => {
+    log.addEventListener('keydown', () => resolve(), { once: true })
+
+    document.dispatchEvent(new Event('climbed'))
+  })
+
+  return position
+}
+
+const drag = async (log: HTMLElement) => {
+  const end = log.scrollTop
+
+  await move(log, end - 10)
+
+  await new Promise<void>((resolve) => {
+    document.addEventListener('continue-drag', () => resolve(), { once: true })
+
+    document.querySelector<HTMLButtonElement>('#append')?.click()
+  })
+
+  let jumped = false
+
+  for (let distance = 11; distance <= 15; distance++) {
+    await move(log, end - distance)
+
+    jumped ||= document.querySelector('.jump-latest-button') !== null
+  }
+
+  return { jumped }
+}
+
+const hold = (event: Event) => event.stopImmediatePropagation()
+
+const gesture = async (motion: (log: HTMLElement) => Promise<object>) => {
+  const log = document.querySelector<HTMLElement>('.room-scroll')
+
+  if (!log) {
+    throw new Error('Missing room log')
+  }
+
+  log.addEventListener('scrollend', hold, true)
+
+  const detail = await motion(log)
+
+  log.removeEventListener('scrollend', hold, true)
+
+  log.dispatchEvent(new Event('scrollend'))
+
+  document.dispatchEvent(new CustomEvent('released', { detail }))
+}
+
+for (const [name, motion] of Object.entries({ fling, reverse, interrupt, drag })) {
+  document.addEventListener(name, () => void gesture(motion))
+}
 
 BrowserHost.mount(Fixture, {}, document.body).pipe(Layer.launch, Effect.runFork)
