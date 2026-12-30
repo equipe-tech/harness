@@ -16,6 +16,7 @@ import type {
 } from './database-protocol.ts'
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
+import { roomGuardBindings, roomGuardSql } from './room-posts.ts'
 import type { SavedRow } from './saved-thread-history.ts'
 import { storeEventPayloadDetail } from './stored-tool-output.ts'
 
@@ -206,6 +207,10 @@ const insertBatch = (
 const superseded = (db: Database, guard: AppendGuard) => {
   if ('coordination' in guard) {
     return !db.query(coordinationAccessSql).get(...coordinationBindings(guard))
+  }
+
+  if ('room' in guard) {
+    return !db.query(roomGuardSql).get(...roomGuardBindings(guard.room))
   }
 
   return 'waits' in guard

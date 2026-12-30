@@ -20,6 +20,8 @@ import { wakesOnOutcome } from './outcome-wakes.ts'
 import { awaitedRequests } from './request-waits.ts'
 import { loadEvidence, saveOutput } from './retained-output.ts'
 import type { RetainedOutput } from './retained-output.ts'
+import { roomGuardBindings, roomGuardSql, unreadRoomPosts } from './room-posts.ts'
+import type { UnreadRoomPosts } from './room-posts.ts'
 import { makeLogLookup } from './saved-search.ts'
 import { readHistoryRows, readSavedHistory } from './saved-thread-history.ts'
 import type { SavedRow } from './saved-thread-history.ts'
@@ -104,6 +106,13 @@ export class ThreadStore extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlySet<InputId>, ThreadStoreError>
     readonly wakesOnOutcome: (threadId: ThreadId) => Effect.Effect<boolean, ThreadStoreError>
+    readonly unreadRoomPosts: (
+      threadId: ThreadId,
+    ) => Effect.Effect<UnreadRoomPosts | undefined, ThreadStoreError>
+    readonly stoppedSince: (
+      threadId: ThreadId,
+      since: number,
+    ) => Effect.Effect<boolean, ThreadStoreError>
     readonly read: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadEvent>, ThreadStoreError>
@@ -312,6 +321,12 @@ const makeStore = (
         .pipe(Effect.map((rows) => rows.length === 0))
     }
 
+    if ('room' in guard) {
+      return sql
+        .unsafe(roomGuardSql, roomGuardBindings(guard.room))
+        .pipe(Effect.map((rows) => rows.length === 0))
+    }
+
     if ('waits' in guard) {
       return sql
         .unsafe(changedWaitsSql, [JSON.stringify(guard.waits), guard.threadId])
@@ -398,6 +413,18 @@ const makeStore = (
       ).pipe(Effect.mapError(readError)),
     awaitedRequests: (threadId) => awaitedRequests(sql, threadId),
     wakesOnOutcome: (threadId) => wakesOnOutcome(sql, threadId),
+    unreadRoomPosts: (threadId) => unreadRoomPosts(sql, threadId).pipe(Effect.mapError(readError)),
+    stoppedSince: (threadId, since) =>
+      sql`
+        SELECT 1 FROM thread_events INDEXED BY thread_events_lifecycle
+        WHERE thread_id = ${threadId} AND ${lifecycleEvent(sql)} AND recorded_at >= ${since}
+          AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$._tag') = 'RunCancelled'
+            AND json_type(payload, '$.source') IS NULL END
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(readError),
+      ),
     read,
     readForSequence: (threadId, sequence) =>
       (database

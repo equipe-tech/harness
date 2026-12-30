@@ -1,0 +1,96 @@
+import { InputId, ThreadId } from '@harness/contracts/ids'
+import { SubmittedMention } from '@harness/contracts/mention'
+import { RoomId, RoomPostId } from '@harness/contracts/room'
+import type { RoomDelivery } from '@harness/contracts/room'
+import { Array as Arr, Effect, Schema } from 'effect'
+import type { SqlClient } from 'effect/sql'
+
+import { WriterOperation } from './database-statements.ts'
+
+type Sql = SqlClient.SqlClient
+
+export const roomMarks = Schema.fromJsonString(Schema.Array(SubmittedMention))
+
+export const insertRoomDeliveries = (
+  sql: Sql,
+  room: RoomId,
+  sequence: number,
+  recipients: ReadonlyArray<ThreadId>,
+  inputId: (thread: ThreadId) => InputId,
+  now: number,
+) => {
+  const rows = recipients.map((thread) => ({
+    room,
+    sequence,
+    thread_id: thread,
+    input_id: inputId(thread),
+    state: 'Sending',
+    requested_at: now,
+  }))
+
+  return Arr.isArrayNonEmpty(rows)
+    ? Effect.asVoid(sql`INSERT INTO room_deliveries ${sql.insert(rows)}`)
+    : Effect.void
+}
+
+export const resendRoomDeliveries = (sql: Sql, room: RoomId, sequence: number, now: number) => sql`
+  UPDATE room_deliveries SET state = 'Sending', requested_at = ${now}, reason = NULL
+  WHERE room = ${room} AND sequence = ${sequence}
+    AND state IN ('Left', 'Question', 'Failed') AND reason IS NOT 'Withdrawn'
+    AND thread_id IN (SELECT thread_id FROM room_members WHERE room = ${room})
+`
+
+export const pendingRoomDeliveries = (sql: Sql) =>
+  sql<{ readonly thread: ThreadId }>`
+    SELECT DISTINCT thread_id AS thread FROM room_deliveries WHERE state = 'Sending' ORDER BY thread_id
+  `.pipe(Effect.map((rows) => rows.map(({ thread }) => thread)))
+
+const Pending = Schema.Struct({
+  room: RoomId,
+  sequence: Schema.Natural,
+  thread: ThreadId,
+  post: RoomPostId,
+  inputId: InputId,
+  requestedAt: Schema.Natural,
+  text: Schema.NonEmptyString,
+  marks: roomMarks,
+})
+
+const decodePending = Schema.decodeUnknownEffect(Schema.Array(Pending))
+
+export const nextRoomDelivery = (sql: Sql, thread: ThreadId) =>
+  sql`
+    SELECT d.room, d.sequence, d.thread_id AS thread, p.id AS post, d.input_id AS inputId,
+      d.requested_at AS requestedAt, p.text, p.marks
+    FROM room_deliveries d JOIN room_posts p USING (room, sequence)
+    WHERE d.thread_id = ${thread} AND d.state = 'Sending'
+    ORDER BY d.requested_at, d.sequence LIMIT 1
+  `.pipe(
+    Effect.flatMap(decodePending),
+    Effect.map(([row]) => row),
+  )
+
+export const roomDeliveryMember = (sql: Sql, { room, thread }: typeof Pending.Type) =>
+  sql`
+    SELECT 1 FROM room_members m JOIN rooms r ON r.id = m.room
+    WHERE m.room = ${room} AND m.thread_id = ${thread}
+      AND NOT EXISTS (SELECT 1 FROM projects WHERE path = r.project AND removed_at IS NOT NULL)
+  `.pipe(Effect.map((rows) => rows.length > 0))
+
+export const finishRoomDelivery = (
+  sql: Sql,
+  row: typeof Pending.Type,
+  result:
+    | { state: 'Sent' | 'Left' | 'Question' }
+    | { state: 'Failed'; reason: NonNullable<RoomDelivery['reason']> },
+) =>
+  sql`
+    UPDATE room_deliveries
+    SET state = ${result.state}, reason = ${result.state === 'Failed' ? result.reason : null}
+    WHERE room = ${row.room} AND sequence = ${row.sequence} AND thread_id = ${row.thread}
+      AND requested_at = ${row.requestedAt} AND state = 'Sending'
+    RETURNING thread_id
+  `.pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.provideService(WriterOperation, 'Room'),
+  )

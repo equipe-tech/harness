@@ -27,6 +27,7 @@
     "./quota-ledger": "./src/quota-ledger.ts",
     "./request-inheritance": "./src/request-inheritance.ts",
     "./request-waits": "./src/request-waits.ts",
+    "./room-deliveries": "./src/room-deliveries.ts",
     "./room-posts": "./src/room-posts.ts",
     "./room-schema": "./src/room-schema.ts",
     "./run-authority": "./src/run-authority.ts",
