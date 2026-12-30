@@ -11,6 +11,7 @@ import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage, focusedChat } from './app-escape.ts'
 import { answeredSubscription, expiredPreview } from './app-inbox.ts'
+import { lifecycleNoticeSubscription } from './app-lifecycle.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
@@ -30,6 +31,7 @@ import { systemDark } from './settings/window-appearance.ts'
 import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionShortcuts } from './workspace/inbox.ts'
+import { lifecycleNotice } from './workspace/lifecycle-outcome.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { repeatedClicks } from './workspace/repeated-click.ts'
 import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
@@ -56,6 +58,27 @@ const commandThread = ({ model, props, queries }: AppScope) => {
   const id = model.composing ? undefined : selectedId(queries.workspace, model, props.selected)
 
   return id === undefined || startingThread(queries, id) ? undefined : id
+}
+
+const latestUndo = (model: AppModel) => {
+  const { archiveNotice } = model
+  const lifecycle = lifecycleNotice(model)
+
+  if (
+    lifecycle?.phase === 'Results' &&
+    !lifecycle.undo &&
+    (archiveNotice?.sequence ?? 0) <= lifecycle.archiveSequence
+  ) {
+    return AppMessage.RequestedLifecycleUndo({ request: lifecycle.request })
+  }
+
+  return archiveNotice && AppMessage.RequestedArchiveUndo()
+}
+
+const undoShortcut = (model: AppModel) => {
+  const message = model.settings === null ? latestUndo(model) : null
+
+  return message ? [{ key: 'z', mod: true, shift: false, message }] : []
 }
 
 const escapeShortcut = (scope: AppScope) => {
@@ -141,6 +164,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   draftEchoSubscription(model, queries.sideChat),
   ...sideChatSubscriptions({ model, props, queries }),
   ...archiveSubscriptions(model, queries.workspace),
+  lifecycleNoticeSubscription(model),
   ...threadChangeSubscriptions({ model, props, queries }),
   answeredSubscription(model, queries.thread),
   expiredPreview(model, queries.thread),
@@ -171,9 +195,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ...(remembersSideChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
       : []),
-    ...(model.archiveNotice !== null && model.settings === null
-      ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
-      : []),
+    ...undoShortcut(model),
     ...(stepsThreads({ model, props, queries })
       ? [
           ...threadSteps.map(({ key, step }) => ({

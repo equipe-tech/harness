@@ -1,9 +1,10 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
-import { Schema } from 'effect'
+import { Array as Arr, Schema } from 'effect'
 
 import type { AppModel } from '../app-state.ts'
+import type { ArchiveNotice } from './components/ThreadArchive.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { attentionQueue, sidebarLists, sidebarSelected } from './sidebar-order.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
@@ -43,25 +44,28 @@ export type BulkPlan = typeof BulkPlan.Type
 export const eligibleCount = (plan: BulkPlan) =>
   plan.items.filter(({ blocked }) => blocked === null).length
 
-const BulkResult = Schema.Struct({
+const BulkItem = Schema.Struct({
   id: ThreadId,
+  title: Schema.String,
   request: Schema.Natural,
   pending: Schema.Boolean,
   error: Schema.NullOr(WorkspaceError.fields.reason),
 })
 
-export const BulkThreads = Schema.Struct({
-  plan: BulkPlan,
-  phase: Schema.Literals(['Review', 'Changed', 'Results']),
-  results: Schema.Array(BulkResult),
+type BulkItem = typeof BulkItem.Type
+
+export const BulkRun = Schema.Struct({
+  request: Schema.Natural,
+  action: BulkAction,
+  items: Schema.Array(BulkItem),
+  reopens: Schema.NullOr(ThreadId),
   page: Schema.optionalKey(Schema.Natural),
 })
 
-export type BulkThreads = typeof BulkThreads.Type
+export type BulkRun = typeof BulkRun.Type
 
 export const bulkThreadMessages = {
   RequestedBulkThreads: { plan: BulkPlan },
-  ConfirmedBulkArchive: { request: Schema.Natural },
   DismissedBulkThreads: { request: Schema.Natural },
   PagedBulkThreads: { request: Schema.Natural, page: Schema.Natural },
   SettledBulkRead: {
@@ -71,8 +75,76 @@ export const bulkThreadMessages = {
   },
 }
 
-export const bulkPending = (batch: BulkThreads | null) =>
-  batch?.results.some((result) => result.pending) === true
+const isPending = ({ pending }: BulkItem) => pending
+
+const hasFailed = ({ error }: BulkItem) => error !== null
+
+export const failedItems = ({ items }: BulkRun) => items.filter(hasFailed)
+
+const runPending = ({ items }: BulkRun) => items.some(isPending)
+
+const remaining = (runs: ReadonlyArray<BulkRun>) =>
+  runs.filter(({ items }) => items.some((item) => isPending(item) || hasFailed(item)))
+
+export const settledRun = (
+  runs: ReadonlyArray<BulkRun>,
+  matches: (run: BulkRun, item: BulkItem) => boolean,
+  error: BulkItem['error'],
+): BulkRun | undefined => {
+  for (const run of runs) {
+    const settled = run.items.find((item) => item.pending && matches(run, item))
+
+    if (settled) {
+      return {
+        ...run,
+        items: run.items.map((item) =>
+          item === settled ? { ...item, pending: false, error } : item,
+        ),
+      }
+    }
+  }
+
+  return undefined
+}
+
+export const startedRun = (runs: ReadonlyArray<BulkRun>, run: BulkRun) => remaining([...runs, run])
+
+export const runNotice = (run: BulkRun, latest: number): ArchiveNotice | null => {
+  const archived = run.items.filter((item) => !isPending(item) && !hasFailed(item))
+  const sequence = Math.max(...archived.map(({ request }) => request))
+
+  if (!Arr.isArrayNonEmpty(archived) || runPending(run) || sequence < latest) {
+    return null
+  }
+
+  return {
+    threads: Arr.map(archived, ({ id, title }) => ({ id, title })),
+    reopens: run.reopens,
+    sequence,
+  }
+}
+
+export const withRun = (runs: ReadonlyArray<BulkRun>, next: BulkRun) =>
+  remaining(runs.map((run) => (run.request === next.request ? next : run)))
+
+export const withoutFailures = (runs: ReadonlyArray<BulkRun>, request: number) =>
+  remaining(
+    runs.map((run) =>
+      run.request === request
+        ? { ...run, items: run.items.filter((item) => !hasFailed(item)), page: 0 }
+        : run,
+    ),
+  )
+
+export const archivingCount = (runs: ReadonlyArray<BulkRun>) =>
+  runs
+    .filter((run) => run.action === 'Archive' && runPending(run))
+    .reduce((count, { items }) => count + items.filter((item) => !hasFailed(item)).length, 0)
+
+const markingRead = (runs: ReadonlyArray<BulkRun>) =>
+  runs.flatMap(({ action, items }) =>
+    action === 'MarkRead' ? items.filter(isPending).map(({ id }) => id) : [],
+  )
 
 const blockedReason: Record<BulkAction, (row: ThreadSummary) => string | null> = {
   Pin: (row) => (row.pinnedAt === undefined ? null : 'Already pinned'),
@@ -108,12 +180,15 @@ const matches = (
   model.archives[row.id]?.target !== 'Archived' &&
   (completedOnly ? row.lifecycle?.state === 'Completed' : inView(row, model))
 
-const changeInProgress = ({ archives, threadChanges }: AppModel, scope: 'All' | 'Read') => {
-  const busy = new Set(
-    threadChanges
-      .filter(({ sending, edit }) => sending && (scope === 'All' || edit._tag === 'MarkUnread'))
-      .map(({ id }) => id),
-  )
+const changeInProgress = (
+  { archives, threadChanges, bulkRuns }: AppModel,
+  scope: 'All' | 'Read',
+) => {
+  const changing = threadChanges
+    .filter(({ sending, edit }) => sending && (scope === 'All' || edit._tag === 'MarkUnread'))
+    .map(({ id }) => id)
+
+  const busy = new Set(scope === 'All' ? changing : [...changing, ...markingRead(bulkRuns)])
 
   return (id: ThreadId) => archives[id]?.sending || busy.has(id)
 }

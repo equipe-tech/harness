@@ -7,9 +7,14 @@ import { composerThread } from './app-sheet.ts'
 import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
+import { failedItems } from './workspace/bulk-threads.ts'
 import { commandMessage } from './workspace/composer-commands.ts'
 import { coversThread } from './workspace/inbox.ts'
-import { showsLifecycleLine, visibleLifecycleBatch } from './workspace/lifecycle-actions.ts'
+import {
+  lifecyclePanelBatch,
+  showsLifecycleLine,
+  visibleLifecycleBatch,
+} from './workspace/lifecycle-outcome.ts'
 import { listsPullRequests } from './workspace/pull-request-list.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { describedGroup } from './workspace/sidebar-groups.ts'
@@ -79,7 +84,11 @@ const triages = (model: AppModel) => model.view === 'Inbox' && !coversThread(mod
 const dismissibleLifecycle = (model: AppModel) => {
   const batch = visibleLifecycleBatch(model)
 
-  return batch && !(showsLifecycleLine(batch) && triages(model)) ? batch : null
+  if (batch && showsLifecycleLine(batch)) {
+    return triages(model) ? null : batch
+  }
+
+  return lifecyclePanelBatch(model)
 }
 
 const threadEscape = (model: AppModel, thread: ThreadDetail | undefined) => {
@@ -112,8 +121,10 @@ export const escapeMessage = (model: AppModel, thread: ThreadDetail | undefined)
     return AppMessage.DismissedLifecycle({ request: lifecycle.request })
   }
 
-  if (model.bulkThreads !== null) {
-    return AppMessage.DismissedBulkThreads({ request: model.bulkThreadSequence })
+  const failed = model.bulkRuns.findLast((run) => failedItems(run).length > 0)
+
+  if (failed !== undefined) {
+    return AppMessage.DismissedBulkThreads({ request: failed.request })
   }
 
   if (dismissesSidebar(model)) {

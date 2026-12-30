@@ -1,5 +1,4 @@
 import type { ThreadId } from '@harness/contracts/ids'
-import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Equal } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command } from 'effect/ui'
@@ -11,8 +10,17 @@ import { AppMessage } from './app-state.ts'
 import { threadArchiveUpdates } from './app-thread-archive.ts'
 import { threadChangeUpdates } from './app-thread-changes.ts'
 import { threadOrganizationUpdates } from './app-thread-organization.ts'
-import { bulkPending, bulkTargets, inboxReadPlan } from './workspace/bulk-threads.ts'
-import type { BulkPlan, BulkThreads } from './workspace/bulk-threads.ts'
+import {
+  bulkTargets,
+  inboxReadPlan,
+  runNotice,
+  settledRun,
+  startedRun,
+  withoutFailures,
+  withRun,
+} from './workspace/bulk-threads.ts'
+import type { BulkPlan, BulkRun } from './workspace/bulk-threads.ts'
+import type { ArchiveNotice } from './workspace/components/ThreadArchive.ts'
 import { MarkThreadRead } from './workspace/thread-organization.ts'
 
 type Update = Parameters<typeof requestedArchive>[0]
@@ -76,25 +84,26 @@ const applyItem =
     }
   }
 
-const submit = ($: Update, plan: BulkPlan, confirm: boolean) => {
-  const request = $.model.bulkThreadSequence + 1
-  const eligible = plan.items.filter((item) => item.blocked === null)
+const refusedItems = ({ action, items }: BulkPlan) =>
+  action === 'Archive'
+    ? items.flatMap(({ id, title, blocked }) =>
+        blocked === null
+          ? []
+          : [{ id, title, request: 0, pending: false, error: 'OpenRun' as const }],
+      )
+    : []
 
+const submit = ($: Update, plan: BulkPlan) => {
   if (!currentPlan($, plan)) {
     return $.evolve({
-      bulkThreadSequence: request,
-      bulkThreads: { plan, phase: 'Changed', results: [] },
+      groupError: 'SelectionChanged',
+      ...(plan.completedOnly && { selection: null }),
     })
   }
 
-  if (plan.action === 'Archive' && !confirm) {
-    return $.evolve({
-      bulkThreadSequence: request,
-      bulkThreads: { plan, phase: 'Review', results: [] },
-    })
-  }
-
-  const { archiveSequence, threadChangeSequence, archiveRecovery } = $.model
+  const { archiveSequence, threadChangeSequence, archiveRecovery, bulkRuns } = $.model
+  const request = $.model.bulkThreadSequence + 1
+  const eligible = plan.items.filter((item) => item.blocked === null)
   const archive = plan.action === 'Archive'
   const first = archive ? archiveSequence : threadChangeSequence
 
@@ -106,102 +115,100 @@ const submit = ($: Update, plan: BulkPlan, confirm: boolean) => {
 
   const step = $.combine(...eligible.map((item) => applyItem(plan, item, request)))
 
-  const results = eligible.map(({ id }, index) => ({
+  const started = eligible.map(({ id, title }, index) => ({
     id,
+    title,
     request: plan.action === 'MarkRead' ? request : first + index + 1,
     pending: true,
     error: null,
   }))
 
+  const items = [...started, ...refusedItems(plan)]
+
   return step.evolve({
     bulkThreadSequence: request,
-    bulkThreads: { plan, phase: 'Results', results },
+    bulkRuns: startedRun(bulkRuns, { request, action: plan.action, items, reopens: null }),
+    groupError: null,
     ...(archive && { selection: null }),
     ...(archive && !step.model.archiveRecovery?.advanced && { archiveRecovery }),
   })
 }
 
-const settle = (
-  batch: BulkThreads | null,
-  request: number | undefined,
-  id: ThreadId | undefined,
-  error: WorkspaceError['reason'] | null,
-): BulkThreads | null => {
-  const pending = batch?.results.find(
-    (result) =>
-      result.pending &&
-      (request === undefined || result.request === request) &&
-      (id === undefined || result.id === id),
-  )
+const settledArchive = ($: Update, run: BulkRun | undefined, notice: ArchiveNotice | null) => {
+  if (!run) {
+    return $.model
+  }
 
-  return batch && pending
-    ? {
-        ...batch,
-        results: batch.results.map((result) =>
-          result === pending ? { ...result, pending: false, error } : result,
-        ),
-      }
-    : batch
+  return $.evolve({
+    bulkRuns: (runs) => withRun(runs, run),
+    archiveNotice: runNotice(run, $.model.lastArchiveSuccess) ?? notice,
+  })
 }
 
+const changesThread = ({ action }: BulkRun) => action !== 'Archive' && action !== 'MarkRead'
+
 export const bulkThreadUpdates = {
-  RequestedBulkThreads: AppDef.update('RequestedBulkThreads', ($, { plan }) =>
-    bulkPending($.model.bulkThreads) ? $.model : submit($, plan, false),
+  RequestedBulkThreads: AppDef.update('RequestedBulkThreads', ($, { plan }) => submit($, plan)),
+  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) =>
+    $.evolve({ bulkRuns: (runs) => withoutFailures(runs, request) }),
   ),
-  ConfirmedBulkArchive: AppDef.update('ConfirmedBulkArchive', ($, { request }) => {
-    const { bulkThreads, bulkThreadSequence } = $.model
-
-    return request === bulkThreadSequence && bulkThreads?.phase === 'Review'
-      ? submit($, bulkThreads.plan, true)
-      : $.model
-  }),
-  DismissedBulkThreads: AppDef.update('DismissedBulkThreads', ($, { request }) => {
-    const { bulkThreadSequence, bulkThreads, selection } = $.model
-    const plan = bulkThreads?.plan
-
-    return request === bulkThreadSequence && !bulkPending(bulkThreads)
-      ? $.evolve({
-          bulkThreads: null,
-          ...(plan?.completedOnly &&
-            Equal.equals(plan.selection, selection) && { selection: null }),
-        })
-      : $.model
-  }),
   PagedBulkThreads: AppDef.update('PagedBulkThreads', ($, { request, page }) =>
-    request === $.model.bulkThreadSequence
-      ? $.evolve({ bulkThreads: (batch) => batch && { ...batch, page } })
-      : $.model,
-  ),
-  SettledBulkRead: AppDef.update('SettledBulkRead', ($, { request, id, error }) =>
     $.evolve({
-      bulkThreads: (batch) =>
-        batch?.plan.action === 'MarkRead' ? settle(batch, request, id, error) : batch,
+      bulkRuns: (runs) => runs.map((run) => (run.request === request ? { ...run, page } : run)),
     }),
   ),
+  SettledBulkRead: AppDef.update('SettledBulkRead', ($, { request, id, error }) => {
+    const { bulkRuns } = $.model
+
+    const run = settledRun(
+      bulkRuns,
+      ({ action }, item) => action === 'MarkRead' && item.request === request && item.id === id,
+      error,
+    )
+
+    return run ? $.evolve({ bulkRuns: withRun(bulkRuns, run) }) : $.model
+  }),
   SettledThreadChange: AppDef.update('SettledThreadChange', ($, { sequence, error }) =>
-    $.combine(threadChangeUpdates.SettledThreadChange, ($) =>
-      $.evolve({
-        bulkThreads: (batch) =>
-          batch?.plan.action === 'MarkRead' || batch?.plan.action === 'Archive'
-            ? batch
-            : settle(batch, sequence, undefined, error),
-      }),
-    ),
+    $.combine(threadChangeUpdates.SettledThreadChange, ($) => {
+      const { bulkRuns } = $.model
+
+      const run = settledRun(
+        bulkRuns,
+        (candidate, item) => changesThread(candidate) && item.request === sequence,
+        error,
+      )
+
+      return run ? $.evolve({ bulkRuns: withRun(bulkRuns, run) }) : $.model
+    }),
   ),
-  ArchivedThread: AppDef.update('ArchivedThread', ($, { id, sequence }) =>
-    $.combine(threadArchiveUpdates.ArchivedThread, ($) =>
-      $.evolve({
-        bulkThreads: (batch) =>
-          batch?.plan.action === 'Archive' ? settle(batch, sequence, id, null) : batch,
-      }),
-    ),
-  ),
+  ArchivedThread: AppDef.update('ArchivedThread', ($, { id, sequence }) => {
+    const { archiveNotice, bulkRuns } = $.model
+
+    const run = settledRun(
+      bulkRuns,
+      ({ action }, item) => action === 'Archive' && item.request === sequence && item.id === id,
+      null,
+    )
+
+    return $.combine(threadArchiveUpdates.ArchivedThread, ($) =>
+      settledArchive(
+        $,
+        run && { ...run, reopens: $.model.archiveNotice?.reopens === id ? id : run.reopens },
+        archiveNotice,
+      ),
+    )
+  }),
   FailedArchiveChange: AppDef.update('FailedArchiveChange', ($, { id, reason }) =>
     $.combine(threadArchiveUpdates.FailedArchiveChange, ($) =>
-      $.evolve({
-        bulkThreads: (batch) =>
-          batch?.plan.action === 'Archive' ? settle(batch, undefined, id, reason) : batch,
-      }),
+      settledArchive(
+        $,
+        settledRun(
+          $.model.bulkRuns,
+          ({ action }, item) => action === 'Archive' && item.id === id,
+          reason,
+        ),
+        $.model.archiveNotice,
+      ),
     ),
   ),
 }

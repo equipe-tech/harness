@@ -167,7 +167,7 @@ const grouping = <M>(
   if (archiveCompleted !== undefined) {
     choices.push({
       value: 'ArchiveCompleted',
-      label: 'Archive completed in group…',
+      label: 'Archive completed in group',
       icon: 'archive',
       message: archiveCompleted,
     })

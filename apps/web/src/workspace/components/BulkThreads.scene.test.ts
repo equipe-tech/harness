@@ -6,15 +6,15 @@ import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
-import { AppMessage, initialModel } from '../../app-state.ts'
-import { defaultPreferences } from '../../settings/preferences.ts'
-import { bulkThreadReport } from './BulkThreads.ts'
+import { AppMessage } from '../../app-state.ts'
+import { bulkRunFailures } from './BulkThreads.ts'
 
 const items = Array.from({ length: 120 }, (_, index) => ({
   id: ThreadId.make(`result-${index + 1}`),
   title: `Result ${index + 1}`,
-  blocked: null,
-  readSequence: 7,
+  request: 4,
+  pending: false,
+  error: index < 118 ? ('Unavailable' as const) : null,
 }))
 
 const Report = Html.component({
@@ -27,25 +27,14 @@ const Report = Html.component({
   init: () => ({}),
   update: ($, message) => $.emit(message),
   view: (h) =>
-    bulkThreadReport(
-      h,
-      {
-        plan: { action: 'MarkRead', selection: null, items },
-        phase: 'Results',
-        page: h.props.page,
-        results: items.map(({ id }) => ({
-          id,
-          request: 4,
-          pending: id !== 'result-120',
-          error: null,
-        })),
-      },
-      { ...initialModel(defaultPreferences, null, {}), bulkThreadSequence: 4 },
-      { preview: false, threads: [] },
+    h.div.children(
+      ...bulkRunFailures(h, [
+        { request: 4, action: 'MarkRead', items, reopens: null, page: h.props.page },
+      ]),
     ),
 })
 
-test('mounts one page of a large batch and reports the outcome of every thread across pages', () => {
+test('mounts one page of a large batch and lists only the threads that failed', () => {
   const rows = Locator.inside(Locator.className('bulk-thread-items'), Locator.tag('li'))
   const next = HtmlLocator.role('button', { name: 'Next' })
   const previous = HtmlLocator.role('button', { name: 'Previous' })
@@ -53,25 +42,24 @@ test('mounts one page of a large batch and reports the outcome of every thread a
   const shown = () => view.all(rows).map(Locator.textOf)
 
   expect(shown()).toHaveLength(50)
-  expect(shown()[0]).toBe('Result 1Pending')
+  expect(shown()[0]).toBe('Result 1Could not change this thread. Try again.')
 
   view
-    .expect(Locator.text('1-50 of 120'))
+    .expect(Locator.text('1-50 of 118'))
     .toExist()
-    .expect(HtmlLocator.role('status'))
-    .toHaveText('Mark read: 1 succeeded, 0 failed, 0 skipped, 119 pending')
+    .expect(HtmlLocator.role('alert'))
+    .toHaveText('118 threads not marked read')
     .expect(previous)
     .toBeDisabled()
     .click(next)
     .emitted(AppMessage.PagedBulkThreads({ request: 4, page: 1 }))
     .props({ page: 2 })
-    .expect(Locator.text('101-120 of 120'))
+    .expect(Locator.text('101-118 of 118'))
     .toExist()
     .expect(next)
     .toBeDisabled()
 
-  expect(shown()).toHaveLength(20)
-  expect(shown()[19]).toBe('Result 120Succeeded')
+  expect(shown()).toHaveLength(18)
 
   view.click(previous).emitted(AppMessage.PagedBulkThreads({ request: 4, page: 1 }))
 })

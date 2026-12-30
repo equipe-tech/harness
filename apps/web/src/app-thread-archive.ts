@@ -19,6 +19,7 @@ import {
   changedArchive,
   startedArchiveChange,
   UnarchiveThread,
+  withoutNoticed,
 } from './workspace/components/ThreadArchive.ts'
 import type { ArchiveChange } from './workspace/components/ThreadArchive.ts'
 import { isArchived } from './workspace/thread-summary.ts'
@@ -71,7 +72,7 @@ const requestedUnarchive = AppDef.update('RequestedUnarchive', ($, { id }) => {
     threadMenu: null,
     archives,
     archiveRecovery: archiveRecovery($, id, 'InPlace'),
-    archiveNotice: (notice) => (notice?.id === id ? null : notice),
+    archiveNotice: (notice) => withoutNoticed(notice, id),
   }).run(
     UnarchiveThread.make({ id }).pipe(
       Command.match({
@@ -97,9 +98,8 @@ const archivedThread = AppDef.update(
         archiveNotice: (notice) =>
           sequence > lastArchiveSuccess && archived
             ? {
-                id,
-                title: thread?.title ?? 'this thread',
-                reopens: advance?.navigation === manualNavigation,
+                threads: [{ id, title: thread?.title ?? 'this thread' }],
+                reopens: advance?.navigation === manualNavigation ? id : null,
                 sequence,
               }
             : notice,
@@ -115,11 +115,15 @@ const requestedArchiveUndo = AppDef.update('RequestedArchiveUndo', ($) => {
     return $.model
   }
 
-  const { id } = notice
+  const { reopens, threads } = notice
 
   return $.combine(
-    ($) => requestedUnarchive($, AppMessage.RequestedUnarchive({ id })),
-    ($) => (notice.reopens ? pickedThread($, AppMessage.PickedThread({ id })) : $.model),
+    ...threads.toReversed().map(
+      ({ id }) =>
+        ($: Parameters<typeof requestedUnarchive>[0]) =>
+          requestedUnarchive($, AppMessage.RequestedUnarchive({ id })),
+    ),
+    ($) => (reopens === null ? $.model : pickedThread($, AppMessage.PickedThread({ id: reopens }))),
   )
 })
 
@@ -154,15 +158,16 @@ const reopened = ({ archives, archiveNotice }: AppModel, workspace: WorkspaceRes
     return false
   }
 
-  const { id } = archiveNotice
-  const change = archives[id]
+  return archiveNotice.threads.every(({ id }) => {
+    const change = archives[id]
 
-  return (
-    change !== undefined &&
-    !change.sending &&
-    pendingTarget(workspace, id, change.target, change.revision) === null &&
-    listedThread(workspace, id)?.archivedAt === undefined
-  )
+    return (
+      change !== undefined &&
+      !change.sending &&
+      pendingTarget(workspace, id, change.target, change.revision) === null &&
+      listedThread(workspace, id)?.archivedAt === undefined
+    )
+  })
 }
 
 export const archiveSubscriptions = (model: AppModel, workspace: WorkspaceResult) => [

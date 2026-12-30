@@ -7,17 +7,14 @@ import { icon } from '#components/Icon'
 import type { H } from '../../app-sheet.ts'
 import { AppMessage } from '../../app-state.ts'
 import type { AppModel } from '../../app-state.ts'
+import { failedItems } from '../bulk-threads.ts'
 import { showsGroupSaving } from '../group-moves.ts'
-import {
-  selectionBusy,
-  selectionMenuKey,
-  selectionPlans,
-  showsLifecyclePanel,
-} from '../selection-actions.ts'
+import { lifecyclePanelBatch } from '../lifecycle-outcome.ts'
+import { selectionBusy, selectionMenuKey, selectionPlans } from '../selection-actions.ts'
 import { describedGroup, groupErrorText } from '../sidebar-groups.ts'
 import type { GroupEditor } from '../sidebar-groups.ts'
 import { selectableThread } from '../sidebar-selection.ts'
-import { bulkThreadReport } from './BulkThreads.ts'
+import { bulkRunFailures } from './BulkThreads.ts'
 import { groupMark } from './GroupMark.ts'
 import { lifecyclePanel } from './LifecyclePanel.ts'
 import { selectionBar } from './SelectionBar.ts'
@@ -95,14 +92,14 @@ const groupEditor = (h: H, workspace: Workspace, editor: GroupEditor, disabled: 
 }
 
 const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
-  const { bulkThreads, groupEditor: editor, groupPending, groupError } = model
+  const { groupEditor: editor, groupPending, groupError } = model
 
   if (editor) {
     return groupEditor(h, workspace, editor, groupPending)
   }
 
   return [
-    !groupPending && bulkThreads && bulkThreadReport(h, bulkThreads, model, workspace),
+    ...bulkRunFailures(h, model.bulkRuns),
     unavailable &&
       h.p
         .attr('role', 'alert')
@@ -116,7 +113,7 @@ const panelContent = (h: H, model: AppModel, workspace: Workspace, unavailable: 
 }
 
 const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: boolean) => {
-  const { bulkThreads, groupEditor: editor, groupError } = model
+  const { bulkRuns, groupEditor: editor, groupError } = model
 
   if (describedGroup(editor)) {
     return undefined
@@ -124,7 +121,9 @@ const groupPanel = (h: H, model: AppModel, workspace: Workspace, unavailable: bo
 
   const saving = showsGroupSaving(model, workspace.threads)
 
-  if (!unavailable && !bulkThreads && !editor && !groupError && !saving) {
+  const failed = bulkRuns.some((run) => failedItems(run).length > 0)
+
+  if (![unavailable, failed, editor, groupError, saving].some(Boolean)) {
     return undefined
   }
 
@@ -143,6 +142,7 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
   }
 
   const { selection, groupMenu } = model
+  const lifecycle = lifecyclePanelBatch(model)
   const busy = selectionBusy(model)
   const plans = selectionPlans(workspace, model)
   const unavailable = selection !== null && !busy && plans === null
@@ -157,8 +157,8 @@ export const sidebarGroups = (h: H, model: AppModel, workspace: Workspace) => {
             menuOpen: groupMenu?.key === selectionMenuKey,
             busy,
           }),
-    panel: showsLifecyclePanel(model)
-      ? lifecyclePanel(h, model, workspace)
+    panel: lifecycle
+      ? lifecyclePanel(h, model, workspace, lifecycle)
       : groupPanel(h, model, workspace, unavailable),
   }
 }

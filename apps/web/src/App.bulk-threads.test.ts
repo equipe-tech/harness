@@ -7,12 +7,15 @@ import { Component } from 'effect/ui'
 import { Story } from 'effect/ui/testing'
 
 import { issued, threadDetail } from './app-scene.test-utils.ts'
+import { groupingLocked } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import { AppNoDeps } from './App.ts'
-import { bulkTargets } from './workspace/bulk-threads.ts'
+import { archivingCount, bulkTargets } from './workspace/bulk-threads.ts'
 import type { BulkAction } from './workspace/bulk-threads.ts'
-import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
+import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArchive.ts'
+import { lifecycleLocked } from './workspace/lifecycle-actions.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
+import { selectionBusy } from './workspace/selection-actions.ts'
 import { MarkThreadRead, MarkThreadUnread, PinThread } from './workspace/thread-organization.ts'
 
 const first: ThreadSummary = {
@@ -55,6 +58,14 @@ const selection = {
   ],
 }
 
+const refused = {
+  id: busy.id,
+  title: 'Busy',
+  request: 0,
+  pending: false,
+  error: 'OpenRun' as const,
+}
+
 const start = (selected = first) =>
   Story.start(AppNoDeps, { selected: selected.id })
     .given((model) => ({ ...model, selection }))
@@ -85,14 +96,14 @@ test('matches reversed pin replies by operation even if a live echo retires the 
     .subscription('reflected-thread-change-2', AppMessage.ReflectedThreadChange({ sequence: 2 }))
     .resolve(pinSecond, Component.noop)
 
-  expect(story.model.bulkThreads?.results).toEqual([
-    { id: first.id, request: 1, pending: true, error: null },
-    { id: second.id, request: 2, pending: false, error: null },
+  expect(story.model.bulkRuns[0]?.items).toEqual([
+    { id: first.id, title: 'First', request: 1, pending: true, error: null },
+    { id: second.id, title: 'Second', request: 2, pending: false, error: null },
   ])
 
   story.fail(pinFirst, new WorkspaceError({ reason: 'NotFound' }))
 
-  expect(story.model.bulkThreads?.results[0]).toMatchObject({
+  expect(story.model.bulkRuns[0]?.items[0]).toMatchObject({
     id: first.id,
     pending: false,
     error: 'NotFound',
@@ -101,7 +112,7 @@ test('matches reversed pin replies by operation even if a live echo retires the 
   expect(story.model.threadChanges).toEqual([])
 })
 
-test('keeps the chosen result page while replies settle and ignores paging for an older batch', () => {
+test('keeps the chosen failure page while replies settle and ignores paging for another batch', () => {
   const story = start()
 
   story
@@ -112,9 +123,9 @@ test('keeps the chosen result page while replies settle and ignores paging for a
     .send(AppMessage.PagedBulkThreads({ request: 0, page: 2 }))
     .resolve(issued(PinThread.make({ id: first.id, pinned: true })), Component.noop)
 
-  expect(story.model.bulkThreads).toMatchObject({
+  expect(story.model.bulkRuns[0]).toMatchObject({
     page: 1,
-    results: [
+    items: [
       { id: first.id, pending: false },
       { id: second.id, pending: true },
     ],
@@ -142,8 +153,8 @@ test('acknowledges the observed result, never a question or a newer unseen resul
     .expectExact(issued(MarkThreadRead.make({ id: second.id, sequence: 7 })))
     .fail(MarkThreadRead, new WorkspaceError({ reason: 'Unavailable' }))
 
-  expect(story.model.bulkThreads?.results).toEqual([
-    { id: second.id, request: 1, pending: false, error: 'Unavailable' },
+  expect(story.model.bulkRuns[0]?.items).toEqual([
+    { id: second.id, title: 'Second', request: 1, pending: false, error: 'Unavailable' },
   ])
 
   const stale = request(story, 'MarkRead')
@@ -156,51 +167,33 @@ test('acknowledges the observed result, never a question or a newer unseen resul
     .send(stale)
     .expectNone()
 
-  expect(story.model.bulkThreads?.phase).toBe('Changed')
+  expect(story.model.groupError).toBe('SelectionChanged')
 })
 
-test('refuses the whole reviewed archive when membership or eligibility changes', () => {
-  const story = start()
+test('refuses the whole archive when membership or eligibility changed before the click', () => {
+  for (const threads of [
+    [first, { ...second, group: { id: 'ui', name: 'Release' } }, busy],
+    [first, second, { ...busy, status: 'Idle' as const }],
+  ]) {
+    const story = start()
 
-  story.send(request(story, 'Archive')).expectNone()
+    story
+      .loaded('workspace', { preview: false, threads })
+      .send(request(story, 'Archive'))
+      .expectNone()
 
-  expect(story.model.bulkThreads?.phase).toBe('Review')
-
-  story
-    .loaded('workspace', {
-      preview: false,
-      threads: [first, { ...second, group: { id: 'ui', name: 'Release' } }, busy],
-    })
-    .send(AppMessage.ConfirmedBulkArchive({ request: 1 }))
-    .expectNone()
-
-  expect(story.model.bulkThreads?.phase).toBe('Changed')
-
-  const changed = start()
-
-  changed
-    .send(request(changed, 'Archive'))
-    .loaded('workspace', { preview: false, threads: [first, second, { ...busy, status: 'Idle' }] })
-    .send(AppMessage.ConfirmedBulkArchive({ request: 1 }))
-    .expectNone()
-
-  expect(changed.model.bulkThreads?.phase).toBe('Changed')
+    expect(story.model.groupError).toBe('SelectionChanged')
+    expect(story.model.bulkRuns).toEqual([])
+  }
 })
 
-test('archives only confirmed eligible rows, advances once and preserves failures on the original items', () => {
+test('archives eligible rows at once, advances once and lists the running thread with the failures', () => {
   const story = start()
   const active = issued(ArchiveThread.make({ id: first.id }))
   const other = issued(ArchiveThread.make({ id: second.id }))
 
-  story.send(request(story, 'Archive')).expectNone()
-
-  expect(story.model.bulkThreads?.plan.items[2]).toMatchObject({
-    id: busy.id,
-    blocked: 'Run still open',
-  })
-
   story
-    .send(AppMessage.ConfirmedBulkArchive({ request: 1 }))
+    .send(request(story, 'Archive'))
     .expectExact(other, active, RememberThread.make({ id: busy.id, replace: true }))
     .resolve(RememberThread, undefined)
     .fail(other, new WorkspaceError({ reason: 'OpenRun' }))
@@ -209,8 +202,89 @@ test('archives only confirmed eligible rows, advances once and preserves failure
   expect(story.model.selected).toBe(busy.id)
   expect(story.model.selection).toBeNull()
 
-  expect(story.model.bulkThreads?.results).toEqual([
-    { id: second.id, request: 1, pending: false, error: 'OpenRun' },
-    { id: first.id, request: 2, pending: false, error: null },
+  expect(story.model.bulkRuns[0]?.items).toEqual([
+    { id: second.id, title: 'Second', request: 1, pending: false, error: 'OpenRun' },
+    { id: first.id, title: 'First', request: 2, pending: false, error: null },
+    refused,
   ])
+
+  expect(story.model.archiveNotice?.threads).toEqual([{ id: first.id, title: 'First' }])
+
+  story
+    .resolve(RememberThread, undefined)
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .send(AppMessage.DismissedBulkThreads({ request: 1 }))
+
+  expect(story.model.bulkRuns).toEqual([])
+})
+
+const archiving = () => {
+  const story = start()
+
+  return story.send(request(story, 'Archive')).resolve(RememberThread, undefined)
+}
+
+test('keeps the other threads and the next selection usable while a bulk archive is in flight', () => {
+  const story = archiving().keepPending(ArchiveThread).keepPending(ArchiveThread)
+
+  expect(archivingCount(story.model.bulkRuns)).toBe(2)
+  expect(selectionBusy(story.model)).toBe(false)
+  expect(lifecycleLocked(story.model)).toBe(false)
+  expect(groupingLocked(story.model)).toBe(false)
+
+  story
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .send(AppMessage.PickedSelection({ id: busy.id, mode: 'Toggle' }))
+
+  const plan = story.model.selection && bulkTargets(workspace, story.model, story.model.selection)
+
+  if (!plan) {
+    throw new Error('Expected a valid selection')
+  }
+
+  story
+    .send(AppMessage.RequestedBulkThreads({ plan: plan('Unpin') }))
+    .expectExact(
+      ArchiveThread,
+      ArchiveThread,
+      issued(PinThread.make({ id: busy.id, pinned: false })),
+    )
+})
+
+test('offers one Undo for the whole bulk archive only after its last reply', () => {
+  const active = issued(ArchiveThread.make({ id: first.id }))
+  const other = issued(ArchiveThread.make({ id: second.id }))
+
+  const story = archiving()
+    .keepPending(active)
+    .resolve(other, { revision: 1, worktree: { _tag: 'None' } })
+
+  expect(story.model.archiveNotice).toBeNull()
+
+  story.resolve(active, { revision: 2, worktree: { _tag: 'None' } })
+
+  expect(story.model.archiveNotice).toEqual({
+    threads: [
+      { id: second.id, title: 'Second' },
+      { id: first.id, title: 'First' },
+    ],
+    reopens: first.id,
+    sequence: 2,
+  })
+
+  story
+    .resolve(RememberThread, undefined)
+    .keepPending('thread')
+    .keepPending('recentThread')
+    .send(AppMessage.RequestedArchiveUndo())
+    .expectExact(
+      issued(UnarchiveThread.make({ id: first.id })),
+      issued(UnarchiveThread.make({ id: second.id })),
+      RememberThread.make({ id: first.id }),
+    )
+
+  expect(story.model.selected).toBe(first.id)
+  expect(story.model.archiveNotice).toBeNull()
 })

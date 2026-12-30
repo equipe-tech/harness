@@ -66,13 +66,22 @@ const undo = AppMessage.RequestedLifecycleUndo({ request: 1 })
 const command = (revision: string | null, change: LifecycleRequest['change']) =>
   issued(ChangeThreadLifecycle.make({ id: first.id, revision, sequence: 7, change }))
 
-const review = () =>
+const completeSecond = issued(
+  ChangeThreadLifecycle.make({
+    id: second.id,
+    sequence: 9,
+    revision: 'active',
+    change: { _tag: 'Complete' },
+  }),
+)
+
+const selected = () =>
   start()
     .send(AppMessage.PickedSelection({ id: first.id, mode: 'Toggle' }))
     .send(AppMessage.PickedSelection({ id: second.id, mode: 'Toggle' }))
     .send(AppMessage.PickedSelection({ id: third.id, mode: 'Toggle' }))
-    .send(ask('Complete', [first.id, second.id, third.id]))
-    .expectNone()
+
+const all = [first.id, second.id, third.id]
 
 test('rechecks reviewed membership, lifecycle tokens and event sequences before any bulk write', () => {
   for (const changed of [
@@ -80,7 +89,9 @@ test('rechecks reviewed membership, lifecycle tokens and event sequences before 
     { ...second, lifecycle: { ...active, revision: 'different' } },
     { ...second, lifecycleSequence: 11 },
   ]) {
-    const story = review()
+    const story = selected()
+      .send(ask('Snooze', all))
+      .expectNone()
       .loaded('workspace', { ...workspace, threads: [first, changed, third] })
       .send(confirm)
       .expectNone()
@@ -88,7 +99,7 @@ test('rechecks reviewed membership, lifecycle tokens and event sequences before 
     expect(story.model.lifecycleBatch?.phase).toBe('Changed')
   }
 
-  review().send(AppMessage.ClearedSelection()).send(confirm).expectNone()
+  selected().send(ask('Snooze', all)).send(AppMessage.ClearedSelection()).send(confirm).expectNone()
 
   start()
     .send(ask('Complete', [first.id, second.id]))
@@ -125,18 +136,10 @@ test('refuses missing, pending, disconnected and preview targets without a lifec
 
 test('undo targets only confirmed successes after mixed bulk results, even before the live echo', () => {
   const a = command(null, { _tag: 'Complete' })
+  const b = completeSecond
 
-  const b = issued(
-    ChangeThreadLifecycle.make({
-      id: second.id,
-      sequence: 9,
-      revision: 'active',
-      change: { _tag: 'Complete' },
-    }),
-  )
-
-  const story = review()
-    .send(confirm)
+  const story = selected()
+    .send(ask('Complete', all))
     .expectExact(a, b)
     .keepPending(a)
     .keepPending(b)
@@ -265,7 +268,11 @@ test('ignores late lifecycle messages and keeps archive undo independent', () =>
   const story = start()
     .given((model) => ({
       ...model,
-      archiveNotice: { id: third.id, sequence: 5, title: third.title, reopens: false },
+      archiveNotice: {
+        threads: [{ id: third.id, title: third.title }],
+        sequence: 5,
+        reopens: null,
+      },
     }))
     .send(ask('Never'))
     .expectExact(command(null, { _tag: 'Automatic', never: true }))
@@ -459,27 +466,31 @@ test('refuses a different stream, moved thread, new question, result, revision o
   }
 })
 
-test('keeps blocked running rows out of a confirmed bulk completion while they stream', () => {
-  review()
-    .loaded('workspace', {
-      ...workspace,
-      threads: [first, second, { ...third, lifecycleSequence: 999 }],
-    })
-    .send(confirm)
-    .expectExact(
-      command(null, { _tag: 'Complete' }),
-      issued(
-        ChangeThreadLifecycle.make({
-          id: second.id,
-          sequence: 9,
-          revision: 'active',
-          change: { _tag: 'Complete' },
-        }),
+test('completes a selection at once and reports only the running thread, not one already completed', () => {
+  const finished = { ...first, id: ThreadId.make('old'), title: 'Old', lifecycle: completed }
+  const threads = [first, second, third, finished]
+
+  const story = threads.reduce(
+    (story, { id }) => story.send(AppMessage.PickedSelection({ id, mode: 'Toggle' })),
+    start()
+      .loaded('workspace', { ...workspace, threads })
+      .send(AppMessage.ToggledShelf({ shelf: 'Completed' })),
+  )
+
+  story
+    .send(
+      ask(
+        'Complete',
+        threads.map(({ id }) => id),
       ),
     )
+    .expectExact(command(null, { _tag: 'Complete' }), completeSecond)
 
-  review()
-    .loaded('workspace', { ...workspace, threads: [first, second, { ...third, status: 'Idle' }] })
-    .send(confirm)
-    .expectNone()
+  expect(story.model.selection).toBeNull()
+
+  expect(story.model.lifecycleBatch?.items.map(({ id, blocked }) => [id, blocked])).toEqual([
+    [first.id, null],
+    [second.id, null],
+    [third.id, 'Run still open'],
+  ])
 })

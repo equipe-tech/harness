@@ -42,8 +42,8 @@
 .thread-pick-mark {
   display: grid;
   place-items: center;
-  width: var(--space-4);
-  height: var(--space-4);
+  width: var(--space-3);
+  height: var(--space-3);
   border: var(--edge-hairline-width) solid var(--ink-text-faint);
   border-radius: var(--rounded-full);
   color: var(--control-on-primary);
@@ -59,9 +59,9 @@
 }
 
 .thread-pick-mark > .icon {
-  width: var(--space-3);
-  height: var(--space-3);
-  stroke-width: 3;
+  width: var(--space-2);
+  height: var(--space-2);
+  stroke-width: 3.5;
 }
 
 .thread-item:has(> .thread-pick) > .thread-row {

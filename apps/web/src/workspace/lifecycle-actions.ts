@@ -6,7 +6,7 @@ import { DateTime, Equal, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 
 import type { AppModel } from '../app-state.ts'
-import { bulkPending, bulkTargets } from './bulk-threads.ts'
+import { bulkTargets } from './bulk-threads.ts'
 import type { WatchedWorkspace } from './services/WorkspaceClient.ts'
 import { selectableThread, SidebarSelection } from './sidebar-selection.ts'
 import { isRunning, keepsRunOpen } from './thread-summary.ts'
@@ -59,6 +59,7 @@ export const LifecycleBatch = Schema.Struct({
   items: Schema.Array(target),
   offset: Schema.Natural,
   undo: Schema.Boolean,
+  archiveSequence: Schema.Natural,
   triage: Schema.Boolean,
   advance: Schema.NullOr(
     Schema.Struct({
@@ -86,6 +87,7 @@ export const lifecycleMessages = {
   ConfirmedLifecycle: request,
   PagedLifecycle: { ...request, offset: Schema.Natural },
   DismissedLifecycle: request,
+  ElapsedLifecycleNotice: request,
   RequestedLifecycleUndo: request,
   SettledLifecycle: {
     ...request,
@@ -96,12 +98,14 @@ export const lifecycleMessages = {
   },
 }
 
+const openRun = 'Run still open'
+
 const completionBlock = (thread: ThreadSummary) => {
   if (thread.lifecycle?.state === 'Completed') {
     return 'Already completed'
   }
 
-  return keepsRunOpen(thread) ? 'Run still open' : null
+  return keepsRunOpen(thread) ? openRun : null
 }
 
 export const lifecycleBlock: Record<LifecycleAction, (row: ThreadSummary) => string | null> = {
@@ -140,11 +144,7 @@ const threadHold = (model: AppModel, id: ThreadId) => {
 }
 
 export const lifecycleLocked = (model: AppModel) =>
-  model.lifecycleBatch?.phase === 'Pending' ||
-  model.groupPending ||
-  model.groupEditor !== null ||
-  bulkPending(model.bulkThreads) ||
-  model.bulkThreads?.phase === 'Review'
+  model.lifecycleBatch?.phase === 'Pending' || model.groupPending || model.groupEditor !== null
 
 type Live = typeof WatchedWorkspace.Type
 
@@ -197,6 +197,11 @@ const observe = (row: ThreadSummary, action: LifecycleAction): Target => ({
 
 const writable = (workspace: Live, model: AppModel) =>
   !workspace.preview && !workspace.reconnecting && !model.groupPending
+
+const changesOrRefuses = ({ blocked }: Target) => blocked === null || blocked === openRun
+
+export const submittedTargets = (action: LifecycleAction, targets: ReadonlyArray<Target>) =>
+  targets.length > 1 && action !== 'Snooze' ? targets.filter(changesOrRefuses) : targets
 
 export const lifecycleTargets = (
   workspace: Live,
@@ -259,27 +264,6 @@ export const currentLifecycleReview = (workspace: Live, model: AppModel, batch: 
     fresh !== undefined && batch.items.every((item, index) => matchesReview(item, fresh[index]))
   )
 }
-
-export const visibleLifecycleBatch = (model: AppModel) => {
-  const { lifecycleBatch, bulkThreads, groupEditor, groupError, groupPending, selection } = model
-
-  if (!lifecycleBatch || lifecycleBatch.phase === 'Review' || lifecycleBatch.phase === 'Pending') {
-    return lifecycleBatch
-  }
-
-  if (bulkThreads || groupEditor || groupError || groupPending) {
-    return null
-  }
-
-  if (selection && lifecycleBatch.phase === 'Results') {
-    return null
-  }
-
-  return lifecycleBatch
-}
-
-export const showsLifecycleLine = ({ triage, phase }: LifecycleBatch) =>
-  triage && (phase === 'Pending' || phase === 'Results')
 
 const localTime = (value: string) => {
   const time = DateTime.makeZoned(value + 'Z', {

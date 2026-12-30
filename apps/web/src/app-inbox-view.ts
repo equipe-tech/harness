@@ -5,7 +5,7 @@ import { sidebarToggles } from './app-sheet-header.ts'
 import type { H, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
-import { bulkPending, inboxReadPlan } from './workspace/bulk-threads.ts'
+import { inboxReadPlan } from './workspace/bulk-threads.ts'
 import { inboxOverview } from './workspace/components/InboxOverview.ts'
 import { triageControls } from './workspace/components/TriageControls.ts'
 import { lifecycleHold } from './workspace/lifecycle-actions.ts'
@@ -25,7 +25,7 @@ export const inboxSheet = (
   previews: ReadonlyArray<ThreadAlertPreview>,
   state: AppModel,
 ) => {
-  const plan = bulkPending(state.bulkThreads) ? undefined : inboxReadPlan(workspace, state)
+  const plan = inboxReadPlan(workspace, state)
 
   return h.main.class('sheet inbox-sheet').children(
     inboxOverview(

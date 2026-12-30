@@ -92,12 +92,17 @@ export type DescribedGroup = Extract<GroupEditor, { mode: 'Create' | 'Edit' }>
 export const describedGroup = (editor: GroupEditor | null): DescribedGroup | null =>
   editor?.mode === 'Create' || editor?.mode === 'Edit' ? editor : null
 
-const GroupFailure = Schema.Union([WorkspaceError.fields.reason, Schema.Literal('CopyDenied')])
+const GroupFailure = Schema.Union([
+  WorkspaceError.fields.reason,
+  Schema.Literals(['CopyDenied', 'SelectionChanged']),
+])
 
 export const groupErrorText = (error: typeof GroupFailure.Type) => {
   switch (error) {
     case 'InvalidSettings':
       return 'Group membership or name changed. Review the threads and try again.'
+    case 'SelectionChanged':
+      return 'Threads changed. Nothing was submitted. Try again.'
     case 'CopyDenied':
       return 'Could not copy to the clipboard.'
     default:
