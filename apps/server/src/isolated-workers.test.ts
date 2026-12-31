@@ -21,6 +21,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { git } from './git-checkout.ts'
 import {
+  archivedAndCleaned,
   capture,
   createThread,
   pollUntil,
@@ -404,7 +405,7 @@ test('saves cancelled work, removes the worktree on archive, and recreates it fo
 
       expect(yield* git(root, ['show', `${saved}:partial.txt`])).toBe('partial')
 
-      yield* archive.archive(id)
+      yield* archivedAndCleaned(archive, id)
 
       expect(yield* fs.exists(worktree(worker))).toBe(false)
       expect(yield* harnessRefs(root)).toContain(saved)

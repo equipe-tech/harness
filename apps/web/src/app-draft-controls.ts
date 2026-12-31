@@ -4,6 +4,7 @@ import type { ThreadDetail, ThreadSummary } from '@harness/contracts/workspace-r
 import { threadCommandContext, threadDrawer } from './app-commands.ts'
 import type { Mentionable } from './app-commands.ts'
 import { escapeMessage } from './app-escape.ts'
+import type { WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { enterDraft, submitDraft } from './app-stop-retry.ts'
@@ -91,6 +92,7 @@ export const renderDraft = (
   mentionable: ChatMentions,
   pending: boolean,
   summary: ThreadSummary | undefined,
+  workspace: WorkspaceResult,
 ) => {
   const { id, runId } = thread
   const draft = state.drafts[id] ?? blankDraft
@@ -129,7 +131,7 @@ export const renderDraft = (
     submit: submitDraft(id),
     stop: runId === undefined ? undefined : () => AppMessage.RequestedStop({ id, runId }),
     keys: {
-      escape: escapeMessage(state, thread),
+      escape: escapeMessage(state, thread, workspace),
       previous: historyKey(thread, draft, mentionable.workers, 'Previous'),
       next: historyKey(thread, draft, mentionable.workers, 'Next'),
     },

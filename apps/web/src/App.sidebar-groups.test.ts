@@ -336,15 +336,11 @@ test('replaces the list heading with only the actions that apply to the selected
     'Move to group…',
     'New group…',
     'Remove from group',
-    'Archive (1)…',
+    'Archive (1)',
   ])
 
   scene
     .childEmit(Menu, 'selection-options', MenuEvents.RequestedClose({ reason: 'escape-key' }))
-    .click(button('Archive'))
-    .expect(button('Confirm archive (1)'))
-    .toExist()
-    .click(button('Cancel'))
     .click(button('Clear selection'))
     .expect(heading)
     .toExist()
@@ -374,7 +370,7 @@ test('targets only the row for complete and open next, not an unrelated selectio
     )
 })
 
-test('uses the checked membership for bulk completion and replaces it for a group snooze', () => {
+test('uses the checked membership for a bulk snooze and replaces it for a group snooze', () => {
   const build: ThreadSummary = {
     ...grouped,
     id: ThreadId.make('build'),
@@ -385,9 +381,8 @@ test('uses the checked membership for bulk completion and replaces it for a grou
   groupScene(build)
     .click(button('Select Docs'))
     .click(button('Select API'))
-    .click(button('Complete'))
-    .expectExact()
-    .expect(button('Complete (2)'))
+    .click(button('Snooze'))
+    .expect(button('Snooze (2)'))
     .toExist()
     .click(button('Cancel'))
     .childEmit(Menu, groupMenu, opened)
@@ -481,32 +476,14 @@ test('refuses a group move when the selected member was snoozed after opening th
   expect(stale.model.groupError).toBe('InvalidSettings')
 })
 
-test('archives only completed group members after review and rejects a reopened target', () => {
+test('archives only completed group members at their revision', () => {
   groupScene()
     .childEmit(Menu, groupMenu, opened)
     .childEmit(Menu, groupMenu, MenuEvents.Picked({ value: 'ArchiveCompleted' }))
-    .expectExact()
-    .click(button('Confirm archive (1)'))
     .expectExact(issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })))
-
-  const stale = groupStory()
-    .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
-    .expectExact()
-    .loaded('workspace', {
-      ...workspace,
-      threads: [grouped, { ...completed, lifecycle: { state: 'Active', revision: 'open', at: 3 } }],
-    })
-    .send(AppMessage.ConfirmedBulkArchive({ request: 1 }))
-    .expectExact()
-
-  expect(stale.model.bulkThreads?.phase).toBe('Changed')
-
-  stale.send(AppMessage.DismissedBulkThreads({ request: 2 })).expectExact()
-
-  expect(stale.model.selection).toBeNull()
 })
 
-test('reviews a completed-only group from a completed row without including another project or group', () => {
+test('archives a completed-only group from a completed row without including another project or group', () => {
   const second: ThreadSummary = {
     ...completed,
     id: ThreadId.make('second'),
@@ -526,11 +503,9 @@ test('reviews a completed-only group from a completed row without including anot
     .childEmit(Menu, 'thread-menu-done', opened)
     .resolve(GetThreadLocation, { path: project, branch: 'main' })
     .childEmit(Menu, 'thread-menu-done-Group', opened)
-    .expect(HtmlLocator.role('menuitem', { name: 'Archive completed in group…' }))
+    .expect(HtmlLocator.role('menuitem', { name: 'Archive completed in group' }))
     .toExist()
     .childEmit(Menu, 'thread-menu-done-Group', MenuEvents.Picked({ value: 'ArchiveCompleted' }))
-    .expectExact()
-    .click(button('Confirm archive (2)'))
     .expectExact(
       issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })),
       issued(ArchiveThread.make({ id: second.id, completedRevision: 'second-1' })),
@@ -541,15 +516,12 @@ test('a new group archive supersedes a snooze review and ignores its late confir
   const story = groupStory()
     .send(AppMessage.RequestedLifecycle({ action: 'Snooze', ids: [docs.id] }))
     .send(AppMessage.PickedGroupAction({ project, group: group.id, action: 'ArchiveCompleted' }))
+    .keepPending(ArchiveThread)
     .send(AppMessage.ConfirmedLifecycle({ request: 1 }))
-    .expectExact()
+    .expectExact(issued(ArchiveThread.make({ id: completed.id, completedRevision: 'done-1' })))
 
   expect(story.model.lifecycleBatch).toBeNull()
-  expect(story.model.bulkThreads?.phase).toBe('Review')
-
-  expect(story.model.selection?.expectedMemberships).toEqual([
-    { thread: completed.id, group: 'release' },
-  ])
+  expect(story.model.selection).toBeNull()
 })
 
 test('a new selection replaces settled lifecycle results but leaves pending writes alone', () => {
@@ -606,7 +578,7 @@ test('a selected row that leaves a closed shelf with its conversation is no long
 
   const request = AppMessage.RequestedLifecycle({ action: 'Complete', ids })
 
-  expect(selected().send(request).model.lifecycleBatch?.phase).toBe('Review')
+  expect(selected().send(request).model.lifecycleBatch?.phase).toBe('Pending')
 
   expect(selected().send(AppMessage.StartedChat({})).send(request).model.lifecycleBatch).toBeNull()
 })

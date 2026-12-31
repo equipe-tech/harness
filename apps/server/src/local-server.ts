@@ -67,7 +67,7 @@ import { serviceStatus } from './service-manager.ts'
 import { awaitServiceStop } from './service-stop.ts'
 import { sideChatsLayer } from './side-chats.ts'
 import { listSkills } from './skills.ts'
-import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
+import { archiveGraceMs, ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadCreation, threadCreationLayer } from './thread-creation.ts'
 import { threadDeletionLayer } from './thread-deletion.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
@@ -253,7 +253,9 @@ const serve = Effect.fnUntraced(function* (
   )
 
   const reclaim = yield* Layer.build(
-    worktreeReclaimLayer().pipe(Layer.provide([catalog, BunServices.layer])),
+    worktreeReclaimLayer(undefined, archiveGraceMs).pipe(
+      Layer.provide([catalog, BunServices.layer]),
+    ),
   )
 
   const worktrees = Context.get(reclaim, WorktreeReclaim)
@@ -266,7 +268,7 @@ const serve = Effect.fnUntraced(function* (
     ),
   )
 
-  const archive = threadArchiveLayer(authority).pipe(
+  const archive = threadArchiveLayer(authority, archiveGraceMs).pipe(
     Layer.provide([catalog, Layer.succeedContext(reclaim), BunServices.layer]),
   )
 

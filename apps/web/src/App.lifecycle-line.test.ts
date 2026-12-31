@@ -12,6 +12,7 @@ import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test
 import { button } from './button-locator.fixture.ts'
 import { FocusArrival } from './workspace/arrival-focus.ts'
 import { FollowLatestTurn } from './workspace/components/Conversation.ts'
+import { ArchiveThread } from './workspace/components/ThreadArchive.ts'
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveShellLayout } from './workspace/shell-layout.ts'
 
@@ -91,6 +92,39 @@ test('reports a triage completion outside the sidebar after the advance and undo
     .click(button('Dismiss'))
     .expect(line)
     .toHaveText('')
+})
+
+test('the Undo shortcut reverses the latest triage completion instead of an earlier archive', () => {
+  const other = { ...notes, id: ThreadId.make('other'), title: 'Other', alert: null }
+
+  threadScene({ ...live, threads: [schema, notes, other] })(threadDetail(schema))
+    .expectMount(blankEditor)
+    .click(button('Archive Other'))
+    .resolve(ArchiveThread, { revision: 1, worktree: { _tag: 'None' } })
+    .click(HtmlLocator.role('button', { name: /^Inbox/ }))
+    .keepPending('inboxPreviews')
+    .click(Locator.attr('data-inbox-thread', schema.id))
+    .resolve(RememberThread, undefined)
+    .click(inTriage('Complete'))
+    .resolve(ChangeThreadLifecycle, completed)
+    .mounted(FocusArrival)
+    .resolve(RememberThread, undefined)
+    .loaded('thread', threadDetail(notes))
+    .mounted(FollowLatestTurn)
+    .expectMount(blankEditor)
+    .expect(line)
+    .toHaveText('Review schema completedUndo')
+    .fireDocument('keydown', { key: 'z', meta: true })
+    .expectExact(
+      issued(
+        ChangeThreadLifecycle.make({
+          id: schema.id,
+          sequence: 0,
+          revision: 'done',
+          change: { _tag: 'Reopen' },
+        }),
+      ),
+    )
 })
 
 test('keeps the Undo safeguards on the compact line', () => {

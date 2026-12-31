@@ -14,6 +14,7 @@ import { healGroups } from './thread-groups.ts'
 import { migrateThreadPositions } from './thread-positions.ts'
 import { migrateThreadStorage } from './thread-storage.ts'
 import { migrateWorkspaceSettings } from './workspace-settings.ts'
+import { migrateWorktreeRemovals } from './worktree-removals.ts'
 
 const migrateInboxColumns = (sql: SqlClient.SqlClient, named: (column: string) => boolean) =>
   Effect.gen(function* () {
@@ -34,7 +35,7 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
     const schemaReady = sql`
       SELECT 1
       WHERE (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('read_only', 'archived_checkout')) = 2
-        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees')) = 9
+        AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('projects', 'reclaimed_worktrees', 'discarded_worktrees', 'automatic_branches', 'workspace_settings', 'thread_starts','memory_settings','memory_entries', 'task_worktrees', 'removed_worktrees')) = 10
         AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='forget_thread_memory')
         AND (SELECT COUNT(*) FROM pragma_table_info('threads') WHERE name IN ('thread_group', 'origin_group', 'lifecycle', 'lifecycle_touched_at', 'position')) = 5
         AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' AND name IN ('place_new_thread', 'raise_thread')) = 2
@@ -127,6 +128,8 @@ export const migrateThreadCatalog = (sql: SqlClient.SqlClient) =>
           yield* migrateSideChats(sql, named)
 
           yield* migrateThreadArchives(sql)
+
+          yield* migrateWorktreeRemovals(sql)
 
           yield* migrateThreadBranches(sql)
 

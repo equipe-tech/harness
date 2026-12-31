@@ -14,7 +14,7 @@ import type { AppScope } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { shownSidebarOrder } from './app-thread-navigation.ts'
-import { bulkPending, bulkTargets } from './workspace/bulk-threads.ts'
+import { bulkTargets } from './workspace/bulk-threads.ts'
 import { ChangeThreadGroup } from './workspace/change-thread-group.ts'
 import { settledGroupMove, startedGroupMove } from './workspace/group-moves.ts'
 import type { RoomLoss } from './workspace/room-panel.ts'
@@ -50,12 +50,8 @@ export const visibleWorkspace = ($: Update) => {
   return liveSidebar(workspace.value, $.queries.thread, selected, $.model.threadChanges)
 }
 
-export const groupingLocked = ({ groupPending, bulkThreads, lifecycleBatch, rooms }: AppModel) =>
-  groupPending ||
-  rooms.loss !== null ||
-  bulkPending(bulkThreads) ||
-  bulkThreads?.phase === 'Review' ||
-  lifecycleBatch?.phase === 'Pending'
+export const groupingLocked = ({ groupPending, lifecycleBatch, rooms }: AppModel) =>
+  groupPending || rooms.loss !== null || lifecycleBatch?.phase === 'Pending'
 
 export const groupingAvailable = (workspace: Update['queries']['workspace'], model: AppModel) =>
   currentWorkspace(workspace) !== undefined && !groupingLocked(model)

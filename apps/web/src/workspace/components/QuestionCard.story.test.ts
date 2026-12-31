@@ -4,16 +4,13 @@ import { InputId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { Question } from '@harness/contracts/question'
 import { threadInputLength, WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Schema } from 'effect'
+import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Story } from 'effect/ui/testing'
 
+import { AnswerThreadQuestion } from '../answer-question.ts'
 import { blankDraft } from '../question-draft.ts'
-import {
-  AnswerThreadQuestion,
-  QuestionCardEvents,
-  QuestionCardMessage,
-  QuestionCardNoDeps,
-} from './QuestionCard.ts'
+import { QuestionCardEvents, QuestionCardMessage, QuestionCardNoDeps } from './QuestionCard.ts'
 
 const id = ThreadId.make('thread-question')
 const toolCallId = ToolCallId.make('ask-form')
@@ -210,6 +207,72 @@ test('sends nothing while the question is not live', () => {
   story.send(QuestionCardMessage.PressedDismiss({ newInputId: InputId.make('dismiss') }))
 
   expect(story.pending).toEqual([])
+})
+
+test('advances from a custom option answer on Enter and keeps the text for submission', () => {
+  const field = HtmlLocator.role('textbox', { name: 'Your own answer' })
+  const coverage = HtmlLocator.role('tab', { name: 'Coverage' })
+  const firstAnswer = 'Once per invoice'
+
+  const drafted = (active: number, second = '', inputId: InputId | null = null) =>
+    QuestionCardEvents.Edited({
+      draft: {
+        active,
+        drafts: [
+          { choices: [], text: firstAnswer },
+          { choices: [], text: second },
+        ],
+        inputId,
+        dismissed: false,
+      },
+    })
+
+  const view = HtmlScene.start(QuestionCardNoDeps, {
+    id,
+    toolCallId,
+    questions: questions.slice(0, 2),
+    live: true,
+  })
+    .type(field, firstAnswer)
+    .emitted(drafted(0))
+    .keydown(field, 'Enter', { composing: true })
+    .expectIgnored()
+    .expectDefaultPrevented(false)
+    .keydown(field, 'Enter', { shift: true })
+    .expectIgnored()
+    .expectDefaultPrevented(false)
+    .keydown(field, 'Enter')
+    .expectDefaultPrevented()
+    .emitted(drafted(1))
+    .expect(coverage)
+    .toHaveAttribute('aria-selected', 'true')
+    .expectExact(HtmlCommand.Focus)
+    .resolve(HtmlCommand.Focus, { found: true })
+    .type(field, 'Include refunds')
+    .emitted(drafted(1, 'Include refunds'))
+    .keydown(field, 'Enter')
+    .expectExact(AnswerThreadQuestion)
+
+  const args = view.pending.at(-1)?.command.args
+
+  view.emitted(drafted(1, 'Include refunds', sentInput(args).inputId), submitted(view))
+
+  expect(args).toMatchObject({
+    reply: {
+      _tag: 'Answered',
+      answers: [
+        { choices: [], text: 'Once per invoice' },
+        { choices: [], text: 'Include refunds' },
+      ],
+    },
+  })
+
+  view
+    .fail(AnswerThreadQuestion, new WorkspaceError({ reason: 'Unavailable' }))
+    .emitted(refused)
+    .keydown(field, 'Enter', { repeat: true })
+    .expectIgnored()
+    .expectNone()
 })
 
 const kept = (inputId: InputId | null, dismissed: boolean) =>

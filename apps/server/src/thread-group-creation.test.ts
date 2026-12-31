@@ -8,7 +8,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { git, localBranches } from './git-checkout.ts'
-import { run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, run } from './scenario.test-utils.ts'
 import { watchThread } from './thread-watch.ts'
 import { makeTimelineBases } from './timeline-bases.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -121,7 +121,7 @@ test('places a reserved chat in the renamed group and never undoes a later ungro
       expect((yield* conflict).reason).toBe('InvalidInput')
       expect((yield* coordination.get(project)).groups).toEqual([])
 
-      yield* pending.archive.archive(id)
+      yield* archivedAndCleaned(pending.archive, id)
 
       expect(yield* create).toBe(id)
       expect((yield* pending.detail).archivedAt).toBeNumber()
@@ -266,7 +266,7 @@ test('rejects an archived-only group before reservation or synchronous checkout'
 
       yield* git(project, ['branch', 'other'])
 
-      yield* archive.archive(source)
+      yield* archivedAndCleaned(archive, source)
 
       const reserved = yield* Effect.flip(creation.create({ ...start, background: true }))
 
@@ -330,7 +330,7 @@ test('a failed placement cannot qualify a group but can resume when a member ret
 
       yield* threads.starts.settle(id, 'Unavailable')
 
-      yield* archive.archive(source)
+      yield* archivedAndCleaned(archive, source)
 
       expect(yield* scenario.reader.GetThread({ id })).toMatchObject({
         id,

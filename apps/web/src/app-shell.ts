@@ -122,6 +122,15 @@ export const roomTabs = (room: typeof AppMessage.Type, ...views: Parameters<type
     workerActions,
   )
 
+export const dockedCoordinator = (
+  workspace: WorkspaceResult,
+  thread: ThreadResult,
+  state: AppModel,
+) =>
+  state.workerPanel.open && !coversThread(state) && AsyncResult.isSuccess(workspace)
+    ? openThread(thread, state.selected)
+    : undefined
+
 export const workerDock = (
   h: H,
   workspace: WorkspaceResult,
@@ -132,14 +141,9 @@ export const workerDock = (
   pullRequest: PageQueries,
   sources: MentionSources,
 ) => {
-  const coordinator = openThread(thread, state.selected)
+  const coordinator = dockedCoordinator(workspace, thread, state)
 
-  if (
-    !state.workerPanel.open ||
-    coversThread(state) ||
-    coordinator === undefined ||
-    !AsyncResult.isSuccess(workspace)
-  ) {
+  if (coordinator === undefined || !AsyncResult.isSuccess(workspace)) {
     return undefined
   }
 

@@ -94,7 +94,7 @@ export const describedGroup = (editor: GroupEditor | null): DescribedGroup | nul
 
 const GroupFailure = Schema.Union([
   WorkspaceError.fields.reason,
-  Schema.Literals(['CopyDenied', 'RoomCheck']),
+  Schema.Literals(['CopyDenied', 'RoomCheck', 'SelectionChanged']),
 ])
 
 export const groupErrorText = (error: typeof GroupFailure.Type) => {
@@ -103,6 +103,8 @@ export const groupErrorText = (error: typeof GroupFailure.Type) => {
       return 'Group membership or name changed. Review the threads and try again.'
     case 'RoomCheck':
       return 'Could not check the room, so nothing changed. Try again.'
+    case 'SelectionChanged':
+      return 'Threads changed. Nothing was submitted. Try again.'
     case 'CopyDenied':
       return 'Could not copy to the clipboard.'
     default:

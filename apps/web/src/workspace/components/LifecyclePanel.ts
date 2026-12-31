@@ -9,7 +9,7 @@ import type { AppModel } from '../../app-state.ts'
 import { counted } from '../count-label.ts'
 import { currentLifecycleReview, lifecycleChange } from '../lifecycle-actions.ts'
 import type { LifecycleBatch } from '../lifecycle-actions.ts'
-import { choices } from '../lifecycle-choices.ts'
+import { lifecycleWording } from '../lifecycle-choices.ts'
 import { panelButton, panelPager } from './SidebarPanel.ts'
 
 type Item = LifecycleBatch['items'][number]
@@ -29,25 +29,11 @@ export const lifecycleFailure = (reason: NonNullable<Item['error']>) => {
   }
 }
 
-const resultText = (item: Item, review: boolean) => {
-  if (item.blocked) {
-    return 'Skipped: ' + item.blocked
-  }
-
-  if (review) {
-    return 'Eligible'
-  }
-
-  if (item.error) {
-    return 'Failed: ' + lifecycleFailure(item.error)
-  }
-
-  return item.receipt ? 'Succeeded' : 'Pending'
-}
+const itemNote = ({ blocked, error }: Item) => blocked ?? (error && lifecycleFailure(error))
 
 const pageSize = 12
 
-const targets = (h: H, { items, offset, request, phase }: LifecycleBatch) => {
+const targets = (h: H, { offset, request }: LifecycleBatch, items: ReadonlyArray<Item>) => {
   return [
     h.ul
       .class('bulk-thread-items')
@@ -59,7 +45,7 @@ const targets = (h: H, { items, offset, request, phase }: LifecycleBatch) => {
               .key(item.id)
               .children(
                 h.span.class('truncate').attr('title', item.title).children(item.title),
-                h.span.children(resultText(item, phase === 'Review')),
+                itemNote(item) !== null && h.span.children(itemNote(item)),
               ),
           ),
       ),
@@ -73,45 +59,13 @@ const targets = (h: H, { items, offset, request, phase }: LifecycleBatch) => {
 const close = (h: H, request: number, label: string) =>
   panelButton(h, label, AppMessage.DismissedLifecycle({ request }))
 
-const undoLabel = (batch: LifecycleBatch, saved: number, archiveUndo: boolean) =>
-  batch.items.length === 1 && !archiveUndo ? 'Undo' : 'Undo (' + saved + ')'
-
-const results = (h: H, batch: LifecycleBatch, archiveUndo: boolean) => {
-  const { request, action, items, undo } = batch
-  const saved = items.filter((item) => item.receipt).length
-  const failed = items.filter((item) => item.error).length
-  const skipped = items.filter((item) => item.blocked).length
-  const pending = items.length - saved - failed - skipped
-
-  return [
-    h.p
-      .attr('role', failed ? 'alert' : 'status')
-      .children(
-        undo && 'Undo: ',
-        action === 'CompleteNext' ? 'Complete' : choices[action].label,
-        ': ',
-        pending > 0 && pending + ' pending, ',
-        saved + ' succeeded',
-        failed > 0 && ', ' + failed + ' failed',
-        skipped > 0 && ', ' + skipped + ' skipped',
-      ),
-    ...targets(h, batch),
-    batch.phase === 'Results' &&
-      h.div
-        .class('panel-actions')
-        .children(
-          close(h, request, 'Dismiss'),
-          !undo &&
-            saved > 0 &&
-            panelButton(
-              h,
-              undoLabel(batch, saved, archiveUndo),
-              AppMessage.RequestedLifecycleUndo({ request }),
-              { variant: 'secondary' },
-            ),
-        ),
-  ]
-}
+const refusals = (h: H, batch: LifecycleBatch) => [
+  h.p
+    .attr('role', 'alert')
+    .children(`${counted(batch.items.length, 'thread')} ${lifecycleWording(batch).refused}`),
+  ...targets(h, batch, batch.items),
+  h.div.class('panel-actions').children(close(h, batch.request, 'Dismiss')),
+]
 
 const resetTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' })
 
@@ -159,40 +113,35 @@ const snoozePicker = (h: H, { request, snooze }: LifecycleBatch) => {
   )
 }
 
-const review = (h: H, model: AppModel, batch: LifecycleBatch) => {
-  const { action, items, request } = batch
+const snoozeReview = (h: H, model: AppModel, batch: LifecycleBatch) => {
+  const { items, request } = batch
   const count = items.filter(({ blocked }) => !blocked).length
   const change = lifecycleChange(batch, model.sidebarNow)
 
   return [
-    h.strong.children(choices[action].label, ' ', counted(count, 'thread'), '?'),
-    ...targets(h, batch),
-    action === 'Snooze' && snoozePicker(h, batch),
+    h.strong.children(`Snooze ${counted(count, 'thread')}`),
+    ...targets(h, batch, items),
+    snoozePicker(h, batch),
     change?._tag === 'Snooze' &&
       change.until !== null &&
       h.p.children('Wake: ', resetTime.format(change.until)),
     !change && h.p.attr('role', 'alert').children('Choose a valid future wake time.'),
-    h.div
-      .class('panel-actions')
-      .children(
-        close(h, request, 'Cancel'),
-        panelButton(
-          h,
-          choices[action].label + ' (' + count + ')',
-          AppMessage.ConfirmedLifecycle({ request }),
-          { variant: 'primary', disabled: !change || count === 0 },
-        ),
-      ),
+    h.div.class('panel-actions').children(
+      close(h, request, 'Cancel'),
+      panelButton(h, `Snooze (${count})`, AppMessage.ConfirmedLifecycle({ request }), {
+        variant: 'primary',
+        disabled: !change || count === 0,
+      }),
+    ),
   ]
 }
 
-export const lifecyclePanel = (h: H, model: AppModel, workspace: Workspace) => {
-  const batch = model.lifecycleBatch
-
-  if (!batch || workspace.preview) {
-    return
-  }
-
+export const lifecyclePanel = (
+  h: H,
+  model: AppModel,
+  workspace: Workspace,
+  batch: LifecycleBatch,
+) => {
   const changed =
     batch.phase === 'Changed' ||
     (batch.phase === 'Review' && !currentLifecycleReview(workspace, model, batch))
@@ -208,7 +157,7 @@ export const lifecyclePanel = (h: H, model: AppModel, workspace: Workspace) => {
             h.div.class('panel-actions').children(close(h, batch.request, 'Close review')),
           ]
         : batch.phase === 'Review'
-          ? review(h, model, batch)
-          : results(h, batch, model.archiveNotice !== null),
+          ? snoozeReview(h, model, batch)
+          : refusals(h, batch),
     )
 }

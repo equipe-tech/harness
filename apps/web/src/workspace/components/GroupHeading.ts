@@ -117,7 +117,7 @@ const groupChoices = <M>(
 
   if (finished.length > 0) {
     choices.push(
-      choice('ArchiveCompleted', `Archive completed (${finished.length})…`, 'archive', finished),
+      choice('ArchiveCompleted', `Archive completed (${finished.length})`, 'archive', finished),
     )
   }
 

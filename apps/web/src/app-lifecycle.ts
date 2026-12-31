@@ -3,8 +3,9 @@ import { quotaAppliesToModel } from '@harness/contracts/provider-quota'
 import { LifecycleRequest, ThreadLifecycle } from '@harness/contracts/thread-lifecycle'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type { ThreadDetail, Workspace } from '@harness/contracts/workspace-rpc'
+import { Effect, Stream } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command } from 'effect/ui'
+import { Command, Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
 import { advancedTriage, nextTriaged, triagedThread } from './app-inbox.ts'
@@ -12,6 +13,7 @@ import { listedThread, liveSidebar, selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { pickedThread, shownSidebarOrder } from './app-thread-navigation.ts'
+import { archiveNoticeDuration } from './workspace/components/ThreadArchive.ts'
 import {
   currentLifecycleReview,
   currentReceipt,
@@ -20,9 +22,15 @@ import {
   lifecycleLocked,
   lifecycleTargets,
   lifecycleUndo,
-  visibleLifecycleBatch,
+  submittedTargets,
 } from './workspace/lifecycle-actions.ts'
 import type { LifecycleBatch } from './workspace/lifecycle-actions.ts'
+import {
+  lifecycleNotice,
+  visibleLifecycleBatch,
+  withRefused,
+  withSucceeded,
+} from './workspace/lifecycle-outcome.ts'
 import { workspaceCall } from './workspace/services/WorkspaceClient.ts'
 import { adjacentThread } from './workspace/sidebar-order.ts'
 import { shownRail } from './workspace/sidebar-rail.ts'
@@ -125,14 +133,25 @@ const write = (request: number, payload: LifecycleRequest) => {
 }
 
 const closedMenus = { threadMenu: null, groupMenu: null }
-const startedLifecycle = { ...closedMenus, bulkThreads: null, groupError: null }
+const startedLifecycle = { ...closedMenus, groupError: null }
 
-const send = ($: Update, batch: LifecycleBatch, writes: ReadonlyArray<LifecycleRequest>) =>
+const send = (
+  $: Update,
+  batch: LifecycleBatch,
+  writes: ReadonlyArray<LifecycleRequest>,
+  refusals: LifecycleBatch | null = null,
+) =>
   $.evolve({
     ...startedLifecycle,
     selected: selectedId($.queries.workspace, $.model, $.props.selected) ?? $.model.selected,
     lifecycleRequest: batch.request,
-    lifecycleBatch: { ...batch, offset: 0, phase: writes.length ? 'Pending' : 'Results' },
+    ...(refusals && { lifecycleRefusals: [...$.model.lifecycleRefusals, refusals] }),
+    lifecycleBatch: {
+      ...batch,
+      offset: 0,
+      archiveSequence: $.model.archiveSequence,
+      phase: writes.length ? 'Pending' : 'Results',
+    },
     ...(!batch.undo && { selection: null }),
     ...(batch.triage && { panelOpen: false }),
   }).run(...writes.map((payload) => write(batch.request, payload)))
@@ -162,9 +181,9 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
     return $.evolve(closedMenus)
   }
 
-  const items = lifecycleTargets(workspace, $.model, action, ids)
+  const targets = lifecycleTargets(workspace, $.model, action, ids)
 
-  if (!items) {
+  if (!targets) {
     return $.evolve(closedMenus)
   }
 
@@ -174,11 +193,12 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
   const batch: LifecycleBatch = {
     request,
     action,
-    items,
+    items: submittedTargets(action, targets),
     selection,
     phase: 'Review',
     offset: 0,
     undo: false,
+    archiveSequence: $.model.archiveSequence,
     triage: actsOnTriaged($, ids),
     advance: action === 'CompleteNext' ? advanceAfter($, workspace, first) : null,
     snooze: {
@@ -189,7 +209,7 @@ const requested = AppDef.update('RequestedLifecycle', ($, { action, ids }) => {
     },
   }
 
-  return selection || action === 'Snooze'
+  return action === 'Snooze'
     ? $.evolve({
         ...startedLifecycle,
         selection,
@@ -251,7 +271,12 @@ const undo = AppDef.update('RequestedLifecycleUndo', ($, { request }) => {
 
   return items.length === 0
     ? $.model
-    : send($, { ...batch, request: request + 1, undo: true, items, advance: null }, writes)
+    : send(
+        $,
+        { ...batch, request: request + 1, undo: true, items, advance: null },
+        writes.toReversed(),
+        withRefused(batch),
+      )
 })
 
 const validSource = (workspace: Workspace, model: AppModel, item: Item) =>
@@ -322,23 +347,66 @@ const settled = AppDef.update(
   },
 )
 
+export const lifecycleNoticeSubscription = (model: AppModel) => {
+  const batch = lifecycleNotice(model)
+
+  return (
+    batch?.phase === 'Results' &&
+    Subscription.make(
+      `lifecycle-notice-${batch.request}`,
+      Stream.fromEffect(
+        Effect.as(
+          Effect.sleep(archiveNoticeDuration),
+          AppMessage.ElapsedLifecycleNotice({ request: batch.request }),
+        ),
+      ),
+    )
+  )
+}
+
 export const lifecycleUpdates = {
   RequestedLifecycle: requested,
   ConfirmedLifecycle: confirmed,
   RequestedLifecycleUndo: undo,
   SettledLifecycle: settled,
   PagedLifecycle: AppDef.update('PagedLifecycle', ($, { request, offset }) => {
-    const batch = $.model.lifecycleBatch
+    const { lifecycleBatch: batch, lifecycleRefusals } = $.model
+    const report = lifecycleRefusals.find((entry) => entry.request === request)
+
+    if (report && offset < report.items.length) {
+      return $.evolve({
+        lifecycleRefusals: lifecycleRefusals.map((entry) =>
+          entry === report ? { ...entry, offset } : entry,
+        ),
+      })
+    }
 
     return batch?.request === request && offset < batch.items.length
       ? $.evolve({ lifecycleBatch: { ...batch, offset } })
       : $.model
   }),
   DismissedLifecycle: AppDef.update('DismissedLifecycle', ($, { request }) => {
+    const { lifecycleBatch: batch, lifecycleRefusals } = $.model
+
+    if (lifecycleRefusals.some((refusal) => refusal.request === request)) {
+      return $.evolve({
+        lifecycleRefusals: lifecycleRefusals.filter((entry) => entry.request !== request),
+      })
+    }
+
+    if (batch?.request !== request || batch.phase === 'Pending') {
+      return $.model
+    }
+
+    return $.evolve({
+      lifecycleBatch: batch.phase === 'Results' && !batch.triage ? withSucceeded(batch) : null,
+    })
+  }),
+  ElapsedLifecycleNotice: AppDef.update('ElapsedLifecycleNotice', ($, { request }) => {
     const batch = $.model.lifecycleBatch
 
-    return batch?.request === request && batch.phase !== 'Pending'
-      ? $.evolve({ lifecycleBatch: null })
+    return batch?.request === request && batch.phase === 'Results'
+      ? $.evolve({ lifecycleBatch: withRefused(batch) })
       : $.model
   }),
   PickedSnooze: AppDef.update('PickedSnooze', ($, { request, preset }) =>

@@ -11,6 +11,7 @@ import { desktopUpdateSubscription } from './app-desktop-update.ts'
 import { draftConnectionSubscription } from './app-draft-outbox.ts'
 import { escapeMessage, focusedChat } from './app-escape.ts'
 import { answeredSubscription, expiredPreview } from './app-inbox.ts'
+import { lifecycleNoticeSubscription } from './app-lifecycle.ts'
 import { retiredAlerts, threadStatusSubscription } from './app-notifications.ts'
 import { pullRequestSubscriptions } from './app-pull-request-watch.ts'
 import { selectedId, startingThread, threadListed } from './app-queries.ts'
@@ -18,12 +19,13 @@ import { roomSubscriptions } from './app-room-subscriptions.ts'
 import { draftEchoSubscription, draftSaveSubscription } from './app-saved-drafts.ts'
 import { quotaAlertSubscription, quotaObservationSubscription } from './app-settings.ts'
 import type { AppScope } from './app-sheet.ts'
+import { dockedCoordinator } from './app-shell.ts'
 import { sideChatSubscriptions } from './app-side-chat-subscriptions.ts'
 import { staleSelectionMenu } from './app-sidebar-groups.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { terminalSubscriptions } from './app-terminals.ts'
-import { archiveSubscriptions } from './app-thread-archive.ts'
+import { archiveSubscriptions, archiveUndoTarget } from './app-thread-archive.ts'
 import { threadChangeSubscriptions } from './app-thread-changes.ts'
 import { threadPrefetch } from './app-thread-prefetch.ts'
 import { notificationChanges } from './settings/preferences.ts'
@@ -32,10 +34,12 @@ import { sidebarTime } from './workspace/components/Sidebar.ts'
 import { shownPrompt } from './workspace/deletion-prompts.ts'
 import { coversThread } from './workspace/inbox.ts'
 import { attentionShortcuts } from './workspace/inbox.ts'
+import { lifecycleHold } from './workspace/lifecycle-actions.ts'
+import { lifecycleLineBatch, lifecycleNotice } from './workspace/lifecycle-outcome.ts'
 import { shownMergePrompt } from './workspace/pull-request-state.ts'
 import { repeatedClicks } from './workspace/repeated-click.ts'
 import { onScreenRoom } from './workspace/room-panel.ts'
-import { overlaidSidebarQuery } from './workspace/sidebar-rail.ts'
+import { overlaidSidebarQuery, showsWorkspaceSidebar } from './workspace/sidebar-rail.ts'
 import { ThreadHistory } from './workspace/thread-history.ts'
 import { overlaidPanelQuery } from './workspace/worker-panel.ts'
 
@@ -61,9 +65,60 @@ const commandThread = ({ model, props, queries }: AppScope) => {
   return id === undefined || startingThread(queries, id) ? undefined : id
 }
 
+const lifecycleUndoNotice = ({ model, props, queries: { workspace, thread } }: AppScope) => {
+  if (lifecycleHold(workspace, model, []) !== null) {
+    return null
+  }
+
+  const maximized =
+    model.workerPanel.maximized &&
+    dockedCoordinator(workspace, thread, {
+      ...model,
+      selected: selectedId(workspace, model, props.selected) ?? null,
+    }) !== undefined
+
+  const footer = showsWorkspaceSidebar(model, workspace) ? lifecycleNotice(model) : null
+  const lifecycle = lifecycleLineBatch(model, maximized) ?? footer
+
+  return lifecycle?.phase === 'Results' &&
+    !lifecycle.undo &&
+    lifecycle.items.some(({ receipt }) => receipt !== null)
+    ? lifecycle
+    : null
+}
+
+const latestUndo = (scope: AppScope) => {
+  const {
+    model,
+    queries: { workspace },
+  } = scope
+
+  const { archiveNotice } = model
+
+  const archive =
+    showsWorkspaceSidebar(model, workspace) &&
+    archiveNotice?.threads.some(({ id }) => archiveUndoTarget(workspace, model.archives, id))
+      ? archiveNotice
+      : null
+
+  const lifecycle = lifecycleUndoNotice(scope)
+
+  if (lifecycle && (archive?.sequence ?? 0) <= lifecycle.archiveSequence) {
+    return AppMessage.RequestedLifecycleUndo({ request: lifecycle.request })
+  }
+
+  return archive && AppMessage.RequestedArchiveUndo()
+}
+
+const undoShortcut = (scope: AppScope) => {
+  const message = scope.model.settings === null ? latestUndo(scope) : null
+
+  return message ? [{ key: 'z', mod: true, shift: false, message }] : []
+}
+
 const escapeShortcut = (scope: AppScope) => {
   const { state, thread } = focusedChat(scope)
-  const message = escapeMessage(state, thread)
+  const message = escapeMessage(state, thread, scope.queries.workspace)
 
   return message === undefined
     ? []
@@ -146,6 +201,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
   ...sideChatSubscriptions({ model, props, queries }),
   ...roomSubscriptions(model, queries),
   ...archiveSubscriptions(model, queries.workspace),
+  lifecycleNoticeSubscription(model),
   ...threadChangeSubscriptions({ model, props, queries }),
   answeredSubscription(model, queries.thread),
   expiredPreview(model, queries.thread),
@@ -176,9 +232,7 @@ export const appSubscriptions = AppDef.subscriptions(({ model, props, queries })
     ...(canSwitchChat({ model, queries })
       ? [{ key: 'F6', whileTyping: true, message: AppMessage.SwitchedChat() }]
       : []),
-    ...(model.archiveNotice !== null && model.settings === null
-      ? [{ key: 'z', mod: true, shift: false, message: AppMessage.RequestedArchiveUndo() }]
-      : []),
+    ...undoShortcut({ model, props, queries }),
     ...(stepsThreads({ model, props, queries })
       ? [
           ...threadSteps.map(({ key, step }) => ({

@@ -201,7 +201,7 @@ const threadArea = (
     return retainedEditor(h, data, state, mentions.scope)
   }
 
-  const controls = images && renderDraft(data, state, images, mentions, pending, summary)
+  const controls = images && renderDraft(data, state, images, mentions, pending, summary, workspace)
 
   return composer(h, data, controls, slots)
 }

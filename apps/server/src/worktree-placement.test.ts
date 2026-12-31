@@ -12,7 +12,7 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchExists, git, localBranches, readCheckout } from './git-checkout.ts'
 import { makeRenameBranch } from './rename-branch.ts'
-import { run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, run } from './scenario.test-utils.ts'
 import { commit, placement, waitingForName } from './worktree-placement.fixture.ts'
 
 test('rejects a tag-only base and rechecks the local base before placement without naming', async () => {
@@ -261,7 +261,7 @@ test('leaves an archived owner’s dirty worktree alone when naming finishes', a
 
       yield* fs.writeFileString(join(path, 'draft'), 'unfinished')
 
-      expect(yield* archive.archive(id)).toMatchObject({
+      expect(yield* archivedAndCleaned(archive, id)).toMatchObject({
         _tag: 'Kept',
         reason: 'UncommittedChanges',
       })

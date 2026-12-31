@@ -14,6 +14,7 @@ type OptionMessages<M> = {
   readonly picked: (label: string) => M
   readonly pointed: (label: string) => M
   readonly edited: (text: string) => M
+  readonly answerKeydown: (key: Html.KeyPayload) => M | undefined
 }
 
 type OptionList = {
@@ -154,7 +155,8 @@ const otherField = <M>(
             readonly: sending ? '' : undefined,
           })
           .value(draft.text)
-          .on('input', ({ value }) => messages.edited(value)),
+          .on('input', ({ value }) => messages.edited(value))
+          .on('keydown', messages.answerKeydown, { preventDefault: true }),
       )
   )
 }

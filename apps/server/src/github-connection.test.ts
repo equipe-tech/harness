@@ -21,7 +21,7 @@ case "$2" in
     printf '! One-time code (85F1-5A78) copied to clipboard\\n' >&2
     printf 'Open this URL to continue in your web browser: https://github.com/login/device\\n' >&2
     [ -f "$dir/switched.json" ] && exec sleep 30
-    cp "$dir/login.json" "$dir/status.json"
+    mv "$dir/login.json" "$dir/status.json"
     ;;
   status) cat "$dir/status.json" ;;
   login)

@@ -11,7 +11,7 @@ import {
 import { Context, Effect, FileSystem, Layer, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
-import { run, threadProject } from './scenario.test-utils.ts'
+import { archivedAndCleaned, run, threadProject } from './scenario.test-utils.ts'
 import { ThreadArchive, threadArchiveLayer } from './thread-archive.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { commit } from './worktree-placement.fixture.ts'
@@ -92,7 +92,7 @@ const checkout = Effect.fnUntraced(function* (intervene: 'late' | 'overwrite' | 
     pending,
     catalog,
     reclaim,
-    archive: archive.archive(id),
+    archive: archivedAndCleaned(archive, id),
     restore: archive.unarchive(id),
   }
 })

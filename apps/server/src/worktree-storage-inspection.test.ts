@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { Effect, Option } from 'effect'
+import { Deferred, Effect, Fiber, Option } from 'effect'
 
 import { git } from './git-checkout.ts'
 import { branchScenario } from './retired-branch.fixture.ts'
@@ -72,6 +72,42 @@ test('an archive that could not read the checkout never takes a later one', asyn
 
       expect(yield* reclaim.reclaim(thread)).toMatchObject(kept)
       expect(yield* fs.exists(path)).toBe(true)
+    }),
+  )
+})
+
+test('other worktree changes go ahead while a slow checkout is inspected', async () => {
+  await run(
+    Effect.gen(function* () {
+      const inspecting = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let slow = ''
+
+      const { fs, path, catalog, reclaim, thread } = yield* branchScenario((files) => ({
+        lstat: (target) =>
+          target === slow
+            ? Deferred.succeed(inspecting, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(files.lstat(target)),
+              )
+            : files.lstat(target),
+      }))
+
+      yield* catalog.archives.archive(thread.id, 1, yield* archivedCheckout(fs, thread))
+
+      slow = yield* fs.realPath(path)
+
+      const cleanup = yield* Effect.forkChild(reclaim.reclaim(thread))
+
+      yield* Deferred.await(inspecting)
+
+      yield* reclaim.exclusive(Effect.void).pipe(Effect.timeout('5 seconds'))
+
+      yield* Deferred.succeed(release, undefined)
+
+      expect(yield* Fiber.join(cleanup)).toMatchObject({ _tag: 'Removed' })
+      expect(yield* fs.exists(path)).toBe(false)
+      expect(yield* reclaim.reclaim(thread)).toEqual({ _tag: 'None' })
     }),
   )
 })

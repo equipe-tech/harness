@@ -1,17 +1,19 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { ArchiveReceipt, WorkspaceError, WorktreeOutcome } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Array as Arr, Effect, Schema, Semaphore } from 'effect'
 import { Command } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { buttonClass } from '#components/Button'
 
+import { counted } from '../count-label.ts'
 import {
   WorkspaceClient,
   requireServerSupport,
-  workspaceCall,
   workspaceFailure,
 } from '../services/WorkspaceClient.ts'
+
+const concurrentArchiveRequests = 3
 
 export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/ArchiveThread', {
   args: { id: ThreadId, completedRevision: Schema.optionalKey(Schema.NonEmptyString) },
@@ -21,11 +23,16 @@ export class ArchiveThread extends Command.Service<ArchiveThread>()('workspace/A
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* WorkspaceClient
+      const requests = yield* Semaphore.make(concurrentArchiveRequests)
 
       return ({ id, completedRevision }) =>
-        completedRevision === undefined
-          ? client.ArchiveThread({ id, withRevision: true }).pipe(Effect.mapError(workspaceFailure))
-          : requireServerSupport(client.ArchiveCompletedThread({ id, completedRevision }))
+        requests.withPermit(
+          completedRevision === undefined
+            ? client
+                .ArchiveThread({ id, withRevision: true })
+                .pipe(Effect.mapError(workspaceFailure))
+            : requireServerSupport(client.ArchiveCompletedThread({ id, completedRevision })),
+        )
     }),
   )
 }
@@ -35,11 +42,17 @@ export class UnarchiveThread extends Command.Service<UnarchiveThread>()(
   { args: { id: ThreadId }, success: Schema.Natural, error: WorkspaceError },
 ) {
   static readonly layer = this.toLayer(
-    workspaceCall(
-      (client) =>
-        ({ id }) =>
-          client.UnarchiveThread({ id, withRevision: true }),
-    ),
+    Effect.gen(function* () {
+      const client = yield* WorkspaceClient
+      const requests = yield* Semaphore.make(concurrentArchiveRequests)
+
+      return ({ id }) =>
+        requests.withPermit(
+          client
+            .UnarchiveThread({ id, withRevision: true })
+            .pipe(Effect.mapError(workspaceFailure)),
+        )
+    }),
   )
 }
 
@@ -102,9 +115,8 @@ export const ArchiveRecovery = Schema.Struct({
 })
 
 export const ArchiveNotice = Schema.Struct({
-  id: ThreadId,
-  title: Schema.String,
-  reopens: Schema.Boolean,
+  threads: Schema.NonEmptyArray(Schema.Struct({ id: ThreadId, title: Schema.String })),
+  reopens: Schema.NullOr(ThreadId),
   sequence: Schema.Natural,
 })
 
@@ -112,20 +124,36 @@ export type ArchiveNotice = typeof ArchiveNotice.Type
 
 export const archiveNoticeDuration = '6 seconds'
 
-export const archiveNotice = <M>(h: Html.H<M>, notice: ArchiveNotice | null, undo: M) =>
+export const withoutNoticed = (notice: ArchiveNotice | null, id: ThreadId) => {
+  const threads = notice?.threads.filter((thread) => thread.id !== id) ?? []
+
+  return notice && Arr.isArrayNonEmpty(threads) ? { ...notice, threads } : null
+}
+
+const noticed = ({ threads }: ArchiveNotice) =>
+  threads.length === 1 ? threads[0].title : counted(threads.length, 'thread')
+
+export const archiveNotice = <M>(
+  h: Html.H<M>,
+  { archiving, notice }: { readonly archiving: number; readonly notice: ArchiveNotice | null },
+  undo: M,
+) =>
   h.div
     .class('archive-notice')
     .attr('role', 'status')
     .children(
-      notice !== null && [
-        h.span.class('truncate').children(`Archived ${notice.title}`),
-        h.span.attr('aria-hidden', 'true').children('·'),
-        h.button
-          .class(buttonClass({ variant: 'link', size: 'xs' }))
-          .attr('type', 'button')
-          .on('click', undo)
-          .children('Undo'),
-      ],
+      archiving > 0 &&
+        h.span.class('truncate').children(`Archiving ${counted(archiving, 'thread')}…`),
+      archiving === 0 &&
+        notice !== null && [
+          h.span.class('truncate').children(`Archived ${noticed(notice)}`),
+          h.span.attr('aria-hidden', 'true').children('·'),
+          h.button
+            .class(buttonClass({ variant: 'link', size: 'xs' }))
+            .attr('type', 'button')
+            .on('click', undo)
+            .children('Undo'),
+        ],
     )
 
 export const inheritorOpenRunText =
