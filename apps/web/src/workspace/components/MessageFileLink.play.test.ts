@@ -8,7 +8,7 @@ import { Html } from 'effect/ui/html'
 import { HtmlLocator, HtmlPlay, TestFiles } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { button } from '../../button-locator.fixture.ts'
 import { GetMessageFile } from '../../queries/GetMessageFile.ts'
 import { decodeMessageFile } from '../message-file-preview.ts'
 import { CopyText } from '../thread-organization.ts'
@@ -81,25 +81,30 @@ const imageRead = (base64: string) =>
     }
   })
 
-const mountChart = Effect.gen(function* () {
-  const inline = yield* imageRead('AQI=')
-  const dialog = yield* imageRead('AP+A')
-
-  const link = Link.pipe(
+const linkWith = <R>(files: Layer.Layer<GetMessageFile, never, R>) =>
+  Link.pipe(
     Component.provide(
       Layer.mergeAll(
         CopyText.layer,
         RevealMessageFile.toLayer(() => Effect.void),
-        GetMessageFile.toLayer(
-          Effect.succeed(({ id, path: requested, attempt }) => {
-            if (id !== thread || requested !== chart.imagePath) {
-              return Effect.never
-            }
-
-            return attempt === 0 ? inline.read : dialog.read
-          }),
-        ),
+        files,
       ),
+    ),
+  )
+
+const mountChart = Effect.gen(function* () {
+  const inline = yield* imageRead('AQI=')
+  const dialog = yield* imageRead('AP+A')
+
+  const link = linkWith(
+    GetMessageFile.toLayer(
+      Effect.succeed(({ id, path: requested, attempt }) => {
+        if (id !== thread || requested !== chart.imagePath) {
+          return Effect.never
+        }
+
+        return attempt === 0 ? inline.read : dialog.read
+      }),
     ),
   )
 
@@ -155,19 +160,13 @@ test('reads a deferred image once, when it is first revealed', async () => {
   const requests: Array<string> = []
 
   await Effect.gen(function* () {
-    const link = Link.pipe(
-      Component.provide(
-        Layer.mergeAll(
-          CopyText.layer,
-          RevealMessageFile.toLayer(() => Effect.void),
-          GetMessageFile.toLayer(
-            Effect.succeed(({ path: requested }) => {
-              requests.push(requested)
+    const link = linkWith(
+      GetMessageFile.toLayer(
+        Effect.succeed(({ path: requested }) => {
+          requests.push(requested)
 
-              return Effect.never
-            }),
-          ),
-        ),
+          return Effect.never
+        }),
       ),
     )
 
@@ -251,14 +250,8 @@ test.each([
   { reason: 'AttachmentTooLarge', text: 'This file is too large to preview or download.' },
 ] as const)('explains an inline image that fails with $reason', async ({ reason, text }) => {
   await Effect.gen(function* () {
-    const link = Link.pipe(
-      Component.provide(
-        Layer.mergeAll(
-          CopyText.layer,
-          RevealMessageFile.toLayer(() => Effect.void),
-          GetMessageFile.toLayer(Effect.succeed(() => new WorkspaceError({ reason }))),
-        ),
-      ),
+    const link = linkWith(
+      GetMessageFile.toLayer(Effect.succeed(() => new WorkspaceError({ reason }))),
     )
 
     const play = yield* HtmlPlay.make(link, chart)
@@ -273,21 +266,15 @@ test('drops the previous download on reopen and saves the newly displayed bytes'
   await Effect.gen(function* () {
     const ready = yield* Deferred.make<void>()
 
-    const link = Link.pipe(
-      Component.provide(
-        Layer.mergeAll(
-          CopyText.layer,
-          RevealMessageFile.toLayer(() => Effect.void),
-          GetMessageFile.toLayer(
-            Effect.succeed(({ id, path: requested }) => {
-              requests.push({ id, path: requested })
+    const link = linkWith(
+      GetMessageFile.toLayer(
+        Effect.succeed(({ id, path: requested }) => {
+          requests.push({ id, path: requested })
 
-              return requests.length === 1
-                ? notes('before\nold')
-                : Deferred.await(ready).pipe(Effect.andThen(notes('after\r\nnew')))
-            }),
-          ),
-        ),
+          return requests.length === 1
+            ? notes('before\nold')
+            : Deferred.await(ready).pipe(Effect.andThen(notes('after\r\nnew')))
+        }),
       ),
     )
 

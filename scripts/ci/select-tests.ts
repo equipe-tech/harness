@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { readWorkspacePackages, workspaceResolver } from '../../dev/scripts/workspace-packages.ts'
+import { git } from './git.ts'
 
 export type Suite = 'core' | 'browser'
 
@@ -16,10 +17,10 @@ type FileRule = {
 
 const root = resolve(import.meta.dirname, '../..')
 
-const testGlobs = ['{apps,packages,dev,scripts}/**/*.test.{ts,tsx}']
+const testGlob = new Bun.Glob('{apps,packages,dev,scripts}/**/*.test.{ts,tsx}')
 
 const browserMarker =
-  /\bBun\.WebView\b|browser\.test-utils\.ts|Conversation\.window\.test-utils\.ts|CodeBlock\.browser\.test-utils\.ts/u
+  /\bBun\.WebView\b|browser\.test-utils\.ts|Conversation\.window\.test-utils\.ts/u
 
 const fileRules: ReadonlyArray<FileRule> = [
   { pattern: /^bun\.lock$/u, suites: allSuites, why: 'dependency versions' },
@@ -37,7 +38,7 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern:
-      /^(?:scripts\/ci\/(?:budget|run-tests|select-tests|shards|test-passes|within)|dev\/scripts\/workspace-packages)\.ts$/u,
+      /^(?:scripts\/ci\/(?:budget|git|run-tests|select-tests|shards|test-passes|within)|dev\/scripts\/workspace-packages)\.ts$/u,
     suites: allSuites,
     why: 'test selection and shard harness',
   },
@@ -105,13 +106,13 @@ const fileRules: ReadonlyArray<FileRule> = [
   },
   {
     pattern:
-      /^\.github\/(?:ISSUE_TEMPLATE\/|labels\.yml$|pull_request_template\.md$|workflows\/(?:secret-scan|sync-labels|seed-caches|release)\.yml$)/u,
+      /^\.github\/(?:ISSUE_TEMPLATE\/|labels\.yml$|workflows\/(?:secret-scan|sync-labels|seed-caches|release)\.yml$)/u,
     suites: [],
     why: 'repository workflow metadata',
   },
   {
     pattern:
-      /^(?:\.editorconfig|\.gitattributes|\.gitignore|\.gitleaks\.toml|\.node-version|\.oxfmtrc\.json|renovate\.json|(?:packages|apps)\/.+\/(?:LICENSE(?:\.[^/]+)?|NOTICE))$/u,
+      /^(?:\.editorconfig|\.gitattributes|\.gitignore|\.gitleaks\.toml|\.node-version|\.oxfmtrc\.json|(?:packages|apps)\/.+\/(?:LICENSE(?:\.[^/]+)?|NOTICE))$/u,
     suites: [],
     why: 'repository metadata and licenses',
   },
@@ -134,7 +135,7 @@ const isBrowserTest = (path: string) =>
   path.startsWith('apps/web/') && browserMarker.test(readFileSync(join(root, path), 'utf8'))
 
 const allTestFiles = () =>
-  [...new Set(testGlobs.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]))]
+  [...testGlob.scanSync({ cwd: root })]
     .filter((path) => !path.includes('/node_modules/') && !path.includes('/dist/'))
     .toSorted()
 
@@ -177,9 +178,7 @@ const scanDependencies = (path: string): ReadonlyArray<string> => {
   const source = readFileSync(join(root, path), 'utf8').replace(/^#!.*\n/u, '\n')
   const imports = transpiler.scanImports(source).map((entry) => entry.path)
 
-  const literals = [...source.matchAll(relativeModuleLiteral)].flatMap((match) =>
-    match[1] === undefined ? [] : [match[1]],
-  )
+  const literals = [...source.matchAll(relativeModuleLiteral)].map(([, target = '']) => target)
 
   const rooted = [...source.matchAll(workspaceModuleLiteral)].map(([, target = '']) => target)
 
@@ -223,7 +222,7 @@ export const forgetDependencies = () => {
   dependencyCache.clear()
 }
 
-export const reachableFrom = (entries: ReadonlyArray<string>) => {
+export const reachableFrom = (entries: ReadonlyArray<string>, edgesOf = dependenciesOf) => {
   const seen = new Set<string>()
   const pending = [...entries]
 
@@ -234,7 +233,7 @@ export const reachableFrom = (entries: ReadonlyArray<string>) => {
 
     seen.add(next)
 
-    pending.push(...dependenciesOf(next))
+    pending.push(...edgesOf(next))
   }
 
   return seen
@@ -274,7 +273,7 @@ export const selectTests = (
   const ignored: Array<string> = []
 
   for (const path of changed) {
-    const rule = fileRules.find((candidate) => candidate.pattern.test(path))
+    const rule = ruleFor(path)
 
     if (rule !== undefined) {
       if (rule.suites.includes(suite)) {
@@ -335,18 +334,7 @@ export const selectTests = (
     }
   }
 
-  const affected = new Set<string>()
-  const pending = [...moduleChanges]
-
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (affected.has(next)) {
-      continue
-    }
-
-    affected.add(next)
-
-    pending.push(...(dependents.get(next) ?? []))
-  }
+  const affected = reachableFrom(moduleChanges, (path) => dependents.get(path) ?? [])
 
   const reason =
     ignored.length > 0
@@ -360,18 +348,7 @@ export const selectTests = (
   }
 }
 
-export const changedSince = (base: string): ReadonlyArray<string> => {
-  const result = Bun.spawnSync(
-    ['git', 'diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`],
-    { cwd: root },
-  )
-
-  if (result.exitCode !== 0) {
-    throw new Error(`git diff failed: ${result.stderr.toString()}`)
-  }
-
-  return result.stdout
-    .toString()
+export const changedSince = (base: string): ReadonlyArray<string> =>
+  git(['diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`], root)
     .split('\0')
     .filter((line) => line !== '')
-}

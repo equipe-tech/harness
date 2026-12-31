@@ -16,7 +16,7 @@ import { commandGlyph, sameCommand, targetOf } from '../background-commands.ts'
 import type { CommandList, CommandTarget } from '../background-commands.ts'
 import { foldFinished } from '../finished-fold.ts'
 import type { FinishedList } from '../finished-fold.ts'
-import { activityAge } from '../thread-summary.ts'
+import { lastActive } from '../thread-row-detail.ts'
 import { workingElapsed } from '../work-summary.ts'
 import {
   isActiveWorker,
@@ -64,11 +64,6 @@ export type WorkerActions<M> = {
   readonly nudgedWidth: (steps: number) => M
 }
 
-const workerAge = (worker: ThreadSummary, now: number | null) =>
-  worker.lastActivityAt === null || now === null
-    ? undefined
-    : activityAge(worker.lastActivityAt, now)
-
 const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
   const elapsed = isActiveWorker(worker)
     ? workingElapsed(worker.runStartedAt ?? null, now)
@@ -78,7 +73,7 @@ const workerTrayTime = (worker: ThreadSummary, now: number | null) => {
     return elapsed
   }
 
-  const age = workerAge(worker, now)
+  const age = lastActive(worker, now)
 
   return age === undefined ? undefined : `Last active ${age} ago`
 }
@@ -204,7 +199,7 @@ const workerOverview = <M, R>(
           workerRow(
             h,
             worker,
-            workerAge(worker, now),
+            lastActive(worker, now),
             false,
             actions.openedWorker(worker.id),
             profiles.get(worker.id),

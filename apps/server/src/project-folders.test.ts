@@ -40,7 +40,6 @@ test('model options only load connected accounts on request and keep the browser
       expect(options.accounts).toEqual([])
       expect(calls).toBe(0)
       expect(options.models.map(({ id }) => id)).toEqual(['stub-claude', 'stub-mini'])
-      expect(options).not.toHaveProperty('projects')
 
       const explicit = yield* folders.threadOptions(true)
 

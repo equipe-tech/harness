@@ -120,11 +120,10 @@ const beforeRequests = translation(
 
 const beforeNotices = translation(withoutNotice, ({ _tag }) => noticeEvents.has(_tag))
 
-const beforeSideChats: Translation = {
-  detail: (thread) => thread,
-  frame: (frame) => frame,
-  shows: (output) => output._tag !== 'EventAppended' || !sideChatEvents.has(output.event._tag),
-}
+const beforeSideChats = translation(
+  (entry) => entry,
+  ({ _tag }) => sideChatEvents.has(_tag),
+)
 
 const both = (first: Translation, second: Translation): Translation => ({
   detail: (thread) => second.detail(first.detail(thread)),

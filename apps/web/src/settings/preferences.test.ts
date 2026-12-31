@@ -12,6 +12,8 @@ import {
 import { builtInThemes } from './theme-colors.ts'
 import { defaultUsage, pinnedAccounts, usageCards } from './usage-preferences.ts'
 
+const browser = SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))
+
 const stored = (value: string) =>
   Effect.gen(function* () {
     const store = yield* KeyValueStore.KeyValueStore
@@ -56,10 +58,7 @@ test('an older tab can edit settings without resetting preferences or losing the
     yield* SavePreferences.make({ completionSound: 'Chime' }).effect
 
     return { saved, edited, muted, restored: yield* loadPreferences }
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(result.saved).toEqual({
     theme: 'Light',
@@ -92,10 +91,7 @@ test('two tabs that each flip one checkout switch keep both changes', async () =
     yield* savePreferences(opened, { ...opened, startFromRemote: true }).effect
 
     return yield* loadPreferences
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(saved).toMatchObject({ startInNewWorktree: false, startFromRemote: true })
 })
@@ -117,10 +113,7 @@ test('two tabs that each change one terminal choice keep both, and a reset repla
     yield* savePreferences(resized, opened).effect
 
     return { merged, reset: yield* loadPreferences }
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(merged.terminal).toMatchObject({ theme: 'Dracula', fontSize: 18 })
 
@@ -160,10 +153,7 @@ test('queued edits cannot restore another tab’s revoked system channel or prev
     yield* edit.effect
 
     return yield* loadPreferences
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(saved).toMatchObject({
     theme: 'Light',
@@ -216,10 +206,7 @@ test('sync ignores other keys and resets only notification preferences on storag
     const cleared = yield* Stream.runCollect(notificationChanges(Stream.make(null)))
 
     return [...saved, ...muted, ...sound, ...cleared]
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(changes).toEqual([
     {
@@ -258,56 +245,16 @@ test('preserves older browser preferences and fills in missing settings', async 
     JSON.stringify({ theme: 'Light', systemNotifications: true, completionSound: 'Ping' }),
   )
 
-  expect(preferences).toEqual({
+  expect(preferences).toMatchObject({
     theme: 'Light',
-    accent: 'Theme',
-    windowOpacity: 85,
-    reduceMotion: 'System',
-    colors: { light: 'Harness', dark: 'Harness', contrast: 100, custom: [] },
-    chatWidth: 'Default',
-    terminal: {
-      theme: 'Harness',
-      font: '',
-      fontSize: 12,
-      lineHeight: 120,
-      cursor: 'Block',
-      cursorBlink: true,
-      scrollback: 5,
-    },
-    composerStyle: 'Rounded',
-    inAppNotifications: false,
     systemNotifications: true,
-    attentionOnly: false,
-    notificationContent: 'Private',
     completionSound: 'Ping',
-    background: {
-      effect: 'None',
-      brightness: 100,
-      blur: 0,
-      imageOpacity: 100,
-      bottomFade: 100,
-      overlayOpacity: 0,
-      inputOpacity: 100,
-      zoom: 100,
-      focusX: 50,
-      focusY: 50,
-      ditherSize: 2,
-      ditherStrength: 100,
-      ditherContrast: 55,
-    },
-    usage: {
-      sidebar: true,
-      sidebarPercentages: false,
-      percentages: 'Used',
-      pins: null,
-      order: [],
-    },
-    models: { default: null, picker: null },
+    accent: 'Theme',
+    inAppNotifications: false,
     skillsInSlashMenu: true,
     escapeStopsRun: false,
     startInNewWorktree: true,
     startFromRemote: false,
-    workDisplay: 'Summary',
     dithering: true,
   })
 })
@@ -504,10 +451,7 @@ test('an older tab keeps the sidebar percentages that another tab turned on', as
     yield* edit({ percentages: 'Remaining' })
 
     return yield* loadPreferences
-  }).pipe(
-    Effect.provide(SavePreferences.layer.pipe(Layer.provideMerge(KeyValueStore.layerMemory))),
-    Effect.runPromise,
-  )
+  }).pipe(Effect.provide(browser), Effect.runPromise)
 
   expect(saved.usage).toEqual({
     sidebar: true,

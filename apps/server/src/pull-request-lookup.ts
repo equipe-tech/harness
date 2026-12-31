@@ -3,6 +3,7 @@ import { activePullRequest } from '@harness/contracts/pull-request'
 import type { PullRequest, PullRequestTarget } from '@harness/contracts/pull-request'
 import { Clock, Effect, Option, Schema } from 'effect'
 
+import { repositoryKey } from './checkout-refs.ts'
 import type { GitHubReply, GitHubTransport } from './github-graphql.ts'
 import { branchPages, ownedBy } from './pull-request-branch-pages.ts'
 import { checkPages } from './pull-request-check-pages.ts'
@@ -132,7 +133,7 @@ export const pullRequestReader = (transport: GitHubTransport) => {
 
   const request = (repository: GitHubRemote, aliases: ReadonlyArray<PullRequestAlias>) =>
     Effect.gen(function* () {
-      const key = `${repository.owner}/${repository.name}`.toLowerCase()
+      const key = repositoryKey(repository)
       const withStack = !stackless.has(key)
       let reply = yield* send(repository, aliases, withStack)
 

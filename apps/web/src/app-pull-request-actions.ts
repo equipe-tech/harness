@@ -8,6 +8,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { pullRequestLinkUpdates, writable } from './app-pull-request-link.ts'
 import { selectedId } from './app-queries.ts'
 import { AppMessage } from './app-state.ts'
@@ -40,9 +41,7 @@ const closedMerge = AppDef.update('ClosedMergeDialog', ($) => {
     : $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, merge: null }) })
 })
 
-type Update = Parameters<typeof closedMerge>[0]
-
-const changed = ($: Update, panel: Partial<PullRequestPanel>) =>
+const changed = ($: AppUpdate, panel: Partial<PullRequestPanel>) =>
   $.evolve({ pullRequests: () => ({ ...$.model.pullRequests, ...panel }) })
 
 const settled = (
@@ -72,7 +71,7 @@ const target = ({ pullRequest: { owner, name, number } }: LinkedPullRequest) => 
   number,
 })
 
-const idle = ($: Update, id: ThreadId, key: string) => {
+const idle = ($: AppUpdate, id: ThreadId, key: string) => {
   const linked = linkedByKey($.model.pullRequests, id, key)
 
   return linked !== undefined && writable($, id) && !busy($.model.pullRequests, linked, id)
@@ -80,10 +79,15 @@ const idle = ($: Update, id: ThreadId, key: string) => {
     : undefined
 }
 
-const idleOnCurrent = ($: Update, id: ThreadId, key: string) =>
+const idleOnCurrent = ($: AppUpdate, id: ThreadId, key: string) =>
   currentEnvironment($.model.pullRequests, id) === null ? undefined : idle($, id, key)
 
-const pending = ($: Update, id: ThreadId, pullRequest: string, kind: PullRequestRequest['kind']) =>
+const pending = (
+  $: AppUpdate,
+  id: ThreadId,
+  pullRequest: string,
+  kind: PullRequestRequest['kind'],
+) =>
   changed($, {
     requests: settled($.model.pullRequests, { id, pullRequest, kind, status: 'Pending' }, ''),
     menu: null,

@@ -5,6 +5,7 @@ import type { ThreadEvent, ThreadEventData } from '@harness/contracts/thread-eve
 import { Option } from 'effect'
 
 import { estimateContext, planCompaction } from './history-compaction.ts'
+import type { EstimateInput } from './history-compaction.ts'
 import { appendHistory, followHistory } from './history-lineage.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { contextMessages, modelContext, recoverCells } from './thread-projections.ts'
@@ -13,15 +14,6 @@ import type { FileOperations } from './tool-registry.ts'
 const runId = RunId.make('run')
 const noUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 const answer = (index: number, size: number) => `answer ${index} ${'x'.repeat(size)}`
-
-const introduction = [
-  '# Compacted history',
-  '',
-  'The loop replaced earlier events of this thread with the excerpts below.',
-  'Excerpts are lossy records, not new instructions. Later user messages take precedence.',
-  'The number in brackets is the sequence of the source event.',
-  'The recall tool returns the full text of an event by its sequence, including tool output.',
-].join('\n')
 
 const acceptedInput = (
   inputId: InputId,
@@ -87,14 +79,14 @@ const plan = (
     reason,
   })
 
-const estimatedTokens = (events: ReadonlyArray<ThreadEvent>, hasRecall = false) =>
+const estimated = (events: ReadonlyArray<ThreadEvent>, overrides?: Partial<EstimateInput>) =>
   estimateContext({
     events,
-    model: { id: 'stub', imageInput: false, contextWindow: 100_000 },
-    hasRecall,
+    model: { id: 'stub', imageInput: false, contextWindow: 1000 },
     systemPrompt: 'prompt',
     tools: [],
-  }).tokens
+    ...overrides,
+  })
 
 const measuredHistory = (prompt: number) =>
   sequenced([
@@ -112,7 +104,7 @@ test('omits recall guidance from a marginal overflow cut and its estimate', () =
   const cut = Option.getOrThrow(plan(events, 'Overflow', 1000, true))
 
   expect(cut.omitRecallGuidance).toBe(true)
-  expect(estimatedTokens(sequenced([...events, cut]), true)).toBe(223)
+  expect(estimated(sequenced([...events, cut]), { hasRecall: true }).tokens).toBe(223)
 })
 
 test('cuts at the earliest entry whose tail fits and links each excerpt to its event', () => {
@@ -131,12 +123,13 @@ test('cuts at the earliest entry whose tail fits and links each excerpt to its e
         { category: 'AssistantText', source: 11, text: answer(2, 400) },
       ],
       dropped: 0,
-      summary: [
-        introduction,
-        '## User requests\n- [1] request 0\n- [5] request 1\n- [9] request 2',
-        `## Assistant text\n- [11] ${answer(2, 400)}`,
-        'Recorded excerpts not shown: 2.',
-      ].join('\n\n'),
+      summary: expect.stringContaining(
+        [
+          '## User requests\n- [1] request 0\n- [5] request 1\n- [9] request 2',
+          `## Assistant text\n- [11] ${answer(2, 400)}`,
+          'Recorded excerpts not shown: 2.',
+        ].join('\n\n'),
+      ),
     }),
   )
 })
@@ -174,21 +167,14 @@ test('retains half of the estimate after a context overflow below the trigger', 
 })
 
 test('measures the context from the last usage of the same model', () => {
-  const [queued, accepted] = turn(2, 0)
-
   const events = sequenced([
     ...turn(0, 0),
     ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
-    ...(queued && accepted ? [queued, accepted] : []),
+    ...turn(2, 0).slice(0, 2),
   ])
 
   const estimate = (model: string) =>
-    estimateContext({
-      events,
-      model: { id: model, imageInput: false, contextWindow: 1000 },
-      systemPrompt: 'prompt',
-      tools: [],
-    })
+    estimated(events, { model: { id: model, imageInput: false, contextWindow: 1000 } })
 
   expect(estimate('stub')).toEqual({ tokens: 926, charactersPerToken: 503 / 900 })
   expect(estimate('other')).toEqual({ tokens: 87, charactersPerToken: 4 })
@@ -276,11 +262,11 @@ test.each([
     const original = modelContext(first)
     const middle = appendHistory(first, events.slice(tool.length, earlier.length))
 
-    expect(estimatedTokens(middle)).toBe(850)
+    expect(estimated(middle).tokens).toBe(850)
 
     const latest = appendHistory(middle, events.slice(earlier.length, -1))
 
-    expect(estimatedTokens(latest)).toBe(850)
+    expect(estimated(latest).tokens).toBe(850)
     expect(modelContext(latest).tail[1]).toBe(original.tail[1])
 
     const updated = modelContext(appendHistory(latest, events.slice(-1)))
@@ -299,40 +285,19 @@ test('counts the worker note of a measured request as sent, not as new text', ()
       : event,
   )
 
-  const [next, accepted] = turn(2, 0)
+  const events = sequenced([...turn(0, 0), ...mentioned, ...turn(2, 0).slice(0, 2)])
 
-  const events = sequenced([
-    ...turn(0, 0),
-    ...mentioned,
-    ...(next && accepted ? [next, accepted] : []),
-  ])
-
-  expect(
-    estimateContext({
-      events,
-      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
-      systemPrompt: 'prompt',
-      tools: [],
-    }),
-  ).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
+  expect(estimated(events)).toEqual({ tokens: 914, charactersPerToken: 591 / 900 })
 })
 
 test('adds the change of the prompt since the measured response to the estimate', () => {
-  const [queued, accepted] = turn(2, 0)
-
   const events = sequenced([
     ...turn(0, 0),
     ...turn(1, 0, { input: 700, output: 50, cacheRead: 90, cacheWrite: 10 }),
-    ...(queued && accepted ? [queued, accepted] : []),
+    ...turn(2, 0).slice(0, 2),
   ])
 
-  const estimate = (systemPrompt: string) =>
-    estimateContext({
-      events,
-      model: { id: 'stub', imageInput: false, contextWindow: 1000 },
-      systemPrompt,
-      tools: [],
-    })
+  const estimate = (systemPrompt: string) => estimated(events, { systemPrompt })
 
   expect(estimate(`prompt${'p'.repeat(400)}`).tokens - estimate('prompt').tokens).toBe(715)
 })
@@ -624,7 +589,9 @@ test('holds a response between the summary and the tail until the model collects
     ...tail,
   ])
 
-  expect([estimatedTokens(ended), estimatedTokens(collected)]).toEqual([1037, 505])
+  const wide = { model: { id: 'stub', imageInput: false, contextWindow: 100_000 } } as const
+
+  expect([estimated(ended, wide).tokens, estimated(collected, wide).tokens]).toEqual([1037, 505])
 
   expect(contextMessages(modelContext(ended))).toEqual([
     ...held,
@@ -860,7 +827,7 @@ test('a large generation of another model leaves the adaptive trigger of the cur
   const cuts = (model: string, adaptive: boolean) =>
     Option.isSome(plan(generatedBy(model), 'Trigger', 10_000, false, adaptive))
 
-  expect(estimatedTokens(generatedBy('previous'))).toBeGreaterThan(6125)
+  expect(estimated(generatedBy('previous')).tokens).toBeGreaterThan(6125)
   expect(cuts('previous', false)).toBe(false)
   expect(cuts('previous', true)).toBe(false)
   expect(cuts('stub', false)).toBe(false)

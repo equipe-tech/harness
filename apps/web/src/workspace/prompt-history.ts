@@ -200,6 +200,3 @@ export const steppedPrompt = (
   workers: ReadonlyArray<ThreadSummary>,
   step: HistoryStep,
 ) => (draft.sending ? undefined : historyStep(draft, { timeline: thread.timeline, workers }, step))
-
-export const movedRecall = (recall: PromptRecall | null, caret: Caret) =>
-  recall === null ? null : { ...recall, caret }

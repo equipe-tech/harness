@@ -10,7 +10,7 @@ test('the switch stops a parked run from resuming for a notice but not for a wor
   run(
     Effect.gen(function* () {
       const { database, target, allow } = yield* projectPair
-      const canResume = makeCanResume(database)
+      const canResume = makeCanResume(database, () => Effect.succeed(false))
       const noticed = { resumable: false, noticed: true }
 
       expect(yield* canResume(target, noticed)).toBe(true)

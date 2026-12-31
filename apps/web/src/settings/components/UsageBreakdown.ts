@@ -6,10 +6,11 @@ import { icon, providerIcon } from '#components/Icon'
 import { usageAmount, usagePercent } from '../usage-totals.ts'
 import type { UsageMetric, UsageRow } from '../usage-totals.ts'
 import { quotaTicks } from './QuotaMeter.ts'
+import { providerInk } from './UsageChart.ts'
 
 const shareCell = <M>(h: Html.H<M>, { share, provider }: UsageRow) =>
   h.div
-    .class('usage-share', provider ? `usage-ink-${provider.toLowerCase()}` : 'usage-ink-total')
+    .class('usage-share', provider ? providerInk(provider) : 'usage-ink-total')
     .children(quotaTicks(h, share * 100), h.span.children(usagePercent(share)))
 
 const groupRow = <M>(h: Html.H<M>, row: UsageRow, metric: UsageMetric) => {
@@ -31,11 +32,7 @@ const groupRow = <M>(h: Html.H<M>, row: UsageRow, metric: UsageMetric) => {
       h.td.children(metric === 'Cost' && cost === undefined ? undefined : shareCell(h, row)),
       h.td
         .attr('data-metric', metric === 'Cost' ? '' : undefined)
-        .children(
-          cost === undefined
-            ? h.span.class('usage-unpriced').children('No price')
-            : usageAmount(cost, 'Cost'),
-        ),
+        .children(cost === undefined ? 'No price' : usageAmount(cost, 'Cost')),
       h.td
         .attr('data-metric', metric === 'Tokens' ? '' : undefined)
         .children(usageAmount(tokens, 'Tokens')),

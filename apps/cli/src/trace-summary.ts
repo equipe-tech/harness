@@ -259,11 +259,8 @@ export const summarizeTrace = (
   return [
     header,
     '',
-    ...spanTable(spans.filter(({ name }) => name !== workspaceRecoverySpan)),
-    ...workspaceRecoveries([
-      ...spans.filter(({ name }) => name === workspaceRecoverySpan),
-      ...reports,
-    ]),
+    ...spanTable(spans),
+    ...workspaceRecoveries(reports),
     '',
     'Tokens by model',
     ...table(tokens.models.header, tokens.models.rows),

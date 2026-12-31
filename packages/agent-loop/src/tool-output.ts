@@ -31,7 +31,8 @@ export const replaceText = (outcome: ToolOutcome, text: string): ToolOutcome =>
     ? { _tag: 'Completed', content: text }
     : { _tag: 'Failed', message: text }
 
-const hash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
+export const hash = (value: string | Uint8Array) =>
+  new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
 class UnsafeSpillDirectory extends Data.TaggedError('UnsafeSpillDirectory') {}
 

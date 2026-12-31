@@ -89,7 +89,7 @@ export const fieldSurface = <T>(node: HTMLElement, chips: ChipNodes<T>): FieldSu
   }
 
   const domPoint = (offset: number): readonly [Node, number] => {
-    const point = pointAt(pieces, offset, 'after')
+    const point = pointAt(pieces, offset)
 
     return point._tag === 'InText'
       ? [node.childNodes[point.piece] ?? node, point.offset]

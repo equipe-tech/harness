@@ -107,9 +107,7 @@ test('removes the new directory when the Claude CLI cannot start', () =>
       Effect.runPromise,
     )
 
-    expect(failure).toMatchObject({
-      message: 'Could not start the Claude sign-in (NotFound).',
-    })
+    expect(failure).toMatchObject({ reason: 'ProviderUnavailable' })
 
     expect(await readdir(root)).toEqual([])
   }))

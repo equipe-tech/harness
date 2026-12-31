@@ -92,7 +92,9 @@ const loseReply = Effect.fnUntraced(function* (
 
 const recover = Effect.gen(function* () {
   const { fs, database, id } = yield* crashProject
-  const killed = yield* crash(database, id, 'Effect')
+
+  yield* crash(database, id, 'Effect')
+
   const wal = yield* fs.stat(`${database}-wal`)
   const tailAtCrash = workspaceTail(database, id)
   const marker = fs.readFileString(`${database}.log`)
@@ -141,7 +143,6 @@ const recover = Effect.gen(function* () {
 
   return {
     ...restarted,
-    killed,
     tailAtCrash,
     wal: wal.size,
     atCrash,
@@ -157,7 +158,7 @@ const queuedPrefix = [[1, 'InputQueued']]
 const acceptedPrefix = [...queuedPrefix, [2, 'InputAccepted']]
 
 describe.each([
-  { phase: 'InputQueued', published: 0, prefix: queuedPrefix, handoff: 2, beforeResume: undefined },
+  { phase: 'InputQueued', published: 0, prefix: queuedPrefix, handoff: 2, beforeResume: {} },
   {
     phase: 'InputAccepted',
     published: 1,
@@ -177,10 +178,7 @@ describe.each([
     test('a duplicate send keeps one input and one run', () => {
       const { child, provider, events, retry, repeated, replay } = observed
 
-      expect(child).toEqual({
-        signal: 'SIGKILL',
-        reports: [{ published, draft: null, requests: 0 }],
-      })
+      expect(child).toEqual({ reports: [{ published, draft: null, requests: 0 }] })
 
       expect(observed.prefix).toEqual(prefix)
       expect(observed.tail).toEqual([[prefix.length]])
@@ -192,10 +190,7 @@ describe.each([
       expect(firstAcceptedSequence).toBe(handoff)
       expect(observed.atRequest).toEqual([acceptedPrefix])
 
-      const idle =
-        phase === 'InputAccepted' ? { busy: observed.busy, calls: observed.calls } : undefined
-
-      expect(idle).toEqual(beforeResume)
+      expect({ busy: observed.busy, calls: observed.calls }).toMatchObject(beforeResume)
 
       expect(events).toMatchObject([
         queued,
@@ -239,10 +234,7 @@ describe.each([
     test(`restart reports ${outcome._tag} without dispatch`, () => {
       const { child, dispatched, after, busy, calls, provider, events, replay } = observed
 
-      expect(child).toEqual({
-        signal: 'SIGKILL',
-        reports: [{ published, draft: 'unfinished', requests: 1 }],
-      })
+      expect(child).toEqual({ reports: [{ published, draft: 'unfinished', requests: 1 }] })
 
       expect([observed.retry, observed.repeated]).toEqual([
         InputId.make('append'),
@@ -294,7 +286,6 @@ describe('after SIGKILL with an external effect but no result', () => {
     const toolCallId = prefix.findLast((event) => event._tag === 'ToolCallStarted')?.toolCallId
     const interrupted = { _tag: 'InterruptedByRestart' }
 
-    expect(observed.killed.signal).toBe('SIGKILL')
     expect(observed.wal).toBeGreaterThan(0n)
     expect(observed.tailAtCrash).toEqual([[6]])
 

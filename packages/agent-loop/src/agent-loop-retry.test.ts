@@ -85,21 +85,17 @@ test('retries a failed response after its wait and continues from the closed ite
 
   const signalledStore = Layer.effect(
     ThreadStore,
-    ThreadStore.use((store) =>
-      Effect.succeed(
-        ThreadStore.of({
-          ...store,
-          append: (id, event) =>
-            store
-              .append(id, event)
-              .pipe(
-                Effect.tap(() =>
-                  event._tag === 'ResponseRetryScheduled' ? signal(scheduled) : Effect.void,
-                ),
-              ),
-        }),
-      ),
-    ),
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      append: (id, event) =>
+        store
+          .append(id, event)
+          .pipe(
+            Effect.tap(() =>
+              event._tag === 'ResponseRetryScheduled' ? signal(scheduled) : Effect.void,
+            ),
+          ),
+    })),
   ).pipe(Layer.provide(ThreadStore.sqlite(':memory:')))
 
   const { beforeWaitEnds, events } = await Effect.gen(function* () {

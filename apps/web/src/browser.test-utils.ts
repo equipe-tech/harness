@@ -80,8 +80,6 @@ export const sharedBrowserPage = () => {
     for (const page of pages.values()) {
       page.close()
     }
-
-    pages.clear()
   })
 
   return async (width?: number, height?: number): Promise<Bun.WebView> => {
@@ -169,8 +167,6 @@ export const serveBrowserFixture = (
 
   afterAll(async () => {
     await server?.stop(true)
-
-    server = undefined
   })
 
   return async (mount: FixtureMount = {}): Promise<Bun.WebView> => {

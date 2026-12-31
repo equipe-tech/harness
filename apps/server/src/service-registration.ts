@@ -11,7 +11,7 @@ const unsafePath = (path: string) =>
   })
 
 const registrationPath = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, file: string) {
-  if (file === '/' || resolve(file) !== file || file.includes('\0')) {
+  if (resolve(file) !== file) {
     return yield* unsafePath(file)
   }
 

@@ -64,16 +64,16 @@ test('reads a chart, a flow with a branch and a page from a reply', () => {
 })
 
 test.each([
-  ['a value that is not a number', '| Monday | fast |', 'Table'],
-  ['a single point', '', 'Table'],
-  ['a value too large to draw', `| Monday | ${'9'.repeat(309)} |`, 'Table'],
-])('keeps the table of a chart with %s', (_name, row, kept) => {
+  ['a value that is not a number', '| Monday | fast |'],
+  ['a single point', ''],
+  ['a value too large to draw', `| Monday | ${'9'.repeat(309)} |`],
+])('keeps the table of a chart with %s', (_name, row) => {
   const rows = [chart.split('\n').slice(0, 4).join('\n'), row, ':::'].filter(Boolean)
   const { document, figures } = assistantMarkdown(rows.join('\n'))
 
   expect(figures).toEqual([])
 
-  expect(document.blocks.map(({ _tag }) => _tag)).toEqual<ReadonlyArray<string>>([kept])
+  expect(document.blocks.map(({ _tag }) => _tag)).toEqual(['Table'])
 })
 
 test('never shows an unfinished directive as text while a reply streams', () => {

@@ -22,19 +22,9 @@ const arrayBrackets = '[]'.length
 
 export const requestSize = (messages: ReadonlyArray<ModelMessage>) => {
   let images = 0
-  let characters = arrayBrackets
+  let characters = arrayBrackets + Math.max(0, messages.length - 1)
 
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index]
-
-    if (message === undefined) {
-      continue
-    }
-
-    if (index > 0) {
-      characters += 1
-    }
-
+  for (const message of messages) {
     images += messageImages(message).length
 
     characters += messageCharacters(message)

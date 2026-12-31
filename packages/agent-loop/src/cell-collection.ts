@@ -13,7 +13,9 @@ export const waitToolName = 'wait'
 
 const decodeWaitArguments = Schema.decodeUnknownOption(Schema.Struct({ cell_id: CellId }))
 
-export const waitedCell = (item: Extract<TurnItem, { _tag: 'ToolCall' }>) =>
+export const waitedCell = (
+  item: Pick<Extract<TurnItem, { _tag: 'ToolCall' }>, 'name' | 'arguments'>,
+) =>
   item.name === waitToolName
     ? Option.map(decodeWaitArguments(item.arguments), ({ cell_id }) => cell_id)
     : Option.none<CellId>()

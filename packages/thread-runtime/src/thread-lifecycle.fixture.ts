@@ -10,15 +10,10 @@ import { TestClock } from 'effect/testing'
 
 import { makeThreadLifecycle } from './thread-lifecycle.ts'
 import { makeThreadAuthority } from './thread-runtime.ts'
-import { startProject } from './thread-starts.fixture.ts'
+import { runScenario, startProject } from './thread-starts.fixture.ts'
 
 export const run = <E>(scenario: Effect.Effect<void, E, Scope.Scope>) =>
-  scenario.pipe(
-    Effect.scoped,
-    Effect.provide(TestClock.layer()),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  runScenario(scenario.pipe(Effect.scoped, Effect.provide(TestClock.layer())))
 
 const read = Schema.decodeUnknownSync(
   Schema.Struct({ lifecycle: Schema.fromJsonString(ThreadLifecycle) }),

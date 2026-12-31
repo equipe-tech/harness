@@ -8,7 +8,7 @@ import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
 import { issued } from '../../app-scene.test-utils.ts'
-import { button } from '../../projects/components/project-dialog-play.test-utils.ts'
+import { button } from '../../button-locator.fixture.ts'
 import { initialMemory } from '../memory-page.ts'
 import { MemoryPageNoDeps, UpdateMemory, RefreshMemory } from './MemoryPage.ts'
 

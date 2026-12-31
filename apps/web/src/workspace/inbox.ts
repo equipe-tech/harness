@@ -65,6 +65,6 @@ export const coversThread = ({
 export const attentionShortcuts = [
   { step: 'Previous', key: 'ArrowUp', label: 'Previous in queue' },
   { step: 'Next', key: 'ArrowDown', label: 'Next in queue' },
-  { step: 'Waiting', key: 'ArrowLeft', label: 'Next waiting' },
-  { step: 'Unread', key: 'ArrowRight', label: 'Next unread' },
+  { step: 'Waiting', key: 'ArrowLeft' },
+  { step: 'Unread', key: 'ArrowRight' },
 ] as const

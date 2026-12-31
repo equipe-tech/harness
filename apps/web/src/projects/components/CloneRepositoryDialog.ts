@@ -307,14 +307,7 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
     Progressed: ($, { event }) => {
       switch (event._tag) {
         case 'Cloning':
-          return $.evolve({
-            step: {
-              phase: event.phase,
-              percent: event.percent,
-              done: event.done,
-              total: event.total,
-            },
-          })
+          return $.evolve({ step: event })
         case 'Failed':
           return $.evolve({
             stage: 'Failed',
@@ -334,17 +327,13 @@ export const CloneRepositoryDialogNoDeps = CloneDef.make({
         failure: { message: cloneFailureText(reason), left: null },
       })
 
-      return reason === 'InvalidAccount'
-        ? failed.run(RefreshGitHub.make().pipe(Command.asNoop))
-        : failed
+      return reason === 'InvalidAccount' ? failed.run(RefreshGitHub.make()) : failed
     },
     CancelledClone: ($) =>
       $.evolve({ stage: 'Choosing', job: null, step: null }).run(Command.interrupt(StartClone)),
     ReturnedToList: ($) => $.evolve({ stage: 'Choosing', job: null, step: null, failure: null }),
     RequestedRefresh: ($) =>
-      $.evolve({ recentPages: 1, matchPages: 1, checkingOrigin: false }).run(
-        RefreshGitHub.make().pipe(Command.asNoop),
-      ),
+      $.evolve({ recentPages: 1, matchPages: 1, checkingOrigin: false }).run(RefreshGitHub.make()),
     ClickedConnect: ($) => $.evolve({ signIn: signInPrompt.opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
@@ -378,7 +367,6 @@ export const CloneRepositoryDialog = CloneRepositoryDialogNoDeps.pipe(
       ConnectGitHub.layer,
       CheckProjectOrigin.layer,
       StartClone.layer,
-      RefreshGitHub.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),
 )

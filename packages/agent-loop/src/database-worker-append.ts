@@ -17,7 +17,7 @@ import type {
 import { applyCell } from './database-worker-cell.ts'
 import { insertOutput, linkOutput, packOutput } from './retained-output.ts'
 import type { SavedRow } from './saved-thread-history.ts'
-import { storeEventPayloadDetail } from './stored-tool-output.ts'
+import { storeEventPayload } from './stored-tool-output.ts'
 
 const maxSequenceSql =
   'SELECT COALESCE(MAX(sequence), 0) AS maxSeq FROM thread_events WHERE thread_id = ?'
@@ -105,15 +105,15 @@ const resolveBatchPayloads = (
 
   const ended = encodeEvent(cell.event)
 
-  return { canonical: [ended], payloads: [storeEventPayloadDetail(ended)] }
+  return { canonical: [ended], payloads: [storeEventPayload(ended)] }
 }
 
 const prepare = (write: AppendWrite) => {
   try {
     const encoded = encodeAppendBatch(write)
-    const events = encoded.events.map(storeEventPayloadDetail)
+    const events = encoded.events.map(storeEventPayload)
 
-    const retained = packOutput(write.events.at(-1), write.lastOutput)
+    const retained = write.lastOutput && packOutput(write.events.at(-1), write.lastOutput)
 
     return {
       _tag: 'Ready' as const,
@@ -130,7 +130,7 @@ const settleRows = (
   write: AppendWrite,
   cell: ReturnType<typeof applyCell> | undefined,
   canonical: ReadonlyArray<typeof StoredThreadEventData.Encoded>,
-  payloads: ReadonlyArray<ReturnType<typeof storeEventPayloadDetail>>,
+  payloads: ReadonlyArray<ReturnType<typeof storeEventPayload>>,
   receipts: ReadonlyArray<AppendReceipt>,
 ) => {
   if (!write.returnRows) {

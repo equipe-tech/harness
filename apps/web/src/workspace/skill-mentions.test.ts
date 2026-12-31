@@ -18,8 +18,8 @@ const skills: SkillList = AsyncResult.success([
   { name: 'Unslop', description: 'Cut AI tells from any writing', source: 'Personal' },
 ])
 
-const shown = (list: SkillList, query: string) => {
-  const { groups, empty } = slashDrawer<unknown>(
+const drawer = (list: SkillList, query: string) =>
+  slashDrawer<unknown>(
     commandRows(commands, undefined, query, (name) => name),
     list,
     true,
@@ -27,38 +27,22 @@ const shown = (list: SkillList, query: string) => {
     (chip) => chip,
   )
 
-  return {
-    rows: groups.flatMap(({ label, rows }) =>
-      rows.map(({ icon, label: name, description, aside, picked }) => [
-        label,
-        icon,
-        name,
-        description,
-        aside,
-        picked,
-      ]),
-    ),
-    empty,
-  }
-}
+const shown = (list: SkillList, query: string) =>
+  drawer(list, query).groups.flatMap(({ label, rows }) =>
+    rows.map(({ label: name }) => `${label} ${name}`),
+  )
 
 test('filters Commands and Skills by one query, ignoring case, and lists no skill before they load', () => {
   expect([
-    shown(skills, 'ST').rows.map(([group, , name]) => `${group} ${name}`),
-    shown(skills, 'uns').rows.map(([group, , name]) => `${group} ${name}`),
-    shown(AsyncResult.initial(true), 'st').rows.map(([group, , name]) => `${group} ${name}`),
-    shown(AsyncResult.fail(new WorkspaceError({ reason: 'NotFound' })), '').rows.length,
+    shown(skills, 'ST'),
+    shown(skills, 'uns'),
+    shown(AsyncResult.initial(true), 'st'),
+    shown(AsyncResult.fail(new WorkspaceError({ reason: 'NotFound' })), '').length,
   ]).toEqual([['Commands /stop', 'Skills /testing'], ['Skills /Unslop'], ['Commands /stop'], 2])
 })
 
 const state = (list: SkillList, query: string) => {
-  const { groups, empty, searching } = slashDrawer<unknown>(
-    commandRows(commands, undefined, query, (name) => name),
-    list,
-    true,
-    query,
-    (chip) => chip,
-  )
+  const { groups, empty, searching } = drawer(list, query)
 
   return [groups.flatMap(({ rows }) => rows).length, empty, searching]
 }

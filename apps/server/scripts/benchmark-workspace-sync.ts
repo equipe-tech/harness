@@ -18,6 +18,7 @@ import { makeThreadChanges } from '../src/thread-changes.ts'
 import { workspaceFrames } from '../src/workspace-stream.ts'
 import { makeWorkspaceFeed } from '../src/workspace-watch.ts'
 import { localWorkspace, WorkspaceReader } from '../src/workspace.ts'
+import { sampleSummary } from './agent-loop-turn-metrics.ts'
 
 const incremental = Bun.argv.includes('--incremental')
 const smoke = Bun.argv.includes('--smoke')
@@ -97,13 +98,6 @@ type Sample = Effect.Success<ReturnType<typeof measureFrame>>['sample'] & {
   readonly changedThreads: number
 }
 
-const percentiles = (values: Array<number>) => {
-  const sorted = values.toSorted((a, b) => a - b)
-  const rank = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1]
-
-  return { p50: rank(0.5), p95: rank(0.95), p99: rank(0.99), max: sorted.at(-1) }
-}
-
 const summarize = (samples: ReadonlyArray<Sample>) => {
   const values = (field: keyof Sample) => samples.map((sample) => sample[field])
 
@@ -113,11 +107,11 @@ const summarize = (samples: ReadonlyArray<Sample>) => {
     transmittedThreads: Number.sumAll(values('transmittedThreads')),
     changedThreads: Number.sumAll(values('changedThreads')),
     totalBytes: Number.sumAll(values('bytes')),
-    bytesPerFrame: percentiles(values('bytes')),
-    observedMs: percentiles(values('observedMs')),
-    serializeMs: percentiles(values('serializeMs')),
-    decodeMs: percentiles(values('decodeMs')),
-    throughDecodeMs: percentiles(values('throughDecodeMs')),
+    bytesPerFrame: sampleSummary(values('bytes')),
+    observedMs: sampleSummary(values('observedMs')),
+    serializeMs: sampleSummary(values('serializeMs')),
+    decodeMs: sampleSummary(values('decodeMs')),
+    throughDecodeMs: sampleSummary(values('throughDecodeMs')),
   }
 }
 

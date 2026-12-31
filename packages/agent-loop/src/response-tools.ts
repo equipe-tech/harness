@@ -16,7 +16,7 @@ import { ThreadCoordination } from './thread-coordination.ts'
 import type { ThreadStore } from './thread-store.ts'
 import type { ToolOutputSpill } from './tool-output.ts'
 import { makeToolPipeline } from './tool-pipeline.ts'
-import { registryFileOperations, ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
+import { ToolRegistry, ToolWorkingDirectory } from './tool-registry.ts'
 
 type RequestOwner = {
   readonly threadId: ThreadId
@@ -99,7 +99,7 @@ export const responseTools = Effect.fnUntraced(function* (
   return {
     select,
     coordination,
-    fileOperations: registryFileOperations(work),
+    fileOperations: work.fileOperations,
     hasRecall: base.hasRecall,
     directories,
   }

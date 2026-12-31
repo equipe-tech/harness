@@ -208,11 +208,15 @@ const page = (count: number, prefix: string) =>
     Array.from({ length: count }, (_, index) => row('octocat', `${prefix}-${index}`, null)),
   )
 
+const listed = (
+  files: Parameters<typeof withRepositories>[0],
+  request: Parameters<GitHubRepositories['Service']['list']>[0],
+) => withRepositories(files, () => GitHubRepositories.use(({ list }) => list(request)))
+
 test('reads just the requested recent page and indicates when scrolling can continue', async () => {
-  const result = await withRepositories({ browse: '', 'repos-2.json': page(30, 'second') }, () =>
-    Effect.flatMap(GitHubRepositories, (service) =>
-      service.list({ login: 'ana', page: 2, search: '' }),
-    ),
+  const result = await listed(
+    { browse: '', 'repos-2.json': page(30, 'second') },
+    { login: 'ana', page: 2, search: '' },
   )
 
   expect(result.repositories).toHaveLength(30)
@@ -221,7 +225,7 @@ test('reads just the requested recent page and indicates when scrolling can cont
 })
 
 test('restricts remote search to the owner and includes private matches before public matches', async () => {
-  const result = await withRepositories(
+  const result = await listed(
     {
       'private-1.json': JSON.stringify({
         total_count: 1,
@@ -229,10 +233,7 @@ test('restricts remote search to the owner and includes private matches before p
       }),
       'public-1.json': JSON.stringify({ total_count: 25, items: [row('team', 'atlas', null)] }),
     },
-    () =>
-      Effect.flatMap(GitHubRepositories, (service) =>
-        service.list({ login: 'ana', page: 1, search: 'atlas', owner: 'team' }),
-      ),
+    { login: 'ana', page: 1, search: 'atlas', owner: 'team' },
   )
 
   expect(result.repositories.map(({ name }) => name)).toEqual(['atlas-private', 'atlas'])
@@ -245,15 +246,12 @@ test('returns the final public page after private search is exhausted', async ()
     private: false,
   }))
 
-  const result = await withRepositories(
+  const result = await listed(
     {
       'private-2.json': JSON.stringify({ total_count: 1, items: [] }),
       'public-2.json': JSON.stringify({ total_count: 25, items }),
     },
-    () =>
-      Effect.flatMap(GitHubRepositories, (service) =>
-        service.list({ login: 'ana', page: 2, search: 'atlas', owner: 'team' }),
-      ),
+    { login: 'ana', page: 2, search: 'atlas', owner: 'team' },
   )
 
   expect(result.repositories.map(({ name }) => name)).toEqual([
@@ -273,14 +271,11 @@ test('returns the final public page after private search is exhausted', async ()
 })
 
 test('looks up a pasted repository outside the recent pages directly', async () => {
-  const result = await withRepositories(
+  const result = await listed(
     {
       'exact.json': JSON.stringify(row('team', 'atlas', null)),
     },
-    () =>
-      Effect.flatMap(GitHubRepositories, (service) =>
-        service.list({ login: 'ana', page: 1, search: 'team/atlas' }),
-      ),
+    { login: 'ana', page: 1, search: 'team/atlas' },
   )
 
   expect(result.repositories.map(({ name }) => name)).toEqual(['atlas'])
@@ -288,12 +283,9 @@ test('looks up a pasted repository outside the recent pages directly', async () 
 })
 
 test('returns no match for a pasted repository outside the requested owner', async () => {
-  const result = await withRepositories(
+  const result = await listed(
     { 'exact.json': JSON.stringify(row('team', 'atlas', null)) },
-    () =>
-      Effect.flatMap(GitHubRepositories, (service) =>
-        service.list({ login: 'ana', page: 1, search: 'team/atlas', owner: 'another' }),
-      ),
+    { login: 'ana', page: 1, search: 'team/atlas', owner: 'another' },
   )
 
   expect(result.repositories).toEqual([])

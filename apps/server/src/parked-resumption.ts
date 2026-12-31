@@ -17,10 +17,7 @@ export const parkedResumption = (
   noticed: canReadParkedNotices(events),
 })
 
-export const makeCanResume = (
-  database: string,
-  held: (id: ThreadId) => Effect.Effect<boolean> = () => Effect.succeed(false),
-) => {
+export const makeCanResume = (database: string, held: (id: ThreadId) => Effect.Effect<boolean>) => {
   const { access } = makeCoordination(database)
 
   return Effect.fnUntraced(function* (id: ThreadId, { resumable, noticed }: ParkedResumption) {

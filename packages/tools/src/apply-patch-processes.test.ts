@@ -1,6 +1,5 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
@@ -8,6 +7,7 @@ import { Effect, Layer } from 'effect'
 
 import { FileMutationLocks } from './file-mutation-locks.ts'
 import { invokePatch } from './patch-invocation.test-utils.ts'
+import { withTemporaryDirectory } from './temporary-directory.test-utils.ts'
 
 const editFirst = (old: string, next: string) =>
   `*** Begin Patch\n*** Update File: first\n@@\n-${old}\n+${next}\n*** End Patch`
@@ -24,9 +24,7 @@ const waitForReady = async (stdout: ReadableStream<Uint8Array>) => {
   }
 }
 
-const patchDuringRollbackWindow = async () => {
-  const cwd = await mkdtemp(join(tmpdir(), 'harness-apply-patch-processes-'))
-
+const patchDuringRollbackWindow = async (cwd: string) => {
   const lockDirectory = join(cwd, 'patch-locks')
   const first = join(cwd, 'first')
 
@@ -81,15 +79,13 @@ const patchDuringRollbackWindow = async () => {
     }
   } finally {
     holder.kill()
-
-    await rm(cwd, { recursive: true, force: true })
   }
 }
 
 let result: Awaited<ReturnType<typeof patchDuringRollbackWindow>>
 
 beforeAll(async () => {
-  result = await patchDuringRollbackWindow()
+  result = await withTemporaryDirectory(patchDuringRollbackWindow)
 })
 
 test('a patch cannot change a file that a patch in another process can still roll back', () => {

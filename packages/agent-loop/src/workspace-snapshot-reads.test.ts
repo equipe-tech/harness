@@ -209,36 +209,28 @@ test('a delayed older reply keeps its own rows and the newer base, and a reset j
   }).pipe(Effect.runPromise))
 
 test('a late reply without a list does not clear the newer base', () =>
-  Effect.gen(function* () {
-    const requested: Array<number | undefined> = []
-    const reads = makeWorkspaceSnapshotReads()
-    const held = yield* Deferred.make<WorkspaceSnapshotReply>()
+  withReaders((reader, requested) =>
+    Effect.gen(function* () {
+      const held = yield* Deferred.make<WorkspaceSnapshotReply>()
+      const missing = { ...full, value: null, size: null }
 
-    const reader = (replies: Array<Effect.Effect<WorkspaceSnapshotReply>>) =>
-      reads((_stamp, after) => {
-        requested.push(after?.checkpoint.sequence)
+      const slow = reader([Deferred.await(held)])
 
-        return replies.shift() ?? Effect.die('Unexpected request')
-      })
+      const fast = reader([Effect.succeed(full), Effect.succeed(missing), Effect.succeed(full)])
+      const delayed = yield* Effect.forkChild(slow, { startImmediately: true })
 
-    const missing = { ...full, value: null, size: null }
+      yield* fast
 
-    const slow = reader([Deferred.await(held)])
+      yield* Deferred.succeed(held, missing)
 
-    const fast = reader([Effect.succeed(full), Effect.succeed(missing), Effect.succeed(full)])
-    const delayed = yield* Effect.forkChild(slow, { startImmediately: true })
+      expect(yield* Fiber.join(delayed)).toBeUndefined()
+      expect(yield* fast).toBeUndefined()
 
-    yield* fast
+      yield* fast
 
-    yield* Deferred.succeed(held, missing)
-
-    expect(yield* Fiber.join(delayed)).toBeNull()
-    expect(yield* fast).toBeNull()
-
-    yield* fast
-
-    expect(requested).toEqual([undefined, undefined, 10, undefined])
-  }).pipe(Effect.runPromise))
+      expect(requested.map(([, after]) => after)).toEqual([undefined, undefined, 10, undefined])
+    }),
+  ))
 
 test('created, moved, hidden, restored, submitted and deleted threads keep the saved list and its order', () =>
   withCatalog((storage, external) =>

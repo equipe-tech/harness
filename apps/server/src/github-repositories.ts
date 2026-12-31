@@ -25,6 +25,7 @@ import {
 } from 'effect'
 import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 
+import { repositoryKey } from './checkout-refs.ts'
 import { discardStaging, publishStaging, stageFolder } from './claimed-folders.ts'
 import { git } from './git-checkout.ts'
 import { cloneFailure, cloneStep } from './git-clone-output.ts'
@@ -53,8 +54,6 @@ const decodeOrganizations = Schema.decodeUnknownOption(
 
 const isSegment = Schema.is(GitHubSegment)
 
-const repositoryKey = (owner: string, name: string) => `${owner}/${name}`.toLowerCase()
-
 const checkoutOrigin = (path: string) =>
   Effect.gen(function* () {
     const root = yield* git(path, ['rev-parse', '--show-toplevel'])
@@ -65,7 +64,7 @@ const checkoutOrigin = (path: string) =>
 
     const remote = gitHubRemote(yield* git(path, ['remote', 'get-url', 'origin']))
 
-    return remote === undefined ? undefined : repositoryKey(remote.owner, remote.name)
+    return remote === undefined ? undefined : repositoryKey(remote)
   }).pipe(Effect.orElseSucceed(() => undefined))
 
 const pushedAt = (row: RepositoryRow) => {
@@ -79,7 +78,7 @@ const repository = (
   added: ReadonlyMap<string, string>,
   home: string,
 ): GitHubRepository => {
-  const project = added.get(repositoryKey(row.owner.login, row.name))
+  const project = added.get(repositoryKey({ owner: row.owner.login, name: row.name }))
 
   return {
     owner: row.owner.login,
@@ -152,7 +151,7 @@ export class GitHubRepositories extends Context.Service<
           Effect.gen(function* () {
             const listed = yield* catalog.hasProject(path).pipe(Effect.mapError(unavailable))
 
-            return listed && (yield* checkoutOrigin(path)) === repositoryKey(owner, name)
+            return listed && (yield* checkoutOrigin(path)) === repositoryKey({ owner, name })
           })
 
         const addedRepositories = Effect.gen(function* () {

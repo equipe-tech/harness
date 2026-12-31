@@ -18,7 +18,8 @@ import {
   threadCatalogLayer,
   makeThreadAuthority,
 } from '@harness/thread-runtime/thread-runtime'
-import { Context, Deferred, Effect, FileSystem, Layer, Redacted, Stream } from 'effect'
+import type { ThreadAuthority } from '@harness/thread-runtime/thread-runtime'
+import { Context, Deferred, Effect, FileSystem, Layer, Redacted, Scope, Stream } from 'effect'
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, RpcSerialization } from 'effect/rpc'
 
@@ -28,10 +29,11 @@ import {
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { imageUpload } from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { mentionSourcesLayer } from './mention-sources.ts'
+import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { localProjectFolders } from './project-folders.ts'
 import { serveWorkspace } from './server.ts'
 import { threadCreationLayer } from './thread-creation.ts'
-import { threadExecutionLayer } from './thread-execution.ts'
+import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 import { threadOrganizationLayer } from './thread-organization.ts'
 import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace } from './workspace.ts'
@@ -91,6 +93,62 @@ export const workspaceClient = Effect.fnUntraced(function* (url: URL) {
   )
 
   return { ...workspace, ...uploads }
+})
+
+type ServeOptions = Parameters<typeof serveWorkspace>[0]
+
+export const serveForFile = (
+  scope: Scope.Scope,
+  prefix: string,
+  options: Pick<ServeOptions, 'token' | 'sessionKey'>,
+  seed: (database: string) => void = () => undefined,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const database = join(yield* fs.makeTempDirectoryScoped({ prefix }), 'threads.sqlite')
+
+    seed(database)
+
+    const { url } = yield* serveWorkspace({
+      ...options,
+      port: 0,
+      workspace: localWorkspace(database, yield* makeThreadAuthority),
+      folders: previewProjectFolders,
+    })
+
+    return url
+  }).pipe(
+    Effect.provideService(Scope.Scope, scope),
+    Effect.provide(BunServices.layer),
+    Effect.runPromise,
+  )
+
+export const serveLiveAndPreview = Effect.fnUntraced(function* (
+  database: string,
+  authority: ThreadAuthority,
+  stores: Pick<ServeOptions, 'lifecycle' | 'threadGroups'>,
+) {
+  const options = { port: 0, token: access, folders: previewProjectFolders, ...stores }
+
+  const live = yield* serveWorkspace({
+    ...options,
+    workspace: localWorkspace(database, authority),
+    execution: ThreadExecution.readOnly,
+  })
+
+  const preview = yield* serveWorkspace({ ...options, workspace: previewWorkspace })
+  const headers = { authorization: `Bearer ${Redacted.value(access)}` }
+
+  const pull = yield* Stream.toPull(
+    workspaceStream(live.url, (socket) => socket.WatchWorkspace(undefined, { headers })),
+  )
+
+  return {
+    client: yield* workspaceClient(live.url),
+    passive: yield* workspaceClient(preview.url),
+    pull,
+    summary: Effect.map(pull, ([frame]) => frame.threads[0]),
+  }
 })
 
 export const watch = (url: URL, id: ThreadId) =>

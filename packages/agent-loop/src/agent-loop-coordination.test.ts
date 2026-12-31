@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { BunFileSystem } from '@effect/platform-bun'
 import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Stream } from 'effect'
+import { Effect, FileSystem, Layer, Stream } from 'effect'
 
 import {
   exec,
@@ -11,6 +11,7 @@ import {
   parkedRun,
   responseEnded,
   runAndRead,
+  runWithDelegation,
   savedRun,
   scriptedProvider,
   stop,
@@ -27,12 +28,8 @@ import { projectThreadStatus, runIsObserved } from './thread-status.ts'
 import { ThreadStore } from './thread-store.ts'
 import { ToolRegistry } from './tool-registry.ts'
 
-const submit = Effect.flatMap(AgentLoop, (loop) =>
-  loop.submit(thread, 'Ask the client.', 'Interrupt'),
-)
-
 const coordinate = (executed: Array<string>, reply: string, allowed = () => true) =>
-  Effect.provideService(ThreadCoordination, {
+  Layer.succeed(ThreadCoordination, {
     allowed: () => Effect.sync(allowed),
     execute: (identity, name) =>
       Effect.sync(() => {
@@ -41,6 +38,12 @@ const coordinate = (executed: Array<string>, reply: string, allowed = () => true
         return reply
       }),
   })
+
+const runCoordinated = <A, E>(
+  provider: ReturnType<typeof scriptedProvider>,
+  coordination: ReturnType<typeof coordinate>,
+  program: Effect.Effect<A, E, AgentLoop | ThreadStore>,
+) => runWithDelegation(provider, Layer.merge(TaskDelegation.layer(), coordination), program)
 
 const park = (waits: Readonly<Record<string, string>>) =>
   Effect.flatMap(ThreadStore, (store) => store.appendBatch(thread, parkedRun(waits)))
@@ -72,8 +75,7 @@ test('reopens only pending waits after restart without resubmitting work or waki
       database,
     )
 
-    const runId = savedRun
-    const open = [{ runId, toolCallId: ToolCallId.make('collect'), request: 'review' }]
+    const open = [{ runId: savedRun, toolCallId: ToolCallId.make('collect'), request: 'review' }]
 
     expect(pendingThreadWaits(parked)).toEqual(open)
     expect(projectThreadStatus(parked, 0, false).status).toBe('Running')
@@ -93,8 +95,8 @@ test('reopens only pending waits after restart without resubmitting work or waki
 
     expect(calls).toEqual(['ready', 'collect', 'collect', 'collect'])
     expect(pendingThreadWaits(finished)).toEqual([])
-    expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId })
-    expect(provider.requestAt(0).runId).toBe(runId)
+    expect(finished.at(-1)).toMatchObject({ _tag: 'RunEnded', runId: savedRun })
+    expect(provider.requestAt(0).runId).toBe(savedRun)
 
     expect(provider.requestAt(0).messages.at(-1)).toMatchObject({
       _tag: 'ToolResult',
@@ -125,7 +127,7 @@ test('keeps discovery inside cells and limits the run of an agent request to not
   const program = Effect.gen(function* () {
     const loop = yield* AgentLoop
 
-    yield* submit
+    yield* loop.submit(thread, 'Ask the client.', 'Interrupt')
 
     yield* loop.submit(
       thread,
@@ -146,12 +148,7 @@ test('keeps discovery inside cells and limits the run of an agent request to not
     return yield* runAndRead
   })
 
-  const events = await loopScenario(provider.layer, [], program).pipe(
-    Effect.provide(TaskDelegation.layer()),
-    coordinate(executed, '[]'),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  const events = await runCoordinated(provider, coordinate(executed, '[]'), program)
 
   const user = provider.requestAt(0)
   const automatic = provider.requestAt(2)
@@ -199,11 +196,10 @@ test('a new wait_thread call fails at once and tells the agent to end its turn',
 
   const calls: Array<string> = []
 
-  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
-    Effect.provide(TaskDelegation.layer()),
+  const events = await runCoordinated(
+    provider,
     coordinate(calls, 'pending'),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+    submitAndRead('Ask the client.'),
   )
 
   expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('message_thread')
@@ -226,10 +222,10 @@ test('refuses direct and cell calls for workers even with coordination in contex
 
   const calls: Array<string> = []
 
-  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
+  const events = await runWithDelegation(
+    provider,
     coordinate(calls, '[]'),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+    submitAndRead('Ask the client.'),
   )
 
   expect(provider.requestAt(0).tools.map(({ name }) => name)).not.toContain('start_thread')
@@ -257,12 +253,7 @@ test('cancelling the sender closes the parked call without cancelling the recipi
     return yield* runAndRead
   })
 
-  const events = await loopScenario(provider.layer, [], program).pipe(
-    Effect.provide(TaskDelegation.layer()),
-    coordinate(calls, 'pending'),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  const events = await runCoordinated(provider, coordinate(calls, 'pending'), program)
 
   expect(calls).toEqual(['wait_thread'])
   expect(pendingThreadWaits(events)).toEqual([])
@@ -291,11 +282,10 @@ test('rechecks permission for direct and cell calls after tools were advertised'
     stop,
   ])
 
-  const events = await loopScenario(provider.layer, [], submitAndRead('Ask the client.')).pipe(
-    Effect.provide(TaskDelegation.layer()),
+  const events = await runCoordinated(
+    provider,
     coordinate(calls, 'pending', () => allowed),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
+    submitAndRead('Ask the client.'),
   )
 
   expect(provider.requestAt(0).tools.map(({ name }) => name)).toContain('message_thread')

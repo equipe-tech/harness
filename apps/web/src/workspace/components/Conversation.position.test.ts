@@ -14,7 +14,6 @@ const openConversation = async (
   const page = await openPage({
     width,
     height,
-    head: '<title>Reading</title>',
     body: `<body data-tall data-reading data-completed ${attributes}>`,
     ...(reducedMotion !== undefined && { reducedMotion }),
   })

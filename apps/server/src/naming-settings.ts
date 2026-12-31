@@ -5,7 +5,7 @@ import type { ModelChoice } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { unavailable } from './workspace-unavailable.ts'
+import { readOnly, unavailable } from './workspace-unavailable.ts'
 
 const defaults: NamingSettings = { automaticTitles: true }
 
@@ -26,7 +26,7 @@ export class NamingStore extends Context.Service<
 >()('@harness/server/NamingStore') {
   static readonly readOnly = Layer.succeed(NamingStore, {
     get: Effect.succeed(defaults),
-    update: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    update: readOnly,
   })
 
   static readonly sqlite = (filename: string) =>
@@ -70,10 +70,7 @@ export class NamingStore extends Context.Service<
               return settings
             }).pipe(
               sql.withTransaction,
-              Effect.catchTags({
-                SqlError: () => Effect.fail(unavailable()),
-                SchemaError: () => Effect.fail(unavailable()),
-              }),
+              Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unavailable())),
             ),
         })
       }),

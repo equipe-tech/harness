@@ -44,10 +44,8 @@ const summary = [
   'Recorded excerpts not shown: 1.',
 ].join('\n')
 
-const measuredEnd = (input: number): ProviderEvent => ({
-  _tag: 'ResponseEnded',
-  stopReason: 'Stop',
-  unfinished: false,
+const measuredEnd = (input: number) => ({
+  ...responseEnded(),
   usage: { input, output: 10, cacheRead: 0, cacheWrite: 0 },
 })
 

@@ -127,7 +127,7 @@ const destination = (
   host: string,
 ) => {
   if (repository.project !== null) {
-    return [h.p.class('clone-path').children(`${repository.project.shown} on ${host}`)]
+    return [h.p.class('dialog-mono muted').children(`${repository.project.shown} on ${host}`)]
   }
 
   const path = destinationOf(model, queries.defaults, repository)

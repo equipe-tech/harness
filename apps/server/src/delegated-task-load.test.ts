@@ -2,26 +2,23 @@ import { expect, test } from 'bun:test'
 
 import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, ResponseId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
 import type { ThreadEventData } from '@harness/contracts/thread-event'
-import {
-  makeThreadAuthority,
-  readStoredThread,
-  ThreadCatalog,
-  threadCatalogLayer,
-} from '@harness/thread-runtime/thread-runtime'
+import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Effect, Scheduler } from 'effect'
 import { TestClock } from 'effect/testing'
 
+import {
+  cancellationFor,
+  noCancellation,
+  questionAsked,
+  workerRun,
+} from './delegated-tasks.fixture.ts'
 import { makeDelegatedTasks } from './delegated-tasks.ts'
-import { pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import { createThread, pollUntil, run, startedInput, threadProject } from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
-import { makeThreadCancellation } from './thread-cancellation.ts'
 
 const runId = RunId.make('parked-run')
-const workerRun = RunId.make('worker-run')
-const responseId = ResponseId.make('worker-response')
-const question = ToolCallId.make('question')
 
 const callsOf = (coordinator: string) =>
   Array.from({ length: 124 }, (_, index) => ({
@@ -32,45 +29,13 @@ const callsOf = (coordinator: string) =>
 
 type Call = ReturnType<typeof callsOf>[number]
 
-const accepted = (inputId: InputId, run: RunId, text: string): ReadonlyArray<ThreadEventData> => [
-  { _tag: 'InputQueued', attachments: [], mentions: [], inputId, text, delivery: 'Interrupt' },
-  { _tag: 'InputAccepted', runId: run, inputId },
-]
-
 const started = ({ toolCallId, task }: Call) =>
-  accepted(InputId.make(`task:${toolCallId}`), workerRun, task)
+  startedInput(InputId.make(`task:${toolCallId}`), workerRun, task)
 
-const asked = (call: Call): ReadonlyArray<ThreadEventData> => [
-  ...started(call),
-  {
-    _tag: 'ItemCompleted',
-    runId: workerRun,
-    responseId,
-    item: {
-      _tag: 'ToolCall',
-      name: 'ask',
-      toolCallId: question,
-      arguments: { questions: [{ question: 'Which file?' }] },
-    },
-  },
-  {
-    _tag: 'ResponseEnded',
-    runId: workerRun,
-    responseId,
-    model: 'stub',
-    usage: { input: 30, output: 18, cacheRead: 0, cacheWrite: 0 },
-    promptCharacters: 411,
-  },
-  {
-    _tag: 'QuestionAsked',
-    runId: workerRun,
-    toolCallId: question,
-    questions: [{ question: 'Which file?', field: 'ShortText', options: [] }],
-  },
-]
+const asked = (call: Call): ReadonlyArray<ThreadEventData> => [...started(call), ...questionAsked]
 
 const delegated = (calls: ReadonlyArray<Call>): ReadonlyArray<ThreadEventData> => [
-  ...accepted(InputId.make('start'), runId, 'Split the work.'),
+  ...startedInput(InputId.make('start'), runId, 'Split the work.'),
   ...calls.map((call) => ({ _tag: 'TaskDelegated' as const, runId, ...call })),
 ]
 
@@ -123,18 +88,9 @@ const saveThreads = (
   )
 
 const execution = {
-  attemptOf: () => undefined,
-  checkouts: {
-    place: () => Effect.die('unexpected isolated worker'),
-    begin: () => Effect.die('unexpected isolated worker'),
-    settle: () => Effect.void,
-    recover: Effect.void,
-  },
+  ...noCancellation,
   submit: ({ inputId }: { readonly inputId: InputId }) => Effect.succeed(inputId),
   resume: () => Effect.void,
-  cancel: () => Effect.succeedNone,
-  cancelInput: () => Effect.succeedNone,
-  withdrawInput: () => Effect.void,
   isRunning: () => false,
 }
 
@@ -142,10 +98,7 @@ test('stops every worker of two full coordinators before their cancels return', 
   run(
     Effect.gen(function* () {
       const { database, cwd, id } = yield* threadProject
-
-      const other = yield* Effect.flatMap(ThreadCatalog, ({ create }) =>
-        create({ cwd, systemPrompt: '', model: 'stub', thinking: 'low', speed: 'standard' }),
-      ).pipe(Effect.provide(threadCatalogLayer(database)))
+      const other = yield* createThread(database, cwd)
 
       const coordinators = [
         { thread: id, calls: callsOf('first') },
@@ -161,17 +114,7 @@ test('stops every worker of two full coordinators before their cancels return', 
         )
       }
 
-      const authority = yield* makeThreadAuthority
-
-      const cancellation = makeThreadCancellation({
-        database,
-        read: (thread) => readStoredThread(database, thread),
-        authority,
-        owner: () => undefined,
-        pausedInbox: () => undefined,
-        isRunning: () => false,
-        ownershipChanged: () => undefined,
-      })
+      const cancellation = yield* cancellationFor(database, () => undefined)
 
       yield* Effect.gen(function* () {
         const tasks = yield* makeDelegatedTasks(database, threadCatalogLayer(database), {

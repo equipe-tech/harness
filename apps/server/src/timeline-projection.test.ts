@@ -95,6 +95,11 @@ const events: ReadonlyArray<ThreadEvent> = [
   ...answer(thirdRun),
 ].map((event, index) => ({ ...event, sequence: index + 1, recordedAt: (index + 1) * 100 }))
 
+const recorded = (saved: ReadonlyArray<ThreadEventData>) =>
+  Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
+    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
+  )
+
 test('each appended event projects the same timeline as a full read', () => {
   const project = makeTimelineProjection()
 
@@ -122,9 +127,7 @@ test('an unread notice stays in the timeline after the runs around it are sealed
     { _tag: 'ThreadNoticeRead', runId: thirdRun, ...fields, sentAt: null },
   ]
 
-  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
-    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
-  )
+  const history = recorded(saved)
 
   const project = makeTimelineProjection()
 
@@ -160,9 +163,7 @@ test('waiting input and notices stay in the order in which they arrived', () => 
     notice('release'),
   ]
 
-  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
-    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
-  )
+  const history = recorded(saved)
 
   expect(makeTimelineProjection()(history).timeline.slice(-3)).toMatchObject([
     { _tag: 'ThreadNotice', notice: 'hold', queued: true },
@@ -202,9 +203,7 @@ test('a request names what its recipient waits for only while that wait lasts', 
     progress,
   ]
 
-  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
-    saved.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
-  )
+  const history = recorded(saved)
 
   const project = makeTimelineProjection()
 
@@ -275,9 +274,7 @@ test('late progress and closure patch only the original request across compactio
     { ...progress, status: 'waiting' },
   ]
 
-  const history = Schema.decodeUnknownSync(Schema.Array(ThreadEvent))(
-    events.map((event, index) => ({ ...event, sequence: index + 1, recordedAt: null })),
-  )
+  const history = recorded(events)
 
   const project = makeTimelineProjection()
   const base = project(history.slice(0, 10)).timeline

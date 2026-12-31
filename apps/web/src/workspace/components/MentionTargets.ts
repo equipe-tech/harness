@@ -1,5 +1,5 @@
 import { ThreadGroup } from '@harness/contracts/coordination'
-import { ThreadId } from '@harness/contracts/ids'
+import type { ThreadId } from '@harness/contracts/ids'
 import { Schema } from 'effect'
 import { Html } from 'effect/ui/html'
 
@@ -8,32 +8,15 @@ import { threadStatus, threadStatusLabel } from '#components/ThreadStatus'
 
 import { groupMark } from './GroupMark.ts'
 import { mentionChip, mentionChipClass } from './MentionChip.ts'
-import { linkTarget, threadAnchor, ThreadTargets } from './ThreadLink.ts'
+import { threadAnchor, ThreadTarget, ThreadTargets } from './ThreadLink.ts'
 import type { PickThread } from './ThreadLink.ts'
-
-const reads = { targets: { provider: ThreadTargets, optional: true } } as const
-
-const ThreadMention = Html.component({
-  name: 'ThreadMention',
-  props: Schema.Struct({ id: ThreadId }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  reads,
-}).make({
-  init: () => ({}),
-  update: {},
-  parts: ({ props, reads: { targets } }) => ({
-    from: targets?.from,
-    target: linkTarget(targets, props.id),
-  }),
-})
 
 const GroupMention = Html.component({
   name: 'GroupMention',
   props: Schema.Struct({ id: ThreadGroup.fields.id }),
   model: Schema.Struct({}),
   message: Schema.Never,
-  reads,
+  reads: { targets: { provider: ThreadTargets, optional: true } },
 }).make({
   init: () => ({}),
   update: {},
@@ -47,7 +30,7 @@ export const threadMention = <M>(
   pick: PickThread<M> | undefined,
   label: string,
 ) =>
-  ThreadMention(h, {
+  ThreadTarget(h, {
     key,
     props: { id },
     view: ({ from, target }) => {

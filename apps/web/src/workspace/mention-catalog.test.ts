@@ -188,15 +188,11 @@ test('answers the same query again for another thread without its own row', () =
 })
 
 test('keeps the results while other projects change and refreshes them with the project', () => {
-  const listed = [thread('a', 'Release'), thread('b', 'Other', { project: '/other' })]
+  const release = thread('a', 'Release')
+  const other = thread('b', 'Other', { project: '/other' })
+  const listed = [release, other]
   const scope = { project, from: null }
   const first = foundMentions({ ...scope, threads: listed }, 'release')
-  const [release, other] = listed
-
-  if (release === undefined || other === undefined) {
-    throw new Error('Expected two threads')
-  }
-
   const unrelated = [release, { ...other, status: 'Running' as const }]
   const renamed = [{ ...release, title: 'Invoices' }, other]
 

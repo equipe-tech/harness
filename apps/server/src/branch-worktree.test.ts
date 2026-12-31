@@ -8,22 +8,19 @@ import { Checkout } from '@harness/contracts/workspace-rpc'
 import { ThreadCatalog } from '@harness/thread-runtime/thread-runtime'
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option, Schema, Stream } from 'effect'
 
-import {
-  assistantText,
-  responseEnded,
-  scriptedProvider,
-} from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { scriptedProvider } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { branchExists, git, localBranches } from './git-checkout.ts'
 import { MentionSources, mentionSourcesLayer } from './mention-sources.ts'
 import { projectBases } from './remote-base.ts'
-import { archivedAndCleaned, run } from './scenario.test-utils.ts'
+import { archivedAndCleaned, reply, run } from './scenario.test-utils.ts'
 import { breakFileMonitor, commit, placement } from './worktree-placement.fixture.ts'
 import { WorktreeReclaim } from './worktree-reclaim.ts'
 
-const reply = () => Stream.make(assistantText('Done.'), responseEnded())
-
 const scenario = Effect.gen(function* () {
-  const placed = yield* placement({ provider: scriptedProvider([reply, reply, reply]) })
+  const placed = yield* placement({
+    provider: scriptedProvider([reply('Done.'), reply('Done.'), reply('Done.')]),
+  })
+
   const { project, creation, execution, threads, request, fs } = placed
   const origin = join(dirname(project), 'origin.git')
 
@@ -63,12 +60,15 @@ const scenario = Effect.gen(function* () {
     return head
   })
 
+  const place = (inputId: string, checkout: Checkout) =>
+    creation.create({ ...request, inputId: InputId.make(inputId), checkout })
+
   const start = (branch: string, inputId = branch, repository?: GitHubRemote) =>
     Effect.gen(function* () {
-      const id = yield* creation.create({
-        ...request,
-        inputId: InputId.make(inputId),
-        checkout: { _tag: 'BranchWorktree', branch, ...(repository && { repository }) },
+      const id = yield* place(inputId, {
+        _tag: 'BranchWorktree',
+        branch,
+        ...(repository && { repository }),
       })
 
       yield* Stream.runDrain(execution.follow({ id, after: 0, resume: false }))
@@ -121,6 +121,7 @@ const scenario = Effect.gen(function* () {
     origin,
     commitFile,
     publishOnly,
+    place,
     start,
     refused,
     worktrees,
@@ -159,7 +160,7 @@ const gatedFetch = Effect.fnUntraced(function* (project: string) {
 test('fetches without holding the worktree lock and rechecks the branch under it', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, publishOnly, start, creation, request } = yield* scenario
+      const { project, publishOnly, place, start } = yield* scenario
 
       yield* git(project, ['push', '--quiet', 'origin', 'main'])
 
@@ -170,11 +171,7 @@ test('fetches without holding the worktree lock and rechecks the branch under it
 
       yield* fetch.entered
 
-      yield* creation.create({
-        ...request,
-        inputId: InputId.make('meanwhile'),
-        checkout: { _tag: 'NewWorktree', base: 'main' },
-      })
+      yield* place('meanwhile', { _tag: 'NewWorktree', base: 'main' })
 
       yield* git(project, ['branch', 'fix/remote', 'main'])
 
@@ -194,7 +191,7 @@ test('fetches without holding the worktree lock and rechecks the branch under it
 test('starts a new worktree from the fetched remote base and leaves the local base alone', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, commitFile, creation, request, threads, sources } = yield* scenario
+      const { project, commitFile, place, threads, sources } = yield* scenario
       const local = yield* git(project, ['rev-parse', 'main'])
       const ahead = yield* commitFile('main', 'ahead.txt', 'from origin')
 
@@ -208,21 +205,10 @@ test('starts a new worktree from the fetched remote base and leaves the local ba
 
       const checkout = { _tag: 'NewWorktree', base: 'main', fromRemote: true } as const
 
-      const id = yield* creation.create({
-        ...request,
-        inputId: InputId.make('from-remote'),
-        checkout,
-      })
-
+      const id = yield* place('from-remote', checkout)
       const { cwd } = Option.getOrThrow(yield* threads.find(id))
 
-      const missing = yield* creation
-        .create({
-          ...request,
-          inputId: InputId.make('unpublished'),
-          checkout: { ...checkout, base: 'unpublished' },
-        })
-        .pipe(Effect.flip)
+      const missing = yield* Effect.flip(place('unpublished', { ...checkout, base: 'unpublished' }))
 
       const { searchFiles } = yield* sources
 
@@ -240,10 +226,8 @@ test('starts a new worktree from the fetched remote base and leaves the local ba
 test('refuses a base that is deleted while its remote branch is fetched', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, creation, request } = yield* scenario
-      const fs = yield* FileSystem.FileSystem
+      const { project, origin, place, fs } = yield* scenario
       const transport = join(dirname(project), 'delete-base')
-      const origin = yield* git(project, ['remote', 'get-url', 'origin'])
 
       yield* git(project, ['branch', 'release'])
 
@@ -259,13 +243,9 @@ test('refuses a base that is deleted while its remote branch is fetched', async 
 
       yield* git(project, ['remote', 'set-url', 'origin', `ext::${transport}`])
 
-      const refused = yield* creation
-        .create({
-          ...request,
-          inputId: InputId.make('deleted-base'),
-          checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
-        })
-        .pipe(Effect.flip)
+      const refused = yield* Effect.flip(
+        place('deleted-base', { _tag: 'NewWorktree', base: 'release', fromRemote: true }),
+      )
 
       expect(refused).toMatchObject({ reason: 'InvalidSettings' })
       expect(yield* localBranches(project)).toEqual(['main'])
@@ -276,7 +256,7 @@ test('refuses a base that is deleted while its remote branch is fetched', async 
 test('fetches the upstream of a local branch that is named like a tracking ref', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, commitFile, creation, request, threads } = yield* scenario
+      const { project, commitFile, place, threads } = yield* scenario
       const base = 'refs/remotes/origin/main'
 
       yield* git(project, ['branch', 'release'])
@@ -291,12 +271,7 @@ test('fetches the upstream of a local branch that is named like a tracking ref',
 
       yield* git(project, ['config', `branch.${base}.merge`, 'refs/heads/release'])
 
-      const id = yield* creation.create({
-        ...request,
-        inputId: InputId.make('tracking-name'),
-        checkout: { _tag: 'NewWorktree', base, fromRemote: true },
-      })
-
+      const id = yield* place('tracking-name', { _tag: 'NewWorktree', base, fromRemote: true })
       const { cwd } = Option.getOrThrow(yield* threads.find(id))
 
       expect(yield* git(cwd, ['rev-parse', 'HEAD'])).toBe(release)
@@ -307,7 +282,7 @@ test('fetches the upstream of a local branch that is named like a tracking ref',
 test('starts from the upstream of the base, and offers no source when the remote is ambiguous', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, commitFile, creation, request, threads } = yield* scenario
+      const { project, commitFile, place, threads } = yield* scenario
       const fork = join(dirname(project), 'fork.git')
 
       yield* git(project, ['init', '--quiet', '--bare', fork])
@@ -326,10 +301,10 @@ test('starts from the upstream of the base, and offers no source when the remote
 
       yield* git(project, ['branch', '--quiet', '--set-upstream-to=fork/stable', 'release'])
 
-      const id = yield* creation.create({
-        ...request,
-        inputId: InputId.make('from-upstream'),
-        checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
+      const id = yield* place('from-upstream', {
+        _tag: 'NewWorktree',
+        base: 'release',
+        fromRemote: true,
       })
 
       const { cwd } = Option.getOrThrow(yield* threads.find(id))
@@ -349,7 +324,7 @@ test('starts from the upstream of the base, and offers no source when the remote
 test('fetches a remote base without moving a local branch, and never falls back to the cached base', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, commitFile, creation, request, worktrees } = yield* scenario
+      const { project, commitFile, place, worktrees } = yield* scenario
 
       yield* git(project, ['branch', 'release'])
 
@@ -365,11 +340,7 @@ test('fetches a remote base without moving a local branch, and never falls back 
       yield* git(project, ['config', '--add', 'remote.origin.fetch', '+refs/heads/*:refs/heads/*'])
 
       const start = (inputId: string) =>
-        creation.create({
-          ...request,
-          inputId: InputId.make(inputId),
-          checkout: { _tag: 'NewWorktree', base: 'release', fromRemote: true },
-        })
+        place(inputId, { _tag: 'NewWorktree', base: 'release', fromRemote: true })
 
       yield* start('mirrored')
 
@@ -429,7 +400,7 @@ test('checks out a local branch without owning it, and archive keeps it for unar
 
       yield* git(project, ['push', '--quiet', 'origin', 'feature/login'])
 
-      const ahead = yield* commitFile('feature/login', 'ahead.txt', 'ahead')
+      yield* commitFile('feature/login', 'ahead.txt', 'ahead')
 
       yield* git(project, ['push', '--quiet', 'origin', 'feature/login'])
 
@@ -438,7 +409,6 @@ test('checks out a local branch without owning it, and archive keeps it for unar
       const thread = yield* start('feature/login')
       const path = join(root, 'feature-login')
 
-      expect(ahead).not.toBe(local)
       expect(thread).toMatchObject({ cwd: path, project })
       expect(yield* git(path, ['symbolic-ref', 'HEAD'])).toBe('refs/heads/feature/login')
       expect(yield* git(path, ['rev-parse', 'HEAD'])).toBe(local)
@@ -468,8 +438,6 @@ test('fetches a branch that only the remote has and tracks it', async () => {
       yield* git(project, ['push', '--quiet', 'origin', 'main'])
 
       const head = yield* publishOnly('fix/remote', 'remote.txt', 'from origin')
-
-      expect(yield* branchExists(project, 'fix/remote')).toBe(false)
 
       const { cwd } = yield* start('fix/remote')
 
@@ -782,7 +750,7 @@ test('accepts only branch names that are safe to pass to Git', () => {
 test('refuses to switch the project branch over an edit that a stale file monitor does not report', async () => {
   await run(
     Effect.gen(function* () {
-      const { project, commitFile, creation, request, fs } = yield* scenario
+      const { project, commitFile, place, fs } = yield* scenario
       const notes = join(project, 'notes.txt')
 
       yield* commitFile('main', 'notes.txt', 'saved')
@@ -796,11 +764,7 @@ test('refuses to switch the project branch over an edit that a stale file monito
       expect(yield* git(project, ['status', '--porcelain'])).toBe('')
 
       const refused = yield* Effect.exit(
-        creation.create({
-          ...request,
-          inputId: InputId.make('stale-monitor'),
-          checkout: { _tag: 'Branch', branch: 'release' },
-        }),
+        place('stale-monitor', { _tag: 'Branch', branch: 'release' }),
       )
 
       expect(yield* fs.readFileString(notes)).toBe('only copy of this edit')

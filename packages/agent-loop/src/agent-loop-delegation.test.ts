@@ -9,9 +9,11 @@ import {
   assistantText,
   delegatePair,
   responseEnded,
+  runTask,
   runWithDelegation,
   scriptedProvider,
   stop,
+  submitAndRead,
   testTool,
   thread,
   toolCall,
@@ -59,11 +61,7 @@ test('parks the run for delegated tasks and continues it with each worker result
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
 
-      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const parked = yield* store.read(thread)
+      const parked = yield* submitAndRead('Measure the project.')
       const [files, tests] = projectOpenTasks(parked).map(({ task }) => task)
 
       expect(provider.requests).toHaveLength(1)
@@ -102,9 +100,7 @@ test('parks the run for delegated tasks and continues it with each worker result
         throw new Error('Expected two delegated tasks.')
       }
 
-      yield* loop.submit(files.worker, files.task, 'Interrupt', taskInputId(files.toolCallId))
-
-      yield* loop.run(files.worker)
+      yield* runTask(files.worker, files.toolCallId, files.task)
 
       yield* loop.run(thread)
 
@@ -130,9 +126,7 @@ test('parks the run for delegated tasks and continues it with each worker result
       expect(provider.requests).toHaveLength(3)
       expect(yield* store.read(thread)).toEqual(waiting)
 
-      yield* loop.submit(tests.worker, tests.task, 'Interrupt', taskInputId(tests.toolCallId))
-
-      yield* loop.run(tests.worker)
+      yield* runTask(tests.worker, tests.toolCallId, tests.task)
 
       yield* loop.run(thread)
 
@@ -199,11 +193,7 @@ test('resumes on the answer at once while the task of the same response is still
       const loop = yield* AgentLoop
       const store = yield* ThreadStore
 
-      yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const parked = yield* store.read(thread)
+      const parked = yield* submitAndRead('Measure the project.')
       const [files] = projectPendingCalls(parked)
 
       expect(projectThreadStatus(parked, 0, false)).toMatchObject({
@@ -239,14 +229,7 @@ test('resumes on the answer at once while the task of the same response is still
         throw new Error('Expected a delegated task.')
       }
 
-      yield* loop.submit(
-        files.worker,
-        'Count the files.',
-        'Interrupt',
-        taskInputId(files.toolCallId),
-      )
-
-      yield* loop.run(files.worker)
+      yield* runTask(files.worker, files.toolCallId, 'Count the files.')
 
       yield* loop.run(thread)
 
@@ -365,11 +348,7 @@ test('cancels the run that accepted a task input and no later run of the worker'
 
       yield* loop.run(thread)
 
-      yield* loop.submit(thread, 'Count them again.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const later = yield* store.read(thread)
+      const later = yield* submitAndRead('Count them again.')
 
       yield* loop.cancelInput(thread, finished)
 
@@ -482,18 +461,9 @@ const delegated = (events: ReadonlyArray<ThreadEvent>) => {
 }
 
 const startWorker = Effect.gen(function* () {
-  const loop = yield* AgentLoop
-  const store = yield* ThreadStore
+  const { worker, task, toolCallId } = delegated(yield* submitAndRead('Measure the project.'))
 
-  yield* loop.submit(thread, 'Measure the project.', 'Interrupt')
-
-  yield* loop.run(thread)
-
-  const { worker, task, toolCallId } = delegated(yield* store.read(thread))
-
-  yield* loop.submit(worker, task, 'Interrupt', taskInputId(toolCallId))
-
-  yield* loop.run(worker)
+  yield* runTask(worker, toolCallId, task)
 
   return worker
 })
@@ -661,9 +631,7 @@ test('answers a worker before its sibling returns and keeps both results on the 
 
       expect(provider.requests).toHaveLength(5)
 
-      yield* loop.submit(sibling.worker, sibling.task, 'Interrupt', taskInputId(sibling.toolCallId))
-
-      yield* loop.run(sibling.worker)
+      yield* runTask(sibling.worker, sibling.toolCallId, sibling.task)
 
       yield* loop.run(thread)
 
@@ -805,9 +773,7 @@ test('parks after a text response and resumes the same run only when the sibling
 
       const sibling = delegated(pending)
 
-      yield* loop.submit(sibling.worker, sibling.task, 'Interrupt', taskInputId(sibling.toolCallId))
-
-      yield* loop.run(sibling.worker)
+      yield* runTask(sibling.worker, sibling.toolCallId, sibling.task)
 
       yield* loop.run(thread)
 
@@ -911,14 +877,7 @@ test('delegates a new task to a finished worker and refuses a second message or 
         { _tag: 'TaskDelegated', toolCallId: 'again', worker, task: 'Count the tests too.' },
       ])
 
-      yield* loop.submit(
-        worker,
-        'Count the tests too.',
-        'Interrupt',
-        taskInputId(ToolCallId.make('again')),
-      )
-
-      yield* loop.run(worker)
+      yield* runTask(worker, 'again', 'Count the tests too.')
 
       yield* loop.run(thread)
 
@@ -994,14 +953,7 @@ test('records the chosen worker settings and refuses a selection that no model a
   await withDelegation(
     provider,
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Review the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* submitAndRead('Review the project.')
 
       expect(
         events.flatMap((event) =>
@@ -1054,14 +1006,7 @@ test('lets a worker inherit the retired model of its coordinator but not name it
   await withDelegation(
     provider,
     Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Review the project.', 'Interrupt')
-
-      yield* loop.run(thread)
-
-      const events = yield* store.read(thread)
+      const events = yield* submitAndRead('Review the project.')
 
       expect(events).toContainEqual(
         expect.objectContaining({

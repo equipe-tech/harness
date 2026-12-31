@@ -12,28 +12,20 @@ import {
   exec,
   hold,
   loopScenario,
+  overflow,
   responseEnded,
   runWithLoop,
   scriptedProvider,
   stop,
+  stubModel,
+  submitAndRead,
   thread,
 } from './agent-loop.fixture.ts'
 import { AgentLoop } from './agent-loop.ts'
 import { DirectoryInstructions } from './directory-instructions.ts'
-import { ProviderError } from './model-provider.ts'
-import type { ModelCapability } from './model-provider.ts'
-import { ThreadStore } from './thread-store.ts'
 import { defineTool, ToolFailure, ToolWorkingDirectory } from './tool-registry.ts'
 
-const wideModel: ModelCapability = {
-  id: 'stub',
-  name: 'Fixture',
-  provider: 'Codex',
-  thinkingLevels: ['low'],
-  speeds: ['standard', 'fast'],
-  imageInput: false,
-  contextWindow: 1_000_000,
-}
+const wideModel = { ...stubModel, contextWindow: 1_000_000 }
 
 const note = (path: string, text: string) =>
   [
@@ -128,19 +120,12 @@ const scenario = async () => {
   const loaded = await runWithLoop(
     provider.layer,
     [look],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Inspect the app', 'FollowUp')
-
-      yield* loop.run(thread)
-
-      return (yield* store.read(thread)).filter(
+    Effect.map(submitAndRead('Inspect the app'), (events) =>
+      events.filter(
         (event): event is Extract<ThreadEvent, { _tag: 'InstructionsLoaded' }> =>
           event._tag === 'InstructionsLoaded',
-      )
-    }),
+      ),
+    ),
     undefined,
     ToolWorkingDirectory.layer(root),
     undefined,
@@ -260,8 +245,7 @@ test('sends the instructions again when an overflow compaction cuts their delive
           exec('second', "await tools.look({ path: 'packages/compact/b.ts' })"),
           responseEnded('ToolUse'),
         ),
-      () =>
-        Stream.fail(new ProviderError({ reason: 'ContextOverflow', message: 'Fixture overflow.' })),
+      overflow,
       stop,
     ],
     [wideModel],
@@ -270,20 +254,13 @@ test('sends the instructions again when an overflow compaction cuts their delive
   const loaded = await runWithLoop(
     provider.layer,
     [look],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Inspect the compact package', 'FollowUp')
-
-      yield* loop.run(thread)
-
-      return (yield* store.read(thread)).flatMap((event) =>
+    Effect.map(submitAndRead('Inspect the compact package'), (events) =>
+      events.flatMap((event) =>
         event._tag === 'InstructionsLoaded' || event._tag === 'HistoryCompacted'
           ? [event._tag]
           : [],
-      )
-    }),
+      ),
+    ),
     undefined,
     ToolWorkingDirectory.layer(root),
     undefined,
@@ -314,18 +291,11 @@ test('sends instruction files beyond 64 KiB with the next request', async () => 
   const loaded = await runWithLoop(
     provider.layer,
     [look],
-    Effect.gen(function* () {
-      const loop = yield* AgentLoop
-      const store = yield* ThreadStore
-
-      yield* loop.submit(thread, 'Inspect the deep package', 'FollowUp')
-
-      yield* loop.run(thread)
-
-      return (yield* store.read(thread)).flatMap((event) =>
+    Effect.map(submitAndRead('Inspect the deep package'), (events) =>
+      events.flatMap((event) =>
         event._tag === 'InstructionsLoaded' ? [event.files.map(({ path }) => path)] : [],
-      )
-    }),
+      ),
+    ),
     undefined,
     ToolWorkingDirectory.layer(root),
     undefined,

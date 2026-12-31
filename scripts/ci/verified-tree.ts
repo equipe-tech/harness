@@ -4,18 +4,9 @@ import { statSync } from 'node:fs'
 import { lstat, mkdir, readFile, readlink, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 
+import { git } from './git.ts'
 import { installedPackages } from './installed-packages.ts'
 import { runReported, spawnMeasured, VerifyRun } from './test-run.ts'
-
-const git = (args: ReadonlyArray<string>, cwd = process.cwd()) => {
-  const result = Bun.spawnSync(['git', ...args], { cwd })
-
-  if (result.exitCode !== 0) {
-    throw new Error(`git ${args.join(' ')} failed: ${result.stderr.toString().trim()}`)
-  }
-
-  return result.stdout.toString()
-}
 
 const listFiles = (root: string) => {
   const visible = ['ls-files', '--cached', '--others', '--exclude-standard', '-z']

@@ -114,6 +114,17 @@ export const sharedMessages = (previous: Wire, next: Wire) => {
   return different === -1 ? previous.messages.length : different
 }
 
+export const loopbackEnvironment = (home: string, origin: string) => ({
+  HOME: home,
+  CLAUDE_CONFIG_DIR: home,
+  HTTP_PROXY: origin,
+  HTTPS_PROXY: origin,
+  http_proxy: origin,
+  https_proxy: origin,
+  NO_PROXY: '127.0.0.1',
+  no_proxy: '127.0.0.1',
+})
+
 export const loopbackClaude = Effect.fnUntraced(function* (reply: (index: number) => Response) {
   const fs = yield* FileSystem.FileSystem
   const home = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-claude-probe-' })
@@ -126,16 +137,7 @@ export const loopbackClaude = Effect.fnUntraced(function* (reply: (index: number
     args: [`ANTHROPIC_BASE_URL=${origin}`, '_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1', 'claude'],
     cwd: home,
     accountsDirectory: join(home, 'accounts'),
-    env: {
-      HOME: home,
-      CLAUDE_CONFIG_DIR: home,
-      HTTP_PROXY: origin,
-      HTTPS_PROXY: origin,
-      http_proxy: origin,
-      https_proxy: origin,
-      NO_PROXY: '127.0.0.1',
-      no_proxy: '127.0.0.1',
-    },
+    env: loopbackEnvironment(home, origin),
   })
 
   return { requests, layer: layers() }

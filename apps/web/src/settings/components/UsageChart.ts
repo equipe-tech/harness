@@ -1,11 +1,12 @@
 import type { ProviderName } from '@harness/contracts/provider-account'
+import { Number as Num } from 'effect'
 import type { Html } from 'effect/ui/html'
 
 import { providerIcon } from '#components/Icon'
 
 import { slotLabel } from '../usage-period.ts'
 import type { UsagePeriod } from '../usage-period.ts'
-import { amountTicks, columnTotal, plotHeights } from '../usage-plot.ts'
+import { amountTicks, plotHeights } from '../usage-plot.ts'
 import type { UsageScale } from '../usage-plot.ts'
 import { usageAmount, usagePercent } from '../usage-totals.ts'
 import type { UsageMetric } from '../usage-totals.ts'
@@ -22,7 +23,7 @@ type ChartData = {
   readonly hovered: number | null
 }
 
-const providerInk = (provider: ProviderName) => `usage-ink-${provider.toLowerCase()}`
+export const providerInk = (provider: ProviderName) => `usage-ink-${provider.toLowerCase()}`
 
 const wholePercent = (value: number) => `${Math.round(value * 100)}%`
 
@@ -37,7 +38,7 @@ const tooltip = <M>(
     return undefined
   }
 
-  const whole = columnTotal(column)
+  const whole = Num.sumAll(column)
 
   return h.div
     .key('tooltip')
@@ -130,7 +131,7 @@ export const usageChart = <M>(
   { hovered, left }: { readonly hovered: (slot: number) => M; readonly left: M },
 ) => {
   const { providers, columns, metric, scale, highlighted } = data
-  const peak = Math.max(0, ...columns.map(columnTotal))
+  const peak = Math.max(0, ...columns.map(Num.sumAll))
   const ticks = scale === 'Share' ? shareTicks : amountTicks(peak, metric === 'Tokens' ? 1 : 0.01)
   const label = scale === 'Share' ? usagePercent : (value: number) => usageAmount(value, metric)
 

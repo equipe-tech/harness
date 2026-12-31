@@ -29,6 +29,7 @@ import { backgroundImageRow } from './BackgroundImageRow.ts'
 import { rangeRow } from './RangeRow.ts'
 import { rowText } from './RowText.ts'
 import { segments } from './Segments.ts'
+import { settingsSection } from './SettingsSection.ts'
 import { settingsSelectRow } from './SettingsSelect.ts'
 import { MeasureSheetRatio } from './SheetRatio.ts'
 import { switchRow } from './SwitchRow.ts'
@@ -51,6 +52,8 @@ type Framing = typeof Framing.Type
 const levelKeys = Struct.keys(backgroundLevels)
 
 const ditherKeys = Struct.keys(ditherLevels)
+
+const levels = { ...ditherLevels, ...backgroundLevels }
 
 const framingKeys = Struct.keys(backgroundFraming)
 
@@ -184,10 +187,11 @@ const cropDialog = (h: H, image: Blob | null, crop: Framing | null, ratio: numbe
       ),
   })
 
+const changed = (preferences: Preferences, change: Partial<Preferences>) =>
+  AppearancePageEvents.RequestedPreferences({ preferences: { ...preferences, ...change } })
+
 const withBackground = (preferences: Preferences, change: Partial<Background>) =>
-  AppearancePageEvents.RequestedPreferences({
-    preferences: { ...preferences, background: { ...preferences.background, ...change } },
-  })
+  changed(preferences, { background: { ...preferences.background, ...change } })
 
 const framingOf = ({ zoom, focusX, focusY }: Background): Framing => ({ zoom, focusX, focusY })
 
@@ -209,20 +213,10 @@ export const AppearancePageNoDeps = Html.component({
     sheetRatio: 16 / 9,
   }),
   update: {
-    PickedMotion: ($, { reduceMotion }) =>
-      $.emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, reduceMotion },
-        }),
-      ),
+    PickedMotion: ($, { reduceMotion }) => $.emit(changed($.props.preferences, { reduceMotion })),
     ChangedAppearance: ($, { preferences }) =>
       $.emit(AppearancePageEvents.RequestedPreferences({ preferences })),
-    ToggledDithering: ($, { dithering }) =>
-      $.emit(
-        AppearancePageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, dithering },
-        }),
-      ),
+    ToggledDithering: ($, { dithering }) => $.emit(changed($.props.preferences, { dithering })),
     ChoseImage: ($, { files: [file] }) =>
       file === undefined || $.model.operation === 'Removing'
         ? $.model
@@ -290,100 +284,76 @@ export const AppearancePageNoDeps = Html.component({
               AppearancePageMessage.ChangedAppearance({ preferences }),
           },
         }),
-        h.section
-          .class('settings-section')
-          .attr('aria-labelledby', 'settings-background')
-          .children(
-            h.h2
-              .class('settings-section-title')
-              .attr('id', 'settings-background')
-              .children('Background'),
-            h.div.class('settings-rows').children(
-              backgroundImageRow(h, {
-                image,
-                operation: model.operation,
-                chosen: (files) => AppearancePageMessage.ChoseImage({ files }),
-                removed: AppearancePageMessage.ClickedRemoveImage(),
-              }),
-              model.failure !== null &&
-                h.p
-                  .class('settings-row settings-row-error')
-                  .attr('role', 'alert')
-                  .children(failureText[model.failure]),
-              image !== null &&
-                h.div.class('settings-row').children(
-                  h.span.class('settings-row-title').children('Framing'),
-                  h.button
-                    .class(buttonClass({ variant: 'secondary', size: 'xs' }))
-                    .attr('type', 'button')
-                    .disabled(model.operation !== 'Idle')
-                    .on('click', AppearancePageMessage.OpenedCrop())
-                    .children(icon(h, 'crop'), 'Crop background'),
-                ),
-              settingsSelectRow(h, 'Background effect', EffectSelect, {
-                key: 'background-effect',
-                open: model.effectMenu,
-                value: background.effect,
-                items: effects,
-                picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
-                changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
-              }),
-              image !== null && previewRow(h, background, image),
-              ...(background.effect === 'Dither'
-                ? ditherKeys.map((level) =>
-                    rangeRow(
-                      h,
-                      `background-${level}`,
-                      ditherLevels[level],
-                      background[level],
-                      (value) => AppearancePageMessage.MovedLevel({ level, value }),
-                    ),
-                  )
-                : []),
-              ...levelKeys.map((level) =>
-                rangeRow(
-                  h,
-                  `background-${level}`,
-                  backgroundLevels[level],
-                  background[level],
-                  (value) => AppearancePageMessage.MovedLevel({ level, value }),
-                ),
-              ),
-              h.div.class('settings-row settings-row-end').children(
-                h.button
-                  .class(buttonClass({ variant: 'ghost', size: 'sm' }))
-                  .attr('type', 'button')
-                  .on('click', AppearancePageMessage.ClickedReset())
-                  .children('Reset to defaults'),
-              ),
-            ),
-          ),
-        h.section
-          .class('settings-section')
-          .attr('aria-labelledby', 'settings-motion')
-          .children(
-            h.h2
-              .class('settings-section-title')
-              .attr('id', 'settings-motion')
-              .children('Motion and effects'),
-            h.div.class('settings-rows').children(
+        settingsSection(
+          h,
+          { id: 'settings-background', title: 'Background' },
+          h.div.class('settings-rows').children(
+            backgroundImageRow(h, {
+              image,
+              operation: model.operation,
+              chosen: (files) => AppearancePageMessage.ChoseImage({ files }),
+              removed: AppearancePageMessage.ClickedRemoveImage(),
+            }),
+            model.failure !== null &&
+              h.p
+                .class('settings-row settings-row-error')
+                .attr('role', 'alert')
+                .children(failureText[model.failure]),
+            image !== null &&
               h.div.class('settings-row').children(
-                rowText(h, {
-                  id: 'reduce-motion',
-                  title: 'Reduce motion',
-                  detail: 'System follows your accessibility settings',
-                }),
-                motionChoices(h, preferences.reduceMotion),
+                h.span.class('settings-row-title').children('Framing'),
+                h.button
+                  .class(buttonClass({ variant: 'secondary', size: 'xs' }))
+                  .attr('type', 'button')
+                  .disabled(model.operation !== 'Idle')
+                  .on('click', AppearancePageMessage.OpenedCrop())
+                  .children(icon(h, 'crop'), 'Crop background'),
               ),
-              switchRow(h, {
-                id: 'settings-dithering',
-                title: 'Dithering',
-                detail: 'Draws usage bars and loading images with a dot pattern.',
-                checked: preferences.dithering,
-                toggled: (dithering) => AppearancePageMessage.ToggledDithering({ dithering }),
-              }),
+            settingsSelectRow(h, 'Background effect', EffectSelect, {
+              key: 'background-effect',
+              open: model.effectMenu,
+              value: background.effect,
+              items: effects,
+              picked: (effect) => AppearancePageMessage.PickedEffect({ effect }),
+              changedOpen: (open) => AppearancePageMessage.ChangedEffectMenu({ open }),
+            }),
+            image !== null && previewRow(h, background, image),
+            ...(background.effect === 'Dither' ? [...ditherKeys, ...levelKeys] : levelKeys).map(
+              (level) =>
+                rangeRow(h, `background-${level}`, levels[level], background[level], (value) =>
+                  AppearancePageMessage.MovedLevel({ level, value }),
+                ),
+            ),
+            h.div.class('settings-row settings-row-end').children(
+              h.button
+                .class(buttonClass({ variant: 'ghost', size: 'sm' }))
+                .attr('type', 'button')
+                .on('click', AppearancePageMessage.ClickedReset())
+                .children('Reset to defaults'),
             ),
           ),
+        ),
+        settingsSection(
+          h,
+          { id: 'settings-motion', title: 'Motion and effects' },
+          h.div.class('settings-rows').children(
+            h.div.class('settings-row').children(
+              rowText(h, {
+                id: 'reduce-motion',
+                title: 'Reduce motion',
+                detail: 'System follows your accessibility settings',
+              }),
+              motionChoices(h, preferences.reduceMotion),
+            ),
+            switchRow(h, {
+              id: 'settings-dithering',
+              title: 'Dithering',
+              detail: 'Draws usage bars and loading images with a dot pattern.',
+              checked: preferences.dithering,
+              toggled: (dithering) => AppearancePageMessage.ToggledDithering({ dithering }),
+            }),
+          ),
+        ),
         cropDialog(h, image, model.crop, model.sheetRatio),
       )
   },

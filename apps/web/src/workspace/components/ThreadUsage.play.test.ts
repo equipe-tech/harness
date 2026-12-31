@@ -44,7 +44,7 @@ test('opens saved run usage from the title bar without context or quota meters',
 
     yield* play.expect(Locator.text('Context')).toBeAbsent()
 
-    yield* play.expect(Locator.text('Quota')).toBeAbsent()
+    yield* play.expect(Locator.text(/^Quota/u)).toBeAbsent()
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 
@@ -59,7 +59,11 @@ test('opens the quota period and reset when quota is the only reading', async ()
 
     yield* play.click(HtmlLocator.role('button', { name: 'Usage' }))
 
+    yield* play.expect(Locator.text('Quota · 7d')).toExist()
+
     yield* play.expect(Locator.text('61% used')).toExist()
+
+    yield* play.expect(Locator.text(/^Resets/u)).toExist()
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
 

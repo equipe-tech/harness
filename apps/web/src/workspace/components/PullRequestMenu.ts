@@ -106,7 +106,6 @@ export const menuChoices = <M>(
       label: 'Copy link',
       icon: 'copy',
       message: actions.copiedLink(url),
-      disabled: false,
     },
     {
       value: 'refresh',

@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 
 import { BunServices } from '@effect/platform-bun'
 import { activeRun } from '@harness/agent-loop/thread-projections'
-import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { InputId, RunId } from '@harness/contracts/ids'
 import type { ThreadId } from '@harness/contracts/ids'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
@@ -18,7 +17,14 @@ import {
   scriptedProvider,
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
-import { createThread, pollUntil, run, threadProject } from './scenario.test-utils.ts'
+import {
+  appendEvents,
+  createThread,
+  pollUntil,
+  run,
+  threadProject,
+  waitingSleeps,
+} from './scenario.test-utils.ts'
 import { savedEvents } from './thread-attempt.ts'
 import { ThreadExecution, threadExecutionLayer } from './thread-execution.ts'
 
@@ -75,15 +81,7 @@ const settling = () => {
   }
 }
 
-const retriesWaiting = (count: number) =>
-  TestClock.testClockWith((clock) =>
-    TestClock.withLive(
-      pollUntil(
-        Effect.sync(() => clock.stateUnsafe().sleeps.length),
-        (sleeps) => sleeps === count,
-      ),
-    ),
-  )
+const retriesWaiting = (count: number) => waitingSleeps((sleeps) => sleeps === count)
 
 const advancedUntilDone = <A, E>(fiber: Fiber.Fiber<A, E>) =>
   Effect.raceFirst(
@@ -312,14 +310,12 @@ test('Continue delivers a message that a stopped run never read', async () => {
     Effect.gen(function* () {
       const { id, database, execution, ended } = yield* fixture(provider)
 
-      yield* ThreadStore.use((store) =>
-        store.appendBatch(id, [
-          queued('Fix the rounding.'),
-          { _tag: 'InputAccepted', inputId: InputId.make('Fix the rounding.'), runId },
-          queued('Skip paid invoices.'),
-          { _tag: 'RunCancelled', runId },
-        ]),
-      ).pipe(Effect.provide(ThreadStore.sqlite(database)))
+      yield* appendEvents(database, id, [
+        queued('Fix the rounding.'),
+        { _tag: 'InputAccepted', inputId: InputId.make('Fix the rounding.'), runId },
+        queued('Skip paid invoices.'),
+        { _tag: 'RunCancelled', runId },
+      ])
 
       yield* execution.submit({
         id,

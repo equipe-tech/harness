@@ -336,7 +336,6 @@ test('a writer killed before a shared commit leaves only the earlier commits', (
   const { crashed, earlier, reopened } = observed.beforeCommit
 
   expect(crashed).toEqual({
-    signal: 'SIGKILL',
     reports: [group, { after: 'LastInsert', journal: [{ journal_mode: 'wal' }] }],
   })
 
@@ -361,7 +360,6 @@ test('a writer killed after the commit but before its reply keeps every accepted
   const { crashed, wal, saved, receipts } = observed.beforeReply
 
   expect(crashed).toEqual({
-    signal: 'SIGKILL',
     reports: [group, [...receipts.slice(0, 2), 'Rejected', 'Superseded', ...receipts.slice(4)]],
   })
 
@@ -389,7 +387,7 @@ test.each([
   ({ upgrade }) => {
     const { crashed, earlier, reopened, tasks, settled, events: saved } = observed[upgrade]
 
-    expect(crashed).toEqual({ signal: 'SIGKILL', reports: ['BeforeUpgradeCommit'] })
+    expect(crashed).toEqual({ reports: ['BeforeUpgradeCommit'] })
     expect(reopened).toEqual(earlier)
     expect(tasks).toEqual({ before: [{ threadId: ThreadId.make('open'), sequence: 1 }], after: [] })
     expect(settled).toEqual(['thread_events_delivery_settled_case'])

@@ -60,13 +60,6 @@ const CloneJob = Schema.Struct({
 
 export type CloneJob = typeof CloneJob.Type
 
-const CloneStep = Schema.Struct({
-  phase: Schema.String,
-  percent: Schema.Int,
-  done: Schema.Int,
-  total: Schema.Int,
-})
-
 const CloneFailure = Schema.Struct({
   message: Schema.String,
   left: Schema.NullOr(Schema.Boolean),
@@ -87,7 +80,7 @@ export const CloneModel = Schema.Struct({
   stage: Schema.Literals(['Choosing', 'Cloning', 'Failed']),
   attempt: Schema.Natural,
   job: Schema.NullOr(CloneJob),
-  step: Schema.NullOr(CloneStep),
+  step: Schema.NullOr(CloneProgress.cases.Cloning),
   failure: Schema.NullOr(CloneFailure),
   signIn: Schema.NullOr(SignInPrompt),
 })

@@ -6,6 +6,32 @@ const openPage = serveBrowserFixture(import.meta.resolve('./ChipEditor.submit.fi
   stylesheets: ['tokens', 'styles'],
 })
 
+const fieldTools = `
+  const field = document.querySelector('[role=textbox]')
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
+  const chips = () => [...field.querySelectorAll('.mention-chip')].map((chip) => chip.textContent)
+  const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
+    inputType, data, bubbles: true, cancelable: true
+  }))
+  const paste = (text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }
+  const toEnd = () => {
+    getSelection().collapseToEnd()
+    document.dispatchEvent(new Event('selectionchange'))
+  }
+  const kept = (key, more) => field.dispatchEvent(new KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true, ...more
+  }))
+  const press = (label) =>
+    [...document.querySelectorAll('button')].find((button) => button.textContent === label).click()
+  field.focus()
+  getSelection().selectAllChildren(field)
+  document.dispatchEvent(new Event('selectionchange'))
+`
+
 test('reveals a restored draft without taking focus or scrolling its parent', async () => {
   const page = await openPage({
     width: 360,
@@ -92,22 +118,14 @@ test('undo reveals the earlier focus of a backward selection across multiple scr
 test('keeps the edited line visible across wrapping, blank lines and history', async () => {
   const page = await openPage({ width: 360, height: 740 })
 
-  const visibility = await page.evaluate(`(() => {
-    const field = document.querySelector('[role=textbox]')
+  const visibility = await page.evaluate(`(() => {${fieldTools}
     const selection = getSelection()
-    const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
-      inputType, data, bubbles: true, cancelable: true
-    }))
     const visible = rect => {
       const box = field.getBoundingClientRect()
       return rect.height > 0 && rect.top >= box.top + 10 && rect.bottom <= box.bottom - 10
     }
     const caretVisible = () => visible(selection.getRangeAt(0).getBoundingClientRect())
-    field.focus()
-    selection.selectAllChildren(field)
-    const clipboardData = new DataTransfer()
-    clipboardData.setData('text/plain', 'wrapped text '.repeat(100))
-    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }))
+    paste('wrapped text '.repeat(100))
     const pasted = caretVisible()
     edit('insertLineBreak')
     const blank = visible(field.lastChild.getBoundingClientRect())
@@ -136,11 +154,9 @@ test('keeps the edited line visible across wrapping, blank lines and history', a
 })
 
 test('pastes a reference as one undoable chip and copies it back as a reference', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
-  const result = await page.evaluate(`(() => {
-    const field = document.querySelector('[role=textbox]')
-    const chips = () => [...field.querySelectorAll('.mention-chip')].map((chip) => chip.textContent)
+  const result = await page.evaluate(`(() => {${fieldTools}
     const read = () => [field.textContent.replaceAll('\\u200b', ''), chips()]
     const clipboard = (type, text) => {
       const clipboardData = new DataTransfer()
@@ -148,19 +164,14 @@ test('pastes a reference as one undoable chip and copies it back as a reference'
       field.dispatchEvent(new ClipboardEvent(type, { clipboardData, bubbles: true, cancelable: true }))
       return clipboardData.getData('text/plain')
     }
-    field.focus()
-    getSelection().selectAllChildren(field)
-    getSelection().collapseToEnd()
-    document.dispatchEvent(new Event('selectionchange'))
+    toEnd()
     const before = read()
     clipboard('paste', '\\r\\n(🚀[[thread:plan]]) [[thread:gone]]')
     const pasted = read()
     getSelection().selectAllChildren(field)
     document.dispatchEvent(new Event('selectionchange'))
     const copied = clipboard('copy')
-    field.dispatchEvent(new InputEvent('beforeinput', {
-      inputType: 'historyUndo', bubbles: true, cancelable: true
-    }))
+    edit('historyUndo')
     const undone = read()
     return { pasted, copied, restored: JSON.stringify(undone) === JSON.stringify(before) }
   })()`)
@@ -172,30 +183,8 @@ test('pastes a reference as one undoable chip and copies it back as a reference'
   })
 })
 
-const fieldTools = `
-  const field = document.querySelector('[role=textbox]')
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
-  const chips = () => [...field.querySelectorAll('.mention-chip')].map((chip) => chip.textContent)
-  const edit = (inputType, data) => field.dispatchEvent(new InputEvent('beforeinput', {
-    inputType, data, bubbles: true, cancelable: true
-  }))
-  const paste = (text) => {
-    const clipboardData = new DataTransfer()
-    clipboardData.setData('text/plain', text)
-    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-  }
-  const kept = (key, more) => field.dispatchEvent(new KeyboardEvent('keydown', {
-    key, bubbles: true, cancelable: true, ...more
-  }))
-  const press = (label) =>
-    [...document.querySelectorAll('button')].find((button) => button.textContent === label).click()
-  field.focus()
-  getSelection().selectAllChildren(field)
-  document.dispatchEvent(new Event('selectionchange'))
-`
-
 test('never undoes a project change into the chips of the project before it', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
   const result = await page.evaluate(`(async () => {${fieldTools}
     paste('[[thread:plan]] and [[group:ship]]')
@@ -222,7 +211,7 @@ test('never undoes a project change into the chips of the project before it', as
 })
 
 test('never undoes into a project that was left and opened again without an edit', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
   const result = await page.evaluate(`(async () => {${fieldTools}
     press('Remove mention')
@@ -241,7 +230,7 @@ test('never undoes into a project that was left and opened again without an edit
 })
 
 test('shows the icon of the group on its chip', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
   const path = await page.evaluate(`(() => {${fieldTools}
     paste('[[group:ship]]')
@@ -252,7 +241,7 @@ test('shows the icon of the group on its chip', async () => {
 })
 
 test('says that a paste was cut when a chip did not fit below the limit, until the next edit', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
   const notices = await page.evaluate(`(async () => {${fieldTools}
     const notice = () => document.querySelector('[role=alert]')?.textContent ?? null
@@ -275,7 +264,7 @@ test('says that a paste was cut when a chip did not fit below the limit, until t
 })
 
 test('swallows a held Enter and a held Tab, but lets a Tab held from elsewhere pass', async () => {
-  const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+  const page = await openPage({ width: 360 })
 
   const passed = await page.evaluate(`(() => {${fieldTools}
     let submissions = 0
@@ -301,11 +290,7 @@ test('swallows a held Enter and a held Tab, but lets a Tab held from elsewhere p
 test.each(['h1', '[role=textbox]'])(
   'places an image dropped on %s at the text caret, not under the pointer',
   async (target) => {
-    const page = await openPage({
-      width: 360,
-      head: '<title>Chip editor</title>',
-      body: '<body data-drop>',
-    })
+    const page = await openPage({ width: 360, body: '<body data-drop>' })
 
     const submission = await page.evaluate(`new Promise((resolve) => {
       document.addEventListener('submitted', ({ detail }) => resolve({
@@ -349,17 +334,12 @@ test.each([
 ])(
   'includes the last edit and its mention when $action immediately follows input',
   async ({ submit }) => {
-    const page = await openPage({ width: 360, head: '<title>Chip editor</title>' })
+    const page = await openPage({ width: 360 })
 
-    const submission = await page.evaluate(`new Promise((resolve) => {
+    const submission = await page.evaluate(`new Promise((resolve) => {${fieldTools}
       document.addEventListener('submitted', event => resolve(event.detail), { once: true })
-      const field = document.querySelector('[role=textbox]')
-      field.focus()
-      getSelection().selectAllChildren(field)
       getSelection().collapseToEnd()
-      field.dispatchEvent(new InputEvent('beforeinput', {
-        inputType: 'insertText', data: '9', bubbles: true, cancelable: true
-      }))
+      edit('insertText', '9')
       ${submit}
     })`)
 
@@ -377,17 +357,13 @@ test.each([
 test('inserts a dragged reference at the caret as one mention and undoes it in one step', async () => {
   const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
 
-  const dropped = await page.evaluate(`(() => {
+  const dropped = await page.evaluate(`(() => {${fieldTools}
     const source = document.createElement('button')
     source.draggable = true
     source.dataset.dragReference = JSON.stringify({ _tag: 'File', path: '/work/src/b.ts' })
     document.body.append(source)
-    const field = document.querySelector('[role=textbox]')
     const zone = document.querySelector('[data-image-drop]')
-    field.focus()
-    getSelection().selectAllChildren(field)
-    getSelection().collapseToEnd()
-    document.dispatchEvent(new Event('selectionchange'))
+    toEnd()
     const dataTransfer = new DataTransfer()
     const fire = (node, type) =>
       node.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }))
@@ -438,11 +414,8 @@ const dropFile = `
 test('drops a reference at the active end of a backward selection', async () => {
   const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
 
-  const text = await page.evaluate(`(() => {
-    const field = document.querySelector('[role=textbox]')
-    field.focus()
-    getSelection().selectAllChildren(field)
-    getSelection().collapseToEnd()
+  const text = await page.evaluate(`(() => {${fieldTools}
+    toEnd()
     getSelection().modify('extend', 'backward', 'character')
     getSelection().modify('extend', 'backward', 'character')
     document.dispatchEvent(new Event('selectionchange'))
@@ -456,12 +429,8 @@ test('drops a reference at the active end of a backward selection', async () => 
 test('waits for an open composition before it inserts a dropped reference', async () => {
   const page = await openPage({ width: 360, height: 740, body: '<body data-drop>' })
 
-  const seen = await page.evaluate(`(() => {
-    const field = document.querySelector('[role=textbox]')
-    field.focus()
-    getSelection().selectAllChildren(field)
-    getSelection().collapseToEnd()
-    document.dispatchEvent(new Event('selectionchange'))
+  const seen = await page.evaluate(`(() => {${fieldTools}
+    toEnd()
     field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     const texts = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
     let typed

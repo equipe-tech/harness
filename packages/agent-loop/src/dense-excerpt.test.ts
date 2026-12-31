@@ -7,7 +7,7 @@ import { Effect } from 'effect'
 import { contextOf, denseExcerpt, splitText } from './dense-excerpt.ts'
 import { sequenced } from './thread-events.test-utils.ts'
 import { makeThreadLogIndex } from './thread-log-index.ts'
-import { makeThreadLog } from './thread-log.ts'
+import { makeLogSearch } from './thread-log.ts'
 import { wordUses } from './word-uses.ts'
 
 const hostile = {
@@ -85,7 +85,7 @@ const searchAll = async (texts: ReadonlyArray<string>, words: string) => {
 
   const page = await Effect.runPromise(
     Effect.scoped(
-      Effect.flatMap(makeThreadLog, (read) =>
+      Effect.flatMap(makeLogSearch, ({ query: read }) =>
         read(ThreadId.make('delivery'), events, { search: words }),
       ),
     ),
@@ -293,7 +293,7 @@ test.each([
 
 const source = `
   import { Effect } from 'effect'
-  import { makeThreadLog } from './thread-log.ts'
+  import { makeLogSearch } from './thread-log.ts'
 
   const end = 'Low water. The tide leaves the harbor at dawn.'
   const texts = [
@@ -307,7 +307,7 @@ const source = `
   const excerpts = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const read = yield* makeThreadLog
+        const { query: read } = yield* makeLogSearch
 
         return yield* Effect.forEach(texts, (text) =>
           Effect.map(

@@ -9,17 +9,17 @@ import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
+import { button } from '../../button-locator.fixture.ts'
 import { GetGitHubStatus } from '../../queries/GetGitHubStatus.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { InspectProjectTarget } from '../../queries/InspectProjectTarget.ts'
 import { ListGitHubOrganizations } from '../../queries/ListGitHubOrganizations.ts'
 import { ConnectGitHub } from '../../settings/github-connection.ts'
-import { RefreshGitHub } from '../clone-commands.ts'
 import { StartProjectCreation } from '../new-project-commands.ts'
 import { AddProject } from '../project-commands.ts'
 import { ProjectDialogEvents } from '../project-dialog.ts'
 import { NewProjectDialogNoDeps } from './NewProjectDialog.ts'
-import { button, run } from './project-dialog-play.test-utils.ts'
+import { run } from './project-dialog-play.test-utils.ts'
 
 const name = HtmlLocator.role('textbox', { name: 'Name' })
 
@@ -60,7 +60,6 @@ const dialog = (
 
           return add
         }),
-        RefreshGitHub.layer,
       ),
     ),
   )

@@ -55,14 +55,10 @@ export const offsetInText = <T>(piece: Piece<T>, offset: number) => {
   return piece.spacer ? piece.start : piece.start + Math.min(offset, piece.data.length)
 }
 
-export const pointAt = <T>(
-  pieces: ReadonlyArray<Piece<T>>,
-  offset: number,
-  affinity: 'before' | 'after',
-): FieldPoint => {
+export const pointAt = <T>(pieces: ReadonlyArray<Piece<T>>, offset: number): FieldPoint => {
   for (const [index, piece] of pieces.entries()) {
     if (piece._tag === 'Text' && piece.spacer && offset === piece.start) {
-      return { _tag: 'InText', piece: index, offset: affinity === 'after' ? 1 : 0 }
+      return { _tag: 'InText', piece: index, offset: 1 }
     }
 
     if (

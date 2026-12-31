@@ -283,13 +283,9 @@ export const AppNoDeps = AppDef.make({
     ...threadPlacementUpdates,
     ChangedThreadOptions: ($, { open }) => $.evolve({ threadOptions: open }),
     ...threadDeletionUpdates,
-    ToggledWorkerTray: ($) =>
+    ToggledTray: ($, { tray }) =>
       $.evolve({
-        workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Workers' ? null : 'Workers' }),
-      }),
-    ToggledCommandTray: ($) =>
-      $.evolve({
-        workerPanel: (panel) => ({ ...panel, tray: panel.tray === 'Commands' ? null : 'Commands' }),
+        workerPanel: (panel) => ({ ...panel, tray: panel.tray === tray ? null : tray }),
       }),
     ...commandUpdates,
     ...pullRequestWatchUpdates,

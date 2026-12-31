@@ -48,7 +48,7 @@ const coveredRange = <T>(value: ChipText<T>, range: TextRange): TextRange => {
   )
 }
 
-const isHighSurrogate = (text: string, index: number) => {
+export const isHighSurrogate = (text: string, index: number) => {
   const code = text.charCodeAt(index)
 
   return code >= 0xd8_00 && code <= 0xdb_ff
@@ -111,9 +111,7 @@ export const nextStop = <T>(value: ChipText<T>, offset: number, direction: -1 | 
   if (direction < 0) {
     const chip = value.mentions.find(({ end }) => end === offset)
 
-    return offset === 0
-      ? 0
-      : (chip?.start ?? graphemes.segment(value.text).containing(offset - 1)?.index ?? 0)
+    return chip?.start ?? graphemes.segment(value.text).containing(offset - 1)?.index ?? 0
   }
 
   const chip = value.mentions.find(({ start }) => start === offset)

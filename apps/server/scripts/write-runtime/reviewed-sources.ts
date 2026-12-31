@@ -7,11 +7,11 @@ export const boundaries = {
   'packages/agent-loop/src/queued-database-append.ts':
     '26020de0536db103ba86860bd29fa741a01fa42c9e74bafc56c8ad5e51b47796',
   'packages/agent-loop/src/database-protocol.ts':
-    'f3e49a5fcb8636a1e8be8812e6c564087bed00591c30b454ae874e798e896790',
+    '14cbfa8527bfe2ae898378f0eb4ae2c81fa8279e2dc86759f2915b91fb5f9f83',
   'packages/agent-loop/src/database-statements.ts':
     '3cba70ede4ac3518b4ca5ef7a528141c4ee21167fd83e08cd785dfa6ee14085a',
   'packages/agent-loop/src/thread-database.ts':
-    '35895e78888e608f6bb5179e2b2c0b21a1a0c0fcf9a0f1850b2e8207ab95530a',
+    'b592ea2a0b8d9659f4383136f3fa7327160031b995fb410cd90859d955260572',
   'packages/agent-loop/src/model-context.ts':
     '79103ad05927d5234187795dc89cf59184b29f70742d0fe98daebd2d8d589fb5',
   'packages/agent-loop/src/request-attachments.ts':
@@ -19,13 +19,13 @@ export const boundaries = {
   'packages/agent-loop/src/cell-worker-pool.ts':
     '0d503b3a67c8f9d1a0a256ac88f4c0a796900221e20c7ebc0e774192ad9cc3f9',
   'packages/agent-loop/src/cell-worker.ts':
-    'f3c811a0de9ca4e5879e6bf90be3ca9841d14d920ebc1604434d2ee0d43a1722',
+    'e37c6e157caabe3f459f0672ee8c9e898a814aab60b98d5fc44d56a766e18634',
   'packages/agent-loop/src/cell-vm.ts':
-    '60376da35f8c3cfa3f762484c63fe8cfda43246b29dd5590e65f021b9516642a',
+    '71a7d84088559cb4171ba9f55bc4369ee22c43f50098f2cbc0450e3581d0dc72',
   'apps/server/scripts/agent-loop-options.ts':
     '5f7165e56e693fbac782906ec350f6536915d63b58b72bb68a6d144286797891',
   'apps/server/scripts/agent-loop-runtime.ts':
-    '914fa4ac7e35a7360bcf944c86e95397f61bc1728b565fbf710674f9aa5f051e',
+    '75f2a093fab94aff0375db7fe07e97fc5373a9822853250463f25ab5a7380658',
   'apps/server/scripts/agent-loop-counter.ts':
     '77d6fdfbc3ab68a845715ad4ed245ab14fb6c02ae9ca0a473e700d666d5c8eb4',
   'apps/server/scripts/agent-loop-database.ts':
@@ -35,11 +35,11 @@ export const boundaries = {
   'packages/agent-loop/src/request-waits.ts':
     'cc9d73cd3e8bbdd1c4ed7a929949befedfae0b73774c29ed8edd5db82f84928b',
   'packages/agent-loop/src/resident-history.ts':
-    '032b66b76d921967c4c313a288d273f2590a6c218142674d3e995caca7521d70',
+    'c5b0b63c3fa48c45cddb49507ce6d2e4c4c99b36278d2110f9f22d27caa6771b',
   'packages/agent-loop/src/run-end.ts':
     '1610d389fdcbf56f4853fec6057fa58ebd7ac410409fb3b51043ca444d292f2b',
   'packages/thread-runtime/src/run-observation.ts':
-    '5b87b651cd4d443f8da02f006eff9db947aafa1ec7d84f6b0fe0ba6b7db9f4ba',
+    '4f2a52bc5e7e36f5ea61e398776dd2724a380476a70042bcad0b2b8b04b41790',
   'packages/agent-loop/src/thread-store.ts':
     'd9fc12de50065f708c6191a00d7f7ba899ea454a932d4674254fa1baa33dce04',
 }

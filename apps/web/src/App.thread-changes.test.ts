@@ -168,7 +168,6 @@ test('uses the newest pending pin and accepts a repin when the unpin snapshot be
 
 test('moves an unpinned thread to the top before the server confirms its position', () => {
   const view = story()
-    .loaded('workspace', { threads: [first, pinned], preview: false })
     .send(AppMessage.PickedThreadAction({ id: pinned.id, action: 'Unpin' }))
     .keepPending(PinThread)
 

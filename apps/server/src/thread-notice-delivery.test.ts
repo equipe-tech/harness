@@ -15,7 +15,7 @@ import {
   toolCall,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
 import { pollUntil, reply, resultOf, run, tagged } from './scenario.test-utils.ts'
-import { projectPair, requestServer, scripted } from './thread-requests.fixture.ts'
+import { projectPair, requestServer, runsEnded, scripted } from './thread-requests.fixture.ts'
 
 const noticeFrom = (source: ThreadId, target: ThreadId, text: string) =>
   [
@@ -41,10 +41,7 @@ test('an idle thread stays idle, can be completed and reads the notice once in i
 
           yield* execution.submit({ id: target, inputId: InputId.make('one'), text: 'Start.' })
 
-          const before = yield* pollUntil(
-            store.read(target),
-            (events) => tagged(events, 'RunEnded').length === 1 && !execution.agentBusy(target),
-          )
+          const before = yield* runsEnded({ store, execution }, target, 1)
 
           const notice = noticeFrom(source, target, 'hold')
 
@@ -85,11 +82,7 @@ test('an idle thread stays idle, can be completed and reads the notice once in i
       for (const [index, inputId] of ['two', 'three'].entries()) {
         yield* execution.submit({ id: target, inputId: InputId.make(inputId), text: 'Go on.' })
 
-        yield* pollUntil(
-          store.read(target),
-          (events) =>
-            tagged(events, 'RunEnded').length === index + 2 && !execution.agentBusy(target),
-        )
+        yield* runsEnded({ store, execution }, target, index + 2)
       }
 
       expect(heard(provider.requestAt(1), 'hold')).toBe(1)

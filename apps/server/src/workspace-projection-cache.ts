@@ -72,7 +72,7 @@ type WorkspaceProjectionCache = {
 
 export const makeWorkspaceProjectionCache = (
   sources: MeterSources,
-  resolveActive: Parameters<typeof projectWorkspaceSnapshot<never>>[2],
+  resolveActive: Parameters<typeof projectWorkspaceSnapshot>[2],
   maxBytes: number,
   activity?: ExecutionActivity,
 ): WorkspaceProjectionCache => {

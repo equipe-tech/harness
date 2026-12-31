@@ -1,7 +1,5 @@
 import { Option, Schema } from 'effect'
 
-import { saveSample, takeSampleDirectory } from './validation-sample.ts'
-
 const count = Schema.NullOr(Schema.Natural)
 
 const timing = {
@@ -23,10 +21,6 @@ const TestReport = Schema.Struct({
     'discovery',
     'arguments',
     'shard',
-    'tree-absent',
-    'tree-changed',
-    'tree-invalid',
-    'no-cache',
   ]),
   selected: count,
   reused: count,
@@ -61,15 +55,13 @@ export const printRun = (
   source: 'standalone' | 'pre-push' | 'check:changed',
   report: RunReport,
 ) => {
-  if (!process.env.CI) {
-    const boundary = source === 'standalone' && report.exit !== null ? '\n' : ''
+  const boundary = source === 'standalone' && report.exit !== null ? '\n' : ''
 
-    console.error(`${boundary}${report.kind}-run ${JSON.stringify({ source, ...report })}`)
-  }
+  console.error(`${boundary}${report.kind}-run ${JSON.stringify({ source, ...report })}`)
 }
 
 abstract class ProcessRun {
-  readonly start: number
+  private readonly start: number
   childMs: number | null = null
   exit: number | null = null
 
@@ -145,8 +137,7 @@ export class VerifyRun extends ProcessRun {
   }
 }
 
-const destination = (start: number) => {
-  const directory = takeSampleDirectory()
+const destination = () => {
   const parent = process.env.VALIDATION_IPC === '1' && process.send !== undefined
 
   Reflect.deleteProperty(process.env, 'VALIDATION_IPC')
@@ -159,15 +150,13 @@ const destination = (start: number) => {
     }
 
     printRun('standalone', report)
-
-    saveSample(directory, start, { source: 'standalone', ...report })
   }
 }
 
 export const runReported = async <A>(
   metrics: ProcessRun,
   run: () => Promise<A>,
-  report = destination(metrics.start),
+  report = destination(),
 ): Promise<A> => {
   let completed = false
 

@@ -3,7 +3,7 @@ import { Schema } from 'effect'
 
 import type { IconName } from '#components/Icon'
 
-import { foldedName } from './mention-catalog.ts'
+import { foldText, queryWords } from './palette-ranking.ts'
 
 const catalog = {
   Work: {
@@ -179,13 +179,13 @@ export const lookLabel = (name: string) => {
 const searchable = Object.entries(catalog).flatMap(([category, words]) =>
   Object.entries(words).flatMap(([glyph, extra]) =>
     isGlyph(glyph)
-      ? [{ glyph, category, text: foldedName([lookLabel(glyph), extra, category].join(' ')) }]
+      ? [{ glyph, category, text: foldText([lookLabel(glyph), extra, category].join(' ')) }]
       : [],
   ),
 )
 
 export const foundGlyphs = (category: GlyphCategory, query: string) => {
-  const terms = foldedName(query).split(/\s+/u).filter(Boolean)
+  const terms = queryWords(query)
 
   return searchable
     .filter((entry) =>

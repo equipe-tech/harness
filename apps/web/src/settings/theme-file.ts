@@ -265,18 +265,13 @@ const inferMode = (background: unknown): ColorMode => {
   return 0.299 * red + 0.587 * green + 0.114 * blue >= 128 ? 'light' : 'dark'
 }
 
-type ImportedTheme = { readonly theme: ColorTheme; readonly singleMode: ColorMode | null }
-
-const importVSCode = (file: typeof VSCode.Type, defaults: ColorTheme): ImportedTheme | null => {
+const importVSCode = (file: typeof VSCode.Type, defaults: ColorTheme): ColorTheme | null => {
   const colors = vsCodeColors(file.colors)
   const mode = file.type ?? inferMode(colors.canvas)
   const palette = importPalette(mode, defaults[mode], colors)
 
   return palette
-    ? {
-        theme: { ...defaults, name: file.name ?? 'Imported', appearance: mode, [mode]: palette },
-        singleMode: mode,
-      }
+    ? { ...defaults, name: file.name ?? 'Imported', appearance: mode, [mode]: palette }
     : null
 }
 
@@ -285,7 +280,7 @@ const actionOverrides = (colors: typeof T3.Type.colors | undefined) =>
     (role) => colors?.[t3Keys[role] ?? role] !== undefined || colors?.[role] !== undefined,
   )
 
-const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | null => {
+const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ColorTheme | null => {
   const opposite = file.appearance === 'dark' ? 'light' : 'dark'
 
   if (Object.keys(file.variants ?? {}).some((mode) => mode !== opposite)) {
@@ -307,14 +302,11 @@ const importT3 = (file: typeof T3.Type, defaults: ColorTheme): ImportedTheme | n
   }
 
   return {
-    theme: {
-      name: file.name,
-      light,
-      dark,
-      ...(singleMode && { appearance: singleMode }),
-      ...(overrides.light.length + overrides.dark.length > 0 && { overrides }),
-    },
-    singleMode,
+    name: file.name,
+    light,
+    dark,
+    ...(singleMode && { appearance: singleMode }),
+    ...(overrides.light.length + overrides.dark.length > 0 && { overrides }),
   }
 }
 
@@ -337,7 +329,7 @@ const nativeTheme = (theme: ColorTheme) => {
   return light.length + dark.length > 0 ? { ...theme, overrides: { light, dark } } : theme
 }
 
-export const parseThemeFile = (text: string): ImportedTheme | null => {
+export const parseThemeFile = (text: string): ColorTheme | null => {
   const file = Option.getOrNull(decodeFile(text))
 
   if (!file) {
@@ -345,7 +337,7 @@ export const parseThemeFile = (text: string): ImportedTheme | null => {
   }
 
   if ('light' in file && file.light !== undefined) {
-    return { theme: nativeTheme(file), singleMode: file.appearance ?? null }
+    return nativeTheme(file)
   }
 
   const defaults = builtInThemes[0]

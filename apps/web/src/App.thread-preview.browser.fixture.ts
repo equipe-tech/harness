@@ -6,7 +6,7 @@ import { BrowserHost } from 'effect/ui/html'
 import { defaultPreferences } from './settings/preferences.ts'
 import { answered, parentId, parentThread, sideChatServer } from './side-chats.test-utils.ts'
 
-const { runId: _run, ...parent } = answered(parentThread, 'All cases listed.')
+const parent = answered(parentThread, 'All cases listed.')
 
 const open: ThreadDetail = {
   ...parent,

@@ -1,33 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { beforeAll, expect, test } from 'bun:test'
-import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
 import { localDatabase } from '@harness/server/local-connection'
 import { withLocalServer } from '@harness/server/local-server'
-import { ConfigProvider, Effect, FileSystem, Queue, Schema, Stream } from 'effect'
+import { Effect, Queue, Stream } from 'effect'
 
 import { connectDesktop } from './desktop-server.ts'
-
-const database = ConfigProvider.layer(
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-
-    return ConfigProvider.fromEnvRecord({
-      HARNESS_DATABASE: join(yield* fs.makeTempDirectoryScoped(), 'threads.sqlite'),
-      HARNESS_PORT: '0',
-    })
-  }),
-)
-
-const readReply = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({ updating: Schema.Boolean }),
-      Schema.Struct({ owned: Schema.Boolean }),
-    ]),
-  ),
-)
+import { disposableDatabase } from './disposable-database.fixture.ts'
+import { readReply } from './update-reply.fixture.ts'
 
 const slowUpdate = Effect.gen(function* () {
   yield* withLocalServer(() => Effect.void)
@@ -60,7 +41,7 @@ beforeAll(async () => {
   replies = await Effect.runPromise(
     slowUpdate.pipe(
       Effect.scoped,
-      Effect.provide(database),
+      Effect.provide(disposableDatabase),
       Effect.provide(BunServices.layer),
       Effect.timeout('30 seconds'),
     ),

@@ -72,7 +72,6 @@ export type ModelTurn = {
   requests: number
   maxInputTokens: number
   providerMs: number
-  toolResult: string | undefined
   readonly inputTokens: Array<number>
   readonly providerTimes: Array<number>
   readonly failures: Array<string>
@@ -144,7 +143,6 @@ const emptyTurn = (turn: number): ModelTurn => ({
   requests: 0,
   maxInputTokens: 0,
   providerMs: 0,
-  toolResult: undefined,
   inputTokens: [],
   providerTimes: [],
   failures: [],
@@ -167,8 +165,6 @@ const previousResult = (request: ModelRequest, turn: ModelTurn, calls: number) =
   }
 
   const text = outcomeText(result.outcome)
-
-  turn.toolResult = text
 
   return text === execResult
     ? undefined

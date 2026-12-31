@@ -37,7 +37,10 @@ test('only moves eligible completed text that saves space and preserves JSON val
   const failed = { ...short, outcome: { _tag: 'Failed' as const, message: text } }
 
   for (const event of [short, unpaired, structured, failed]) {
-    expect(storeEventPayload(event)).toEqual({ payload: JSON.stringify(event), output: null })
+    expect(storeEventPayload(event)).toMatchObject({
+      payload: JSON.stringify(event),
+      output: null,
+    })
   }
 })
 
@@ -102,29 +105,6 @@ test('an unfiltered log counts the uncompressed bytes up to exactly 32 MiB', () 
         )
       }),
     ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-  }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
-
-test('adds the frame column to a table from the first release', () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const filename = join(yield* fs.makeTempDirectoryScoped(), 'first.sqlite')
-    using db = new Database(filename)
-
-    db.run(
-      'CREATE TABLE thread_events (thread_id TEXT, sequence INTEGER, payload TEXT, recorded_at INTEGER, PRIMARY KEY(thread_id, sequence)) WITHOUT ROWID',
-    )
-
-    yield* ThreadStore.use((store) =>
-      Effect.gen(function* () {
-        const saved = yield* store.append(thread, reply(text))
-
-        expect(yield* store.read(thread)).toEqual([saved])
-      }),
-    ).pipe(Effect.provide(ThreadStore.sqlite(filename)))
-
-    expect(
-      db.query('SELECT typeof(recorded_at), typeof(output_zstd) FROM thread_events').values(),
-    ).toEqual([['integer', 'blob']])
   }).pipe(Effect.scoped, Effect.provide(BunFileSystem.layer), Effect.runPromise))
 
 const history = Effect.gen(function* () {

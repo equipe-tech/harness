@@ -13,9 +13,11 @@ import {
   stubModel,
   withOtherProvider,
 } from '../../../packages/agent-loop/src/agent-loop.fixture.ts'
+import { gate } from './pull-request.fixture.ts'
 import {
   answer,
   available,
+  blocked,
   fixture,
   inputId,
   limited,
@@ -30,10 +32,8 @@ import { pollUntil, run } from './scenario.test-utils.ts'
 test('identifies the sole blocking quota window of a scheduled pause', () =>
   run(
     Effect.gen(function* () {
-      const blocker = { window: 300, usedPercent: 100, observedAt: 0, resetsAt: 2000 }
-
       const { start, seed, request, detail } = yield* fixture(() =>
-        Effect.succeed({ accounts: [{ ...work, windows: [blocker] }] }),
+        Effect.succeed({ accounts: [{ ...work, windows: [blocked] }] }),
       )
 
       yield* seed
@@ -224,20 +224,20 @@ test('retries a claimed schedule when storage rejects all progress', () =>
     }).pipe(Effect.provide(TestClock.layer())),
   ))
 
+const heldCheck = Effect.gen(function* () {
+  const check = yield* gate
+
+  const paused = yield* fixture((force) =>
+    force ? Effect.as(check.wait, refreshed) : Effect.succeed(limited),
+  )
+
+  return { ...paused, check }
+})
+
 test('cancelling during a forced check revokes the durable claim and leaves the pause intact', () =>
   run(
     Effect.gen(function* () {
-      const checking = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
-
-      const { start, seed, detail, events, request, target, provider } = yield* fixture((force) =>
-        force
-          ? Deferred.succeed(checking, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.as(refreshed),
-            )
-          : Effect.succeed(limited),
-      )
+      const { start, seed, detail, events, request, target, provider, check } = yield* heldCheck
 
       yield* seed
 
@@ -262,11 +262,11 @@ test('cancelling during a forced check revokes the durable claim and leaves the 
 
       yield* TestClock.setTime(2000)
 
-      yield* Deferred.await(checking)
+      yield* Deferred.await(check.entered)
 
       yield* execution.setQuotaResume({ ...target, change: { _tag: 'Cancel', token } })
 
-      yield* Deferred.succeed(release, undefined)
+      yield* Deferred.succeed(check.released, undefined)
 
       expect((yield* detail).quotaResume).toEqual({ account: 'work', runId, stopSequence: 4 })
       expect((yield* events).at(-1)?._tag).toBe('RunPaused')
@@ -279,18 +279,8 @@ test.each(['new pause', 'archive', 'cancel'] as const)(
   (change) =>
     run(
       Effect.gen(function* () {
-        const checking = yield* Deferred.make<void>()
-        const release = yield* Deferred.make<void>()
-
-        const { start, seed, store, target, request, provider, database, events } = yield* fixture(
-          (force) =>
-            force
-              ? Deferred.succeed(checking, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as(refreshed),
-                )
-              : Effect.succeed(limited),
-        )
+        const { start, seed, store, target, request, provider, database, events, check } =
+          yield* heldCheck
 
         yield* seed
 
@@ -300,7 +290,7 @@ test.each(['new pause', 'archive', 'cancel'] as const)(
 
         yield* TestClock.setTime(2000)
 
-        yield* Deferred.await(checking)
+        yield* Deferred.await(check.entered)
 
         using db = new Database(database)
 
@@ -327,7 +317,7 @@ test.each(['new pause', 'archive', 'cancel'] as const)(
         const before = yield* events
         const inbox = yield* execution.changes.subscribe(target.id)
 
-        yield* Deferred.succeed(release, undefined)
+        yield* Deferred.succeed(check.released, undefined)
 
         yield* inbox.take.pipe(Effect.repeat({ until: (changes) => changes.has('Interactive') }))
 

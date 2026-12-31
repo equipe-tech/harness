@@ -44,6 +44,7 @@ const usageWindow = (
     id: JSON.stringify([account.provider, account.id, quota.window]),
     name: quotaWindowName(quota.window),
     percent,
+    percentages,
     pace: pace && {
       status: pace.status,
       target: displayPercent(pace.expectedUsed, percentages),

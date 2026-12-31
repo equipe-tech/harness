@@ -2,11 +2,11 @@ import type { ProviderAccount } from '@harness/agent-loop/model-provider'
 import type { AccountHealth, ProviderProbe } from '@harness/contracts/provider-account'
 import { Clock, Effect, Fiber, Queue, Stream } from 'effect'
 import type { ChildProcessSpawner } from 'effect/process'
-import { ChildProcess } from 'effect/process'
 
 import { accountEnvironment } from './claude-accounts.ts'
 import type { ClaudeAccount, ClaudeAccounts } from './claude-accounts.ts'
 import { usageArguments } from './claude-launch.ts'
+import { claudeCommand } from './claude-process.ts'
 import type { ClaudeLaunch, detectCli } from './claude-process.ts'
 import { controlFailure, initializeUsage, usageReport } from './claude-usage.ts'
 import { decodeLine, initializeLine, usageLine } from './cli-protocol.ts'
@@ -38,15 +38,12 @@ const query = Effect.fnUntraced(function* (
   const owner = yield* Effect.forkScoped(signedIn)
 
   const child = yield* spawner.spawn(
-    ChildProcess.make(command.command, [...command.args, ...usageArguments], {
-      cwd: command.cwd,
-      env: accountEnvironment(command, account.directory),
-      extendEnv: true,
-      detached: false,
-      killSignal: 'SIGKILL',
-      stdin: Stream.fromQueue(input).pipe(Stream.encodeText),
-      stderr: 'ignore',
-    }),
+    claudeCommand(
+      command,
+      usageArguments,
+      accountEnvironment(command, account.directory),
+      Stream.fromQueue(input).pipe(Stream.encodeText),
+    ),
   )
 
   let remaining = 1024 * 1024

@@ -27,6 +27,7 @@ import type { AgentAttempt, AgentWake } from './agent-delivery.ts'
 import { inputMentions, invalidInput, submitInput } from './thread-input-delivery.ts'
 import type { ThreadLookup } from './thread-lookup.ts'
 import { workerAccount } from './worker-account.ts'
+import { unavailable } from './workspace-unavailable.ts'
 
 export type ContinuationClaim = {
   readonly runId: RunId
@@ -186,9 +187,7 @@ export const cancelledBy = (attempt: Attempt, events: ReadonlyArray<ThreadEvent>
   )
 
 export const storedThread = (database: string, id: ThreadId) =>
-  readStoredThread(database, id).pipe(
-    Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
-  )
+  readStoredThread(database, id).pipe(Effect.mapError(unavailable))
 
 export const clientInputRejection = (
   thread: Option.Option<Pick<SavedThread, 'coordinator' | 'sideChat' | 'archivedAt'>>,
@@ -304,7 +303,7 @@ const receiptResume = (
 export const savedReceipt = (database: string, request: SubmitThreadInput) =>
   Effect.gen(function* () {
     const events = yield* readInputReceiptEvents(database, request.id, request.inputId).pipe(
-      Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' })),
+      Effect.mapError(unavailable),
     )
 
     const prior = submittedInput(events, request.inputId)

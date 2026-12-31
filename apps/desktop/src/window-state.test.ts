@@ -5,14 +5,9 @@ import { join } from 'node:path'
 
 import { windowPlacement } from './window-state.ts'
 
-type Bounds = {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
 const primary = { x: 0, y: 0, width: 1440, height: 900 }
+
+type Bounds = typeof primary
 
 const withProfile = <A>(inProfile: (directory: string) => A) => {
   const directory = mkdtempSync(join(tmpdir(), 'harness-window-state-'))

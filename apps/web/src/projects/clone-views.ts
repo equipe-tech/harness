@@ -37,7 +37,7 @@ export const cloneNotice = <M>(h: Html.H<M>, notice: Notice<M>) =>
         .class('clone-notice-content')
         .children(
           h.p.class('clone-notice-title').children(notice.title),
-          h.p.class('clone-notice-text').children(notice.text),
+          h.p.class('dialog-note').children(notice.text),
           h.div.class('clone-notice-actions').children(...notice.actions),
         ),
     )
@@ -61,7 +61,7 @@ export const connectPanel = <M>(h: Html.H<M>, host: string, connect: M) =>
     .children(
       gitHubMark(h),
       h.p.class('clone-notice-title').children('Connect GitHub to see your repositories'),
-      h.p.class('clone-notice-text').children(`Harness signs in with the GitHub CLI on ${host}.`),
+      h.p.class('dialog-note').children(`Harness signs in with the GitHub CLI on ${host}.`),
       dialogButton(h, 'primary', 'Connect GitHub', connect),
     )
 

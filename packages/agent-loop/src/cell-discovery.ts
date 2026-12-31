@@ -2,8 +2,6 @@ import { Function as Fn, Option, Schema } from 'effect'
 
 import type { SharedTools } from './cell-protocol.ts'
 
-type Catalog = SharedTools
-
 const Term = Schema.NonEmptyString.check(
   Schema.isMaxLength(256),
   Schema.makeFilter((term) => term.trim().length > 0),
@@ -29,11 +27,9 @@ const namespaceOf = (name: string) => {
   return separator > start ? lower.slice(start, separator) : undefined
 }
 
-const helpFor = ({ help }: Catalog[number]) => Buffer.from(help).toString('utf8')
-
-const index = Fn.memoize((tools: Catalog) =>
+const index = Fn.memoize((tools: SharedTools) =>
   tools.map((tool) => {
-    const help = helpFor(tool)
+    const help = Buffer.from(tool.help).toString('utf8')
     const tokens = terms(help)
     const frequency = new Map<string, number>()
 
@@ -53,16 +49,12 @@ const index = Fn.memoize((tools: Catalog) =>
   }),
 )
 
-const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof ToolSearch.Type) => {
+const search = (tools: SharedTools, { query, namespace, limit = 6 }: typeof ToolSearch.Type) => {
   const scope = namespace?.toLowerCase()
   const documents = index(tools).filter((doc) => !scope || scope === doc.namespace)
 
   if (query === undefined) {
     return documents.slice(0, limit).map(({ result }) => result)
-  }
-
-  if (documents.length === 0) {
-    return []
   }
 
   const average = documents.reduce((sum, doc) => sum + doc.length, 0) / documents.length
@@ -92,9 +84,9 @@ const search = (tools: Catalog, { query, namespace, limit = 6 }: typeof ToolSear
     .map(({ result }) => result)
 }
 
-const byName = Fn.memoize((tools: Catalog) => new Map(tools.map((tool) => [tool.name, tool])))
+const byName = Fn.memoize((tools: SharedTools) => new Map(tools.map((tool) => [tool.name, tool])))
 
-export const cellDiscovery = (tools: Catalog) => {
+export const cellDiscovery = (tools: SharedTools) => {
   let searches = 32
 
   return (key: string, ranked: boolean) => {

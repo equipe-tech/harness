@@ -4,11 +4,12 @@ import { chmod, copyFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 
 import { pollUntil } from '../../../packages/tools/src/state-poll.test-utils.ts'
 import { launchRuntime } from './packaged-runtime.ts'
 import { schedule } from './startup-deadline.ts'
+import { readReply } from './update-reply.fixture.ts'
 
 const updatedIndexes = [
   'thread_events_delivery_settled_case',
@@ -20,15 +21,6 @@ const history = [
   ['thread', 1, '{"_tag":"InputWithdrawn","inputId":"first"}'],
   ['thread', 2, '{"_tag":"RunEnded","runId":"run"}'],
 ]
-
-const readReply = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Union([
-      Schema.Struct({ updating: Schema.Boolean }),
-      Schema.Struct({ owned: Schema.Boolean }),
-    ]),
-  ),
-)
 
 const cachedBytes = 64 * 1024 * 1024
 const spilledBytes = 8 * 1024 * 1024

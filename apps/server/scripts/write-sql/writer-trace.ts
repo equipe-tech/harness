@@ -67,7 +67,7 @@ const isTrace = (value: unknown): value is ReadonlyArray<TraceStep> =>
 const traceId = (start: Uint8Array, steps: Uint8Array) =>
   new Bun.CryptoHasher('sha256').update(start).update(steps).digest('hex')
 
-const writeTrace = (path: string, { start, steps, tables }: Capture) => {
+export const writeTrace = (path: string, { start, steps, tables }: Capture) => {
   using db = new Database(path)
 
   const body = serialize(steps, { binaryType: 'nodebuffer' })
@@ -96,32 +96,20 @@ type Capture = Pick<WriterTrace, 'start' | 'steps'> & {
 
 export const publishStaged = Effect.fnUntraced(function* <E, R>(
   path: string,
-  write: (staged: string) => Effect.Effect<boolean, E, R>,
+  write: (staged: string) => Effect.Effect<void, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem
 
   const directory = yield* traceDirectory(dirname(path), '.writer-trace-')
 
   const staged = join(directory, 'trace.sqlite')
-  const complete = yield* write(staged)
 
-  if (complete) {
-    yield* fs.chmod(staged, 0o600)
+  yield* write(staged)
 
-    yield* fs.link(staged, join(dirname(directory), basename(path)))
-  }
+  yield* fs.chmod(staged, 0o600)
 
-  return complete
+  yield* fs.link(staged, join(dirname(directory), basename(path)))
 }, Effect.scoped)
-
-export const saveTrace = (path: string, capture: Capture) =>
-  publishStaged(path, (staged) =>
-    Effect.sync(() => {
-      writeTrace(staged, capture)
-
-      return true
-    }),
-  )
 
 export const loadTrace = (path: string): WriterTrace => {
   using db = new Database(path, { readonly: true })

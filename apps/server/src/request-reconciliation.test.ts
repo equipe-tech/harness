@@ -12,6 +12,7 @@ import { TestClock } from 'effect/testing'
 import { makeRequestTracker } from './request-reconciliation.ts'
 import { createThread, run, threadProject } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
+import { queuedOutcome, sent as sentTo } from './thread-requests.events.fixture.ts'
 
 test('a failed resume cannot use its own ownership hint to bypass retry backoff', () =>
   run(
@@ -19,31 +20,14 @@ test('a failed resume cannot use its own ownership hint to bypass retry backoff'
       const { database, id: source } = yield* threadProject
       const store = Context.get(yield* Layer.build(ThreadStore.sqlite(database)), ThreadStore)
       const changes = makeThreadChanges()
-      const request = InputId.make('sent')
-      const runId = RunId.make('sender')
-      const toolCallId = ToolCallId.make('join')
       const first = yield* Deferred.make<void>()
       const resumed = yield* Deferred.make<void>()
       let attempts = 0
 
       yield* store.appendBatch(source, [
         { _tag: 'InputAccepted', runId, inputId: InputId.make('user') },
-        {
-          _tag: 'ThreadRequested',
-          runId,
-          toolCallId: ToolCallId.make('send'),
-          target: ThreadId.make('client'),
-          request,
-          text: 'Check',
-          notify: false,
-        },
-        {
-          _tag: 'ItemCompleted',
-          runId,
-          responseId: ResponseId.make('waiting'),
-          item: { _tag: 'ToolCall', toolCallId, name: 'wait_thread', arguments: { request } },
-        },
-        { _tag: 'ToolCallStarted', runId, toolCallId },
+        sent(false),
+        ...wait,
         {
           _tag: 'ThreadRequestClosed',
           request,
@@ -138,25 +122,8 @@ const closed: ThreadEventData = { _tag: 'ThreadRequestClosed', request, status: 
 const skipped: ThreadEventData = { _tag: 'ThreadNotificationSkipped', request }
 const accepted: ThreadEventData = { _tag: 'InputAccepted', inputId, runId: followUp }
 
-const sent = (notify: boolean): ThreadEventData => ({
-  _tag: 'ThreadRequested',
-  runId,
-  toolCallId: ToolCallId.make('send'),
-  target: ThreadId.make('client'),
-  request,
-  text: 'Check',
-  notify,
-})
-
-const queued: ThreadEventData = {
-  _tag: 'InputQueued',
-  inputId,
-  text: '{}',
-  origin: { thread: ThreadId.make('client'), request, kind: 'Outcome' },
-  delivery: 'FollowUp',
-  attachments: [],
-  mentions: [],
-}
+const sent = (notify: boolean) => sentTo(runId, ThreadId.make('client'), request, notify)
+const queued = queuedOutcome(ThreadId.make('client'), 'sent', '{}')
 
 const wait: ReadonlyArray<ThreadEventData> = [
   {

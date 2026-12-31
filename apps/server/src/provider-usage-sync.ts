@@ -1,9 +1,5 @@
 import { SqliteClient } from '@effect/sql-sqlite-bun'
-import type {
-  ModelProvider,
-  ProviderAccount,
-  UsageAccount,
-} from '@harness/agent-loop/model-provider'
+import type { ModelProvider, UsageAccount } from '@harness/agent-loop/model-provider'
 import { QuotaLedger } from '@harness/agent-loop/quota-ledger'
 import type {
   AccountHealth,
@@ -53,7 +49,7 @@ const checkResult = (
 
 const record = Effect.fnUntraced(function* (
   ledger: QuotaLedger['Service'] | undefined,
-  account: ProviderAccount,
+  target: AccountTarget,
   report: ProviderProbe,
   started: number,
 ) {
@@ -69,8 +65,7 @@ const record = Effect.fnUntraced(function* (
     const saved = yield* Effect.forEach(windows, (window) =>
       ledger.observe({
         ...window,
-        provider: account.provider,
-        account: account.id,
+        ...target,
         observedAt: Math.min(started, window.observedAt),
       }),
     ).pipe(Effect.result)
@@ -93,19 +88,18 @@ const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'
   return yield* Cache.make({
     capacity: 128,
     timeToLive: '24 hours',
-    lookup: ({ provider, account: id }: Account) =>
+    lookup: ({ provider, account }: Account) =>
       Effect.gen(function* () {
         let latest: AccountHealth | undefined
         let strikes = 0
         let revoked = false
 
         const check = Effect.fnUntraced(
-          function* (label: string) {
+          function* () {
             if (revoked) {
               return yield* unavailable()
             }
 
-            const account = { provider, id, label }
             const started = yield* Clock.currentTimeMillis
             const probe = yield* AccountProbe
             const report = yield* probe
@@ -114,13 +108,13 @@ const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'
               return yield* unavailable()
             }
 
-            const health = yield* record(ledger, account, report, started)
+            const health = yield* record(ledger, { provider, account }, report, started)
 
             yield* Effect.annotateCurrentSpan('status', health.status)
 
             latest = checkResult(health, latest, strikes)
 
-            strikes = health.status === 'RateLimited' ? Math.min(4, strikes + 1) : 0
+            strikes = health.status === 'RateLimited' ? strikes + 1 : 0
 
             return latest
           },
@@ -131,10 +125,10 @@ const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'
           capacity: 1,
           timeToLive: 0,
           requireServicesAt: 'lookup',
-          lookup: (label: string) => permits.withPermit(check(label)),
+          lookup: () => permits.withPermit(check()),
         })
 
-        const read = (label: string, force: boolean, probe: Effect.Effect<ProviderProbe>) =>
+        const read = (force: boolean, probe: Effect.Effect<ProviderProbe>) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) => {
             if (
               latest &&
@@ -143,7 +137,7 @@ const accountChecks = Effect.fnUntraced(function* (ledger: QuotaLedger['Service'
               return Effect.succeed(latest)
             }
 
-            return Cache.get(pending, label).pipe(Effect.provideService(AccountProbe, probe))
+            return Cache.get(pending, 'check').pipe(Effect.provideService(AccountProbe, probe))
           })
 
         return {
@@ -215,7 +209,7 @@ export const makeUsageSync = Effect.fnUntraced(function* (
           checks,
           new Account({ provider: account.provider, account: account.id }),
         ).pipe(
-          Effect.flatMap(({ read }) => read(account.label, force, check)),
+          Effect.flatMap(({ read }) => read(force, check)),
           Effect.map((health) => ({ ...account, health })),
         )
       },

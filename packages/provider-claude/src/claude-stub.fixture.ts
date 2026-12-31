@@ -619,17 +619,9 @@ const recordImages = (blocks: ReadonlyArray<Json>, held: boolean) => {
   }
 }
 
-const rejectsImage = (blocks: ReadonlyArray<Json>) => {
-  const rejection = process.env.STUB_IMAGE_REJECTION
-
-  if (!rejection) {
-    return false
-  }
-
-  record({ imageRequest: blocks })
-
-  return rejection === 'always' || JSON.stringify(blocks).includes('iVBORw0KGgo=')
-}
+const rejectsImage = (blocks: ReadonlyArray<Json>) =>
+  process.env.STUB_IMAGE_REJECTION === 'truncated' &&
+  JSON.stringify(blocks).includes('iVBORw0KGgo=')
 
 const userContent = (frame: Frame) => frame.message?.content ?? []
 

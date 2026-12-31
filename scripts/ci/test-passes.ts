@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
+import { git } from './git.ts'
 import { installedPackages } from './installed-packages.ts'
 import { forgetDependencies, reachableFrom, readerInputs, suiteInputs } from './select-tests.ts'
 import type { Suite } from './select-tests.ts'
@@ -25,16 +26,9 @@ const selector = 'scripts/ci/select-tests.ts'
 const hashOf = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
 
 const repositoryFiles = (): ReadonlyArray<string> => {
-  const result = Bun.spawnSync(
-    ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-    { cwd: root },
-  )
+  const listed = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], root)
 
-  if (result.exitCode !== 0) {
-    throw new Error(`git ls-files failed: ${result.stderr.toString()}`)
-  }
-
-  return [...new Set(result.stdout.toString().split('\0'))]
+  return [...new Set(listed.split('\0'))]
     .filter((path) => path !== '' && existsSync(join(root, path)))
     .toSorted()
 }

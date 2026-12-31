@@ -136,74 +136,87 @@ test('replays cell images only as Codex tool outputs and withholds rejected but 
   expect(JSON.stringify(requests[3]).split(imageBase64)).toHaveLength(2)
 })
 
-test.each([400, 413] as const)(
-  'withholds Codex images after HTTP %d and only repeats once',
-  async (status) => {
-    const requests: Array<Schema.Json> = []
-    const repeatRejection = status === 413
+const sendBrokenImage = async (
+  rejections: ReadonlyArray<number>,
+  recover: Effect.Effect<unknown, unknown, AgentLoop | AttachmentStore> = Effect.void,
+) => {
+  const requests: Array<Schema.Json> = []
 
-    const provider = backendLayer((incoming) =>
-      Effect.gen(function* () {
-        requests.push(yield* requestJson(incoming))
+  const provider = backendLayer((incoming) =>
+    Effect.gen(function* () {
+      const status = rejections[requests.push(yield* requestJson(incoming)) - 1]
 
-        if (requests.length === 1 || (repeatRejection && requests.length === 2)) {
-          return Response.json(
-            { error: { message: 'Invalid image data.' } },
-            { status: requests.length === 1 ? status : 400 },
-          )
-        }
+      return status === undefined
+        ? sse(message('Done.') + terminal)
+        : Response.json({ error: { message: 'Invalid image data.' } }, { status })
+    }),
+  )
 
-        return sse(message('Done.') + terminal)
-      }),
-    )
+  const observed = await withAttachments(
+    provider,
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const images = yield* AttachmentStore
+      const store = yield* ThreadStore
+      const { threadId } = request
 
-    const observed = await withAttachments(
-      provider,
-      Effect.gen(function* () {
-        const loop = yield* AgentLoop
-        const images = yield* AttachmentStore
-        const store = yield* ThreadStore
-        const { threadId } = request
+      const broken = yield* images.upload({
+        ...imageUpload,
+        name: 'broken.png',
+        bytes: imageUpload.bytes.subarray(0, 8),
+      })
 
-        const broken = yield* images.upload({
-          ...imageUpload,
-          name: 'broken.png',
-          bytes: imageUpload.bytes.subarray(0, 8),
-        })
+      yield* loop.submit(threadId, 'Read the first image.', 'Interrupt', undefined, [broken.id])
 
-        yield* loop.submit(threadId, 'Read the first image.', 'Interrupt', undefined, [broken.id])
+      const first = yield* loop.run(threadId).pipe(Effect.result)
 
-        const first = yield* loop.run(threadId).pipe(Effect.result)
+      yield* recover
 
-        if (!repeatRejection) {
-          yield* loop.submit(threadId, 'Continue.', 'Interrupt')
+      return { first, events: yield* store.read(threadId) }
+    }),
+  )
 
-          yield* loop.run(threadId)
+  expect(JSON.stringify(requests[0])).toContain('iVBORw0KGgo=')
+  expect(JSON.stringify(requests[1])).toContain('broken.png')
+  expect(JSON.stringify(requests.slice(1))).not.toContain('iVBORw0KGgo=')
 
-          const fixed = yield* images.upload(imageUpload)
+  expect(observed.events.filter(({ _tag }) => _tag === 'AttachmentsWithheld')).toMatchObject([
+    { through: 2 },
+  ])
 
-          yield* loop.submit(threadId, 'Read the fixed image.', 'Interrupt', undefined, [fixed.id])
+  return { requests, ...observed }
+}
 
-          yield* loop.run(threadId)
-        }
+test('withholds a Codex image after HTTP 400 and still sends a later fixed image', async () => {
+  const observed = await sendBrokenImage(
+    [400],
+    Effect.gen(function* () {
+      const loop = yield* AgentLoop
+      const images = yield* AttachmentStore
+      const { threadId } = request
 
-        return { first, events: yield* store.read(threadId) }
-      }),
-    )
+      yield* loop.submit(threadId, 'Continue.', 'Interrupt')
 
-    expect(requests).toHaveLength(repeatRejection ? 2 : 4)
-    expect(JSON.stringify(requests[0])).toContain('iVBORw0KGgo=')
-    expect(JSON.stringify(requests[1])).toContain('broken.png')
-    expect(JSON.stringify(requests.slice(1))).not.toContain('iVBORw0KGgo=')
-    expect(JSON.stringify(requests.slice(2)).includes(imageBase64)).toBe(!repeatRejection)
-    expect(observed.first._tag).toBe(repeatRejection ? 'Failure' : 'Success')
+      yield* loop.run(threadId)
 
-    expect(observed.events.filter(({ _tag }) => _tag === 'AttachmentsWithheld')).toMatchObject([
-      { through: 2 },
-    ])
+      const fixed = yield* images.upload(imageUpload)
 
-    expect(observed.events.at(-1)).toMatchObject(
-      repeatRejection ? { _tag: 'RunPaused', reason: 'ImageRejected' } : { _tag: 'RunEnded' },
-    )
-  },
-)
+      yield* loop.submit(threadId, 'Read the fixed image.', 'Interrupt', undefined, [fixed.id])
+
+      yield* loop.run(threadId)
+    }),
+  )
+
+  expect(observed.requests).toHaveLength(4)
+  expect(JSON.stringify(observed.requests.slice(2))).toContain(imageBase64)
+  expect(observed.first._tag).toBe('Success')
+  expect(observed.events.at(-1)).toMatchObject({ _tag: 'RunEnded' })
+})
+
+test('pauses the run when Codex rejects the request again after HTTP 413', async () => {
+  const observed = await sendBrokenImage([413, 400])
+
+  expect(observed.requests).toHaveLength(2)
+  expect(observed.first._tag).toBe('Failure')
+  expect(observed.events.at(-1)).toMatchObject({ _tag: 'RunPaused', reason: 'ImageRejected' })
+})

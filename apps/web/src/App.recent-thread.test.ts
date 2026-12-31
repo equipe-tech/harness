@@ -9,10 +9,10 @@ import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay, HtmlScene } from 'effect/ui/html/testing'
 
-import { threadDetail } from './app-scene.test-utils.ts'
+import { threadDetail, userMessage } from './app-scene.test-utils.ts'
 import { App, AppNoDeps, RailWidth } from './App.ts'
+import { button } from './button-locator.fixture.ts'
 import { mountingHost as host } from './mounting-host.test-utils.ts'
-import { button } from './projects/components/project-dialog-play.test-utils.ts'
 import {
   interruptibleWatch,
   workspaceHttp,
@@ -126,13 +126,7 @@ test('reopens only the selected transcript after its watch closes and preserves 
   await Effect.gen(function* () {
     const { play, frames, rows, released, read } = yield* mount
 
-    yield* play.fire(draft, 'field-change', {
-      detail: {
-        _tag: 'Edited',
-        message: { text: 'draft one', mentions: [] },
-        caret: null,
-      },
-    })
+    yield* play.fire(draft, 'field-change', typed('draft one'))
 
     yield* play.click(button(second.title))
 
@@ -158,13 +152,7 @@ test('reopens only the selected transcript after its watch closes and preserves 
 
     expect(play.root.model()?.drafts[first.id]?.message.text).toBe('draft one')
 
-    yield* play.fire(draft, 'field-change', {
-      detail: {
-        _tag: 'Edited',
-        message: { text: 'offline edit', mentions: [] },
-        caret: null,
-      },
-    })
+    yield* play.fire(draft, 'field-change', typed('offline edit'))
 
     yield* Queue.offer(rows, workspace)
 
@@ -266,9 +254,6 @@ test('removes a retained transcript when the workspace refuses access', async ()
   }).pipe(Effect.scoped, Effect.provide(host), Effect.timeout('30 seconds'), Effect.runPromise)
 })
 
-const asked = (sequence: number, text: string) =>
-  ({ _tag: 'Message', sequence, role: 'User', text, sentAt: null }) as const
-
 const answered = (sequence: number, text: string) =>
   ({ _tag: 'Message', sequence, role: 'Assistant', text, sentAt: null, final: true }) as const
 
@@ -279,7 +264,7 @@ const longThread = (answer: string): ThreadDetail => ({
   ...cold,
   sequence: 5,
   timeline: [
-    asked(1, 'Only question'),
+    userMessage(1, 'Only question'),
     noted(2, 'First note'),
     noted(3, 'Second note'),
     noted(4, 'Cut note'),
@@ -441,9 +426,9 @@ test('the early view leaves out the pending copy of a message it already holds',
     ...cold,
     sequence: 5,
     timeline: [
-      asked(3, 'Earlier question'),
+      userMessage(3, 'Earlier question'),
       answered(4, 'Earlier answer'),
-      { ...asked(5, message.text), inputId },
+      { ...userMessage(5, message.text), inputId },
     ],
   }
 

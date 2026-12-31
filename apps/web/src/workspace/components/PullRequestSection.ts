@@ -152,6 +152,13 @@ export const holdLine = <M>(
           .children('Open Settings'),
     )
 
+export const noticeLine = <M>(h: Html.H<M>, notice: string | undefined) =>
+  h.p
+    .key('notice')
+    .class('environment-note')
+    .attr('role', 'status')
+    .children(notice ?? '')
+
 const emptyLine = <M>(h: Html.H<M>, checked: boolean) =>
   h.p
     .key('empty')
@@ -326,9 +333,5 @@ export const pullRequestSection = <M>(
     .children(
       sectionHeading(h, view, actions),
       sectionContent(h, view, actions),
-      h.p
-        .key('notice')
-        .class('environment-note')
-        .attr('role', 'status')
-        .children(view.notice ?? ''),
+      noticeLine(h, view.notice),
     )

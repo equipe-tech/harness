@@ -136,9 +136,7 @@ test('disables grouping controls while the workspace reconnects and restores the
   const pick = HtmlLocator.role('button', { name: 'Select Docs' })
   const complete = HtmlLocator.role('button', { name: 'Complete Docs' })
 
-  threadScene(workspace)(threadDetail(grouped))
-    .expectMount(blankEditor)
-    .expectMount(sidebarDrag([grouped, docs], null, AppMessage.DroppedThreads))
+  groupScene()
     .loaded('workspace', { ...workspace, reconnecting: true })
     .childEmit(Menu, 'group-options-["/service","release"]', opened)
     .expect(item('New chat in group'))
@@ -263,15 +261,15 @@ test('keeps a starting chat in its group without blocking a new chat or an ungro
   ).toMatchObject({ mode: 'Ungroup', threads: [completed.id, starting.id] })
 })
 
-test('offers no new chat in a group whose only visible member never finished starting', () => {
-  const failed = {
-    ...grouped,
-    id: ThreadId.make('failed'),
-    title: 'Placed',
-    status: 'Failed' as const,
-    starting: true as const,
-  }
+const failed = {
+  ...grouped,
+  id: ThreadId.make('failed'),
+  title: 'Placed',
+  status: 'Failed' as const,
+  starting: true as const,
+}
 
+test('offers no new chat in a group whose only visible member never finished starting', () => {
   const threads = [docs, old, failed]
 
   const refused = groupStory()
@@ -291,13 +289,6 @@ test('offers no new chat in a group whose only visible member never finished sta
 })
 
 test('offers a new chat on the group heading once a snoozed member can hold it', () => {
-  const failed = {
-    ...grouped,
-    id: ThreadId.make('failed'),
-    status: 'Failed' as const,
-    starting: true as const,
-  }
-
   const newChat = HtmlLocator.role('button', { name: 'New chat in Release' })
 
   threadScene({ ...workspace, threads: [docs, failed] })(threadDetail(docs))

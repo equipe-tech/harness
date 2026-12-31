@@ -18,6 +18,7 @@ import {
   scenario,
   server,
   start,
+  temporaryRepository,
 } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
 
@@ -118,9 +119,7 @@ test('publishes local revisions for a move and a rewrite with the same totals', 
 test('distinguishes unstaged and nested untracked edits even at the same size and mtime', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-revision-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const nested = join(cwd, 'nested')
       const tracked = join(cwd, 'tracked.txt')
       const draft = join(nested, 'draft.txt')
@@ -138,7 +137,7 @@ test('distinguishes unstaged and nested untracked edits even at the same size an
 
       yield* write(tracked, 'one\n')
 
-      const read = readRevision(nested).pipe(Effect.map((changes) => changes?.diffRevision))
+      const read = readRevision(nested).pipe(Effect.map((changes) => changes.diffRevision))
 
       const first = yield* read
 
@@ -159,9 +158,7 @@ test('distinguishes unstaged and nested untracked edits even at the same size an
 test('tracks the amended head and effective default base, not unrelated refs', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-revision-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { cwd } = yield* temporaryRepository
 
       yield* git(cwd, ['switch', '-c', 'feat/topic'])
 
@@ -176,17 +173,17 @@ test('tracks the amended head and effective default base, not unrelated refs', (
 
       expect(original).toMatchObject({ total: 0, ahead: 1 })
       expect(amended).toMatchObject({ total: 0, ahead: 1 })
-      expect(amended?.diffRevision).not.toBe(original?.diffRevision)
+      expect(amended.diffRevision).not.toBe(original.diffRevision)
 
       yield* push(cwd, 'other')
 
-      expect((yield* read)?.diffRevision).toBe(amended?.diffRevision)
+      expect((yield* read).diffRevision).toBe(amended.diffRevision)
 
       yield* push(cwd, 'main')
 
       const rebased = yield* read
 
-      expect(rebased?.diffRevision).not.toBe(amended?.diffRevision)
+      expect(rebased.diffRevision).not.toBe(amended.diffRevision)
       expect(rebased).toMatchObject({ total: 0, ahead: 0 })
     }),
   ))
@@ -194,9 +191,7 @@ test('tracks the amended head and effective default base, not unrelated refs', (
 test('refreshes the short submodule patch on consecutive unstaged commits', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const cwd = yield* repository(join(root, 'project'))
+      const { cwd } = yield* temporaryRepository
       const child = yield* repository(join(cwd, 'child'))
 
       yield* git(cwd, ['add', 'child'])
@@ -211,7 +206,7 @@ test('refreshes the short submodule patch on consecutive unstaged commits', () =
 
           expect(patch.files[0]?.patch).toContain('+Subproject commit ' + head)
 
-          return changes?.diffRevision
+          return changes.diffRevision
         })
 
       const first = yield* read('first')
@@ -223,9 +218,7 @@ test('refreshes the short submodule patch on consecutive unstaged commits', () =
 test('ignores branch labels and accounts for effective diff attributes', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
 
       yield* fs.writeFileString(join(cwd, 'tracked.txt'), 'first\n')
 
@@ -238,20 +231,18 @@ test('ignores branch labels and accounts for effective diff attributes', () =>
 
       yield* git(cwd, ['branch', '-m', 'feat/second'])
 
-      expect((yield* read)?.diffRevision).toBe(before?.diffRevision)
+      expect((yield* read).diffRevision).toBe(before.diffRevision)
 
       yield* fs.writeFileString(join(cwd, '.git', 'info', 'attributes'), 'tracked.txt -diff\n')
 
-      expect((yield* read)?.diffRevision).not.toBe(before?.diffRevision)
+      expect((yield* read).diffRevision).not.toBe(before.diffRevision)
     }),
   ))
 
 test('ignores edits to untracked files beyond the tracked patch slots but counts new paths', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped()
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const content = yield* git(cwd, ['hash-object', '-w', '--stdin'], 'a\n')
 
       const entries = Array.from(

@@ -38,15 +38,13 @@ const NamingSectionMessage = UiSchema.TaggedEnum({
 
 const subject = 'naming settings'
 
-const choices = { query: GetNewChat, args: () => ({}) }
-
 export const NamingSectionNoDeps = Html.component({
   name: 'NamingSection',
   props: Schema.Struct({ live: Schema.Boolean, picker: ModelPreferences.fields.picker }),
   model: Schema.Struct({ open: Schema.Boolean, search: Schema.String, save: SettingSave }),
   message: NamingSectionMessage,
   queries: {
-    choices,
+    choices: { query: GetNewChat, args: () => ({}) },
     naming: { query: GetNamingSettings, args: () => ({}) },
   },
 }).make({

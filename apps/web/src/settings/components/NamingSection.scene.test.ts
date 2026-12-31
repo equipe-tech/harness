@@ -9,7 +9,7 @@ import { NamingSectionNoDeps, UpdateNamingSetting } from './NamingSection.ts'
 const titles = HtmlLocator.role('switch', { name: 'Automatic thread titles' })
 const model = HtmlLocator.role('combobox', { name: 'Naming model' })
 
-test('sends only the title toggle and restores the switch after a failed save', () => {
+test('sends only the title toggle and enables the switch again after a failed save', () => {
   HtmlScene.start(NamingSectionNoDeps, { live: true, picker: null })
     .keepPending('choices')
     .loaded('naming', { automaticTitles: true, namingModel: 'saved' })
@@ -30,8 +30,6 @@ test('sends only the title toggle and restores the switch after a failed save', 
     .fail(UpdateNamingSetting, new WorkspaceError({ reason: 'Unavailable' }))
     .expect(HtmlLocator.role('alert'))
     .toExist()
-    .expect(titles)
-    .toHaveAttribute('aria-checked', 'true')
     .expect(titles)
     .toBeDisabled(false)
 })

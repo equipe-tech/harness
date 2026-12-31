@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 
 import { Schema } from 'effect'
 
@@ -14,7 +14,6 @@ const Repo = Schema.Struct({
 })
 
 const Manifest = Schema.Struct({
-  reposDir: Schema.String.check(Schema.isMinLength(1)),
   repos: Schema.NonEmptyArray(Repo),
 })
 
@@ -38,26 +37,6 @@ const gitOrFail = (args: ReadonlyArray<string>, cwd: string, name: string) => {
   }
 
   return result.out
-}
-
-const resolveReposDir = (root: string, reposDir: string) => {
-  const resolved = resolve(root, reposDir)
-  const fromRoot = relative(resolve(root), resolved)
-
-  if (
-    isAbsolute(reposDir) ||
-    fromRoot === '' ||
-    fromRoot === '..' ||
-    fromRoot.startsWith(`..${sep}`)
-  ) {
-    throw new Error(`agent-repos: reposDir must stay inside the checkout: ${reposDir}`)
-  }
-
-  if (lstatSync(resolved, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error(`agent-repos: refusing to traverse symlink ${resolved}`)
-  }
-
-  return resolved
 }
 
 const pin = (target: string, repo: AgentRepo) => {
@@ -109,7 +88,11 @@ const update = (target: string, repo: AgentRepo) => {
 }
 
 export const syncManifest = (root: string, manifest: AgentReposManifest) => {
-  const reposDir = resolveReposDir(root, manifest.reposDir)
+  const reposDir = join(root, 'repos')
+
+  if (lstatSync(reposDir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`agent-repos: refusing to traverse symlink ${reposDir}`)
+  }
 
   mkdirSync(reposDir, { recursive: true })
 

@@ -28,14 +28,12 @@ export const chatImages = (h: Html.H<NewChatMessage>, model: NewChatModel, accep
     add: (files) => NewChatMessage.AddedImages({ images: pickedImages(files) }),
     remove: (key) => NewChatMessage.RemovedImage({ key }),
     draggedIn: NewChatMessage.DraggedFilesIn(),
-    draggedOut: NewChatMessage.DraggedFilesOut(),
   }
 
   const { area, overlay } = imageDropArea(h, h.div.class('new-chat-sheet'), {
     images,
     dragging: model.draggingFiles,
-    draggedIn: images.draggedIn,
-    draggedOut: images.draggedOut,
+    draggedOut: NewChatMessage.DraggedFilesOut(),
   })
 
   return { images, area, overlay }

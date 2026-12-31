@@ -87,6 +87,12 @@ export const user = (text: string): ModelMessage => ({
   text,
 })
 
+export const inventory = (length: number) =>
+  Array.from(
+    { length },
+    (_, index) => `Shelf ${index}: item ${17 * index + 11}, quantity ${29 * index + 5}.`,
+  ).join('\n')
+
 export const millis = (time: number) => Math.round(time * 100) / 100
 
 export const requireValue = <A>(value: A | undefined, message: string) =>

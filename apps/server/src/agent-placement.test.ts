@@ -6,7 +6,7 @@ import { InputId, ThreadId } from '@harness/contracts/ids'
 import { makeCoordination } from '@harness/thread-runtime/coordination'
 import { Deferred, Effect, Fiber, Option } from 'effect'
 
-import { git, localBranches } from './git-checkout.ts'
+import { createBranch, git, localBranches } from './git-checkout.ts'
 import { archivedAndCleaned, pollUntil, run } from './scenario.test-utils.ts'
 import { setCollaboration } from './thread-requests.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
@@ -46,17 +46,13 @@ test('places one independent checkout without submitting and preserves a later r
           Deferred.succeed(inside, undefined).pipe(Effect.andThen(Deferred.await(proceed))),
       })
 
-      const { creation, threads, request, database, project, provider, fs, source } = scenario
+      const { creation, threads, database, project, provider, fs, source } = scenario
 
       const reader = yield* WorkspaceReader.pipe(
         Effect.provide(localWorkspace(database, scenario.authority)),
       )
 
-      const input = {
-        ...request,
-        checkout: { ...request.checkout, base: 'main' },
-        background: true as const,
-      }
+      const input = { ...scenario.input, background: true as const }
 
       yield* fs.writeFileString(join(project, 'AGENTS.md'), 'Read the API contract.')
 
@@ -116,9 +112,7 @@ test('places one independent checkout without submitting and preserves a later r
       expect((yield* reader.GetThread({ id: target })).title).toBe('Keep this title')
       expect((yield* reopened.create(input).pipe(Effect.flip)).reason).toBe('InvalidInput')
 
-      expect(
-        (yield* reopened.create({ ...request, checkout: input.checkout }).pipe(Effect.flip)).reason,
-      ).toBe('InvalidInput')
+      expect((yield* reopened.create(scenario.input).pipe(Effect.flip)).reason).toBe('InvalidInput')
 
       yield* threads.deletions.remove(target, [{ id: target, sequence: 0 }], null)
 
@@ -305,15 +299,7 @@ const reservation = Effect.fnUntraced(function* (branch = 'client') {
   const token = 'harness-placement-' + allocation
   const head = yield* git(project, ['rev-parse', 'HEAD'])
 
-  yield* git(project, [
-    'update-ref',
-    '--create-reflog',
-    '-m',
-    token,
-    `refs/heads/${branch}`,
-    head,
-    '',
-  ])
+  yield* createBranch(project, `refs/heads/${branch}`, head, token)
 
   return { ...scenario, allocation, path, token, request }
 })

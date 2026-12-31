@@ -64,7 +64,7 @@ const archived = () =>
 
 test('bulk reads use only the matching live result sequence, never a question or seen failure', () => {
   const targets: ReadonlyArray<ThreadSummary> = [
-    { ...waiting, alert: { kind: 'Waiting', sequence: 9, count: 1 } },
+    waiting,
     { ...done, alert: failure.alert },
     { ...failure, unseenFailure: false },
     { ...done, archivedAt: 1 },
@@ -121,7 +121,7 @@ test('lists the live queue by what it needs and drops results seen elsewhere', (
 
   expect(listed()).toEqual([
     'Pick a versionWhich version?Two',
-    'Broken buildThe provider rejected the request.One'.replace('The provider', 'Codex'),
+    'Broken buildCodex rejected the request.One',
     'Release notesFinishedOne',
   ])
 
@@ -221,18 +221,7 @@ test('jumps to waiting and unread coordinators even from Archived', () => {
     .expectExact(RememberThread.make({ id: done.id }))
 })
 
-test('marks every result in the Inbox seen, never a question', () => {
-  scene()
-    .click(inbox)
-    .keepPending('inboxPreviews')
-    .click(HtmlLocator.role('button', { name: 'Mark results as seen' }))
-    .expectExact(
-      issued(MarkThreadRead.make({ id: failure.id, sequence: 7 })),
-      issued(MarkThreadRead.make({ id: done.id, sequence: 3 })),
-    )
-})
-
-test('settles reversed read replies in one Inbox batch on their own threads', () => {
+test('marks every result in the Inbox seen, never a question, and settles reversed replies on their own threads', () => {
   const readFailure = issued(MarkThreadRead.make({ id: failure.id, sequence: 7 }))
   const readDone = issued(MarkThreadRead.make({ id: done.id, sequence: 3 }))
 

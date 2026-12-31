@@ -4,7 +4,6 @@ import type { TrialResult } from './trial-result.ts'
 type Finished = {
   readonly source: string
   readonly name: string
-  readonly directory: string
   readonly result: TrialResult | undefined
 }
 

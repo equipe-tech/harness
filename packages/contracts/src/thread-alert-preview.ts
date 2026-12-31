@@ -13,8 +13,10 @@ export const ThreadAlertPreviewKey = Schema.Struct({
 
 export type ThreadAlertPreviewKey = typeof ThreadAlertPreviewKey.Type
 
+export const threadAlertPreviewLimit = 16
+
 export const ThreadAlertPreviewKeys = Schema.Array(ThreadAlertPreviewKey).check(
-  Schema.isMaxLength(16),
+  Schema.isMaxLength(threadAlertPreviewLimit),
 )
 
 export const ThreadAlertPreview = Schema.Struct({

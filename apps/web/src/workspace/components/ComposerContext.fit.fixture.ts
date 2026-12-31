@@ -1,6 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Effect, Schema } from 'effect'
+import { Effect, Layer, Schema } from 'effect'
 import { UiSchema } from 'effect/ui'
 import { BrowserHost, Html } from 'effect/ui/html'
 
@@ -60,8 +60,4 @@ const Fixture = Html.component({
     ),
 })
 
-BrowserHost.mountEffect(Fixture, {}, document.body).pipe(
-  Effect.andThen(Effect.never),
-  Effect.scoped,
-  Effect.runFork,
-)
+BrowserHost.mount(Fixture, {}, document.body).pipe(Layer.launch, Effect.runFork)

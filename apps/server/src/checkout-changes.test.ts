@@ -5,7 +5,7 @@ import { Effect, FileSystem } from 'effect'
 
 import { readCheckoutSnapshot } from './checkout-changes.ts'
 import { git } from './git-checkout.ts'
-import { commit, push, repository } from './pull-request.fixture.ts'
+import { commit, push, repository, temporaryRepository } from './pull-request.fixture.ts'
 import { run } from './scenario.test-utils.ts'
 
 const readCheckoutChanges = (cwd: string) =>
@@ -14,9 +14,7 @@ const readCheckoutChanges = (cwd: string) =>
 test('reports renamed, conflicted, deleted and untracked paths with their line counts', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-changes-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const write = (name: string, text: string) => fs.writeFileString(join(cwd, name), text)
 
       yield* write('old name.txt', 'one\ntwo\nthree\n')
@@ -71,9 +69,7 @@ test('reports renamed, conflicted, deleted and untracked paths with their line c
 test('leaves the index of the checkout untouched', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-changes-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { fs, cwd } = yield* temporaryRepository
       const file = join(cwd, 'tracked.txt')
 
       yield* fs.writeFileString(file, 'same\n')
@@ -162,9 +158,7 @@ test('reads unpublished, ahead, unborn, detached and non-git checkouts', () =>
 test('counts a branch as published only by the ref of the remote that it pushes to', () =>
   run(
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-changes-' })
-      const cwd = yield* repository(join(root, 'project'))
+      const { cwd } = yield* temporaryRepository
 
       yield* git(cwd, ['switch', '--quiet', '-c', 'feat/topic'])
 

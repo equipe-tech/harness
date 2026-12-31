@@ -14,11 +14,7 @@ export type TranscriptFolder = {
 }
 
 const homeFolder = (name: string, fallback: string) =>
-  Config.schema(Schema.NonEmptyString, name).pipe(
-    Config.option,
-    Effect.map(Option.getOrElse(() => fallback)),
-    Effect.orElseSucceed(() => fallback),
-  )
+  Config.schema(Schema.NonEmptyString, name).pipe(Effect.orElseSucceed(() => fallback))
 
 export const transcriptFolders = Effect.fnUntraced(function* (home: string) {
   const claude = yield* homeFolder('CLAUDE_CONFIG_DIR', join(home, '.claude'))

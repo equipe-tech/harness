@@ -4,7 +4,7 @@ import type { FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { fileErrorMessage, hasFileErrorCode } from '../file-error.ts'
-import { checkFile, sameIdentity } from './patch-entry.ts'
+import { checkFile, inspect, sameIdentity } from './patch-entry.ts'
 import type { FileOrigin, Identity, PatchPlan, PatchStep } from './patch-entry.ts'
 
 const writeBytes = async (file: FileHandle, bytes: Buffer) => {
@@ -22,15 +22,7 @@ const verifyEntry = async (path: string, expected: Identity, directory = false) 
 }
 
 const verifyMissing = async (path: string) => {
-  const present = await lstat(path).catch((error: unknown) => {
-    if (hasFileErrorCode(error, 'ENOENT')) {
-      return undefined
-    }
-
-    throw error
-  })
-
-  if (present) {
+  if ((await inspect(path)).kind !== 'missing') {
     throw new Error(`Patch destination already exists: ${path}`)
   }
 }

@@ -31,3 +31,7 @@ export const AppDef = Html.component({
   events: AppEvents,
   queries: workspaceQueries,
 })
+
+const reader = AppDef.update(($) => $.model)
+
+export type AppUpdate = Parameters<typeof reader>[0]

@@ -35,7 +35,7 @@ export const checkDelay = (
   { target, deadline }: ThreadWatch & { readonly target: CheckTarget },
   failures: number,
   now: number,
-) => Math.min(target.interval * second * 2 ** failures, longestDelay, Math.max(deadline - now, 0))
+) => Math.min(target.interval * second * 2 ** failures, longestDelay, deadline - now)
 
 export const checkLog = ({ at, exitCode, output }: LastCheck) =>
   [

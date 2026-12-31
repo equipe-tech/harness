@@ -105,7 +105,7 @@ export class GitHubCliUpdates extends Context.Service<
             return yield* new WorkspaceError({ reason: 'InvalidInput' })
           }
 
-          const child = yield* spawner.spawn(
+          const code = yield* spawner.exitCode(
             ChildProcess.make(brew, [installed ? 'upgrade' : 'install', 'gh'], {
               extendEnv: true,
               env: brewEnvironment,
@@ -115,15 +115,12 @@ export class GitHubCliUpdates extends Context.Service<
             }),
           )
 
-          const code = yield* child.exitCode
-
           if (code !== 0) {
             yield* Effect.logWarning(`Homebrew could not update the GitHub CLI (exit ${code}).`)
 
             return yield* unavailable()
           }
         }).pipe(
-          Effect.scoped,
           Effect.timeout('15 minutes'),
           Effect.catchTags({
             PlatformError: () => Effect.fail(unavailable()),

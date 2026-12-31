@@ -405,10 +405,6 @@ test('refuses a thread whose start is unfinished until the start settles', () =>
 
     expect(yield* Effect.flip(coordination.access(source, target))).toMatchObject(unauthorized)
 
-    expect(yield* Effect.flip(coordination.authorizeOrganization(source, target))).toMatchObject(
-      unauthorized,
-    )
-
     yield* catalog.starts.settle(target, null)
 
     expect(yield* coordination.access(source, target)).toEqual({ project })

@@ -10,26 +10,17 @@ import type { PullRequestHostFailure } from './github-pull-requests.ts'
 import {
   commit,
   environment,
-  fakeGitHub,
   follow,
   gate,
   pullRequest,
-  push,
   server,
   start,
-  worktree,
 } from './pull-request.fixture.ts'
 import { failure, run } from './scenario.test-utils.ts'
 
 const published = Effect.gen(function* () {
   const fixture = yield* server()
-  const cwd = yield* worktree(fixture.project, 'feat/panel')
-  const head = yield* commit(cwd, 'panel')
-
-  yield* push(cwd, 'feat/panel')
-
-  const id = yield* fixture.thread(cwd)
-  const github = fakeGitHub()
+  const { cwd, head, id, github } = yield* fixture.pushedThread('feat/panel')
 
   github.world.set(21, pullRequest(21, 'feat/panel', head))
 

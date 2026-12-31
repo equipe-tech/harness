@@ -9,7 +9,7 @@
   description: Improvement to an existing capability
 - name: dependencies
   color: '0366d6'
-  description: Dependency update (Renovate)
+  description: Dependency update
 - name: documentation
   color: '0075ca'
   description: Documentation change

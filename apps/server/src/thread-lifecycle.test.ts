@@ -5,20 +5,17 @@ import { threadDatabaseWorkers } from '@harness/agent-loop/thread-database'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { makeThreadLifecycle } from '@harness/thread-runtime/thread-lifecycle'
 import { makeThreadAuthority } from '@harness/thread-runtime/thread-runtime'
-import { Context, Effect, Layer, Logger, Queue, Redacted, Stream } from 'effect'
+import { Context, Effect, Layer, Logger, Queue } from 'effect'
 import { TestClock } from 'effect/testing'
 
-import { access, workspaceClient } from './attachments.fixture.ts'
+import { serveLiveAndPreview } from './attachments.fixture.ts'
 import { makeCompletionPolicies } from './completion-policy.ts'
-import { previewProjectFolders, previewWorkspace } from './preview-workspace.ts'
 import { makePullRequestStore } from './pull-request-store.ts'
 import { PullRequests } from './pull-requests.ts'
 import { run, threadProject } from './scenario.test-utils.ts'
-import { serveWorkspace } from './server.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ThreadExecution } from './thread-execution.ts'
 import { ThreadLifecycleStore } from './thread-lifecycle.ts'
-import { workspaceStream } from './workspace-rpc.fixture.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
 test('publishes confirmed lifecycle changes and denies preview writes even if the live layer is supplied', () =>
@@ -32,29 +29,9 @@ test('publishes confirmed lifecycle changes and denies preview writes even if th
 
         yield* makePullRequestStore(database)
 
-        const options = {
-          port: 0,
-          token: access,
-          folders: previewProjectFolders,
+        const { client, passive, summary } = yield* serveLiveAndPreview(database, authority, {
           lifecycle: ThreadLifecycleStore.layer(database, authority),
-        }
-
-        const live = yield* serveWorkspace({
-          ...options,
-          workspace: localWorkspace(database, authority),
-          execution: ThreadExecution.readOnly,
         })
-
-        const preview = yield* serveWorkspace({ ...options, workspace: previewWorkspace })
-        const client = yield* workspaceClient(live.url)
-        const passive = yield* workspaceClient(preview.url)
-        const headers = { authorization: `Bearer ${Redacted.value(access)}` }
-
-        const pull = yield* Stream.toPull(
-          workspaceStream(live.url, (socket) => socket.WatchWorkspace(undefined, { headers })),
-        )
-
-        const summary = Effect.map(pull, ([frame]) => frame.threads[0])
 
         expect(yield* summary).toMatchObject({ id, lifecycleSequence: 0 })
 

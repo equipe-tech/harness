@@ -108,7 +108,6 @@ export const projectMenu = (
       inputInPopup: true,
       filter: pathMode ? 'none' : undefined,
       autoHighlight: true,
-      placeholder: 'Search projects',
     },
     onEmit: menuEvents('Project', (value) => NewChatMessage.PickedProject({ value })),
     view: (combobox) =>
@@ -296,7 +295,6 @@ export const branchMenu = (
       items,
       inputInPopup: true,
       autoHighlight: true,
-      placeholder,
     },
     onEmit: menuEvents('Branch', (value) => {
       if (value === 'name:exact' && exactName !== null) {
@@ -368,63 +366,6 @@ export const branchMenu = (
   })
 }
 
-export const machineMenu = (h: H, data: NewChatData, model: NewChatModel) => {
-  const state = menuState(model, 'Machine')
-  const value = `machine:${data.host}`
-
-  return Combobox(h, {
-    key: 'machine',
-    props: {
-      side: 'top',
-      align: 'end',
-      sideOffset: 8,
-      open: state.open,
-      inputValue: state.search,
-      value,
-      items: [{ value, label: data.host }],
-      inputInPopup: true,
-      autoHighlight: true,
-      placeholder: 'Search machines',
-    },
-    onEmit: menuEvents('Machine', () => NewChatMessage.RequestedCloseMenu({ menu: 'Machine' })),
-    view: (combobox) =>
-      h.div.class('selector-menu').children(
-        combobox
-          .trigger(
-            h.button.class('selector host-context').attrs({ type: 'button', title: data.host }),
-          )
-          .children(...contextLabel(h, 'screen', data.host)),
-        combobox.positioner(h.div.class('menu-positioner')).children(
-          combobox.popup(h.div.class('menu menu-machine')).children(
-            h.div
-              .class('menu-search')
-              .children(
-                icon(h, 'search'),
-                combobox.input(
-                  h.input.attrs({ spellcheck: 'false', placeholder: 'Search machines' }),
-                ),
-              ),
-            h.div.class('menu-divider'),
-            combobox.list(h.div.class('menu-list')).children(
-              ...combobox.items.map((item) =>
-                combobox.item({ element: h.div.class('menu-item'), value: item.value }).children(
-                  icon(h, 'screen'),
-                  h.span.class('truncate').children(item.label),
-                  combobox
-                    .itemIndicator({
-                      element: h.span.class('menu-check'),
-                      value: item.value,
-                    })
-                    ?.children(icon(h, 'check')),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-  })
-}
-
 export const modelChoiceMenu = (
   h: H,
   data: NewChatData,
@@ -442,7 +383,6 @@ export const modelChoiceMenu = (
     chosen,
     summary,
     quota: meters?.quota,
-    align: 'end',
     open: state.open && !model.sending,
     search: state.search,
     disabled: model.sending,

@@ -9,7 +9,13 @@ import { Dialog, DialogEvents, Menu, MenuEvents } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { ChangeThreadLifecycle } from './app-lifecycle.ts'
-import { blankEditor, issued, threadDetail, threadScene } from './app-scene.test-utils.ts'
+import {
+  blankEditor,
+  issued,
+  threadDetail,
+  threadScene,
+  threadSummary,
+} from './app-scene.test-utils.ts'
 import { AppMessage } from './app-state.ts'
 import { button as panelButton } from './button-locator.fixture.ts'
 import { sidebarDrag } from './workspace/components/SidebarDrag.ts'
@@ -17,15 +23,7 @@ import { ArchiveThread, UnarchiveThread } from './workspace/components/ThreadArc
 import { RememberThread } from './workspace/remember-thread.ts'
 import { SaveShellLayout } from './workspace/shell-layout.ts'
 
-const notes: ThreadSummary = {
-  id: ThreadId.make('notes'),
-  title: 'Notes',
-  project: '/suite',
-  projectName: 'Suite',
-  provider: 'Codex',
-  status: 'Idle',
-  lastActivityAt: null,
-}
+const notes = threadSummary({ id: ThreadId.make('notes'), title: 'Notes', project: '/suite' })
 
 const plan = { ...notes, id: ThreadId.make('plan'), title: 'Plan', group: { id: 'qa', name: 'QA' } }
 

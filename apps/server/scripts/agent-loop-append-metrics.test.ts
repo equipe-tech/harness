@@ -105,7 +105,6 @@ test('the second request gap starts at the observed outer tool finish, not the n
       requests: 2,
       maxInputTokens: 100,
       providerMs: 0,
-      toolResult: undefined,
       inputTokens: [],
       providerTimes: [],
       failures: [],

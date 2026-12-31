@@ -4,6 +4,8 @@ import type { AccountTarget } from '@harness/contracts/provider-account'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Context, Effect, Exit, Layer, Queue, Stream } from 'effect'
 
+import { readOnly, unavailable } from './workspace-unavailable.ts'
+
 type Provider = AccountTarget['provider']
 
 const changeFailures: Partial<Record<ProviderError['reason'], WorkspaceError['reason']>> = {
@@ -24,8 +26,8 @@ export class ProviderAccounts extends Context.Service<
 >()('@harness/server/ProviderAccounts') {
   static readonly readOnly = Layer.succeed(ProviderAccounts, {
     add: () => Stream.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    makeDefault: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
-    signOut: () => Effect.fail(new WorkspaceError({ reason: 'ReadOnly' })),
+    makeDefault: readOnly,
+    signOut: readOnly,
   })
 
   static readonly fromControls = (
@@ -50,14 +52,13 @@ export class ProviderAccounts extends Context.Service<
                 Queue.offer(queue, AccountSignIn.cases.Prompted.make({ url: prompt.url })).pipe(
                   Effect.asVoid,
                 ),
-              ).pipe(Effect.mapError(() => new WorkspaceError({ reason: 'Unavailable' }))),
+              ).pipe(Effect.mapError(unavailable)),
             ),
             Effect.tap(({ id }) => invalidate({ provider, account: id })),
             Effect.flatMap((account) =>
               Queue.offer(queue, AccountSignIn.cases.SignedIn.make({ account })),
             ),
             Effect.andThen(Queue.end(queue)),
-            Effect.catch((error) => Queue.fail(queue, error)),
           ),
         ),
       makeDefault: ({ provider, account }) =>

@@ -113,20 +113,11 @@ const backgroundChecks = Stream.unwrap(
 
 type Polling = 'Off' | 'Foreground' | 'Background'
 
-const makePolling = Effect.gen(function* () {
-  const mode = yield* SubscriptionRef.make<Polling>('Off')
-
-  return {
-    changes: SubscriptionRef.changes(mode),
-    set: (next: Polling) => SubscriptionRef.set(mode, next),
-  }
-})
-
 export class QuotaPolling extends Context.Service<
   QuotaPolling,
-  Effect.Success<typeof makePolling>
+  SubscriptionRef.SubscriptionRef<Polling>
 >()('settings/QuotaPolling') {
-  static readonly layer = Layer.effect(this, makePolling)
+  static readonly layer = Layer.effect(this, SubscriptionRef.make<Polling>('Off'))
 }
 
 export const watchQuotaAccess = (inApp: boolean, system?: Stream.Stream<NotificationAccess>) => {
@@ -139,12 +130,12 @@ export const watchQuotaAccess = (inApp: boolean, system?: Stream.Stream<Notifica
     : Stream.succeed(fallback)
 
   return modes.pipe(
-    Stream.tap((mode) => QuotaPolling.use((polling) => polling.set(mode))),
+    Stream.tap((mode) => QuotaPolling.use(SubscriptionRef.set(mode))),
     Stream.drain,
   )
 }
 
-const changes = Stream.unwrap(Effect.map(QuotaPolling, (polling) => polling.changes)).pipe(
+const changes = Stream.unwrap(Effect.map(QuotaPolling, SubscriptionRef.changes)).pipe(
   Stream.changes,
 )
 

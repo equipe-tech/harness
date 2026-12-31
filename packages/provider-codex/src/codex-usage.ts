@@ -115,10 +115,6 @@ export const probeUsage = Effect.fnUntraced(
     client: HttpClient.HttpClient.With<HttpClientError.HttpClientError, Scope.Scope>,
     account: ProviderAccount,
   ) {
-    if (account.provider !== 'Codex') {
-      return yield* failed('Unsupported')
-    }
-
     const id = yield* Schema.decodeEffect(ChatGptAccountId)(account.id)
     const access = yield* auth.accountCredential(id, 'ReadOnly')
 

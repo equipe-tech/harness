@@ -3,6 +3,7 @@ import { ReaderPriority } from '@harness/agent-loop/thread-database'
 import { projectStopSequence, projectThreadStatus } from '@harness/agent-loop/thread-status'
 import type { ThreadId } from '@harness/contracts/ids'
 import type { AttachmentContent, AttachmentId } from '@harness/contracts/input-attachment'
+import type { ProviderUsage } from '@harness/contracts/provider-account'
 import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import type {
@@ -55,8 +56,6 @@ import { sessionSettings, threadSessionReader } from './workspace-thread-session
 import { startingSummary, threadStartup, toSummary } from './workspace-thread-summary.ts'
 import type { ThreadRow } from './workspace-thread-summary.ts'
 import { unavailable } from './workspace-unavailable.ts'
-
-export type { ThreadRevision } from './workspace-thread-revision.ts'
 
 type ThreadActivity = Pick<ThreadAuthority, 'running' | 'revision' | 'isLive'>
 
@@ -115,7 +114,7 @@ export class WorkspaceReader extends Context.Service<
       readonly sequence: number
     }) => Effect.Effect<void, WorkspaceError>
     readonly GetQuotas: (accounts: NewChat['accounts']) => ReturnType<typeof localProviderUsage>
-    readonly GetUsage: (force?: boolean) => ReturnType<typeof localProviderUsage>
+    readonly GetUsage: (force?: boolean) => Effect.Effect<ProviderUsage, WorkspaceError>
   }
 >()('@harness/server/WorkspaceReader') {}
 

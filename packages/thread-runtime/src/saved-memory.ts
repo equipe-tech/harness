@@ -146,7 +146,7 @@ export const storedMemory = (
   listed: ReturnType<typeof storedProjects>['includes'],
 ) => {
   const read = Effect.fnUntraced(function* (project: MemoryScope) {
-    if (project !== null && (!project || !(yield* listed(project)))) {
+    if (project !== null && !(yield* listed(project))) {
       return yield* new MemoryError({ reason: 'Unavailable' })
     }
 

@@ -28,7 +28,6 @@ const reviewerChoices = <M>(
     value: login,
     label: login,
     message: actions.changed(target, actionSlot(key), { _tag: 'RequestReview', login }),
-    disabled: false,
   }))
 
 export const requestReview = <M>(
@@ -103,7 +102,6 @@ const mergeChoices = <M>(
     label: methodLabels[method],
     icon: 'pullRequestMerged',
     message: actions.mergedWith(key, method),
-    disabled: false,
   }))
 }
 

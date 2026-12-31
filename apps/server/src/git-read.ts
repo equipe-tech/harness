@@ -69,12 +69,8 @@ const runRead = <A>(
   )
 }
 
-export const readGit = (
-  cwd: string,
-  args: ReadonlyArray<string>,
-  encoding: 'utf8' | 'latin1' = 'utf8',
-  input?: Uint8Array,
-) => runRead(cwd, args, (stdout) => collect(stdout, encoding), input)
+export const readGit = (cwd: string, args: ReadonlyArray<string>) =>
+  runRead(cwd, args, (stdout) => collect(stdout, 'utf8'))
 
 export const readGitStream = <A>(
   cwd: string,

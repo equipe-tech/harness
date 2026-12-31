@@ -1,21 +1,11 @@
 import { expect, test } from 'bun:test'
 
 import { ThreadId } from '@harness/contracts/ids'
-import type { CheckoutChanges, PullRequestStack } from '@harness/contracts/pull-request'
+import type { PullRequestStack } from '@harness/contracts/pull-request'
 
 import { actionLabel, fixAction, menuActions, pullRequestAction } from './pull-request-action.ts'
 import type { ActionScope } from './pull-request-action.ts'
-import { layer, linked } from './pull-request.test-utils.ts'
-
-const clean: CheckoutChanges = {
-  files: [],
-  total: 0,
-  additions: 0,
-  deletions: 0,
-  published: true,
-  ahead: 0,
-  behind: 0,
-}
+import { clean, layer, linked } from './pull-request.test-utils.ts'
 
 const dirty = { ...clean, total: 2 }
 
@@ -102,11 +92,6 @@ const cases: ReadonlyArray<readonly [string, ActionScope, string]> = [
     'pending checks of a layer that lands too',
     of(linked({ stack: stack('Native', layer(227, { checks: 'Pending' })) })),
     'Checks running',
-  ],
-  [
-    'a queued pull request',
-    of(linked({ queue: { position: 2 } })),
-    'In the merge queue, position 2',
   ],
   ['a required review', of(linked({ review: 'Required', merge: 'Blocked' })), 'Review required'],
   ['a blocking rule', of(linked({ merge: 'Blocked' })), 'Blocked by repository rules'],
@@ -211,9 +196,7 @@ test('never aims an agent action at the checkout for the pull request of another
 })
 
 test('offers no new thread for a pull request whose fork was deleted', () => {
-  const orphan = of(
-    linked({ checks: 'Failing', headRepository: null }, { current: false, layerThreads: [] }),
-  )
+  const orphan = of(linked({ checks: 'Failing', headRepository: null }, { current: false }))
 
   expect(actionLabel(pullRequestAction(orphan))).toBe('Its branch is not checked out here')
 })

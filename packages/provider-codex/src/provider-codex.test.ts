@@ -472,7 +472,7 @@ test('resets the timeout on stream activity and aborts after four minutes of sil
       const connected = yield* Deferred.make<AbortSignal>()
 
       const body = yield* Stream.fromQueue(frames).pipe(
-        Stream.map((value) => encoder.encode(value)),
+        Stream.encodeText,
         Stream.toReadableStreamEffect(),
       )
 
@@ -909,13 +909,28 @@ test('reports the captured Codex PNG decode frame as an image rejection only for
   })
 })
 
+const readUntilFailure = async (respond: Endpoint) => {
+  const events: Array<unknown> = []
+
+  const result = await execute(
+    Effect.gen(function* () {
+      const provider = yield* ModelProvider
+
+      return yield* provider.stream(request).pipe(
+        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        Effect.result,
+      )
+    }).pipe(Effect.provide(backendLayer(respond))),
+  )
+
+  return { events, result }
+}
+
 test.each([
   ['malformed SSE data', 'data: {bad json}\r\n\r\n'],
   ['a malformed known text part', item({ type: 'message', content: [{ type: 'output_text' }] })],
 ])('keeps a closed item and fails on %s without waiting for EOF', async (_name, malformed) => {
-  const closed: Array<unknown> = []
-
-  const layer = backendLayer(() =>
+  const { events, result } = await readUntilFailure(() =>
     Effect.succeed(
       sse(
         new ReadableStream<Uint8Array>({
@@ -929,18 +944,7 @@ test.each([
     ),
   )
 
-  const result = await execute(
-    Effect.gen(function* () {
-      const provider = yield* ModelProvider
-
-      return yield* provider.stream(request).pipe(
-        Stream.runForEach((event) => Effect.sync(() => closed.push(event))),
-        Effect.result,
-      )
-    }).pipe(Effect.provide(layer)),
-  )
-
-  expect(closed).toEqual([{ _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Keep me' } }])
+  expect(events).toEqual([{ _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Keep me' } }])
 
   expect(result).toMatchObject({
     _tag: 'Failure',
@@ -949,18 +953,7 @@ test.each([
 })
 
 test('emits closed text before failing when EOF arrives without a terminal event', async () => {
-  const events: Array<unknown> = []
-
-  const result = await execute(
-    Effect.gen(function* () {
-      const provider = yield* ModelProvider
-
-      return yield* provider.stream(request).pipe(
-        Stream.runForEach((event) => Effect.sync(() => events.push(event))),
-        Effect.result,
-      )
-    }).pipe(Effect.provide(backendLayer(() => Effect.succeed(sse(message('Keep me')))))),
-  )
+  const { events, result } = await readUntilFailure(() => Effect.succeed(sse(message('Keep me'))))
 
   expect(events).toEqual([{ _tag: 'ItemClosed', item: { _tag: 'AssistantText', text: 'Keep me' } }])
 

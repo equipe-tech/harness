@@ -4,7 +4,7 @@ import { Effect, Schema } from 'effect'
 import { Query } from 'effect/ui'
 
 import { decodeMessageFile, MessageFilePreview } from '../workspace/message-file-preview.ts'
-import { WorkspaceClient, workspaceFailure } from '../workspace/services/WorkspaceClient.ts'
+import { workspaceCall } from '../workspace/services/WorkspaceClient.ts'
 
 export class GetMessageFile extends Query.Service<GetMessageFile>()('workspace/GetMessageFile', {
   args: { id: ThreadId, path: Schema.String, attempt: Schema.Natural },
@@ -14,13 +14,10 @@ export class GetMessageFile extends Query.Service<GetMessageFile>()('workspace/G
   idleTimeToLive: 0,
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const client = yield* WorkspaceClient
-
-      return ({ id, path }) =>
-        client
-          .GetMessageFile({ id, path })
-          .pipe(Effect.mapError(workspaceFailure), Effect.flatMap(decodeMessageFile))
-    }),
+    workspaceCall(
+      (client) =>
+        ({ id, path }) =>
+          client.GetMessageFile({ id, path }).pipe(Effect.flatMap(decodeMessageFile)),
+    ),
   )
 }

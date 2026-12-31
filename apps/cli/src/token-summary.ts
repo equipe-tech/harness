@@ -68,10 +68,7 @@ const rewrites = (responses: ReadonlyArray<ResponseTokens>) =>
       thread
         .toSorted((a, b) => a.startedAt - b.startedAt)
         .map((response, index, sorted) => {
-          const previous = sorted[index - 1]
-
-          const growth =
-            previous === undefined ? response.prompt : response.prompt - previous.prompt
+          const growth = response.prompt - (sorted[index - 1]?.prompt ?? 0)
 
           return [response, Math.max(0, response.cacheWrite - Math.max(0, growth))] as const
         }),

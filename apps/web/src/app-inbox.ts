@@ -4,6 +4,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { listedThread, triageQueue } from './app-queries.ts'
 import type { ThreadResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
@@ -30,17 +31,15 @@ const openedInbox = ({ listView }: AppModel) => ({
   workerPanel: closedPanel,
 })
 
-type Update = Parameters<typeof pickedThread>[0]
-
-export const triagedThread = ({ queries, model, props }: Update) =>
+export const triagedThread = ({ queries, model, props }: AppUpdate) =>
   model.view === 'Inbox' && !coversThread(model)
     ? shownThreadId(queries.workspace, model, props.selected)
     : null
 
-export const nextTriaged = ($: Update, id: ThreadId) =>
+export const nextTriaged = ($: AppUpdate, id: ThreadId) =>
   attentionTarget(triageQueue($), id, 'Next') ?? null
 
-export const advancedTriage = ($: Update, id: ThreadId, next: ThreadId | null) => {
+export const advancedTriage = ($: AppUpdate, id: ThreadId, next: ThreadId | null) => {
   const queue = triageQueue($).filter((thread) => thread.id !== id)
   const target = queue.find((thread) => thread.id === next) ?? queue[0]
 
@@ -108,12 +107,7 @@ export const inboxUpdates = {
   PickedInboxThread: pickedInboxThread,
   SubmittedAnswer: submitted,
   EditedAnswer: editedAnswer,
-  SettledAnswer: AppDef.update('SettledAnswer', ($, message) =>
-    $.combine(
-      ($) => answeredDraft($, message),
-      ($) => settled($, message),
-    ),
-  ),
+  SettledAnswer: AppDef.update('SettledAnswer', ($) => $.combine(answeredDraft, settled)),
 }
 
 export const answeredSubscription = ({ pendingAnswer }: AppModel, thread: ThreadResult) => {

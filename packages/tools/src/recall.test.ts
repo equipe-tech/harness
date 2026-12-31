@@ -5,8 +5,7 @@ import { join } from 'node:path'
 import { BunFileSystem } from '@effect/platform-bun'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
 import { RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
-import { Effect, FileSystem, Layer } from 'effect'
-import { Schema } from 'effect'
+import { Effect, FileSystem, Layer, Schema } from 'effect'
 
 import { makeRecall } from './recall.ts'
 

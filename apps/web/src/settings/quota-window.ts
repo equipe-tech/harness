@@ -203,12 +203,12 @@ export const quotaResetDetail = (resetsAt: number, now: number | null) => {
   return `Resets in ${remaining(resetsAt, now)} · ${quotaTime(resetsAt)}`
 }
 
-export const quotaResetCountdown = (resetsAt: number, now: number, format = localFormat) => {
+export const quotaResetCountdown = (resetsAt: number, now: number) => {
   if (!validReset(resetsAt)) {
     return ''
   }
 
-  const moment = quotaMoment(resetsAt, now, format).replace(/^at /u, '')
+  const moment = quotaMoment(resetsAt, now).replace(/^at /u, '')
 
   return resetsAt <= now ? `Reset ${moment}` : `Resets ${moment} · in ${remaining(resetsAt, now)}`
 }

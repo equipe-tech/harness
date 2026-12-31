@@ -132,7 +132,7 @@ export const sideChatsOf = (
   ].filter(({ id }) => !deletingThread(changes, id))
 }
 
-type SideStatus = Exclude<ThreadSummary['status'], 'Idle'>
+export type SideStatus = Exclude<ThreadSummary['status'], 'Idle'>
 
 const priority: ReadonlyArray<SideStatus> = ['Waiting', 'Failed', 'Done', 'Running']
 
@@ -170,5 +170,3 @@ export const sideStatusLabel: Record<SideStatus, string> = {
   Done: 'Side chat has a new result',
   Running: 'Side chat running',
 }
-
-export type { SideStatus }

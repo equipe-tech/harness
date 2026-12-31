@@ -26,6 +26,7 @@ import { backgroundWatch, deleteBackgroundCommand } from './background-watch.ts'
 import { makeCheckoutRecovery } from './checkout-recovery.ts'
 import type { RemoteCommand } from './remote-commands.ts'
 import {
+  appendEvents,
   failure,
   pollUntil,
   reply,
@@ -35,6 +36,7 @@ import {
   threadProject,
 } from './scenario.test-utils.ts'
 import { savedEvents, storedThread } from './thread-attempt.ts'
+import { notes } from './thread-requests.fixture.ts'
 import { makeThreadWatches, verifyCheckout } from './thread-watches.ts'
 import { localWorkspace, WorkspaceReader } from './workspace.ts'
 
@@ -101,12 +103,10 @@ test('a watch holds the thread, survives a restart and continues the agent once'
       const second = yield* serve(database, provider)
       const events = yield* pollUntil(savedEvents(database, id), (saved) => ended(saved) === 2)
 
-      const notes = provider
-        .requestAt(2)
-        .messages.flatMap((message) => (message._tag === 'RunNote' ? [message.text] : []))
+      const text = notes(provider.requestAt(2)).join('\n')
 
-      expect(notes.join('\n')).toContain('"Release": its check succeeded (exit 0).')
-      expect(notes.join('\n')).not.toContain('version 7')
+      expect(text).toContain('"Release": its check succeeded (exit 0).')
+      expect(text).not.toContain('version 7')
 
       expect(provider.requestAt(3).messages.at(-1)).toMatchObject({
         _tag: 'ToolResult',
@@ -233,13 +233,15 @@ const seedRun = Effect.gen(function* () {
   const project = yield* threadProject
   const runId = RunId.make('origin')
 
-  yield* Effect.flatMap(ThreadStore, (store) =>
-    store.appendBatch(project.id, startedInput(InputId.make('first'), runId)),
-  ).pipe(Effect.provide(ThreadStore.sqlite(project.database)))
+  yield* appendEvents(project.database, project.id, startedInput(InputId.make('first'), runId))
 
-  const start = (watches: Effect.Success<ReturnType<typeof makeThreadWatches>>, command: string) =>
+  const start = (
+    watches: Effect.Success<ReturnType<typeof makeThreadWatches>>,
+    command: string,
+    timeout = 600,
+  ) =>
     watches.service.start(
-      { action: 'start', kind: 'check', name: 'Release', command, timeout: 600 },
+      { action: 'start', kind: 'check', name: 'Release', command, timeout },
       {
         threadId: project.id,
         runId,
@@ -248,8 +250,14 @@ const seedRun = Effect.gen(function* () {
       },
     )
 
-  return { ...project, runId, start }
+  return { ...project, start }
 })
+
+const quietHost = {
+  settled: () => undefined,
+  changed: () => undefined,
+  verify: () => Effect.void,
+}
 
 test('cancelling a watch interrupts the check that is running', () =>
   run(
@@ -268,11 +276,7 @@ test('cancelling a watch interrupts the check that is running', () =>
                 Effect.andThen(Effect.never),
                 Effect.ensuring(Effect.sync(() => released++)),
               ),
-        {
-          settled: (thread) => settled.push(thread),
-          changed: () => undefined,
-          verify: () => Effect.void,
-        },
+        { ...quietHost, settled: (thread) => settled.push(thread) },
       )
 
       const watch = yield* start(watches, 'true')
@@ -290,11 +294,7 @@ test('resuming the saved watches prepares a database that has no background wait
     Effect.gen(function* () {
       const { database, id } = yield* threadProject
 
-      const watches = yield* makeThreadWatches(database, () => Effect.never, {
-        settled: () => undefined,
-        changed: () => undefined,
-        verify: () => Effect.void,
-      })
+      const watches = yield* makeThreadWatches(database, () => Effect.never, quietHost)
 
       yield* watches.resume.pipe(Effect.timeout('2 seconds'))
 
@@ -317,7 +317,7 @@ test('a check that is not successful yet keeps other resident histories', () =>
             options?.syntaxOnly
               ? Effect.succeed({ exitCode: 0, output: '' })
               : Effect.as(Queue.offer(checked, 1), { exitCode: 1, output: '' }),
-          { settled: () => undefined, changed: () => undefined, verify: () => Effect.void },
+          quietHost,
         )
 
         yield* start(watches, 'true')
@@ -353,8 +353,7 @@ test('never runs a check in a directory that replaced the saved checkout', () =>
       const sessions = yield* CommandSessions
 
       const watches = yield* makeThreadWatches(database, sessions.check, {
-        settled: () => undefined,
-        changed: () => undefined,
+        ...quietHost,
         verify: () => Effect.fail(new WorkspaceError({ reason: 'WorktreeConflict' })),
       })
 
@@ -438,13 +437,7 @@ for (const { name, results, result, checks, timeout = 150 } of outcomes) {
   test(`watch outcome: ${name}`, () =>
     run(
       Effect.gen(function* () {
-        const { database, id, cwd } = yield* threadProject
-        const runId = RunId.make('origin')
-
-        yield* Effect.flatMap(ThreadStore, (store) =>
-          store.appendBatch(id, startedInput(InputId.make('first'), runId)),
-        ).pipe(Effect.provide(ThreadStore.sqlite(database)))
-
+        const { database, id, start } = yield* seedRun
         const checked = yield* Queue.unbounded<number>()
         const settled = yield* Deferred.make<ThreadId>()
         let count = 0
@@ -465,15 +458,11 @@ for (const { name, results, result, checks, timeout = 150 } of outcomes) {
           })
 
         const watches = yield* makeThreadWatches(database, check, {
+          ...quietHost,
           settled: (thread) => Deferred.doneUnsafe(settled, Effect.succeed(thread)),
-          changed: () => undefined,
-          verify: () => Effect.void,
         })
 
-        yield* watches.service.start(
-          { action: 'start', kind: 'check', name: 'Release', command: 'true', timeout },
-          { threadId: id, runId, toolCallId: ToolCallId.make('call'), workingDirectory: cwd },
-        )
+        yield* start(watches, 'true', timeout)
 
         for (const [index, at] of checks.entries()) {
           expect(yield* Queue.take(checked)).toBe(at)

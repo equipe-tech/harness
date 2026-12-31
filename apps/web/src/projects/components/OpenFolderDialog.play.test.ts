@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 import { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import type { ProjectFolder } from '@harness/contracts/workspace-rpc'
+import type { ProjectDefaults, ProjectFolder } from '@harness/contracts/workspace-rpc'
 import { Deferred, Effect, Layer } from 'effect'
 import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
@@ -29,6 +29,30 @@ const folders: ReadonlyArray<ProjectFolder> = [
 const field = HtmlLocator.role('textbox', { name: 'Folder path' })
 const addButton = HtmlLocator.role('button', { name: 'Add project' })
 
+const dialog = (
+  added: Array<string>,
+  browse: (path: string) => Effect.Effect<ReadonlyArray<ProjectFolder>>,
+  defaults: Effect.Effect<ProjectDefaults, WorkspaceError> = Effect.succeed({
+    host: 'studio',
+    folder: '~/Workspaces',
+  }),
+) =>
+  OpenFolderDialogNoDeps.pipe(
+    Component.provide(
+      Layer.mergeAll(
+        GetProjectDefaults.toLayer(() => defaults),
+        BrowseFolders.toLayer(({ path }) => browse(path)),
+        AddProject.toLayer(({ path }) =>
+          Effect.sync(() => {
+            added.push(path)
+
+            return { name: path.slice(path.lastIndexOf('/') + 1), path }
+          }),
+        ),
+      ),
+    ),
+  )
+
 test('ignores stale folder actions until the server returns matches for the typed path', async () => {
   const added: Array<string> = []
   const match = { name: 'zinc', path: '/work/zinc', git: false, branch: null, added: false }
@@ -37,25 +61,12 @@ test('ignores stale folder actions until the server returns matches for the type
     Effect.gen(function* () {
       const fresh = yield* Deferred.make<ReadonlyArray<ProjectFolder>>()
 
-      const dialog = OpenFolderDialogNoDeps.pipe(
-        Component.provide(
-          Layer.mergeAll(
-            GetProjectDefaults.toLayer(() =>
-              Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
-            ),
-            BrowseFolders.toLayer(({ path }) =>
-              path === '/work/zinc' ? Deferred.await(fresh) : Effect.succeed(folders),
-            ),
-            AddProject.toLayer(({ path }) => {
-              added.push(path)
-
-              return Effect.succeed({ name: 'zinc', path })
-            }),
-          ),
+      const play = yield* HtmlPlay.make(
+        dialog(added, (path) =>
+          path === '/work/zinc' ? Deferred.await(fresh) : Effect.succeed(folders),
         ),
+        {},
       )
-
-      const play = yield* HtmlPlay.make(dialog, {})
 
       yield* play.expect(HtmlLocator.role('option')).toHaveCount(2)
 
@@ -108,31 +119,16 @@ test('ignores stale folder actions until the server returns matches for the type
 test('adds the folder that the typed name starts and refuses a path without folders', async () => {
   const added: Array<string> = []
 
-  const dialog = OpenFolderDialogNoDeps.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        GetProjectDefaults.toLayer(() =>
-          Effect.succeed({ host: 'studio', folder: '~/Workspaces' }),
-        ),
-        BrowseFolders.toLayer(({ path }) => {
+  const emitted = await run(
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(
+        dialog(added, (path) => {
           const typed = path.slice(path.lastIndexOf('/') + 1)
 
           return Effect.succeed(folders.filter(({ name }) => name.startsWith(typed)))
         }),
-        AddProject.toLayer(({ path }) =>
-          Effect.sync(() => {
-            added.push(path)
-
-            return { name: 'ledger', path }
-          }),
-        ),
-      ),
-    ),
-  )
-
-  const emitted = await run(
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(dialog, {})
+        {},
+      )
 
       yield* play.expect(field).toHaveValue('~/Workspaces/')
 
@@ -164,21 +160,14 @@ test('adds the folder that the typed name starts and refuses a path without fold
 })
 
 test('asks for a typed path when the default folder is unreadable and browses the typed path', async () => {
-  const dialog = OpenFolderDialogNoDeps.pipe(
-    Component.provide(
-      Layer.mergeAll(
-        GetProjectDefaults.toLayer(() =>
-          Effect.fail(WorkspaceError.make({ reason: 'Unavailable' })),
-        ),
-        BrowseFolders.toLayer(() => Effect.succeed(folders)),
-        AddProject.toLayer(() => Effect.never),
-      ),
-    ),
-  )
+  const unreadable = Effect.fail(WorkspaceError.make({ reason: 'Unavailable' }))
 
   await run(
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(dialog, {})
+      const play = yield* HtmlPlay.make(
+        dialog([], () => Effect.succeed(folders), unreadable),
+        {},
+      )
 
       yield* play
         .expect(HtmlLocator.role('alert'))

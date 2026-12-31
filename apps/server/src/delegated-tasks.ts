@@ -255,23 +255,15 @@ export const makeDelegatedTasks = <E>(
       closed.set(JSON.stringify([id, runId]), { id, runId })
     }
 
-    const stopWorkers = (
-      coordinator: ThreadId,
-      events: ReadonlyArray<ThreadEvent>,
-      runId: RunId,
-    ) => {
-      return Effect.forEach(
+    const stopWorkers = (coordinator: ThreadId, events: ReadonlyArray<ThreadEvent>, runId: RunId) =>
+      Effect.forEach(
         stoppedTasks(events, runId),
         ([worker, task]) =>
           setups.settingUp(worker)
             ? Effect.sync(() => taskFinished(coordinator, runId))
             : stops.stopClosedTask(worker, { coordinator, reason: 'Closed', task }, events),
-        {
-          concurrency: 'unbounded',
-          discard: true,
-        },
+        { concurrency: 'unbounded', discard: true },
       )
-    }
 
     const stopCancelledTasks = (id: ThreadId, runId?: RunId) =>
       Effect.gen(function* () {

@@ -163,7 +163,7 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
           owner: $.model.job.github.owner,
           job: null,
           failure: creationFailureText(reason),
-        }).run(RefreshGitHub.make().pipe(Command.asNoop))
+        }).run(RefreshGitHub.make())
       }
 
       return $.model.job?.path === null || $.model.job?.path === undefined
@@ -184,7 +184,7 @@ export const NewProjectDialogNoDeps = NewProjectDef.make({
       $.model.adding || $.model.stage !== 'Refused'
         ? $.model
         : $.evolve({ stage: 'Editing', job: null, refusal: null, failure: null }),
-    RequestedRefresh: ($) => $.run(RefreshGitHub.make().pipe(Command.asNoop)),
+    RequestedRefresh: ($) => $.run(RefreshGitHub.make()),
     ClickedConnect: ($) => $.evolve({ signIn: signInPrompt.opened }).run(startSignIn),
     SignInProgressed: ($, { event }) =>
       event._tag === 'SignedIn'
@@ -218,7 +218,6 @@ export const NewProjectDialog = NewProjectDialogNoDeps.pipe(
       InspectProjectTarget.layer,
       ConnectGitHub.layer,
       StartProjectCreation.layer,
-      RefreshGitHub.layer,
       AddProject.layer,
     ).pipe(Layer.provide(WorkspaceClient.layer)),
   ),

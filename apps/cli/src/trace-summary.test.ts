@@ -176,18 +176,19 @@ test('groups only valid browser reports by receipt, never treating server spans 
 
   const summary = summarizeTrace(
     'trace',
-    records.map((record) => JSON.stringify(record)),
+    [],
     Option.some(start),
+    records.map((record) => JSON.stringify(record)),
   )
 
-  expect(summary).toContain('to 2026-12-10T10:53:20.012Z: 12 records')
+  expect(summary).toStartWith('No trace records in trace.\n')
   expect(summary).not.toContain('Browser.workspaceRecovery')
   expect(summary).not.toContain('private')
 
   expect(
     summary
       .split('\n')
-      .slice(7, 10)
+      .slice(4, 7)
       .map((line) => line.split(/\s{2,}/u).slice(1)),
   ).toEqual([
     ['SocketCloseError', 'Delta', '2', '13000 ms', '4300 ms', '7900 ms', '7900 ms'],

@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { signal, thread } from './agent-loop.fixture.ts'
 import { workerFlag } from './cell-protocol.ts'
 import type { HostMessage, WorkerMessage } from './cell-protocol.ts'
-import { CellWorkerFactory } from './cell-runtime.ts'
+import { CellWorkerFactory } from './cell-worker-pool.ts'
 import { CodeModeCells } from './code-mode-cells.ts'
 import { ThreadStore } from './thread-store.ts'
 import type { ThreadStoreError } from './thread-store.ts'
@@ -104,12 +104,25 @@ test('reports an oversized host result without sending its value to QuickJS', as
   })
 })
 
+const stepGate = () => {
+  const entered = Deferred.makeUnsafe<void>()
+  const release = Deferred.makeUnsafe<void>()
+
+  return {
+    entered: Deferred.await(entered),
+    release: signal(release),
+    run: signal(entered).pipe(
+      Effect.andThen(Deferred.await(release)),
+      Effect.as({ _tag: 'Completed', content: 42 } as const),
+    ),
+  }
+}
+
 test('yields a cell with a pending nested call and collects it later', async () => {
   const { first, next, cellId } = await withCells(
     Effect.gen(function* () {
       const cells = yield* CodeModeCells
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
+      const step = stepGate()
 
       const cellId = yield* cells.start({
         ...start(`
@@ -119,18 +132,14 @@ test('yields a cell with a pending nested call and collects it later', async () 
           result
         `),
         tools: [{ name: 'hold', help: '' }],
-        invoke: () =>
-          signal(entered).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({ _tag: 'Completed', content: 17 }),
-          ),
+        invoke: () => step.run,
       })
 
-      yield* Deferred.await(entered)
+      yield* step.entered
 
       const first = yield* cells.observe(owner, cellId, { ...observationOptions, yieldTimeMs: 0 })
 
-      yield* signal(release)
+      yield* step.release
 
       const next = yield* cells.observe(owner, cellId, observationOptions)
 
@@ -147,15 +156,14 @@ test('yields a cell with a pending nested call and collects it later', async () 
     truncated: true,
   })
 
-  expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '17' }, output: 'after' })
+  expect(next).toEqual({ cellId, state: { _tag: 'Completed', value: '42' }, output: 'after' })
 })
 
 test('bounds images across waits and reports unavailable storage without printing the data', async () => {
   const { first, next } = await withCells(
     Effect.gen(function* () {
       const cells = yield* CodeModeCells
-      const entered = yield* Deferred.make<void>()
-      const release = yield* Deferred.make<void>()
+      const step = stepGate()
 
       const cellId = yield* cells.start({
         ...start(`
@@ -175,18 +183,14 @@ test('bounds images across waits and reports unavailable storage without printin
           check("iVBORw0KGgo=")
         `),
         tools: [{ name: 'hold', help: '' }],
-        invoke: () =>
-          signal(entered).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({ _tag: 'Completed', content: null }),
-          ),
+        invoke: () => step.run,
       })
 
-      yield* Deferred.await(entered)
+      yield* step.entered
 
       const first = yield* cells.observe(owner, cellId, observationOptions)
 
-      yield* signal(release)
+      yield* step.release
 
       return { first, next: yield* cells.observe(owner, cellId, observationOptions) }
     }),
@@ -207,20 +211,6 @@ test('bounds images across waits and reports unavailable storage without printin
   expect(next.state).toEqual({ _tag: 'Completed', value: 'RangeError' })
   expect(JSON.stringify([first, next])).not.toContain('iVBORw0KGgo')
 })
-
-const stepGate = () => {
-  const entered = Deferred.makeUnsafe<void>()
-  const release = Deferred.makeUnsafe<void>()
-
-  return {
-    entered: Deferred.await(entered),
-    release: signal(release),
-    run: signal(entered).pipe(
-      Effect.andThen(Deferred.await(release)),
-      Effect.as({ _tag: 'Completed', content: 42 } as const),
-    ),
-  }
-}
 
 test('delivers a reserved yield before collecting a terminal result that is already committed', async () => {
   const finished = Deferred.makeUnsafe<void>()

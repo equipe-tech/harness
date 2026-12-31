@@ -168,12 +168,6 @@ export class DirectoryInstructions extends Context.Service<
         const touched = paths.map((path, index) => ({ path: resolve(root, path), index }))
         const groups = Map.groupBy(touched, ({ path }) => dirname(path))
 
-        if (groups.size === touched.length) {
-          return yield* Effect.forEach(touched, ({ path }) => directoriesTo(root, path), {
-            concurrency,
-          })
-        }
-
         const work: Array<Effect.Effect<void>> = []
         const chains: Array<Array<string>> = []
 

@@ -7,6 +7,7 @@ import { chatThread, sideParent } from './app-chat-thread.ts'
 import { namedSources, threadCommandContext, threadCommands, threadDrawer } from './app-commands.ts'
 import type { ThreadCommandMessage } from './app-commands.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import {
   listedThread,
   selectedId,
@@ -47,15 +48,13 @@ import {
 import type { Trigger } from './workspace/composer-trigger.ts'
 import { editedChips } from './workspace/image-chips.ts'
 import { holdsOnlyBranch } from './workspace/new-chat-draft.ts'
-import { movedRecall, steppedPrompt } from './workspace/prompt-history.ts'
+import { steppedPrompt } from './workspace/prompt-history.ts'
 import { completedSideCommand } from './workspace/side-command.ts'
 import { blankDraft } from './workspace/thread-draft.ts'
 import type { ThreadDraft } from './workspace/thread-draft.ts'
 import { isSideChat } from './workspace/thread-summary.ts'
 import { coversCoordinator, workersOf } from './workspace/worker-panel.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
-
-type Update = Parameters<typeof startedChat>[0]
 
 export const uploadImages = (id: ThreadId, uploads: ReadonlyArray<PickedImage>) =>
   uploads.map(({ key, file }) =>
@@ -78,7 +77,7 @@ export const editedDraft = AppDef.update('EditedDraft', ($, { id, message, caret
   }).run(...uploadImages(id, uploads))
 })
 
-const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trigger) => {
+const withTrigger = ($: AppUpdate, id: ThreadId, next: (draft: ThreadDraft) => Trigger) => {
   const draft = $.model.drafts[id] ?? blankDraft
   const trigger = next(draft)
 
@@ -89,8 +88,9 @@ const withTrigger = ($: Update, id: ThreadId, next: (draft: ThreadDraft) => Trig
 
 export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
   const draft = $.model.drafts[id] ?? blankDraft
+  const { recall } = draft
 
-  return draft.recall === null
+  return recall === null
     ? withTrigger($, id, () => nextTrigger(draft.trigger, draft.message, caret, 'Move'))
     : $.evolve({
         drafts: (drafts) => ({
@@ -98,7 +98,7 @@ export const movedCaret = AppDef.update('MovedCaret', ($, { id, caret }) => {
           [id]: {
             ...draft,
             trigger: nextTrigger(draft.trigger, draft.message, caret, 'Move'),
-            recall: movedRecall(draft.recall, caret),
+            recall: { ...recall, caret },
           },
         }),
       })
@@ -133,7 +133,7 @@ export const steppedPromptHistory = AppDef.update('SteppedPromptHistory', ($, { 
       })
 })
 
-const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
+const activeThread = ({ model, queries, props }: AppUpdate, id: ThreadId) => {
   const selected = AsyncResult.isSuccess(queries.workspace)
     ? selectedId(queries.workspace, model, props.selected)
     : (model.selected ?? props.selected)
@@ -144,11 +144,11 @@ const activeThread = ({ model, queries, props }: Update, id: ThreadId) => {
   return !model.composing && model.settings === null && shown
 }
 
-export const activeComposer = ($: Update, id: ThreadId) =>
+export const activeComposer = ($: AppUpdate, id: ThreadId) =>
   activeThread($, id) && !startingThread($.queries, id)
 
 const currentDrawer = (
-  $: Update,
+  $: AppUpdate,
   id: ThreadId,
   shownFiles: typeof $.queries.files = $.queries.files,
 ) => {
@@ -185,7 +185,11 @@ const currentDrawer = (
   return drawer && { drawer, draft, trigger: draft.trigger, context }
 }
 
-export const enteredDrawerRow = ($: Update, id: ThreadId, shown: typeof ShownRow.Type | null) => {
+export const enteredDrawerRow = (
+  $: AppUpdate,
+  id: ThreadId,
+  shown: typeof ShownRow.Type | null,
+) => {
   const trigger = $.model.drafts[id]?.trigger
 
   if (trigger?._tag !== 'Open') {
@@ -379,7 +383,7 @@ export const requestedArchive = AppDef.update('RequestedArchive', ($, { _tag, ..
   )
 })
 
-const commandStep = ($: Update, message: ThreadCommandMessage) => {
+const commandStep = ($: AppUpdate, message: ThreadCommandMessage) => {
   switch (message._tag) {
     case 'ChangedModelMenu':
       return changedModelMenu($, message)

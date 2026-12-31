@@ -7,7 +7,7 @@ import { installHistoryRevisions } from './history-revisions.ts'
 
 export const thread = ThreadId.make('held')
 
-export const seeded = Effect.gen(function* () {
+export const historyTable = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
 
   yield* sql`CREATE TABLE thread_events (
@@ -16,6 +16,12 @@ export const seeded = Effect.gen(function* () {
   ) WITHOUT ROWID`
 
   yield* installHistoryRevisions(sql)
+
+  return sql
+})
+
+export const seeded = Effect.gen(function* () {
+  const sql = yield* historyTable
 
   yield* sql`INSERT INTO thread_events (thread_id, sequence, payload, recorded_at) VALUES ('held', 1, '{"_tag":"RunEnded","runId":"run"}', 1)`
 

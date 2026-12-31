@@ -376,13 +376,7 @@ export const pullRequestCases = (now: number) => {
         ended: { by: author, at: now - 5 * hour },
         createdAt: now - 26 * hour,
         activity: [
-          {
-            _tag: 'Commit',
-            id: 'f'.repeat(40),
-            author,
-            headline: 'feat: gzip',
-            at: now - 26 * hour,
-          },
+          commit('f', 'feat: gzip', 26 * 60),
           said('ayla', 'Expiring them is enough. Compression adds a step to every read.', 310),
         ],
       },

@@ -14,7 +14,7 @@ const dialog = HtmlLocator.role('alertdialog', { name: 'Remove harness?' })
 const confirm = Locator.inside(dialog, HtmlLocator.role('button', { name: 'Remove project' }))
 
 test('removes the project only after confirmation and keeps the dialog open after a refusal', () => {
-  HtmlScene.start(ProjectDetailNoDeps, { live: true, project })
+  HtmlScene.start(ProjectDetailNoDeps, { live: true, project, refreshing: false })
     .click(HtmlLocator.role('button', { name: 'Remove' }))
     .expect(dialog)
     .toExist()

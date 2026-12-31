@@ -18,9 +18,7 @@ class RequestNotificationAccess extends Command.Service<RequestNotificationAcces
 ) {
   static readonly layer = this.toLayer(
     Effect.succeed(() =>
-      typeof Notification === 'undefined'
-        ? Effect.succeed<NotificationAccess>('Unsupported')
-        : Effect.promise(() => Notification.requestPermission()).pipe(Effect.map(currentAccess)),
+      Effect.promise(() => Notification.requestPermission()).pipe(Effect.map(currentAccess)),
     ),
   )
 }
@@ -94,6 +92,9 @@ const blockedNotice = <M>(h: Html.H<M>, access: NotificationAccess | null) => {
 const blocked = (access: NotificationAccess | null) =>
   access === 'Denied' || access === 'Unsupported'
 
+const changed = (preferences: Preferences, change: Partial<Preferences>) =>
+  NotificationsPageEvents.RequestedPreferences({ preferences: { ...preferences, ...change } })
+
 const NotificationsPageNoDeps = Html.component({
   name: 'NotificationsPage',
   props: Schema.Struct({ preferences: Preferences }),
@@ -105,23 +106,14 @@ const NotificationsPageNoDeps = Html.component({
   update: {
     ChangedAccess: ($, { access }) => $.evolve({ access }),
     ToggledInAppNotifications: ($, { checked }) =>
-      $.emit(
-        NotificationsPageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, inAppNotifications: checked },
-        }),
-      ),
+      $.emit(changed($.props.preferences, { inAppNotifications: checked })),
     ToggledSystemNotifications: ($, { checked }) => {
-      const change = (systemNotifications: boolean) =>
-        NotificationsPageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, systemNotifications },
-        })
-
       if (!checked) {
-        return $.emit(change(false))
+        return $.emit(changed($.props.preferences, { systemNotifications: false }))
       }
 
       if ($.model.access === 'Granted') {
-        return $.emit(change(true))
+        return $.emit(changed($.props.preferences, { systemNotifications: true }))
       }
 
       return blocked($.model.access)
@@ -133,34 +125,18 @@ const NotificationsPageNoDeps = Html.component({
           )
     },
     ToggledAttentionOnly: ($, { checked }) =>
-      $.emit(
-        NotificationsPageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, attentionOnly: checked },
-        }),
-      ),
+      $.emit(changed($.props.preferences, { attentionOnly: checked })),
     ReceivedAccess: ($, { access }) =>
       access === 'Granted'
-        ? $.evolve({ access }).emit(
-            NotificationsPageEvents.RequestedPreferences({
-              preferences: { ...$.props.preferences, systemNotifications: true },
-            }),
-          )
+        ? $.evolve({ access }).emit(changed($.props.preferences, { systemNotifications: true }))
         : $.evolve({ access }),
     ChangedContentMenu: ($, { open }) => $.evolve({ contentMenu: open }),
     PickedContent: ($, { notificationContent }) =>
-      $.evolve({ contentMenu: false }).emit(
-        NotificationsPageEvents.RequestedPreferences({
-          preferences: { ...$.props.preferences, notificationContent },
-        }),
-      ),
+      $.evolve({ contentMenu: false }).emit(changed($.props.preferences, { notificationContent })),
     ChangedSoundMenu: ($, { open }) => $.evolve({ soundMenu: open }),
     PickedSound: ($, { sound }) =>
       $.evolve({ soundMenu: false })
-        .emit(
-          NotificationsPageEvents.RequestedPreferences({
-            preferences: { ...$.props.preferences, completionSound: sound },
-          }),
-        )
+        .emit(changed($.props.preferences, { completionSound: sound }))
         .run(PlayCompletionSound.make({ sound }).pipe(Command.asNoop)),
     ClickedPlaySound: ($) =>
       $.run(

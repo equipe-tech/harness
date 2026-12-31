@@ -1,6 +1,6 @@
 import { ProviderName } from '@harness/contracts/provider-account'
 import type { UsageReport } from '@harness/contracts/usage-report'
-import { Layer, Schema } from 'effect'
+import { Layer, Number as Num, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
@@ -16,7 +16,7 @@ import {
   slotName,
   UsagePeriod,
 } from '../usage-period.ts'
-import { columnTotal, UsageScale } from '../usage-plot.ts'
+import { UsageScale } from '../usage-plot.ts'
 import {
   originReport,
   priceNote,
@@ -110,7 +110,7 @@ const controls = (h: H, model: Model, range: string | undefined) =>
       open: model.menu === 'Period',
       value: model.period,
       items: periodItems,
-      detail: h.span.class('usage-range').children(range),
+      detail: h.span.class('usage-range truncate').children(range),
       picked: (period) => UsageHistoryMessage.PickedPeriod({ period }),
       changedOpen: changedMenu('Period'),
     }),
@@ -199,8 +199,8 @@ const timeRows = ({ model, metric, starts, now, report, summary }: ReportView) =
         start,
         label: slotLabel(model.period, start),
         values,
-        total: columnTotal(values),
-        other: columnTotal(others[slot] ?? []),
+        total: Num.sumAll(values),
+        other: Num.sumAll(others[slot] ?? []),
       }
     })
     .filter(({ start }) => start <= now)

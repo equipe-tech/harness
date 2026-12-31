@@ -3,7 +3,7 @@ import type { Html } from 'effect/ui/html'
 
 type RunUsage = NonNullable<ThreadDetail['runUsage']>
 
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact' })
+export const compact = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 export const tokenCount = (tokens: number) => compact.format(tokens).replace('K', 'k')
 

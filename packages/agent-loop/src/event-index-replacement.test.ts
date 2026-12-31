@@ -9,9 +9,13 @@ import { Effect, FileSystem } from 'effect'
 import { openEventDatabase } from './event-schema.ts'
 import { replacedTaskTriggers } from './open-task-runs.ts'
 import { ReadSavedHistory } from './schema-update.ts'
-import { serverDatabase, threadDatabaseWorkers } from './thread-database.ts'
+import { threadDatabaseWorkers } from './thread-database.ts'
 import { readOpenTaskRuns, readTaskProgress, ThreadStore } from './thread-store.ts'
-import { open as openCatalog, withCatalog } from './workspace-change-journal.fixture.ts'
+import {
+  open as openCatalog,
+  requiredDatabase,
+  withCatalog,
+} from './workspace-change-journal.fixture.ts'
 import { installWorkspaceJournal } from './workspace-change-journal.ts'
 
 const currentIndexes = [
@@ -57,12 +61,6 @@ const events = [
 
 const open = (filename: string) =>
   openEventDatabase(filename).pipe(Effect.provide(threadDatabaseWorkers(filename)), Effect.scoped)
-
-const workers = Effect.fnUntraced(function* (filename: string) {
-  const database = yield* serverDatabase(filename)
-
-  return database ?? (yield* Effect.die('Missing server database'))
-})
 
 const inspect = (db: Database) => ({
   schema: db.query('PRAGMA schema_version').values(),
@@ -285,7 +283,7 @@ test('a database that cannot upgrade still reports the progress of one worker', 
         ('worker', 2, '{"_tag":"InputWithdrawn","inputId":"input"}')`)
 
       const progress = yield* Effect.gen(function* () {
-        const database = yield* workers(filename)
+        const database = yield* requiredDatabase(filename)
 
         yield* database.writer.sql`PRAGMA query_only = ON`
 
@@ -342,7 +340,7 @@ test.each([
         const saved = yield* earlierTasks(filename, db, triggers ?? [])
 
         const read = yield* Effect.gen(function* () {
-          const database = yield* workers(filename)
+          const database = yield* requiredDatabase(filename)
 
           yield* database.writer.sql`PRAGMA query_only = ON`
 
@@ -388,7 +386,7 @@ test('compatible task reads skip migration until the store opens for writing', (
       const warmed: Array<string> = []
 
       yield* Effect.gen(function* () {
-        const database = yield* workers(filename)
+        const database = yield* requiredDatabase(filename)
 
         yield* database.writer.sql`PRAGMA query_only = ON`
 
@@ -422,7 +420,7 @@ test('removing earlier indexes ends the saved workspace cursor and starts one th
   withCatalog((filename) =>
     Effect.gen(function* () {
       const previous = yield* Effect.gen(function* () {
-        const database = yield* workers(filename)
+        const database = yield* requiredDatabase(filename)
 
         using db = new Database(filename)
 

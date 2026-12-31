@@ -183,7 +183,7 @@ export const threadDeletionLayer = (authority: ThreadAuthority) =>
 
           yield* execution.closeCommandSessions(removed)
 
-          yield* execution.releaseTaskWorktrees?.(id) ?? Effect.void
+          yield* execution.releaseTaskWorktrees(id)
 
           yield* retention.forgetThreads(removed)
 

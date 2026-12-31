@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type {
+  CheckoutChanges,
   LinkedPullRequest,
   PullRequest,
   PullRequestBadge,
@@ -7,6 +8,8 @@ import type {
   ThreadEnvironment,
 } from '@harness/contracts/pull-request'
 import type { PullRequestDetail } from '@harness/contracts/pull-request-detail'
+
+import { pullRequestVerdict } from './pull-request-verdict.ts'
 
 export const commit = (character: string) => character.repeat(40)
 
@@ -59,21 +62,35 @@ export const linked = (
   ...link,
 })
 
+export const clean: CheckoutChanges = {
+  files: [],
+  total: 0,
+  additions: 0,
+  deletions: 0,
+  published: true,
+  ahead: 0,
+  behind: 0,
+}
+
+export const verdictOf = (subject: LinkedPullRequest) =>
+  pullRequestVerdict({
+    linked: subject,
+    owned: true,
+    detail: null,
+    hold: null,
+    repository: null,
+    merging: false,
+    now: 0,
+    time: String,
+  })
+
 export const environment = (change: Partial<ThreadEnvironment> = {}): ThreadEnvironment => ({
   id: ThreadId.make('alpha'),
   cwd: '/work/app',
   worktree: true,
   branch: 'feat/layer-236',
   repository: { owner: 'acme', name: 'app' },
-  changes: {
-    files: [],
-    total: 0,
-    additions: 0,
-    deletions: 0,
-    published: true,
-    ahead: 0,
-    behind: 0,
-  },
+  changes: clean,
   pullRequests: [linked()],
   checked: true,
   merge: null,

@@ -11,6 +11,7 @@ import { fieldKeys } from '#components/Input'
 import { projectAvatar } from '#components/ProjectAvatar'
 
 import { SetDefaultFolder } from '../../projects/project-commands.ts'
+import { projectFailureText } from '../../projects/project-failure.ts'
 import { GetProjectDefaults } from '../../queries/GetProjectDefaults.ts'
 import { ListProjects } from '../../queries/ListProjects.ts'
 import { WorkspaceClient } from '../../workspace/services/WorkspaceClient.ts'
@@ -70,16 +71,10 @@ const currentProjects = (
   )
 }
 
-const saveFailureText = (reason: WorkspaceError['reason'], host: string) => {
-  switch (reason) {
-    case 'InvalidInput':
-      return `This folder does not exist on ${host}.`
-    case 'ReadOnly':
-      return 'This workspace is read-only.'
-    default:
-      return 'Could not save the folder. Try again.'
-  }
-}
+const saveFailureText = (reason: WorkspaceError['reason'], host: string) =>
+  reason === 'InvalidInput'
+    ? `This folder does not exist on ${host}.`
+    : projectFailureText(reason, 'Could not save the folder. Try again.')
 
 const changed = (model: ProjectsPageModel, defaults: ProjectDefaults) =>
   model.draft !== null && model.draft.trim() !== '' && model.draft !== defaults.folder

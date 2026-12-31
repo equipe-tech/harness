@@ -10,7 +10,7 @@ const isBlob = Schema.is(Schema.instanceOf(Blob))
 
 const isPng = (data: unknown): data is Blob => isBlob(data) && data.type === 'image/png'
 
-export const makeDitheredImage = (start: () => RequestWorker<typeof DitherRequest.Type>) => {
+export const makeDitheredImage = (start: () => RequestWorker<DitherRequest>) => {
   const lookup = makeWorkerConnection(start, isPng)
 
   const images = Effect.runSync(

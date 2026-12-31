@@ -9,7 +9,7 @@ import type { GitRefs, GitRemotes } from './checkout-refs.ts'
 import { branchExists, git, refExists } from './git-checkout.ts'
 import type { BranchNamespace } from './git-checkout.ts'
 
-type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
+export type NewWorktree = Extract<Checkout, { readonly _tag: 'NewWorktree' }>
 
 type BaseSource = { readonly remote: string; readonly branch: string }
 

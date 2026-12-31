@@ -18,9 +18,15 @@ type Reading = Card['windows'][number]
 const paceHint = ({ pace }: Reading) =>
   pace && `${pace.status}. The line marks even usage (${pace.target}% of the bar).`
 
-const paceSummary = ({ pace }: Pick<Reading, 'pace'>) =>
+const paceSummary = ({ status, target }: NonNullable<Reading['pace']>) =>
+  status === 'Limit reached' ? status : `${status} · ${target}% target`
+
+const paceMark = <M>(h: Html.H<M>, pace: Reading['pace'], className: string) =>
   pace &&
-  (pace.status === 'Limit reached' ? pace.status : `${pace.status} · ${pace.target}% target`)
+  h.svg
+    .class(className)
+    .attr('aria-hidden', 'true')
+    .children(h.rect.attrs({ x: `${pace.target}%`, width: '2', height: '100%', rx: '1' }))
 
 export const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => {
   const { percent, pace } = reading
@@ -31,11 +37,7 @@ export const usageTrack = <M>(h: Html.H<M>, reading: Reading, label: string) => 
     .attr('title', hint ?? undefined)
     .children(
       quotaBar(h, percent, hint ? `${label}. ${hint}` : label),
-      pace &&
-        h.svg
-          .class('usage-marker')
-          .attr('aria-hidden', 'true')
-          .children(h.rect.attrs({ x: `${pace.target}%`, width: '2', height: '100%', rx: '1' })),
+      paceMark(h, pace, 'usage-marker'),
     )
 }
 
@@ -57,11 +59,7 @@ const limitMeter = <M>(h: Html.H<M>, reading: Reading, label: string) => {
           h.rect.attrs({ width: '100%', height: '100%' }),
           h.rect.attrs({ width: `${percent}%`, height: '100%', 'data-lit': '' }),
         ),
-      pace &&
-        h.svg
-          .class('usage-limit-mark')
-          .attr('aria-hidden', 'true')
-          .children(h.rect.attrs({ x: `${pace.target}%`, width: '2', height: '100%', rx: '1' })),
+      paceMark(h, pace, 'usage-limit-mark'),
     )
 }
 
@@ -72,8 +70,7 @@ const timing = <M>(h: Html.H<M>, { quota, pace }: Reading, now: number | null) =
       h.span
         .attr('title', quotaResetTitle(quota.resetsAt))
         .children(quotaResetDetail(quota.resetsAt, now)),
-      pace &&
-        h.span.class('usage-pace').attr('data-pace', pace.status).children(paceSummary({ pace })),
+      pace && h.span.class('usage-pace').attr('data-pace', pace.status).children(paceSummary(pace)),
     )
 
 const limitName = ({ name }: Pick<Reading, 'name'>) => name.replace(/ window$/u, ' limit')
@@ -113,7 +110,7 @@ const windowRow = <M>(
   pinned: boolean,
   toggle: M,
 ) => {
-  const { id, name, quota, value, percent } = window
+  const { id, name, quota, value, percent, percentages } = window
   const label = `${owner} · ${name}`
   const action = pinned ? 'Unpin' : 'Pin'
 
@@ -142,7 +139,7 @@ const windowRow = <M>(
         .class('usage-limit-value')
         .children(
           h.strong.children(`${percent}%`),
-          h.span.children(value.endsWith('used') ? 'used' : 'left'),
+          h.span.children(percentages === 'Used' ? 'used' : 'left'),
         ),
     )
 }
@@ -188,7 +185,7 @@ export const usageList = <M>(
                       .attr('title', label)
                       .children(providerIcon(h, provider), heading),
                     h.p
-                      .class('account-origin')
+                      .class('account-origin truncate')
                       .children(
                         [number && label, accountOrigin(account, now)].filter(Boolean).join(' · '),
                       ),
@@ -196,7 +193,7 @@ export const usageList = <M>(
                   ),
                   windows.length > 0
                     ? h.ul
-                        .class('settings-rows usage-windows')
+                        .class('settings-rows')
                         .children(
                           windows.map((window) =>
                             windowRow(

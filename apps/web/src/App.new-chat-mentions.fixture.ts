@@ -2,14 +2,12 @@ import { ThreadId } from '@harness/contracts/ids'
 import { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import type { Workspace } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer, Schema, Stream, Struct, SubscriptionRef } from 'effect'
-import { KeyValueStore } from 'effect/persistence'
 import { BrowserHost } from 'effect/ui/html'
 
+import { appServices } from './app-mount.test-utils.ts'
 import { App } from './App.ts'
 import { workspaceHttp, workspaceProtocol, workspaceRequests } from './workspace-rpc.test-utils.ts'
 import { fixtureCheckout, fixtureChoices } from './workspace/components/NewChat.test-utils.ts'
-import { RememberThread } from './workspace/remember-thread.ts'
-import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
 const plan: ThreadSummary = {
   id: ThreadId.make('plan'),
@@ -48,14 +46,11 @@ document.addEventListener('thread', () => {
 
 Effect.andThen(BrowserHost.mountEffect(App, { selected: null }, document.body), Effect.never).pipe(
   Effect.scoped,
-  Effect.provide([
-    client,
-    workspaceWatches(
+  Effect.provide(
+    appServices(
+      client,
       workspaceProtocol(SubscriptionRef.changes(live), () => Stream.never),
-      { token: () => undefined, lock: () => undefined },
     ),
-    RememberThread.toLayer(() => Effect.void),
-    KeyValueStore.layerMemory,
-  ]),
+  ),
   Effect.runFork,
 )

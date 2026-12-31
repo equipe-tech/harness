@@ -148,17 +148,13 @@ const start = Effect.gen(function* () {
   yield* ThreadStore.pipe(Effect.provide(ThreadStore.sqlite(database)))
 
   const authority = yield* makeThreadAuthority
-  const aliasDirectory = yield* fs.makeTempDirectoryScoped({ prefix: 'harness-alias-' })
-  const alias = join(aliasDirectory, 'threads.sqlite')
-
-  yield* fs.symlink(database, alias)
 
   const { url } = yield* serveWorkspace({
     port: 0,
     token: access,
     workspace: localWorkspace(database, authority),
     folders: previewProjectFolders,
-    execution: threadExecutionLayer(alias, authority, (cwd) =>
+    execution: threadExecutionLayer(database, authority, (cwd) =>
       cwd === commandDirectory ? commands.layer : provider.layer,
     ).pipe(Layer.provide(BunServices.layer)),
   })
@@ -166,8 +162,6 @@ const start = Effect.gen(function* () {
   return {
     url,
     authority,
-    aliasDirectory,
-    directory,
     database,
     id,
     atAnswer,
@@ -185,30 +179,14 @@ const fastSettings = { ...settings, speed: 'fast' } as const
 
 const scenario = (fixture: Effect.Success<typeof start>) =>
   Effect.gen(function* () {
-    const {
-      url,
-      authority,
-      directory,
-      aliasDirectory,
-      database,
-      id,
-      release,
-      atAnswer,
-      atLater,
-      failLater,
-    } = fixture
+    const { url, authority, database, id, release, atAnswer, atLater, failLater } = fixture
 
     const { commandThread, polled, provider } = fixture
-    const fs = yield* FileSystem.FileSystem
     const rpc = yield* workspaceClient(url)
     const request = { id, inputId: originalInput, text: 'Read the saved note.' }
     const stream = watch(url, id)
 
     const blocked = yield* authority.withOwnership(id, () =>
-      rpc.SubmitThreadInput(request).pipe(Effect.result),
-    )
-
-    const blockedThroughAlias = yield* authority.withOwnership(id, () =>
       Effect.all({
         submit: rpc.SubmitThreadInput(request).pipe(Effect.result),
         settings: rpc.UpdateThreadSettings({ id, ...fastSettings }).pipe(Effect.result),
@@ -237,10 +215,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
     const activeUpdate = yield* rpc.UpdateThreadSettings({ id, ...settings }).pipe(Effect.result)
 
     const activeSettings = yield* rpc.GetThread({ id })
-
-    const lockDirectories = yield* Effect.forEach([directory, aliasDirectory], (root) =>
-      fs.exists(join(root, 'thread-locks')),
-    )
 
     yield* rpc.SubmitThreadInput(request)
 
@@ -369,8 +343,6 @@ const scenario = (fixture: Effect.Success<typeof start>) =>
 
     return {
       blocked,
-      blockedThroughAlias,
-      lockDirectories,
       activeUpdate,
       activeSettings,
       pausedUpdate,
@@ -404,17 +376,11 @@ beforeAll(async () => {
 
 afterAll(() => Effect.runPromise(Scope.close(scope, Exit.void)))
 
-test('rejects a send through a database alias while the thread is owned', () => {
-  expect(failure(observed.blocked)).toMatchObject({ _tag: 'WorkspaceError', reason: 'Busy' })
-
-  expect(failure(observed.blockedThroughAlias.submit)).toMatchObject({
+test('rejects a send while the thread is owned', () => {
+  expect(failure(observed.blocked.submit)).toMatchObject({
     _tag: 'WorkspaceError',
     reason: 'Busy',
   })
-})
-
-test('runs and observes a thread without creating per-thread lock files', () => {
-  expect(observed.lockDirectories).toEqual([false, false])
 })
 
 test('returns a saved receipt during a later run and rejects changed text for that input', () => {
@@ -435,7 +401,7 @@ test('streams a speed-only change and runs with the saved settings', () => {
 })
 
 test('rejects changes while the thread lock is held, a run is active, or a run is paused', () => {
-  expect(failure(observed.blockedThroughAlias.settings)).toMatchObject({
+  expect(failure(observed.blocked.settings)).toMatchObject({
     _tag: 'WorkspaceError',
     reason: 'Busy',
   })

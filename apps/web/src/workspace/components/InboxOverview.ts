@@ -55,7 +55,7 @@ const overviewRow = <M>(
           h.span.class('inbox-row-title').children(title),
           h.span.class('inbox-row-text').children(inboxText(thread, previews)),
           badge && rowPullRequest(h, badge, true),
-          h.span.class('inbox-row-project').children(projectName),
+          h.span.class('inbox-row-project truncate').children(projectName),
           h.span
             .class('inbox-row-age')
             .children(

@@ -4,12 +4,12 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadSummary } from '@harness/contracts/workspace-rpc'
 import { Effect, Layer } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
-import { TestClock } from 'effect/testing'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing'
-import { Locator, TestHost } from 'effect/ui/testing'
+import { Locator } from 'effect/ui/testing'
 
-import { threadDetail } from './app-scene.test-utils.ts'
+import { run } from './app-play.test-utils.ts'
+import { threadDetail, threadSummary } from './app-scene.test-utils.ts'
 import { App } from './App.ts'
 import { button } from './button-locator.fixture.ts'
 import {
@@ -22,15 +22,12 @@ import {
 import { RememberThread } from './workspace/remember-thread.ts'
 import { workspaceWatches } from './workspace/services/WorkspaceClient.ts'
 
-const api: ThreadSummary = {
+const api = threadSummary({
   id: ThreadId.make('api'),
   project: '/service',
   projectName: 'Service',
-  provider: 'Codex',
   title: 'API',
-  lastActivityAt: null,
-  status: 'Idle',
-}
+})
 
 const threads: ReadonlyArray<ThreadSummary> = [
   api,
@@ -71,13 +68,7 @@ const opened = Effect.gen(function* () {
 })
 
 const withApp = <A, E>(body: (app: Effect.Success<typeof opened>) => Effect.Effect<A, E>) =>
-  opened.pipe(
-    Effect.flatMap(body),
-    Effect.scoped,
-    Effect.provide(TestHost.layer().pipe(Layer.provideMerge(TestClock.layer()))),
-    Effect.timeout('30 seconds'),
-    Effect.runPromise,
-  )
+  opened.pipe(Effect.flatMap(body), run)
 
 const menu = HtmlLocator.role('menu')
 const menuOf = (entry: string) => Locator.inside(Locator.className(entry), menu)

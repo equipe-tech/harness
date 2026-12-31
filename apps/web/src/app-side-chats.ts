@@ -4,6 +4,7 @@ import { HtmlCommand } from 'effect/ui/html'
 import { sideParent } from './app-chat-thread.ts'
 import { activeComposer } from './app-composer.ts'
 import { AppDef } from './app-definition.ts'
+import type { AppUpdate } from './app-definition.ts'
 import { activeOutbox, retryOutbox } from './app-draft-outbox.ts'
 import { listedThread, selectedId } from './app-queries.ts'
 import { changedDraft, submittedDraft } from './app-saved-drafts.ts'
@@ -32,8 +33,6 @@ import {
 } from './workspace/worker-panel.ts'
 import { connectedWorkspace } from './workspace/workspace-connection.ts'
 
-type Update = Parameters<typeof requestedSideChat>[0]
-
 export const sideHost = ({ model, props, queries }: AppScope, parent: ThreadId) => {
   const { workspace, thread } = queries
   const detail = openThread(thread, parent)
@@ -47,7 +46,7 @@ export const sideHost = ({ model, props, queries }: AppScope, parent: ThreadId) 
     : undefined
 }
 
-export const askableDraft = ($: Update, id: ThreadId) => {
+export const askableDraft = ($: AppUpdate, id: ThreadId) => {
   const draft = $.model.drafts[id]
 
   return (
@@ -60,29 +59,21 @@ export const askableDraft = ($: Update, id: ThreadId) => {
 }
 
 const openedDraft = (
-  $: Update,
+  $: AppUpdate,
   { parent, id, quote }: { parent: ThreadId; id: ThreadId; quote?: string | undefined },
   side: SideStart,
 ) => {
   const message = (quote === undefined ? undefined : quotedPassage(quote)) ?? emptyMessage
 
-  return $.combine(
-    ($) =>
-      $.evolve({
-        drafts: (drafts) => ({ ...drafts, [id]: { ...blankDraft, side, message } }),
-        workerPanel: (panel) => openedSideChat(panel, { id, parent }),
-      }),
-    ($) =>
-      quote === undefined
-        ? $.model
-        : $.evolve({
-            unsavedDrafts: (unsaved) => [...unsaved.filter((other) => other !== id), id],
-          }),
-  )
+  return $.evolve({
+    drafts: (drafts) => ({ ...drafts, [id]: { ...blankDraft, side, message } }),
+    workerPanel: (panel) => openedSideChat(panel, { id, parent }),
+    ...(quote !== undefined && { unsavedDrafts: [...$.model.unsavedDrafts, id] }),
+  })
 }
 
 const askedQuestion = (
-  $: Update,
+  $: AppUpdate,
   { parent, id, asked }: { parent: ThreadId; id: ThreadId; asked: InputId },
   side: SideStart,
 ) => {

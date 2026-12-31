@@ -10,7 +10,7 @@ import type {
   WorkerResponse,
 } from '../../../../packages/agent-loop/src/database-protocol.ts'
 import { splitPhases } from './trace-phases.ts'
-import { appendOutcome, saveTrace, tableDigests } from './writer-trace.ts'
+import { appendOutcome, tableDigests, writeTrace } from './writer-trace.ts'
 import type { TraceStep, TraceWrite } from './writer-trace.ts'
 
 type Reply = Extract<WorkerResponse, { readonly id: number }>
@@ -69,7 +69,7 @@ export const makeRecording = (filename: string, output: string) => {
     }
   }
 
-  const publish = Effect.gen(function* () {
+  const publish = Effect.sync(() => {
     requireIdle()
 
     if (failedGroup) {
@@ -82,7 +82,7 @@ export const makeRecording = (filename: string, output: string) => {
 
     splitPhases(steps, Bun.argv.slice(2))
 
-    yield* saveTrace(output, { start, steps, tables: readDatabase(filename, tableDigests) })
+    writeTrace(output, { start, steps, tables: readDatabase(filename, tableDigests) })
   })
 
   return {

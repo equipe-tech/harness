@@ -1,12 +1,9 @@
 import { expect, test } from 'bun:test'
 
 import { AgentLoop } from '@harness/agent-loop/agent-loop'
-import { cancelSavedAgent } from '@harness/agent-loop/run-cancellation'
 import { ThreadStore } from '@harness/agent-loop/thread-store'
-import { InputId, RunId, ToolCallId } from '@harness/contracts/ids'
-import type { ThreadId } from '@harness/contracts/ids'
+import { InputId, RunId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
-import { ThreadCatalog, threadCatalogLayer } from '@harness/thread-runtime/thread-runtime'
 import { Deferred, Effect } from 'effect'
 
 import {
@@ -17,19 +14,13 @@ import {
 import { deliverAgent } from './agent-delivery.ts'
 import { makeRequestDelivery, trackRequest } from './request-delivery.ts'
 import type { DeliveryServices } from './request-delivery.ts'
-import { createThread, run, tagged } from './scenario.test-utils.ts'
+import { archive, createThread, run, tagged } from './scenario.test-utils.ts'
 import { makeThreadChanges } from './thread-changes.ts'
 import { ended, sent } from './thread-requests.events.fixture.ts'
-import { projectPair } from './thread-requests.fixture.ts'
+import { projectPair, withdrawAgent } from './thread-requests.fixture.ts'
 
 const request = InputId.make('review')
 const runId = RunId.make('sender')
-
-const archive = (database: string, id: ThreadId) =>
-  Effect.flatMap(ThreadCatalog, (catalog) => catalog.archives.archive(id, 5)).pipe(
-    Effect.provide(threadCatalogLayer(database)),
-    Effect.orDie,
-  )
 
 const deliveryServices = (
   loop: AgentLoop['Service'],
@@ -41,12 +32,7 @@ const deliveryServices = (
   agentBusy: () => false,
   fetchBase: () => Effect.succeedNone,
   place: () => Effect.die('Unexpected placement'),
-  cancelAgent: (id, inputId, requester) =>
-    cancelSavedAgent(id, { inputId, requester }).pipe(
-      Effect.provideService(ThreadStore, store),
-      Effect.as('withdrawn' as const),
-      Effect.orDie,
-    ),
+  cancelAgent: withdrawAgent(store),
   resumeAgent: () => Effect.die('Unexpected wake'),
   resumeAcceptedAgent: () => Effect.die('Unexpected recovery'),
   submitAgent: (id, inputs, authorize) =>
@@ -92,15 +78,7 @@ const attemptDelivery = Effect.fnUntraced(function* (
     const loop = yield* AgentLoop
     const store = yield* ThreadStore
 
-    const intent = yield* store.append(source, {
-      _tag: 'ThreadRequested',
-      request,
-      runId,
-      toolCallId: ToolCallId.make('send'),
-      target,
-      text: 'Review.',
-      notify: true,
-    })
+    const intent = yield* store.append(source, sent(runId, target, request))
 
     if (intent._tag !== 'ThreadRequested') {
       return yield* Effect.die('Missing request')

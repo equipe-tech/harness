@@ -5,10 +5,10 @@ import { AsyncResult } from 'effect/reactivity'
 import { Subscription } from 'effect/ui'
 
 import { listedThread, shownThread, threadArgs } from './app-queries.ts'
-import type { ThreadResult, WorkspaceResult } from './app-sheet.ts'
 import { AppMessage } from './app-state.ts'
 import type { AppModel } from './app-state.ts'
 import { archiveAdvance } from './app-thread-navigation.ts'
+import type { Queries } from './app-thread-navigation.ts'
 import { GetProviderUsage } from './queries/GetProviderUsage.ts'
 import { RecentThreads } from './queries/GetRecentThread.ts'
 import { GetThread } from './queries/GetThread.ts'
@@ -62,8 +62,6 @@ const archiveIntent = (model: AppModel, thread: ThreadDetail) => {
 
 const listedCoordinator = (workspace: Workspace, id: ThreadId | null): id is ThreadId =>
   id !== null && workspace.threads.some((row) => row.id === id && row.coordinator === undefined)
-
-type Queries = { readonly workspace: WorkspaceResult; readonly thread: ThreadResult }
 
 export const intendedThread = (model: AppModel, queries: Queries, initial: ThreadId | null) => {
   const { thread } = queries

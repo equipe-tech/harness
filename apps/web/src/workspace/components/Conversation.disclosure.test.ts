@@ -6,12 +6,7 @@ import { conversationBrowser } from './Conversation.window.test-utils.ts'
 const openPage = conversationBrowser()
 
 test('keeps a cut URL inert until keyboard expansion and preserves the full link across scrolling', async () => {
-  const page = await openPage({
-    width: 360,
-    height: 640,
-    head: '<title>Prompts</title>',
-    body: '<body data-long-prompts>',
-  })
+  const page = await openPage({ width: 360, height: 640, body: '<body data-long-prompts>' })
 
   await page.evaluate(`(() => {
     window.timeline = document.querySelector('.timeline')
@@ -92,11 +87,7 @@ test('keeps only the expanded prompt open when the next turn moves it into histo
 })
 
 test('carries wrapping only to the matching saved block, not the next draft', async () => {
-  const page = await openPage({
-    width: 1060,
-    height: 720,
-    body: '<body data-code data-count="1">',
-  })
+  const page = await openPage({ width: 1060, height: 720, body: '<body data-code data-count="1">' })
 
   await page.evaluate(`(() => {
     window.wraps = () => [...document.querySelectorAll('.turn-latest [aria-label="Wrap lines"]')]

@@ -30,10 +30,10 @@ const jpegName = (bytes: Uint8Array) => {
   return text.startsWith(label) ? { end, name: text.slice(label.length) } : undefined
 }
 
-export const wallpaperFile = (bytes: Uint8Array<ArrayBuffer>, type: string, fallback: string) => {
+export const wallpaperFile = (bytes: Uint8Array<ArrayBuffer>, type: string) => {
   const comment = type === 'image/jpeg' ? jpegName(bytes) : undefined
 
   return comment
     ? new File([bytes.subarray(0, 2), bytes.subarray(comment.end)], comment.name, { type })
-    : new File([bytes], fallback, { type })
+    : new File([bytes], '', { type })
 }

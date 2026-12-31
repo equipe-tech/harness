@@ -30,18 +30,6 @@ import { jsonDigest } from './json-digest.ts'
 import { unavailable } from './workspace-unavailable.ts'
 import { placementRoot } from './worktree-root.ts'
 
-type CheckoutRepair = {
-  readonly ensure: (thread: PlacedThread) => Effect.Effect<void, WorkspaceError>
-  readonly inspect: (
-    thread: PlacedThread,
-    mode?: 'DetachedRepair',
-  ) => Effect.Effect<CheckoutReport, WorkspaceError>
-  readonly repair: (
-    thread: PlacedThread,
-    request: RepairCheckout,
-  ) => Effect.Effect<void, WorkspaceError>
-}
-
 type Catalog = ThreadCatalog['Service']
 
 type Recovery = {
@@ -168,14 +156,7 @@ const missing = Effect.fnUntraced(function* (
   const { stale, alternate } = yield* registrations(fs, project, common, real, branch)
   const refs = yield* recoveryRefs(fs, common, saved, ownership)
   const fields = { branch, head: refs.head, remote: refs.remote?.ref ?? null, alternate }
-  const info = yield* fs.stat(common).pipe(Effect.mapError(fileError))
-
-  const evidence = {
-    saved,
-    ownership,
-    dev: String(info.dev),
-    ino: String(Option.getOrNull(info.ino)),
-  }
+  const evidence = { saved, ownership, identity: yield* directoryIdentity(fs, common) }
 
   if (alternate !== null) {
     return assessment(thread, 'WorktreeConflict', fields, null, evidence)
@@ -193,7 +174,7 @@ const missing = Effect.fnUntraced(function* (
   )
 })
 
-const select = (recovery: Recovery, action: RepairCheckout['action']['_tag']) => {
+const select = (recovery: Recovery, action: 'Restore' | 'Commit' | 'Remote') => {
   const { refs, branch } = recovery
 
   switch (action) {
@@ -203,9 +184,6 @@ const select = (recovery: Recovery, action: RepairCheckout['action']['_tag']) =>
       return refs.head ? { branch: null, head: refs.head } : null
     case 'Remote':
       return refs.remote ? { branch: null, head: refs.remote.head } : null
-    case 'Fetch':
-    case 'Reconnect':
-      return null
   }
 }
 
@@ -238,7 +216,7 @@ const prepareLocation = Effect.fnUntraced(function* (
 const recreate = Effect.fnUntraced(function* (
   fs: FileSystem.FileSystem,
   state: ReturnType<typeof assessment>,
-  action: RepairCheckout['action']['_tag'],
+  action: 'Restore' | 'Commit' | 'Remote',
 ) {
   const { report, recovery } = state
 
@@ -278,7 +256,7 @@ export const makeCheckoutRepair = (
   catalog: Catalog,
   fs: FileSystem.FileSystem,
   root: (project: string) => string,
-): CheckoutRepair => {
+) => {
   const matchesProject = Effect.fnUntraced(function* (path: string) {
     const saved = yield* catalog.storage.directory(path).pipe(Effect.mapError(unavailable))
 

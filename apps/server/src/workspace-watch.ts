@@ -52,15 +52,9 @@ const deliveries = (
   Stream.suspend(() => {
     let sent: Workspace | undefined
     let previousSnapshot: Workspace | undefined
-    let previousArchiveRevision = 0
     let delivered = 0
     const publishComplete = publications(complete.publish)
     const publishFiltered = publications(filtered.publish)
-
-    const cached = (snapshot: Workspace, archiveRevision: number, ticket: number) =>
-      ticket === delivered &&
-      snapshot === previousSnapshot &&
-      archiveRevision === previousArchiveRevision
 
     const unread = (id: ThreadId) =>
       sent === undefined ||
@@ -115,15 +109,7 @@ const deliveries = (
           const archiveRevision = changes.archiveRevision()
           const snapshot = yield* reader.readWorkspace()
 
-          if (cached(snapshot, archiveRevision, ticket)) {
-            sent = previous
-
-            return
-          }
-
           previousSnapshot = snapshot
-
-          previousArchiveRevision = archiveRevision
 
           sent = archiveRevision === 0 ? snapshot : { ...snapshot, archiveRevision }
 
@@ -194,6 +180,3 @@ export const makeWorkspaceFeed = Effect.fnUntraced(function* (
     withoutSideChats: feedOf('withoutSideChats', filtered),
   }
 })
-
-export const makeWorkspaceWatch = (reader: Reader, changes: ThreadChanges) =>
-  Effect.map(makeWorkspaceFeed(reader, changes), ({ watch }) => watch)

@@ -191,10 +191,8 @@ export const makeThreadChanges = (
     publishGroups: () => {
       publishWorkspace()
 
-      for (const inboxes of watchers.values()) {
-        for (const inbox of inboxes) {
-          inbox.wake('Interactive')
-        }
+      for (const id of watchers.keys()) {
+        wakeThread(id, 'Interactive')
       }
     },
     subscribeWorkspace: (unread: (id: ThreadId) => boolean, ids?: ReadonlyArray<ThreadId>) =>

@@ -5,19 +5,17 @@ import { join } from 'node:path'
 
 import { Schema } from 'effect'
 
+import { inheritedEnvironment } from '../ci/inherited-environment.test-utils.ts'
 import { waitingMessage } from '../ci/test-slot.ts'
 
 const hook = join(import.meta.dirname, 'pre-push.ts')
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
-const inherited = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([name]) =>
-      !name.startsWith('GIT_') && !['VALIDATION_SAMPLE_DIR', 'VALIDATION_IPC'].includes(name),
-  ),
-)
-
-const fixture = { ...inherited, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+const fixture = {
+  ...inheritedEnvironment,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
 
 let repository = ''
 let startedSuites: ReadonlyArray<string> = []
@@ -42,9 +40,9 @@ const git = async (...args: ReadonlyArray<string>) => {
 }
 
 const push = async (mode: string, toRef = '') => {
-  const child = Bun.spawn([process.execPath, hook], {
+  const child = Bun.spawn([process.execPath, hook, `--to-ref=${toRef}`], {
     cwd: repository,
-    env: { ...fixture, CI: '', FIXTURE_MODE: mode, HK_FROM_REF: '', HK_TO_REF: toRef },
+    env: { ...fixture, CI: '', FIXTURE_MODE: mode },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',

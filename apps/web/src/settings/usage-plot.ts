@@ -1,13 +1,10 @@
-import { Array as Arr, Schema } from 'effect'
+import { Array as Arr, Number as Num, Schema } from 'effect'
 
 export const UsageScale = Schema.Literals(['Share', 'Amount'])
 
 export type UsageScale = typeof UsageScale.Type
 
 type Columns = ReadonlyArray<ReadonlyArray<number>>
-
-export const columnTotal = (column: ReadonlyArray<number>) =>
-  column.reduce((sum, value) => sum + value, 0)
 
 const roundSteps = [1, 2, 2.5, 5, 10]
 
@@ -31,7 +28,7 @@ export const amountTicks = (peak: number, smallest: number): ReadonlyArray<numbe
 
 export const plotHeights = (columns: Columns, scale: UsageScale, top: number): Columns =>
   columns.map((column) => {
-    const whole = scale === 'Share' ? columnTotal(column) : top
+    const whole = scale === 'Share' ? Num.sumAll(column) : top
 
     return column.map((value) => (whole > 0 ? value / whole : 0))
   })

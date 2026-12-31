@@ -39,7 +39,7 @@ import type { cellInventory } from '../../../packages/agent-loop/src/cell-collec
 import type { withheldThrough } from '../../../packages/agent-loop/src/request-attachments.ts'
 import type { retainedSessions } from '../../../packages/agent-loop/src/run-notes.ts'
 import type { toolProgress } from '../../../packages/agent-loop/src/tool-history.ts'
-import { packageModule, rootModule } from './model-context-implementation.ts'
+import { hasExports, packageModule, rootModule } from './model-context-implementation.ts'
 import type { Pair } from './model-context-timings.ts'
 
 export type OperationFunctions = {
@@ -161,9 +161,6 @@ const loadRuntime = (root: string) =>
     ),
   ])
 
-const exportsServices = (module: unknown): module is InstructionServices =>
-  typeof module === 'object' && module !== null && 'DirectoryInstructions' in module
-
 const loadInstructionServices = async (root: string): Promise<Partial<InstructionServices>> => {
   const path = join(root, `${source}/directory-instructions.ts`)
 
@@ -173,7 +170,7 @@ const loadInstructionServices = async (root: string): Promise<Partial<Instructio
 
   const module: unknown = await import(path)
 
-  return exportsServices(module) ? { DirectoryInstructions: module.DirectoryInstructions } : {}
+  return hasExports<InstructionServices>(module, ['DirectoryInstructions']) ? module : {}
 }
 
 const loadFunctions = async (root: string) => {

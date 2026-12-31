@@ -417,7 +417,7 @@ export const makeCoordinationOperations = (
     const input = yield* organizeInput(args)
     const { thread, action } = input
 
-    yield* coordination.authorizeOrganization(source, thread)
+    yield* coordination.access(source, thread)
 
     if (action === 'archive') {
       yield* archive.archive(thread, { source })

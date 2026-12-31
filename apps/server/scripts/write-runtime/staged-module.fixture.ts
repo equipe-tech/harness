@@ -24,5 +24,5 @@ export const stageModule = Effect.fnUntraced(function* (path: keyof typeof targe
 
   yield* fs.writeFileString(file, instrument(path, body))
 
-  return { directory, owner, file, body }
+  return { directory, file, body }
 })

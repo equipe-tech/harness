@@ -1,5 +1,5 @@
 import type { TimelineEntry, WorkStep } from '@harness/contracts/workspace-rpc'
-import { String } from 'effect'
+import { Clock, Schedule, Stream, String } from 'effect'
 
 type Work = Extract<TimelineEntry, { _tag: 'Work' }>
 
@@ -8,6 +8,10 @@ type Tool = Extract<WorkStep, { _tag: 'Tool' }>
 type Retry = Extract<WorkStep, { _tag: 'Retry' }>
 
 type NonTool = Exclude<WorkStep['_tag'], 'Tool'>
+
+export const everySecond = Stream.fromEffect(Clock.currentTimeMillis).pipe(
+  Stream.repeat(Schedule.spaced('1 second')),
+)
 
 export const elapsedText = (milliseconds: number) => {
   const total = Math.max(0, Math.floor(milliseconds / 1000))

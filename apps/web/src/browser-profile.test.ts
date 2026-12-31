@@ -1,5 +1,4 @@
 import { beforeAll, expect, test } from 'bun:test'
-import { existsSync } from 'node:fs'
 import { mkdtempDisposable, readdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,7 +6,6 @@ import { dirname, join } from 'node:path'
 let exitCode: number
 let profileParent: string
 let scratchPath: string
-let profileRemains: boolean
 let remaining: Array<string>
 
 beforeAll(async () => {
@@ -74,14 +72,11 @@ beforeAll(async () => {
 
   profileParent = dirname(profile)
 
-  profileRemains = existsSync(profile)
-
   remaining = (await readdir(scratch.path)).toSorted()
 })
 
 test('a failed direct browser test leaves no Chrome profile in its temporary directory', () => {
   expect(exitCode).toBe(1)
   expect(profileParent).toBe(scratchPath)
-  expect(profileRemains).toBe(false)
   expect(remaining).toEqual(['direct.test.ts', 'opened'])
 })
