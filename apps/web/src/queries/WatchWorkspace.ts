@@ -16,7 +16,7 @@ export class WatchWorkspace extends Query.StreamService<WatchWorkspace>()(
 
       return () =>
         stream.pipe(
-          Stream.tap(({ preview }) => (preview ? recent.clear : Effect.void)),
+          Stream.tap(({ preview, reconnecting }) => recent.observeWorkspace(preview, reconnecting)),
           Stream.tapError(({ reason }) =>
             reason === 'Unauthorized' ? recent.close : recent.clear,
           ),

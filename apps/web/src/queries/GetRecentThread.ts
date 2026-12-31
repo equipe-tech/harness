@@ -1,9 +1,20 @@
 import { ThreadId } from '@harness/contracts/ids'
 import type { ThreadDetail } from '@harness/contracts/workspace-rpc'
-import { Cache, Context, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect'
+import {
+  Cache,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  PubSub,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from 'effect'
 import { Query } from 'effect/ui'
 
 import { OpeningThread, PartialThread } from '../workspace/services/thread-frames.ts'
+import type { ThreadWords } from '../workspace/thread-excerpt.ts'
 
 export const BrowserAccessSignal = Context.Reference<AbortSignal | undefined>(
   'workspace/BrowserAccessSignal',
@@ -19,13 +30,31 @@ const snapshots = (capacity: number) =>
 
 type Opening = typeof PartialThread.Type
 
+type Excerpt = { sequence: number; words: ThreadWords; generation: number }
+
+const previewWords = Cache.make<ThreadId, Excerpt | null>({
+  capacity: 16,
+  timeToLive: '1 minute',
+  lookup: () => Effect.succeed(null),
+})
+
+const settledForPreview = ({ starting, runId, streaming }: ThreadDetail) =>
+  !starting && runId === undefined && !streaming
+
 const makeRecentThreads = Effect.gen(function* () {
   const signal = yield* BrowserAccessSignal
-  const stores = Effect.all({ visited: snapshots(12), prepared: snapshots(1) })
+
+  const stores = Effect.all({
+    visited: snapshots(12),
+    prepared: snapshots(1),
+    excerpts: previewWords,
+  })
 
   const openings = yield* SubscriptionRef.make<ReadonlyMap<ThreadId, Opening>>(new Map())
+  const excerptFailures = yield* PubSub.unbounded<{ id: ThreadId; generation: number }>()
 
   let cache: Effect.Success<typeof stores> | undefined = yield* stores
+  let excerptsEnabled = true
 
   const close = () => {
     cache = undefined
@@ -75,6 +104,77 @@ const makeRecentThreads = Effect.gen(function* () {
     return cache === active ? Option.getOrNull(visited) : null
   })
 
+  const getExcerpt = Effect.fnUntraced(function* (id: ThreadId, sequence: number | undefined) {
+    const active = cache
+
+    if (!active || !excerptsEnabled || sequence === undefined) {
+      return null
+    }
+
+    const entry = Option.getOrNull(yield* Cache.getOption(active.excerpts, id))
+
+    return cache === active && excerptsEnabled && entry?.sequence === sequence
+      ? { sequence, words: entry.words }
+      : null
+  })
+
+  const excerptRetries = (id: ThreadId, generation: number) =>
+    Effect.map(PubSub.subscribe(excerptFailures), (subscription) =>
+      Stream.fromSubscription(subscription).pipe(
+        Stream.filter((failed) => failed.id === id && failed.generation === generation),
+      ),
+    )
+
+  const failExcerptRead = (id: ThreadId, generation: number) =>
+    Effect.suspend(() =>
+      cache
+        ? Effect.asVoid(
+            Cache.invalidateWhen(
+              cache.excerpts,
+              id,
+              (entry) => entry !== null && entry.generation <= generation,
+            ).pipe(Effect.andThen(PubSub.publish(excerptFailures, { id, generation }))),
+          )
+        : Effect.void,
+    )
+
+  const rememberExcerpt = (detail: ThreadDetail, { prompt, answer }: ThreadWords, generation = 0) =>
+    Effect.suspend(() => {
+      if (!cache || !excerptsEnabled) {
+        return Effect.void
+      }
+
+      const { id, sequence } = detail
+
+      return !settledForPreview(detail) || (prompt ?? answer) === null
+        ? Cache.invalidate(cache.excerpts, id)
+        : Cache.set(cache.excerpts, id, { sequence, words: { prompt, answer }, generation })
+    })
+
+  const clear = Effect.suspend(() =>
+    cache
+      ? Effect.all(
+          [
+            Cache.invalidateAll(cache.visited),
+            Cache.invalidateAll(cache.prepared),
+            Cache.invalidateAll(cache.excerpts),
+          ],
+          { discard: true },
+        )
+      : Effect.void,
+  )
+
+  const observeWorkspace = (preview: boolean, reconnecting: boolean | undefined) =>
+    Effect.suspend(() => {
+      excerptsEnabled = !preview && !reconnecting
+
+      return preview
+        ? clear
+        : cache && reconnecting
+          ? Cache.invalidateAll(cache.excerpts)
+          : Effect.void
+    })
+
   const opening = (id: ThreadId) =>
     SubscriptionRef.changes(openings).pipe(
       Stream.map((current) => (cache && current.get(id)) ?? null),
@@ -117,6 +217,11 @@ const makeRecentThreads = Effect.gen(function* () {
   return {
     retain,
     get,
+    getExcerpt,
+    failExcerptRead,
+    excerptRetries,
+    rememberExcerpt,
+    observeWorkspace,
     opening,
     trackOpening,
     prepare: (detail: ThreadDetail) =>
@@ -124,17 +229,17 @@ const makeRecentThreads = Effect.gen(function* () {
     forget: (id: ThreadId) =>
       Effect.suspend(() =>
         cache
-          ? Effect.andThen(
-              Cache.invalidate(cache.visited, id),
-              Cache.invalidate(cache.prepared, id),
+          ? Effect.all(
+              [
+                Cache.invalidate(cache.visited, id),
+                Cache.invalidate(cache.prepared, id),
+                Cache.invalidate(cache.excerpts, id),
+              ],
+              { discard: true },
             )
           : Effect.void,
       ),
-    clear: Effect.suspend(() =>
-      cache
-        ? Effect.andThen(Cache.invalidateAll(cache.visited), Cache.invalidateAll(cache.prepared))
-        : Effect.void,
-    ),
+    clear,
     close: Effect.sync(close),
   }
 })

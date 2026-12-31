@@ -8,7 +8,11 @@ import { withoutCutRun } from '../run-folds.ts'
 
 export const reconnectGeneration = Schema.optionalKey(Schema.Natural)
 
-export const WatchedThread = Schema.Struct({ ...ThreadDetail.fields, reconnectGeneration })
+export const WatchedThread = Schema.Struct({
+  ...ThreadDetail.fields,
+  reconnectGeneration,
+  retrying: Schema.optionalKey(Schema.Literal(true)),
+})
 
 type Watched = typeof WatchedThread.Type
 
@@ -114,6 +118,13 @@ export const PartialThread = Schema.Struct({
 export const OpeningThread = Context.Reference<
   (latest: typeof PartialThread.Type | undefined) => Effect.Effect<void>
 >('web/OpeningThread', { defaultValue: () => () => Effect.void })
+
+export const ThreadAttemptFailed = Context.Reference<Effect.Effect<void>>(
+  'web/ThreadAttemptFailed',
+  {
+    defaultValue: () => Effect.void,
+  },
+)
 
 type Joined = Effect.Effect<
   readonly [held: string | undefined, frames: ReadonlyArray<ThreadFrame>],

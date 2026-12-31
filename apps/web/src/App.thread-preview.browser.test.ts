@@ -103,6 +103,38 @@ test('the card stands beside the row under the pointer and follows it to another
   await until(besideRow(2))
 })
 
+test('showing a fresh branch after reusing the words leaves the card height unchanged', async () => {
+  const { page, until, point } = await openSidebar()
+
+  await point(0)
+
+  await until(`${besideRow(0)} && ${card}.textContent.includes('preview-topic')`)
+
+  await point(2)
+
+  await until(besideRow(2))
+
+  await page.evaluate("document.body.setAttribute('data-hold-preview-reply', '')")
+
+  await point(0)
+
+  await until(
+    `document.body.hasAttribute('data-preview-reply-held') && ${besideRow(0)} && !${card}.textContent.includes('preview-topic')`,
+  )
+
+  const height = () => page.evaluate<number>(`${card}.getBoundingClientRect().height`)
+
+  const cached = await height()
+
+  expect(cached).toBeGreaterThan(0)
+
+  await page.evaluate("document.dispatchEvent(new Event('release-preview-reply'))")
+
+  await until(`${besideRow(0)} && ${card}.textContent.includes('preview-topic')`)
+
+  expect(await height()).toBe(cached)
+})
+
 const scrollFromFirstRow = async (distance: string) => {
   const opened = await openSidebar()
 

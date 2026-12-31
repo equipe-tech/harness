@@ -5,9 +5,15 @@ import { assistantMarkdown } from './assistant-markdown.ts'
 import { blockText } from './markdown-text.ts'
 import { latestExchange } from './turns.ts'
 
-export const ThreadExcerpt = Schema.Struct({
+export const ThreadWords = Schema.Struct({
   prompt: Schema.NullOr(Schema.String),
   answer: Schema.NullOr(Schema.String),
+})
+
+export type ThreadWords = typeof ThreadWords.Type
+
+export const ThreadExcerpt = Schema.Struct({
+  ...ThreadWords.fields,
   question: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
 })
