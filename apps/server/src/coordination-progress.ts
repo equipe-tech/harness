@@ -16,7 +16,7 @@ import { toEvent } from './workspace-snapshot.ts'
 import { EventRow, latestRunRows } from './workspace-thread-rows.ts'
 import { ThreadRow } from './workspace-thread-summary.ts'
 
-export const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
+const decodeEvents = Schema.decodeUnknownEffect(Schema.Array(EventRow))
 
 export const latestRunEvents = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,

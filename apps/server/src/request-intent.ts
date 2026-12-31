@@ -8,7 +8,7 @@ import type { ThreadEvent } from '@harness/contracts/thread-event'
 import { Checkout, CreateThread, SubmitThreadInput } from '@harness/contracts/workspace-rpc'
 import type { makeCoordination } from '@harness/thread-runtime/coordination'
 import type { SavedThread } from '@harness/thread-runtime/thread-runtime'
-import { Effect, Option, Schema } from 'effect'
+import { Effect, Option, Schema, Struct } from 'effect'
 import type { SqlClient } from 'effect/sql'
 
 import { refusedStart } from './agent-start.ts'
@@ -100,7 +100,7 @@ const create = Effect.fnUntraced(function* (
 
   return {
     create: yield* check(request),
-    title: input.title,
+    ...Struct.pick(input, ['title']),
     target: ThreadId.make(crypto.randomUUID()),
     text: input.task,
     notify: input.notify ?? true,

@@ -168,7 +168,7 @@ export const makeRequestDelivery = (
       delivery.placed = true
     }
 
-    if (!delivery.placed && create && title) {
+    if (!delivery.placed && create) {
       yield* policy.access(source)
 
       yield* place(target, create, title, source, base).pipe(

@@ -52,6 +52,8 @@ The agent loop offers these direct tools to eligible coordinators. A cell cannot
 | `wait_thread` | Wait for one of the caller's request IDs, not the recipient's latest run. Return an already recorded outcome immediately. |
 | `cancel_thread_request` | Withdraw the caller's queued input or request cancellation of the run still working exclusively on that input. Report whether withdrawal succeeded, cancellation was requested or nothing changed. |
 
+**2026-12-31:** `start_thread` no longer requires a title. The agent passes one only when the user asked for it. Otherwise the thread starts without a title and is eligible for an automatic one from its task, like a thread that the user starts. A build from before this change cannot place a pending start without a title and closes it as unavailable. Before a rollback to such a build, let pending starts finish.
+
 Both submission tools return a receipt without waiting for completion. Multiple calls in one response start independent work. Optional `notify` defaults to false. With it, the sender can end its run and receive one attributed follow-up when the outcome is ready. Without it, the sender can still wait explicitly. A returned outcome never requests a reply of its own.
 
 Code mode exposes `tools.threads` for eligible targets and `tools.thread_status` for current state and request progress. Neither returns conversation text, command output or pending questions. [`tools.recall`](../../../packages/tools/src/recall.ts) remains the only historical query. Progress changes update the workspace without waking a model.

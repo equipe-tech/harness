@@ -44,7 +44,7 @@ export const liveRooms = (
   { database, directory }: Room,
   provider = scripted(reply('Done.')),
   beforeSignal?: (id: ThreadId) => Effect.Effect<void>,
-) => requestServer(database, directory, provider, undefined, undefined, { beforeSignal })
+) => requestServer(database, directory, provider, undefined, undefined, undefined, { beforeSignal })
 
 type Server = Effect.Success<ReturnType<typeof liveRooms>>
 

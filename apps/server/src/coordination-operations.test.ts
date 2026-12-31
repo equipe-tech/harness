@@ -697,7 +697,15 @@ test('reports a thread that is placed during the read once, from its own row', (
 
       yield* store.append(source, {
         ...sent(RunId.make('sender'), late, 'start', false),
-        title: 'Late',
+        create: {
+          inputId: request,
+          project,
+          checkout: { _tag: 'Current' },
+          text: 'start',
+          model: 'stub',
+          thinking: 'low',
+          speed: 'standard',
+        },
       })
 
       const status = call('thread_status', { threads: [late] })
