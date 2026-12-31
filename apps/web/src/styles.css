@@ -3799,6 +3799,14 @@ textarea:focus-visible {
 .message-field:focus-visible {
   outline: 0;
 }
+.composer-link {
+  text-decoration: underline var(--control-link-underline);
+  text-underline-offset: 3px;
+}
+.message-field[data-follow-link] .composer-link:hover {
+  cursor: pointer;
+  text-decoration-color: currentcolor;
+}
 .message-field[data-empty]::before {
   content: attr(aria-placeholder);
   position: absolute;
