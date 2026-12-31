@@ -23,7 +23,8 @@ const maximumBytes = 10 * 1024 * 1024
 
 const denied = () => new WorkspaceError({ reason: 'NotFound' })
 
-const reportExtension = /^\.(?:pdf|zip|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico)$/u
+const reportExtension =
+  /^\.(?:pdf|zip|html?|txt|md|csv|tsv|png|apng|jpe?g|gif|webp|avif|bmp|ico|mp4|webm|mov|m4v|mp3|m4a|wav|ogg|flac)$/u
 
 const sourceExtension =
   /^\.(?:[cm]?tsx?|jsx?|py|rs|go|java|rb|sh|zsh|bash|toml|sql|vue|svelte|c|cpp|h|hpp)$/u

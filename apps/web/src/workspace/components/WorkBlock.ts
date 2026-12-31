@@ -16,6 +16,7 @@ import { standaloneTool } from '../conversation-pages.ts'
 import { FollowWorkSteps } from '../work-step-scroll.ts'
 import { retryText, toolLabel, workDuration, workTitle } from '../work-summary.ts'
 import { HistoryWindow } from './HistoryWindow.ts'
+import { SentImages } from './SentImages.ts'
 import { Thought } from './Thought.ts'
 
 const Work = ThreadDetail.fields.timeline.value.cases.Work
@@ -195,7 +196,7 @@ const rangeButton = (h: H, full: boolean, count: number) =>
 export const KeepWorkFocus = Mount.make('KeepWorkFocus', {}, (summary: HTMLButtonElement) =>
   Effect.addFinalizer(() =>
     Effect.sync(() => {
-      const block = summary.parentElement
+      const block = summary.closest<HTMLElement>('.work')
 
       if (block?.contains(summary.ownerDocument.activeElement)) {
         block.focus({ preventScroll: true })
@@ -203,6 +204,13 @@ export const KeepWorkFocus = Mount.make('KeepWorkFocus', {}, (summary: HTMLButto
     }),
   ).pipe(Effect.as(Component.noop)),
 )
+
+const viewedImages = (h: H, { thread, work }: typeof WorkBlockProps.Type) =>
+  work.images !== undefined &&
+  SentImages(h, {
+    key: `viewed-${thread}-${work.sequence}`,
+    props: { thread, attachments: work.images, compact: true },
+  })
 
 const summaryButton = (h: H, { work, active }: typeof WorkBlockProps.Type, expanded: boolean) =>
   h.button
@@ -245,7 +253,7 @@ const workPanel = (
       'data-entry': String(props.work.sequence),
     })
     .children(
-      summaryButton(h, props, expanded),
+      h.div.class('work-head').children(summaryButton(h, props, expanded), viewedImages(h, props)),
       h.div
         .id(h.id('work-panel'))
         .attr('hidden', expanded ? undefined : '')
@@ -290,7 +298,7 @@ export const WorkBlock = Html.component({
           h.ol
             .class('work-steps work-single')
             .attr('aria-label', 'Steps')
-            .children(toolRow(h, only, h.props)),
+            .children(toolRow(h, only, h.props).children(viewedImages(h, h.props))),
         )
     }
 

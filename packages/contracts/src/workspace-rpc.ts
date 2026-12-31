@@ -336,7 +336,11 @@ export const WorkspaceRpc = RpcGroup.make(
   }),
   UploadAttachment,
   Rpc.make('GetThreadAttachment', {
-    payload: { id: ThreadId, attachmentId: AttachmentId },
+    payload: {
+      id: ThreadId,
+      attachmentId: AttachmentId,
+      sequence: Schema.optionalKey(Schema.Natural),
+    },
     success: AttachmentContent,
     error: WorkspaceError,
   }),

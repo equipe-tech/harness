@@ -7,6 +7,8 @@ const fields = { file: Schema.instanceOf(File), canReveal: Schema.optionalKey(Sc
 
 export const MessageFilePreview = Schema.TaggedUnion({
   Image: fields,
+  Video: fields,
+  Audio: fields,
   Pdf: fields,
   Html: { ...fields, text: Schema.String },
   Text: { ...fields, text: Schema.String },
@@ -34,6 +36,14 @@ const preview = (
 ): MessageFilePreview => {
   if (rasterTypes.has(type)) {
     return { _tag: 'Image', file: new File([bytes], name, { type }) }
+  }
+
+  if (/^video\/(?:mp4|webm|ogg|quicktime|x-m4v)$/u.test(type)) {
+    return { _tag: 'Video', file: new File([bytes], name, { type }) }
+  }
+
+  if (/^audio\/(?:mpeg|mp4|x-m4a|aac|wav|x-wav|wave|ogg|webm|flac|x-flac)$/u.test(type)) {
+    return { _tag: 'Audio', file: new File([bytes], name, { type }) }
   }
 
   if (type === 'application/pdf') {

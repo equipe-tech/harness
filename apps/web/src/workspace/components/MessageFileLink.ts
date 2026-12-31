@@ -2,7 +2,7 @@ import { ThreadId } from '@harness/contracts/ids'
 import type { WorkspaceError } from '@harness/contracts/workspace-rpc'
 import { Layer, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Component, UiSchema } from 'effect/ui'
+import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { Dialog } from 'effect/ui/kit'
 
@@ -14,6 +14,8 @@ import type { MessageFilePreview } from '../message-file-preview.ts'
 import { draggedReference } from '../reference-drag.ts'
 import { WorkspaceClient } from '../services/WorkspaceClient.ts'
 import { CopyText } from '../thread-organization.ts'
+import { PinchOpen } from '../zoom-gesture.ts'
+import { GrowFrom } from './GrowFrom.ts'
 import { imageMosaic } from './ImageMosaic.ts'
 import { MessageFileActions, RevealMessageFile } from './MessageFileActions.ts'
 import { MessageFileContent } from './MessageFileContent.ts'
@@ -68,32 +70,45 @@ const failureText = (result: FileResult) => {
 const loaded = (result: FileResult) =>
   AsyncResult.isSuccess(result) && !result.waiting ? result.value : undefined
 
+const isVideo = (path: string) => /\.(?:mp4|webm|mov|m4v)$/iu.test(path)
+
+const inlineMedia = (h: H, props: Props, preview: MessageFilePreview | undefined) =>
+  h.span
+    .key('inline-image')
+    .class('message-file-inline-image')
+    .attrs({ 'data-image-wait': '', 'aria-busy': preview === undefined ? 'true' : undefined })
+    .onMount(PinchOpen().pipe(Mount.map(() => MessageFileDialogMessage.RequestedOpen())))
+    .children(
+      preview === undefined
+        ? h.span
+            .class('message-file-inline-status')
+            .attr('role', 'status')
+            .children(isVideo(props.path) ? 'Loading video…' : 'Loading image…')
+        : MessageFileContent(h, {
+            key: 'inline',
+            props: { preview, inline: true, alt: props.alt },
+          }),
+      preview?._tag === 'Video'
+        ? h.span.class('message-file-play').children(icon(h, 'play'))
+        : imageMosaic(h),
+    )
+
 const inlineImage = (h: H, props: Props, result: FileResult) => {
   const preview = loaded(result)
+  const shown = preview?._tag === 'Image' || preview?._tag === 'Video'
 
-  const status = h.span.class('message-file-inline-status').attr('role', 'status')
-
-  if (preview?._tag === 'Image' || result.waiting || AsyncResult.isInitial(result)) {
-    return h.span
-      .key('inline-image')
-      .class('message-file-inline-image')
-      .attrs({ 'data-image-wait': '', 'aria-busy': preview === undefined ? 'true' : undefined })
-      .children(
-        preview === undefined
-          ? status.children('Loading image…')
-          : MessageFileContent(h, {
-              key: 'inline',
-              props: { preview, inline: true, alt: props.alt },
-            }),
-        imageMosaic(h),
-      )
+  if (shown || result.waiting || AsyncResult.isInitial(result)) {
+    return inlineMedia(h, props, preview)
   }
 
   const reason = AsyncResult.isFailure(result)
     ? failureText(result)
     : 'This file cannot be shown as an image.'
 
-  return status.children(reason, h.span.class('message-file-inline-path').children(props.path))
+  return h.span
+    .class('message-file-inline-status')
+    .attr('role', 'status')
+    .children(reason, h.span.class('message-file-inline-path').children(props.path))
 }
 
 const dialogContent = (h: H, props: Props, result: FileResult, attempt: number) => {
@@ -191,6 +206,7 @@ const MessageFileDialog = Html.component({
             dialog
               .trigger(
                 h.button
+                  .id(h.id('origin'))
                   .class('message-link message-file-link')
                   .attrs({ title, ...draggedReference({ _tag: 'File', path: props.path }) }),
               )
@@ -202,33 +218,36 @@ const MessageFileDialog = Html.component({
           dialog.portal(h.div)?.children(
             dialog.backdrop(h.div.class('dialog-backdrop')),
             dialog.viewport(h.div.class('dialog-viewport message-file-viewport')).children(
-              dialog.popup(h.div.class('dialog message-file-dialog')).children(
-                h.div.class('message-file-header').children(
-                  icon(h, 'file'),
-                  dialog
-                    .title(h.h2.class('message-file-title truncate'))
-                    .attr('title', location)
-                    .children(location),
-                  dialog
-                    .initialFocus(dialog.close(h.button.class(closeButton)))
-                    .attr('aria-label', 'Close preview')
-                    .children(icon(h, 'close')),
+              dialog
+                .popup(h.div.class('dialog message-file-dialog'))
+                .onMount(GrowFrom({ origin: h.id('origin') }))
+                .children(
+                  h.div.class('message-file-header').children(
+                    icon(h, 'file'),
+                    dialog
+                      .title(h.h2.class('message-file-title truncate'))
+                      .attr('title', location)
+                      .children(location),
+                    dialog
+                      .initialFocus(dialog.close(h.button.class(closeButton)))
+                      .attr('aria-label', 'Close preview')
+                      .children(icon(h, 'close')),
+                  ),
+                  open &&
+                    h.div
+                      .class('message-file-preview')
+                      .children(dialogContent(h, props, file, attempt)),
+                  open &&
+                    MessageFileActions(h, {
+                      key: 'actions',
+                      props: {
+                        thread: props.thread,
+                        path: props.path,
+                        file: loaded(file)?.file ?? null,
+                        canReveal: loaded(file)?.canReveal !== false,
+                      },
+                    }),
                 ),
-                open &&
-                  h.div
-                    .class('message-file-preview')
-                    .children(dialogContent(h, props, file, attempt)),
-                open &&
-                  MessageFileActions(h, {
-                    key: 'actions',
-                    props: {
-                      thread: props.thread,
-                      path: props.path,
-                      file: loaded(file)?.file ?? null,
-                      canReveal: loaded(file)?.canReveal !== false,
-                    },
-                  }),
-              ),
             ),
           ),
         ),

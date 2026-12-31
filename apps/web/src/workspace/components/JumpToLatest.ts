@@ -8,6 +8,7 @@ import { icon } from '#components/Icon'
 import { anchorFollowEvent, followTimeline, releaseFollowEvent } from '../timeline-follow.ts'
 import type { FollowChange } from '../timeline-follow.ts'
 import { timelineGlide } from '../timeline-glide.ts'
+import { timelineRise } from '../timeline-rise.ts'
 import { turnAnchor } from '../timeline-scroll.ts'
 
 const Progress = Schema.Struct({
@@ -68,7 +69,14 @@ export const FollowTimeline = Mount.makeStream(
           return
         }
 
-        const follow = followTimeline(timeline, latestTurnOf(timeline), (change) => {
+        const listening = new AbortController()
+        const rise = timelineRise(timeline, listening.signal)
+
+        const report = (change: FollowChange) => {
+          if (change === 'Paused') {
+            rise.stop()
+          }
+
           if (change !== 'Missed') {
             timeline.toggleAttribute('data-following', change === 'Resumed')
 
@@ -76,16 +84,19 @@ export const FollowTimeline = Mount.makeStream(
           }
 
           Queue.offerUnsafe(queue, change)
-        })
+        }
+
+        const follow = followTimeline(timeline, latestTurnOf(timeline), report, rise.toEnd)
 
         timeline.toggleAttribute('data-following', true)
 
-        const listening = new AbortController()
-        const glide = timelineGlide(timeline, listening.signal)
+        const glide = timelineGlide(timeline, listening.signal, rise.stop)
 
-        const resizes = new ResizeObserver(() => {
+        const resizes = new ResizeObserver((entries) => {
           if (timeline.clientHeight > 0 && !glide.active()) {
-            follow.resized()
+            const live = timeline.querySelector('.working-line') !== null
+
+            follow.resized(live && entries.every(({ target }) => target !== timeline))
           }
         })
 
@@ -141,6 +152,8 @@ export const FollowTimeline = Mount.makeStream(
             }
 
             jumped = jump
+
+            rise.stop()
 
             const behavior = glide.start(timeline.scrollHeight, () => follow.jumped('instant'))
 

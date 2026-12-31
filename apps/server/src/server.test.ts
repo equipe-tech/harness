@@ -224,7 +224,10 @@ test('serves bundled notification audio and limits playback to the app origin', 
 
   const sounds = (await script.text()).match(/\.\/[\w/-]+\.mp3/gu) ?? []
 
-  expect(page.headers.get('content-security-policy')?.split('; ')).toContain("media-src 'self'")
+  expect(page.headers.get('content-security-policy')?.split('; ')).toContain(
+    "media-src 'self' blob:",
+  )
+
   expect(sounds.length).toBeGreaterThan(0)
 
   for (const sound of sounds) {

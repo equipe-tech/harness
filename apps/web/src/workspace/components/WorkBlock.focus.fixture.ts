@@ -1,5 +1,6 @@
 import { ThreadId } from '@harness/contracts/ids'
 import { Effect } from 'effect'
+import { FetchHttpClient } from 'effect/http'
 import { BrowserHost } from 'effect/ui/html'
 
 import { WorkBlock } from './WorkBlock.ts'
@@ -47,4 +48,4 @@ Effect.gen(function* () {
   )
 
   yield* Effect.never
-}).pipe(Effect.scoped, Effect.runFork)
+}).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer), Effect.runFork)

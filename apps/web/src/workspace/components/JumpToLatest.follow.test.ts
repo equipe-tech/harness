@@ -65,3 +65,48 @@ test('jumps immediately when the saved motion choice overrides an animated OS', 
 
   expect(jump).toEqual([1800, 0])
 })
+
+test('rises to new live text and stops where a reader moves up during the rise', async () => {
+  const page = await openPage({
+    width: 360,
+    body: '<body data-live>',
+    reducedMotion: 'no-preference',
+  })
+
+  const control = "document.querySelector('.jump-latest')"
+  const timeline = "document.querySelector('.timeline')"
+  const history = "document.querySelector('.timeline-content').firstElementChild"
+
+  await page.evaluate(`${timeline}.scrollTop = 99999`)
+
+  expect(await waitFor(page, `${control}.inert`)).toBe(true)
+
+  await page.evaluate(`(() => {
+    window.places = []
+    ${timeline}.addEventListener('scroll', () => window.places.push(${timeline}.scrollTop))
+    ${history}.style.height = '2300px'
+  })()`)
+
+  expect(await waitFor(page, `${timeline}.scrollTop + 200 >= ${timeline}.scrollHeight - 1`)).toBe(
+    true,
+  )
+
+  expect(await page.evaluate('window.places.length > 3')).toBe(true)
+
+  const place = await page.evaluate(`new Promise((resolve) => {
+    const timeline = ${timeline}
+    const from = timeline.scrollTop
+    const moved = () => {
+      if (timeline.scrollTop <= from + 5) return
+      timeline.removeEventListener('scroll', moved)
+      timeline.scrollTop = 500
+      setTimeout(() => resolve(timeline.scrollTop), 300)
+    }
+    timeline.addEventListener('scroll', moved)
+    ${history}.style.height = '2900px'
+  })`)
+
+  expect(place).toBe(500)
+
+  expect(await waitFor(page, `!${control}.inert`)).toBe(true)
+})

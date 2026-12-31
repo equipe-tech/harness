@@ -280,7 +280,13 @@ export const previewWorkspace = Layer.succeed(WorkspaceReader, {
     ),
   GetThreadAttachment: ({ id, attachmentId }) => {
     const attachment = previewEvents(id)
-      .flatMap((event) => (event._tag === 'InputQueued' ? event.attachments : []))
+      .flatMap((event) => {
+        if (event._tag === 'InputQueued') {
+          return event.attachments
+        }
+
+        return event._tag === 'ToolCallFinished' ? (event.cellDelivery?.images ?? []) : []
+      })
       .find((entry) => entry.id === attachmentId)
 
     return attachment === undefined

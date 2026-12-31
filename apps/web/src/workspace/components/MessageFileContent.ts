@@ -3,7 +3,8 @@ import { Component, Mount, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { MessageFilePreview } from '../message-file-preview.ts'
-import { PreviewImage } from './PreviewImage.ts'
+import { PreviewImage, PreviewMedia } from './PreviewImage.ts'
+import { ZoomViewer } from './ZoomViewer.ts'
 
 const MessageFileContentMessage = UiSchema.TaggedEnum({ FailedPreview: {} })
 
@@ -194,6 +195,59 @@ const fileText = <M>(h: Html.H<M>, text: string, line?: number, column?: number)
   )
 }
 
+type Media = Extract<MessageFilePreview, { _tag: 'Image' | 'Video' | 'Audio' }>
+
+const mediaView = (
+  h: Html.H<typeof MessageFileContentMessage.Type>,
+  { _tag, file }: Media,
+  alt: string | undefined,
+  inline = false,
+) => {
+  const label = alt ?? file.name
+  const size = inline ? 'message-file-thumbnail' : undefined
+
+  switch (_tag) {
+    case 'Image':
+      return h.img
+        .class(size)
+        .attr('alt', label)
+        .on('error', failed)
+        .onMount(PreviewImage({ file }))
+    case 'Video':
+      return h.video
+        .class(size)
+        .attrs({
+          'aria-label': label,
+          preload: 'metadata',
+          playsinline: '',
+          controls: inline ? undefined : '',
+          muted: inline ? '' : undefined,
+        })
+        .on('error', failed)
+        .onMount(PreviewMedia({ file }))
+    case 'Audio':
+      return h.audio
+        .class('message-file-audio')
+        .attrs({ 'aria-label': label, preload: 'metadata', controls: '' })
+        .on('error', failed)
+        .onMount(PreviewMedia({ file }))
+  }
+}
+
+const mediaPreview = (
+  h: Html.H<typeof MessageFileContentMessage.Type>,
+  preview: Media,
+  alt: string | undefined,
+  inline: boolean | undefined,
+) =>
+  inline || preview._tag === 'Audio'
+    ? mediaView(h, preview, alt, inline)
+    : ZoomViewer(h, {
+        key: 'viewer',
+        props: { label: alt ?? preview.file.name },
+        slots: { tools: undefined, content: mediaView(h, preview, alt) },
+      })
+
 export const MessageFileContent = Html.component({
   name: 'MessageFileContent',
   props: Schema.Struct({
@@ -224,11 +278,9 @@ export const MessageFileContent = Html.component({
 
     switch (preview._tag) {
       case 'Image':
-        return h.img
-          .class(inline ? 'message-file-thumbnail' : 'message-file-image')
-          .attr('alt', alt ?? file.name)
-          .on('error', failed)
-          .onMount(PreviewImage({ file }))
+      case 'Video':
+      case 'Audio':
+        return mediaPreview(h, preview, alt, inline)
       case 'Pdf':
         return frame.onMount(PreviewPdf({ file }))
       case 'Html':

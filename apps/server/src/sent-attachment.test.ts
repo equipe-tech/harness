@@ -1,11 +1,17 @@
 import { expect, test } from 'bun:test'
+import { join } from 'node:path'
 
 import { BunServices } from '@effect/platform-bun'
-import { InputId, ThreadId } from '@harness/contracts/ids'
-import { Effect } from 'effect'
+import { CellId, InputId, RunId, ThreadId, ToolCallId } from '@harness/contracts/ids'
+import { AttachmentId } from '@harness/contracts/input-attachment'
+import { Effect, FileSystem } from 'effect'
 import { Statement } from 'effect/sql'
 
-import { imageAttachment } from '../../../packages/agent-loop/src/attachment.fixture.ts'
+import {
+  imageAttachment,
+  imageSha256,
+  imageUpload,
+} from '../../../packages/agent-loop/src/attachment.fixture.ts'
 import { recordPlans, threadScans } from '../../../packages/agent-loop/src/event-scan.test-utils.ts'
 import { openEventDatabase } from '../../../packages/agent-loop/src/event-schema.ts'
 import { eventWriter } from '../../../packages/agent-loop/src/event-writer.ts'
@@ -41,4 +47,50 @@ test('looks for a sent image among the inputs of the thread only', () =>
 
     expect(plan.join('\n')).toContain('thread_events_input_receipt')
     expect(threadScans(plan)).toEqual([])
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))
+
+test('reads a cell image only through the tool result of its own thread', () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.realPath(yield* fs.makeTempDirectoryScoped())
+    const filename = join(directory, 'threads.sqlite')
+    const { sql } = yield* openEventDatabase(filename)
+    const id = ThreadId.make('viewer')
+    const attachmentId = imageAttachment.id
+
+    yield* fs.makeDirectory(`${filename}.attachments`, { mode: 0o700 })
+
+    yield* fs.writeFile(`${filename}.attachments/${imageSha256}`, imageUpload.bytes)
+
+    const { sequence } = yield* eventWriter(sql)(id, {
+      _tag: 'ToolCallFinished',
+      runId: RunId.make('run'),
+      toolCallId: ToolCallId.make('script'),
+      outcome: { _tag: 'Completed', content: '' },
+      cellDelivery: {
+        cellId: CellId.make('cell'),
+        status: 'Collected',
+        images: [imageAttachment],
+      },
+    })
+
+    const read = readSentAttachment(sql, filename, true)
+    const found = yield* read({ id, attachmentId, sequence })
+
+    expect(found.attachment).toEqual(imageAttachment)
+    expect(Buffer.from(found.bytes)).toEqual(imageUpload.bytes)
+
+    const refused = yield* Effect.all([
+      Effect.flip(read({ id: ThreadId.make('other'), attachmentId, sequence })),
+      Effect.flip(read({ id, attachmentId, sequence: sequence + 1 })),
+      Effect.flip(read({ id, attachmentId: AttachmentId.make('b'.repeat(64)), sequence })),
+      Effect.flip(read({ id, attachmentId })),
+    ])
+
+    expect(refused.map(({ reason }) => reason)).toEqual([
+      'NotFound',
+      'NotFound',
+      'NotFound',
+      'NotFound',
+    ])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise))

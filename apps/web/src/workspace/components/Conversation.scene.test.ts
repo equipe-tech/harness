@@ -9,6 +9,7 @@ import { Locator } from 'effect/ui/testing'
 
 import { threadScene } from '../../app-scene.test-utils.ts'
 import { defaultPreferences, WorkDisplay } from '../../settings/preferences.ts'
+import { RevealReply } from '../reply-reveal.ts'
 import { conversation, FollowLatestTurn } from './Conversation.ts'
 
 const Timeline = Html.component({
@@ -258,6 +259,7 @@ test('switching to Zen removes streaming text and shows only server-marked answe
   }
 
   HtmlScene.start(Timeline, { thread, display: 'Recent' })
+    .expectMount(RevealReply())
     .expect(Locator.text('Partial estimate'))
     .toExist()
     .props((props) => ({ ...props, display: 'Zen' }))

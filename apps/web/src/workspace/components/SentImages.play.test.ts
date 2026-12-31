@@ -135,3 +135,47 @@ test('shows the sent image inside its chip and keeps the name when the image can
     yield* unread.expect(name).toHaveCount(1)
   }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
 })
+
+test('shows the last four images an agent viewed and reads each from its tool result', async () => {
+  const fetched: Array<number> = []
+
+  const images = SentImagesNoDeps.pipe(
+    Component.provide(
+      GetThreadAttachment.toLayer(
+        Effect.succeed((args) =>
+          Effect.sync(() => {
+            fetched.push(args.sequence ?? 0)
+
+            return new Blob([args.attachmentId], { type: 'image/png' })
+          }),
+        ),
+      ),
+    ),
+  )
+
+  const attachments = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter, index) => ({
+    ...imageAttachment,
+    id: AttachmentId.make(letter.repeat(64)),
+    name: `${letter}.png`,
+    sequence: index + 10,
+  }))
+
+  const thumbnails = HtmlLocator.role('button', { name: /^Enlarge/u })
+  const more = HtmlLocator.role('button', { name: 'Show 2 more images' })
+
+  await Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(images, { thread, attachments, compact: true })
+
+    yield* play.expect(thumbnails).toHaveCount(4)
+
+    yield* play.expect(enlarge('b.png')).toHaveCount(0)
+
+    yield* play.click(more)
+
+    yield* play.expect(thumbnails).toHaveCount(6)
+
+    yield* play.expect(more).toHaveCount(0)
+  }).pipe(Effect.scoped, Effect.provide(TestHost.layer()), Effect.runPromise)
+
+  expect(fetched.toSorted((left, right) => left - right)).toEqual([10, 11, 12, 13, 14, 15])
+})

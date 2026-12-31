@@ -39,6 +39,9 @@ export const followTimeline = (
   timeline: TimelineViewport,
   latest: LatestTurn,
   report: (change: FollowChange) => void,
+  toEnd: (smooth: boolean) => void = () => {
+    timeline.scrollTop = timeline.scrollHeight
+  },
 ) => {
   const follow: Follow = {
     measured: false,
@@ -73,7 +76,7 @@ export const followTimeline = (
     settle(false)
   }
 
-  const grew = () => {
+  const grew = (smooth: boolean) => {
     if (!follow.following) {
       if (follow.hold === 'None' && isNearTimelineEnd(timeline)) {
         settle(true)
@@ -85,7 +88,7 @@ export const followTimeline = (
     }
 
     if (!keepsLatestPrompt(timeline, latest.top())) {
-      timeline.scrollTop = timeline.scrollHeight
+      toEnd(smooth)
     } else if (!isNearTimelineEnd(timeline)) {
       settle(false)
     }
@@ -139,11 +142,11 @@ export const followTimeline = (
     anchored: () => {
       release('None')
     },
-    resized: () => {
+    resized: (smooth = false) => {
       const turn = latest.turn()
 
       if (follow.measured && turn === follow.turn) {
-        grew()
+        grew(smooth)
 
         return
       }
